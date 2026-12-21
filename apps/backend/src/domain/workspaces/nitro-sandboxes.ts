@@ -83,9 +83,9 @@ import {
   type AgentVaultAccess,
   deleteRunVault,
   openRunVault,
-  type RunVault,
   runVaultName,
 } from "./agent-vault.js"
+import type { NitroChannel } from "./nitro-channel.js"
 import {
   AGENT_CONFIG_MAX_BYTES,
   AGENT_CONFIG_URL_ENV,
@@ -96,28 +96,6 @@ import {
   type AgentConfig,
   agentConfigSchema,
 } from "./nitro-contract.js"
-
-/** The command channel of the sessions (CTX-2088). */
-export type NitroChannel = {
-  /**
-   * Mints the bearer token of the session, adds the callback rule of the
-   * channel to the run vault, and records the session. Gives the URL of the
-   * channel route for the config object.
-   */
-  open(input: {
-    vault: Pick<RunVault, "addRules">
-    sessionId: string
-  }): Promise<{ channelUrl: string }>
-  /** The commands, files and ports of the session, through its channel. */
-  handle(sessionId: string): SandboxHandle
-  /**
-   * The time of the first channel poll of the session, from the clock of
-   * the server that took the poll. Undefined before that poll.
-   */
-  firstPoll(sessionId: string): Promise<Date | undefined>
-  /** Ends the channel of the session. */
-  close(sessionId: string): Promise<void>
-}
 
 /**
  * A claim that failed after the config write, or that a sweep failed. The
@@ -135,7 +113,7 @@ class SessionFailedError extends Error {
 type NitroServices = { channel: NitroChannel; vaultAccess: AgentVaultAccess }
 
 /** Where the agent tasks run, and how the broker starts one. */
-type NitroTarget = {
+export type NitroTarget = {
   ecs: ECSClient
   s3: S3Client
   bucket: string
@@ -1116,6 +1094,8 @@ export function nitroSandboxProvider(input: {
   target: NitroTarget
   channel: NitroChannel
   vaultAccess: AgentVaultAccess
+  /** The user of each command; the default is the root of the image. */
+  user?: string
 }): SandboxProvider {
   const { target, channel } = input
   const services = { channel, vaultAccess: input.vaultAccess }
@@ -1128,7 +1108,7 @@ export function nitroSandboxProvider(input: {
   }
   /** The channel handle, whose `destroy` ends the session too. */
   const handle = (sessionId: string): SandboxHandle =>
-    new Proxy(channel.handle(sessionId), {
+    new Proxy(channel.handle(sessionId, { user: input.user }), {
       get: (channelHandle, property) =>
         property === "destroy"
           ? () => destroy(sessionId)

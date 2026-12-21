@@ -17,13 +17,19 @@ import {
   agentCoreRuntime,
   agentCoreSandboxProvider,
 } from "./agentcore-sandbox-provider.js"
+import { nitroRuntime } from "./nitro-runtime.js"
 import { wrapSandboxHandles } from "./sandbox-process-guards.js"
 
 /**
- * Hosted runs AgentCore, self-host runs Docker; unsandboxed is explicit
- * only.
+ * Hosted runs AgentCore or nitro (ECS tasks from a pool, ADR-082),
+ * self-host runs Docker; unsandboxed is explicit only.
  */
-const SANDBOX_PROVIDERS = ["docker", "agentcore", "unsandboxed"] as const
+const SANDBOX_PROVIDERS = [
+  "docker",
+  "agentcore",
+  "nitro",
+  "unsandboxed",
+] as const
 
 export type SandboxProvider = (typeof SANDBOX_PROVIDERS)[number]
 
@@ -97,6 +103,11 @@ export async function discoverSandboxProvider(
   warnIfUnsandboxed(env)
   if (provider === "agentcore") {
     configuredAgentCoreProvider(env)
+    return provider
+  }
+  // A missing nitro setting fails the turn here (503).
+  if (provider === "nitro") {
+    await nitroRuntime()
     return provider
   }
   if (provider !== "docker") return provider
@@ -294,6 +305,14 @@ export async function destroyDetachedProviderSandbox(input: {
     await configuredAgentCoreProvider().destroy({ id: input.providerSandboxId })
     return
   }
+  if (input.provider === "nitro") {
+    await (
+      await nitroRuntime()
+    )
+      .provider()
+      .destroy({ id: input.providerSandboxId })
+    return
+  }
   if (
     input.provider === "local-process" ||
     input.provider === "local_process"
@@ -347,6 +366,12 @@ export async function attachProviderSandbox(input: {
       removeOnDestroy: false,
     })
   }
+  // A nitro session runs until it ends: a session with no claimed pool task
+  // gives null. The commands run as node, as in a chat turn.
+  if (input.provider === "nitro")
+    return (await nitroRuntime())
+      .provider("node")
+      .resume({ id: input.providerSandboxId })
   // A session that ended gives null; a stopped one does not exist.
   return configuredAgentCoreProvider().resume({
     id: input.providerSandboxId,

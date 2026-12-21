@@ -20,6 +20,7 @@ import {
   type RunVault,
   type RunVaultRule,
   runVaultName,
+  replaceSessionVaultRules,
   setRunVaultRules,
   writeProxyCa,
 } from "./agent-vault.js"
@@ -474,6 +475,63 @@ echo closed`,
 }
 
 /**
+ * The nitro provider of one ingest shard. The session vault of the task
+ * (opened by the nitro provider, with each other host refused) holds the
+ * rules of {@link ingestCredentialRules}: `create` writes them after the
+ * claim, and {@link refreshIngestSandboxEgress} replaces them for each step.
+ * Then `create` refuses a task where a direct connection is not refused.
+ * `destroy` ends the session (its vault first) and always revokes the
+ * shard's GitHub tokens.
+ */
+export function nitroIngestSandboxProvider(
+  input: IngestShardVaultInput & { sessions: SandboxProvider },
+): SandboxProvider {
+  const { sessions } = input
+  return {
+    name: sessions.name,
+    capabilities: () => sessions.capabilities(),
+    async create(createInput) {
+      const access = requireAccess(input.access)
+      const egress = input.egress
+      if (!egress)
+        throw new Error(
+          "Only a step with its egress can make an ingest sandbox",
+        )
+      let handle: SandboxHandle | undefined
+      try {
+        const git = await ingestGitAccess({
+          ...input,
+          repositories: egress.repositories,
+        })
+        handle = await sessions.create(createInput)
+        // A new sandbox is prepared next: it fetches its source first.
+        await replaceSessionVaultRules(
+          access,
+          handle.id,
+          ingestCredentialRules(egress, git, { fetchSource: true }),
+        )
+        await assertEgressForcedThroughProxy(handle)
+        return handle
+      } catch (error) {
+        if (handle)
+          await sessions.destroy({ id: handle.id }).catch(() => undefined)
+        await revokeIngestGitTokens(input)
+        throw error
+      }
+    },
+    resume: (resumeInput) => sessions.resume(resumeInput),
+    async destroy(destroyInput) {
+      try {
+        await sessions.destroy(destroyInput)
+      } finally {
+        // A token that is left is logged; the sweep revokes it after the run.
+        await revokeIngestGitTokens(input)
+      }
+    },
+  }
+}
+
+/**
  * Give a later step of the shard its own credentials: the step's capability,
  * its tool bridge, and GitHub tokens that are younger than 50 minutes. Call
  * it while the step holds the shard lock, before the agent runs. It replaces
@@ -488,17 +546,24 @@ export async function refreshIngestSandboxEgress(input: {
   egress: IngestEgress
   fetchSource?: boolean
   access?: AgentVaultAccess
+  /** Nitro: the session of the shard sandbox, whose vault holds the rules. */
+  sessionId?: string
 }): Promise<void> {
   const git = await ingestGitAccess({
     ...input,
     repositories: input.egress.repositories,
   })
-  await setRunVaultRules(
-    requireAccess(input.access),
-    ingestSandboxThreadId(input.runId, input.shard),
-    ingestCredentialRules(input.egress, git, {
-      fetchSource: input.fetchSource === true,
-    }),
-    { replace: true },
-  )
+  const access = requireAccess(input.access)
+  const rules = ingestCredentialRules(input.egress, git, {
+    fetchSource: input.fetchSource === true,
+  })
+  if (input.sessionId)
+    await replaceSessionVaultRules(access, input.sessionId, rules)
+  else
+    await setRunVaultRules(
+      access,
+      ingestSandboxThreadId(input.runId, input.shard),
+      rules,
+      { replace: true },
+    )
 }

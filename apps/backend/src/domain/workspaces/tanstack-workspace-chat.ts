@@ -75,12 +75,15 @@ import { checkoutSessionBranch } from "./conversation-session-branch.js"
 import { nameConversationIfUnnamed } from "./conversation-title.js"
 import {
   type DockerRunVault,
+  type NitroTurnVault,
+  nitroTurnVault,
   openDockerRunVault,
   withGithubBeforeNetworkGit,
 } from "./docker-run-vault.js"
 import { adaptTanstackHandle, SANDBOX_GIT_GUARD } from "./job-sandbox.js"
 import type { JobSandboxHandle } from "./job-worktree.js"
 import { createChunkMasker, maskCredentials } from "./mask-credentials.js"
+import { nitroRuntime } from "./nitro-runtime.js"
 import { withOpencodeWarmup } from "./opencode-warmup.js"
 import { type WorkspaceRevision, workspaceRevisionSchema } from "./revision.js"
 import { workspaceRootPath } from "./root-path.js"
@@ -104,6 +107,7 @@ import {
   stopEarlierTurnProcesses,
   withOpencodeServeRetry,
   withOwnerWatchdog,
+  wrapSandboxHandles,
 } from "./sandbox-process-guards.js"
 import {
   configuredAgentCoreProvider,
@@ -292,7 +296,26 @@ export function conversationSandboxProvider(
   proxyCaPem?: string,
   /** AgentCore: the Workspace whose warm pool a new sandbox claims from. */
   pool?: Parameters<typeof withPoolClaim>[1],
+  /**
+   * Nitro: the sessions of this process, and the turn's rules, which go into
+   * the session vault of the task when the turn has its sandbox.
+   */
+  nitro?: { provider: SandboxProvider; vault?: NitroTurnVault },
 ): SandboxProvider {
+  // Nitro: a session is a pool task with its own vault (ADR-082). No warm
+  // pool and no Workspace base; the session agent writes the proxy CA and
+  // gives each command the proxy env of the session vault.
+  if (isolation === "nitro") {
+    if (!nitro) throw new Error("Nitro sandboxes need the nitro runtime")
+    const { vault } = nitro
+    const bound = vault
+      ? wrapSandboxHandles(nitro.provider, async (handle) => {
+          await vault.bind(handle.id)
+          return handle
+        })
+      : nitro.provider
+    return withSessionOnlyEnv(withDockerAgentPort(bound, { agentPassword }))
+  }
   // AgentCore: as Docker, the run's Agent Vault adds each credential. A new
   // session claims a pool session that holds the clone, or starts from git
   // (no Workspace base, ADR-061 decision 18).
@@ -1295,10 +1318,13 @@ async function buildWorkspaceChatSandbox(
       error: error instanceof Error ? error.message : String(error),
     }
   }
-  // An AgentCore sandbox reaches only the hosts of its vault's rules
-  // (ADR-049 amendment): GitHub needs a connection that mints the token.
+  // A hosted sandbox (AgentCore, nitro) reaches only the hosts of its
+  // vault's rules (ADR-049 amendment): GitHub needs a connection that mints
+  // the token.
+  const hosted =
+    selectedProvider === "agentcore" || selectedProvider === "nitro"
   if (
-    selectedProvider === "agentcore" &&
+    hosted &&
     (!githubRepoFullNameFromWorkspaceUrl(desiredUrl) ||
       !input.githubConnectionId)
   )
@@ -1306,15 +1332,15 @@ async function buildWorkspaceChatSandbox(
       ok: false as const,
       status: 503 as const,
       error:
-        "AgentCore sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
+        "Hosted sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
     }
-  // An AgentCore session reaches the backend only by its private name.
-  if (selectedProvider === "agentcore" && !callbackHost)
+  // A hosted session reaches the backend only by its private name.
+  if (hosted && !callbackHost)
     return {
       ok: false as const,
       status: 503 as const,
       error:
-        "AgentCore sandboxes need SANDBOX_CALLBACK_HOST: the backend's name on the private network",
+        "Hosted sandboxes need SANDBOX_CALLBACK_HOST: the backend's name on the private network",
     }
   const session = await resolveWorkspaceChatSession(
     input,
@@ -1324,10 +1350,10 @@ async function buildWorkspaceChatSandbox(
   if (!session.ok) return session
   // `image` is part of the sandbox key, and Docker bases are built on it.
   let image = "local-process"
-  if (selectedProvider === "agentcore") {
+  if (hosted) {
     // One fixed value: a new image never orphans a conversation, which
     // starts again from git anyway.
-    image = "agentcore-agent"
+    image = `${selectedProvider}-agent`
   } else if (selectedProvider !== "unsandboxed") {
     try {
       // The chat image's id, so a new image gives new sandboxes.
@@ -1362,26 +1388,33 @@ async function buildWorkspaceChatSandbox(
   const repoFullName = githubRepoFullNameFromWorkspaceUrl(desiredUrl)
   // Docker: the run's vault holds the GitHub token and Agent Vault adds it.
   // A Files read (no label) runs no network command and gets no vault.
-  let vault: DockerRunVault | undefined
-  if (
-    (selectedProvider === "docker" || selectedProvider === "agentcore") &&
-    cloneLabel
-  ) {
+  // Nitro: the turn's rules go into the session vault of its task.
+  const nitro = selectedProvider === "nitro" ? await nitroRuntime() : undefined
+  let vault: DockerRunVault | NitroTurnVault | undefined
+  if (selectedProvider !== "unsandboxed" && cloneLabel) {
     try {
-      vault = await openDockerRunVault({
-        orgId: input.orgId,
-        conversationId: input.conversationId,
-        label: cloneLabel,
-        revision: revision.data,
-        // The GitHub token is minted before the first command that reaches
-        // GitHub (`withGithubBeforeNetworkGit`); a turn starts it at once.
-        github: "lazy",
-        // Hosted: the proxy forwards only its rules. Passthrough could reach
-        // private VPC addresses and the Fargate task metadata endpoint.
-        ...(selectedProvider === "agentcore"
-          ? { unmatchedHosts: "deny" as const }
-          : {}),
-      })
+      vault = nitro
+        ? nitroTurnVault({
+            orgId: input.orgId,
+            conversationId: input.conversationId,
+            label: cloneLabel,
+            revision: revision.data,
+            access: nitro.vaultAccess,
+          })
+        : await openDockerRunVault({
+            orgId: input.orgId,
+            conversationId: input.conversationId,
+            label: cloneLabel,
+            revision: revision.data,
+            // The GitHub token is minted before the first command that reaches
+            // GitHub (`withGithubBeforeNetworkGit`); a turn starts it at once.
+            github: "lazy",
+            // Hosted: the proxy forwards only its rules. Passthrough could reach
+            // private VPC addresses and the Fargate task metadata endpoint.
+            ...(selectedProvider === "agentcore"
+              ? { unmatchedHosts: "deny" as const }
+              : {}),
+          })
     } catch (error) {
       if (!(error instanceof AgentVaultUnavailableError)) throw error
       getLogger().error(error, { step: "workspace-chat-agent-vault" })
@@ -1392,7 +1425,8 @@ async function buildWorkspaceChatSandbox(
       }
     }
   }
-  // Docker and AgentCore sandboxes never hold the token: Agent Vault adds it.
+  // Docker, AgentCore and nitro sandboxes never hold the token: Agent Vault
+  // adds it.
   const cloneToken =
     selectedProvider !== "unsandboxed"
       ? ""
@@ -1440,6 +1474,11 @@ async function buildWorkspaceChatSandbox(
     baseImage,
     vault?.caPem,
     pool,
+    nitro && {
+      // As on AgentCore, the agent runs as node.
+      provider: nitro.provider("node"),
+      ...(vault && "bind" in vault ? { vault } : {}),
+    },
   )
   const provider = vault
     ? withGithubBeforeNetworkGit(stockProvider, vault.github)
@@ -1550,7 +1589,7 @@ export function conversationSandboxWorkspace(input: {
       ? { [WORKSPACE_CHAT_SESSION_BRANCH_SECRET]: chatInput.lastBranch }
       : {}),
     ...opencodeHome.homeEnv,
-    ...(input.isolation === "docker" || input.isolation === "agentcore"
+    ...(input.isolation !== "unsandboxed"
       ? {
           ...input.proxyEnv,
           // `gh` sends no request without a token; Agent Vault replaces the header.
@@ -1558,13 +1597,14 @@ export function conversationSandboxWorkspace(input: {
         }
       : { [WORKSPACE_CHAT_CLONE_TOKEN_SECRET]: cloneToken }),
   })
+  const hosted = input.isolation === "agentcore" || input.isolation === "nitro"
   const setup = [
-    ...(input.isolation === "docker" || input.isolation === "agentcore"
+    ...(input.isolation !== "unsandboxed"
       ? WORKSPACE_CHAT_DOCKER_SETUP
       : WORKSPACE_CHAT_SANDBOX_SETUP),
     ...WORKSPACE_CHAT_THREAD_SETUP,
-    // AgentCore: the size cap runs last, after the fetches and checkouts.
-    ...(input.isolation === "agentcore" ? [agentCoreSizeCapCommand()] : []),
+    // Hosted: the size cap runs last, after the fetches and checkouts.
+    ...(hosted ? [agentCoreSizeCapCommand()] : []),
   ]
   const setupNames = [
     "setup-opencode",
@@ -1584,10 +1624,11 @@ export function conversationSandboxWorkspace(input: {
       // token, and stock clone only authenticates when the token is non-empty.
       auth: { token: cloneToken },
     }),
-    // AgentCore: each command is a round trip of 150-800 ms. The setup steps
-    // run as one command. A chat installs no packages, so a fixed package
-    // manager stops the four lock-file probes.
-    ...(input.isolation === "agentcore"
+    // Hosted: each command is a round trip (AgentCore: 150-800 ms; nitro:
+    // through the channel). The setup steps run as one command. A chat
+    // installs no packages, so a fixed package manager stops the four
+    // lock-file probes.
+    ...(hosted
       ? {
           packageManager: "npm" as const,
           setup: [steps.map((step) => `{\n${step}\n}`).join(" &&\n")],

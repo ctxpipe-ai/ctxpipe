@@ -6,12 +6,15 @@ import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { getWorkspaceGithubReadToken } from "../../models/github-installation.js"
 import { listServedRepositoryPins } from "../../models/workspace-source-state.js"
+import { log } from "../../observability/logger.js"
 import {
   type AgentVaultAccess,
   AgentVaultUnavailableError,
   agentVaultAccess,
   openRunVault,
   type RunVault,
+  type RunVaultRule,
+  replaceSessionVaultRules,
 } from "./agent-vault.js"
 import { GITHUB_PENDING_GUARD } from "./chat-runtime.js"
 import type { WorkspaceRevision } from "./revision.js"
@@ -102,6 +105,47 @@ export type DockerRunVault = RunVault & {
   github: () => Promise<void>
 }
 
+/** The GitHub read rules of one run, minted on demand, and their revoke. */
+function runGithubRules(input: {
+  orgId: string
+  conversationId: string
+  label: string
+  revision: WorkspaceRevision
+  workspaceRepositoryOnly?: boolean
+}) {
+  return {
+    mint: async () => {
+      const connectionId = input.revision.remote.connectionId
+      const names = input.workspaceRepositoryOnly
+        ? [
+            workspaceChatGithubRepository(input.revision.remote.url) ?? [],
+          ].flat()
+        : await workspaceGithubReadScope(input.orgId, input.revision)
+      const token =
+        connectionId && names.length > 0
+          ? await recordedRunGitToken({
+              orgId: input.orgId,
+              conversationId: input.conversationId,
+              label: input.label,
+              mint: () =>
+                getWorkspaceGithubReadToken(
+                  input.orgId,
+                  parseEnv(process.env as Record<string, string | undefined>),
+                  { githubConnectionId: connectionId, repoFullNames: names },
+                ),
+            })
+          : undefined
+      return token ? githubCredentialRules(token) : []
+    },
+    revoke: () =>
+      revokeRunGitTokens({
+        orgId: input.orgId,
+        conversationId: input.conversationId,
+        prefixes: [`${input.label}:`],
+      }),
+  }
+}
+
 /**
  * Open the vault of one Docker run (a turn, a prepare, or a Workspace base
  * build). It holds a GitHub read token for the Workspace's read scope,
@@ -137,40 +181,14 @@ export async function openDockerRunVault(input: {
     throw new AgentVaultUnavailableError(
       "Docker chat sandboxes need Agent Vault (AGENT_VAULT_ADDR is not set)",
     )
-  const revokeToken = () =>
-    revokeRunGitTokens({
-      orgId: input.orgId,
-      conversationId: input.conversationId,
-      prefixes: [`${input.label}:`],
-    })
-  const mintRules = async () => {
-    const connectionId = input.revision.remote.connectionId
-    const names = input.workspaceRepositoryOnly
-      ? [workspaceChatGithubRepository(input.revision.remote.url) ?? []].flat()
-      : await workspaceGithubReadScope(input.orgId, input.revision)
-    const token =
-      connectionId && names.length > 0
-        ? await recordedRunGitToken({
-            orgId: input.orgId,
-            conversationId: input.conversationId,
-            label: input.label,
-            mint: () =>
-              getWorkspaceGithubReadToken(
-                input.orgId,
-                parseEnv(process.env as Record<string, string | undefined>),
-                { githubConnectionId: connectionId, repoFullNames: names },
-              ),
-          })
-        : undefined
-    return token ? githubCredentialRules(token) : []
-  }
+  const githubRules = runGithubRules(input)
   try {
     const lazy = input.github === "lazy"
     const vault = await openRunVault({
       access,
       runKey: `${input.conversationId}:${input.label}`,
       ttlSeconds: RUN_VAULT_TTL_SECONDS,
-      rules: lazy ? [] : await mintRules(),
+      rules: lazy ? [] : await githubRules.mint(),
       ...(input.unmatchedHosts ? { unmatchedHosts: input.unmatchedHosts } : {}),
     })
     let github: Promise<void> | undefined
@@ -178,9 +196,11 @@ export async function openDockerRunVault(input: {
       ...vault,
       github: () => {
         github ??= lazy
-          ? mintRules().then((rules) =>
-              rules.length > 0 ? vault.addRules(rules) : undefined,
-            )
+          ? githubRules
+              .mint()
+              .then((rules) =>
+                rules.length > 0 ? vault.addRules(rules) : undefined,
+              )
           : Promise.resolve()
         return github
       },
@@ -189,13 +209,100 @@ export async function openDockerRunVault(input: {
         // A mint that a turn started can still run: its token is recorded
         // first, so the revoke finds it.
         await github?.catch(() => undefined)
-        await revokeToken()
+        await githubRules.revoke()
       },
     }
   } catch (error) {
-    await revokeToken()
+    await githubRules.revoke()
     throw error
   }
+}
+
+/**
+ * The rules of one turn (or one prepare) in the session vault of a nitro
+ * task (ADR-082). The session vault lives as long as its task, and holds
+ * only the rules of the turn that runs: `bind` replaces the rules of the
+ * vault with the rules of this turn, and `close` replaces them with none.
+ * The channel rule of the session always stays. Before `bind`, the rules
+ * wait in this object. The GitHub rules come on first use, as in a lazy
+ * {@link openDockerRunVault}.
+ */
+export function nitroTurnVault(input: {
+  orgId: string
+  conversationId: string
+  label: string
+  revision: WorkspaceRevision
+  /** Defaults to the deployment's (`AGENT_VAULT_ADDR`). */
+  access?: AgentVaultAccess
+}): NitroTurnVault {
+  const access = input.access ?? agentVaultAccess()
+  if (!access)
+    throw new AgentVaultUnavailableError(
+      "Nitro chat sandboxes need Agent Vault (AGENT_VAULT_ADDR is not set)",
+    )
+  const githubRules = runGithubRules(input)
+  const rules = new Map<string, RunVaultRule>()
+  let sessionId: string | undefined
+  let closed = false
+  // One write at a time, in order, so that the last write holds each rule.
+  let writes: Promise<void> = Promise.resolve()
+  const write = () => {
+    const session = sessionId
+    if (!session) return Promise.resolve()
+    const next = writes.then(() =>
+      replaceSessionVaultRules(access, session, [...rules.values()]),
+    )
+    writes = next.catch(() => undefined)
+    return next
+  }
+  const addRules = async (added: RunVaultRule[]) => {
+    // A mint that ends after the turn adds nothing.
+    if (closed) return
+    for (const rule of added) rules.set(rule.name, rule)
+    await write()
+  }
+  let github: Promise<void> | undefined
+  return {
+    env: {},
+    addRules,
+    github: () => {
+      github ??= githubRules
+        .mint()
+        .then((minted) => (minted.length > 0 ? addRules(minted) : undefined))
+      return github
+    },
+    bind: async (id) => {
+      sessionId = id
+      await write()
+    },
+    close: async () => {
+      closed = true
+      await github?.catch(() => undefined)
+      rules.clear()
+      await write().catch((error: unknown) =>
+        log.warn({
+          step: "agent-vault-turn-close",
+          message: `Removing the rules of a turn from its session vault failed: ${String(error)}`,
+        }),
+      )
+      // No mint, no token: a turn that never reached GitHub revokes nothing.
+      if (github) await githubRules.revoke()
+    },
+  }
+}
+
+/** See {@link nitroTurnVault}. */
+export type NitroTurnVault = Pick<DockerRunVault, "addRules" | "github"> & {
+  /**
+   * None: the session agent gives each command the proxy env of the session
+   * vault, and writes its CA.
+   */
+  env: Record<string, never>
+  caPem?: undefined
+  /** Binds the turn to the session of its sandbox, and writes its rules. */
+  bind: (sessionId: string) => Promise<void>
+  /** Leaves only the channel rule, then revokes the GitHub token. Never throws. */
+  close: () => Promise<void>
 }
 
 /** A command that runs Git and can reach a remote. */

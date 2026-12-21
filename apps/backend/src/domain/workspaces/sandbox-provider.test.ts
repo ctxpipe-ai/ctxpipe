@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   destroyDetachedProviderSandbox,
+  discoverSandboxProvider,
   lockedSandboxProvider,
   remoteDockerHost,
 } from "./sandbox-provider.js"
@@ -27,11 +28,26 @@ describe("lockedSandboxProvider", () => {
     expect(lockedSandboxProvider({ SANDBOX_PROVIDER: " docker " })).toBe(
       "docker",
     )
+    expect(lockedSandboxProvider({ SANDBOX_PROVIDER: "nitro" })).toBe("nitro")
     expect(lockedSandboxProvider({})).toBeUndefined()
     for (const retired of ["sbx", "railway", "heroku", "vercel"])
       expect(() =>
         lockedSandboxProvider({ SANDBOX_PROVIDER: retired }),
       ).toThrow(/Unknown SANDBOX_PROVIDER/)
+  })
+})
+
+describe("discoverSandboxProvider", () => {
+  it("fails a nitro turn that misses a nitro setting, and names it", async () => {
+    vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+    vi.stubEnv("AGENT_SANDBOX_CLUSTER", "")
+    try {
+      await expect(discoverSandboxProvider(process.env)).rejects.toThrow(
+        "AGENT_SANDBOX_CLUSTER is not set",
+      )
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
 

@@ -13,7 +13,10 @@ import type { SandboxHandle } from "@tanstack/ai-sandbox"
 import { isPublicAddress } from "../../../../../shared/plain-git.js"
 import { sandboxProxyHostSchema } from "../../config/env.js"
 import { log } from "../../observability/logger.js"
-import { isOwnCallbackHost } from "./sandbox-callback-host.js"
+import {
+  isHostedSandboxProvider,
+  isOwnCallbackHost,
+} from "./sandbox-callback-host.js"
 import type { SandboxCredentialRule } from "./sandbox-credential-rules.js"
 
 /**
@@ -51,7 +54,7 @@ export type AgentVaultAccess = {
    */
   proxyHost?: string
   ownerPassword: () => Promise<string>
-  /** Hosted AgentCore only; see {@link agentCoreRules}. */
+  /** Hosted AgentCore and nitro only; see {@link agentCoreRules}. */
   agentCore?: {
     /** True for the backend's own callback name. */
     isCallbackHost: (hostname: string) => boolean
@@ -77,7 +80,7 @@ export function agentVaultAccess(
   )
   return {
     address: address.replace(/\/$/, ""),
-    ...(env.SANDBOX_PROVIDER?.trim() === "agentcore"
+    ...(isHostedSandboxProvider(env)
       ? {
           agentCore: {
             isCallbackHost: isOwnCallbackHost(env),
@@ -491,6 +494,47 @@ async function writeRunVaultRules(
       await vault.credentials?.set(credentials)
       if (options.replace) await vault.services?.replaceAll(services)
       else await vault.services?.set(services)
+    })
+  } catch (error) {
+    if (isLostVault(error)) throw new RunVaultLostError({ cause: error })
+    throw error
+  }
+}
+
+/**
+ * Replace the rules of the session vault of a nitro task with `rules`. The
+ * vault keeps its `sandbox-channel` rule: the channel is the only path to
+ * the task, and only the process that opened the channel can make that rule
+ * again. Agent Vault checked the kept rule when the channel opened it, so it
+ * is not checked again here. Throws {@link RunVaultLostError} when Agent
+ * Vault no longer has the vault.
+ */
+export async function replaceSessionVaultRules(
+  access: AgentVaultAccess,
+  sessionId: string,
+  rules: RunVaultRule[],
+): Promise<void> {
+  if (rules.some((rule) => rule.name === "sandbox-channel"))
+    throw new RunVaultRuleRefusedError(
+      "Only the channel of the session can set its sandbox-channel rule",
+    )
+  const { credentials, services } = servicesFor(
+    await agentCoreRules(access, rules),
+  )
+  try {
+    await asOwner(access, async (client) => {
+      const vault = client.vault(runVaultName(sessionId))
+      const listed = (await vault.services?.list())?.services ?? []
+      const channel = listed
+        .filter((service) => service.name === "sandbox-channel")
+        .map((service): ServiceInput => ({
+          name: "sandbox-channel",
+          host: service.host,
+          auth: service.auth,
+        }))
+      if (Object.keys(credentials).length > 0)
+        await vault.credentials?.set(credentials)
+      await vault.services?.replaceAll([...channel, ...services])
     })
   } catch (error) {
     if (isLostVault(error)) throw new RunVaultLostError({ cause: error })

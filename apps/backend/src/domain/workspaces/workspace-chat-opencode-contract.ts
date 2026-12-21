@@ -252,13 +252,13 @@ export function workspaceChatOpenCodeHomeEnv(
 export function writeWorkspaceChatOpenCodeConfig(input: {
   conversationId: string
   modelBase: string
-  isolation?: "docker" | "unsandboxed" | "agentcore"
+  isolation?: "docker" | "unsandboxed" | "agentcore" | "nitro"
 }): { homeEnv: Record<string, string>; configJson: string } {
   const configJson = `${JSON.stringify(
     workspaceChatOpenCodeConfig({
       modelBase: input.modelBase,
       proxyAddsCredentials:
-        input.isolation === "docker" || input.isolation === "agentcore",
+        input.isolation !== undefined && input.isolation !== "unsandboxed",
     }),
     null,
     2,

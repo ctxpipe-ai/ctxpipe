@@ -70,3 +70,15 @@ export function isOwnCallbackHost(
       ),
     )
 }
+
+/**
+ * True when the sandboxes of the deployment run in a hosted VPC (AgentCore or
+ * nitro): their run vaults must refuse each host that no rule names, and
+ * they reach the backend only through Agent Vault.
+ */
+export function isHostedSandboxProvider(
+  env: Record<string, string | undefined>,
+): boolean {
+  const provider = env.SANDBOX_PROVIDER?.trim()
+  return provider === "agentcore" || provider === "nitro"
+}

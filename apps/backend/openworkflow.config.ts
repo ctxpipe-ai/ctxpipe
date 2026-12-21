@@ -6,6 +6,7 @@ import { defineConfig } from "@openworkflow/cli"
 import { initDb } from "./src/db/client.js"
 import { startCrmIntakeSender } from "./src/domain/crm-intake.js"
 import { writeModelCosts } from "./src/domain/model-cost-writer.js"
+import { startNitroBroker } from "./src/domain/workspaces/nitro-runtime.js"
 import { refuseVercelSandboxRows } from "./src/domain/workspaces/sandbox-provider.js"
 import {
   checkKnowledgePlaneModelSettings,
@@ -32,6 +33,8 @@ initDb(databaseUrl)
 // Before the worker schedules or runs a job: the config throws, so the CLI
 // does not start the worker.
 await refuseVercelSandboxRows()
+// Nitro: the pool of agent tasks and its sweep (ADR-082).
+startNitroBroker()
 // The plane serves each org. Model settings that cannot reach OpenRouter
 // (planeModelsReachable) log one error here.
 checkKnowledgePlaneModelSettings()

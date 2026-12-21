@@ -17,11 +17,13 @@ import {
   agentCoreIngestSandboxProvider,
   dockerIngestSandboxProvider,
   type IngestEgress,
+  nitroIngestSandboxProvider,
   type IngestRepository,
   refreshIngestSandboxEgress,
   revokeIngestGitTokens,
 } from "../workspaces/ingest-sandbox-egress.js"
 import { ingestSandbox } from "../workspaces/ingest-sandbox.js"
+import { nitroRuntime } from "../workspaces/nitro-runtime.js"
 import { resolveRepositoryReadCredential } from "../workspaces/resolve-revision.js"
 import { sandboxFetchUrl } from "../workspaces/sandbox-credential-rules.js"
 import { postgresSandboxLocks } from "../workspaces/sandbox-lock-store.js"
@@ -49,6 +51,7 @@ import {
 import {
   agentCoreRootExec,
   dockerRootExec,
+  nitroRootExec,
   type RootExec,
 } from "./ingest-root.js"
 import {
@@ -288,17 +291,21 @@ function withShardLock<T>(
   )
 }
 
-/** The deployment's ingest provider: Docker (the default) or AgentCore. */
-function ingestIsolation(): "docker" | "agentcore" {
+/** The deployment's ingest provider: Docker (the default), AgentCore or nitro. */
+function ingestIsolation(): "docker" | "agentcore" | "nitro" {
   const isolation = lockedSandboxProvider(process.env) ?? "docker"
   assertIngestProvider(isolation)
-  return isolation === "agentcore" ? isolation : "docker"
+  return isolation === "agentcore" || isolation === "nitro"
+    ? isolation
+    : "docker"
 }
 
 type ShardBox = {
   sandbox: ReturnType<typeof ingestSandbox>
   /** Root commands in the sandbox `id`. */
   root: (id: string) => Promise<RootExec>
+  /** Nitro: the rules of a step go into the session vault of the sandbox. */
+  sessionVault?: true
 }
 
 /** The shard's sandbox; without `egress` it can only attach and destroy. */
@@ -324,6 +331,25 @@ async function shardSandbox(
       image,
       ...(signal ? { signal } : {}),
     })
+  if (isolation === "nitro") {
+    // The session vault of the task adds each credential.
+    const nitro = await nitroRuntime()
+    return {
+      sandbox: sandboxFor(
+        nitroIngestSandboxProvider({
+          orgId: target.orgId,
+          runId: target.runId,
+          shard: target.shard,
+          // As on AgentCore, the user of the handle is node.
+          sessions: nitro.provider("node"),
+          ...(egress ? { egress } : {}),
+        }),
+        "nitro-agent",
+      ),
+      root: async (id) => nitroRootExec(nitro.channel.handle(id)),
+      sessionVault: true,
+    }
+  }
   if (isolation === "agentcore") {
     // The same path as Docker: the shard's vault adds each credential.
     const runtime = agentCoreRuntime()
@@ -420,23 +446,29 @@ function shardRuntime(spec: IngestShardSpec): IngestShardRuntime {
         })
         const existing = await box.sandbox.ensureExisting()
         const existingRoot = existing ? await box.root(existing.id) : null
+        let sandboxId = existing?.id
         // A process of an earlier step must not get this step's credentials.
         if (existingRoot) await stopIngestAgentProcesses(existingRoot)
         return withShardStep({
           existingRoot,
           bundle: spec.bundle.name,
           plainGitSource: spec.source.kind === "git",
-          refresh: (fetchSource) =>
-            refreshIngestSandboxEgress({
+          refresh: async (fetchSource) => {
+            if (box.sessionVault && !sandboxId)
+              throw new Error("A nitro shard has no session for its rules")
+            await refreshIngestSandboxEgress({
               orgId: spec.orgId,
               runId: spec.runId,
               shard: spec.shard,
               egress,
               fetchSource,
-            }),
+              ...(box.sessionVault ? { sessionId: sandboxId } : {}),
+            })
+          },
           destroy: () => box.sandbox.destroy(),
           attach: async () => {
             const handle = existing ?? (await box.sandbox.ensure())
+            sandboxId = handle.id
             const root = existingRoot ?? (await box.root(handle.id))
             const agentEnv = await ingestAgentEnv(root, {
               modelProxyUrl: egress.modelProxyUrl,

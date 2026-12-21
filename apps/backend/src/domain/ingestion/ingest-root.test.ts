@@ -11,14 +11,15 @@ import { assertIngestProvider } from "./ingest-prepare.js"
  */
 
 describe("assertIngestProvider", () => {
-  it("accepts Docker and AgentCore", () => {
+  it("accepts Docker, AgentCore and nitro", () => {
     expect(() => assertIngestProvider("docker")).not.toThrow()
     expect(() => assertIngestProvider("agentcore")).not.toThrow()
+    expect(() => assertIngestProvider("nitro")).not.toThrow()
   })
 
   it("refuses ingest in unsandboxed mode", () => {
     expect(() => assertIngestProvider("local-process")).toThrow(
-      /needs a Docker or AgentCore sandbox/,
+      /needs a Docker, AgentCore or nitro sandbox/,
     )
   })
 })

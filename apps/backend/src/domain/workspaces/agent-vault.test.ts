@@ -10,6 +10,7 @@ import {
   openRunVault,
   RunVaultLostError,
   RunVaultRuleRefusedError,
+  replaceSessionVaultRules,
   setRunVaultRules,
 } from "./agent-vault.js"
 import { ingestCredentialRules } from "./ingest-sandbox-egress.js"
@@ -340,6 +341,69 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
       }),
     ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
     expect(calls.created).toBe(0)
+  })
+
+  it("gives a nitro deployment the same checks: a private host, another port and the channel name are refused before a write", async () => {
+    const address = "http://agent-vault-nitro.test"
+    const calls = agentVault(address, () =>
+      HttpResponse.json({ unmatched_host_policy: "deny" }),
+    )
+    const access = agentVaultAccess({
+      AGENT_VAULT_ADDR: address,
+      AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+      SANDBOX_PROVIDER: "nitro",
+      SANDBOX_CALLBACK_HOST: "backend.ctxpipe.test",
+    })
+    if (!access?.agentCore) throw new Error("No hosted checks for nitro")
+    const nitro: AgentVaultAccess = {
+      ...access,
+      agentCore: {
+        ...access.agentCore,
+        lookup: async (hostname) =>
+          hostname === "git.example.test" ? ["10.20.64.5"] : ["93.184.215.14"],
+      },
+    }
+    const sessionId = crypto.randomUUID()
+    await expect(
+      replaceSessionVaultRules(
+        nitro,
+        sessionId,
+        ingestCredentialRules(plainGitEgress("git.example.test"), [], {
+          fetchSource: true,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
+    await expect(
+      replaceSessionVaultRules(
+        nitro,
+        sessionId,
+        ingestCredentialRules(plainGitEgress("git.other.test", 8080), [], {
+          fetchSource: true,
+        }),
+      ),
+    ).rejects.toThrow("names port 8080")
+    // Only the channel of the session sets its rule.
+    await expect(
+      replaceSessionVaultRules(nitro, sessionId, [
+        bearerUrlRule(
+          "sandbox-channel",
+          "http://backend.ctxpipe.test:14330/sandbox-channel/v1",
+          "t",
+        ),
+      ]),
+    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
+    // A vault that forwards hosts with no rule is refused too.
+    await expect(
+      openRunVault({
+        access: nitro,
+        runKey: sessionId,
+        ttlSeconds: 60,
+        rules: [],
+        unmatchedHosts: "passthrough",
+      }),
+    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
+    expect(calls.created).toBe(0)
+    expect(calls.hosts).toEqual([])
   })
 
   it("knows the backend's own callback name under the VPC DNS suffix only for a local address", () => {

@@ -27,9 +27,9 @@ import {
   markPoolTaskHandedOff,
 } from "../../models/agent-sandbox-pool.js"
 import { runVaultName } from "./agent-vault.js"
+import type { NitroChannel } from "./nitro-channel.js"
 import { type AgentConfig, agentConfigSchema } from "./nitro-contract.js"
 import {
-  type NitroChannel,
   nitroSandboxProvider,
   nitroTarget,
   poolTick,

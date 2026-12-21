@@ -1,0 +1,98 @@
+import type { SandboxProvider } from "@tanstack/ai-sandbox"
+
+import { log } from "../../observability/logger.js"
+import {
+  type AgentVaultAccess,
+  AgentVaultUnavailableError,
+  agentVaultAccess,
+} from "./agent-vault.js"
+import { type NitroChannel, nitroChannel } from "./nitro-channel.js"
+import {
+  type NitroTarget,
+  nitroSandboxProvider,
+  nitroTarget,
+  poolTick,
+  sweepAgentTasks,
+} from "./nitro-sandboxes.js"
+import { sandboxCallbackHost } from "./workspace-chat-callback.js"
+
+/** The nitro agent sandboxes of this process (ADR-082). */
+type NitroRuntime = {
+  target: NitroTarget
+  channel: NitroChannel
+  vaultAccess: AgentVaultAccess
+  /** The provider of the sessions; `user` runs each command (default root). */
+  provider: (user?: string) => SandboxProvider
+}
+
+let runtime: Promise<NitroRuntime> | undefined
+
+/**
+ * The one nitro runtime of this process: the pool target, the channel (its
+ * server listens on port 14330 at the first `open`) and the provider. A
+ * missing setting fails the call, and the next call tries again.
+ */
+export function nitroRuntime(): Promise<NitroRuntime> {
+  runtime ??= (async (): Promise<NitroRuntime> => {
+    const env = process.env
+    const target = nitroTarget()
+    const vaultAccess = agentVaultAccess(env)
+    if (!vaultAccess)
+      throw new AgentVaultUnavailableError(
+        "Nitro agent sandboxes need Agent Vault (AGENT_VAULT_ADDR is not set)",
+      )
+    const authSecret = env.AUTH_SECRET?.trim()
+    if (!authSecret) throw new Error("Nitro agent sandboxes need AUTH_SECRET")
+    const callbackHost = await sandboxCallbackHost(env)
+    if (!callbackHost)
+      throw new Error(
+        "Nitro agent sandboxes need SANDBOX_CALLBACK_HOST or SANDBOX_CALLBACK_DNS_SUFFIX: the name of this process on the private network",
+      )
+    const channel = nitroChannel({ callbackHost, authSecret })
+    return {
+      target,
+      channel,
+      vaultAccess,
+      provider: (user) =>
+        nitroSandboxProvider({
+          target,
+          channel,
+          vaultAccess,
+          ...(user ? { user } : {}),
+        }),
+    }
+  })().catch((error: unknown) => {
+    runtime = undefined
+    throw error
+  })
+  return runtime
+}
+
+/**
+ * Starts the pool loop (each second) and the sweep (each minute) of this
+ * process when `SANDBOX_PROVIDER` is `nitro`. The backend and the worker
+ * call it at their start. A run that has not ended skips the next one. The
+ * timers do not keep the process alive.
+ */
+export function startNitroBroker(): void {
+  if (process.env.SANDBOX_PROVIDER?.trim() !== "nitro") return
+  const every = (ms: number, step: string, run: () => Promise<void>) => {
+    let running = false
+    setInterval(() => {
+      if (running) return
+      running = true
+      void run()
+        .catch((error: unknown) => log.error({ step, error }))
+        .finally(() => {
+          running = false
+        })
+    }, ms).unref()
+  }
+  every(1000, "agent-sandbox.pool-tick-failed", async () =>
+    poolTick((await nitroRuntime()).target),
+  )
+  every(60_000, "agent-sandbox.sweep-failed", async () => {
+    const { target, channel, vaultAccess } = await nitroRuntime()
+    await sweepAgentTasks(target, { channel, vaultAccess })
+  })
+}
