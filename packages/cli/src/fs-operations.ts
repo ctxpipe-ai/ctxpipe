@@ -127,10 +127,11 @@ function writeFileInPlace(
 /**
  * Write `content` into the open file: the new text, filled with blanks up to
  * the old length, from the start of the file, and then a cut to the new
- * text. POSIX makes one write to a regular file atomic for a reader, so a
- * reader in another process sees the old text, the new text, or the new text
- * with blanks at the end, which parse the same. A short write continues from
- * where it stopped.
+ * text. POSIX makes one write to a regular file atomic for a reader, so when
+ * the first call writes all of it, a reader in another process sees the old
+ * text, the new text, or the new text with blanks at the end, which parse the
+ * same. Only a short call (a full disk or a signal) can show a mix of the two
+ * texts until the next call completes it.
  */
 function writeOpenFile(fd: number, content: string): void {
   const text = Buffer.from(content, "utf8")
