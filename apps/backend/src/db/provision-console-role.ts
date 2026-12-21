@@ -35,6 +35,9 @@ const READ_VIEWS: Record<string, string> = {
   milestones: `SELECT user_id, source AS milestone, occurred_at FROM public.crm_intake_outbox WHERE source IN (${CRM_MILESTONES.map((m) => `'${m}'`).join(", ")})`,
   // USD for each organization, hour and stage (CTX-2153). It holds no user.
   organization_model_costs: `SELECT org_id AS organization_id, hour, stage, sum(cost_usd) AS cost_usd FROM public.organization_model_costs GROUP BY org_id, hour, stage`,
+  // One row for each secondary account of a group (ADR-074 decision 8). The
+  // primary has no row of its own. Only `admin.link-accounts` changes it.
+  account_links: `SELECT primary_user_id, user_id, linked_at FROM public.account_links`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */
