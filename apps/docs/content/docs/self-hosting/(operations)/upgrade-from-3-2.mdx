@@ -102,6 +102,17 @@ passes.
    the provider and the model of each one. See
    [Model configuration](/docs/self-hosting/models) and
    [Decision model](/docs/self-hosting/models#decision-model).
+   - Docker Compose: set `MODEL_PROVIDER`. In 4.0.0, no model setting points
+     at OpenRouter by default: `MODEL_PROVIDER` has no default, and
+     `openai-like` has no default URL and no default model names. With
+     `openai-like` or `azure`, also set `MODEL_PROVIDER_URL` and
+     `MODEL_FAST_NAME`. Did your 3.2.0 install leave `MODEL_PROVIDER` unset
+     and send its calls to OpenRouter? Then set `MODEL_PROVIDER=openrouter`,
+     which also turns on the OpenRouter fallback models, the prompt cache and
+     the reasoning flags. To keep the 3.2.0 behavior exactly, set
+     `MODEL_PROVIDER=openai-like` and
+     `MODEL_PROVIDER_URL=https://openrouter.ai/api/v1`.
+     `bedrock` and `openrouter` keep their default tier models.
    - Pick the provider of the decision model: `openai` (or an
      OpenAI-compatible server), `gemini`, or `openrouter`. Put its API key in
      Secrets Manager (AWS CDK) or in `.env` (Docker Compose). For an
@@ -109,14 +120,16 @@ passes.
      `decisionModel.baseUrl` on AWS CDK, `DECISION_MODEL_URL` on Docker
      Compose. Without it, the decision calls, their key and the Workspace
      text go to OpenAI. Each install
-     must set the decision model, except an install whose model provider is
-     on OpenRouter: it has a default decision model through the same key. On
+     must set the decision model, except an install whose model settings
+     choose OpenRouter: when it sets none, the decision model is Jev through
+     the same key. On
      AWS CDK, that is an `openai-like` provider whose `baseUrl` is on
      `openrouter.ai`. On Docker Compose, it is `MODEL_PROVIDER=openrouter`, or
      `openai-like` with a `MODEL_PROVIDER_URL` on `openrouter.ai`. In 4.0.0,
      `cdk synth` fails when the stack needs `decisionModel` and has none.
      When your Docker Compose install must set the decision model, set
-     `DECISION_MODEL_PROVIDER` and `DECISION_MODEL_API_KEY`.
+     `DECISION_MODEL_PROVIDER` and `DECISION_MODEL_API_KEY`. A
+     `DECISION_MODEL_API_KEY` alone does not select a decision model.
    - The decision model gets the search text and the section text. On
      Bedrock, this text goes to the provider of `decisionModel`, outside
      Bedrock.
@@ -125,7 +138,7 @@ passes.
      Cohere Embed v4 and Amazon Nova 2 Lite. Each chat tier must now be an
      OpenAI model. A tier such as an Anthropic model makes each chat turn
      fail. Change these tiers, or remove `models` to use the defaults.
-   - Do you use the default decision model of OpenRouter, and do you set
+   - Is Jev your decision model, and do you set
      `MODEL_PROVIDER_ALLOWLIST` (AWS CDK: `providerAllowlist`)? Then add
      `typesafe` to the list.
 6. **AWS CDK: ask for SES production access.** After the upgrade, each user
@@ -181,7 +194,7 @@ passes.
    [Before you upgrade](#before-you-upgrade). Each `bedrock` install, and each
    `openai-like` install whose `baseUrl` is not on `openrouter.ai`, must add
    it. Without it, `cdk synth` fails with "The model settings cannot serve the
-   knowledge plane (no-decision-key)". Set the provider and the key of the
+   knowledge plane (no-decision-model)". Set the provider and the key of the
    decision model that you picked, for example:
 
    ```ts
@@ -238,7 +251,10 @@ for the next try.
    to `docker compose exec postgres …`. Postgres has no host port now.
 5. Check `.env`. `POSTGRES_PASSWORD` is now also the password of the role
    `ctxpipe_app`. You do not have to set the ClickHouse passwords: the new
-   service `clickhouse-secrets` generates them at the first start.
+   service `clickhouse-secrets` generates them at the first start. Set
+   `MODEL_PROVIDER` and the other model settings of step 5 of
+   [Before you upgrade](#before-you-upgrade): no model setting has an
+   OpenRouter default now.
 6. Make the Ed25519 key pair of the codesearch tokens, and set
    `CODESEARCH_TOKEN_PRIVATE_KEY` and `CODESEARCH_TOKEN_PUBLIC_KEYS` in
    `.env` (see [Start the stack](/docs/self-hosting/deployment/docker#start-the-stack)).

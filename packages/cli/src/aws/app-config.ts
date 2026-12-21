@@ -2,6 +2,7 @@
 // `ctxpipe aws init` writes (ADR-076 decision 2.1). The other `aws` commands,
 // the release test and the eval read it. It holds no secret.
 
+import { createHash } from "node:crypto"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { isIPv4 } from "node:net"
 import { join } from "node:path"
@@ -10,6 +11,30 @@ export const appConfigFile = "ctxpipe.aws.json"
 
 export const sizes = ["small", "medium", "large"] as const
 export type AppSize = (typeof sizes)[number]
+
+/** The decision model providers of `@ctxpipe/aws-cdk` (`decisionModel.provider`). */
+export const decisionProviders = ["openai", "gemini", "openrouter"] as const
+export type DecisionProvider = (typeof decisionProviders)[number]
+
+/**
+ * The decision model of the knowledge plane, as the user chose it at init.
+ * Bedrock has no decision model, so each app sets one. No provider is the
+ * default (CTX-2079). The key is a secret, never in this file.
+ */
+export interface AppDecisionModel {
+  provider: DecisionProvider
+  /** The model ID; absent for the default model of the provider. */
+  model?: string
+  /** The base URL, for example of an OpenAI-compatible server. */
+  baseUrl?: string
+}
+
+/**
+ * A model ID: no space and no brace, so it cannot be a CloudFormation
+ * dynamic reference (`{{resolve:…}}`) that would put a secret in the task
+ * environment.
+ */
+export const modelIdPattern = /^[^\s{}]+$/
 
 /** An AWS profile name. Fix commands put it in a shell command, so it holds no shell character. */
 export const profileName = /^[A-Za-z0-9_.+@-]+$/
@@ -35,6 +60,7 @@ export interface AwsAppConfig {
   network?: AppNetwork
   /** The IPv4 CIDRs that the load balancer admits; absent for all addresses. */
   allowedCidrs?: string[]
+  decisionModel: AppDecisionModel
 }
 
 /** A subnet of the VPC, with what `cdk synth` needs to import it without a lookup. */
@@ -61,10 +87,25 @@ export interface AppNetwork {
   privateSubnets: AppSubnet[]
 }
 
-/** The Secrets Manager secret that holds the decision-model (OpenRouter) key. */
-export function decisionKeySecretName(stackName: string): string {
-  return `ctxpipe/${stackName}/decision-model-api-key`
+/**
+ * The Secrets Manager secret of the decision-model key. Its name
+ * holds the provider and a hash of the base URL, so that a change of either
+ * needs a new key: the key of one endpoint never goes to another.
+ * `bin/app.ts` makes the same name at synth (app-template.ts).
+ */
+export function decisionKeySecretName(
+  stackName: string,
+  model: Pick<AppDecisionModel, "provider" | "baseUrl">,
+): string {
+  const endpoint = model.baseUrl
+    ? `-${createHash("sha256").update(model.baseUrl).digest("hex").slice(0, 32)}`
+    : ""
+  return `ctxpipe/${stackName}/decision-model-api-key/${model.provider}${endpoint}`
 }
+
+/** The secret of the decision-model key in a text for a person, before init names it. */
+export const decisionKeySecretPlaceholder =
+  "ctxpipe/<stack name>/decision-model-api-key/<provider>, with -<hash> of the base URL when you gave --decision-base-url (doctor names it)"
 
 /**
  * What the user does to give the decision-model key. The user enters the
@@ -73,7 +114,7 @@ export function decisionKeySecretName(stackName: string): string {
  * same text.
  */
 export function decisionKeyAdvice(secretName: string): string {
-  return `Make an API key at openrouter.ai. Put it in AWS Secrets Manager at ${secretName} (in the AWS console), or export OPENROUTER_API_KEY in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.`
+  return `Make an API key at the provider of the decision model that you chose (--decision-provider of init). Put it in AWS Secrets Manager in the secret ${secretName}, in the AWS console or in a terminal of your own. Do not paste the key into this chat, and do not type it in a command that I run.`
 }
 
 /** Reads `ctxpipe.aws.json` of an app folder. Gives undefined when the file is not there; throws for a file that is not valid. */
@@ -154,6 +195,7 @@ function parseAppConfig(raw: unknown, source: string): AwsAppConfig {
     value.network === undefined
       ? undefined
       : parseNetwork(value.network, source)
+  const decisionModel = parseDecisionModel(value.decisionModel, source)
   return {
     stackName: text("stackName"),
     region: text("region"),
@@ -165,6 +207,63 @@ function parseAppConfig(raw: unknown, source: string): AwsAppConfig {
     ...(certificateArn ? { certificateArn } : {}),
     ...(network ? { network } : {}),
     ...(allowedCidrs ? { allowedCidrs: allowedCidrs as string[] } : {}),
+    decisionModel,
+  }
+}
+
+function parseDecisionModel(raw: unknown, source: string): AppDecisionModel {
+  const value = (
+    typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}
+  ) as Record<string, unknown>
+  const provider = value.provider
+  if (
+    typeof provider !== "string" ||
+    !(decisionProviders as readonly string[]).includes(provider)
+  )
+    throw new Error(
+      `${source}: "decisionModel.provider" must be one of ${decisionProviders.join(", ")}. Give it with --decision-provider of ctxpipe aws init.`,
+    )
+  const optional = (key: "model" | "baseUrl"): string | undefined => {
+    const field = value[key]
+    if (field === undefined) return undefined
+    if (typeof field !== "string" || field.trim() === "")
+      throw new Error(
+        `${source}: "decisionModel.${key}" must be a non-empty string`,
+      )
+    return field
+  }
+  const model = optional("model")
+  const baseUrl = optional("baseUrl")
+  if (baseUrl !== undefined && !isPlainHttpsUrl(baseUrl))
+    throw new Error(
+      `${source}: "decisionModel.baseUrl" must be an HTTPS URL with no user, password, query, space or brace`,
+    )
+  if (model !== undefined && !modelIdPattern.test(model))
+    throw new Error(
+      `${source}: "decisionModel.model" must be a model ID with no space and no brace`,
+    )
+  return {
+    provider: provider as DecisionProvider,
+    ...(model ? { model } : {}),
+    ...(baseUrl ? { baseUrl } : {}),
+  }
+}
+
+/**
+ * True for an HTTPS URL with no user, no password and no query: a key
+ * goes to Secrets Manager, never into ctxpipe.aws.json or the task env.
+ * It has no space and no brace, so it cannot hold a CloudFormation dynamic
+ * reference.
+ */
+export function isPlainHttpsUrl(value: string): boolean {
+  if (/[\s{}]/.test(value)) return false
+  try {
+    const url = new URL(value)
+    return (
+      url.protocol === "https:" && !url.username && !url.password && !url.search
+    )
+  } catch {
+    return false
   }
 }
 

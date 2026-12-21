@@ -55,7 +55,6 @@ interface AppProps {
   }
   loadBalancer?: { allowedCidrs: string[] }
   modelProvider: { kind: "bedrock" }
-  decisionModel: { provider: "openrouter" }
 }
 
 function propsOf(config: AwsAppConfig): AppProps {
@@ -88,7 +87,6 @@ function propsOf(config: AwsAppConfig): AppProps {
       ? { loadBalancer: { allowedCidrs: config.allowedCidrs } }
       : {}),
     modelProvider: { kind: "bedrock" },
-    decisionModel: { provider: "openrouter" },
   }
 }
 

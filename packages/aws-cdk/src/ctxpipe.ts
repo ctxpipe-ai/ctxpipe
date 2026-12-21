@@ -238,7 +238,7 @@ export class CtxPipe extends Construct {
       dataPlane: dataPlane.resources,
       databaseName: defaults.databaseName,
       modelProviderApiKey: resolvedModel.consumerApiKey,
-      decisionModelApiKey: props.decisionModel?.apiKey,
+      decisionModel: props.decisionModel,
       email,
       connectorSecrets: props.connectorSecrets,
       knowledgeStore: knowledgeStore.resources,

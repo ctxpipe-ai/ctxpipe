@@ -109,9 +109,6 @@ An `openai-like` provider must also set `decisionModel` (see
 except when its `baseUrl` is on `openrouter.ai`. With a `baseUrl` on
 `openrouter.ai`, `providerAllowlist` can limit the OpenRouter providers of
 each call (see [the `modelProvider` union](/docs/self-hosting/deployment/aws-reference#modelprovider-union)).
-Set `models.embedding` for a provider that is not OpenRouter. Without it, the
-backend uses `openai/text-embedding-3-large`, a model ID of OpenRouter that
-other providers do not know.
 
 ### Amazon Bedrock (task role)
 
@@ -144,7 +141,7 @@ new CtxPipe(stack, "CtxPipe", {
 
 ### Decision model of the knowledge plane
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. Set it with `decisionModel`: pick the provider (`openai` or an OpenAI-compatible server, `gemini`, or `openrouter`), and give its key. For an OpenAI-compatible server that is not OpenAI, also set `baseUrl`. Without it, the decision calls and their key go to OpenAI. Each install must set it, except an `openai-like` `modelProvider` whose `baseUrl` is on `openrouter.ai`: that install has a default decision model through the same key. Else `cdk synth` fails, and the message names the props to change.
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. Set it with `decisionModel`: pick the provider (`openai` or an OpenAI-compatible server, `gemini`, or `openrouter`), and give its key. For an OpenAI-compatible server that is not OpenAI, also set `baseUrl`. Without it, the decision calls and their key go to OpenAI. Each install must set it, except an `openai-like` `modelProvider` whose `baseUrl` is on `openrouter.ai`: when that install omits it, the decision model is Jev through the same key. Else `cdk synth` fails, and the message names the props to change.
 
 The embeddings and the image reading of a Bedrock install stay on Bedrock. The embedding model is Cohere Embed v4 in a US or EU region, with up to 96 texts in each call. In another region, it is Titan Text Embeddings V2. Enable both models in the Amazon Bedrock console of the stack region. The default image model is Amazon Nova 2 Lite through the inference profile of the geography in a US or EU region (`us.amazon.nova-2-lite-v1:0`), and GPT-6.1 Terra through the geographic inference profile in another region. A geographic profile can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
 
@@ -182,8 +179,7 @@ and
 `decisionApiKeySecretArn` (the ARN of the Secrets Manager secret that holds
 its API key). The ARN in `cdk.json` is a placeholder: give the ARN of your
 secret with `-c decisionApiKeySecretArn`. Set `-c decisionProvider` to the
-provider of that key. Without it, the example uses the value of `cdk.json`
-(`openrouter`), and sends the key and the Workspace text to OpenRouter.
+provider of that key. It has no default: without it, `cdk synth` fails.
 `auroraEngineVersion`
 is only for an older version whose pinned Aurora minor AWS no longer offers
 for a new cluster. The README of the example lists each value:

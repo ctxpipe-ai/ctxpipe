@@ -3,9 +3,6 @@ import { chat } from "@tanstack/ai"
 import { oneShotThreadId } from "../../lib/oneShotThreadId.js"
 import { fallbackCommitSubject } from "./write-jobs.js"
 
-/** Small model, chosen in code — not an operator env. */
-export const COMMIT_SUBJECT_MODEL = "anthropic/claude-haiku-4-5"
-
 export function commitSubjectPrompt(input: {
   repoName: string
   trigger?: string
@@ -28,8 +25,11 @@ export async function invokeCommitSubjectModel(
   prompt: string,
 ): Promise<string> {
   const { getModel } = await import("../../retrieval/services/modelProvider.js")
+  // The fast tier of the operator's provider: a model ID in code would
+  // point at one provider (CTX-2079).
+  // A low effort keeps a reasoning model of the tier inside the deadline.
   const model = getModel("fast", {
-    model: COMMIT_SUBJECT_MODEL,
+    effort: "low",
     name: "workspace.commit-subject",
   })
   const cancellation = new AbortController()

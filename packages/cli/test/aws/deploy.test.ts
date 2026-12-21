@@ -75,22 +75,6 @@ let stackEventReads: number
 function deployHandlers() {
   const host = (name: string) => `https://${name}.${REGION}.amazonaws.com/`
   return [
-    http.post(host("secretsmanager"), async ({ request }) => {
-      if (target(request) !== "CreateSecret") return
-      const input = (await request.clone().json()) as Record<string, unknown>
-      writes.push({ call: "secretsmanager:CreateSecret", input })
-      if (world.secret)
-        return jsonError(
-          {
-            status: 400,
-            type: "ResourceExistsException",
-            message: "exists",
-          },
-          "application/x-amz-json-1.1",
-        )
-      world.secret = { value: String(input.SecretString), readable: true }
-      return json({ ARN: "arn:secret", Name: input.Name })
-    }),
     http.post(host("acm"), async ({ request }) => {
       if (target(request) !== "RequestCertificate") return
       const input = (await request.clone().json()) as Record<string, unknown>
@@ -236,7 +220,7 @@ beforeEach(() => {
     "AWS_PROFILE",
     "AWS_REGION",
     "AWS_DEFAULT_REGION",
-    "OPENROUTER_API_KEY",
+    "DECISION_MODEL_API_KEY",
     "FAKE_CDK_FAIL",
     "FAKE_CDK_OUTPUTS",
   ])
@@ -312,7 +296,10 @@ describe("ctxpipe aws deploy", () => {
     [
       "needs_person",
       (w: World) => {
+        // CTX-2079: no command copies the key of the environment into the
+        // secret, so the person puts it there.
         w.secret = undefined
+        vi.stubEnv("DECISION_MODEL_API_KEY", GOOD_KEY)
       },
       "decision.key",
       2,
@@ -329,23 +316,13 @@ describe("ctxpipe aws deploy", () => {
     },
   )
 
-  it("does each byDeploy fix in order, then deploys; it never prints the key", async () => {
-    world.secret = undefined
-    vi.stubEnv("OPENROUTER_API_KEY", GOOD_KEY)
+  it("does each byDeploy fix in order, then deploys", async () => {
     world.ses.production = false
     world.bootstrapVersion = undefined
 
-    const { output, progress, statuses } = await deploy()
+    const { output, statuses } = await deploy()
 
     expect(writes).toEqual([
-      {
-        call: "secretsmanager:CreateSecret",
-        input: expect.objectContaining({
-          Name: "ctxpipe/Ctxpipe/decision-model-api-key",
-          SecretString: GOOD_KEY,
-          Tags: [{ Key: "ctxpipe:stack", Value: "Ctxpipe" }],
-        }),
-      },
       {
         call: "sesv2:CreateEmailIdentity",
         input: {
@@ -356,17 +333,13 @@ describe("ctxpipe aws deploy", () => {
     ])
     expect(cdkCalls()).toEqual(["cdk bootstrap", deployArgs])
     expect(statuses).toMatchObject({
-      "deploy.decisionKey": "pass",
       "deploy.sesAdmin": "warn",
       "deploy.bootstrap": "pass",
-      // The second doctor run tests the new secret.
       "decision.key": "pass",
       "cdk.deploy": "pass",
     })
     const admin = output.checks.find((c) => c.id === "deploy.sesAdmin")
     expect(admin?.fix?.say).toContain("verification link")
-    expect(JSON.stringify(output)).not.toContain(GOOD_KEY)
-    expect(progress.join("\n")).not.toContain(GOOD_KEY)
   })
 
   it("makes no SES identity for an admin address in the sender domain", async () => {
@@ -378,30 +351,25 @@ describe("ctxpipe aws deploy", () => {
     expect(statuses["cdk.deploy"]).toBe("pass")
   })
 
-  it("stops when a fix fails, and does not print the key in the error", async () => {
-    world.secret = undefined
-    vi.stubEnv("OPENROUTER_API_KEY", GOOD_KEY)
+  it("stops when a fix fails", async () => {
+    world.ses.production = false
     server.use(
       http.post(
-        `https://secretsmanager.${REGION}.amazonaws.com/`,
-        ({ request }) =>
-          target(request) === "CreateSecret"
-            ? jsonError(
-                {
-                  status: 400,
-                  type: "AccessDeniedException",
-                  message: `not authorized to create a secret with ${GOOD_KEY}`,
-                },
-                "application/x-amz-json-1.1",
-              )
-            : undefined,
+        `https://email.${REGION}.amazonaws.com/v2/email/identities`,
+        () =>
+          HttpResponse.json(
+            { message: "not authorized" },
+            {
+              status: 403,
+              headers: { "x-amzn-errortype": "AccessDeniedException" },
+            },
+          ),
       ),
     )
     const { output, statuses } = await deploy()
-    expect(statuses["deploy.decisionKey"]).toBe("fail")
+    expect(statuses["deploy.sesAdmin"]).toBe("fail")
     expect(exitCodeOf(output.checks)).toBe(1)
     expect(cdkCalls()).toEqual([])
-    expect(JSON.stringify(output)).not.toContain(GOOD_KEY)
   })
 
   it("on a failed deploy, reads the evidence before the rollback removes it, and maps the known cause to its check", async () => {

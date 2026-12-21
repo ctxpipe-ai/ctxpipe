@@ -7,7 +7,10 @@ import { initDb } from "./src/db/client.js"
 import { startCrmIntakeSender } from "./src/domain/crm-intake.js"
 import { writeModelCosts } from "./src/domain/model-cost-writer.js"
 import { refuseVercelSandboxRows } from "./src/domain/workspaces/sandbox-provider.js"
-import { checkKnowledgePlaneModelSettings } from "./src/knowledge-plane/model-settings.js"
+import {
+  checkKnowledgePlaneModelSettings,
+  checkModelSettings,
+} from "./src/knowledge-plane/model-settings.js"
 import { createLogger, flushEvlog, log } from "./src/observability/logger.js"
 import { shutdownOtel } from "./src/observability/otel.js"
 import { parseOpenWorkflowConcurrency } from "./src/openworkflow/codesearchCapacity.js"
@@ -32,6 +35,8 @@ await refuseVercelSandboxRows()
 // The plane serves each org. Model settings that cannot reach OpenRouter
 // (planeModelsReachable) log one error here.
 checkKnowledgePlaneModelSettings()
+// A model setting with no default for the chosen provider logs its name.
+checkModelSettings()
 // Queue depth for the dashboard (OTel). A hosted deployment sets
 // DEPLOYMENT_ENVIRONMENT and also gets the CloudWatch EMF line that its
 // worker autoscaling reads; self-host leaves it unset.

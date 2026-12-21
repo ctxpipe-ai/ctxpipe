@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
+import { decisionKeySecretName } from "../../src/aws/app-config.js"
 import { appTs } from "../../src/aws/app-template.js"
 
 /*
@@ -42,6 +43,9 @@ exports.CtxPipe = class CtxPipe {
       privateSubnets: network && subnets(network.privateSubnets),
       allowedCidrs: loadBalancer?.allowedCidrs,
       size: props.size,
+      decisionModel: [props.decisionModel.provider, props.decisionModel.model, props.decisionModel.baseUrl],
+      decisionKey: require("aws-cdk-lib").Stack.of(scope).resolve(props.decisionModel.apiKey),
+      modelProvider: props.modelProvider.kind,
     }))
   }
 }
@@ -53,14 +57,27 @@ const base = {
   domain: "ctxpipe.example.com",
   adminEmail: "admin@example.com",
   size: "small",
+  decisionModel: {
+    provider: "gemini",
+  },
 }
 
 function synthProps(config: Record<string, unknown>) {
+  const run = runApp(config)
+  expect(run.stderr).toBe("")
+  expect(run.status).toBe(0)
+  return JSON.parse(readFileSync(run.out, "utf8"))
+}
+
+function runApp(
+  config: Record<string, unknown>,
+  edit: (json: string) => string = (json) => json,
+) {
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-aws-app-"))
   mkdirSync(join(dir, "bin"))
   mkdirSync(join(dir, "node_modules/@ctxpipe/aws-cdk"), { recursive: true })
   writeFileSync(join(dir, "package.json"), '{"type":"module"}')
-  writeFileSync(join(dir, "ctxpipe.aws.json"), JSON.stringify(config))
+  writeFileSync(join(dir, "ctxpipe.aws.json"), edit(JSON.stringify(config)))
   writeFileSync(join(dir, "bin/app.ts"), appTs)
   writeFileSync(
     join(dir, "node_modules/@ctxpipe/aws-cdk/package.json"),
@@ -90,9 +107,7 @@ function synthProps(config: Record<string, unknown>) {
       CDK_DEFAULT_ACCOUNT: "111122223333",
     },
   })
-  expect(run.stderr).toBe("")
-  expect(run.status).toBe(0)
-  return JSON.parse(readFileSync(out, "utf8"))
+  return { ...run, out }
 }
 
 describe("bin/app.ts of ctxpipe aws init", () => {
@@ -107,7 +122,55 @@ describe("bin/app.ts of ctxpipe aws init", () => {
       domainName: "ctxpipe.example.com",
       hostedZone: ["Z0FAKEZONE", "example.com"],
       size: "small",
+      decisionModel: ["gemini", null, null],
+      decisionKey:
+        "{{resolve:secretsmanager:ctxpipe/Ctxpipe/decision-model-api-key/gemini:SecretString:::}}",
+      modelProvider: "bedrock",
     })
+  })
+
+  // CTX-2079: the app writes the decision model that the user chose, not a
+  // default provider.
+  it("gives the decision model of the config", () => {
+    const props = synthProps({
+      ...base,
+      hostedZoneId: "Z0FAKEZONE",
+      hostedZoneName: "example.com",
+      decisionModel: {
+        provider: "openai",
+        model: "gpt-6-luna",
+        baseUrl: "https://models.example.com/v1",
+      },
+    })
+    expect(props.decisionModel).toEqual([
+      "openai",
+      "gpt-6-luna",
+      "https://models.example.com/v1",
+    ])
+    // CTX-2079: the key of one endpoint never goes to another. The secret
+    // follows the provider and the endpoint of the config at each synth.
+    expect(props.decisionKey).toContain(
+      `secretsmanager:${decisionKeySecretName("Ctxpipe", {
+        provider: "openai",
+        baseUrl: "https://models.example.com/v1",
+      })}:`,
+    )
+  })
+
+  // CTX-2079: a dynamic reference would put a secret where a plain setting goes.
+  it("refuses a CloudFormation dynamic reference in the config, also behind JSON escapes", () => {
+    const run = runApp(
+      {
+        ...base,
+        decisionModel: {
+          provider: "openai",
+          model: "BRACESresolve:secretsmanager:other-key:SecretString}}",
+        },
+      },
+      (json) => json.replace("BRACES", "\\u007b\\u007b"),
+    )
+    expect(run.status).not.toBe(0)
+    expect(run.stderr).toContain("dynamic reference")
   })
 
   it("gives the VPC, its subnets with their CIDRs, the certificate and the CIDRs of a bring-your-own config, with no zone", () => {
@@ -156,6 +219,10 @@ describe("bin/app.ts of ctxpipe aws init", () => {
       ],
       allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"],
       size: "small",
+      decisionModel: ["gemini", null, null],
+      decisionKey:
+        "{{resolve:secretsmanager:ctxpipe/Ctxpipe/decision-model-api-key/gemini:SecretString:::}}",
+      modelProvider: "bedrock",
     })
   })
 })

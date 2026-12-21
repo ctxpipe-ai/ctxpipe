@@ -1,5 +1,5 @@
 // A fake AWS account for the doctor and deploy tests: msw handlers for each AWS API,
-// public DNS and OpenRouter call that doctor makes, driven by one state
+// and each public DNS lookup that doctor makes, driven by one state
 // object. The defaults are an account where each check passes.
 
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -51,9 +51,7 @@ export interface World {
   auroraVersions: { version: string; status: string }[]
   secret?: { value: string; readable: boolean }
   describeSecretDenied?: boolean
-  /** The credit left of each OpenRouter key that is valid. */
-  openRouterKeys: Record<string, number | null>
-  /** Each AWS operation, and each call to OpenRouter and public DNS. */
+  /** Each AWS operation, and each public DNS lookup. */
   calls: string[]
   /** The access key id that signed each Route 53 zone list. */
   zoneListKeys: string[]
@@ -172,7 +170,6 @@ export function healthyWorld(): World {
     },
     auroraVersions: [{ version: "16.13", status: "available" }],
     secret: { value: GOOD_KEY, readable: true },
-    openRouterKeys: { [GOOD_KEY]: 12.5 },
     calls: [],
     zoneListKeys: [],
     vpcs: [
@@ -639,21 +636,6 @@ export function awsHandlers(world: World) {
         },
       })
     }),
-
-    http.get("https://openrouter.ai/api/v1/key", ({ request }) => {
-      world.calls.push("openrouter:key")
-      const key =
-        request.headers.get("authorization")?.replace(/^Bearer /, "") ?? ""
-      if (!(key in world.openRouterKeys))
-        return HttpResponse.json({ error: { code: 401 } }, { status: 401 })
-      return HttpResponse.json({
-        data: {
-          label: "k",
-          limit: 20,
-          limit_remaining: world.openRouterKeys[key],
-        },
-      })
-    }),
   ]
 }
 
@@ -679,7 +661,6 @@ const needs = (props, target) => ({
     knowledgeEmbedding: "us.cohere.embed-v4:0",
     bedrockModelIds: ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"],
   },
-  decisionModel: { provider: props.decisionModel.provider },
   auroraPostgresVersion: "16.13",
   cdkBootstrapVersion: 6,
   quotas: [
@@ -717,6 +698,9 @@ export function writeApp(dir: string, config: Record<string, unknown> = {}) {
       size: "small",
       hostedZoneId: ZONE_ID,
       hostedZoneName: ZONE_NAME,
+      decisionModel: {
+        provider: "openrouter",
+      },
       ...config,
     }),
   )

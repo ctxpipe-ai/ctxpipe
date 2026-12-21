@@ -1,14 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import {
-  COMMIT_SUBJECT_MODEL,
-  commitSubjectPrompt,
-  generateCommitSubject,
-} from "./commit-subject.js"
+import { commitSubjectPrompt, generateCommitSubject } from "./commit-subject.js"
 
 describe("commit subject", () => {
-  it("uses a small in-code model and tiny file-name context", () => {
-    expect(COMMIT_SUBJECT_MODEL).toBe("anthropic/claude-haiku-4-5")
+  it("gives the model a tiny file-name context", () => {
     expect(
       commitSubjectPrompt({
         repoName: "docs",

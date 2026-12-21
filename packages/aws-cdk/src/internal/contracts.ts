@@ -17,6 +17,7 @@ import type {
 } from "../model-provider"
 import type {
   CtxPipeConnectorSecretsProps,
+  CtxPipeDecisionModelProps,
   CtxPipeLoadBalancerProps,
   CtxPipeNetworkProps,
   CtxPipeOtelProps,
@@ -251,8 +252,8 @@ export interface SecretsConstructProps {
   readonly databaseName: string
   /** OpenAI-like model provider only; Bedrock uses IAM on the task role. */
   readonly modelProviderApiKey?: cdk.SecretValue
-  /** The key of the decision model, when `decisionModel` is set. */
-  readonly decisionModelApiKey?: cdk.SecretValue
+  /** The decision model, when `decisionModel` is set: its key and where the key goes. */
+  readonly decisionModel?: CtxPipeDecisionModelProps
   readonly email: ResolvedCtxPipeEmail
   readonly connectorSecrets?: CtxPipeConnectorSecretsProps
   readonly knowledgeStore: KnowledgeStoreResources

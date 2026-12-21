@@ -27,8 +27,9 @@ describe("workspaceChatOpenCodeContract", () => {
   })
 
   it("with no MODEL_*_NAME set, picks the model that modelProvider defaults to for each tier", () => {
+    // Only OpenRouter and Bedrock have default tier models (CTX-2079).
     const env = {
-      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER: "openrouter",
       MODEL_PROVIDER_API_KEY: "sk-test",
     }
     for (const tier of ["fast", "medium", "high"] as const) {
@@ -54,12 +55,13 @@ describe("workspaceChatOpenCodeContract", () => {
 
   it("treats an empty MODEL_*_NAME as unset, as modelProvider does", () => {
     const result = workspaceChatOpenCodeContract({
-      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER: "openrouter",
       MODEL_PROVIDER_API_KEY: "sk-test",
       MODEL_FAST_NAME: "  ",
     })
     process.env = {
       ...saved,
+      MODEL_PROVIDER: "openrouter",
       MODEL_PROVIDER_API_KEY: "sk-test",
       MODEL_FAST_NAME: "  ",
     }
@@ -391,7 +393,7 @@ describe("workspaceChatOpenCodeContract", () => {
 
   it("never returns a Claude or Anthropic model id", () => {
     const result = workspaceChatOpenCodeContract({
-      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER: "openrouter",
       MODEL_PROVIDER_API_KEY: "sk-test",
     })
     expect(result.ok).toBe(true)

@@ -3,6 +3,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi"
 import { Sha256 } from "@smithy/core/checksum"
 import { SignatureV4 } from "@smithy/signature-v4"
 
+import { modelProviderUrl } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import type { AppEnv } from "../../app/env.js"
 import { observeWorkspaceChatCompletionStream } from "../../domain/workspaces/workspace-chat-model-proxy.js"
 import {
@@ -30,7 +31,7 @@ export function upstreamAuthUnavailableMessage(
   if (env.MODEL_PROVIDER === "bedrock") {
     return "ctxpipe memory proxy is not configured on this server. Ask your operator to set MODEL_PROVIDER=bedrock and grant the runtime IAM permissions to invoke Bedrock models (for example an ECS task role with bedrock:InvokeModel)."
   }
-  return "ctxpipe memory proxy is not configured on this server. Ask your operator to set MODEL_PROVIDER_API_KEY (or MODEL_PROVIDER=bedrock with IAM for Amazon Bedrock)."
+  return "ctxpipe memory proxy is not configured on this server. Ask your operator to set MODEL_PROVIDER, MODEL_PROVIDER_URL and MODEL_PROVIDER_API_KEY (or MODEL_PROVIDER=bedrock with IAM for Amazon Bedrock)."
 }
 
 export function unavailableResponse(reason: string, message: string) {
@@ -94,16 +95,18 @@ async function fetchOpenAiCompatibleUpstream(input: {
   bedrockRegion?: string
 }): Promise<
   | { ok: true; upstream: Response; target: string; startedAt: number }
-  | { ok: false; reason: "no-upstream-key" | "unreachable" }
+  | { ok: false; reason: "no-upstream-key" | "no-upstream-url" | "unreachable" }
 > {
   const apiKey = input.env.MODEL_PROVIDER_API_KEY?.trim()
   if (!apiKey && !input.bedrockRegion)
     return { ok: false, reason: "no-upstream-key" }
-  const upstreamOrigin = (
+  // Only `openrouter` has a default URL. Settings with no MODEL_PROVIDER, or
+  // `openai-like` with no URL, have no upstream (CTX-2079).
+  const configuredOrigin =
     input.origin?.trim() ||
-    input.env.MODEL_PROVIDER_URL?.trim() ||
-    "https://openrouter.ai/api/v1"
-  ).replace(/\/+$/, "")
+    modelProviderUrl(input.env.MODEL_PROVIDER, input.env.MODEL_PROVIDER_URL)
+  if (!configuredOrigin) return { ok: false, reason: "no-upstream-url" }
+  const upstreamOrigin = configuredOrigin.replace(/\/+$/, "")
   const cleanOrigin = upstreamOrigin.replace(/\/v1$/, "")
   const target = `${cleanOrigin}${input.path}`
   // The provider block goes over the provider fields of the client
@@ -276,11 +279,11 @@ export async function forwardToUpstream(
     await options?.onLostGeneration?.(held.bytes)
   }
   if (!fetched.ok) {
-    if (fetched.reason === "no-upstream-key") {
+    if (fetched.reason !== "unreachable") {
       void options?.onObservedComplete?.(503)
       return c.json(
         unavailableResponse(
-          "no-upstream-key",
+          fetched.reason,
           upstreamAuthUnavailableMessage(env),
         ),
         503,

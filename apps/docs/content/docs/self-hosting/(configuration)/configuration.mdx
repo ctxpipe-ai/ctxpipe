@@ -16,8 +16,8 @@ values as production secrets.
   uses Aurora PostgreSQL 16.
 - ClickHouse 26.10 for the knowledge store. Compose and AWS CDK both deploy
   ClickHouse.
-- A model provider: OpenRouter, Amazon Bedrock, or another
-  OpenAI-compatible API.
+- A model provider: Amazon Bedrock, an OpenAI-compatible API, or
+  OpenRouter. There is no default provider.
 - A public HTTPS origin for auth callbacks, webhooks, MCP, and Forge.
 - Optional: an SMTP provider for email.
 
@@ -80,15 +80,15 @@ behavior.
 
 | Variable | Description |
 |---|---|
-| `MODEL_PROVIDER` | Optional. `openai-like` (default), `openrouter` or `bedrock`. [Azure only works with the model proxy](/docs/self-hosting/models#azure-openai). |
+| `MODEL_PROVIDER` | Required. `openai-like`, `bedrock` or `openrouter`; there is no default. [Azure only works with the model proxy](/docs/self-hosting/models#azure-openai). |
 | `MODEL_PROVIDER_API_KEY` | API key for OpenAI-compatible providers. Omit for native Bedrock IAM. |
-| `MODEL_PROVIDER_URL` | Optional for `openai-like` and `openrouter`; required for Azure; not used by native Bedrock. |
+| `MODEL_PROVIDER_URL` | Required for `openai-like` and Azure; optional for `openrouter`; not used by native Bedrock. |
 | `MODEL_BEDROCK_AWS_REGION` | Optional explicit region for native Bedrock; otherwise use the AWS runtime region. |
-| `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME` | Optional model names per tier. |
+| `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME` | The model names per tier. `MODEL_FAST_NAME` is required for `openai-like` and Azure; `bedrock` and `openrouter` have defaults. See [LLM tiers](/docs/self-hosting/models#llm-tiers). |
 | `MODEL_EMBEDDING_NAME` | Optional embedding model ID. |
 | `MODEL_VISION_NAME` | Optional. The image model of the knowledge plane, on your model provider. It must take image input. The default depends on the provider: see [Model configuration](/docs/self-hosting/models#the-knowledge-store). |
 | `MODEL_PROVIDER_ALLOWLIST` | Optional. The OpenRouter providers that a model call can go to, separated by commas. When the decision model is Jev, the list must include `typesafe`. A bad value stops the backend at start. See [Model configuration](/docs/self-hosting/models#environment-variables). |
-| `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY` | The decision model of the knowledge plane. Required, except when the model provider is on OpenRouter: then a default decision model uses the same key. See [Decision model](/docs/self-hosting/models#decision-model). |
+| `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY` | The decision model of the knowledge plane. Required, except when the model provider is on OpenRouter: then the decision model can be Jev with the same key. See [Decision model](/docs/self-hosting/models#decision-model). |
 
 See [Model configuration](/docs/self-hosting/models) for provider-specific
 examples and embedding requirements.
@@ -114,7 +114,7 @@ The knowledge store needs:
   `MODEL_PROVIDER_API_KEY`. Azure is not supported.
 - A decision model: set `DECISION_MODEL_PROVIDER` and
   `DECISION_MODEL_API_KEY`. When the model provider is on OpenRouter, they are
-  optional: a default decision model uses the same key. See
+  optional: then the decision model is Jev with the same key. See
   [Model configuration](/docs/self-hosting/models#the-knowledge-store).
 
 | Variable | Description |

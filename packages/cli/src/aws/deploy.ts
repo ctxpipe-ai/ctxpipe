@@ -14,17 +14,9 @@ import {
   CloudFormationClient,
   DescribeStackEventsCommand,
 } from "@aws-sdk/client-cloudformation"
-import {
-  CreateSecretCommand,
-  SecretsManagerClient,
-} from "@aws-sdk/client-secrets-manager"
 import { CreateEmailIdentityCommand, SESv2Client } from "@aws-sdk/client-sesv2"
 
-import {
-  decisionKeySecretName,
-  readAppConfig,
-  writeAppConfig,
-} from "./app-config.js"
+import { readAppConfig, writeAppConfig } from "./app-config.js"
 import {
   type DeployFailure,
   deployFailure,
@@ -114,7 +106,6 @@ export async function runDeploy(
   // The fixes of the `byDeploy` warnings, in the order of ADR-076 2.3.
   const context = createContext(settings)
   const fixes: [string, () => Promise<CheckResult>][] = [
-    ["decision.key", () => makeDecisionKeySecret(context)],
     ["ses.sandbox", () => makeAdminIdentity(context, app.config.adminEmail)],
     ["dns.certificate", () => ensureCertificate(context, dir, progress)],
     ["cdk.bootstrap", () => bootstrap(context, dir, progress)],
@@ -200,46 +191,11 @@ export async function runDeploy(
 /** The tag of each resource that deploy makes, so that a sweep finds it. */
 const stackTag = { Key: "ctxpipe:stack" }
 
-const failed = (id: string, error: unknown, hide?: string): CheckResult => {
-  const message = errorText(error)
-  return {
-    id,
-    status: "fail",
-    detail: hide ? message.replaceAll(hide, "<hidden>") : message,
-  }
-}
-
-/** The secret of the decision-model key, from OPENROUTER_API_KEY. It never prints the key. */
-async function makeDecisionKeySecret(
-  context: DoctorContext,
-): Promise<CheckResult> {
-  const id = "deploy.decisionKey"
-  const name = decisionKeySecretName(context.settings.stackName)
-  const key = process.env.OPENROUTER_API_KEY?.trim() ?? ""
-  try {
-    await new SecretsManagerClient(context.aws()).send(
-      new CreateSecretCommand({
-        Name: name,
-        Description: "The OpenRouter key of the ctxpipe decision model.",
-        SecretString: key,
-        Tags: [{ ...stackTag, Value: context.settings.stackName }],
-      }),
-    )
-  } catch (error) {
-    if (errorName(error) === "ResourceExistsException")
-      return {
-        id,
-        status: "pass",
-        detail: `The secret ${name} is there already.`,
-      }
-    return failed(id, error, key)
-  }
-  return {
-    id,
-    status: "pass",
-    detail: `Made the secret ${name} from OPENROUTER_API_KEY.`,
-  }
-}
+const failed = (id: string, error: unknown): CheckResult => ({
+  id,
+  status: "fail",
+  detail: errorText(error),
+})
 
 /**
  * In the SES sandbox, SES sends only to verified addresses. Doctor marks
