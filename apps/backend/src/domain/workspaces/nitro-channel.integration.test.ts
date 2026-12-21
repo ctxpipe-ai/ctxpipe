@@ -521,6 +521,19 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect([...firstPolls.keys()]).toEqual([polled.sessionId])
   })
 
+  it("refuses a command to a session above 32 MiB of commands that the sandbox did not take", async () => {
+    const { sessionId } = await bareSession()
+    const handle = holder.handle(sessionId)
+    const data = Buffer.alloc(20 * 1024 * 1024, "x")
+    // The sandbox takes no command: the first write waits.
+    const first = handle.fs.write("/tmp/a", data).catch(() => undefined)
+    await expect(handle.fs.write("/tmp/b", data)).rejects.toThrow(
+      "too many command bytes",
+    )
+    await holder.close(sessionId)
+    await first
+  })
+
   it("refuses a command to a session with 256 open commands", async () => {
     const { sessionId } = await bareSession()
     const handle = holder.handle(sessionId)
@@ -616,7 +629,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     ).toEqual([["signal", id]])
   }, 60_000)
 
-  it("refuses a large request to a sandbox port, a compressed answer, and an answer above 64 MiB", async () => {
+  it("refuses a large request to a sandbox port, a compressed answer, an answer above 64 MiB, and a subscription above the 128 MiB of a session", async () => {
     const { sessionId, post } = await bareSession()
     const { url } = await holder.handle(sessionId).ports.connect(4096)
     const large = await fetch(`${url}/x`, {
@@ -676,7 +689,41 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     ).rejects.toThrow()
     seq = await flood(post, { id: huge.id, type: "body", mib: 72, seq, ack })
     await cut
-  }, 60_000)
+
+    // An event subscription of the OpenCode client passes 64 MiB, and ends
+    // above the 128 MiB of the open answers of the session.
+    const subscriptionAnswer = fetch(`${url}/event`)
+    const polled = await post({ wait: true, ack, seq: 0, events: [] })
+    const subscription = polled.commands.at(-1)
+    ack = subscription?.seq ?? ack
+    const id = subscription?.command.id ?? ""
+    await post({
+      wait: false,
+      ack,
+      seq: seq++,
+      events: [
+        {
+          id,
+          type: "head",
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        },
+      ],
+    })
+    const reader = (await subscriptionAnswer).body?.getReader()
+    let read = 0
+    const drained = (async () => {
+      for (;;) {
+        const next = await reader?.read()
+        if (!next || next.done) return read
+        read += next.value.byteLength
+      }
+    })().catch(() => read)
+    seq = await flood(post, { id, type: "body", mib: 135, seq, ack })
+    const total = await drained
+    expect(total).toBeGreaterThan(64 * 1024 * 1024)
+    expect(total).toBeLessThanOrEqual(128 * 1024 * 1024)
+  }, 120_000)
 
   it("kills a command above the output limit, ends an aborted command at once, and passes no redirect of a sandbox port", async () => {
     const { sessionId } = await session()

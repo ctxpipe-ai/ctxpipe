@@ -362,10 +362,15 @@ export function nitroChannel(input: {
       // ends, so a session has a limit of open commands and of the bytes of
       // the commands that it did not take yet. A kill or a cancel always
       // goes.
-      const queued = session.outbox.reduce((sum, entry) => sum + entry.bytes, 0)
+      const queued = session.outbox.reduce(
+        (sum, entry) => sum + entry.bytes,
+        Buffer.byteLength(JSON.stringify(command)),
+      )
       if (session.sinks.size >= 256 || queued > COMMAND_MAX_BYTES)
         return reject(
-          new Error("The sandbox session has too many open commands"),
+          new Error(
+            "The sandbox session has too many open commands, or too many command bytes that the sandbox did not take",
+          ),
         )
       // An abort ends the command in the sandbox too: the caller stopped
       // it, or the internal hop of the caller closed.

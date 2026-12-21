@@ -46,9 +46,9 @@ const NITRO_CAPS: SandboxCapabilities = {
 const WORKDIR = "/workspace"
 /**
  * The most output of one command that the backend takes (all its stdout and
- * stderr), and of one answer of a sandbox port (or one event of an event
- * stream). The sandbox decides how much it writes, so the backend stops a
- * command above it, with no help from the sandbox.
+ * stderr), and of one answer of a sandbox port. The sandbox decides how much
+ * it writes, so the backend stops a command above it, with no help from the
+ * sandbox.
  */
 const OUTPUT_MAX_CHARS = 64 * 1024 * 1024
 
@@ -316,6 +316,8 @@ type BridgeRoute = {
 const BRIDGE_ROUTE_IDLE_MS = 8 * 60 * 60_000
 
 const bridgeRoutes = new Map<string, BridgeRoute>()
+/** The bytes of the open answers of the sandbox ports of each session. */
+const openAnswerBytes = new Map<string, number>()
 let bridge: Promise<Server> | undefined
 
 /**
@@ -374,6 +376,7 @@ async function forward(
     }),
   )
   let failure: string | undefined
+  let answered = 0
   try {
     // A request body above the limit of a channel command is refused, and
     // the bridge keeps none of it. The rest is read and dropped, so the
@@ -401,19 +404,15 @@ async function forward(
     // A compressed answer could expand without a limit in the client.
     headers["accept-encoding"] = "identity"
     /**
-     * An event subscription of the OpenCode client: the limit is for each
-     * event. Each other answer has the limit in all. The request decides it,
-     * not a header from the sandbox: the client keeps each other answer
-     * whole, whatever its type.
+     * The OpenCode client keeps an answer, and the parts of the events of
+     * its subscription of a turn, in memory. So each answer has the output
+     * limit, and all the open answers of a session have 128 MiB together.
+     * An event subscription has only the limit of the session: the request
+     * decides that, never a header from the sandbox.
      */
     const subscription =
       request.method === "GET" &&
       ["/event", "/global/event", "/api/event"].includes(`/${rest.join("/")}`)
-    let eventStream = false
-    /** The bytes of the answer, or of its open event. */
-    let answered = 0
-    /** The last byte of the body before, for an event end across chunks. */
-    let tail = Buffer.alloc(0)
     await route
       .send(
         route.sessionId,
@@ -428,8 +427,6 @@ async function forward(
         },
         (event) => {
           if (ended) return
-          // The OpenCode client follows a redirect, and a redirect could send
-          // it, and the prompt in its body, outside the vault: none passes.
           const stopWith = (reason: string) => {
             failure = reason
             ended = true
@@ -439,35 +436,26 @@ async function forward(
             const encoding = Object.entries(event.headers).find(
               ([name]) => name.toLowerCase() === "content-encoding",
             )?.[1]
+            // The OpenCode client follows a redirect, and a redirect could
+            // send it, and the prompt in its body, outside the vault: none
+            // passes.
             if (event.status >= 300 && event.status < 400)
               stopWith("The sandbox port answered with a redirect")
             else if (encoding !== undefined && encoding !== "identity")
               stopWith("The sandbox port answered with a compressed body")
-            else {
-              eventStream =
-                subscription &&
-                event.status === 200 &&
-                Object.entries(event.headers).some(
-                  ([name, value]) =>
-                    name.toLowerCase() === "content-type" &&
-                    value.startsWith("text/event-stream"),
-                )
-              // The client gets the head at once, also of a quiet stream.
-              response.writeHead(event.status, event.headers).flushHeaders()
-            }
+            // The client gets the head at once, also of a quiet stream.
+            else response.writeHead(event.status, event.headers).flushHeaders()
           } else if (event.type === "body") {
             const data = Buffer.from(event.data, "base64")
-            // The client keeps a whole answer, or a whole event of an event
-            // stream, in memory: each has the output limit.
-            const joined = Buffer.concat([tail, data])
-            const eventEnd = eventStream ? joined.lastIndexOf("\n\n") : -1
-            answered =
-              eventEnd >= 0
-                ? joined.length - eventEnd - 2
-                : answered + data.length
-            if (data.length > 0) tail = data.subarray(-1)
-            if (answered > OUTPUT_MAX_CHARS)
-              stopWith("The sandbox port answer is above 64 MiB")
+            answered += data.length
+            const open =
+              (openAnswerBytes.get(route.sessionId) ?? 0) + data.length
+            openAnswerBytes.set(route.sessionId, open)
+            if (
+              (!subscription && answered > OUTPUT_MAX_CHARS) ||
+              open > 2 * OUTPUT_MAX_CHARS
+            )
+              stopWith("The sandbox port answer is above its limit")
             else {
               response.write(data)
               // A client that does not read: the sandbox cannot fill memory.
@@ -498,5 +486,9 @@ async function forward(
         .writeHead(502, { "content-type": "text/plain" })
         .end(String(error))
     else response.destroy(error instanceof Error ? error : undefined)
+  } finally {
+    const open = (openAnswerBytes.get(route.sessionId) ?? 0) - answered
+    if (open > 0) openAnswerBytes.set(route.sessionId, open)
+    else openAnswerBytes.delete(route.sessionId)
   }
 }
