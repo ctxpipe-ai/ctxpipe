@@ -149,6 +149,8 @@ test("Security runs on a diff that touches only agent instruction text", () => {
     ".claude/settings.json",
     ".cursor/hooks.json",
     "opencode.json",
+    ".opencode/memory-capture.md",
+    ".ai/agents/issue-tracker.md",
     ".agents/skills/code-review/critics.json",
   ])
 })
