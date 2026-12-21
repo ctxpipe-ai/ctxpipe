@@ -274,20 +274,18 @@ test("the deletion of the last entry of a package stays", () => {
   assert.doesNotMatch(notes, /Faster|cs:cli-w/)
 })
 
-test("a version PR with no markers keeps each changeset", () => {
+test("a version PR from before the markers keeps each changeset", () => {
   const dir = workspace({
     "chat-y": '---\n"@fixture/a": minor\n---\n\nfeature: **Chat:** A new pane.\n',
     "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n',
   })
-  release(dir)
-  // The commit of the changesets action from before the markers, and an edit
-  // that deletes an entry.
-  git(dir, "checkout", "-q", "changeset-release/main")
-  const file = join(dir, "packages/a/CHANGELOG.md")
-  writeFileSync(file, readFileSync(file, "utf8").replace(/ <!-- cs:[^ ]+ -->/g, ""))
-  git(dir, "commit", "-q", "--amend", "-am", "chore(release): version packages")
-  git(dir, "checkout", "-q", "main")
+  // Main before the changelog with markers, and an edit that deletes an entry.
+  const config = JSON.parse(readFileSync(join(dir, ".changeset/config.json"), "utf8"))
+  writeFileSync(join(dir, ".changeset/config.json"), JSON.stringify({ ...config, changelog: "@changesets/cli/changelog" }))
+  commitChangesets(dir, {})
+  assert.doesNotMatch(release(dir), /<!--/)
   editNotes(dir, (notes) => notes.replace(/^.*A new pane\.\n/m, ""))
+  writeFileSync(join(dir, ".changeset/config.json"), JSON.stringify(config))
   commitChangesets(dir, { "aws-z": '---\n"@fixture/a": patch\n---\n\nimprovement: **AWS CDK:** Synth is faster.\n' })
   const notes = release(dir)
   assert.match(notes, /^- \*\*Chat:\*\* A new pane\. <!-- cs:chat-y -->$/m)
@@ -295,9 +293,21 @@ test("a version PR with no markers keeps each changeset", () => {
   assert.match(notes, /^- \*\*AWS CDK:\*\* Synth is faster\. <!-- cs:aws-z -->$/m)
 })
 
+test("the deletion of each entry of a release stays", () => {
+  const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
+  release(dir)
+  editNotes(dir, (notes) => notes.replace(/^- .*<!-- cs:cli-w -->\n/m, ""))
+  release(dir)
+  release(dir)
+  git(dir, "checkout", "-q", "changeset-release/main")
+  const notes = readFileSync(join(dir, "packages/a/CHANGELOG.md"), "utf8")
+  assert.match(notes, /^## 1\.0\.1$/m)
+  assert.doesNotMatch(notes, /Faster|cs:cli-w/)
+})
+
 // The step "Find the edits of the version PR" of the Release job, as the
 // workflow runs it, with a `gh` that answers from files: the GitHub API is the
-// environment, so it is the only fake. `gh api <path> --jq <expr>` prints the
+// environment, so it is the only fake. `gh api [--paginate] <path> --jq <expr>` prints the
 // file of that path (each `/`, `?`, `&` and `=` becomes `_`) through jq, or
 // fails when there is no such file.
 function findEdits(dir, answers) {
@@ -307,7 +317,13 @@ function findEdits(dir, answers) {
   for (const [path, answer] of Object.entries(answers)) writeFileSync(join(api, path.replace(/[/?&=]/g, "_")), JSON.stringify(answer))
   writeFileSync(
     join(api, "gh"),
-    `#!/usr/bin/env bash\nset -euo pipefail\n[ "$1 $3" = "api --jq" ]\njq -r "$4" "$FAKE_GH_DIR/$(printf '%s' "$2" | tr '/?&=' '____')"\n`,
+    `#!/usr/bin/env bash
+set -euo pipefail
+[ "$1" = api ] && shift
+[ "$1" = --paginate ] && shift
+[ "$2" = --jq ]
+jq -r "$3" "$FAKE_GH_DIR/$(printf '%s' "$1" | tr '/?&=' '____')"
+`,
   )
   chmodSync(join(api, "gh"), 0o755)
   git(dir, "update-ref", "-d", "refs/version-pr/notes")
@@ -320,7 +336,7 @@ function findEdits(dir, answers) {
   return { ...result, kept }
 }
 
-test("the Release job keeps only the pushes of a release editor after the push of the changesets action", () => {
+test("the Release job keeps only the pushes of a release editor after the newest push of the changesets action", () => {
   const origin = mkdtempSync(join(tmpdir(), "carry-origin-"))
   git(origin, "init", "-q", "--bare", "-b", "main")
   const dir = workspace({ "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n' })
@@ -335,11 +351,16 @@ test("the Release job keeps only the pushes of a release editor after the push o
   const bot = git(dir, "rev-parse", "changeset-release/main")
   git(dir, "push", "-q", "origin", "changeset-release/main")
 
-  const actionCommit = { author: { login: "github-actions[bot]" }, committer: { login: "web-flow" }, commit: { verification: { verified: true } } }
+  const signed = { author: { login: "github-actions[bot]" }, committer: { login: "web-flow" }, commit: { verification: { verified: true } } }
   const push = (activity_type, before, after, login, type) => ({ activity_type, before, after, actor: { login, type } })
   const activity = "repos/acme/widgets/activity?ref=refs/heads/changeset-release/main&per_page=100"
   const roles = { "repos/acme/widgets/collaborators/an-admin/permission": { role_name: "admin" }, "repos/acme/widgets/collaborators/a-writer/permission": { role_name: "write" } }
-  const answers = (pushes) => ({ [`repos/acme/widgets/commits/${action}`]: actionCommit, [activity]: pushes.toReversed(), ...roles })
+  // The activity API gives the newest push first.
+  const answers = (pushes, commits = { [action]: signed }) => ({
+    [activity]: pushes.toReversed(),
+    ...Object.fromEntries(Object.entries(commits).map(([sha, made]) => [`repos/acme/widgets/commits/${sha}`, made])),
+    ...roles,
+  })
   const actionPush = push("force_push", main, action, "github-actions[bot]", "Bot")
 
   // A push of an admin is kept. The push of a bot after it is not.
@@ -359,13 +380,30 @@ test("the Release job keeps only the pushes of a release editor after the push o
   result = findEdits(dir, answers([actionPush, push("push", main, person, "an-admin", "User")]))
   assert.equal(result.kept, action)
 
-  // A first commit that is not the signed commit of the action keeps nothing.
-  result = findEdits(dir, { ...answers([actionPush]), [`repos/acme/widgets/commits/${action}`]: { ...actionCommit, author: { login: "an-admin" } } })
+  // A commit of the action that is not signed keeps nothing.
+  result = findEdits(dir, answers([actionPush], { [action]: { ...signed, commit: { verification: { verified: false } } } }))
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.kept, "")
 
+  // A newer push of the action replaces the older pushes: an older history
+  // that a writer pushes back is not kept.
+  commitChangesets(dir, { "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** Faster again.\n' })
+  release(dir)
+  const newer = git(dir, "rev-parse", "changeset-release/main")
+  const newerPush = push("force_push", person, newer, "github-actions[bot]", "Bot")
+  result = findEdits(dir, answers([actionPush, push("push", action, person, "an-admin", "User"), newerPush], { [newer]: signed }))
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.kept, newer)
+
+  // A version PR that main has released keeps nothing, and the job goes on.
+  git(dir, "merge", "-q", "--ff-only", "changeset-release/main")
+  result = findEdits(dir, answers([newerPush], { [newer]: signed }))
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.kept, "")
+  assert.match(result.stdout, /is released/)
+
   // An API error stops the job.
-  result = findEdits(dir, { [`repos/acme/widgets/commits/${action}`]: actionCommit })
+  result = findEdits(dir, { [activity]: [actionPush] })
   assert.notEqual(result.status, 0)
   assert.equal(result.kept, "")
 })

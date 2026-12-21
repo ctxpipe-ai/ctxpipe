@@ -112,12 +112,12 @@ const files = readdirSync("packages")
   .filter((file) => existsSync(file))
 const edited = git(["for-each-ref", "--format=%(objectname)", "refs/version-pr/notes"]).toString().trim()
 if (!edited) console.log("carry-edits: no notes of the version PR to keep")
-// The notes of the version PR, and the main commit that its first commit, the
-// commit of the changesets action, is on. Notes from before the markers have
-// no marker in that first commit: then a missing entry is not a deletion.
+// The notes of the version PR, and the main commit that they were made from.
+// Notes from before the markers come from a main commit whose changelog wrote
+// no marker: then a missing entry is not a deletion.
 const base = edited && git(["merge-base", "HEAD", edited]).toString().trim()
-const first = edited && git(["rev-list", "--reverse", "--first-parent", `${base}..${edited}`]).toString().split("\n")[0]
-const marked = edited && [...readAt(first, files).values()].some((notes) => notes && markerPattern.test(notes))
+const config = ".changeset/config.json"
+const marked = edited && String(JSON.parse(readAt(base, [config]).get(config)).changelog).includes("changelog-marker.mjs")
 const editedNotes = marked ? readAt(edited, files) : new Map()
 const publishedNotes = marked ? readAt(base, files) : new Map()
 const originals = marked ? changesetsAt(base) : new Map()

@@ -530,63 +530,64 @@ jobs:
 
       # The edits of the version PR that `pnpm ci:version` keeps (ADR-020
       # item 8, scripts/release/carry-edits.mjs). It keeps only the edits of a
-      # release editor. The first commit after main must be the signed commit
-      # of the changesets action, as in version_pr_gate, and the action must
-      # have pushed it. Each later push must add commits on the one before it,
-      # and its pusher must be a user with the admin or maintain role. The
-      # pusher comes from the activity of the branch, not from the commit, so
-      # a commit cannot give itself another author. The head of the newest
-      # such push becomes refs/version-pr/notes, which the reset of the
-      # changesets action keeps. Another push, and each push after it, is not
-      # kept. A Git or API error stops the job, so that it does not push notes
-      # with no edits.
+      # release editor, after the newest push of the changesets action to the
+      # branch. That push must be the signed commit of the action, as in
+      # version_pr_gate, on a commit of main that is not released yet. Each
+      # later push must add commits on the push before it, and its pusher must
+      # be a user with the admin or maintain role. The pusher comes from the
+      # activity of the branch, not from the commit, so a commit cannot give
+      # itself another author. The head of the newest such push becomes
+      # refs/version-pr/notes, which the reset of the changesets action keeps.
+      # Another push, and each push after it, is not kept. A Git or API error
+      # stops the job, so that it does not push notes with no edits.
       - name: Find the edits of the version PR
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          keep_nothing() {
+            echo "::warning::The version PR keeps no edit: $1."
+            exit 0
+          }
           head=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
           if [ -z "$head" ]; then
             echo "No version PR, so no edit to keep."
             exit 0
           fi
           git fetch -q origin "$head"
-          base=$(git merge-base "$GITHUB_SHA" "$head")
-          commits=$(git rev-list --reverse --first-parent "$base..$head")
-          first=${commits%%$'\n'*}
-          made=$(gh api "repos/$REPO/commits/$first" \
-            --jq '[.author.login, .committer.login, .commit.verification.verified] | map(tostring) | join(" ")')
-          if [ "$made" != "github-actions[bot] web-flow true" ]; then
-            echo "::warning::The version PR keeps no edit: its first commit $first is not the signed commit of the changesets action ($made)."
+          # The pushes to the branch, newest first, as "type before after pusher kind".
+          pushes=$(gh api --paginate "repos/$REPO/activity?ref=refs/heads/changeset-release/main&per_page=100" \
+            --jq '.[] | [.activity_type, .before, .after, .actor.login, .actor.type] | join(" ")')
+          first=$(awk '$4 == "github-actions[bot]" { print $3; exit }' <<< "$pushes")
+          [ -n "$first" ] || keep_nothing "the changesets action did not push the branch"
+          git cat-file -e "$first^{commit}" 2>/dev/null || git fetch -q origin "$first" ||
+            keep_nothing "the branch no longer has the commit $first of the changesets action"
+          if git merge-base --is-ancestor "$first" "$GITHUB_SHA"; then
+            echo "The version PR of $first is released, so no edit to keep."
             exit 0
           fi
-          # The pushes to the branch, oldest first.
-          pushes=$(gh api "repos/$REPO/activity?ref=refs/heads/changeset-release/main&per_page=100" \
-            --jq 'reverse | .[] | [.activity_type, .before, .after, .actor.login, .actor.type] | join(" ")')
-          kept=""
-          while read -r type before after login actor; do
-            if [ "$after" = "$first" ] && [ "$login" = "github-actions[bot]" ]; then
-              kept=$first
-            elif [ -n "$kept" ]; then
-              role=none
-              if [ "$actor" = User ]; then
-                role=$(gh api "repos/$REPO/collaborators/$login/permission" --jq .role_name)
-              fi
-              if [ "$type" != push ] || [ "$before" != "$kept" ] || { [ "$role" != admin ] && [ "$role" != maintain ]; }; then
-                echo "::warning::The version PR keeps no edit from $after on ($type by $login, $role)."
-                break
-              fi
-              kept=$after
+          git merge-base --is-ancestor "$first^" "$GITHUB_SHA" || keep_nothing "$first is not on main"
+          made=$(gh api "repos/$REPO/commits/$first" \
+            --jq '[.author.login, .committer.login, .commit.verification.verified] | map(tostring) | join(" ")')
+          [ "$made" = "github-actions[bot] web-flow true" ] ||
+            keep_nothing "$first is not the signed commit of the changesets action ($made)"
+          kept=$first
+          # The pushes after that push of the action, oldest first.
+          while read -r type before after login kind; do
+            role=none
+            if [ "$kind" = User ]; then
+              role=$(gh api "repos/$REPO/collaborators/$login/permission" --jq .role_name)
             fi
-          done <<< "$pushes"
-          if [ -n "$kept" ]; then
-            git cat-file -e "$kept^{commit}" 2>/dev/null || git fetch -q origin "$kept"
-            git update-ref refs/version-pr/notes "$kept"
-            echo "The version PR keeps the notes of $kept."
-          else
-            echo "::warning::The version PR keeps no edit: the changesets action did not push $first."
-          fi
+            if [ "$type" != push ] || [ "$before" != "$kept" ] || { [ "$role" != admin ] && [ "$role" != maintain ]; }; then
+              echo "::warning::The version PR keeps no edit from $after on ($type by $login, $role)."
+              break
+            fi
+            kept=$after
+          done < <(awk '$4 == "github-actions[bot]" { exit } { lines[NR] = $0 } END { for (i = NR; i > 0; i--) if (i in lines) print lines[i] }' <<< "$pushes")
+          git cat-file -e "$kept^{commit}" 2>/dev/null || git fetch -q origin "$kept"
+          git update-ref refs/version-pr/notes "$kept"
+          echo "The version PR keeps the notes of $kept."
 
       # changesets/action v2 pushes the version commit through the GitHub API
       # and takes the token only from `github-token`, not from GITHUB_TOKEN.
