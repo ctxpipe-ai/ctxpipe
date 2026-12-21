@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-feature: The backend serves the public OpenAI domain verification token when you set `OPENAI_APPS_CHALLENGE`.
+feature: The backend image supports OpenAI domain verification for the hosted MCP service. The default Compose and AWS CDK deployments leave the challenge unset.
