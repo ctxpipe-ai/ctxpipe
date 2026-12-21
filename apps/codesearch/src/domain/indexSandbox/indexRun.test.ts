@@ -745,7 +745,7 @@ describe("runIndexSandbox", () => {
     runner = async (_, task) => {
       task.state = "running"
     }
-    const result = await run({ runMs: 300 })
+    const result = await run({ runMs: 1_500 })
     expect(result.status).toBe("timeout")
     // The runner had started: the run keeps the start of its task.
     expect(
@@ -991,28 +991,39 @@ describe("presignRunUrls", () => {
       ).toContain("if-none-match")
   })
 
-  it("ends each URL at the deadline, and signs no URL after it", async () => {
+  it("ends each URL at the deadline or before it, from its own signing time, and signs no URL after it", async () => {
+    const deadline = new Date(Date.now() + 120_700)
     const urls = await presignRunUrls({
       s3: awsClient(),
       bucket: "ctxpipe-index-runs",
       runId,
-      deadline: new Date(Date.now() + 120_000),
+      deadline,
     })
     for (const url of [
       urls.config.tarball.getUrl,
       urls.config.startMarker.putUrl,
+      urls.config.outputs.zoekt.putUrl,
+      urls.config.outputs.shards.putUrl,
       urls.config.outputs.report.putUrl,
       urls.configGetUrl,
-    ])
-      expect(
-        Number(new URL(url).searchParams.get("X-Amz-Expires")),
-      ).toBeLessThanOrEqual(120)
+    ]) {
+      const params = new URL(url).searchParams
+      // X-Amz-Date is the signing time, in whole seconds (YYYYMMDDTHHMMSSZ).
+      const signed = Date.parse(
+        (params.get("X-Amz-Date") ?? "").replace(
+          /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/,
+          "$1-$2-$3T$4:$5:$6Z",
+        ),
+      )
+      const expiresAt = signed + Number(params.get("X-Amz-Expires")) * 1000
+      expect(expiresAt).toBeLessThanOrEqual(deadline.getTime())
+    }
     await expect(
       presignRunUrls({
         s3: awsClient(),
         bucket: "ctxpipe-index-runs",
         runId,
-        deadline: new Date(Date.now() - 1_000),
+        deadline: new Date(Date.now() + 500),
       }),
     ).rejects.toThrow(IndexRunFailedError)
   })

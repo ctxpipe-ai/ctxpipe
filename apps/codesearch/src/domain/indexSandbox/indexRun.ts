@@ -103,12 +103,12 @@ function runKeys(runId: string) {
  * The presigned URLs of a run, from `s3Client()` (no checksum in a PUT URL:
  * the checksum would be the one of an empty body). Each URL is for one
  * object of the run, and each URL in the config object ends at the run
- * deadline: each signature counts its lifetime when it is made, and no URL
- * is signed after the deadline. The PUTs of the start marker and of the Zoekt shards sign
+ * deadline or before it: each signature has its own signing time, and its
+ * lifetime counts from that time. No URL is signed when less than 1 s is
+ * left. The PUTs of the start marker and of the Zoekt shards sign
  * `If-None-Match: *`, so S3 refuses each without that header, and the second
- * PUT gives 412. The GET URL
- * of the config object ends after 5 minutes (a cold start takes about
- * 129 s), or at the deadline when that is earlier.
+ * PUT gives 412. The GET URL of the config object ends after 5 minutes (a
+ * cold start takes about 129 s), or at the deadline when that is earlier.
  */
 export async function presignRunUrls(input: {
   s3: S3Client
@@ -123,19 +123,20 @@ export async function presignRunUrls(input: {
   const Bucket = input.bucket
   const sign = async (
     command: GetObjectCommand | PutObjectCommand,
-    signableHeaders?: Set<string>,
-    maxSeconds = Number.POSITIVE_INFINITY,
+    options: { signableHeaders?: Set<string>; maxSeconds?: number } = {},
   ) => {
-    // S3 counts the lifetime in whole seconds: it ends less than 1 s after
-    // the deadline at most.
-    const left = input.deadline.getTime() - Date.now()
-    if (left <= 0)
+    const signingDate = new Date()
+    const left = Math.floor(
+      (input.deadline.getTime() - signingDate.getTime()) / 1000,
+    )
+    if (left < 1)
       throw new IndexRunFailedError(
         "The deadline of the index run passed: the broker signs no URL",
       )
     const url = await getSignedUrl(input.s3, command, {
-      expiresIn: Math.min(maxSeconds, Math.ceil(left / 1000)),
-      signableHeaders,
+      signingDate,
+      expiresIn: Math.min(options.maxSeconds ?? left, left),
+      signableHeaders: options.signableHeaders,
     })
     if (/[?&]x-amz-(?:checksum-[a-z0-9]+|sdk-checksum-algorithm)=/i.test(url))
       throw new Error(
@@ -155,7 +156,7 @@ export async function presignRunUrls(input: {
             Key: keys.startMarker,
             IfNoneMatch: "*",
           }),
-          new Set(["if-none-match"]),
+          { signableHeaders: new Set(["if-none-match"]) },
         ),
       },
       outputs: {
@@ -166,7 +167,7 @@ export async function presignRunUrls(input: {
               Key: keys.zoekt,
               IfNoneMatch: "*",
             }),
-            new Set(["if-none-match"]),
+            { signableHeaders: new Set(["if-none-match"]) },
           ),
         },
         shards: {
@@ -183,8 +184,7 @@ export async function presignRunUrls(input: {
     },
     configGetUrl: await sign(
       new GetObjectCommand({ Bucket, Key: keys.config }),
-      undefined,
-      300,
+      { maxSeconds: 300 },
     ),
   }
 }
@@ -298,7 +298,7 @@ async function run(
   input: RunInput,
   runId: string,
   attempt: number,
-  limit: { deadline: Date | undefined },
+  firstDeadline: { deadline: Date | undefined },
 ): Promise<IndexRunResult> {
   const { target } = input
   const { s3, bucket: Bucket } = target
@@ -308,8 +308,8 @@ async function run(
   let stopped = false
   try {
     await putCheckoutTarball(input, keys.tarball)
-    limit.deadline ??= new Date(Date.now() + input.runMs)
-    const deadline = limit.deadline
+    firstDeadline.deadline ??= new Date(Date.now() + input.runMs)
+    const deadline = firstDeadline.deadline
     // A later attempt whose wait or upload reached the deadline signs no URL
     // and starts no task.
     if (Date.now() >= deadline.getTime())
