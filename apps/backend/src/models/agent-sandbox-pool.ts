@@ -1,0 +1,184 @@
+import { randomBytes } from "node:crypto"
+
+import { and, eq, inArray, lt, sql } from "drizzle-orm"
+
+import { getSystemDb } from "../db/client.js"
+import {
+  agentSandboxPoolTasks,
+  agentSandboxWaits,
+} from "../db/schema/agent_sandbox_pool.js"
+import { generateObjectId } from "../lib/id.js"
+
+/**
+ * The rows of the pool of the nitro sandbox provider (ADR-082, decision 2).
+ * The rows hold no organization, so each statement is a short statement on
+ * the system database, outside each org transaction.
+ */
+export type PoolTask = typeof agentSandboxPoolTasks.$inferSelect
+
+type PoolTaskState = PoolTask["state"]
+
+/**
+ * Writes the `starting` rows of the new pool tasks: as many as make the
+ * count of `starting` and `ready` rows equal to `poolSize` plus the count
+ * of the waits that started after `waitsSince`. The count and the insert
+ * hold one transaction-scope advisory lock, so two brokers never start more
+ * tasks than the rule allows. Gives the new rows; the caller starts their
+ * tasks.
+ */
+export async function insertStartingPoolTasks(input: {
+  poolSize: number
+  waitsSince: Date
+}): Promise<PoolTask[]> {
+  return getSystemDb().transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended('agent_sandbox_pool', 0))`,
+    )
+    const { rows } = await tx.execute<{ missing: number }>(sql`
+      select ${input.poolSize}::int
+        + (select count(*)::int from ${agentSandboxWaits} where ${agentSandboxWaits.createdAt} > ${input.waitsSince})
+        - (select count(*)::int from ${agentSandboxPoolTasks} where ${agentSandboxPoolTasks.state} in ('starting', 'ready'))
+        as missing
+    `)
+    const missing = rows[0]?.missing ?? 0
+    if (missing <= 0) return []
+    return tx
+      .insert(agentSandboxPoolTasks)
+      .values(
+        Array.from({ length: missing }, () => ({
+          id: generateObjectId("apt"),
+          taskKey: randomBytes(16).toString("hex"),
+          state: "starting" as const,
+        })),
+      )
+      .returning()
+  })
+}
+
+/** Records the task of a `starting` row and the end of its URLs. */
+export async function recordPoolTaskStart(input: {
+  id: string
+  taskArn: string
+  urlExpiresAt: Date
+}): Promise<void> {
+  await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ taskArn: input.taskArn, urlExpiresAt: input.urlExpiresAt })
+    .where(
+      and(
+        eq(agentSandboxPoolTasks.id, input.id),
+        eq(agentSandboxPoolTasks.state, "starting"),
+      ),
+    )
+}
+
+export async function listPoolTasks(
+  states: PoolTaskState[],
+): Promise<PoolTask[]> {
+  return getSystemDb()
+    .select()
+    .from(agentSandboxPoolTasks)
+    .where(inArray(agentSandboxPoolTasks.state, states))
+}
+
+/** The admission: a `starting` row goes to `ready`. */
+export async function admitPoolTask(id: string): Promise<void> {
+  await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ state: "ready" })
+    .where(
+      and(
+        eq(agentSandboxPoolTasks.id, id),
+        eq(agentSandboxPoolTasks.state, "starting"),
+      ),
+    )
+}
+
+/**
+ * Deletes the row, only while it is in `state` when one is given. Gives the
+ * deleted row, or null when no row matched: then another broker changed or
+ * deleted it first.
+ */
+export async function deletePoolTask(
+  id: string,
+  state?: PoolTaskState,
+): Promise<PoolTask | null> {
+  const [deleted] = await getSystemDb()
+    .delete(agentSandboxPoolTasks)
+    .where(
+      and(
+        eq(agentSandboxPoolTasks.id, id),
+        state ? eq(agentSandboxPoolTasks.state, state) : undefined,
+      ),
+    )
+    .returning()
+  return deleted ?? null
+}
+
+/**
+ * The claim: one statement that only one broker can win. `skip locked`
+ * passes over a row that a parallel claim holds, and the scalar subquery
+ * runs once. Only a `ready` row whose URLs end after `urlsEndAfter` matches.
+ */
+export async function claimPoolTask(input: {
+  sessionId: string
+  vaultName: string
+  urlsEndAfter: Date
+}): Promise<PoolTask | null> {
+  const t = agentSandboxPoolTasks
+  const ready = getSystemDb()
+    .select({ id: t.id })
+    .from(t)
+    .where(
+      and(eq(t.state, "ready"), sql`${t.urlExpiresAt} > ${input.urlsEndAfter}`),
+    )
+    .orderBy(t.startedAt)
+    .limit(1)
+    .for("update", { skipLocked: true })
+  const [claimed] = await getSystemDb()
+    .update(t)
+    .set({
+      state: "claimed",
+      sessionId: input.sessionId,
+      vaultName: input.vaultName,
+      claimedAt: sql`now()`,
+    })
+    .where(eq(t.id, sql`(${ready})`))
+    .returning()
+  return claimed ?? null
+}
+
+export async function claimedPoolTask(
+  sessionId: string,
+): Promise<PoolTask | null> {
+  const [row] = await getSystemDb()
+    .select()
+    .from(agentSandboxPoolTasks)
+    .where(
+      and(
+        eq(agentSandboxPoolTasks.sessionId, sessionId),
+        eq(agentSandboxPoolTasks.state, "claimed"),
+      ),
+    )
+  return row ?? null
+}
+
+/** A session that found the pool empty: the pool loop starts a task for it. */
+export async function addPoolWait(): Promise<string> {
+  const id = generateObjectId("apw")
+  await getSystemDb().insert(agentSandboxWaits).values({ id })
+  return id
+}
+
+export async function deletePoolWait(id: string): Promise<void> {
+  await getSystemDb()
+    .delete(agentSandboxWaits)
+    .where(eq(agentSandboxWaits.id, id))
+}
+
+/** Deletes the waits of sessions that stopped without their delete. */
+export async function deletePoolWaitsBefore(before: Date): Promise<void> {
+  await getSystemDb()
+    .delete(agentSandboxWaits)
+    .where(lt(agentSandboxWaits.createdAt, before))
+}
