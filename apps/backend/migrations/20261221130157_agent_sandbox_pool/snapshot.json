@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "0eb8576b-76ee-4432-8ebe-57730b7358d5",
+  "id": "48429caa-a7a3-482d-a523-525d613f5f14",
   "prevIds": ["44748775-0da5-4412-93db-dece31aa2852"],
   "ddl": [
     {
@@ -660,6 +660,19 @@
       "generated": null,
       "identity": null,
       "name": "handed_off_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_sandbox_pool_tasks"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "config_settles_at",
       "entityType": "columns",
       "schema": "public",
       "table": "agent_sandbox_pool_tasks"

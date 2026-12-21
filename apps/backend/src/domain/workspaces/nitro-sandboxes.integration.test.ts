@@ -22,7 +22,10 @@ import {
 import { useMswServer } from "../../../test/msw.js"
 import { closeDb, getSystemDb, initDb } from "../../db/client.js"
 import { agentSandboxPoolTasks } from "../../db/schema/agent_sandbox_pool.js"
-import { markPoolTaskFailing } from "../../models/agent-sandbox-pool.js"
+import {
+  markPoolTaskFailing,
+  markPoolTaskHandedOff,
+} from "../../models/agent-sandbox-pool.js"
 import { runVaultName } from "./agent-vault.js"
 import { type AgentConfig, agentConfigSchema } from "./nitro-contract.js"
 import {
@@ -505,6 +508,13 @@ async function failNextDbStatement(
 }
 
 const rows = () => getSystemDb().select().from(agentSandboxPoolTasks)
+
+/** Ends the wait for a late config write of each row. */
+async function configSettled() {
+  await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ configSettlesAt: new Date(Date.now() - 1000) })
+}
 
 /** Moves the claim of the session back by `ms`. */
 async function claimedBefore(sessionId: string, ms: number) {
@@ -993,6 +1003,10 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(objects.has(`${ready?.taskKey}/config.json`)).toBe(false)
     expect(channel.closed).toEqual(channel.opened)
     expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    // S3 may still store a write that got a 5xx: the row waits for it.
+    expect((await rows()).map((row) => row.state)).toEqual(["failing"])
+    await configSettled()
+    await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
     expect(await rows()).toEqual([])
   })
 
@@ -1144,6 +1158,19 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     expect(performance.now() - started).toBeLessThan(5_000)
     expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+
+    // S3 stores the write late, after the first cleanup.
+    const [row] = await rows()
+    expect(row?.state).toBe("failing")
+    const config = `${row?.taskKey}/config.json`
+    objects.set(config, "{}")
+    vi.useRealTimers()
+    await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+    expect(objects.has(config)).toBe(false)
+    expect((await rows()).map((each) => each.state)).toEqual(["failing"])
+
+    await configSettled()
+    await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
     expect(await rows()).toEqual([])
   })
 
@@ -1181,7 +1208,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     open()
 
     await expect(created).rejects.toThrow()
-    expect(await rows()).toEqual([])
+    expect(configDeletes).toBe(1)
   })
 
   it("deletes the vault of a create that failed before its handoff while its channel close stalls", async () => {
@@ -1262,6 +1289,35 @@ describe("nitro sandbox provider (Postgres)", () => {
       "agent.sandbox.start_marker_taken",
     )
     expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+  })
+
+  it("records no handoff that waited for a row lock past its deadline", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const handle = await provider(fakeChannel()).create({})
+    const row = await claimedRow(handle.id)
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ handedOffAt: null, claimedAt: new Date() })
+      .where(eq(agentSandboxPoolTasks.id, row?.id ?? ""))
+    // Another transaction holds the row past a deadline of half a second.
+    let release: () => void = () => undefined
+    let locked: () => void = () => undefined
+    const isLocked = new Promise<void>((done) => (locked = done))
+    const lock = getSystemDb().transaction(async (tx) => {
+      await tx.execute(
+        sql`select id from agent_sandbox_pool_tasks where id = ${row?.id ?? ""} for update`,
+      )
+      locked()
+      await new Promise<void>((done) => (release = done))
+    })
+    await isLocked
+
+    const recorded = markPoolTaskHandedOff(row?.id ?? "", 500)
+    await new Promise((done) => setTimeout(done, 800))
+    release()
+    await lock
+
+    expect(await recorded).toBe(false)
   })
 
   it("ends the handoff at the deadline that the sweep uses, also after a slow config write", async () => {
@@ -1549,13 +1605,17 @@ describe("nitro sandbox provider (Postgres)", () => {
       )
     })
 
-    it("cleans up in the same pass a session whose move to failing ran twice", async () => {
+    it("cleans up in the same pass a session whose move to failing ran twice, and raises the alarm of its exit code 3", async () => {
+      const events = captureLogs()
       await tickUntil(async () => (await readyRows()).length === 1)
       const channel = fakeChannel()
       const handle = await provider(channel).create({})
       const row = await claimedRow(handle.id)
       const task = ecs.tasks.get(row?.taskArn ?? "")
-      if (task) task.status = "STOPPED"
+      if (task) {
+        task.status = "STOPPED"
+        task.exitCode = 3
+      }
       ecs.autoRun = false
       // The first move of the sweep committed, but its answer was lost, so
       // Postgres runs the move again and finds no claimed row.
@@ -1565,6 +1625,9 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
+      expect(events.map((event) => event.step)).toContain(
+        "agent.sandbox.start_marker_taken",
+      )
       expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
       expect(await rows()).toEqual([])
     })
@@ -1880,7 +1943,8 @@ describe("nitro sandbox provider (Postgres)", () => {
       sandboxes.destroy({ id: handle.id }),
     ])
 
-    expect(ecs.stopped).toEqual([row?.taskArn])
+    // Each cleanup step is safe to run twice.
+    expect(new Set(ecs.stopped)).toEqual(new Set([row?.taskArn]))
     expect(channel.closed).toEqual([handle.id])
     expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
     expect(await claimedRow(handle.id)).toBeUndefined()

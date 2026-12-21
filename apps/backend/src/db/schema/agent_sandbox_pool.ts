@@ -45,6 +45,15 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
     withTimezone: true,
     mode: "date",
   }),
+  /**
+   * A config write whose result is not known (an abort, a network error, a
+   * 5xx) can still land until this time. A `failing` row stays until then,
+   * so each sweep deletes such a late config.
+   */
+  configSettlesAt: timestamp("config_settles_at", {
+    withTimezone: true,
+    mode: "date",
+  }),
 })
 
 /**

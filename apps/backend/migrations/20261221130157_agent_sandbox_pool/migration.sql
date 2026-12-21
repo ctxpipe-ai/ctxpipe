@@ -7,7 +7,8 @@ CREATE TABLE "agent_sandbox_pool_tasks" (
 	"url_expires_at" timestamp with time zone,
 	"session_id" text UNIQUE,
 	"claimed_at" timestamp with time zone,
-	"handed_off_at" timestamp with time zone
+	"handed_off_at" timestamp with time zone,
+	"config_settles_at" timestamp with time zone
 );
 --> statement-breakpoint
 CREATE TABLE "agent_sandbox_waits" (

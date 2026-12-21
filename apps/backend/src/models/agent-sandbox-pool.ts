@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 
-import { and, eq, inArray, isNull, lt, not, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull, lt, lte, not, or, sql } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
 import {
@@ -159,25 +159,36 @@ export async function claimPoolTask(input: {
 
 /**
  * Records the end of a handoff that succeeded, only before the handoff
- * deadline of the database clock. Gives false when the row is no longer
- * claimed or the deadline passed: then the sweep fails the session.
+ * deadline of the database clock. The row lock comes first, in its own
+ * statement, so the check reads the clock after a wait for that lock.
+ * Gives false when the row is no longer claimed or the deadline passed:
+ * then the sweep fails the session.
  */
 export async function markPoolTaskHandedOff(
   id: string,
   handoffMs: number,
 ): Promise<boolean> {
   const t = agentSandboxPoolTasks
-  const marked = await getSystemDb()
-    .update(t)
-    .set({ handedOffAt: sql`now()` })
-    .where(and(eq(t.id, id), eq(t.state, "claimed"), beforeDeadline(handoffMs)))
-    .returning({ id: t.id })
-  return marked.length === 1
+  return getSystemDb().transaction(async (tx) => {
+    await tx.select({ id: t.id }).from(t).where(eq(t.id, id)).for("update")
+    const marked = await tx
+      .update(t)
+      .set({ handedOffAt: sql`clock_timestamp()` })
+      .where(
+        and(eq(t.id, id), eq(t.state, "claimed"), beforeDeadline(handoffMs)),
+      )
+      .returning({ id: t.id })
+    return marked.length === 1
+  })
 }
 
-/** The claim is younger than `handoffMs` on the database clock. */
+/**
+ * The claim is younger than `handoffMs` on the database clock. The clock of
+ * the check, not of the statement start: a statement that waited for a row
+ * lock checks the time when it has the lock.
+ */
 function beforeDeadline(handoffMs: number) {
-  return sql`${agentSandboxPoolTasks.claimedAt} > now() - make_interval(secs => ${handoffMs / 1000})`
+  return sql`${agentSandboxPoolTasks.claimedAt} > clock_timestamp() - make_interval(secs => ${handoffMs / 1000})`
 }
 
 /**
@@ -199,17 +210,24 @@ export async function isClaimOpen(
 /**
  * Moves a claimed row to `failing`. Only one broker wins the move. With
  * `handoffMs`, only a row with no handoff record whose handoff deadline
- * passed on the database clock moves. Gives the row, or null when it did
- * not move.
+ * passed on the database clock moves. With `configSettlesMs`, the row stays
+ * that long after its cleanup, for a config write whose result is not
+ * known. Gives the row, or null when it did not move.
  */
 export async function markPoolTaskFailing(
   id: string,
-  input: { handoffMs?: number } = {},
+  input: { handoffMs?: number; configSettlesMs?: number } = {},
 ): Promise<PoolTask | null> {
   const t = agentSandboxPoolTasks
   const [moved] = await getSystemDb()
     .update(t)
-    .set({ state: "failing" })
+    .set({
+      state: "failing",
+      configSettlesAt:
+        input.configSettlesMs === undefined
+          ? undefined
+          : sql`clock_timestamp() + make_interval(secs => ${input.configSettlesMs / 1000})`,
+    })
     .where(
       and(
         eq(t.id, id),
@@ -221,6 +239,28 @@ export async function markPoolTaskFailing(
     )
     .returning()
   return moved ?? null
+}
+
+/**
+ * Deletes a cleaned-up `failing` row, but not before its config settles.
+ * Gives false when the row stays.
+ */
+export async function deleteCleanedPoolTask(id: string): Promise<boolean> {
+  const t = agentSandboxPoolTasks
+  const deleted = await getSystemDb()
+    .delete(t)
+    .where(
+      and(
+        eq(t.id, id),
+        eq(t.state, "failing"),
+        or(
+          isNull(t.configSettlesAt),
+          lte(t.configSettlesAt, sql`clock_timestamp()`),
+        ),
+      ),
+    )
+    .returning({ id: t.id })
+  return deleted.length === 1
 }
 
 /** The row while it is `failing`, or null. */

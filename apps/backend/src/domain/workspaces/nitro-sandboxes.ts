@@ -65,6 +65,7 @@ import {
   admitPoolTask,
   claimedPoolTask,
   claimPoolTask,
+  deleteCleanedPoolTask,
   failingPoolTask,
   isClaimOpen,
   deletePoolTask,
@@ -471,6 +472,11 @@ async function deleteConfig(
 
 /** A cleanup step that does not end in this time failed. */
 const CLEANUP_STEP_MS = 10_000
+/**
+ * A config write whose result is not known can land this long after its
+ * failure (its abort ends it after 10 s at most).
+ */
+const CONFIG_SETTLE_MS = 2 * 60_000
 
 /** The result of `work`, or a failure when it does not end in time. */
 async function withinLimit<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -497,15 +503,10 @@ async function withinLimit<T>(work: Promise<T>, ms: number): Promise<T> {
 async function failSession(
   row: PoolTask,
   cause: string,
-  options: { task?: Task; handoffMs?: number } = {},
+  options: { handoffMs?: number; configSettlesMs?: number } = {},
 ): Promise<PoolTask | null> {
   const failing = await markPoolTaskFailing(row.id, options)
   if (!failing) return failingPoolTask(row.id)
-  if (
-    options.task &&
-    agentContainer(options.task)?.exitCode === AGENT_EXIT_CODE.startMarkerTaken
-  )
-    logStartMarkerTaken(row.taskKey)
   log.warn({
     step: "agent-sandbox.session-failed",
     taskKey: row.taskKey,
@@ -586,7 +587,8 @@ async function cleanUpSession(
       cleaned = false
       logCleanupFailed(row.taskKey, step, error)
     }
-  if (cleaned) await deletePoolTask(row.id, "failing")
+  // A row whose config may still land stays until its config settles.
+  if (cleaned) await deleteCleanedPoolTask(row.id)
 }
 
 /**
@@ -600,7 +602,13 @@ async function endSession(
   target: NitroTarget,
   services: NitroServices,
   row: PoolTask,
-  input: { sessionId: string; cause: string; configDeleted: boolean },
+  input: {
+    sessionId: string
+    cause: string
+    configDeleted: boolean
+    /** A config write whose result is not known can still land. */
+    configUnsettled?: boolean
+  },
 ): Promise<void> {
   const vault = await revokeVault(services, input.sessionId)
   let config = input.configDeleted
@@ -611,7 +619,9 @@ async function endSession(
     } catch (error) {
       logCleanupFailed(row.taskKey, "config", error)
     }
-  const failing = await failSession(row, input.cause)
+  const failing = await failSession(row, input.cause, {
+    configSettlesMs: input.configUnsettled ? CONFIG_SETTLE_MS : undefined,
+  })
   if (failing)
     await cleanUpSession(target, services, failing, { vault, config })
 }
@@ -823,9 +833,17 @@ async function sweepClaimed(
           sweepStep("claimed", async () => {
             const task = row.taskArn ? tasks?.get(row.taskArn) : undefined
             const claimedAt = row.claimedAt?.getTime() ?? 0
+            // The alarm before the move: a lost answer of the move must not
+            // hide it.
+            if (
+              task &&
+              agentContainer(task)?.exitCode ===
+                AGENT_EXIT_CODE.startMarkerTaken
+            )
+              logStartMarkerTaken(row.taskKey)
             const failing =
               tasks && !isRunning(task)
-                ? await failSession(row, "the task does not run", { task })
+                ? await failSession(row, "the task does not run")
                 : !row.handedOffAt
                   ? await failSession(row, "the handoff did not end", {
                       handoffMs: HANDOFF_MS,
@@ -922,24 +940,33 @@ async function handOff(
   if (!isRunning(task)) return "discard"
   if (!(await ask(() => isClaimOpen(row.id, HANDOFF_MS)))) return "discard"
   let configDeleted = false
+  /** The write failed, but S3 may still store it: no answer, or a 5xx. */
+  let configUnsettled = false
   try {
     // A 412 means that the config is there already: from another party, or
     // from this write when its answer was lost. Either way the session
     // fails, and the config goes. The write ends at the deadline.
-    await target.s3.send(
-      new PutObjectCommand({
-        Bucket: target.bucket,
-        Key: keys.config,
-        Body: input.configBody,
-        ContentType: "application/json",
-        IfNoneMatch: "*",
-      }),
-      {
-        abortSignal: AbortSignal.timeout(
-          Math.max(Math.min(until - Date.now(), 10_000), 0),
-        ),
-      },
-    )
+    await target.s3
+      .send(
+        new PutObjectCommand({
+          Bucket: target.bucket,
+          Key: keys.config,
+          Body: input.configBody,
+          ContentType: "application/json",
+          IfNoneMatch: "*",
+        }),
+        {
+          abortSignal: AbortSignal.timeout(
+            Math.max(Math.min(until - Date.now(), 10_000), 0),
+          ),
+        },
+      )
+      .catch((error: unknown) => {
+        const status = (error as { $metadata?: { httpStatusCode?: number } })
+          .$metadata?.httpStatusCode
+        configUnsettled = status === undefined || status >= 500
+        throw error
+      })
     if (!(await waitFor(() => objectExists(target, keys.startMarker))))
       throw new Error("The agent task did not take its config in time")
     // The config delete and the wait for the first poll run at the same
@@ -979,6 +1006,7 @@ async function handOff(
       sessionId: input.sessionId,
       cause: "the config handoff failed",
       configDeleted,
+      configUnsettled,
     }).catch((cleanupError: unknown) =>
       logCleanupFailed(row.taskKey, "session", cleanupError),
     )
