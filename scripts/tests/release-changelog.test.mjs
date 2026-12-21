@@ -598,20 +598,18 @@ test("notes of the version PR that are not text do not stop the release", () => 
   assert.equal(release(dir), plainNotes(dir))
 })
 
-test("a long run of one marker letter in the notes of the version PR does not stop the release", () => {
+test("notes of the version PR that are larger than 1 MiB keep no edit and do not stop the release", () => {
   const dir = workspace({
     "cli-w": '---\n"@fixture/a": patch\n---\n\nimprovement: **CLI:** Faster.\n',
   })
   release(dir)
   editNotes(dir, (notes) =>
-    notes.replace("Faster.", `Faster.\n${"<".repeat(10_000_000)}`),
+    notes.replace("Faster.", `Faster.\n${"x\n".repeat(600_000)}`),
   )
   commitChangesets(dir, {
     "cli-u": '---\n"@fixture/a": patch\n---\n\nfix: **CLI:** It works.\n',
   })
-  const notes = release(dir)
-  assert.match(notes, /It works\./)
-  assert.ok(notes.includes(`\n${"<".repeat(10_000_000)}\n`))
+  assert.equal(release(dir), plainNotes(dir))
 })
 
 test("notes of the version PR that are a submodule entry do not stop the release", () => {

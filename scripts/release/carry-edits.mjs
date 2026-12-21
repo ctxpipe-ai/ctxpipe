@@ -37,10 +37,17 @@ const git = (...args) =>
   execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28 })
 
 // The text of a file at a commit, or null when the commit has no such regular
-// file (for example a submodule entry that a writer of the version PR made).
-function show(commit, path) {
-  const [mode, type, object] = git("ls-tree", commit, "--", path).split(/\s+/)
-  return type === "blob" && /^1006[0-7]{2}$/.test(mode)
+// file (for example a submodule entry that a writer of the version PR made),
+// or when the file is larger than the limit.
+function show(commit, path, limit = Infinity) {
+  const [mode, type, object, size] = git(
+    "ls-tree",
+    "-l",
+    commit,
+    "--",
+    path,
+  ).split(/\s+/)
+  return type === "blob" && /^1006[0-7]{2}$/.test(mode) && Number(size) <= limit
     ? git("cat-file", "blob", object)
     : null
 }
@@ -278,7 +285,9 @@ try {
     const baseNotes = existsSync(join(worktree, file))
       ? readFileSync(join(worktree, file), "utf8")
       : ""
-    const editedNotes = show(remote, file)
+    // A writer of the version PR controls these notes. The limit is far above
+    // real notes, and keeps large notes from stopping the release.
+    const editedNotes = show(remote, file, 1 << 20)
     // A package that the base or this run does not bump has no unreleased
     // version: the renders of this job decide it, and the version PR must show
     // the version of the base.
