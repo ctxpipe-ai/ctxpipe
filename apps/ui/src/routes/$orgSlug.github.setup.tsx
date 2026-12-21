@@ -9,15 +9,18 @@ import { type ReactNode, useMemo } from "react"
 
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
-import { SkeletonRow, useSkeletonHold } from "@/components/ui/Skeleton"
+import {
+  SkeletonReveal,
+  SkeletonRow,
+  useSkeletonHold,
+} from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { githubSetupLinkOptions } from "@/features/connectors/queries/github-connector"
 import { orgConnectionsKeys } from "@/features/connectors/queries/org-connections"
 import { GithubWorkspaceDestinationFromApi } from "@/features/workspaces/GithubWorkspaceDestination"
 import { useSession } from "@/lib/auth-client"
 
-const pageClassName =
-  "mx-auto w-full max-w-xl px-4 py-8 sm:px-6 sm:pt-[min(20svh,12rem)]"
+const pageClassName = "mx-auto w-full max-w-2xl px-4 py-8 sm:px-6 sm:py-16"
 
 function returnToFromSearch(search: unknown): "connectors" | undefined {
   if (search && typeof search === "object" && "returnTo" in search) {
@@ -51,11 +54,9 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
   }`
 
   const openConnectors = () => {
-    if (returnTo === "connectors") {
-      void queryClient.invalidateQueries({
-        queryKey: orgConnectionsKeys.list(orgSlug),
-      })
-    }
+    void queryClient.invalidateQueries({
+      queryKey: orgConnectionsKeys.list(orgSlug),
+    })
     void navigate({
       to: "/$orgSlug/connectors",
       params: { orgSlug },
@@ -89,13 +90,15 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
     return (
       <div className={pageClassName}>
         <div aria-busy>
-          <span className="sr-only">Checking GitHub connection</span>
+          <SkeletonReveal className="mb-related">
+            <TitleBlock size="page" title="Checking GitHub connection" />
+          </SkeletonReveal>
           <SkeletonRow size="catalog" lines={2} />
           <SkeletonRow size="catalog" lines={2} />
         </div>
         <div className="mt-group">
           <Button variant="quiet" edge="start" onPress={openConnectors}>
-            Open Connectors
+            Exit to Connectors
           </Button>
         </div>
       </div>
@@ -115,8 +118,8 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
           title="Could not check GitHub"
           actions={
             <Button
-              variant="outline"
-              className="rounded-md"
+              variant="quiet"
+              edge="start"
               onPress={() => void installationQuery.refetch()}
             >
               Retry
@@ -128,7 +131,7 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
         </InlineAlert>
         <div>
           <Button variant="quiet" edge="start" onPress={openConnectors}>
-            Open Connectors
+            Exit to Connectors
           </Button>
         </div>
       </FinishConnectingFrame>

@@ -142,12 +142,12 @@ export const ChooseWorkspace = meta.story({
     const canvas = within(canvasElement)
     await waitFor(() =>
       expect(
-        canvas.getByRole("list", { name: "Existing workspaces" }),
+        canvas.getByRole("list", { name: "Existing Workspaces" }),
       ).toBeVisible(),
     )
     await waitFor(() =>
       expect(
-        canvas.getByRole("button", { name: "Open Connectors" }),
+        canvas.getByRole("button", { name: "Exit to Connectors" }),
       ).toBeVisible(),
     )
   },
@@ -179,10 +179,10 @@ export const FirstWorkspace = meta.story({
         canvas.getByRole("button", { name: "Create Workspace" }),
       ).toBeVisible()
       expect(
-        canvas.getByRole("button", { name: "Open Connectors" }),
+        canvas.getByRole("button", { name: "Exit to Connectors" }),
       ).toBeVisible()
       expect(
-        canvas.queryByRole("list", { name: "Existing workspaces" }),
+        canvas.queryByRole("list", { name: "Existing Workspaces" }),
       ).not.toBeInTheDocument()
     })
   },

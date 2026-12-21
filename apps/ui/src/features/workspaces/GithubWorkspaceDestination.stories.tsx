@@ -27,7 +27,8 @@ const meta = preview.meta({
 })
 
 /**
- * GitHub is connected. The list of Workspaces still loads.
+ * The GitHub setup card after a user connects GitHub. The list of
+ * Workspaces still loads before the user can choose one.
  */
 export const Loading = meta.story({
   args: {
@@ -37,7 +38,8 @@ export const Loading = meta.story({
 })
 
 /**
- * GitHub is connected, but the Workspace list failed. The user can try again.
+ * The GitHub setup card after a user connects GitHub. The Workspace list
+ * failed to load, so the user can try again.
  */
 export const LoadError = meta.story({
   args: {
@@ -47,7 +49,8 @@ export const LoadError = meta.story({
 })
 
 /**
- * After GitHub connects, each row opens the settings of a Workspace.
+ * After a user connects GitHub, the setup card lists two Workspaces.
+ * Each row opens the settings of a Workspace.
  */
 export const Populated = meta.story({
   args: {

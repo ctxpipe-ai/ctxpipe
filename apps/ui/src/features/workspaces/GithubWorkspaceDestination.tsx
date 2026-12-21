@@ -17,6 +17,7 @@ import {
   SKELETON_ROW_OPACITY,
   Skeleton,
   SkeletonCapLine,
+  SkeletonReveal,
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
@@ -58,13 +59,20 @@ export function GithubWorkspaceDestination({
   onRetry,
 }: GithubWorkspaceDestinationProps) {
   const loading = useSkeletonHold(status === "loading")
-  const first = workspaces.length === 0
-  const rowClassName = "flex w-full items-center gap-3 rounded-md p-3"
+  const noWorkspaces = workspaces.length === 0
+  const rowClassName = "flex w-full items-center gap-3 rounded-md py-3"
   return (
     <Card className="gap-0">
-      <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+      {/* CardHeader has no slot for the connection status. */}
+      <div
+        role="status"
+        className="flex items-center justify-between gap-3 border-b border-border px-5 py-4"
+      >
         <div className="flex items-center gap-2">
-          <IconBrandGithub className="size-5 text-foreground" aria-hidden />
+          <IconBrandGithub
+            className="-ms-0.5 size-5 text-foreground"
+            aria-hidden
+          />
           <span className="type-label">GitHub</span>
         </div>
         <ConnectorHealthIndicator health="connected" />
@@ -72,9 +80,10 @@ export function GithubWorkspaceDestination({
       <CardContent className="flex flex-col gap-related py-5">
         {loading ? (
           <div aria-busy className="space-y-related">
-            <span className="sr-only">Loading Workspaces</span>
             <div className="flex flex-col gap-pair">
-              <SkeletonCapLine className="type-title" boneClassName="w-48" />
+              <SkeletonReveal>
+                <h1 className="type-title">Loading Workspaces</h1>
+              </SkeletonReveal>
               <SkeletonCapLine className="type-body" boneClassName="w-3/4" />
             </div>
             <div className="divide-y divide-border">
@@ -100,18 +109,14 @@ export function GithubWorkspaceDestination({
             variant="error"
             title="Could not load Workspaces"
             actions={
-              <Button
-                variant="outline"
-                className="rounded-md"
-                onPress={onRetry}
-              >
+              <Button variant="quiet" edge="start" onPress={onRetry}>
                 Retry
               </Button>
             }
           >
             Try again to see which Workspaces you can open.
           </InlineAlert>
-        ) : first ? (
+        ) : noWorkspaces ? (
           // The next step is the page heading. CardEmpty has no heading level.
           <TitleBlock
             size="page"
@@ -127,7 +132,7 @@ export function GithubWorkspaceDestination({
             />
             <ul
               className="divide-y divide-border"
-              aria-label="Existing workspaces"
+              aria-label="Existing Workspaces"
             >
               {workspaces.map((workspace) => (
                 <li key={workspace.id}>
@@ -166,12 +171,12 @@ export function GithubWorkspaceDestination({
           <Skeleton className="block h-9 rounded-md sm:w-41" />
         ) : status === "ready" ? (
           <Button
-            variant={first ? "primary" : "secondary"}
+            variant={noWorkspaces ? "primary" : "secondary"}
             onPress={onCreateWorkspace}
           >
-            {first ? null : <IconPlus aria-hidden />}
+            {noWorkspaces ? null : <IconPlus aria-hidden />}
             Create Workspace
-            {first ? <IconArrowRight aria-hidden /> : null}
+            {noWorkspaces ? <IconArrowRight aria-hidden /> : null}
           </Button>
         ) : null}
         <Button
@@ -180,7 +185,7 @@ export function GithubWorkspaceDestination({
           className="max-sm:me-0 sm:ml-auto"
           onPress={onOpenConnectors}
         >
-          Open Connectors
+          Exit to Connectors
         </Button>
       </CardFooter>
     </Card>
