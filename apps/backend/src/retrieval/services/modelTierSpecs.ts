@@ -15,17 +15,6 @@ export function dropEmptyEnvValues(env: unknown) {
   )
 }
 
-/**
- * The tier models when the model settings choose OpenRouter and set none
- * (hosted). No other provider gets them (CTX-2079). The one source for
- * every caller.
- */
-const openRouterTierModels = {
-  MODEL_FAST_NAME: "openai/gpt-6-luna?reasoning.effort=high",
-  MODEL_MEDIUM_NAME: "openai/gpt-6-luna?reasoning.effort=xhigh",
-  MODEL_HIGH_NAME: "openai/gpt-6-luna?reasoning.effort=xhigh",
-}
-
 /** The model name settings. `tierModelNames` gives the tier defaults. */
 export const modelNameShape = {
   MODEL_FAST_NAME: z.string().optional(),
@@ -88,9 +77,16 @@ export function tierModelNames(
   env: Readonly<Record<string, string | undefined>>,
 ): TierModelNames | undefined {
   const provider = tierDefaultsProvider(env)
+  // The OpenRouter tier models apply only when the settings choose
+  // OpenRouter and set none (hosted); no other provider gets them
+  // (CTX-2079).
   const defaults: Partial<TierModelNames> =
     provider === "openrouter"
-      ? openRouterTierModels
+      ? {
+          MODEL_FAST_NAME: "openai/gpt-6-luna?reasoning.effort=high",
+          MODEL_MEDIUM_NAME: "openai/gpt-6-luna?reasoning.effort=xhigh",
+          MODEL_HIGH_NAME: "openai/gpt-6-luna?reasoning.effort=xhigh",
+        }
       : provider === "bedrock"
         ? { MODEL_FAST_NAME: BEDROCK_DEFAULT_FAST_MODEL }
         : {}
