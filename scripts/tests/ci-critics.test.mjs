@@ -16,6 +16,14 @@ const files = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
   .split("\n")
   .filter(Boolean)
 const critic = (name) => critics.find((critic) => critic.name === name)
+const assertSecurityRunsOn = (paths) => {
+  const { triggers } = critic("security")
+  for (const path of paths)
+    assert.ok(
+      triggers.some((trigger) => matchesGlob(path, trigger)),
+      path,
+    )
+}
 
 test("each critic names its inputs, and only Security may be not applicable", () => {
   assert.deepEqual(
@@ -42,9 +50,8 @@ test("the Standards version holds the AGENTS.md of each app", () => {
 })
 
 test("Security runs on CI, install and check discovery paths, whatever the model says", () => {
-  const { triggers, fullReview } = critic("security")
-  assert.equal(fullReview, true)
-  for (const path of [
+  assert.equal(critic("security").fullReview, true)
+  assertSecurityRunsOn([
     ".github/workflows/ci.yaml",
     ".github/merge-gate.json",
     "package.json",
@@ -54,10 +61,6 @@ test("Security runs on CI, install and check discovery paths, whatever the model
     "scripts/checks/list.mjs",
     ".npmrc",
   ])
-    assert.ok(
-      triggers.some((trigger) => matchesGlob(path, trigger)),
-      path,
-    )
 })
 
 test("Visual is a command critic that runs visual:review only on changed screenshots", () => {
@@ -132,4 +135,22 @@ test("the Visual version holds the code of the command and the lockfile, not its
     assert.ok(counted(file), `${file} is not an input of the visual critic`)
   for (const file of files.filter((file) => file.endsWith(".test.ts")))
     assert.ok(!counted(file), file)
+})
+
+test("Security runs on a diff that touches only agent instruction text", () => {
+  assertSecurityRunsOn([
+    ".ai/memory/lessons-learned.md",
+    "AGENTS.md",
+    "apps/ui/AGENTS.md",
+    ".agents/rules/ai-memory.md",
+    ".agents/skills/tdd/SKILL.md",
+    ".claude/rules/ai-memory.md",
+    ".cursor/rules/ai-memory.mdc",
+    ".claude/settings.json",
+    ".cursor/hooks.json",
+    "opencode.json",
+    ".opencode/memory-capture.md",
+    ".ai/agents/issue-tracker.md",
+    ".agents/skills/code-review/critics.json",
+  ])
 })
