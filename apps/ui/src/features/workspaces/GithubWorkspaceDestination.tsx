@@ -64,19 +64,16 @@ export function GithubWorkspaceDestination({
   return (
     <Card className="gap-0">
       {/* CardHeader has no slot for the connection status. */}
-      <div
-        role="status"
-        className="flex items-center justify-between gap-3 border-b border-border px-5 py-4"
-      >
-        <div className="flex items-center gap-2">
+      <output className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+        <span className="flex items-center gap-2">
           <IconBrandGithub
             className="-ms-0.5 size-5 text-foreground"
             aria-hidden
           />
           <span className="type-label">GitHub</span>
-        </div>
+        </span>
         <ConnectorHealthIndicator health="connected" />
-      </div>
+      </output>
       <CardContent className="flex flex-col gap-related py-5">
         {loading ? (
           <div aria-busy className="space-y-related">
