@@ -154,10 +154,18 @@ at most 8 hours.
 
 ### What an agent can reach
 
-An agent reaches only the hosts that ctxpipe allows: the git repositories of its
-session, the model proxy and its tools. This is the same as on hosted ctxpipe.
-It cannot install packages or call other sites; on Docker Compose, a chat agent
-can. Chat works without a GitHub connection, and with a private git server.
+An agent reaches only the hosts that ctxpipe allows: GitHub (with a connection),
+the model proxy and its tools. This is the same as on hosted ctxpipe. It cannot
+install packages or call other sites; on Docker Compose, a chat agent can.
+
+Chat also works for a Workspace with no GitHub connection, for example on a
+private git server. Two limits apply to such a Workspace:
+
+- ctxpipe clones the repository when it sets up the sandbox. After that, the
+  agent cannot fetch from the git server.
+- ctxpipe stores the URL without `.git` at its end, and clones from that exact
+  URL. If the git server redirects it to the path with `.git`, the clone fails,
+  and chat does not start. On Docker Compose, it works.
 
 ### Private git servers
 
