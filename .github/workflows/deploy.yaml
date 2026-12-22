@@ -318,7 +318,7 @@ jobs:
           for image in *; do
             digest="$(cat "$image")"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::$image holds no image digest" >&2; exit 1; }
-            if [[ ! "$image" =~ ^(backend|worker|ui|codesearch|chat-sandbox|chat-sandbox-agentcore|cost-telemetry|docs)$ ]]; then
+            if [[ ! "$image" =~ ^(backend|worker|ui|codesearch|chat-sandbox|chat-sandbox-agentcore|chat-sandbox-nitro|cost-telemetry|docs)$ ]]; then
               echo "::notice::$image is not on the ECR list of this job; it is not copied" >&2
               continue
             fi
