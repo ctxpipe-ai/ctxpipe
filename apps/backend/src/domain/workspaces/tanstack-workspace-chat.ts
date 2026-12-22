@@ -317,7 +317,7 @@ export function conversationSandboxProvider(
 
 /**
  * Nitro conversation sandboxes: a session is a pool task with its own vault
- * (ADR-082). No warm pool and no Workspace base; the session agent writes
+ * (ADR-082). No Workspace base; the session agent writes
  * the proxy CA and gives each command the proxy env of the session vault.
  * With `vault`, the turn's rules go into the session vault when the turn has
  * its sandbox. On a resumed session, each process of an earlier turn stops
@@ -616,7 +616,13 @@ export async function warmTanstackWorkspaceChat(
   },
 ): Promise<
   | { ok: true; handle: SandboxHandle; effectiveRevision?: WorkspaceRevision }
-  | { ok: false; status: 400 | 409 | 429 | 503; error: string }
+  | {
+      ok: false
+      status: 400 | 409 | 429 | 503
+      error: string
+      /** A refusal whose `error` tells the user what to do. */
+      code?: "github_connection_required"
+    }
 > {
   if (!options?.existingOnly && !options?.transcriptLocked) {
     return postgresSandboxLocks(
@@ -1327,8 +1333,9 @@ async function buildWorkspaceChatSandbox(
     return {
       ok: false as const,
       status: 503 as const,
+      code: "github_connection_required" as const,
       error:
-        "Hosted sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
+        "Chat needs a Workspace repository on GitHub and a GitHub connection. Connect GitHub under Connectors.",
     }
   // A hosted session reaches the backend only by its private name.
   if (hosted && !callbackHost)
