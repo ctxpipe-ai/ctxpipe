@@ -39,6 +39,7 @@ import type { WorkspaceRevision } from "./revision.js"
 import {
   revokeFinishedIngestGitTokens,
   revokeIdleRunGitTokens,
+  revokeRunGitTokens,
 } from "./run-git-tokens.js"
 import {
   postgresSandboxLocks,
@@ -426,11 +427,13 @@ export async function sweepConversationSandboxes(
     .from(organizations)
     .where(eq(organizations.id, orgId))
   if (!org) {
-    const { deleted, failed } = await destroyDeletedOrgSandboxes(orgId)
+    // No lock: revoke every GitHub token that the organization left.
+    const tokensLeft = await revokeRunGitTokens({ orgId, allOfOrg: true })
+    const { deleted, left } = await destroyDeletedOrgSandboxes(orgId, now)
     return {
       stopped: 0,
       deleted,
-      nextSweepAt: failed ? new Date(retryAt) : null,
+      nextSweepAt: tokensLeft || left ? new Date(retryAt) : null,
     }
   }
   const { rows, bases, conversations } = await withOrgDbContext(

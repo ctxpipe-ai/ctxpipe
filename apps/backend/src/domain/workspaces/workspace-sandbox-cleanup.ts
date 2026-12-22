@@ -13,6 +13,7 @@ import {
   CHAT_SANDBOX_RETENTION_MS,
   shouldDestroyJobSandbox,
 } from "./chat-lifecycle.js"
+import { poolRowDueAt } from "./chat-sandbox-pool.js"
 import { postgresSandboxLocks } from "./sandbox-lock-store.js"
 import { destroyDetachedProviderSandbox } from "./sandbox-provider.js"
 import {
@@ -185,25 +186,45 @@ async function destroyStoredSandbox(
   return true
 }
 
+/** Bases last: a Docker daemon keeps an image that a container still uses. */
+const basesLast = (rows: SandboxInstanceRecord[]) => [
+  ...rows.filter((row) => row.kind !== "base"),
+  ...rows.filter((row) => row.kind === "base"),
+]
+
 /**
  * Delete each sandbox that a deleted organization left (its delete keeps the
  * Workspaces and their sandbox rows). No lock: the lock rows need the
- * organization row, and nothing can start a turn, a write or a pool fill for
- * the organization. A failed delete stays for the next sweep.
+ * organization row, and nothing can start a turn, a write or a new pool fill
+ * for the organization. A pool fill that was in flight at the delete keeps
+ * its row until its lease ends, because the fill writes its row again. A row
+ * that is kept or that failed stays for the next sweep.
  */
 export async function destroyDeletedOrgSandboxes(
   orgId: string,
-): Promise<{ deleted: number; failed: number }> {
+  now: Date,
+): Promise<{ deleted: number; left: number }> {
   assertNotInOrgDbContext()
   const rows = await withOrgDbContext(orgId, () => listSandboxInstances({}))
   let deleted = 0
-  // Bases last: a Docker daemon keeps an image that a container still uses.
-  for (const row of [
-    ...rows.filter((row) => row.kind !== "base"),
-    ...rows.filter((row) => row.kind === "base"),
-  ])
-    if (await destroyStoredSandbox(row)) deleted += 1
-  return { deleted, failed: rows.length - deleted }
+  for (const row of basesLast(rows)) {
+    if (
+      row.kind === "pool" &&
+      row.state === "building" &&
+      poolRowDueAt(row) > now.getTime()
+    )
+      continue
+    try {
+      if (await destroyStoredSandbox(row)) deleted += 1
+    } catch (error) {
+      log.error({
+        step: "destroy-deleted-org-sandbox",
+        sandboxId: row.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+  return { deleted, left: rows.length - deleted }
 }
 
 async function destroyRows(
@@ -212,12 +233,7 @@ async function destroyRows(
   underFence = false,
 ): Promise<number> {
   let destroyed = 0
-  // Bases last: a Docker daemon keeps an image that a container still uses.
-  const ordered = [
-    ...rows.filter((row) => row.kind !== "base"),
-    ...rows.filter((row) => row.kind === "base"),
-  ]
-  for (const row of ordered) {
+  for (const row of basesLast(rows)) {
     const destroy = underFence
       ? destroyWorkspaceSandboxUnderFence
       : destroyWorkspaceSandbox
