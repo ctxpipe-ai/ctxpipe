@@ -128,7 +128,7 @@ cross-tool edges require shared identity.
    and rules, skills, `CONTRIBUTING`, the README at the repository root or a
    package root, and docs whose filename names a norm
    (`isInstructionSourcePath`). Every other Markdown file is search-only
-   documentation; decision records become `Decision` nodes. On TruRec's
+   documentation; decision records become `Decision` nodes. On one
    preview, README-derived units were 64% of all nodes before this rule.
 9. **References with a fully determined identity create stub nodes.** A
    pull request of a connected repository (`prq:${repoId}:${n}`) or a Linear
@@ -167,7 +167,7 @@ cross-tool edges require shared identity.
    ingested commit; webhook ingests stay incremental and keep using path-based
    retraction. Before this, a re-index at an unchanged tip was a partial ingest
    with an empty diff: extractors re-ran, nothing was retracted, and LLM naming
-   drift accumulated (TruRec production carried instruction-unit evidence from
+   drift accumulated (one organization carried instruction-unit evidence from
    586 distinct ingestion hashes).
 
 ## Rationale
