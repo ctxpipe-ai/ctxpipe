@@ -297,6 +297,7 @@ export class CtxPipe extends Construct {
       migrateDependency: secrets.resources.runtimeDatabaseUrlWriter,
       codesearchEfsMountDependency:
         dataPlane.resources.codesearchFileSystem.mountTargetsAvailable,
+      sandboxNetwork: sandboxNetwork.resources,
       agentVault: agentVault.resources,
       agentTasks: agentTasks.resources,
       knowledgeStore: knowledgeStore.resources,

@@ -3,7 +3,7 @@ import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as iam from "aws-cdk-lib/aws-iam"
 import * as s3 from "aws-cdk-lib/aws-s3"
 import * as cr from "aws-cdk-lib/custom-resources"
-import { Construct } from "constructs"
+import { Construct, DependencyGroup } from "constructs"
 
 import type {
   AgentSandboxNetworkConstructProps,
@@ -216,8 +216,10 @@ export class AgentSandboxNetworkConstruct extends Construct {
       taskSecurityGroup,
       configBucket,
       s3EndpointId: s3Endpoint.vpcEndpointId,
+      ready: new DependencyGroup(subnet, acl, s3Endpoint, taskSecurityGroup),
     }
   }
+
   /** The subnet of Agent Vault, with the way out of `instanceSubnet`. */
   private vaultSubnet(
     { networking, vaultSubnetCidr }: AgentSandboxNetworkConstructProps,
