@@ -10,7 +10,7 @@ This is the first release on npm after 0.5.1. Version 0.5.2 was not published, s
 
 - **A small model judges capture, through your own login.** In Claude Code and Codex, a small model judges your messages in the background. It runs through your own `claude` or `codex` command and login, so it needs no API key, and it gets no tools.
 - **Only rules and corrections.** Only your own statements of a rule or a correction become candidates. The talk around them, the agent replies and the tool output do not.
-- **More agent hosts.** `memory init` installs capture for Gemini CLI, Antigravity and Cline, and capture works on OpenCode 2.x again. GitHub Copilot and Cursor get the count of open candidates, and Devin captures through the Claude Code hooks.
+- **More agent hosts.** `memory init` installs capture for Gemini CLI, Antigravity and Cline, and capture works on OpenCode 2.x again. Devin captures through the Claude Code hooks. In a host other than Claude Code and Codex, capture looks for fixed phrases and uses no model, so it finds fewer rules.
 - **Agents read the rules first.** The memory instructions tell the agent to list the lesson headings before a task, and to read each rule that fits.
 - **Old setups upgrade.** A re-run of `memory init` moves a setup from a CLI version between 0.2.0 and 0.5.1 to the current layout.
 - **Self-hosting that an agent can run.** `ctxpipe aws init` writes a CDK app for `@ctxpipe/aws-cdk` 4.0.0, `doctor` finds each known blocker, `deploy` deploys the app, and `verify` proves that the deploy works. Each command gives a result that an agent can read.

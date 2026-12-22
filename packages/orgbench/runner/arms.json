@@ -656,7 +656,7 @@
       "runCapUsd": 0.3
     },
     "sonnet": {
-      "id": "anthropic/claude-sonnet-5-5",
+      "id": "anthropic/claude-sonnet-5-6",
       "pricesUsdPerMTok": {
         "input": 2,
         "output": 10,
@@ -666,7 +666,7 @@
       "runCapUsd": 1
     },
     "opus": {
-      "id": "anthropic/claude-opus-5-5",
+      "id": "anthropic/claude-opus-5-6",
       "pricesUsdPerMTok": {
         "input": 4,
         "output": 20,

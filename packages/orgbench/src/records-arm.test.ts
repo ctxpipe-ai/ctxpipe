@@ -517,7 +517,7 @@ describe("the runner of the records arms", () => {
       const agent = job.agents[0]
       const withCtx = name.endsWith("+ctx")
       expect(agent?.import_path).toBe("records_claude_code:RecordsClaudeCode")
-      expect(agent?.model_name).toBe("anthropic/claude-opus-5-5")
+      expect(agent?.model_name).toBe("anthropic/claude-opus-5-6")
       expect(agent?.kwargs).toEqual({
         version: "2.1.332",
         max_turns: 10,

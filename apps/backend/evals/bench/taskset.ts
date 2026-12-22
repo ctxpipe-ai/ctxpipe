@@ -84,9 +84,9 @@ const scrubbedCut = async (text: string, chars: number) =>
   (await scrubForModel(text)).slice(0, chars)
 
 /** The drafter, the judge panel and the memorization probe (ADR-069 flow). */
-const DRAFTER = "anthropic/claude-sonnet-5.5"
+const DRAFTER = "anthropic/claude-sonnet-5.6"
 /** The model of phase 1: the probe asks it with no context. */
-const PROBE = "anthropic/claude-sonnet-5.5"
+const PROBE = "anthropic/claude-sonnet-5.6"
 
 /**
  * The tasks of each family (plan §4.3): the build keeps at most this many,

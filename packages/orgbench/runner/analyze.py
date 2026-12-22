@@ -552,6 +552,8 @@ def analyze(folder, pass_at, l0_wins=()):
         "aggregateOnly": aggregate_only,
         "mcpUrl": invocation["mcpUrl"],
         "builds": invocation.get("builds"),
+        # The model of each short name: it changes with time (ADR-075, revision 2026-12-22).
+        "models": invocation.get("models") or {},
         # The snapshot of the baseline arms; each CTX run names the snapshot it read (`served`).
         "contextSha": corpus.load_twin(invocation["twin"])["context"]["sha"],
         "passAt": pass_at,
@@ -669,6 +671,8 @@ def markdown(report):
         lines += ["**Infrastructure errors that did not run again (left out):**", ""] + [f"- `{r['runId']}`: {r['error']}" for r in report["unresolvedInfraRuns"]] + [""]
     for g in report["groups"]:
         lines += [f"## {g['model']}, {g['repos']} repositories", ""]
+        if g["model"] in report["models"]:
+            lines += [f"The model is `{report['models'][g['model']]}`.", ""]
         lines += ["| Arm | Runs | Tasks | Score | pass@1 | pass^k | $/task | $/success | Input | Output | Cache read | Cache write | Wall s | Turns | Cached |",
                   "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         for arm, s in g["arms"].items():
