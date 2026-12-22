@@ -33,7 +33,7 @@ describe("sandbox lifecycle timing", () => {
     expect(
       classifySandboxCommand("opencode serve --hostname=127.0.0.1 --port=4096"),
     ).toBe("opencode-serve")
-    // AgentCore runs all setup steps as one command; each step marks itself.
+    // A nitro sandbox runs all setup steps as one command; each step marks itself.
     expect(
       classifySandboxCommand(
         [

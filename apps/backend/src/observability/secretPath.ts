@@ -9,8 +9,8 @@
  *   capability; the id returns the invitee's email.
  * - `/invite/:token` — the early-access invite of the CRM (CTX-1989): a
  *   signed token that makes one account until someone uses it.
- * - The AgentCore port bridge (`http://127.0.0.1:<port>/<token>/…`) — the
- *   token picks a sandbox port (`agentcore-sandbox-provider.ts`).
+ * - The port bridge of a nitro session (`http://127.0.0.1:<port>/<token>/…`)
+ *   — the token picks a sandbox port (`nitro-session-handle.ts`).
  * - verify-email, magic link, device/OAuth/MCP — token is a query param or
  *   body, not a path segment. Magic link is not enabled.
  * - `/callback/:id` is the provider name. OAuth client ids are public.
@@ -33,7 +33,7 @@ const SECRET_PATH_RULES: { pattern: RegExp; replacement: string }[] = [
     pattern: /\/invite\/[^/?#]+/g,
     replacement: "/invite/{token}",
   },
-  // The AgentCore port bridge: a 48-hex token picks a sandbox port.
+  // The port bridge of a nitro session: a 48-hex token picks a sandbox port.
   {
     pattern: /\/[0-9a-f]{48}(?=[/?#]|$)/g,
     replacement: "/{bridge-token}",

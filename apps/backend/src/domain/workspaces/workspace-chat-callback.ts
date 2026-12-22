@@ -30,7 +30,7 @@ import { WORKSPACE_CHAT_CREDENTIAL_PLACEHOLDER } from "./workspace-chat-opencode
  * host routes sandbox traffic back to it, and the tool bridge lives in the
  * replica running the turn, so a shared service name could reach another
  * replica. A backend on several networks (Compose) gets the sandbox one.
- * AgentCore and nitro sandboxes reach the backend only through Agent Vault,
+ * Nitro sandboxes reach the backend only through Agent Vault,
  * so there it is the address this process reaches Agent Vault from.
  */
 export async function sandboxCallbackHost(
@@ -183,7 +183,7 @@ function withBridgeTokenInVault(
 /** Provide explicit remote routing, while retaining TanStack's local default. */
 export function workspaceChatCallbackMiddleware(
   callbackHost?: string,
-  /** Docker and AgentCore: the run's vault, which holds the bridge token. */
+  /** Docker and nitro: the vault of the run, which holds the bridge token. */
   vault?: Pick<RunVault, "addRules">,
 ) {
   const provisioner = withBridgeTokenInVault(
