@@ -127,7 +127,7 @@ const pollSchema = z.strictObject({
   ack: seq,
   /** The seq of this event batch; 0 for a poll with no events. */
   seq,
-  events: z.array(channelEventSchema).max(10_000),
+  events: z.array(channelEventSchema).max(1_000),
 })
 
 /** A command that a handle sends (also through the hop). */
@@ -461,9 +461,10 @@ export function nitroChannel(input: {
     response.once("close", () => (session.requests -= 1))
     let poll: z.infer<typeof pollSchema>
     try {
-      // The agent sends at most 1 MiB of events in one POST.
+      // The agent ends a batch at the event that brings it to 1 MiB, and one
+      // event holds at most one 64 KiB read of a stream.
       poll = pollSchema.parse(
-        JSON.parse(await readBody(request, 8 * 1024 * 1024, bodyDeadlineMs)),
+        JSON.parse(await readBody(request, 2 * 1024 * 1024, bodyDeadlineMs)),
       )
     } catch (error) {
       return answer(response, error instanceof BodyTooLarge ? 413 : 400)
