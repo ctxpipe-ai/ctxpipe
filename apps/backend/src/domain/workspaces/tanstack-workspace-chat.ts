@@ -46,7 +46,7 @@ import {
   WORKSPACE_CHAT_CLONE_SHA_SECRET,
   WORKSPACE_CHAT_CLONE_TOKEN_SECRET,
   WORKSPACE_CHAT_CLONE_URL_SECRET,
-  agentCoreSizeCapCommand,
+  hostedSizeCapCommand,
   WORKSPACE_CHAT_DOCKER_SETUP,
   WORKSPACE_CHAT_OPENCODE_PORT,
   WORKSPACE_CHAT_SANDBOX_SETUP,
@@ -1614,7 +1614,7 @@ async function buildWorkspaceChatSandbox(
   }
 }
 
-/** Exported for the AgentCore contract test, which runs this setup in the chat image. */
+/** Exported for the contract tests of the hosted providers, which run this setup in the chat image. */
 export function conversationSandboxWorkspace(input: {
   isolation: SandboxProviderName
   input: TanstackWorkspaceChatInput
@@ -1659,9 +1659,9 @@ export function conversationSandboxWorkspace(input: {
       ? WORKSPACE_CHAT_DOCKER_SETUP
       : WORKSPACE_CHAT_SANDBOX_SETUP),
     ...WORKSPACE_CHAT_THREAD_SETUP,
-    // AgentCore: the size cap of its session disk runs last, after the
-    // fetches and checkouts.
-    ...(input.isolation === "agentcore" ? [agentCoreSizeCapCommand()] : []),
+    // Hosted: the size cap of the sandbox disk runs last, after the fetches
+    // and checkouts.
+    ...(isHostedProvider(input.isolation) ? [hostedSizeCapCommand()] : []),
   ]
   const setupNames = [
     "setup-opencode",

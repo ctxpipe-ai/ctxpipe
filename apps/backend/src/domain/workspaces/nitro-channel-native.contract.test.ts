@@ -10,6 +10,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { testLabelArgs } from "../../../../../scripts/ci/test-containers.mjs"
 import { closeDb, initDb } from "../../db/client.js"
 import { withAgentVault } from "../../test/agent-vault-fixture.js"
+import {
+  INGEST_AGENT_USER,
+  prepareIngestSandbox,
+  resetIngestAgentFolders,
+} from "../ingestion/ingest-prepare.js"
+import { nitroRootExec } from "../ingestion/ingest-root.js"
+import {
+  INGEST_HOME,
+  INGEST_OUT_ROOT,
+  INGEST_SKILLS_ROOT,
+  readIngestSkillBundle,
+} from "../ingestion/skill-bundle.js"
 import { openRunVault } from "./agent-vault.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import { nitroChannel } from "./nitro-channel.js"
@@ -18,9 +30,9 @@ import { nitroChannel } from "./nitro-channel.js"
  * The channel of a Nitro session through a real Agent Vault, with the
  * session agent of this checkout as the entry point of the chat sandbox
  * image (as its `nitro` target): Linux, root for the agent, the image's
- * `sh` (dash) and the image user `node`. The holder of the channel is this
- * test process; the vault reaches it through the test upstream, as a
- * backend task on its callback host.
+ * `sh` (dash), the image user `node` and the capabilities of the agent
+ * task. The holder of the channel is this test process; the vault reaches
+ * it through the test upstream, as a backend task on its callback host.
  */
 
 const exec = promisify(execFile)
@@ -57,7 +69,7 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
   afterAll(() => closeDb())
 
   it(
-    "runs commands as root and as node, kills a process group, reaches a loopback port, refuses the internal hop through the proxy, and passes a poll held for 120 s",
+    "runs commands as root and as node with the task's capabilities, kills a process group, runs the ingest prepare step, reaches a loopback port, refuses the internal hop through the proxy, and passes a poll held for 120 s",
     { timeout: 420_000 },
     async () => {
       const port = await freePort()
@@ -122,6 +134,13 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
             "--init",
             "--user",
             "0:0",
+            // The capabilities of the agent task (factory `sandbox-tasks.ts`,
+            // `AGENT_SESSION_CAPABILITIES`).
+            "--cap-drop",
+            "ALL",
+            ...["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"].flatMap(
+              (name) => ["--cap-add", name],
+            ),
             "-v",
             `${AGENT}:/usr/local/lib/ctxpipe/session-agent.mjs:ro`,
             "-e",
@@ -163,6 +182,20 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
           })
           expect(markers).toEqual(["*"])
 
+          // A command of `node` has no capability, and it cannot signal or
+          // read the root agent.
+          const agentPid = (await root.process.exec("echo $PPID")).stdout.trim()
+          expect(
+            await node.process.exec(
+              `grep -E '^Cap(Prm|Eff|Amb):' /proc/self/status; kill -0 ${agentPid} 2>/dev/null || echo no-signal; cat /proc/${agentPid}/environ >/dev/null 2>&1 || echo no-read`,
+            ),
+          ).toEqual({
+            stdout:
+              "CapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapAmb:\t0000000000000000\nno-signal\nno-read\n",
+            stderr: "",
+            exitCode: 0,
+          })
+
           // A signal reaches the whole process group.
           const job = await node.process.spawn(
             "echo started; sh -c 'sleep 300' & sleep 300",
@@ -176,6 +209,31 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
             `for s in /proc/[0-9]*/stat; do r=$(sed 's/.*) //' "$s" 2>/dev/null) || continue; set -- $r; [ "$3" = ${job.pid} ] && [ "$1" != Z ] && echo alive; done; echo checked`,
           )
           expect(left.stdout).toBe("checked\n")
+
+          // The ingest prepare step: node writes the staging copy, root
+          // makes the agent user and the layout, and the reset of a step
+          // stops the agent's processes and empties its folders, also a
+          // private and a sticky folder of the agent.
+          const rootExec = nitroRootExec(root)
+          await prepareIngestSandbox(node, rootExec, {
+            bundle: await readIngestSkillBundle(),
+            opencodeConfig: {},
+          })
+          const agentJob = await root.process.spawn(
+            `runuser -u ${INGEST_AGENT_USER} -- sh -c 'mkdir -m 700 ${INGEST_OUT_ROOT}/private && touch ${INGEST_OUT_ROOT}/private/f && mkdir -m 1777 ${INGEST_HOME}/sticky && touch ${INGEST_HOME}/sticky/f && echo started && exec sleep 300'`,
+          )
+          expect(
+            (await agentJob.stdout[Symbol.asyncIterator]().next()).value,
+          ).toBe("started\n")
+          await resetIngestAgentFolders(rootExec)
+          expect(await agentJob.wait()).not.toBe(0)
+          expect(
+            (
+              await root.process.exec(
+                `stat -c '%U %a' ${INGEST_SKILLS_ROOT} ${INGEST_OUT_ROOT}; ls -A ${INGEST_OUT_ROOT}; ls -A ${INGEST_HOME}`,
+              )
+            ).stdout,
+          ).toBe(`root 755\n${INGEST_AGENT_USER} 755\nfiles\n`)
 
           // An OpenCode request: a port on loopback in the task.
           const server = await node.process.spawn(

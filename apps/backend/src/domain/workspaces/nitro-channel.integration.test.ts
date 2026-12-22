@@ -17,6 +17,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { closeDb, getSystemDb, initDb } from "../../db/client.js"
 import { sandboxChannels } from "../../db/schema/sandbox-channels.js"
+import { OPENCODE_STEP_FINISH } from "../ingestion/ingest-opencode-usage.js"
+import {
+  nitroRootExec,
+  ROOT_STDOUT_MAX_BYTES,
+} from "../ingestion/ingest-root.js"
 import type { RunVaultRule } from "./agent-vault.js"
 import { nitroChannel } from "./nitro-channel.js"
 
@@ -286,6 +291,32 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(stdout.bytes).toBeGreaterThan(64 * 1024 * 1024)
     expect(stdout).toEqual(expected(9_000_000))
     expect(stderr).toEqual(expected(1_000_000))
+  }, 120_000)
+
+  it("keeps the first 8 MiB and the usage line of an ingest root command that writes more than 64 MiB, and does not fail it", async () => {
+    const { sessionId } = await session()
+    const { process } = holder.handle(sessionId)
+    // This host has no `/workspace`, the default folder of a command. `exec`
+    // gets the folder too: a root command that goes back to `exec` must fail
+    // here at the output limit, not at its `cd`.
+    const inWorkdir = {
+      ...process,
+      exec: (command: string) => process.exec(command, { cwd: workdir }),
+      spawn: (command: string) => process.spawn(command, { cwd: workdir }),
+    }
+    // 9,000,000 numbered lines (about 67.6 MiB), then a usage line.
+    const result = await nitroRootExec({ process: inWorkdir })(
+      `awk 'BEGIN { for (n = 1; n <= 9000000; n++) print n; print "{\\"type\\":\\"step_finish\\",\\"tokens\\":7}" }'`,
+    )
+    expect(result.exitCode).toBe(0)
+    expect(result.stdoutTruncated).toBe(true)
+    expect(result.stdout.startsWith("1\n2\n3\n")).toBe(true)
+    expect(
+      result.stdout.endsWith(`${OPENCODE_STEP_FINISH},"tokens":7}\n`),
+    ).toBe(true)
+    expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(
+      ROOT_STDOUT_MAX_BYTES + 64,
+    )
   }, 120_000)
 
   it("keeps the channel across held polls that end with no command", async () => {
@@ -635,20 +666,21 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   })
 
   /**
-   * Events of `type` for the command `id` with `mib` MiB of data in all, as
-   * a sandbox sends them: 1.5 MiB in each event, 3 events in each POST.
+   * Events of `type` for the command `id` with `mib` MiB of data in all:
+   * 0.75 MiB in each POST, in 12 events of 64 KiB, as the agent reads a
+   * stream.
    */
   async function flood(
     post: (body: Record<string, unknown>) => Promise<{ status: number }>,
     input: { id: string; type: string; mib: number; seq: number; ack: number },
   ) {
     // Blank lines in the data: an event stream would end an event there.
-    const chunk = Buffer.from(`${"x".repeat(1022)}\n\n`.repeat(1536)).toString(
+    const chunk = Buffer.from(`${"x".repeat(1022)}\n\n`.repeat(64)).toString(
       "base64",
     )
     let { seq } = input
-    for (let sent = 0; sent < input.mib; sent += 4.5) {
-      const events = Array.from({ length: 3 }, () => ({
+    for (let sent = 0; sent < input.mib; sent += 0.75) {
+      const events = Array.from({ length: 12 }, () => ({
         id: input.id,
         type: input.type,
         data: chunk,
@@ -660,28 +692,34 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     return seq
   }
 
-  it("stops a command whose caller does not read 64 MiB of its output, when the sandbox ignores the kill", async () => {
-    const { sessionId, post } = await bareSession()
-    const spawned = holder.handle(sessionId).process.spawn("yes", {
-      cwd: workdir,
-    })
-    const first = await post({ wait: true, ack: 0, seq: 0, events: [] })
-    const id = first.commands[0]?.command.id ?? ""
+  /** A session with no agent and `count` commands that started. */
+  async function startedCommands(count: number) {
+    const { sessionId, channelUrl, post } = await bareSession()
+    const handle = holder.handle(sessionId)
+    const spawned = Array.from({ length: count }, () =>
+      handle.process.spawn("yes", { cwd: workdir }),
+    )
+    const polled = await post({ wait: true, ack: 0, seq: 0, events: [] })
+    const ids = polled.commands.map(({ command }) => command.id)
+    expect(ids).toHaveLength(count)
     await post({
       wait: false,
-      ack: 1,
+      ack: count,
       seq: 1,
-      events: [{ id, type: "started", pid: 7 }],
+      events: ids.map((id, n) => ({ id, type: "started", pid: n + 7 })),
     })
-    const job = await spawned
+    const jobs = await Promise.all(spawned)
+    const waits = jobs.map((job) => job.wait().catch(String))
+    return { sessionId, channelUrl, post, ids, jobs, waits }
+  }
+
+  it("stops a command whose caller does not read 64 MiB of its output, when the sandbox ignores the kill", async () => {
+    const { post, ids, waits } = await startedCommands(1)
+    const id = ids[0] ?? ""
     // No reader takes the output; the sandbox sends 72 MiB and no exit
     // event: the limit is on the output that the caller did not read.
-    const waited = job.wait().then(
-      () => "exited",
-      (error: unknown) => String(error),
-    )
     await flood(post, { id, type: "stdout", mib: 72, seq: 2, ack: 1 })
-    expect(await waited).toContain("more output than the backend keeps")
+    expect(await waits[0]).toContain("more output than the backend keeps")
     const kill = await post({ wait: true, ack: 1, seq: 0, events: [] })
     expect(
       kill.commands.map(({ command }) => [command.type, command.target]),
@@ -689,76 +727,222 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   }, 60_000)
 
   it("stops a command when the open commands of its session hold 128 MiB of unread output, each below 64 MiB", async () => {
-    const { sessionId, post } = await bareSession()
-    const handle = holder.handle(sessionId)
-    const spawned = [1, 2, 3].map(() =>
-      handle.process.spawn("yes", { cwd: workdir }),
+    const { sessionId, post, ids, waits } = await startedCommands(3)
+    // No reader takes the output of the commands.
+    let seq = 2
+    for (const id of ids)
+      seq = await flood(post, { id, type: "stdout", mib: 45, seq, ack: 3 })
+    expect(await waits[2]).toContain("128 MiB for a session")
+    await holder.close(sessionId)
+    expect(await waits[0]).toContain("channel closed")
+    expect(await waits[1]).toContain("channel closed")
+  }, 60_000)
+
+  it("holds at most 256 MiB of unread output for all sessions: the session that holds the most fails, and the others go on", async () => {
+    // Four sessions flood at the same time. Each stays below its own limit
+    // (two commands of 60 MiB), and together they send 480 MiB.
+    const flooded = await Promise.all(
+      Array.from({ length: 4 }, () => startedCommands(2)),
     )
-    const polled = await post({ wait: true, ack: 0, seq: 0, events: [] })
-    const ids = polled.commands.map(({ command }) => command.id)
-    expect(ids).toHaveLength(3)
-    let seq = 1
+    const other = await session()
+    const [seqs, echoed] = await Promise.all([
+      Promise.all(
+        flooded.map(async ({ post, ids }) => {
+          let seq = 2
+          for (const id of ids)
+            seq = await flood(post, {
+              id,
+              type: "stdout",
+              mib: 60,
+              seq,
+              ack: 2,
+            })
+          return seq
+        }),
+      ),
+      holder
+        .handle(other.sessionId)
+        .process.exec("sleep 0.2; echo up", { cwd: workdir }),
+    ])
+    expect(echoed).toEqual({ stdout: "up\n", stderr: "", exitCode: 0 })
+    // An exit releases the output of its command, so the exits come last.
+    for (const [n, { post, ids }] of flooded.entries())
+      await post({
+        wait: false,
+        ack: 2,
+        seq: seqs[n],
+        events: ids.map((id) => ({ id, type: "exit", code: 0 })),
+      })
+    let completed = 0
+    for (const { jobs, waits } of flooded) {
+      const results = await Promise.all(waits)
+      if (results[0] === 0) {
+        completed += 1
+        expect(results).toEqual([0, 0])
+        for (const job of jobs) {
+          let bytes = 0
+          for await (const chunk of job.stdout) bytes += chunk.length
+          expect(bytes).toBe(60 * 1024 * 1024)
+        }
+      } else
+        for (const result of results)
+          expect(result).toContain("This session held the most")
+    }
+    // Two sessions hold 240 MiB, and a third does not fit.
+    expect(completed).toBe(2)
+  }, 60_000)
+
+  it("names the output limits to a caller in another process whose output is cut", async () => {
+    const { sessionId, post, ids } = await startedCommands(2)
+    let seq = 2
+    // 127.5 MiB of the 128 MiB of the session.
+    for (const id of ids)
+      seq = await flood(post, { id, type: "stdout", mib: 63.75, seq, ack: 2 })
+    const remote = driver
+      .handle(sessionId)
+      .process.spawn("yes", { cwd: workdir })
+    const polled = await post({ wait: true, ack: 2, seq: 0, events: [] })
+    const id = polled.commands[0]?.command.id
+    // The holder writes the whole batch before the caller can read it.
+    const data = Buffer.alloc(64 * 1024, "x").toString("base64")
+    const output = Array.from({ length: 20 }, () => ({
+      id,
+      type: "stdout",
+      data,
+    }))
     await post({
       wait: false,
       ack: 3,
       seq: seq++,
-      events: ids.map((id, n) => ({ id, type: "started", pid: n + 7 })),
+      events: [{ id, type: "started", pid: 9 }],
     })
-    // No reader takes the output of the commands.
-    const results = (await Promise.all(spawned)).map((job) =>
-      job.wait().then(
-        () => "exited",
-        (error: unknown) => String(error),
-      ),
-    )
-    for (const id of ids)
-      seq = await flood(post, { id, type: "stdout", mib: 45, seq, ack: 3 })
-    expect(await results[2]).toContain("128 MiB for a session")
+    const end = (await remote).wait().catch(String)
+    await post({ wait: false, ack: 3, seq, events: output })
+    expect(await end).toContain("above its output limits")
     await holder.close(sessionId)
-    expect(await results[0]).toContain("channel closed")
-    expect(await results[1]).toContain("channel closed")
   }, 60_000)
 
-  it("kills a command when the callers on the internal hop of a session do not read, also when each is below the limit alone", async () => {
-    const { sessionId, channelUrl, post } = await bareSession()
-    const ids = [
-      randomBytes(16).toString("hex"),
-      randomBytes(16).toString("hex"),
+  it("counts the output that waits for callers in another process in the 256 MiB, and gives a caller there the reason of a stop", async () => {
+    // One session holds 100 MiB and one 96 MiB. The first also runs two
+    // commands of another process.
+    const [largest, second] = await Promise.all([
+      startedCommands(2),
+      startedCommands(2),
+    ])
+    const fill = async ({ post, ids }: typeof largest, mib: number) => {
+      let seq = 2
+      for (const id of ids)
+        seq = await flood(post, { id, type: "stdout", mib, seq, ack: 2 })
+      return seq
+    }
+    const [filled] = await Promise.all([fill(largest, 50), fill(second, 48)])
+    const remote = driver
+      .handle(largest.sessionId)
+      .process.spawn("sleep 60", { cwd: workdir })
+    const polled = await largest.post({
+      wait: true,
+      ack: 2,
+      seq: 0,
+      events: [],
+    })
+    await largest.post({
+      wait: false,
+      ack: 3,
+      seq: filled,
+      events: [{ id: polled.commands[0]?.command.id, type: "started", pid: 9 }],
+    })
+    const remoteEnd = (await remote).wait().catch(String)
+    // This command exits, and its last 13 MiB still wait for its caller when
+    // the session is stopped. A write to its ended answer would be an
+    // unhandled error, which fails the run.
+    const exited = await startedHop(largest, { ack: 3, seq: filled })
+    const seq = await flood(largest.post, {
+      id: exited.id,
+      type: "stdout",
+      mib: 10,
+      seq: filled + 2,
+      ack: 4,
+    })
+    await largest.post({
+      wait: false,
+      ack: 4,
+      seq,
+      events: [{ id: exited.id, type: "exit", code: 0 }],
+    })
+    // The callers of two hops do not read: about 27 MiB for each.
+    const hops = [
+      await startedHop(await bareSession()),
+      await startedHop(await bareSession()),
     ]
-    // The answers of the two hops are never read: each stays paused.
+    for (const { post, id } of hops)
+      await flood(post, { id, type: "stdout", mib: 20, seq: 2, ack: 1 })
+    for (const end of [...largest.waits, remoteEnd])
+      expect(await end).toContain("This session held the most")
+    exited.request.destroy()
+    await holder.close(second.sessionId)
+    for (const end of second.waits)
+      expect(await end).toContain("channel closed")
+    for (const { sessionId, request } of hops) {
+      request.destroy()
+      await holder.close(sessionId)
+    }
+  }, 60_000)
+
+  it("refuses a poll body above 2 MiB, and one with more than 1,000 events", async () => {
+    const { post } = await bareSession()
+    const event = { id: "0".repeat(32), type: "end" }
+    const poll = { wait: false, ack: 0, seq: 1 }
+    const events = (count: number) => Array.from({ length: count }, () => event)
+    expect((await post({ ...poll, events: events(1_001) })).status).toBe(400)
+    expect(
+      (await post({ ...poll, events: [], pad: "x".repeat(2 * 1024 * 1024) }))
+        .status,
+    ).toBe(413)
+    expect((await post({ ...poll, events: events(1_000) })).status).toBe(200)
+  })
+
+  /**
+   * A command that started, and whose caller on the internal hop never reads.
+   * `sent` is the number of the commands and of the batches before it.
+   */
+  async function startedHop(
+    session: Pick<
+      Awaited<ReturnType<typeof bareSession>>,
+      "sessionId" | "channelUrl" | "post"
+    >,
+    sent = { ack: 0, seq: 0 },
+  ) {
+    const { sessionId, channelUrl, post } = session
+    const id = randomBytes(16).toString("hex")
     const hopToken = createHmac("sha256", AUTH_SECRET)
       .update(`ctxpipe-sandbox-channel-hop-v1\n${sessionId}`)
       .digest("hex")
-    const stalled = ids.map((id) => {
-      const request = httpRequest(
-        new URL(`/internal/sandbox-channel/v1/${sessionId}`, channelUrl),
-        { method: "POST", headers: { authorization: `Bearer ${hopToken}` } },
-        (answer) => answer.pause(),
-      )
-      request.on("error", () => undefined)
-      request.end(JSON.stringify({ id, type: "exec", script: "yes" }))
-      return request
-    })
-    let polled: string[] = []
-    while (polled.length < 2)
-      polled = (
-        await post({ wait: true, ack: 0, seq: 0, events: [] })
-      ).commands.map(({ command }) => command.id)
-    expect(polled.sort()).toEqual([...ids].sort())
+    const request = httpRequest(
+      new URL(`/internal/sandbox-channel/v1/${sessionId}`, channelUrl),
+      { method: "POST", headers: { authorization: `Bearer ${hopToken}` } },
+      (answer) => answer.pause(),
+    )
+    request.on("error", () => undefined)
+    request.end(JSON.stringify({ id, type: "exec", script: "yes" }))
+    await post({ wait: true, ack: sent.ack, seq: 0, events: [] })
     await post({
       wait: false,
-      ack: 2,
-      seq: 1,
-      events: ids.map((id, n) => ({ id, type: "started", pid: n + 7 })),
+      ack: sent.ack + 1,
+      seq: sent.seq + 1,
+      events: [{ id, type: "started", pid: 7 }],
     })
-    // 20 MiB of output (about 27 MiB of events) for each: below the 32 MiB
-    // of the holder alone, but not together.
-    let seq = 2
-    for (const id of ids)
-      seq = await flood(post, { id, type: "stdout", mib: 20, seq, ack: 2 })
-    const kill = await post({ wait: true, ack: 2, seq: 0, events: [] })
-    expect(kill.commands.map(({ command }) => command.type)).toContain("signal")
-    for (const request of stalled) request.destroy()
+    return { sessionId, post, id, request }
+  }
+
+  it("kills a command when its caller on the internal hop does not read 32 MiB", async () => {
+    const { post, id, request } = await startedHop(await bareSession())
+    // 30 MiB of output is about 40 MiB of events.
+    await flood(post, { id, type: "stdout", mib: 30, seq: 2, ack: 1 })
+    const kill = await post({ wait: true, ack: 1, seq: 0, events: [] })
+    expect(
+      kill.commands.map(({ command }) => [command.type, command.target]),
+    ).toEqual([["signal", id]])
+    request.destroy()
   }, 60_000)
 
   it("refuses a poll that acknowledges a command that it did not get, or that skips a batch", async () => {
@@ -902,15 +1086,17 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   it("kills an exec above 64 MiB of output and a spawn whose caller does not read 64 MiB of it, ends an aborted command at once, and passes no redirect of a sandbox port", async () => {
     const { sessionId } = await session()
     const handle = driver.handle(sessionId)
+    // The holder runs the two commands above the limit: from another process,
+    // the 32 MiB limit of a slow hop could stop them first.
+    const { process: held } = holder.handle(sessionId)
     await expect(
-      handle.process.exec("head -c 70000000 /dev/zero | tr '\\0' x", {
+      held.exec("head -c 70000000 /dev/zero | tr '\\0' x", {
         cwd: workdir,
       }),
     ).rejects.toThrow("more output than the backend keeps")
-    const unread = await handle.process.spawn(
-      "head -c 70000000 /dev/zero | tr '\\0' x",
-      { cwd: workdir },
-    )
+    const unread = await held.spawn("head -c 70000000 /dev/zero | tr '\\0' x", {
+      cwd: workdir,
+    })
     await expect(unread.wait()).rejects.toThrow(
       "more output than the backend keeps",
     )

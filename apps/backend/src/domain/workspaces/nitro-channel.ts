@@ -20,7 +20,7 @@ import { getSystemDb } from "../../db/client.js"
 import { sandboxChannels } from "../../db/schema/sandbox-channels.js"
 import { log } from "../../observability/logger.js"
 import type { RunVault } from "./agent-vault.js"
-import { nitroSessionHandle } from "./nitro-session-handle.js"
+import { nitroSessionHandle, trackOutput } from "./nitro-session-handle.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
 import { localCallbackBindAddress } from "./workspace-chat-callback.js"
 
@@ -127,7 +127,7 @@ const pollSchema = z.strictObject({
   ack: seq,
   /** The seq of this event batch; 0 for a poll with no events. */
   seq,
-  events: z.array(channelEventSchema).max(10_000),
+  events: z.array(channelEventSchema).max(1_000),
 })
 
 /** A command that a handle sends (also through the hop). */
@@ -226,8 +226,6 @@ type HeldSession = {
   polled: boolean
   /** `<callback host>:<port>` of this process, as in the row. */
   holder: string
-  /** The open answers of the internal hop for the commands of the session. */
-  hops: Set<ServerResponse>
 }
 
 /** The next state of a sink after `event`, or undefined for a wrong order. */
@@ -305,6 +303,26 @@ function answer(
 }
 
 const newCommandId = () => randomBytes(16).toString("hex")
+
+/**
+ * The chunks of a hop answer. The holder cuts an answer above an output
+ * limit when bytes still wait in it. The caller cannot tell this from a
+ * holder that stopped, so the error names both.
+ */
+async function* hopChunks(
+  body: NonNullable<Response["body"]>,
+  signal?: AbortSignal,
+) {
+  try {
+    yield* body
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new Error(
+      "The connection to the process that holds the sandbox channel ended before the command did. The process stopped, or it cut an output above its output limits: 32 MiB that the caller did not read, 128 MiB for a session, 256 MiB for all sessions",
+      { cause: error },
+    )
+  }
+}
 
 /**
  * The channel of this process: the channel route and the internal hop on
@@ -461,9 +479,10 @@ export function nitroChannel(input: {
     response.once("close", () => (session.requests -= 1))
     let poll: z.infer<typeof pollSchema>
     try {
-      // The agent sends at most 1 MiB of events in one POST.
+      // The agent ends a batch at the event that brings it to 1 MiB, and one
+      // event holds at most one 64 KiB read of a stream.
       poll = pollSchema.parse(
-        JSON.parse(await readBody(request, 8 * 1024 * 1024, bodyDeadlineMs)),
+        JSON.parse(await readBody(request, 2 * 1024 * 1024, bodyDeadlineMs)),
       )
     } catch (error) {
       return answer(response, error instanceof BodyTooLarge ? 413 : 400)
@@ -566,9 +585,21 @@ export function nitroChannel(input: {
       return answer(response, error instanceof BodyTooLarge ? 413 : 400)
     }
     const left = new AbortController()
-    session.hops.add(response)
+    // A caller that reads gets the reason. An answer that ended, or whose
+    // caller does not read, goes at once with the bytes that wait in it.
+    const stop = (error: Error) => {
+      if (response.writableEnded || response.writableNeedDrain)
+        response.destroy()
+      else
+        response.end(
+          `${JSON.stringify({ id: command.id, type: "error", message: error.message })}\n`,
+        )
+      left.abort(error)
+    }
+    const output = trackOutput(sessionId, stop, COMMAND_MAX_BYTES)
+    response.on("drain", () => output.set(0))
     response.once("close", () => {
-      session.hops.delete(response)
+      output.end()
       left.abort(new Error("The hop closed"))
     })
     response.writeHead(200, { "content-type": "application/x-ndjson" })
@@ -580,12 +611,7 @@ export function nitroChannel(input: {
       (event) => {
         response.write(`${JSON.stringify(event)}\n`)
         // Callers that do not read: the sandbox cannot fill memory here.
-        let buffered = 0
-        for (const hop of session.hops) buffered += hop.writableLength
-        if (buffered > COMMAND_MAX_BYTES) {
-          left.abort(new Error("The caller of the hop does not read"))
-          response.destroy()
-        }
+        output.set(response.writableLength)
       },
       left.signal,
     )
@@ -701,7 +727,7 @@ export function nitroChannel(input: {
     }
     const decoder = new TextDecoder()
     let buffer = ""
-    for await (const chunk of response.body) {
+    for await (const chunk of hopChunks(response.body, signal)) {
       buffer += decoder.decode(chunk, { stream: true })
       for (
         let end = buffer.indexOf("\n");
@@ -763,7 +789,6 @@ export function nitroChannel(input: {
         requests: 0,
         polled: false,
         holder,
-        hops: new Set(),
       })
       tokens.set(tokenHash(channelToken(sessionId)), sessionId)
       try {
