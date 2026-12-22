@@ -7,8 +7,9 @@ import { scrubForModel } from "../retrieval/services/scrubForModel.js"
  * Before any test file starts, the `converter` prerequisite builds the file
  * converter that the knowledge-plane tests run, and the secret scrubber of
  * every model call (ADR-072), so that no test waits for a build. Cargo
- * reuses a current build. In CI the job step restores or builds it and sets
- * SKIP_CONVERTER_BUILD=1, so this only checks that it runs.
+ * reuses a current build. The runner of the checks and the CI job step build
+ * it first and set SKIP_CONVERTER_BUILD=1, so then this only checks that it
+ * runs.
  */
 export default async function setup(): Promise<void> {
   execFileSync(
