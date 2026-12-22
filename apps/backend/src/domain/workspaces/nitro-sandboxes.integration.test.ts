@@ -442,9 +442,12 @@ useMswServer(
     vaults.add(name)
     return HttpResponse.json({ name }, { status: 201 })
   }),
-  http.post(`${vaultAddress}/v1/sessions`, () =>
+  http.post(`${vaultAddress}/v1/agents/:name/delete`, () =>
+    HttpResponse.json({}),
+  ),
+  http.post(`${vaultAddress}/v1/agents`, () =>
     HttpResponse.json({
-      token: "session-token",
+      av_agent_token: "session-token",
       expires_at: new Date(Date.now() + 9 * 3600_000).toISOString(),
       av_addr: vaultAddress,
     }),

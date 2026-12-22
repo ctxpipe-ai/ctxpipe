@@ -26,9 +26,12 @@ describe("openDockerRunVault", () => {
         policies.push(body.unmatched_host_policy)
         return HttpResponse.json(body)
       }),
-      http.post(`${address}/v1/sessions`, () =>
+      http.post(`${address}/v1/agents/:name/delete`, () =>
+        HttpResponse.json({}),
+      ),
+      http.post(`${address}/v1/agents`, () =>
         HttpResponse.json({
-          token: "session",
+          av_agent_token: "session",
           expires_at: new Date(Date.now() + 60_000).toISOString(),
           av_addr: address,
         }),
