@@ -1,6 +1,8 @@
 // `network.vpc`: the VPC of `--vpc-id` can hold the stack (ADR-076 decision
 // 2.2). `init` reads the same VPC to write its subnets into ctxpipe.aws.json.
 
+import { BlockList } from "node:net"
+
 import {
   DescribeNetworkInterfacesCommand,
   DescribeRouteTablesCommand,
@@ -46,10 +48,12 @@ interface ReadSubnet extends AppSubnet {
 /** The subnets of a VPC by their default route. */
 interface ReadNetwork {
   vpcCidr: string
+  /** The primary IPv4 CIDR of the VPC, then its secondary ones. */
+  vpcCidrs: string[]
   public: ReadSubnet[]
   private: ReadSubnet[]
-  /** The CIDR of each subnet of the VPC, with any route. */
-  subnetCidrs: string[]
+  /** Each subnet of the VPC, with any route, and the stack that made it. */
+  subnets: { cidr: string; stack?: string }[]
 }
 
 /** The first address of an IPv4 CIDR and the one after its last, as numbers. */
@@ -61,17 +65,39 @@ function range(cidr: string): [number, number] {
   return [start, start + 2 ** (32 - Number(prefix))]
 }
 
+function overlaps(a: string, b: string): boolean {
+  const [from, to] = range(a)
+  const [start, end] = range(b)
+  return start < to && end > from
+}
+
 /**
- * The last free /26 of a VPC (two subnets of 32 addresses for the agent
- * sandboxes and Agent Vault), or undefined when the subnets leave none.
+ * The last free /26 of a CIDR of the VPC (two subnets of 32 addresses for the
+ * agent sandboxes and Agent Vault), or undefined when the subnets leave none.
  */
-function freeRange(vpcCidr: string, taken: string[]): string | undefined {
+function freeRange({ vpcCidrs, subnets }: ReadNetwork): string | undefined {
+  // The ranges that the construct takes: Agent Vault refuses its own address
+  // only there.
+  const privateRanges = new BlockList()
+  privateRanges.addSubnet("10.0.0.0", 8)
+  privateRanges.addSubnet("172.16.0.0", 12)
+  privateRanges.addSubnet("192.168.0.0", 16)
+  privateRanges.addSubnet("100.64.0.0", 10)
   const size = 64
-  const [first, end] = range(vpcCidr)
-  const subnets = taken.map(range)
-  for (let start = end - size; start >= first; start -= size)
-    if (subnets.every(([from, to]) => start + size <= from || start >= to))
-      return `${[24, 16, 8, 0].map((bits) => Math.floor(start / 2 ** bits) % 256).join(".")}/26`
+  for (const vpcCidr of vpcCidrs) {
+    const [first, end] = range(vpcCidr)
+    for (let start = end - size; start >= first; start -= size) {
+      const address = [24, 16, 8, 0]
+        .map((bits) => Math.floor(start / 2 ** bits) % 256)
+        .join(".")
+      const cidr = `${address}/26`
+      if (
+        privateRanges.check(address) &&
+        !subnets.some((subnet) => overlaps(subnet.cidr, cidr))
+      )
+        return cidr
+    }
+  }
   return undefined
 }
 
@@ -107,11 +133,17 @@ async function readNetwork(
   const ec2 = new EC2Client(aws)
   const filter = [{ Name: "vpc-id", Values: [vpcId] }]
   let cidr: string | undefined
+  let associated: string[] = []
   try {
     const { Vpcs = [] } = await ec2.send(
       new DescribeVpcsCommand({ VpcIds: [vpcId] }),
     )
     cidr = Vpcs[0]?.CidrBlock
+    associated = (Vpcs[0]?.CidrBlockAssociationSet ?? []).flatMap((a) =>
+      a.CidrBlock && a.CidrBlockState?.State === "associated"
+        ? [a.CidrBlock]
+        : [],
+    )
   } catch (error) {
     if (errorName(error) === "InvalidVpcID.NotFound") return undefined
     throw error
@@ -123,9 +155,21 @@ async function readNetwork(
   ])
   const network: ReadNetwork = {
     vpcCidr: cidr,
+    vpcCidrs: [...new Set([cidr, ...associated])],
     public: [],
     private: [],
-    subnetCidrs: Subnets.flatMap((subnet) => subnet.CidrBlock ?? []),
+    subnets: Subnets.flatMap(({ CidrBlock, Tags }) =>
+      CidrBlock
+        ? [
+            {
+              cidr: CidrBlock,
+              stack: Tags?.find(
+                (tag) => tag.Key === "aws:cloudformation:stack-name",
+              )?.Value,
+            },
+          ]
+        : [],
+    ),
   }
   for (const subnet of Subnets) {
     const table = routeTableOf(subnet.SubnetId ?? "", RouteTables)
@@ -254,15 +298,21 @@ export async function networkOfVpc(
 ): Promise<{ check: CheckResult; network?: AppNetwork }> {
   const read = await readNetwork(aws, vpcId)
   if (!read) return { check: noVpc(vpcId, aws.region) }
-  const ownCidr = written?.vpcId === vpcId ? written.agentSubnetCidr : undefined
+  const earlier = written?.vpcId === vpcId ? written.agentSubnetCidr : undefined
+  // Another subnet can be in the earlier range when no deploy used it.
+  const ownCidr =
+    earlier &&
+    read.subnets.every(
+      (subnet) => subnet.stack === stackName || !overlaps(subnet.cidr, earlier),
+    )
+      ? earlier
+      : undefined
   if (ownCidr) {
     // After a deploy, the subnet of Agent Vault is a private subnet too.
     // Agent Vault must not dial its own address, so nobody can select it.
-    const [from, to] = range(ownCidr)
-    read.private = read.private.filter((subnet) => {
-      const [start] = range(subnet.cidr)
-      return start < from || start >= to
-    })
+    read.private = read.private.filter(
+      (subnet) => !overlaps(subnet.cidr, ownCidr),
+    )
   }
   const candidates = read.private
     .map((s) => `${s.id} (${s.availabilityZone}, ${s.cidr})`)
@@ -298,11 +348,11 @@ export async function networkOfVpc(
     return {
       check: notOnlyCtxpipe(privateSubnetIds, foreign, stackName, select),
     }
-  const agentSubnetCidr = ownCidr ?? freeRange(read.vpcCidr, read.subnetCidrs)
+  const agentSubnetCidr = ownCidr ?? freeRange(read)
   if (!agentSubnetCidr)
     return {
       check: missing(vpcId, [
-        `a free /26 range in ${read.vpcCidr} for the subnets of the agent sandboxes`,
+        `a free private /26 range in ${read.vpcCidrs.join(", ")} for the subnets of the agent sandboxes`,
       ]),
     }
   const strip = (s: ReadSubnet): AppSubnet => ({

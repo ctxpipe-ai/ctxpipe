@@ -13,6 +13,7 @@ import { Construct } from "constructs"
 import { grantAgentBroker } from "./internal/agent-broker-rights"
 import {
   addAgentBrokerSettings,
+  AGENT_TASK_LIMIT,
   AgentTasksConstruct,
 } from "./internal/agent-sandbox-construct"
 import { AgentSandboxNetworkConstruct } from "./internal/agent-sandbox-network"
@@ -465,9 +466,14 @@ export function resolveAgentSandboxes(props: CtxPipeProps): {
       "network.agentSubnetCidr: give a free IPv4 CIDR of the VPC, for example 10.0.80.0/23. The stack makes the subnets of the agent sandboxes and of Agent Vault there.",
     )
   const poolSize = props.agentPoolSize ?? 1
-  // The backend runs at most 10 agent tasks (AGENT_TASK_LIMIT).
-  if (!Number.isInteger(poolSize) || poolSize < 0 || poolSize > 10)
-    throw new Error("agentPoolSize must be a whole number from 0 to 10")
+  if (
+    !Number.isInteger(poolSize) ||
+    poolSize < 0 ||
+    poolSize > AGENT_TASK_LIMIT
+  )
+    throw new Error(
+      `agentPoolSize must be a whole number from 0 to ${AGENT_TASK_LIMIT}`,
+    )
   // A new VPC is 10.0.0.0/16, and its other subnets start at 10.0.0.0.
   const [taskSubnetCidr, vaultSubnetCidr] = halves(
     props.network?.agentSubnetCidr ?? "10.0.80.0/23",

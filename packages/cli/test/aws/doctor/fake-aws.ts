@@ -64,8 +64,16 @@ export interface World {
 export interface FakeVpc {
   id: string
   cidr: string
+  secondaryCidrs?: string[]
   isDefault?: boolean
-  subnets: { id: string; zone: string; cidr: string; free: number }[]
+  subnets: {
+    id: string
+    zone: string
+    cidr: string
+    free: number
+    /** The stack that made the subnet (its tag aws:cloudformation:stack-name). */
+    stack?: string
+  }[]
   /** Each route table: its default route (`igw-…`, `nat-…`, or none), and its subnets. */
   routeTables: {
     id: string
@@ -549,7 +557,7 @@ export function awsHandlers(world: World) {
             400,
           )
         return ec2Xml(
-          `<vpcSet>${vpcs.map((vpc) => `<item><vpcId>${vpc.id}</vpcId><cidrBlock>${vpc.cidr}</cidrBlock><isDefault>${!!vpc.isDefault}</isDefault></item>`).join("")}</vpcSet>`,
+          `<vpcSet>${vpcs.map((vpc) => `<item><vpcId>${vpc.id}</vpcId><cidrBlock>${vpc.cidr}</cidrBlock><cidrBlockAssociationSet>${[vpc.cidr, ...(vpc.secondaryCidrs ?? [])].map((cidr) => `<item><cidrBlock>${cidr}</cidrBlock><cidrBlockState><state>associated</state></cidrBlockState></item>`).join("")}</cidrBlockAssociationSet><isDefault>${!!vpc.isDefault}</isDefault></item>`).join("")}</vpcSet>`,
         )
       }
       const vpc = world.vpcs.find(
@@ -557,7 +565,7 @@ export function awsHandlers(world: World) {
       )
       if (action === "DescribeSubnets")
         return ec2Xml(
-          `<subnetSet>${(vpc?.subnets ?? []).map((subnet) => `<item><subnetId>${subnet.id}</subnetId><vpcId>${vpc?.id}</vpcId><availabilityZone>${subnet.zone}</availabilityZone><cidrBlock>${subnet.cidr}</cidrBlock><availableIpAddressCount>${subnet.free}</availableIpAddressCount></item>`).join("")}</subnetSet>`,
+          `<subnetSet>${(vpc?.subnets ?? []).map((subnet) => `<item><subnetId>${subnet.id}</subnetId><vpcId>${vpc?.id}</vpcId><availabilityZone>${subnet.zone}</availabilityZone><cidrBlock>${subnet.cidr}</cidrBlock><availableIpAddressCount>${subnet.free}</availableIpAddressCount>${subnet.stack ? `<tagSet><item><key>aws:cloudformation:stack-name</key><value>${subnet.stack}</value></item></tagSet>` : ""}</item>`).join("")}</subnetSet>`,
         )
       return ec2Xml(
         `<routeTableSet>${(vpc?.routeTables ?? [])

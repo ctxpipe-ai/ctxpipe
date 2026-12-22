@@ -1,6 +1,6 @@
 // The AWS checks of `ctxpipe aws verify`: the caller, the stack, the ECS
-// services, the two EC2 hosts and the SES identity of the admin address.
-// Each makes read calls only.
+// services, the host of the knowledge store and the SES identity of the admin
+// address. Each makes read calls only.
 
 import {
   AutoScalingClient,
@@ -217,19 +217,6 @@ export async function checkServices(
 }
 
 /**
- * The ClickHouse host registers its private IP at its Cloud Map name only
- * after its own readiness probe, with a fixed instance id: keep `instanceId`
- * equal to `DISCOVERY_INSTANCE_ID` of `knowledge-store-construct.ts` in
- * packages/aws-cdk.
- */
-const host = {
-  label: "knowledge store",
-  output: "KnowledgeStoreAutoScalingGroupName",
-  discovery: "KnowledgeStoreDiscovery",
-  instanceId: "clickhouse-node",
-}
-
-/**
  * The host of the knowledge store is ready now: the group has one instance,
  * it is `InService` and `Healthy`, and the Cloud Map name of the host has the
  * IP of that instance. The group holds at most one instance, so a second
@@ -242,12 +229,13 @@ export async function checkKnowledgeStore(
   stack: Stack,
 ): Promise<CheckResult> {
   const id = "knowledge.store"
-  const group = stackOutput(stack, host.output)
+  const output = "KnowledgeStoreAutoScalingGroupName"
+  const group = stackOutput(stack, output)
   if (!group)
     return {
       id,
       status: "fail",
-      detail: `The stack has no output ${host.output}: it has no ${host.label}.`,
+      detail: `The stack has no output ${output}: it has no knowledge store.`,
     }
   const found = await new AutoScalingClient(context.aws()).send(
     new DescribeAutoScalingGroupsCommand({ AutoScalingGroupNames: [group] }),
@@ -263,7 +251,7 @@ export async function checkKnowledgeStore(
       "--max-items",
       "5",
     ),
-    say: `A new ${host.label} is ready some minutes after its start. Wait, then run verify again. When it stays not ready, the command shows the starts of the group, and /var/log/cloud-init-output.log on the host (Session Manager) shows its boot.`,
+    say: `A new knowledge store is ready some minutes after its start. Wait, then run verify again. When it stays not ready, the command shows the starts of the group, and /var/log/cloud-init-output.log on the host (Session Manager) shows its boot.`,
     wait: "about 10 minutes",
   }
   const [instance, ...others] = instances
@@ -276,28 +264,29 @@ export async function checkKnowledgeStore(
     return {
       id,
       status: "fail",
-      detail: `The group of the ${host.label} does not have one instance that is in service and healthy: ${instances.map((i) => `${i.InstanceId} ${i.LifecycleState} ${i.HealthStatus}`).join(", ") || "it has no instance"}.`,
+      detail: `The group of the knowledge store does not have one instance that is in service and healthy: ${instances.map((i) => `${i.InstanceId} ${i.LifecycleState} ${i.HealthStatus}`).join(", ") || "it has no instance"}.`,
       fix,
     }
 
   const service = (await context.stackResources()).find(
     (r) =>
       r.ResourceType === "AWS::ServiceDiscovery::Service" &&
-      new RegExp(`${host.discovery}[0-9A-F]{8}$`).test(
-        r.LogicalResourceId ?? "",
-      ),
+      /KnowledgeStoreDiscovery[0-9A-F]{8}$/.test(r.LogicalResourceId ?? ""),
   )?.PhysicalResourceId
   if (!service)
     return {
       id,
       status: "fail",
-      detail: `The stack has no Cloud Map name of the ${host.label}.`,
+      detail: `The stack has no Cloud Map name of the knowledge store.`,
     }
+  // The host registers its IP only after its own readiness probe, with a fixed
+  // id: DISCOVERY_INSTANCE_ID of knowledge-store-construct.ts in
+  // packages/aws-cdk.
   const registered = (
     await new ServiceDiscoveryClient(context.aws()).send(
       new ListInstancesCommand({ ServiceId: service }),
     )
-  ).Instances?.find((i) => i.Id === host.instanceId)?.Attributes
+  ).Instances?.find((i) => i.Id === "clickhouse-node")?.Attributes
     ?.AWS_INSTANCE_IPV4
   // The private IP of each instance, from the SSM agent of the host: the
   // EC2 client would add 27 MB to each `npx ctxpipe`.
@@ -312,12 +301,12 @@ export async function checkKnowledgeStore(
     return {
       id,
       status: "pass",
-      detail: `The ${host.label} ${instance.InstanceId} is in service and healthy, and it registered its address ${registered} after its readiness probe.`,
+      detail: `The knowledge store ${instance.InstanceId} is in service and healthy, and it registered its address ${registered} after its readiness probe.`,
     }
   return {
     id,
     status: "fail",
-    detail: `The ${host.label} ${instance.InstanceId} is in service, but it has not reported ready: the Cloud Map name has ${registered ?? "no address"}, and the instance has ${address ?? "no address in Systems Manager yet"}.`,
+    detail: `The knowledge store ${instance.InstanceId} is in service, but it has not reported ready: the Cloud Map name has ${registered ?? "no address"}, and the instance has ${address ?? "no address in Systems Manager yet"}.`,
     fix,
   }
 }

@@ -4,7 +4,10 @@ import {
   resolveEmail,
   SIZE_PROFILES,
 } from "./ctxpipe"
-import { AGENT_INSTANCE_TYPE } from "./internal/agent-sandbox-construct"
+import {
+  AGENT_INSTANCE_TYPE,
+  AGENT_TASK_LIMIT,
+} from "./internal/agent-sandbox-construct"
 import { AURORA_POSTGRES_ENGINE_VERSION } from "./internal/data-plane-construct"
 import {
   bedrockPlaneEmbeddingModel,
@@ -123,10 +126,7 @@ const INSTANCE_TYPES: Record<string, { hourly: number; vcpus: number }> = {
 
 function instanceType(name: string): { monthlyUsd: number; vcpus: number } {
   const known = INSTANCE_TYPES[name]
-  if (!known)
-    throw new Error(
-      `deploymentNeeds has no price for ${name}; use a priced type such as t4g.xlarge, m7g.xlarge or r7g.xlarge`,
-    )
+  if (!known) throw new Error(`deploymentNeeds has no price for ${name}`)
   return { monthlyUsd: known.hourly * 730, vcpus: known.vcpus }
 }
 
@@ -178,7 +178,7 @@ export function deploymentNeeds(
       ]
     : []
 
-  // An instance holds two agent tasks, and the backend runs at most 10.
+  // An instance holds two agent tasks.
   const agentInstances = (agentTasks: number) => Math.ceil(agentTasks / 2)
   const agentPoolInstances = agentInstances(
     resolveAgentSandboxes(props).poolSize,
@@ -261,7 +261,8 @@ export function deploymentNeeds(
         name: "Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances",
         need:
           instanceType(profile.knowledgeStore.instanceType.toString()).vcpus +
-          agentInstances(10) * instanceType(AGENT_INSTANCE_TYPE).vcpus,
+          agentInstances(AGENT_TASK_LIMIT) *
+            instanceType(AGENT_INSTANCE_TYPE).vcpus,
       },
       ...(createsVpc
         ? [

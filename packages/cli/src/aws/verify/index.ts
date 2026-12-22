@@ -68,7 +68,7 @@ export async function runVerify(
       ? check(stack).catch((error: unknown) => failed(id, error))
       : Promise.resolve(skip(id, "Needs stack.status."))
 
-  progress("Checking the ECS services, the hosts and SES")
+  progress("Checking the ECS services, the knowledge store and SES")
   const resources = await Promise.all([
     run("ecs.services", () => checkServices(context)),
     run("knowledge.store", (s) => checkKnowledgeStore(context, s)),

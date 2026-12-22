@@ -306,42 +306,37 @@ describe("knowledge store", () => {
     }
   })
 
-  it.each([
-    ["CtxPipeKnowledgeStoreInstanceRole", "CtxPipeKnowledgeStoreDiscovery"],
-  ])(
-    "lets %s register only in its own Cloud Map service, with no Route 53 or EC2 action",
-    (role, service) => {
-      const statements = Object.entries(
-        template().findResources("AWS::IAM::Policy"),
+  it("lets its instance role register only in its own Cloud Map service, with no Route 53 or EC2 action", () => {
+    const statements = Object.entries(
+      template().findResources("AWS::IAM::Policy"),
+    )
+      .filter(([id]) => id.startsWith("CtxPipeKnowledgeStoreInstanceRole"))
+      .flatMap(
+        ([, policy]) =>
+          (
+            policy.Properties as {
+              PolicyDocument: { Statement: Array<Record<string, unknown>> }
+            }
+          ).PolicyDocument.Statement,
       )
-        .filter(([id]) => id.startsWith(role))
-        .flatMap(
-          ([, policy]) =>
-            (
-              policy.Properties as {
-                PolicyDocument: { Statement: Array<Record<string, unknown>> }
-              }
-            ).PolicyDocument.Statement,
-        )
-      const actions = JSON.stringify(statements.map((s) => s.Action))
-      // Cloud Map writes the record with its own permissions (proven on AWS).
-      expect(actions).not.toMatch(/route53:|ec2:DescribeInstances/)
-      const registrations = statements.filter((s) =>
-        JSON.stringify(s.Action).includes("servicediscovery:"),
-      )
-      expect(registrations).toEqual([
-        expect.objectContaining({
-          Action: "servicediscovery:RegisterInstance",
-          Resource: {
-            "Fn::GetAtt": [
-              expect.stringMatching(new RegExp(`^${service}`)),
-              "Arn",
-            ],
-          },
-        }),
-      ])
-    },
-  )
+    const actions = JSON.stringify(statements.map((s) => s.Action))
+    // Cloud Map writes the record with its own permissions (proven on AWS).
+    expect(actions).not.toMatch(/route53:|ec2:DescribeInstances/)
+    const registrations = statements.filter((s) =>
+      JSON.stringify(s.Action).includes("servicediscovery:"),
+    )
+    expect(registrations).toEqual([
+      expect.objectContaining({
+        Action: "servicediscovery:RegisterInstance",
+        Resource: {
+          "Fn::GetAtt": [
+            expect.stringMatching(/^CtxPipeKnowledgeStoreDiscovery/),
+            "Arn",
+          ],
+        },
+      }),
+    ])
+  })
 
   it("runs migrate after ClickHouse answers and its URLs exist", () => {
     const t = template()

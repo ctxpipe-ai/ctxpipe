@@ -6,7 +6,7 @@ import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as iam from "aws-cdk-lib/aws-iam"
 import * as lambda from "aws-cdk-lib/aws-lambda"
 import * as cr from "aws-cdk-lib/custom-resources"
-import { Construct } from "constructs"
+import { Construct, type IDependable } from "constructs"
 
 import type {
   AgentBrokerTarget,
@@ -21,6 +21,9 @@ import type {
  * tasks.
  */
 export const AGENT_INSTANCE_TYPE = "m8g.large"
+
+/** The most agent tasks that the backend runs at once (its AGENT_TASK_LIMIT). */
+export const AGENT_TASK_LIMIT = 10
 
 /**
  * The agent tasks (ADR-082): each chat or ingest session in an ECS task of
@@ -179,11 +182,13 @@ export class AgentTasksConstruct extends Construct {
       taskFamily,
       taskDefinitionArn: taskDefinition.ref,
       executionRole,
-      cleanup: this.stopTasksOnDelete(cluster, capacityProvider, {
-        // The interfaces of the tasks hold both.
-        SubnetId: props.sandboxNetwork.taskSubnetId,
-        SecurityGroupId: props.sandboxNetwork.taskSecurityGroup.securityGroupId,
-      }),
+      // The network of the tasks stays until they have stopped: their
+      // interfaces hold it, and it isolates them.
+      cleanup: this.stopTasksOnDelete(
+        cluster,
+        capacityProvider,
+        props.sandboxNetwork.ready,
+      ),
     }
   }
 
@@ -191,13 +196,11 @@ export class AgentTasksConstruct extends Construct {
    * The brokers start the agent tasks, so CloudFormation does not know them.
    * While one runs, the delete of the stack fails at the capacity provider,
    * the cluster and the task subnet. This resource stops them all at its
-   * delete, after the services of the brokers and before those three. The
-   * properties name what CloudFormation deletes after it.
+   * delete, after the services of the brokers and before `deletedAfter`.
    */
   private stopTasksOnDelete(
     cluster: ecs.Cluster,
-    capacityProvider: ecs.CfnCapacityProvider,
-    deletedAfter: Record<string, string>,
+    ...deletedAfter: IDependable[]
   ): cdk.CustomResource {
     const stopTasks = new lambda.Function(this, "StopTasks", {
       runtime: lambda.Runtime.NODEJS_24_X,
@@ -226,9 +229,9 @@ export class AgentTasksConstruct extends Construct {
     })
     const resource = new cdk.CustomResource(this, "StopTasksOnDelete", {
       serviceToken: provider.serviceToken,
-      properties: { Cluster: cluster.clusterName, ...deletedAfter },
+      properties: { Cluster: cluster.clusterName },
     })
-    resource.node.addDependency(capacityProvider)
+    resource.node.addDependency(...deletedAfter)
     return resource
   }
 }
@@ -286,8 +289,8 @@ export const STOP_TASKS_SOURCE = `
 const {
   DescribeTasksCommand,
   ECSClient,
-  ListTasksCommand,
   StopTaskCommand,
+  paginateListTasks,
 } = require("@aws-sdk/client-ecs");
 
 exports.handler = async (event) => {
@@ -297,21 +300,28 @@ exports.handler = async (event) => {
   const cluster = event.ResourceProperties.Cluster;
   const deadline = Date.now() + 13 * 60 * 1000;
   for (;;) {
-    // The brokers run at most 10 tasks: one page holds them all.
-    const list = async (desiredStatus) =>
-      (await ecs.send(new ListTasksCommand({ cluster, desiredStatus }))).taskArns || [];
+    const list = async (desiredStatus) => {
+      const arns = [];
+      for await (const page of paginateListTasks({ client: ecs }, { cluster, desiredStatus }))
+        arns.push(...(page.taskArns || []));
+      return arns;
+    };
     const running = await list("RUNNING");
     for (const task of running)
       await ecs.send(
         new StopTaskCommand({ cluster, task, reason: "The ctxpipe stack was deleted" }),
       );
-    // A task that stops still holds its network interface.
+    // A task that stops still holds its network interface. ECS lists each task
+    // for about an hour after its stop, and describes 100 at a time.
     const stopped = await list("STOPPED");
-    const { tasks = [] } = stopped.length
-      ? await ecs.send(new DescribeTasksCommand({ cluster, tasks: stopped }))
-      : {};
-    if (!running.length && tasks.every((task) => task.lastStatus === "STOPPED"))
-      return { PhysicalResourceId };
+    let ended = !running.length;
+    for (let at = 0; ended && at < stopped.length; at += 100) {
+      const { tasks = [] } = await ecs.send(
+        new DescribeTasksCommand({ cluster, tasks: stopped.slice(at, at + 100) }),
+      );
+      ended = tasks.every((task) => task.lastStatus === "STOPPED");
+    }
+    if (ended) return { PhysicalResourceId };
     if (Date.now() > deadline) throw new Error("The agent tasks did not stop");
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }

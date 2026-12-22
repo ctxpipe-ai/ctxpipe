@@ -594,7 +594,9 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     const out = await initApp({ ...flags, dir: "second" }, () => {}, work)
     const network = out.checks.find((c) => c.id === "network.vpc")
     expect(network?.status).toBe("fail")
-    expect(network?.detail).toContain("a free /26 range in 10.20.0.0/16")
+    expect(network?.detail).toContain(
+      "a free private /26 range in 10.20.0.0/16",
+    )
     expect(existsSync(join(work, "second"))).toBe(false)
   })
 
@@ -618,12 +620,14 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
         zone: "us-east-1a",
         cidr: "10.20.255.192/27",
         free: 26,
+        stack: appConfig().stackName,
       },
       {
         id: "subnet-0f2",
         zone: "us-east-1a",
         cidr: "10.20.255.224/27",
         free: 26,
+        stack: appConfig().stackName,
       },
     )
     vpc.routeTables
@@ -643,6 +647,60 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(network?.detail).toMatch(/^subnet-0f2 of --private-subnet-ids/)
     expect(network?.detail.match(/subnet-0f2/g)).toHaveLength(1)
   })
+
+  it("finds another range in a second run when another subnet took the earlier one before the deploy", async () => {
+    const vpc = userVpc()
+    world.vpcs.push(vpc)
+    const flags = {
+      ...byo,
+      vpcId: VPC_ID,
+      privateSubnetIds: "subnet-0a2,subnet-0b2",
+      certificateArn: CERT_ARN,
+    }
+    await initApp(flags, () => {}, work)
+    expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.192/26")
+
+    vpc.subnets.push({
+      id: "subnet-0e1",
+      zone: "us-east-1a",
+      cidr: "10.20.255.128/25",
+      free: 120,
+      stack: "another-app",
+    })
+    await initApp(flags, () => {}, work)
+    expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.64/26")
+  })
+
+  it.each([
+    ["is full", "10.20.0.0/18", "10.21.0.0/24", "10.21.0.192/26"],
+    ["is public", "198.18.0.0/16", "100.64.0.0/24", "100.64.0.192/26"],
+  ])(
+    "takes the range of the agent sandboxes from a secondary CIDR when the primary one %s",
+    async (_, cidr, secondary, expected) => {
+      const vpc = userVpc()
+      vpc.cidr = cidr
+      vpc.secondaryCidrs = [secondary]
+      vpc.subnets.push({
+        id: "subnet-0f0",
+        zone: "us-east-1a",
+        cidr: "10.20.0.0/18",
+        free: 100,
+      })
+      world.vpcs.push(vpc)
+      const out = await initApp(
+        {
+          ...byo,
+          vpcId: VPC_ID,
+          privateSubnetIds: "subnet-0a2,subnet-0b2",
+          certificateArn: CERT_ARN,
+        },
+        () => {},
+        work,
+      )
+      expect(statuses(out.checks)["network.vpc"]).toBe("pass")
+      expect(appConfig().network.agentSubnetCidr).toBe(expected)
+    },
+  )
 
   it("refuses an app folder whose ctxpipe.aws.json is not valid, and says what to do", async () => {
     mkdirSync(join(work, "ctxpipe-aws"))

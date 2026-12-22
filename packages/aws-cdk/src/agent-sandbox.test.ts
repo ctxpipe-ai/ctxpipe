@@ -17,8 +17,10 @@ import {
 
 import { CtxPipe } from "./ctxpipe"
 import { STOP_TASKS_SOURCE } from "./internal/agent-sandbox-construct"
-import listedRunning from "./recordings/ecs/listtasks-running.json"
-import stopped from "./recordings/ecs/stoptask.json"
+import describedExit0 from "./recordings/ecs/describetasks-exit0.json"
+import listedStoppingRunning from "./recordings/ecs/listtasks-stopping-running.json"
+import listedStoppingStopped from "./recordings/ecs/listtasks-stopping-stopped.json"
+import stopping from "./recordings/ecs/stoptask-stopping.json"
 import { existingVpc, TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
 
@@ -286,12 +288,6 @@ describe("the brokers of the agent tasks", () => {
     expect(cleanup.resource.DependsOn).toContain(
       one(template, "AWS::ECS::CapacityProvider", "").id,
     )
-    expect(Object.keys(cleanup.properties).sort()).toEqual([
-      "Cluster",
-      "SecurityGroupId",
-      "ServiceToken",
-      "SubnetId",
-    ])
   })
 })
 
@@ -330,6 +326,32 @@ describe("a delete of the stack", () => {
       expect.arrayContaining([associationId, routeId, natId, attachment]),
     )
     expect(cleanup.resource.DependsOn).toContain(capacity.id)
+  })
+
+  it("keeps the network that isolates the tasks until they have stopped", () => {
+    const cleanup = one(
+      template,
+      "AWS::CloudFormation::CustomResource",
+      "CtxPipeAgentTasksStopTasksOnDelete",
+    )
+    const network = "CtxPipeAgentSandboxNetwork"
+    const isolation = [
+      "AWS::EC2::Subnet",
+      "AWS::EC2::SubnetRouteTableAssociation",
+      "AWS::EC2::SubnetNetworkAclAssociation",
+      "AWS::EC2::NetworkAclEntry",
+      "AWS::EC2::VPCEndpoint",
+      "AWS::EC2::SecurityGroup",
+    ].map((type) => {
+      const ids = Object.keys(template.findResources(type)).filter(
+        (id) => id.startsWith(network) && !id.includes("VaultSubnet"),
+      )
+      expect(ids, type).not.toHaveLength(0)
+      return ids
+    })
+    expect(cleanup.resource.DependsOn).toEqual(
+      expect.arrayContaining(isolation.flat()),
+    )
   })
 })
 
@@ -400,31 +422,54 @@ describe("the agent settings of CtxPipe", () => {
 // msw answers the ECS API with the recordings of run-task-provider.test.ts.
 describe("the cleanup at a delete of the stack", () => {
   const region = "us-west-2"
-  const [taskArn] = listedRunning.taskArns as [string]
+  const [endedTask] = describedExit0.tasks as [Properties]
+  const stoppingTask = stopping.task
+  const { taskArn } = stoppingTask
+  // A changed copy of the recording: 100 tasks that ended before the delete,
+  // so that the list has a second page.
+  const endedArns = Array.from(
+    { length: 100 },
+    (_, index) => `${endedTask.taskArn as string}${index}`,
+  )
   /** The answers of ECS: the task runs, then it stops, then it has stopped. */
-  let status: "RUNNING" | "DEPROVISIONING" | "STOPPED"
+  let state: "running" | "stopping" | "stopped"
   const sent: Array<{ action: string; body: Properties }> = []
+  const answerOf = (action: string, body: Properties): Properties => {
+    if (action === "ListTasks" && body.desiredStatus === "RUNNING")
+      return state === "running" ? listedStoppingStopped : listedStoppingRunning
+    if (action === "ListTasks") {
+      if (!body.nextToken) return { taskArns: endedArns, nextToken: "page-2" }
+      return state === "running" ? { taskArns: [] } : listedStoppingStopped
+    }
+    if (action === "StopTask") {
+      state = "stopping"
+      return stopping
+    }
+    const tasks = (body.tasks as string[]).map((arn) =>
+      arn === taskArn && state === "stopping"
+        ? stoppingTask
+        : // A changed copy: the recorded ended task, with this ARN.
+          { ...endedTask, taskArn: arn },
+    )
+    if (body.tasks.includes(taskArn)) state = "stopped"
+    return { tasks, failures: [] }
+  }
   const server = setupServer(
     http.post(`https://ecs.${region}.amazonaws.com/`, async ({ request }) => {
       const action = request.headers.get("x-amz-target")?.split(".")[1] ?? ""
       const body = (await request.json()) as Properties
       sent.push({ action, body })
-      const json = (answer: Properties) =>
-        HttpResponse.json(answer, {
-          headers: { "content-type": "application/x-amz-json-1.1" },
-        })
-      if (action === "ListTasks") {
-        const listed =
-          (body.desiredStatus === "RUNNING") === (status === "RUNNING")
-        return json({ taskArns: listed ? [taskArn] : [] })
-      }
-      if (action === "StopTask") {
-        status = "DEPROVISIONING"
-        return json({ task: { taskArn: stopped.task.taskArn } })
-      }
-      const answer = json({ tasks: [{ taskArn, lastStatus: status }] })
-      status = "STOPPED"
-      return answer
+      // The recordings have ISO times. The ECS API sends epoch seconds.
+      const wire = JSON.parse(
+        JSON.stringify(answerOf(action, body)),
+        (key, value) =>
+          key.endsWith("At") && typeof value === "string"
+            ? Date.parse(value) / 1000
+            : value,
+      )
+      return HttpResponse.json(wire, {
+        headers: { "content-type": "application/x-amz-json-1.1" },
+      })
     }),
   )
   beforeAll(() => {
@@ -438,7 +483,7 @@ describe("the cleanup at a delete of the stack", () => {
     vi.unstubAllEnvs()
   })
   beforeEach(() => {
-    status = "RUNNING"
+    state = "running"
     sent.length = 0
   })
 
@@ -466,9 +511,12 @@ describe("the cleanup at a delete of the stack", () => {
         body: expect.objectContaining({ cluster: "agents", task: taskArn }),
       },
     ])
-    expect(
-      sent.filter(({ action }) => action === "DescribeTasks"),
-    ).toHaveLength(2)
+    // It waits for the task on the second page. ECS takes 100 tasks at most.
+    const described = sent.flatMap(({ action, body }) =>
+      action === "DescribeTasks" ? [body.tasks as string[]] : [],
+    )
+    expect(described.filter((arns) => arns.includes(taskArn))).toHaveLength(2)
+    expect(Math.max(...described.map((arns) => arns.length))).toBe(100)
   })
 
   it("does nothing at a create or an update", async () => {
