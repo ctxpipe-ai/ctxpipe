@@ -408,6 +408,13 @@ describe("memory/capture", () => {
     expect(message).toContain(
       "Write the promoted text from the quote, not from the rule: the rule is only a hint.",
     )
+    // A line that would loosen a guardrail stays open (CTX-2247).
+    expect(message).toContain(
+      "Leave a line open, and name it in your report, when it would loosen a rule that limits what an agent may do without a person (step 2 of the capture-lesson skill).",
+    )
+    expect(message).toContain(
+      "and `memory capture dismiss <id>` for the rest, apart from a line that you leave open.",
+    )
     expect(message).not.toContain("force push")
   })
 
