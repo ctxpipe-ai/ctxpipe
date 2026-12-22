@@ -1172,10 +1172,10 @@ const privateInboxRoot = () => join(homedir(), ".cache", "ctxpipe", "capture")
  * The files of a session in the private folder: the lock of its judge, the
  * state (the judged count, the task and the mark of the latest prompt), the
  * route of the latest prompt, the capture events, the agent's last reply,
- * the last failure, and why the latest prompt went to the cues.
+ * the last failure, and why the latest prompt went to the cues. `key` is the
+ * short hash of the session id.
  */
-function sessionPaths(dir: string, sessionId: string) {
-  const key = shortHash(sessionId)
+function sessionPaths(dir: string, key: string) {
   const at = (ext: string) => join(dir, `${key}.${ext}`)
   return {
     lock: at("lock"),
@@ -1266,7 +1266,7 @@ function record(path: string, kind: RecordKind, text: string): void {
 export function sessionFiles(session: Pick<JudgeSession, "sessionId" | "cwd">) {
   const dir = privateInbox(session.cwd)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  return sessionPaths(dir, session.sessionId)
+  return sessionPaths(dir, shortHash(session.sessionId))
 }
 
 /** How long the private inbox keeps the files of a session: 30 days (ADR-024). */
@@ -1308,14 +1308,49 @@ export function deleteOldSessions(): void {
  * stops after it judges an idle session. A failure goes to the session's
  * failure file for `memory doctor`, and a later success of the session
  * clears it. It never reaches the host.
+ *
+ * After a success, it also judges each other session of the private inbox
+ * that has a failure record and the same route (ADR-024, CTX-2248): else a
+ * session that ends after a failed call loses its messages to the sweep. It
+ * takes the lock of each one, and stops at the first failure, so that a
+ * login at its limit gets no series of calls.
  */
 export async function runJudge(session: JudgeSession): Promise<void> {
   const files = sessionFiles(session)
   if (!takeLock(files.lock)) return
+  const route = await judgeLocked(session, files)
+  if (!route) return
+  const dir = privateInbox(session.cwd)
+  let names: string[] = []
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith(".failure"))
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const other = sessionPaths(dir, name.slice(0, -".failure".length))
+    // A session on another route waits for a judge on its own route.
+    if (readText(other.route) !== route.id) continue
+    const first = readText(other.events).split("\n").map(eventOf).find(Boolean)
+    if (first?.host !== session.host || !takeLock(other.lock)) continue
+    const next = { ...session, sessionId: first.session }
+    if (!(await judgeLocked(next, other))) return
+  }
+}
+
+/**
+ * Judge the new capture events of a session whose lock this process holds,
+ * then free the lock. Returns the route of the judge after a success, or
+ * null after a failure (recorded) or with no route.
+ */
+async function judgeLocked(
+  session: JudgeSession,
+  files: ReturnType<typeof sessionPaths>,
+): Promise<Route | null> {
   try {
     const route = providerRoute(session.host)
     for (;;) {
-      if (!existsSync(files.events)) return
+      if (!existsSync(files.events)) break
       // Each line counts, also a line that is not an event: it goes to no
       // model.
       const events = readText(files.events)
@@ -1385,15 +1420,17 @@ export async function runJudge(session: JudgeSession): Promise<void> {
         rmSync(files.failure, { force: true })
         continue
       }
-      if (idle) return
+      if (idle) break
       await new Promise((r) => setTimeout(r, POLL_MS))
     }
+    return "cues" in route ? null : route
   } catch (err) {
     record(
       files.failure,
       "failure",
       String(err instanceof Error ? err.message : err),
     )
+    return null
   } finally {
     rmSync(files.lock, { force: true })
   }
