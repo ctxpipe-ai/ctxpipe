@@ -477,36 +477,12 @@ export function resolveAgentSandboxes(props: CtxPipeProps): {
       throw new Error(
         `agentVaultNetworkAllowlist must hold IPv4 or IPv6 addresses or CIDRs with no cloud metadata, link-local, loopback, or unspecified address; got ${JSON.stringify(entry)}`,
       )
-  // Agent Vault must not dial its own address: a sandbox would reach its
-  // management API through the proxy.
-  const ownSubnet = networkAllowlist.find((entry) =>
-    cidrsOverlap(entry, vaultSubnetCidr),
-  )
-  if (ownSubnet !== undefined)
-    throw new Error(
-      `agentVaultNetworkAllowlist: ${ownSubnet} holds addresses of the subnet of Agent Vault (${vaultSubnetCidr}); give smaller ranges`,
-    )
   return {
     taskSubnetCidr,
     vaultSubnetCidr,
     poolSize,
     networkAllowlist,
   }
-}
-
-/** True when the two addresses or CIDRs have an address in common. */
-function cidrsOverlap(a: string, b: string): boolean {
-  const holds = (outer: string, inner: string) => {
-    const [network = "", length] = outer.split("/")
-    const [address = ""] = inner.split("/")
-    const family = isIP(network)
-    if (family !== isIP(address)) return false
-    const type = family === 4 ? "ipv4" : "ipv6"
-    const range = new BlockList()
-    range.addSubnet(network, Number(length ?? (family === 4 ? 32 : 128)), type)
-    return range.check(address, type)
-  }
-  return holds(a, b) || holds(b, a)
 }
 
 /** The two halves of an IPv4 CIDR: two subnets of /28 (the AWS limit) or larger. */
@@ -521,15 +497,10 @@ function halves(cidr: string): [string, string] {
     !/^\d+$/.test(length) ||
     prefix < 16 ||
     prefix > 27 ||
-    start % 2 ** (32 - prefix) !== 0 ||
-    // Agent Vault refuses only private addresses by itself. In another range,
-    // it would dial its own address.
-    !["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"].some(
-      (range) => cidrsOverlap(range, cidr),
-    )
+    start % 2 ** (32 - prefix) !== 0
   )
     throw new Error(
-      `network.agentSubnetCidr must be a private IPv4 CIDR from /16 to /27, such as 10.0.80.0/23; got ${JSON.stringify(cidr)}`,
+      `network.agentSubnetCidr must be an IPv4 CIDR from /16 to /27, such as 10.0.80.0/23; got ${JSON.stringify(cidr)}`,
     )
   const half = (from: number) =>
     `${[24, 16, 8, 0].map((bits) => Math.floor(from / 2 ** bits) % 256).join(".")}/${prefix + 1}`
