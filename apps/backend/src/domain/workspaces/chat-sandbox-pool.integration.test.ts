@@ -29,6 +29,7 @@ import {
   vi,
 } from "vitest"
 
+import { parseEnv } from "../../config/env.js"
 import {
   closeDb,
   getSystemDb,
@@ -39,10 +40,12 @@ import { organizations } from "../../db/schema/auth.js"
 import { conversations } from "../../db/schema/conversations.js"
 import { sandboxLocks } from "../../db/schema/sandbox-locks.js"
 import {
+  workspaceSandboxGitTokens,
   workspaceSandboxInstances,
   workspaces,
 } from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
+import { sandboxGitTokenStore } from "../../models/sandbox-git-tokens.js"
 import {
   claimPoolSession,
   listSandboxInstances,
@@ -620,6 +623,38 @@ describe("the warm pool of AgentCore chat sessions (Postgres)", () => {
       expect(late.deleted).toBe(1)
       expect(await poolRows(orgId)).toEqual([])
       expect(fake.running.has(ready?.providerSandboxId ?? "")).toBe(false)
+    })
+  }, 60_000)
+
+  it("the sweep of a deleted organization stops its pool sessions, and its chain ends", async () => {
+    await withOrg(1, async ({ orgId, workspaceIds: [workspaceId = ""] }) => {
+      expect(await fill(orgId, workspaceId)).toBe("filled")
+      const [ready] = await poolRows(orgId)
+      const session = ready?.providerSandboxId ?? ""
+      const readyAt = ready?.lastHeartbeatAt.getTime() ?? 0
+      // A run token that a crashed turn left, past its life: no GitHub call.
+      const tokens = sandboxGitTokenStore(orgId, parseEnv(process.env))
+      await tokens.add("run:conv_left:clone:1", "ghs_left")
+      await withOrgDbContext(orgId, (db) =>
+        db
+          .update(workspaceSandboxGitTokens)
+          .set({ mintedAt: new Date(Date.now() - 2 * 3_600_000) })
+          .where(eq(workspaceSandboxGitTokens.orgId, orgId)),
+      )
+      // An organization delete keeps the Workspace, its sandbox rows and its
+      // tokens, and the lock rows need the organization row.
+      await getSystemDb()
+        .delete(organizations)
+        .where(eq(organizations.id, orgId))
+      expect(
+        await sweepConversationSandboxes(
+          orgId,
+          new Date(readyAt + POOL_SESSION_TTL_MS),
+        ),
+      ).toEqual({ stopped: 0, deleted: 1, nextSweepAt: null })
+      expect(fake.running.has(session)).toBe(false)
+      expect(await poolRows(orgId)).toEqual([])
+      expect(await tokens.list("")).toEqual([])
     })
   }, 60_000)
 
