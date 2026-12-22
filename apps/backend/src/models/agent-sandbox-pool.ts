@@ -82,8 +82,8 @@ export async function listPoolTasks(
 }
 
 /** The admission: a `starting` row goes to `ready`. */
-export async function admitPoolTask(id: string): Promise<void> {
-  await getSystemDb()
+export async function admitPoolTask(id: string): Promise<boolean> {
+  const admitted = await getSystemDb()
     .update(agentSandboxPoolTasks)
     .set({ state: "ready" })
     .where(
@@ -92,6 +92,8 @@ export async function admitPoolTask(id: string): Promise<void> {
         eq(agentSandboxPoolTasks.state, "starting"),
       ),
     )
+    .returning({ id: agentSandboxPoolTasks.id })
+  return admitted.length > 0
 }
 
 /**
