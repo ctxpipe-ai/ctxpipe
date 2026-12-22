@@ -140,6 +140,19 @@ export const images = [
       "scripts/chat-sandbox/agentcore-shim.mjs",
     ],
   },
+  // The image of an agent session in a Nitro isolated task: the `nitro`
+  // target, with the session agent as its entry point (ADR-082). Hosted runs
+  // it (factory machines/hosted, CTX-2092).
+  {
+    image: "chat-sandbox-nitro",
+    dockerfile: "scripts/chat-sandbox/Dockerfile",
+    context: "scripts/chat-sandbox",
+    target: "nitro",
+    inputs: [
+      "scripts/chat-sandbox/node-http-proxy.cjs",
+      "scripts/chat-sandbox/session-agent.mjs",
+    ],
+  },
   // The hourly cost job of the observability stack (ops/observability). Its
   // install reads its own bun.lock, not the workspace lockfile.
   {

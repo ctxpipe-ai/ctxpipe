@@ -271,7 +271,8 @@ function withDefinitionChecks(selection, changed, inputs) {
 // The selection of the gate: the selected and omitted checks of the LLM job
 // (the deterministic layers, then the LLM stage), with the cache lookup of
 // the select job. A check that only the LLM job selected (the LLM added it,
-// or the package intent step widened to it) has no lookup, so it runs.
+// or the package intent step widened to it) has the lookup of the LLM job
+// (`added`), and without a valid one it runs: `addedCause` says why.
 // A failed LLM job, an invalid LLM record, or a record whose model steps did
 // not decide (stageCause) keeps the selection of the select job, with a note
 // that says why, so that its checks run. When the stage must decide
@@ -279,7 +280,13 @@ function withDefinitionChecks(selection, changed, inputs) {
 // `llmFailure`, and the gate fails with it (ADR-064; the CTO, 2026-12-12:
 // "Not having the model key is a failure"). Only a failed select job or plan
 // job gives a full run.
-export function combine(select, llm, llmCause, required = false) {
+export function combine(
+  select,
+  llm,
+  llmCause,
+  required = false,
+  { added, addedCause } = {},
+) {
   const cause = !llm
     ? llmCause || "no valid selection record"
     : schemaErrors(llm, "selection.v1", 1).length
@@ -295,15 +302,46 @@ export function combine(select, llm, llmCause, required = false) {
       ...(required && { llmFailure: cause }),
     }
   const chosen = new Set(llm.selected.map((check) => check.id))
-  const keep = (list) => (list ?? []).filter((item) => chosen.has(item.id))
+  const selected = new Set(select.selected.map((check) => check.id))
+  const valid = added?.cache && !schemaErrors(added, "selection.v1", 1).length
+  const lookup = valid ? added.cache : {}
+  // The lookup of the select job for each check that it selected; the lookup
+  // of the LLM job only for the other ones.
+  const joined = (list) => [
+    ...(select.cache[list] ?? []).filter(({ id }) => chosen.has(id)),
+    ...(lookup[list] ?? []).filter(
+      ({ id }) => chosen.has(id) && !selected.has(id),
+    ),
+  ]
+  const noLookup =
+    added && !valid
+      ? "no valid lookup of the added checks"
+      : valid && !lookup.shared
+        ? "the shared store did not answer the lookup of the added checks"
+        : addedCause
   return {
     ...llm,
     timingsMs: select.timingsMs,
+    ...(noLookup && {
+      notes: [
+        ...llm.notes,
+        `llm job: ${noLookup}; the checks that only the LLM stage selected run`,
+      ],
+    }),
     cache: select.cache && {
       ...select.cache,
-      hits: keep(select.cache.hits),
-      misses: keep(select.cache.misses),
-      unkeyed: keep(select.cache.unkeyed),
+      hits: joined("hits"),
+      misses: joined("misses"),
+      unkeyed: joined("unkeyed"),
+      // withCarry carries no pass to a quarantined key. A lookup that names
+      // none did not read the quarantine, so each of its misses counts.
+      ...(select.cache.quarantined && {
+        quarantined: [
+          ...select.cache.quarantined,
+          ...(lookup.quarantined ??
+            (lookup.misses ?? []).map((miss) => miss.key)),
+        ],
+      }),
     },
   }
 }
@@ -743,6 +781,10 @@ export function plan({ config, inputs, needs, store }) {
       ? "a definition of checks changed, so the LLM stage does not decide"
       : readText(join(inputs, "llm-cause.txt")),
     !definitions.length,
+    {
+      added: readJson(join(inputs, "added-lookup.json")),
+      addedCause: readText(join(inputs, "added-lookup-cause.txt")),
+    },
   )
   // The PR store first: a check of a job-scoped ci.yaml change then loses
   // its `pr` hit too. Then the carry: a later rule that runs a check takes
