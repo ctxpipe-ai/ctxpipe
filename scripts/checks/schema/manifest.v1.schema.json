@@ -181,7 +181,7 @@
           "type": "boolean"
         },
         "cacheable": {
-          "description": "false: a result cache must not reuse the result (the check reads outside state: a base image by tag, a remote state), but a reader selects the check by the normal rules. Optional; without it, true.",
+          "description": "false: a result cache must not reuse the result (the check reads outside state, for example the age of a release), but a reader selects the check by the normal rules. Optional; without it, true.",
           "type": "boolean"
         },
         "intent": {

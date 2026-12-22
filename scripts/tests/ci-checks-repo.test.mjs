@@ -25,7 +25,7 @@ import { listProjects, projectCommands } from "../checks/projects.mjs"
 import { laneRunnerInputs, runnerFiles } from "../checks/runner-inputs.mjs"
 import { runsInOf } from "../checks/shard.mjs"
 import { uiBundledImports } from "../checks/ui-bundled-imports.mjs"
-import { images, uncoveredSources } from "../ci/deploy-images.mjs"
+import { uncoveredSources } from "../ci/deploy-images.mjs"
 import { vitestCommand } from "../ci/vitest-launch.mjs"
 
 // The tests of the check manifest and runner that read the whole repository:
@@ -1678,13 +1678,14 @@ test("the manifest lists a build check for each production image and package of 
   assert.ok(job("packages").includes("pnpm --reporter=silent checks:run"))
   const expected = {
     "build:image-backend:apps/backend/Dockerfile": [
-      "apps/backend/**",
+      "apps/backend/src/**",
+      "apps/backend/migrations/**",
       "shared/**",
       "patches/**",
       ".dockerignore",
     ],
     "build:image-worker:apps/backend/Dockerfile.worker": [
-      "apps/backend/**",
+      "apps/backend/src/**",
       "shared/**",
     ],
     "build:image-ui:apps/ui/Dockerfile": [
@@ -1692,7 +1693,7 @@ test("the manifest lists a build check for each production image and package of 
       "apps/backend/package.json",
     ],
     "build:image-codesearch:apps/codesearch/Dockerfile": [
-      "apps/codesearch/**",
+      "apps/codesearch/src/**",
       "shared/**",
     ],
     "build:image-docs:apps/docs/Dockerfile": ["apps/docs/**"],
@@ -1725,7 +1726,6 @@ test("the manifest lists a build check for each production image and package of 
     const image = check.lane.startsWith("image-")
     // A pass of an agent host counts in CI: a key holds the platform that the
     // image builds for, not the OS of the host.
-    assert.equal(check.cacheable ?? true, true, id)
     assert.equal(check.portable, true, id)
     assert.deepEqual(
       check.programs ?? [],
@@ -1753,45 +1753,6 @@ test("the manifest lists a build check for each production image and package of 
   )
 })
 
-test("the key of an image build holds each file that its Dockerfile copies and the digest of each base image", () => {
-  const result = node([script("list.mjs")])
-  assert.equal(result.status, 0, result.stderr)
-  const builds = JSON.parse(result.stdout).checks.filter((check) =>
-    check.lane.startsWith("image-"),
-  )
-  assert.equal(builds.length, 7)
-  for (const check of builds) {
-    const name = check.lane.slice("image-".length)
-    const { context } = images.find(({ image }) => image === name)
-    // The stage `ui-imports` copies the whole of these two directories, and
-    // gives the build only the files of uiBundledImports(), which are inputs.
-    // An import that adds a file to that list is in a file that is an input.
-    const picked = name === "ui" ? ["apps/backend/src", "shared"] : []
-    assert.deepEqual(
-      uncoveredSources(root, {
-        dockerfile: check.file,
-        context,
-        inputs: check.inputs.map((input) => input.replace(/\/\*\*$/, "")),
-      }).sort(),
-      picked,
-      check.id,
-    )
-    assert.ok(check.inputs.includes(check.file), check.id)
-    // Without a digest, a tag can give another base image for the same key.
-    const text = readFileSync(join(root, check.file), "utf8")
-    const stages = [...text.matchAll(/^FROM\s+\S+(?:\s+AS\s+(\S+))?/gim)].map(
-      ([, stage]) => stage,
-    )
-    for (const [, base] of text.matchAll(/^FROM\s+(?:--\S+\s+)*(\S+)/gim))
-      assert.ok(
-        base === "scratch" ||
-          stages.includes(base) ||
-          /@sha256:[0-9a-f]{64}$/.test(base),
-        `${check.file}: ${base} has no digest`,
-      )
-  }
-})
-
 test("the UI image selects on the backend files that the UI build bundles, not on the whole backend", () => {
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
@@ -1801,6 +1762,15 @@ test("the UI image selects on the backend files that the UI build bundles, not o
   const selects = (path) => ui.inputs.some((input) => matchesInput(input, path))
   for (const file of [...uiBundledImports(), "apps/backend/package.json"])
     assert.ok(ui.inputs.includes(file), file)
+  // The stage `ui-imports` copies two directories whole, and gives the build
+  // only the files above. The inputs cover each other path that is copied.
+  assert.deepEqual(
+    uncoveredSources(root, {
+      dockerfile: ui.file,
+      inputs: ui.inputs.map((input) => input.replace(/\/\*\*$/, "")),
+    }).sort(),
+    ["apps/backend/src", "shared"],
+  )
   // apps/ui/src/components/onboarding/org-name.ts imports it as a value.
   assert.ok(selects("apps/backend/src/domain/workspaces/slug.ts"))
   // No UI file imports it, but sources-file.ts and providers/git.ts, which

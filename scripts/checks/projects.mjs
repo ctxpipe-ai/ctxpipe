@@ -1,10 +1,11 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { parse as parseYaml } from "yaml"
 
 import { manifests } from "../ci/check-pins.mjs"
+import { images } from "../ci/deploy-images.mjs"
 import { logFile, loggedAsync, withSlot } from "./log.mjs"
 import { uiBundledImports } from "./ui-bundled-imports.mjs"
 
@@ -72,19 +73,15 @@ const cargoAncestorInputs = (directory) =>
       ),
     )
 
-// The install of an image needs the manifest of each workspace package that
-// the backend links.
-const linkedPackages = [
-  "packages/visual-review/package.json",
-  "packages/cli/package.json",
-]
-// What the backend and the worker images copy.
-const backendImage = [
-  "apps/backend/**",
-  "shared/**",
-  "packages/aws-cdk/src/internal/knowledge-plane-settings.ts",
-  ...linkedPackages,
-]
+// What the image `name` copies, from the table of the deploy workflow
+// (scripts/ci/deploy-images.mjs): the test ci-deploy-images compares it with
+// the Dockerfile.
+const imageInputs = (name) =>
+  images
+    .find(({ image }) => image === name)
+    .inputs.map((path) =>
+      statSync(join(root, path)).isDirectory() ? `${path}/**` : path,
+    )
 
 // The Dockerfiles and the .dockerignore of the deploy and preview images:
 // the tests ci-deploy-images and ci-preview-images check them against their
@@ -449,9 +446,10 @@ const definitions = () => [
   // The production images of the Production build job: one check for each
   // image. The key holds each file that the Dockerfile copies, the digest of
   // each base image (in the Dockerfile) and the platform of the Docker server;
-  // a test (ci-checks-repo) compares the inputs with the COPY steps. The
-  // system packages (`apk`, `apt-get`) have no lock, so they are not in the
-  // key: the deploy workflow builds each changed image again on `main`. The
+  // the test ci-deploy-images checks both. The system packages (`apk`,
+  // `apt-get`) and the dependencies of a global install (`npm install -g`) have
+  // no lock, so they are not in the key: the deploy workflow builds each
+  // changed image again on `main`. The
   // release and deploy images come only from the deploy workflows, never from
   // this check.
   ...[
@@ -460,7 +458,7 @@ const definitions = () => [
     [
       "backend",
       "apps/backend/Dockerfile",
-      backendImage,
+      imageInputs("backend"),
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-backend",
@@ -469,7 +467,7 @@ const definitions = () => [
     [
       "worker",
       "apps/backend/Dockerfile.worker",
-      backendImage,
+      imageInputs("worker"),
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-worker",
@@ -478,13 +476,14 @@ const definitions = () => [
     [
       "ui",
       "apps/ui/Dockerfile",
+      // The stage `ui-imports` copies these two directories whole, and gives
+      // the build only the files of uiBundledImports(). An import that adds a
+      // file to that list is in a file that is an input.
       [
-        "apps/ui/**",
+        ...imageInputs("ui").filter(
+          (input) => !["apps/backend/src/**", "shared/**"].includes(input),
+        ),
         ...uiBundledImports(),
-        "apps/backend/package.json",
-        ...linkedPackages,
-        "scripts/checks/ui-bundled-imports.mjs",
-        "apps/docs/content/changelog/**",
       ],
       // The layer caches of main (the Layer cache job of ci.yaml).
       [
@@ -495,12 +494,7 @@ const definitions = () => [
     [
       "codesearch",
       "apps/codesearch/Dockerfile",
-      [
-        "apps/codesearch/**",
-        "shared/**",
-        "packages/checkout-sandbox/**",
-        "apps/backend/certs/rds-global-bundle.pem",
-      ],
+      imageInputs("codesearch"),
       // The layer cache of the codesearch toolchain stages (linux/arm64):
       // the Layer cache job of ci.yaml writes it on main; a reader needs no
       // login.
@@ -512,7 +506,7 @@ const definitions = () => [
     [
       "docs",
       "apps/docs/Dockerfile",
-      ["apps/docs/**"],
+      imageInputs("docs"),
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-docs",
