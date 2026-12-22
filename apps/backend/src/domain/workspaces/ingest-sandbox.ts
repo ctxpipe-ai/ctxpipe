@@ -139,10 +139,10 @@ export function ingestSandbox(input: {
      * Attach to the shard's sandbox if it exists and is younger than the
      * shard limit; never create one. The caller holds the shard lock, so
      * the sweep cannot delete a sandbox while steps run one after the other.
-     * Thus this deletes a sandbox at the shard limit: its proxy session ends
-     * 15 minutes after the limit, and a step on it could outlive the session.
-     * Each Git fetch then fails with exit code 128 (CTX-1515). The next
-     * `ensure()` makes a new sandbox with a new session.
+     * Thus this deletes a sandbox at the shard limit: the vault sweep deletes
+     * an old vault, and a step on the sandbox could outlive it. Each Git
+     * fetch then fails with exit code 128 (CTX-1515). The next `ensure()`
+     * makes a new sandbox with a new vault.
      */
     async ensureExisting(): Promise<SandboxHandle | null> {
       const row = await getSandboxInstance(key, input.orgId)

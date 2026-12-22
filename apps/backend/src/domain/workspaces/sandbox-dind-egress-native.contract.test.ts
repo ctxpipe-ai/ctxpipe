@@ -116,7 +116,6 @@ it(
           const vault = await openRunVault({
             access: fixture.access,
             runKey: `egress:${randomUUID()}`,
-            ttlSeconds: 600,
             rules: [],
           })
           try {

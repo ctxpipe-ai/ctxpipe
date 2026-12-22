@@ -83,7 +83,6 @@ describe("Agent Vault adds sandbox credentials in flight", () => {
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules,
         })
         try {
@@ -164,7 +163,6 @@ curl -sS -o /dev/null -w "%{http_code}" http://${upstream}:8080/echo/model/x`,
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules: [],
         })
         try {
@@ -213,7 +211,6 @@ curl -sS -o /dev/null -w "%{http_code}" https://example.com/`,
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules,
           unmatchedHosts: "deny",
         })
@@ -364,7 +361,6 @@ ${code("https://example.com/")}`,
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules: [
             bearerUrlRule("tool-bridge", `${base}/echo/bridge`, "bridge-token"),
           ],
@@ -448,7 +444,6 @@ ${fetchStatus("http://example.com/")}
         const vault = await openRunVault({
           access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules,
           unmatchedHosts: "deny",
         })
@@ -457,7 +452,6 @@ ${fetchStatus("http://example.com/")}
         const unpinned = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules: [
             { name: "unpinned", host: upstream, authorization: "Bearer x" },
           ],
@@ -529,7 +523,6 @@ ${code(`http://${upstream}:8080/echo/model/v1/chat/completions`)}`,
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules: [],
         })
         expect(await sweepRunVaults(fixture.access, 60_000)).toBe(0)
@@ -551,7 +544,6 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
               ownerPassword: async () => "not-the-owner-password",
             },
             runKey: `test:${crypto.randomUUID()}`,
-            ttlSeconds: 600,
             rules: [],
           }),
         ).rejects.toThrow(/refused the backend's owner password/)
@@ -561,7 +553,6 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
           openRunVault({
             access: fixture.access,
             runKey: `test:${crypto.randomUUID()}`,
-            ttlSeconds: 600,
             rules: [],
           }),
         ).rejects.toBeInstanceOf(AgentVaultUnavailableError)
@@ -585,7 +576,6 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
           const vault = await openRunVault({
             access: fixture.access,
             runKey: `test:${crypto.randomUUID()}`,
-            ttlSeconds: 600,
             rules: ingestCredentialRules(
               {
                 repositories: [
