@@ -133,7 +133,8 @@ it.each([
         SANDBOX_PROVIDER: "nitro",
         CTXPIPE_SELF_HOST: selfHost,
         AGENT_SANDBOX_CLUSTER: "agent",
-        AGENT_SANDBOX_TASK_FAMILY: "agent",
+        AGENT_SANDBOX_TASK_DEFINITION:
+          "arn:aws:ecs:us-west-2:123456789012:task-definition/agent:1",
         AGENT_SANDBOX_BUCKET: "agent-config",
         AGENT_SANDBOX_CAPACITY_PROVIDER: "agent",
         AGENT_SANDBOX_SUBNET: "subnet-1",
