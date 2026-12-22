@@ -1,7 +1,10 @@
 import * as cdk from "aws-cdk-lib"
 import * as iam from "aws-cdk-lib/aws-iam"
 
-import type { AgentBrokerTarget } from "./contracts"
+import type {
+  AgentSandboxNetworkResources,
+  AgentTasksResources,
+} from "./contracts"
 
 /**
  * The tag of each agent task. The broker sets it at RunTask
@@ -19,7 +22,16 @@ const TAG_VALUE = "agent"
  */
 export function grantAgentBroker(
   role: iam.IRole,
-  { tasks, network }: AgentBrokerTarget,
+  {
+    tasks,
+    network,
+  }: {
+    tasks: Pick<
+      AgentTasksResources,
+      "cluster" | "capacityProviderName" | "taskFamily" | "executionRole"
+    >
+    network: Pick<AgentSandboxNetworkResources, "configBucket">
+  },
 ): void {
   const stack = cdk.Stack.of(tasks.cluster)
   const ecsArn = (resource: string, resourceName: string) =>
@@ -43,13 +55,7 @@ export function grantAgentBroker(
         },
         // ForAllValues passes a request that names no capacity provider.
         Null: { "ecs:capacity-provider": "false" },
-        // ECS sends the subnet and the public address at no RunTask now. The
-        // conditions hold when it does.
-        "ForAllValues:StringEquals": {
-          "ecs:subnet": network.taskSubnetId,
-          "aws:TagKeys": TAG_KEY,
-        },
-        BoolIfExists: { "ecs:auto-assign-public-ip": "false" },
+        "ForAllValues:StringEquals": { "aws:TagKeys": TAG_KEY },
         StringEquals: requestTag,
       },
     }),

@@ -71,13 +71,11 @@ function synth(
       }),
       capacityProviderName: "nitro",
       taskFamily: "agent-sandbox",
-      taskDefinitionArn: "unused",
       executionRole: iam.Role.fromRoleArn(
         stack,
         "Execution",
         `arn:aws:iam::${ACCOUNT}:role/execution`,
       ),
-      cleanup: networking.vpc,
     },
   })
   const template = Template.fromStack(stack)
@@ -94,10 +92,10 @@ function synth(
       throw new Error(`Expected one ${type} ${prefix}`)
     return found
   }
-  return { all, named, sandbox, stack }
+  return { all, named, sandbox, stack, template }
 }
 
-const { all, named, sandbox, stack } = synth()
+const { all, named, sandbox, stack, template } = synth()
 const subnet = named("AWS::EC2::Subnet", "SandboxSubnet")
 const routeTable = named("AWS::EC2::RouteTable", "SandboxSubnet")
 const endpoint = named<WithPolicy>("AWS::EC2::VPCEndpoint", "SandboxS3Endpoint")
@@ -261,6 +259,21 @@ describe("the network of the agent tasks", () => {
         Rules: [{ ExpirationInDays: 1, Status: "Enabled" }],
       },
     })
+    // The role of the function that empties the bucket at a delete.
+    const [cleanup] = Object.values(
+      template.findResources("Custom::S3AutoDeleteObjects"),
+    )
+    const cleanupFunction = cleanup?.Properties.ServiceToken["Fn::GetAtt"][0]
+    const cleanupRole = template.findResources("AWS::Lambda::Function")[
+      cleanupFunction
+    ]?.Properties.Role
+    expect(cleanupRole).toEqual({
+      "Fn::GetAtt": [expect.stringContaining("AutoDelete"), "Arn"],
+    })
+    // It runs while the policy, with its allow, is in place.
+    expect(cleanup?.DependsOn).toEqual([
+      named("AWS::S3::BucketPolicy", "SandboxConfigBucket").id,
+    ])
     const denies = named<WithPolicy>(
       "AWS::S3::BucketPolicy",
       "SandboxConfigBucket",
@@ -279,6 +292,15 @@ describe("the network of the agent tasks", () => {
         Action: ["s3:GetObject*", "s3:PutObject"],
         Resource: objectsArn,
         Condition: { ArnNotEquals: { "aws:PrincipalArn": brokerArns } },
+      },
+      {
+        ...deny,
+        Sid: "DeleteOnlyForTheBrokersAndTheCleanup",
+        Action: "s3:DeleteObject*",
+        Resource: objectsArn,
+        Condition: {
+          ArnNotEquals: { "aws:PrincipalArn": [...brokerArns, cleanupRole] },
+        },
       },
       {
         ...deny,
@@ -428,11 +450,7 @@ describe("the rights of an agent broker", () => {
             ]),
           },
           Null: { "ecs:capacity-provider": "false" },
-          "ForAllValues:StringEquals": {
-            "ecs:subnet": { Ref: subnet.id },
-            "aws:TagKeys": "ctxpipe:sandbox",
-          },
-          BoolIfExists: { "ecs:auto-assign-public-ip": "false" },
+          "ForAllValues:StringEquals": { "aws:TagKeys": "ctxpipe:sandbox" },
           StringEquals: requestTag,
         },
       },
