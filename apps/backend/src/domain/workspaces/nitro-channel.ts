@@ -20,7 +20,7 @@ import { getSystemDb } from "../../db/client.js"
 import { sandboxChannels } from "../../db/schema/sandbox-channels.js"
 import { log } from "../../observability/logger.js"
 import type { RunVault } from "./agent-vault.js"
-import { nitroSessionHandle } from "./nitro-session-handle.js"
+import { heldOutput, nitroSessionHandle } from "./nitro-session-handle.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
 import { localCallbackBindAddress } from "./workspace-chat-callback.js"
 
@@ -567,8 +567,15 @@ export function nitroChannel(input: {
       return answer(response, error instanceof BodyTooLarge ? 413 : 400)
     }
     const left = new AbortController()
+    const stop = (error: Error) => {
+      left.abort(error)
+      response.destroy()
+    }
     session.hops.add(response)
+    const output = heldOutput(sessionId, stop)
+    response.on("drain", () => output.set(0))
     response.once("close", () => {
+      output.end()
       session.hops.delete(response)
       left.abort(new Error("The hop closed"))
     })
@@ -580,13 +587,12 @@ export function nitroChannel(input: {
       command,
       (event) => {
         response.write(`${JSON.stringify(event)}\n`)
+        output.set(response.writableLength)
         // Callers that do not read: the sandbox cannot fill memory here.
         let buffered = 0
         for (const hop of session.hops) buffered += hop.writableLength
-        if (buffered > COMMAND_MAX_BYTES) {
-          left.abort(new Error("The caller of the hop does not read"))
-          response.destroy()
-        }
+        if (buffered > COMMAND_MAX_BYTES)
+          stop(new Error("The caller of the hop does not read"))
       },
       left.signal,
     )

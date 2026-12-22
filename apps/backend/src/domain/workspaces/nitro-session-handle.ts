@@ -59,62 +59,79 @@ const OUTPUT_MAX_BYTES = 64 * 1024 * 1024
  * The most output that this process holds for all its sessions together. It
  * fits in the free memory of a backend task (2 GiB, about 900 MiB free) and
  * of a worker task, also when the text takes two bytes for each character.
+ * The text of a command that ended does not count: its caller reads the rest
+ * at once, or drops it with the handle.
  */
 const PROCESS_OUTPUT_MAX_BYTES = 256 * 1024 * 1024
 
-/**
- * The output that this process holds for one session: the output of its open
- * commands that their callers keep or did not read yet, and all the output
- * of its open answers. `stops` ends each of these commands and answers.
- */
-type SessionOutput = { bytes: number; stops: Set<(error: Error) => void> }
-const sessionOutputs = new Map<string, SessionOutput>()
+/** One open command, port answer or hop answer, and the bytes it holds. */
+type HeldOutput = { bytes: number; stop: (error: Error) => void }
+/** The output that this process holds, for each session. */
+const sessionOutputs = new Map<string, Set<HeldOutput>>()
 
-/** Counts the output of one command or answer until its `end`. */
-function outputCount(sessionId: string, stop: (error: Error) => void) {
-  const session = sessionOutputs.get(sessionId) ?? {
-    bytes: 0,
-    stops: new Set(),
+/**
+ * Counts the output that this process holds for one command or answer, until
+ * `end`. Above a limit it calls `onStop` with the reason: for this command,
+ * above `maxBytes` or the limit of the session; for each command of the
+ * session that holds the most, above the limit of the process. The bytes of
+ * a stopped command leave the count at once, so one overflow stops one
+ * session.
+ */
+export function heldOutput(
+  sessionId: string,
+  onStop: (error: Error) => void,
+  maxBytes = 2 * OUTPUT_MAX_BYTES,
+) {
+  const outputs = sessionOutputs.get(sessionId) ?? new Set()
+  sessionOutputs.set(sessionId, outputs)
+  const end = () => {
+    outputs.delete(output)
+    if (outputs.size === 0 && sessionOutputs.get(sessionId) === outputs)
+      sessionOutputs.delete(sessionId)
   }
-  sessionOutputs.set(sessionId, session)
-  session.stops.add(stop)
-  let held = 0
+  const output: HeldOutput = {
+    bytes: 0,
+    stop: (error) => {
+      end()
+      onStop(error)
+    },
+  }
+  outputs.add(output)
   return {
-    /** The bytes that are held now. */
-    held: () => held,
-    /**
-     * Adds `bytes`; false when the session is above its limit. Above the
-     * limit of the process, the session that holds the most is stopped, and
-     * the other sessions go on.
-     */
-    add(bytes: number): boolean {
-      held += bytes
-      session.bytes += bytes
+    /** Sets the bytes that are held now. */
+    set(bytes: number) {
+      const grows = bytes > output.bytes
+      output.bytes = bytes
+      if (!grows || !outputs.has(output)) return
       let total = 0
-      let largest = session
+      let session = 0
+      let most = 0
+      let largest = outputs
       for (const each of sessionOutputs.values()) {
-        total += each.bytes
-        if (each.bytes > largest.bytes) largest = each
+        let sum = 0
+        for (const one of each) sum += one.bytes
+        total += sum
+        if (each === outputs) session = sum
+        if (sum > most) {
+          most = sum
+          largest = each
+        }
       }
-      if (total > PROCESS_OUTPUT_MAX_BYTES)
-        for (const stopOne of largest.stops)
-          stopOne(
+      if (bytes > maxBytes || session > 2 * OUTPUT_MAX_BYTES)
+        output.stop(
+          new Error(
+            "The sandbox wrote more output than the backend keeps for its caller (64 MiB for a command or an answer, 128 MiB for a session), so it was stopped",
+          ),
+        )
+      else if (total > PROCESS_OUTPUT_MAX_BYTES)
+        for (const one of [...largest])
+          one.stop(
             new Error(
               "The sandbox sessions of this process wrote more output than it keeps for their callers (256 MiB). This session held the most, so its commands were stopped",
             ),
           )
-      return session.bytes <= 2 * OUTPUT_MAX_BYTES
     },
-    release(bytes: number) {
-      held -= bytes
-      session.bytes -= bytes
-    },
-    end() {
-      session.bytes -= held
-      held = 0
-      session.stops.delete(stop)
-      if (session.stops.size === 0) sessionOutputs.delete(sessionId)
-    },
+    end,
   }
 }
 
@@ -145,6 +162,10 @@ function textChannel(onRead: (bytes: number) => void) {
         queued[last] += text
       else queued.push(text)
       notify()
+    },
+    /** Drops the text that the reader did not take yet. */
+    drop() {
+      queued.length = 0
     },
     end() {
       ended = true
@@ -187,12 +208,24 @@ export function nitroSessionHandle(input: {
     // The command ends here at once for an abort of the caller, and at an
     // output limit. The channel then forgets the command and kills it.
     const local = new AbortController()
-    const output = outputCount(sessionId, (error) => local.abort(error))
+    /** The output bytes that the backend holds for the caller. */
+    let held = 0
     const read = (bytes: number) => {
-      if (!settled && !keepsOutput) output.release(bytes)
+      if (keepsOutput) return
+      held -= bytes
+      output.set(held)
     }
     const stdout = textChannel(read)
     const stderr = textChannel(read)
+    const output = heldOutput(
+      sessionId,
+      (error) => {
+        stdout.drop()
+        stderr.drop()
+        local.abort(error)
+      },
+      OUTPUT_MAX_BYTES,
+    )
     const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() }
     let resolvePid: (pid: number) => void = () => undefined
     let rejectPid: (error: unknown) => void = () => undefined
@@ -241,16 +274,9 @@ export function nitroSessionHandle(input: {
                 Buffer.from(event.data, "base64"),
                 { stream: true },
               )
-              if (
-                !output.add(Buffer.byteLength(text)) ||
-                output.held() > OUTPUT_MAX_BYTES
-              )
-                local.abort(
-                  new Error(
-                    "The sandbox command wrote more output than the backend keeps for its caller (64 MiB for a command, 128 MiB for a session), so it was stopped",
-                  ),
-                )
-              else if (text)
+              held += Buffer.byteLength(text)
+              output.set(held)
+              if (text && !stopped.aborted)
                 (event.type === "stdout" ? stdout : stderr).push(text)
             } else if (event.type === "exit") code = event.code
             else if (event.type === "error") failure = event.message
@@ -469,15 +495,14 @@ async function forward(
     }),
   )
   let failure: string | undefined
+  let answered = 0
+  let output: ReturnType<typeof heldOutput> | undefined
   const stopWith = (reason: string) => {
     if (ended) return
     failure = reason
     ended = true
     aborted.abort()
   }
-  const output = outputCount(route.sessionId, (error) =>
-    stopWith(error.message),
-  )
   try {
     // A request body above the limit of a channel command is refused, and
     // the bridge keeps none of it. The rest is read and dropped, so the
@@ -514,6 +539,11 @@ async function forward(
     const subscription =
       request.method === "GET" &&
       ["/event", "/global/event", "/api/event"].includes(`/${rest.join("/")}`)
+    output = heldOutput(
+      route.sessionId,
+      (error) => stopWith(error.message),
+      subscription ? undefined : OUTPUT_MAX_BYTES,
+    )
     await route
       .send(
         route.sessionId,
@@ -559,12 +589,9 @@ async function forward(
               }
           } else if (event.type === "body") {
             const data = Buffer.from(event.data, "base64")
-            if (
-              !output.add(data.length) ||
-              (!subscription && output.held() > OUTPUT_MAX_BYTES)
-            )
-              stopWith("The sandbox port answer is above its limit")
-            else if (!ended) {
+            answered += data.length
+            output?.set(answered)
+            if (!ended) {
               response.write(data)
               // A client that does not read: the sandbox cannot fill memory.
               if (response.writableLength > OUTPUT_MAX_BYTES)
@@ -595,6 +622,6 @@ async function forward(
         .end(String(error))
     else response.destroy(error instanceof Error ? error : undefined)
   } finally {
-    output.end()
+    output?.end()
   }
 }
