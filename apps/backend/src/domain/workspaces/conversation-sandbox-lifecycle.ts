@@ -68,9 +68,12 @@ const RETRY_GRID_MS = 5 * 60_000
 export class SandboxCapacityError extends Error {
   /** Carried into the chat stream's RUN_ERROR, so clients can tell it apart. */
   readonly code = "sandbox_capacity"
-  constructor() {
+  /** `limit`: the organization uses its slots, or the deploy its agent tasks. */
+  constructor(limit: "organization" | "deploy") {
     super(
-      `Workspace chat is at capacity: your organization already has ${ORG_RUNNING_SANDBOX_LIMIT} chats running. Try again in a few minutes, after an idle chat stops.`,
+      limit === "deploy"
+        ? "All chat sandboxes are in use right now. Try again in a few minutes."
+        : `Workspace chat is at capacity: your organization already has ${ORG_RUNNING_SANDBOX_LIMIT} chats running. Try again in a few minutes, after an idle chat stops.`,
     )
     this.name = "SandboxCapacityError"
   }
@@ -98,7 +101,7 @@ export function withConversationSandboxSlots(
   return withSandboxSlots(
     provider,
     { ...owner, kind: "chat" },
-    () => new SandboxCapacityError(),
+    (limit) => new SandboxCapacityError(limit),
   )
 }
 
@@ -150,7 +153,7 @@ export function withIngestSandboxSlots(
 }
 
 /**
- * At capacity a start fails with `full()`: the capacity of the organization,
+ * At capacity a start fails with `full(limit)`: the capacity of the organization,
  * or the agent tasks of the deploy (nitro). `kindFree` adds a limit for the
  * sandbox's own kind.
  */
@@ -166,7 +169,7 @@ function withSandboxSlots(
     image: string
     revision: WorkspaceRevision | null
   },
-  full: () => Error,
+  full: (limit: "organization" | "deploy") => Error,
   kindFree?: (key: string) => Promise<boolean>,
 ): TanstackSandboxProvider {
   const { orgId } = owner
@@ -177,7 +180,7 @@ function withSandboxSlots(
       (await countRunningSandboxes(orgId, key)) >= ORG_RUNNING_SANDBOX_LIMIT ||
       (kindFree && !(await kindFree(key)))
     )
-      throw full()
+      throw full("organization")
   }
   /** Drop a reservation whose create never finished; a finished one is kept. */
   const release = async (key: string) => {
@@ -244,7 +247,7 @@ function withSandboxSlots(
         created = await provider.create(input)
       } catch (error) {
         await release(key)
-        throw error instanceof AgentTaskLimitError ? full() : error
+        throw error instanceof AgentTaskLimitError ? full("deploy") : error
       }
       // Stock ensure destroys the handle when setup fails or is aborted.
       const { snapshot, fork } = created

@@ -1395,7 +1395,7 @@ describe("nitro sandbox provider (Postgres)", () => {
           expect(await other.result({ timeoutMs: 5_000 })).toBe("done")
 
           // Two chats start in the places that ingest leaves. A third one
-          // gets the message of a chat at the limit of its organization.
+          // is refused, and its message does not blame its organization.
           const chat = (n: number) =>
             withConversationSandboxSlots(at(brokers, n).chat, {
               ...at(orgs, n),
@@ -1415,7 +1415,13 @@ describe("nitro sandbox provider (Postgres)", () => {
               },
             }).create({ id: `chat-limit-${at(orgs, n).orgId}-${n}` })
           const chats = await Promise.all([chat(0), chat(1)])
-          await expect(chat(2)).rejects.toBeInstanceOf(SandboxCapacityError)
+          const refused = await chat(2).catch((error: unknown) => error)
+          expect(refused).toBeInstanceOf(SandboxCapacityError)
+          expect(refused).toMatchObject({
+            code: "sandbox_capacity",
+            message:
+              "All chat sandboxes are in use right now. Try again in a few minutes.",
+          })
           expect(
             (await rows()).filter((row) => row.state === "claimed"),
           ).toHaveLength(10)
