@@ -31,6 +31,7 @@ import {
   CHAT_SANDBOX_RETENTION_MS,
   INGEST_SHARD_LIMIT_MS,
   ingestShardStartedAt,
+  ORG_CHAT_AGENT_TASK_LIMIT,
   ORG_INGEST_SANDBOX_LIMIT,
   ORG_RUNNING_SANDBOX_LIMIT,
 } from "./chat-lifecycle.js"
@@ -68,10 +69,10 @@ const RETRY_GRID_MS = 5 * 60_000
 export class SandboxCapacityError extends Error {
   /** Carried into the chat stream's RUN_ERROR, so clients can tell it apart. */
   readonly code = "sandbox_capacity"
-  /** `limit`: the organization uses its slots, or the deploy its agent tasks. */
-  constructor(limit: "organization" | "deploy") {
+  constructor(provider: RunningSandboxProvider) {
     super(
-      limit === "deploy"
+      // On nitro, the limits are those of the agent tasks of the deploy.
+      provider === "nitro"
         ? "All chat sandboxes are in use right now. Try again in a few minutes."
         : `Workspace chat is at capacity: your organization already has ${ORG_RUNNING_SANDBOX_LIMIT} chats running. Try again in a few minutes, after an idle chat stops.`,
     )
@@ -101,7 +102,12 @@ export function withConversationSandboxSlots(
   return withSandboxSlots(
     provider,
     { ...owner, kind: "chat" },
-    (limit) => new SandboxCapacityError(limit),
+    () => new SandboxCapacityError(owner.provider),
+    owner.provider === "nitro"
+      ? async (key) =>
+          (await countRunningSandboxes(owner.orgId, key, "chat")) <
+          ORG_CHAT_AGENT_TASK_LIMIT
+      : undefined,
   )
 }
 
@@ -153,7 +159,7 @@ export function withIngestSandboxSlots(
 }
 
 /**
- * At capacity a start fails with `full(limit)`: the capacity of the organization,
+ * At capacity a start fails with `full()`: the capacity of the organization,
  * or the agent tasks of the deploy (nitro). `kindFree` adds a limit for the
  * sandbox's own kind.
  */
@@ -169,7 +175,7 @@ function withSandboxSlots(
     image: string
     revision: WorkspaceRevision | null
   },
-  full: (limit: "organization" | "deploy") => Error,
+  full: () => Error,
   kindFree?: (key: string) => Promise<boolean>,
 ): TanstackSandboxProvider {
   const { orgId } = owner
@@ -180,7 +186,7 @@ function withSandboxSlots(
       (await countRunningSandboxes(orgId, key)) >= ORG_RUNNING_SANDBOX_LIMIT ||
       (kindFree && !(await kindFree(key)))
     )
-      throw full("organization")
+      throw full()
   }
   /** Drop a reservation whose create never finished; a finished one is kept. */
   const release = async (key: string) => {
@@ -247,7 +253,7 @@ function withSandboxSlots(
         created = await provider.create(input)
       } catch (error) {
         await release(key)
-        throw error instanceof AgentTaskLimitError ? full("deploy") : error
+        throw error instanceof AgentTaskLimitError ? full() : error
       }
       // Stock ensure destroys the handle when setup fails or is aborted.
       const { snapshot, fork } = created
