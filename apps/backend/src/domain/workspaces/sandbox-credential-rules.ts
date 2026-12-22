@@ -100,11 +100,14 @@ export type PlainGitRepository = { host: string; path: string; port?: number }
  */
 export function plainGitFetchRules(
   repository: PlainGitRepository,
-): Array<Omit<SandboxCredentialRule, "authorization">> {
+): Array<
+  Omit<SandboxCredentialRule, "authorization"> & { authorization: null }
+> {
   return ["info/refs", "git-upload-pack"].map((path) => ({
     name: `git-plain-${createHash("sha256").update(`${repository.host}${repository.path}/${path}`).digest("hex").slice(0, 16)}`,
-    host: repository.host,
+    host: `${repository.host}:${repository.port ?? 443}`,
     path: `${repository.path}/${path}`,
+    authorization: null,
   }))
 }
 

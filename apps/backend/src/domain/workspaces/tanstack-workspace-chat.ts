@@ -1013,6 +1013,7 @@ async function startWorkspaceChat(
             // a revision conflict follow the other system prompts.
             beforePrompt: async () => {
               await turnSetup
+              await built.endSetup()
               return {
                 systemPrompts: [
                   ...(orientationPrompt ? [orientationPrompt] : []),
@@ -1551,6 +1552,10 @@ async function buildWorkspaceChatSandbox(
       nitro
         ? stopNodeProcessesAsRoot(nitro.channel.handle(handle.id))
         : stopEarlierTurnProcesses(handle),
+    /** Nitro: remove the rules that only the setup needs. */
+    endSetup: async () => {
+      await nitroTurn?.endSetup()
+    },
     /**
      * Nitro: remove this call's rules from the session vault. Call it while
      * the call holds the conversation, so that it never removes the rules of

@@ -218,13 +218,7 @@ export function ingestCredentialRules(
     ...(options.fetchSource
       ? plainGitIngestRepositories(egress.repositories)
       : []
-    ).flatMap((repository) =>
-      plainGitFetchRules(repository).map((rule) => ({
-        ...rule,
-        host: `${rule.host}:${repository.port ?? 443}`,
-        authorization: null,
-      })),
-    ),
+    ).flatMap(plainGitFetchRules),
     ...modelProxyCredentialRules(egress.modelProxyUrl, egress.capability),
     bearerUrlRule("tool-bridge", egress.bridge.url, egress.bridge.token),
   ]
