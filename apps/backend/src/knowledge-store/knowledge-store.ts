@@ -546,18 +546,22 @@ export type KnowledgeStore = {
     prefix: string,
   ): Promise<{ workspaceId: string; path: string; branch: string }[]>
   /**
-   * The folders of the searchable files of the view, with the kinds of
-   * their documents, for each Workspace. A path is cut to its first folders:
-   * `depths` gives how many for a top folder, else 1. A file with no folder
-   * is not in the list, and neither is a file with no chunk: a search cannot
-   * return it. The read has the server limits of a search, and it
-   * stops when `signal` aborts.
+   * The folders of the files of the view that a search can return (files
+   * with a chunk), for each Workspace, with the word of `kindWords` for the
+   * kinds of their documents (a kind with no word gives ""). A path is cut
+   * to its first folders: `depths` gives how many for a top folder, else 1.
+   * A file with no folder gives "". The read has the server limits of a
+   * search, it stops when `signal` aborts, and it fails when the result has
+   * more than 20,000 rows.
    */
   listContentFolders(
     scope: KnowledgeReadScope,
-    depths: Readonly<Record<string, number>>,
+    options: {
+      depths: Readonly<Record<string, number>>
+      kindWords: Readonly<Record<string, string>>
+    },
     signal: AbortSignal,
-  ): Promise<{ workspaceId: string; folder: string; kind: string }[]>
+  ): Promise<{ workspaceId: string; folder: string; word: string }[]>
   /**
    * The document rows of `refs`, with no chunks. With `signal`, the read has
    * the server limits of a search, and it stops when `signal` aborts.
@@ -688,27 +692,35 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
          ORDER BY workspaceId, path`,
         { prefix },
       ),
-    listContentFolders: (scope, depths, signal) =>
-      selectIn<{ workspaceId: string; folder: string; kind: string }>(
+    listContentFolders: (scope, { depths, kindWords }, signal) =>
+      selectIn<{ workspaceId: string; folder: string; word: string }>(
         client,
         scope,
         "content_folders",
         `WITH tree_view AS (${treeView})
          SELECT DISTINCT workspace_id AS workspaceId,
-           concat(arrayStringConcat(arraySlice(folders, 1,
-             transform(folders[1], {tops:Array(String)},
-               {depths:Array(UInt8)}, 1)), '/'), '/') AS folder,
-           doc_kind AS kind
+           arrayStringConcat(arrayMap(name -> concat(name, '/'),
+             arraySlice(folders, 1, transform(folders[1],
+               {tops:Array(String)}, {depths:Array(UInt8)}, 1)))) AS folder,
+           transform(toString(doc_kind), {kinds:Array(String)},
+             {words:Array(String)}, '') AS word
          FROM (
            SELECT workspace_id, doc_kind,
              arrayPopBack(splitByChar('/', path)) AS folders
            FROM tree_view WHERE kind = 'file' AND status = 'active'
              AND ifNull(chunks, 1) > 0
          )
-         WHERE notEmpty(folders)
-         ORDER BY workspaceId, folder, kind`,
-        { tops: Object.keys(depths), depths: Object.values(depths) },
-        { settings: SEARCH_SETTINGS, signal },
+         ORDER BY workspaceId, folder, word`,
+        {
+          tops: Object.keys(depths),
+          depths: Object.values(depths),
+          kinds: Object.keys(kindWords),
+          words: Object.values(kindWords),
+        },
+        {
+          settings: { ...SEARCH_SETTINGS, max_result_rows: "20000" },
+          signal,
+        },
       ),
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),
@@ -1586,13 +1598,7 @@ async function selectIn<T>(
         span.setAttribute("db.response.returned_rows", rows.length)
         return rows
       } catch (error) {
-        // The code only: the message can quote a parameter.
-        const type =
-          error instanceof ClickHouseError
-            ? error.code
-            : error instanceof Error
-              ? error.name
-              : "unknown"
+        const type = readErrorType(error)
         span.setAttribute("error.type", type)
         span.setStatus({ code: SpanStatusCode.ERROR, message: type })
         throw error
@@ -1635,12 +1641,7 @@ async function runSelectIn<T>(
           step: "knowledge.kill_query",
           queryId,
           message: "The kill of a search query failed",
-          error:
-            error instanceof ClickHouseError
-              ? error.code
-              : error instanceof Error
-                ? error.name
-                : "unknown",
+          error: readErrorType(error),
         })
       })
   }
@@ -1696,6 +1697,15 @@ async function runSelectIn<T>(
   } finally {
     signal?.removeEventListener("abort", kill)
   }
+}
+
+/**
+ * What a log or a span can say of a failed read: the ClickHouse code or the
+ * name of the error, and not the message, which can quote a parameter.
+ */
+export function readErrorType(error: unknown): string {
+  if (error instanceof ClickHouseError) return error.code
+  return error instanceof Error ? error.name : "unknown"
 }
 
 /**

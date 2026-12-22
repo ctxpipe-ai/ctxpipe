@@ -1,18 +1,17 @@
 import { isValidSlug } from "../../domain/workspaces/slug.js"
 import { DOCS_URL } from "../../lib/docs-url.js"
 import {
-  loadOrgSources,
-  type OrgSources,
-  type SearchableSource,
-  SOURCE_KINDS,
-} from "./connected-sources.js"
-import { withInFlightLimit } from "./in-flight.js"
+  CONTENT_KINDS,
+  loadOrgContent,
+  type OrgContent,
+  type SearchableContent,
+} from "./searchable-content.js"
 import { listToolOrgs } from "./tool-org.js"
 import {
   GENERAL_SEARCHABLE,
   NAMES_RULE,
-  principalKey,
   START_RULE,
+  withCallOrg,
 } from "./tool-registry.js"
 
 /** Total limit for the server instructions (ADR-051 §5). */
@@ -39,7 +38,7 @@ export const INSTRUCTION_RULES = [
   `How to use ctxpipe: ${DOCS_URL}/llms.txt`,
 ].join("\n")
 
-/** The texts of one connection: they name the sources that it can search. */
+/** The texts of one connection: they name the content that it can search. */
 export type ConnectionText = {
   instructions: string
   /** The first sentence of the `search_knowledge` description. */
@@ -50,9 +49,9 @@ export type ConnectionText = {
 export const GENERAL_CONNECTION_TEXT: ConnectionText =
   connectionText(GENERAL_SEARCHABLE)
 
-function connectionText(searchable: string): ConnectionText {
+function connectionText(searchable: string, head = searchable): ConnectionText {
   return {
-    instructions: `ctxpipe: ${searchable}\n${INSTRUCTION_RULES}`,
+    instructions: `ctxpipe: ${head}\n${INSTRUCTION_RULES}`,
     searchable,
   }
 }
@@ -79,65 +78,80 @@ function safeNames(scopes: readonly string[]): string[] {
   ].sort()
 }
 
-/** The sources of one product, ready for the text. */
-type Product = {
-  name: string
-  /** For example `GitHub pull requests and issues`. */
-  label: string
-  /** Names with the word before them, or a count. */
-  scopes: Array<{ word: string; names: string[] } | string>
+/** The products of `content`, for example `GitHub pull requests and issues`. */
+function productLabels(
+  content: readonly SearchableContent[],
+): Array<{ product: string; label: string }> {
+  const held = new Set(content.map((item) => item.kind))
+  const kinds = CONTENT_KINDS.filter((kind) => held.has(kind))
+  return [...new Set(kinds.map((kind) => kind.product))].map((product) => ({
+    product,
+    label: `${product} ${joined([
+      ...new Set(
+        kinds.flatMap((kind) =>
+          kind.product === product ? [kind.content] : [],
+        ),
+      ),
+    ])}`,
+  }))
 }
 
-/** The products of `sources`, in the order of `SOURCE_KINDS`. */
-function productsOf(sources: readonly SearchableSource[]): Product[] {
-  const kinds = SOURCE_KINDS.filter((kind) =>
-    sources.some((source) => source.kind === kind),
-  )
-  return [...new Set(kinds.map((kind) => kind.product))].map((name) => {
-    const own = kinds.filter((kind) => kind.product === name)
-    const counts = new Map<readonly [string, string], Set<string>>()
-    const scopes: Product["scopes"] = []
-    for (const kind of own) {
-      const values = sources.flatMap((source) =>
-        source.kind === kind ? [source.scope] : [],
-      )
-      if ("names" in kind) {
-        const names = safeNames(values)
-        if (names.length > 0) scopes.push({ word: kind.names, names })
-      } else if ("count" in kind) {
-        // The pull requests and the issues of a repository count one time.
-        const count = counts.get(kind.count) ?? new Set()
-        for (const value of values) count.add(value)
-        counts.set(kind.count, count)
-      }
+/** A product with its scopes: the names after a word, and a count. */
+type Product = {
+  label: string
+  word: string
+  names: string[]
+  count: string
+}
+
+function productsOf(content: readonly SearchableContent[]): Product[] {
+  return productLabels(content).map(({ product, label }) => {
+    const own = content.filter(({ kind }) => kind.product === product)
+    const named = own.filter(({ kind }) => kind.names !== undefined)
+    // The pull requests and the issues of a repository count one time.
+    const counted = own.filter(({ kind, scope }) => kind.count && scope)
+    const { size } = new Set(counted.map(({ scope }) => scope))
+    const [one, many] = counted[0]?.kind.count ?? []
+    return {
+      label,
+      word: named[0]?.kind.names ?? "",
+      names: safeNames(named.map(({ scope }) => scope)),
+      count: size > 0 ? `${size} ${size === 1 ? one : many}` : "",
     }
-    for (const [[one, many], { size }] of counts)
-      scopes.push(`${size} ${size === 1 ? one : many}`)
-    const contents = [...new Set(own.map((kind) => kind.content))]
-    return { name, label: `${name} ${joined(contents)}`, scopes }
   })
 }
 
 /** For example `Linear issues (teams ENG, OPS and 3 more)`. */
-function productPhrase({ label, scopes }: Product, maxNames: number): string {
-  if (maxNames === 0 || scopes.length === 0) return label
-  const shown = scopes.map((scope) => {
-    if (typeof scope === "string") return scope
-    const more = scope.names.length - maxNames
-    return `${scope.word}${scope.names.slice(0, maxNames).join(", ")}${more > 0 ? ` and ${more} more` : ""}`
-  })
-  return `${label} (${shown.join("; ")})`
+function productPhrase(
+  { label, word, names, count }: Product,
+  maxNames: number,
+): string {
+  if (maxNames === 0) return label
+  const more = names.length - maxNames
+  const shown = [
+    names.length > 0
+      ? `${word}${names.slice(0, maxNames).join(", ")}${more > 0 ? ` and ${more} more` : ""}`
+      : "",
+    count,
+  ].filter(Boolean)
+  return shown.length > 0 ? `${label} (${shown.join("; ")})` : label
+}
+
+type NamedOrg = {
+  slug: string
+  content: SearchableContent[]
+  products: Product[]
 }
 
 /**
- * The sentence that says what a search reads: for each org, its products
- * with their scopes. A long list first loses scope names, then the scopes,
- * then the split by org, which the org list still gives. It always names
- * each product.
+ * The sentence that says what a search reads, at most `maxChars`: for each
+ * org, its products with their scopes. A long list first loses scope names,
+ * then the scopes, then the split by org, which the org list of the
+ * instructions still gives. It always names each product.
  */
 function searchableSentence(
-  orgs: ReadonlyArray<{ slug: string; products: Product[] }>,
-  every: Product[],
+  orgs: readonly NamedOrg[],
+  maxChars: number,
 ): string {
   for (const maxNames of [20, 8, 4, 2, 1, 0]) {
     const sentence = `Search the ${orgs
@@ -146,17 +160,19 @@ function searchableSentence(
           `${joined(products.map((item) => productPhrase(item, maxNames)))} of ${slug}`,
       )
       .join("; the ")}.`
-    // Room for the first two rules in the head.
-    if (sentence.length <= 290) return sentence
+    if (sentence.length <= maxChars) return sentence
   }
-  return `Search the ${joined(every.map((item) => item.label))} of ${orgs.length} orgs.`
+  const every = productLabels(orgs.flatMap(({ content }) => content))
+  return `Search the ${joined(every.map(({ label }) => label))} of ${orgs.length} orgs.`
 }
 
 /** `slug (Linear, Slack)`, or the slug alone. */
-function withProducts(slug: string, products: readonly Product[]): string {
-  return products.length > 0
-    ? `${slug} (${products.map(({ name }) => name).join(", ")})`
-    : slug
+function withProducts(
+  slug: string,
+  content: readonly SearchableContent[],
+): string {
+  const products = productLabels(content).map(({ product }) => product)
+  return products.length > 0 ? `${slug} (${products.join(", ")})` : slug
 }
 
 /**
@@ -165,32 +181,23 @@ function withProducts(slug: string, products: readonly Product[]): string {
  * `isValidSlug` go in: a slug is text that a user chose.
  */
 export function buildConnectionText(
-  orgs: readonly OrgSources[],
+  orgs: readonly OrgContent[],
 ): ConnectionText {
   const valid = orgs
     .filter((org) => isValidSlug(org.slug))
     .map((org) => {
       const workspaces = org.workspaces.filter(({ slug }) => isValidSlug(slug))
-      return {
-        slug: org.slug,
-        known: org.known,
-        workspaces,
-        products: productsOf(workspaces.flatMap(({ sources }) => sources)),
-      }
+      const content = workspaces.flatMap((workspace) => workspace.content)
+      return { ...org, workspaces, content, products: productsOf(content) }
     })
   if (valid.length === 0) return GENERAL_CONNECTION_TEXT
   const held = valid.filter(({ products }) => products.length > 0)
   const text =
     held.length > 0
       ? connectionText(
-          searchableSentence(
-            held,
-            productsOf(
-              held.flatMap(({ workspaces }) =>
-                workspaces.flatMap(({ sources }) => sources),
-              ),
-            ),
-          ),
+          searchableSentence(held, 800),
+          // Room for the first two rules in the head.
+          searchableSentence(held, 270),
         )
       : valid.every(({ known }) => known)
         ? connectionText(
@@ -205,8 +212,8 @@ export function buildConnectionText(
   const full = orgList(
     valid.map((org) => ({
       name: name(org),
-      workspaces: org.workspaces.map(({ slug, sources }) =>
-        withProducts(slug, productsOf(sources)),
+      workspaces: org.workspaces.map(({ slug, content }) =>
+        withProducts(slug, content),
       ),
     })),
     room,
@@ -215,7 +222,7 @@ export function buildConnectionText(
     ? full
     : orgList(
         valid.map((org) => ({
-          name: withProducts(name(org), org.products),
+          name: withProducts(name(org), org.content),
           workspaces: org.workspaces.map(({ slug }) => slug),
         })),
         room,
@@ -292,8 +299,8 @@ function orgList(
  * call in the limit of the principal, because it reads the knowledge store.
  */
 export function loadConnectionText(): Promise<ConnectionText> {
-  return withInFlightLimit(principalKey(), async () => {
+  return withCallOrg(undefined, async () => {
     const orgs = await listToolOrgs()
-    return buildConnectionText(await Promise.all(orgs.map(loadOrgSources)))
+    return buildConnectionText(await Promise.all(orgs.map(loadOrgContent)))
   })
 }

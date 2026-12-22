@@ -81,7 +81,7 @@ app.all("/mcp", (c) =>
         buildConnectionText([
           {
             slug: "acme",
-            workspaces: [{ slug: "payments", sources: [] }],
+            workspaces: [{ slug: "payments", content: [] }],
             known: true,
           },
         ]),

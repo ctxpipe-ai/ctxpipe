@@ -13,13 +13,16 @@ import { registerMcpRoutes } from "../routes/mcp.js"
 import { withTestRequestLogger } from "./hono-test-logger.js"
 
 /** An MCP client over the real `/mcp` route with one tool registered. */
-export function connectToolClient(
+export async function connectToolClient(
   seed: Pick<SeededOrg, "orgApiKey">,
   tool: McpReadTool,
 ): Promise<Client> {
-  return connectMcpClient(seed.orgApiKey, {
+  const client = await connectMcpClient(seed.orgApiKey, {
     registerTools: (server) => tool.register(server),
   })
+  // The SDK Client then checks each result against the output schema.
+  await client.listTools()
+  return client
 }
 
 /** An MCP client over the real `/mcp` route, by default as it ships. */
@@ -51,7 +54,6 @@ export async function connectMcpClient(
       requestInit: { headers: { "x-api-key": apiKey } },
     }),
   )
-  await client.listTools()
   return client
 }
 
