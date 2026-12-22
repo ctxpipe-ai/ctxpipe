@@ -74,7 +74,7 @@ The two paths enforce the rules in different ways:
 | Sandbox | A container in `dind`. It shares the kernel of the Docker host. | An ECS task in a Nitro isolated sandbox, with its own kernel. |
 | Only way out | Rules in the `dind` service admit only the Agent Vault proxy. | The subnet of the agent tasks has no route to the internet. The security group admits only the Agent Vault proxy and the config bucket on S3. |
 | Hosts of a chat agent | Its git repository, the model proxy, its tools, and each other HTTP or HTTPS host. It can install packages and read documentation on the internet. | Only its git repository, the model proxy and its tools. The proxy refuses each other host. |
-| DNS | Blocked. The proxy resolves names. | The DNS resolver of the VPC answers, so a lookup can carry data out in its name. The proxy resolves the names of the requests. |
+| DNS | Blocked. The proxy resolves names. | The DNS resolver of the VPC answers, so a lookup can carry data out in its name. In your own VPC, it also answers the private zones and the forwarded domains of that VPC. The proxy resolves the names of the requests. |
 | Private addresses that the proxy may dial | The address of the backend on the `sandbox` network, and your entries. | The private subnets of the stack, and your entries. The security groups admit Agent Vault only to the backend and the worker. |
 
 The deployment generates the Agent Vault passwords. You do not set them. On
