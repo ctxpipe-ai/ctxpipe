@@ -1,6 +1,9 @@
 import { z } from "zod"
 
-import { chunkSection } from "../../domain/workspaces/knowledge-chunks.js"
+import {
+  CHUNK_CHARACTER_CAP,
+  chunkSection,
+} from "../../domain/workspaces/knowledge-chunks.js"
 import {
   type KnowledgeHit,
   needsOpening,
@@ -82,9 +85,10 @@ function cutText(text: string, room: number, words: readonly string[]) {
   if (rest.length <= room)
     return { text: rest, cutBefore: true, cutAfter: false }
   const kept = truncateText(rest, room).slice(0, -1)
+  // A long run with no space (a URL, Chinese text) is cut in the run.
   const end = kept.search(/\s\S*$/)
   return {
-    text: (end > 0 ? kept.slice(0, end) : kept).trimEnd(),
+    text: (end > room / 2 ? kept.slice(0, end) : kept).trimEnd(),
     cutBefore: start > 0,
     cutAfter: true,
   }
@@ -115,20 +119,25 @@ function textOf(hit: KnowledgeHit, room: number, words: readonly string[]) {
     left -= part.text.length
   }
   parts.sort((a, b) => a.passage.ordinal - b.passage.ordinal)
-  const blocks = parts.flatMap(({ text, cutBefore, passage }, index) => {
+  let text = ""
+  for (const [index, part] of parts.entries()) {
     const before = parts[index - 1]
     const next = before ? before.passage.ordinal + 1 : 0
-    const gap = cutBefore || before?.cutAfter || passage.ordinal > next
-    return gap ? [CUT, text] : [text]
-  })
+    if (part.cutBefore || before?.cutAfter || part.passage.ordinal > next)
+      text += `${before ? "\n\n" : ""}${CUT}\n\n`
+    // Two parts of one split paragraph have a line in common.
+    else if (before && before.passage.endLine < part.passage.startLine)
+      text += "\n\n"
+    text += part.text
+  }
   const last = parts.at(-1)
   if (
     last?.cutAfter ||
     (last && hit.chunkCount && last.passage.ordinal + 1 < hit.chunkCount)
   )
-    blocks.push(CUT)
+    text += `\n\n${CUT}`
   return {
-    text: blocks.join("\n\n"),
+    text,
     lines: parts
       .map(({ passage }) => `${passage.startLine}-${passage.endLine}`)
       .join(", "),
@@ -147,7 +156,7 @@ function pageTexts(hits: readonly KnowledgeHit[], words: readonly string[]) {
   return hits.map((hit, index) => {
     const weights = hits.slice(index).map((_, after) => 1 / (index + after + 1))
     const share = 1 / (index + 1) / weights.reduce((sum, one) => sum + one, 0)
-    const least = index === 0 ? 2_048 : 300
+    const least = index === 0 ? CHUNK_CHARACTER_CAP : 300
     const result = textOf(hit, Math.max(least, left * share), words)
     left = Math.max(0, left - result.text.length)
     return { hit, ...result }

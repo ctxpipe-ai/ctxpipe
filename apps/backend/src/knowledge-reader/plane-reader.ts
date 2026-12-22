@@ -318,10 +318,9 @@ async function search(
       (signal) =>
         store.readOpenings(
           scope,
-          found
+          (request.openings ? found : [])
             .filter(
               ({ chunks: [best, ...others], document }) =>
-                request.openings &&
                 best &&
                 needsOpening(best, document.title) &&
                 [best, ...others].every((chunk) => chunk.ordinal > 0),

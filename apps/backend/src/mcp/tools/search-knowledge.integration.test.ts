@@ -508,6 +508,16 @@ describe("search_knowledge through the MCP client", () => {
     expect(hit.text).toBe(body)
   })
 
+  it("joins the parts of a paragraph that the chunker split in a word", async () => {
+    const body = `# Split\n\n${"zeppelin".repeat(400)}`
+    const hit = await onlyHit("zeppelin", {
+      path: "long/split.md",
+      title: "Split",
+      body,
+    })
+    expect(hit.text).toBe(body)
+  })
+
   it("marks where the unit goes on before and after a passage, also in a code block", async () => {
     // One section over the cap of a chunk: the chunker splits its code block
     // at the blank lines.
