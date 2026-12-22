@@ -38,12 +38,12 @@ The threat is the threat of this ADR: a fault, or an agent that wants its PR to 
 - **The key of each check that a definition can change holds it.** A Vitest or Storybook key holds `run.mjs` and its import closure, which has each family module. A project key holds `projects.mjs`. A data file is an input of its readers. Thus a pass of the old definition misses. A pass that the author stored with the new definition is a hit.
 - **The base revision lists the same tree.** A PR could drop a check from its listing. It could also leave an input out of an entry, so that the key equals an old one. Thus the job Merge gate base listing lists the merge tree with the code and the dependencies of the base revision. Before any step runs a program of the checkout, the base versions replace the list-time files and each file that decides the tools and the install. The install uses a new store and no cache. The files of the PR are only data. The job uploads the listing with its artifact id as an output.
 - **The plan compares the two listings.** The run is full in these cases:
-  - Only the base listing gives a check.
+  - Only the base listing gives a check. The exception is a test file that the PR adds and lists in another lane: its check then counts as changed.
   - A listing gives an id twice.
   - The own inputs of a check changed.
   - A check whose definition changed is in no selection, for example because the PR made it stochastic.
-- **A check whose definition changed runs without a stored pass.** This is a check whose entry differs in a field other than `intent` and `inputs`, a check with fewer inputs, or a check that only the PR listing gives. More inputs only widen a key, so they keep the hit.
-- **The LLM stage does not decide such a run.** The plan keeps the selection of the select job.
+- **A stored pass counts for a check whose definition changed only when its key proves the new definition.** Else the check runs in CI. The key does not prove it when it does not hold each changed definition (for example `list.mjs`), or when the new entry leaves out something that the key held. A check whose definition changed is a check whose entry differs in a field other than `intent` and `inputs`, a check with fewer inputs, or a check that only the PR listing gives. More inputs only widen a key, so they keep the hit.
+- **The LLM stage decides such a run, as for a runner file.** It cannot drop a test of the CI scripts or a check whose definition changed.
 - **A data file of one check is a lane input.** Examples are `module-scope-values-baseline.json` and `page-story-exemptions.json`. Only the script of its own check reads it, and the key of that check holds it. `gate.mjs` names these files, so a new data file is a gate input until a person adds it.
 - **Some `ci.yaml` steps of jobs without checks keep the selector.** No pull_request runs the nightly, trace, Results writer and layer cache jobs, so no PR run proves their steps. Each PR run runs the steps of Migrations in the same way. A change to another key of these jobs, such as `if:`, gives the full run.
 - **These inputs keep the full run.**
@@ -165,3 +165,17 @@ This revision is [CTX-2100](https://linear.app/ctxpipe/issue/CTX-2100). On 5 PRs
 - A host selection and the gate's selection of the same change agree when their prompts are equal: the same diff, manifest and trace. A change to `main` since the merge base can change the diff of the gate, and then the gate asks the model again.
 - An outage of the model provider, or a missing key, fails each same-repo PR whose plan uses the LLM job, until a new run.
 - The selection of main's delta is not part of this rule: when it fails, no pass carries, and the checks run.
+
+## Revision 2026-12-22: the LLM stage decides a definition change too
+
+The CTO approved this on 2026-12-22 (part of [CTX-2246](https://linear.app/ctxpipe/issue/CTX-2246)). Checks run on the agent host, and CI only verifies: the target is a hit for each check. A definition change broke that. The host left out the checks that its LLM stage dropped, and the gate ran them all: for PR #1567, 2,674 checks. The rules of the revision of 2026-11-16 above hold the new text. Three rules changed:
+
+- The LLM stage decides such a run. The floor that it cannot drop is each test of the CI scripts and each check whose definition changed.
+- A test file that the PR adds and lists in another lane gives no full run. The base code only puts the new file in its default lane.
+- A stored pass of the new definition counts, when the key proves that definition. Before, such a check always ran in CI.
+
+A failed LLM stage now fails the gate of such a run too, as for each other gated run.
+
+### Consequences of this revision
+
+- A fault in a definition that the LLM stage does not foresee, and that no test of the CI scripts finds, reaches `main`. The full nightly run on `main` finds it (ADR-062).
