@@ -13,7 +13,7 @@ import {
   sql,
 } from "drizzle-orm"
 
-import { getOrgDb, getSystemDb } from "../db/client.js"
+import { type Db, getSystemDb } from "../db/client.js"
 import {
   agentSandboxPoolTasks,
   agentSandboxWaits,
@@ -231,15 +231,16 @@ export async function isClaimOpen(
 }
 
 /**
- * Records that a sandbox row names the session. It runs in the org
+ * Records that a sandbox row names the session. `db` is the org
  * transaction that writes that row, so both commit together: the sweep reads
  * no sandbox row, because row-level security hides them from it.
  */
 export async function markPoolSessionRecorded(
+  db: Db,
   sessionId: string,
 ): Promise<void> {
   const t = agentSandboxPoolTasks
-  await getOrgDb()
+  await db
     .update(t)
     .set({ recordedAt: sql`now()` })
     .where(and(eq(t.sessionId, sessionId), isNull(t.recordedAt)))

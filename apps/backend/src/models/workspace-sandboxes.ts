@@ -260,7 +260,7 @@ export async function persistSandboxInstance(
     if (expected && persisted.length !== 1)
       throw new SandboxInstanceOwnershipConflict(input.id)
     if (input.provider === "nitro" && input.providerSandboxId)
-      await markPoolSessionRecorded(input.providerSandboxId)
+      await markPoolSessionRecorded(db, input.providerSandboxId)
   })
 }
 

@@ -2645,8 +2645,8 @@ describe("nitro sandbox provider (Postgres)", () => {
           ({
             process: {
               exec: async () => {
-                await withOrgDbContext(orgId, () =>
-                  markPoolSessionRecorded(handle.id),
+                await withOrgDbContext(orgId, (db) =>
+                  markPoolSessionRecorded(db, handle.id),
                 )
                 throw new Error("The holder of the channel does not answer")
               },
