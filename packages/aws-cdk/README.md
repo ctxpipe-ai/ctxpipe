@@ -307,13 +307,13 @@ What the construct sets up:
 - Agent Vault: one Fargate task (0.25 vCPU, 2 GiB) in a private subnet of its own, at `agent-vault.ctxpipe.local`, at a fixed version and digest (`infisical/agent-vault`). It adds the GitHub token and the backend credentials to the requests of each sandbox, so a sandbox holds none of them. Only the backend and the worker reach its API (port 14321). It keeps no data, and its owner password is a generated secret in Secrets Manager.
 - Settings for the backend and the worker: `SANDBOX_PROVIDER=nitro`, `CTXPIPE_SELF_HOST=true`, the `AGENT_SANDBOX_*` names, `AGENT_VAULT_ADDR`, `AGENT_VAULT_SANDBOX_PROXY_HOST`, `SANDBOX_CALLBACK_DNS_SUFFIX`, and the `AGENT_VAULT_OWNER_PASSWORD` secret.
 
-A chat agent can reach public HTTP and HTTPS hosts through Agent Vault. An ingestion agent reaches only the hosts of its run. A session stops after 5 minutes without use, and the next message starts a new one from the git branch of the conversation. A session runs for at most 8 hours.
+An agent reaches only the hosts that ctxpipe allows: the git repositories of its session, the model proxy and its tools. It cannot install packages or call other sites. On Docker Compose, a chat agent can. A session stops after 5 minutes without use, and the next message starts a new one from the git branch of the conversation. A session runs for at most 8 hours.
 
 When ECS replaces the Agent Vault task, each chat turn and ingestion step that runs at that moment fails; run it again.
 
 ### Private git servers
 
-Ingestion can read a plain git repository on a git server inside your network. The sandbox fetches it through Agent Vault, which connects only to the private addresses in its allowlist. By default, that list holds only the private subnets of the stack. Add the single host address of your git server. Never add a whole subnet, because each chat agent can reach every port at an address in this list:
+Ingestion can read a plain git repository on a git server inside your network. The sandbox fetches it through Agent Vault, which connects only to the private addresses in its allowlist. By default, that list holds only the private subnets of the stack. Add the single host address of your git server. Never add a whole subnet:
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
@@ -322,7 +322,7 @@ new CtxPipe(stack, "CtxPipe", {
 });
 ```
 
-Each entry must be an IPv4 address or CIDR. Synth rejects an entry with a cloud metadata or link-local address, and an entry that overlaps the Agent Vault subnet. The first private subnet must have a route to that address (for example VPC peering or a transit gateway). The git server must accept connections from the Agent Vault subnet, which is the second half of `network.agentSubnetCidr`. Agent Vault connects to each TCP port of an entry, and to other hosts only on ports 80 and 443. A change to the list replaces the Agent Vault task.
+Each entry must be an IPv4 address or CIDR. Synth rejects an entry with a cloud metadata or link-local address, and an entry that overlaps the Agent Vault subnet. The first private subnet must have a route to that address (for example VPC peering or a transit gateway). The git server must accept connections from the Agent Vault subnet, which is the second half of `network.agentSubnetCidr`. Agent Vault connects to each TCP port of an entry, and to public git servers only on ports 80 and 443. A change to the list replaces the Agent Vault task.
 
 ## Knowledge store
 
