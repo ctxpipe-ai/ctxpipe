@@ -28,11 +28,11 @@ import { localCallbackBindAddress } from "./workspace-chat-callback.js"
  * The command channel of the Nitro agent sessions (ADR-082, decision 3).
  * The session agent in the task (`scripts/chat-sandbox/session-agent.mjs`)
  * opens it: it long-polls the channel route of the process that claimed its
- * task, through the proxy of its run vault. Nothing opens a connection into
+ * task, through the proxy of its channel vault. Nothing opens a connection into
  * the task.
  *
  * - **The channel route** (`POST /sandbox-channel/v1`) is a callback rule of
- *   the run vault: a bearer rule on that exact path. Agent Vault adds the
+ *   the channel vault: a bearer rule on that exact path. Agent Vault adds the
  *   bearer token of the session, and the sandbox never sees it. The route
  *   binds a poll to its session only by that token. A request with no valid
  *   token gets 401 and nothing else.
@@ -169,7 +169,7 @@ const TERMINAL = new Set<ChannelEvent["type"]>(["exit", "end", "error"])
 export type NitroChannel = {
   /**
    * Records this process as the holder of the channel of the session, and
-   * adds the exact-path bearer rule of the channel to the run vault. Gives
+   * adds the exact-path bearer rule of the channel to its channel vault. Gives
    * the `channelUrl` of the config. Call it once for each session.
    */
   open(input: {

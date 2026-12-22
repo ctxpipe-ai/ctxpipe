@@ -25,6 +25,7 @@ import { listProjects, projectCommands } from "../checks/projects.mjs"
 import { laneRunnerInputs, runnerFiles } from "../checks/runner-inputs.mjs"
 import { runsInOf } from "../checks/shard.mjs"
 import { uiBundledImports } from "../checks/ui-bundled-imports.mjs"
+import { uncoveredSources } from "../ci/deploy-images.mjs"
 import { vitestCommand } from "../ci/vitest-launch.mjs"
 
 // The tests of the check manifest and runner that read the whole repository:
@@ -145,11 +146,20 @@ test("the manifest matches its schema and lists each check of each family", asyn
       assert.ok(
         (rust &&
           /(^|\/)(\.cargo\/\*\*|Cargo\.toml|Cargo\.lock)$/.test(input)) ||
+          // Also an ignore file of one Dockerfile, which BuildKit reads when
+          // someone adds it.
+          input === `${check.file}.dockerignore` ||
           existsSync(join(root, input.replace(/\/\*\*$/, ""))),
         `${check.lane}: ${input}`,
       )
     for (const name of check.prerequisites ?? [])
       assert.ok(prerequisites[name], `${check.id}: prerequisite ${name}`)
+    // Built once, before the shards (prerequisites/converter.mjs).
+    if (
+      check.family === "vitest" &&
+      ["backend", "contracts"].includes(check.lane)
+    )
+      assert.ok(check.prerequisites.includes("converter"), check.id)
   }
   // Each family lists itself; each project of projects.json has a typecheck.
   const count = (family, lane) =>
@@ -204,7 +214,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     )
   // An expensive check states its intent in under about 40 words. A check
   // that calls a model or a wall clock is stochastic; a check that reads
-  // remote state or base images by tag is not cacheable.
+  // remote state is not cacheable.
   for (const check of manifest.checks) {
     const expensive =
       check.lane === "required" ||
@@ -227,7 +237,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     // release-assets-age reads the current release assets of GitHub.
     assert.equal(
       check.cacheable ?? true,
-      !check.lane.startsWith("image-") && check.lane !== "release-assets-age",
+      check.lane !== "release-assets-age",
       check.id,
     )
   }
@@ -778,7 +788,6 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     [
       // The Codex judge canary runs the codex of the host.
       "build:codex",
-      "build:image",
       // The pyrefly accuracy harness measures memory and time in a container
       // of the host.
       "build:pyrefly",
@@ -1678,13 +1687,14 @@ test("the manifest lists a build check for each production image and package of 
   assert.ok(job("packages").includes("pnpm --reporter=silent checks:run"))
   const expected = {
     "build:image-backend:apps/backend/Dockerfile": [
-      "apps/backend/**",
+      "apps/backend/src/**",
+      "apps/backend/migrations/**",
       "shared/**",
       "patches/**",
       ".dockerignore",
     ],
     "build:image-worker:apps/backend/Dockerfile.worker": [
-      "apps/backend/**",
+      "apps/backend/src/**",
       "shared/**",
     ],
     "build:image-ui:apps/ui/Dockerfile": [
@@ -1692,7 +1702,7 @@ test("the manifest lists a build check for each production image and package of 
       "apps/backend/package.json",
     ],
     "build:image-codesearch:apps/codesearch/Dockerfile": [
-      "apps/codesearch/**",
+      "apps/codesearch/src/**",
       "shared/**",
     ],
     "build:image-docs:apps/docs/Dockerfile": ["apps/docs/**"],
@@ -1723,9 +1733,14 @@ test("the manifest lists a build check for each production image and package of 
       assert.ok(check.inputs.includes(input), `${id} lacks input ${input}`)
     assert.ok(check.intent, id)
     const image = check.lane.startsWith("image-")
-    // An image pulls base images by tag, so a result cache never reuses it;
-    // a package build is a function of its inputs.
-    assert.equal(check.cacheable ?? true, !image, id)
+    // A pass of an agent host counts in CI: a key holds the platform that the
+    // image builds for, not the OS of the host.
+    assert.equal(check.portable, true, id)
+    assert.deepEqual(
+      check.programs ?? [],
+      image ? ["container-platform"] : [],
+      id,
+    )
     assert.deepEqual(runsInOf(id), {
       job: image ? "production-builds" : "packages",
     })
@@ -1756,6 +1771,15 @@ test("the UI image selects on the backend files that the UI build bundles, not o
   const selects = (path) => ui.inputs.some((input) => matchesInput(input, path))
   for (const file of [...uiBundledImports(), "apps/backend/package.json"])
     assert.ok(ui.inputs.includes(file), file)
+  // The stage `ui-imports` copies two directories whole, and gives the build
+  // only the files above. The inputs cover each other path that is copied.
+  assert.deepEqual(
+    uncoveredSources(root, {
+      dockerfile: ui.file,
+      inputs: ui.inputs.map((input) => input.replace(/\/\*\*$/, "")),
+    }).sort(),
+    ["apps/backend/src", "shared"],
+  )
   // apps/ui/src/components/onboarding/org-name.ts imports it as a value.
   assert.ok(selects("apps/backend/src/domain/workspaces/slug.ts"))
   // No UI file imports it, but sources-file.ts and providers/git.ts, which

@@ -106,6 +106,7 @@ import {
 } from "./sandbox-lock-store.js"
 import {
   stopEarlierTurnProcesses,
+  stopNodeProcessesAsRoot,
   withOpencodeServeRetry,
   withOwnerWatchdog,
 } from "./sandbox-process-guards.js"
@@ -353,6 +354,8 @@ export function conversationSandboxProvider(
  */
 export function nitroConversationProvider(input: {
   sessions: SandboxProvider
+  /** The handle of a session whose commands run as root. */
+  root: (sessionId: string) => Pick<SandboxHandle, "process">
   /** This turn's OpenCode password (`turnAgentPassword`). */
   agentPassword: string
   vault?: NitroTurnVault
@@ -376,7 +379,7 @@ export function nitroConversationProvider(input: {
         resume: async (options) => {
           const handle = await sessions.resume(options)
           if (!handle) return handle
-          await stopEarlierTurnProcesses(handle)
+          await stopNodeProcessesAsRoot(input.root(handle.id))
           await vault.bind(handle.id)
           return handle
         },
@@ -1105,7 +1108,7 @@ async function startWorkspaceChat(
               // warm-up already read, and does not wait for the rest.
               if (built.isolation !== "unsandboxed")
                 await Promise.all([
-                  stopEarlierTurnProcesses(activeSandbox),
+                  built.stopEarlierProcesses(activeSandbox),
                   built.vault?.github(),
                 ])
               // The conversation lock is held and OpenCode has not started.
@@ -1515,7 +1518,8 @@ async function buildWorkspaceChatSandbox(
   }
   const stockProvider = nitro
     ? nitroConversationProvider({
-        sessions: nitro.provider,
+        sessions: nitro.chatProvider,
+        root: nitro.channel.handle,
         agentPassword,
         ...(nitroTurn ? { vault: nitroTurn } : {}),
       })
@@ -1535,6 +1539,14 @@ async function buildWorkspaceChatSandbox(
     ok: true as const,
     isolation: selectedProvider,
     vault: turnVault,
+    /**
+     * Stops each process of an earlier turn, and each one that the setup of
+     * this turn left; it throws when one is left.
+     */
+    stopEarlierProcesses: (handle: SandboxHandle) =>
+      nitro
+        ? stopNodeProcessesAsRoot(nitro.channel.handle(handle.id))
+        : stopEarlierTurnProcesses(handle),
     /**
      * Nitro: remove this call's rules from the session vault. Call it while
      * the call holds the conversation, so that it never removes the rules of

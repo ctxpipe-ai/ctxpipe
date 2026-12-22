@@ -1,11 +1,11 @@
-import { pgTable, text, timestamp } from "drizzle-orm/pg-core"
+import { boolean, pgTable, text, timestamp } from "drizzle-orm/pg-core"
 
 /**
  * The pool tasks of the nitro sandbox provider (ADR-082, decision 2): one
  * row for each agent task that the broker started. A row holds no
  * organization, repository or credential: a pool task is blank until its
- * claim, and a claimed row names only its random session. The run vault of
- * the session is named by the session id.
+ * claim, and a claimed row names only its random session. The names of the
+ * two vaults of the session come from the session id.
  *
  * - `starting`: the broker wrote the row at its `RunTask` call.
  * - `ready`: ECS shows the task `RUNNING`, and its container has no exit
@@ -39,6 +39,8 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
     mode: "date",
   }),
   sessionId: text("session_id").unique(),
+  /** The session of the claim is an ingest shard, not a chat. */
+  ingest: boolean("ingest").notNull().default(false),
   claimedAt: timestamp("claimed_at", { withTimezone: true, mode: "date" }),
   /** Null until the broker ends the handoff of the claim. */
   handedOffAt: timestamp("handed_off_at", {
@@ -59,10 +61,13 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
 /**
  * The sessions that wait for a pool task. The pool loop starts one task for
  * each of them, on top of the pool size. A session deletes its row when it
- * has its task or stops its wait.
+ * has its task or stops its wait. The row is also the place of the session
+ * under the limit of agent tasks, until the claim takes that place.
  */
 export const agentSandboxWaits = pgTable("agent_sandbox_waits", {
   id: text("id").primaryKey(),
+  /** The session is an ingest shard, not a chat. */
+  ingest: boolean("ingest").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
     .notNull()
     .defaultNow(),
