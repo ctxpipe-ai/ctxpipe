@@ -625,6 +625,8 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
             "egressSidecar": hashlib.sha256((BENCH / "egress-sidecar.yaml").read_bytes()).hexdigest(),
         },
         "model": model,
+        # A record holds its judged score: another panel is a new key.
+        "judges": re.search(r"PANEL = \[(.*?)\]", (BENCH.parent / "src/judge.ts").read_text(), re.DOTALL)[1].split(),
         "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm, arm_name, task_repos(task_dir))},
         "trial": trial,
     }
@@ -1223,15 +1225,21 @@ def main():
         invocation = args.out / "invocation.json"
         builds_of = lambda value: {name: b["sha"] for name, b in (value or {}).items()}
         new_builds = {name: {"ref": e["ref"], "sha": e["sha"], "mcpUrl": e["url"], "telemetryEnv": e["telemetry"], "plane": e["plane"]} for name, e in endpoints.items()} if builds else None
-        # A record names its build only by its arm: a folder keeps the builds of its first invocation.
-        if runs and invocation.is_file() and builds_of(json.loads(invocation.read_text()).get("builds")) != builds_of(new_builds):
-            raise SystemExit(f"{args.out} holds the runs of other builds (invocation.json): give the same --kept and --candidate commits, or start a new run folder")
+        model_ids = {name: model["id"] for name, model in config["models"].items()}
+        # A record names its build only by its arm, and its model only by its short name: a folder keeps those of its first invocation.
+        if runs and invocation.is_file():
+            first = json.loads(invocation.read_text())
+            if builds_of(first.get("builds")) != builds_of(new_builds):
+                raise SystemExit(f"{args.out} holds the runs of other builds (invocation.json): give the same --kept and --candidate commits, or start a new run folder")
+            if first.get("models") != model_ids:
+                raise SystemExit(f"{args.out} holds the runs of other models (invocation.json): start a new run folder")
         invocation.write_text(json.dumps({
             "twin": args.twin, "tasksDir": str(args.tasks_dir), "tier": args.tier, "aggregateOnly": aggregate_only,
             "repos": repos, "corpus": corpus.snapshot(twin, args.repos), "mcpUrl": endpoints["kept"]["url"], "telemetryEnv": endpoints["kept"]["telemetry"],
             # The builds of a generation: each name with its ref, SHA, MCP, span environment and knowledge plane.
             "builds": new_builds,
             "surface": smoke and smoke.surface["hash"],
+            "models": model_ids,
         }, indent=2))
         def jobs():
             """Each run of the invocation, task first, so that the arms of a task run near each other."""

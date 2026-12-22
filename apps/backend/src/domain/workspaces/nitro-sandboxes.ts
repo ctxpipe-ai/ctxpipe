@@ -111,7 +111,11 @@ import {
  * channel and the vault; when no broker moved it yet, the sweep does.
  */
 class SessionFailedError extends Error {
-  constructor(cause: unknown) {
+  constructor(
+    /** The handoff step that failed. */
+    readonly step: string,
+    cause: unknown,
+  ) {
     super("The config handoff of the agent session failed", { cause })
     this.name = "SessionFailedError"
   }
@@ -119,6 +123,14 @@ class SessionFailedError extends Error {
 
 /** The collaborators that fail a session. */
 type NitroServices = { channel: NitroChannel; vaultAccess: AgentVaultAccess }
+
+/** Why a claimed task does not get the config. */
+type DiscardReason =
+  | "start marker"
+  | "task not running"
+  | "claim closed"
+  /** A lookup had no answer at the deadline. */
+  | "handoff deadline"
 
 /** Where the agent tasks run, and how the broker starts one. */
 export type NitroTarget = {
@@ -410,6 +422,22 @@ function logStartMarkerTaken(taskKey: string) {
   log.error({ step: "agent.sandbox.start_marker_taken", taskKey })
 }
 
+/**
+ * A pool task that ended before a session used it. The stop reason and the
+ * exit code come from a `DescribeTasks` answer that the caller has already.
+ */
+function logPoolTaskEnded(row: PoolTask, cause: string, task?: Task) {
+  log.info({
+    step: "agent-sandbox.pool-task-ended",
+    taskKey: row.taskKey,
+    state: row.state,
+    cause,
+    ageMs: Date.now() - row.startedAt.getTime(),
+    stoppedReason: task?.stoppedReason,
+    exitCode: task && agentContainer(task)?.exitCode,
+  })
+}
+
 function logCleanupFailed(taskKey: string, cleanup: string, error: unknown) {
   log.error({ step: "agent-sandbox.cleanup-failed", cleanup, taskKey, error })
 }
@@ -450,6 +478,19 @@ async function describeTasks(
   return tasks
 }
 
+/** Stops a task, and logs the stop. Throws when the stop fails. */
+async function sendStop(
+  target: NitroTarget,
+  taskArn: string,
+  reason: string,
+): Promise<void> {
+  await target.ecs.send(
+    new StopTaskCommand({ cluster: target.cluster, task: taskArn, reason }),
+    callLimit(),
+  )
+  log.info({ step: "agent-sandbox.task-stopped", taskArn, reason })
+}
+
 /**
  * Stops a task. A failed stop only logs: with no row, the sweep stops the
  * task later.
@@ -460,14 +501,9 @@ async function stopTask(
   reason: string,
 ): Promise<void> {
   if (!taskArn) return
-  await target.ecs
-    .send(
-      new StopTaskCommand({ cluster: target.cluster, task: taskArn, reason }),
-      callLimit(),
-    )
-    .catch((error: unknown) =>
-      log.error({ step: "agent-sandbox.stop-failed", taskArn, error }),
-    )
+  await sendStop(target, taskArn, reason).catch((error: unknown) =>
+    log.error({ step: "agent-sandbox.stop-failed", taskArn, error }),
+  )
 }
 
 /**
@@ -527,6 +563,7 @@ async function failSession(
   log.warn({
     step: "agent-sandbox.session-failed",
     taskKey: row.taskKey,
+    taskArn: row.taskArn,
     cause,
   })
   return failing
@@ -584,14 +621,7 @@ async function cleanUpSession(
       // A task that ECS no longer knows, or that stopped, needs no stop.
       const task = (await describeTasks(target, [taskArn])).get(taskArn)
       if (!task || task.lastStatus === "STOPPED") return
-      await target.ecs.send(
-        new StopTaskCommand({
-          cluster: target.cluster,
-          task: taskArn,
-          reason: "The agent session ended",
-        }),
-        callLimit(),
-      )
+      await sendStop(target, taskArn, "The agent session ended")
     },
   }
   for (const step of ["config", "channel", "task"] as const)
@@ -684,13 +714,21 @@ export async function poolTick(target: NitroTarget): Promise<void> {
     if (row.state === "starting") {
       // ECS can answer MISSING just after the start: the sweep stops a
       // `starting` row after its time limit.
-      if (task?.lastStatus === "STOPPED")
-        await deletePoolTask(row.id, "starting")
-      else if (isRunning(task)) await admitPoolTask(row.id)
+      if (task?.lastStatus === "STOPPED") {
+        if (await deletePoolTask(row.id, "starting"))
+          logPoolTaskEnded(row, "the task stopped while it started", task)
+      } else if (isRunning(task) && (await admitPoolTask(row.id)))
+        log.info({
+          step: "agent-sandbox.pool-task-ready",
+          taskKey: row.taskKey,
+          startMs: Date.now() - row.startedAt.getTime(),
+        })
     } else if (!isRunning(task)) {
       // A stop of a pool task deletes its row.
-      if (await deletePoolTask(row.id, "ready"))
+      if (await deletePoolTask(row.id, "ready")) {
+        logPoolTaskEnded(row, "the task does not run", task)
         await stopTask(target, row.taskArn, "The pool task does not run")
+      }
     } else if (row.urlExpiresAt && row.urlExpiresAt.getTime() <= dueAt) {
       if (await deletePoolTask(row.id, "ready"))
         await stopTask(
@@ -787,12 +825,14 @@ export async function sweepAgentTasks(
       row.startedAt.getTime() < now - START_LIMIT_MS
     )
       await sweepStep("starting", async () => {
-        if (await deletePoolTask(row.id, "starting"))
+        if (await deletePoolTask(row.id, "starting")) {
+          logPoolTaskEnded(row, "the task did not start in time")
           await stopTask(
             target,
             row.taskArn,
             "The pool task did not start in time",
           )
+        }
       })
 
   const ownedArns = new Set(taskArnsOf(rows))
@@ -894,7 +934,7 @@ async function objectExists(
 }
 
 /**
- * Hands the config to a claimed task. Gives `discard` when the task must
+ * Hands the config to a claimed task. Gives the reason when the task must
  * not get the config (it does not run, its start marker is there, or the
  * handoff deadline passed): the config never held a credential for it.
  * Each failure after the config write attempt deletes the config and the
@@ -905,7 +945,7 @@ async function handOff(
   services: NitroServices,
   row: PoolTask,
   input: { sessionId: string; configBody: string },
-): Promise<"handed" | "discard"> {
+): Promise<"handed" | DiscardReason> {
   const keys = objectKeys(row.taskKey)
   // One deadline for the broker and the sweep (HANDOFF_MS).
   const until = (row.claimedAt?.getTime() ?? 0) + HANDOFF_MS
@@ -947,18 +987,24 @@ async function handOff(
   // A start marker before the config: another holder of the URL put it.
   const planted = await ask(() => objectExists(target, keys.startMarker))
   if (planted) logStartMarkerTaken(row.taskKey)
-  if (planted !== false) return "discard"
+  if (planted === undefined) return "handoff deadline"
+  if (planted) return "start marker"
   // Just before the write: the task runs, and the claim is still this one.
   const { taskArn } = row
-  const task = taskArn
-    ? await ask(async () =>
-        (await describeTasks(target, [taskArn])).get(taskArn),
-      )
-    : undefined
-  if (!isRunning(task)) return "discard"
-  if (!(await ask(() => isClaimOpen(row.id, HANDOFF_MS)))) return "discard"
+  const tasks = await ask(() => describeTasks(target, taskArn ? [taskArn] : []))
+  if (!tasks) return "handoff deadline"
+  const task = tasks.get(taskArn ?? "")
+  if (!isRunning(task)) {
+    logPoolTaskEnded(row, "the task does not run at its claim", task)
+    return "task not running"
+  }
+  const open = await ask(() => isClaimOpen(row.id, HANDOFF_MS))
+  if (open === undefined) return "handoff deadline"
+  if (!open) return "claim closed"
   /** The write failed, but S3 may still store it: no answer, or a 5xx. */
   let configUnsettled = false
+  /** The step that runs, for the claim event: never the text of an error. */
+  let step = "config write"
   try {
     // A 412 means that the config is there already: from another party, or
     // from this write when its answer was lost. Either way the session
@@ -984,6 +1030,7 @@ async function handOff(
         configUnsettled = status === undefined || status >= 500
         throw error
       })
+    step = "start marker"
     if (!(await waitFor(() => objectExists(target, keys.startMarker))))
       throw new Error("The agent task did not take its config in time")
     // The config delete and the wait for the first poll run at the same
@@ -993,6 +1040,7 @@ async function handOff(
     // after it came from another holder of its URL. A delete that did not
     // end goes to the failure path, which deletes the vault first and tries
     // the delete again.
+    step = "first poll"
     const [deleted, polled] = await Promise.all([
       ask(async () => {
         await deleteConfig(target, row.taskKey)
@@ -1007,8 +1055,10 @@ async function handOff(
       logStartMarkerTaken(row.taskKey)
       throw new Error("The agent task did not poll its channel in time")
     }
+    step = "config delete"
     if (!deleted)
       throw new Error("The config of the agent task was not deleted in time")
+    step = "handoff record"
     if (!(await markPoolTaskHandedOff(row.id, HANDOFF_MS)))
       throw new Error(
         "The handoff ended after its deadline, or a sweep failed it",
@@ -1025,7 +1075,7 @@ async function handOff(
     }).catch((cleanupError: unknown) =>
       logCleanupFailed(row.taskKey, "session", cleanupError),
     )
-    throw new SessionFailedError(error)
+    throw new SessionFailedError(step, error)
   }
 }
 
@@ -1067,17 +1117,35 @@ async function claimTask(
     throw new Error("The config of the agent session is too large")
   const until = Date.now() + CLAIM_WAIT_MS
   let waitId: string | null = null
+  const started = Date.now()
+  // One event for each claim, at its end. `handoffMs` is the sum of all
+  // attempts, with the cleanup of a failed one; `waitMs` is the rest.
+  const claim = {
+    outcome: "failed" as "handed" | "no place" | "timed out" | "failed",
+    /** The step that runs; none after a handoff that ended. */
+    reason: "wait for a task" as string | undefined,
+    waited: false,
+    waitMs: 0,
+    handoffMs: 0,
+    attempts: 0,
+    discards: [] as DiscardReason[],
+  }
   try {
     for (;;) {
-      if (Date.now() > until)
+      if (Date.now() > until) {
+        claim.outcome = "timed out"
         throw new Error("No agent task became ready in time")
+      }
       waitId ??= await addPoolWait({
         ingest: input.ingest,
         limit: AGENT_TASK_LIMIT,
         ingestLimit: INGEST_AGENT_TASK_LIMIT,
         waitsSince: new Date(Date.now() - CLAIM_WAIT_MS),
       })
-      if (!waitId) throw new AgentTaskLimitError()
+      if (!waitId) {
+        claim.outcome = "no place"
+        throw new AgentTaskLimitError()
+      }
       const row = await claimPoolTask({
         sessionId: input.sessionId,
         ingest: input.ingest,
@@ -1085,32 +1153,49 @@ async function claimTask(
         waitId,
       })
       if (!row) {
+        claim.waited = true
         await sleep(500)
         continue
       }
       // The claim deleted the wait.
       waitId = null
-      let outcome: "handed" | "discard"
+      claim.attempts += 1
+      claim.reason = "before the config write"
+      const handoffStarted = Date.now()
+      let outcome: "handed" | DiscardReason
       try {
         outcome = await handOff(target, services, row, {
           sessionId: input.sessionId,
           configBody,
         })
       } catch (error) {
-        if (error instanceof SessionFailedError) throw error
+        if (error instanceof SessionFailedError) {
+          claim.reason = error.step
+          throw error
+        }
         // A failure before the config write: the task never got it.
         await dropClaim(target, row, "The claim of the task failed", error)
         throw error
+      } finally {
+        claim.handoffMs += Date.now() - handoffStarted
       }
-      if (outcome === "handed") return
+      if (outcome === "handed") {
+        claim.outcome = "handed"
+        claim.reason = undefined
+        return
+      }
+      claim.discards.push(outcome)
       await dropClaim(
         target,
         row,
         "The pool task cannot serve a claim",
         new Error("The pool task cannot serve a claim"),
       )
+      claim.reason = "wait for a task"
     }
   } finally {
+    claim.waitMs = Date.now() - started - claim.handoffMs
+    log.info({ step: "agent-sandbox.claim", ...claim })
     // Not awaited: the caller deletes the vault first. The sweep deletes a
     // wait that this delete misses.
     if (waitId)

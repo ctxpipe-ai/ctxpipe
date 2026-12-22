@@ -33,7 +33,7 @@ import type { ModelCalls } from "./model-calls.js"
 export const VISION_MODELS = [
   "openai/gpt-6.1-terra",
   "google/gemini-3.8-flash",
-  "anthropic/claude-sonnet-5.5",
+  "anthropic/claude-sonnet-5.6",
 ]
 
 const goldSchema = z.discriminatedUnion("kind", [
