@@ -51,6 +51,7 @@ const tables = [
   "relations",
   "relations_in",
   "doc_refs",
+  "file_changes",
   "trees",
 ] as const
 const orgA: KnowledgeScope = { orgId: "org_wall_a", workspaceId: "ws_same" }
@@ -136,6 +137,17 @@ function rowsOf(
       },
     ],
     refKeys: [`key:${docKey}`],
+    fileChanges: [
+      {
+        repository: "https://github.com/acme/shop",
+        path: "src/limits.ts",
+        status: "modified",
+        previousPath: "",
+        state: "merged",
+        openedAt: observedAt,
+        changedAt: observedAt,
+      },
+    ],
   }
 }
 
@@ -295,6 +307,7 @@ describe("KnowledgeStore", () => {
       "0012_document_source_time.sql",
       "0013_document_times.sql",
       "0014_chunk_counts.sql",
+      "0015_file_changes.sql",
     ])
   })
 
@@ -641,6 +654,17 @@ describe("org isolation of inserts", () => {
       relations: relationRow,
       relations_in: relationRow,
       doc_refs: { ref_key: "key:x.md", doc_key: "x.md", version: "v1" },
+      file_changes: {
+        repository: "https://github.com/acme/shop",
+        path: "x.ts",
+        doc_key: "x.md",
+        version: "v1",
+        file_path: "x.ts",
+        status: "modified",
+        state: "merged",
+        opened_at: "2026-11-19 10:11:12.345",
+        changed_at: "2026-11-19 10:11:12.345",
+      },
       trees: {
         branch: "main",
         doc_key: "x.md",
@@ -1242,7 +1266,7 @@ describe("users and mutations", () => {
       const counter = { mutations: 0 }
       await writer.writeFileVersions(target, [next], counter)
       // One DELETE for each table of the rest.
-      expect(counter.mutations).toBe(5)
+      expect(counter.mutations).toBe(6)
       const rows = await snapshot(target)
       const ofV3 = (table: string) =>
         (rows[table] as { version?: string; src_version?: string }[]).filter(
@@ -1250,12 +1274,17 @@ describe("users and mutations", () => {
         ).length
       expect(
         Object.fromEntries(
-          ["documents", "chunks", "relations", "doc_refs"].map((table) => [
-            table,
-            ofV3(table),
-          ]),
+          ["documents", "chunks", "relations", "doc_refs", "file_changes"].map(
+            (table) => [table, ofV3(table)],
+          ),
         ),
-      ).toEqual({ documents: 1, chunks: 2, relations: 1, doc_refs: 1 })
+      ).toEqual({
+        documents: 1,
+        chunks: 2,
+        relations: 1,
+        doc_refs: 1,
+        file_changes: 1,
+      })
     })
 
     it("refuses a write with the same file version two times", async () => {
@@ -1391,11 +1420,12 @@ describe("users and mutations", () => {
         relations: 2,
         relations_in: 2,
         doc_refs: 2,
+        file_changes: 2,
         trees: 2,
       })
       // Two DELETEs of trees, then one for each table of the file version
-      // (doc_refs too, because doc.md states a key).
-      expect(counter.mutations).toBe(2 + 5)
+      // (doc_refs and file_changes too, because doc.md has a row in each).
+      expect(counter.mutations).toBe(2 + 6)
     })
 
     it("a key cannot change the predicates of a statement", async () => {
@@ -1468,6 +1498,107 @@ describe("reference keys", () => {
       ])
       // The read is only for the Workspace of the scope.
       expect(await store.listUnresolvedReferences(at(orgB))).toEqual([])
+    } finally {
+      await store.close()
+    }
+  })
+})
+
+describe("path changes", () => {
+  it("gives the newest 1,000 pull requests of a path up to a time, and the repositories that have the path", async () => {
+    const store = createKnowledgeStore(await freshDatabase())
+    try {
+      const shop = "https://github.com/acme/shop"
+      const web = "https://github.com/acme/web"
+      const pull = (
+        repository: string,
+        day: number,
+        path = "src/limits.ts",
+      ): DocumentRows => ({
+        ...rowsOf("Pull", `${repository}/${day}.md`),
+        chunks: [],
+        relations: [],
+        refKeys: [],
+        fileChanges: [
+          {
+            repository,
+            path,
+            status: "modified",
+            previousPath: "",
+            state: "merged",
+            openedAt: new Date(day * 86_400_000),
+            changedAt: new Date(day * 86_400_000),
+          },
+        ],
+      })
+      await put(store, orgA, [
+        pull(web, 1, "docs/a.md"),
+        pull(web, 2, ""),
+        ...Array.from({ length: 1_002 }, (_, index) => pull(shop, index + 1)),
+      ])
+      const read = async (until: Date | null) =>
+        (
+          await store.readPathChanges(at(orgA), {
+            repository: shop,
+            path: "src",
+            until,
+          })
+        ).map(({ docKey }) => docKey)
+      const newest = await read(null)
+      expect(newest).toHaveLength(1_000)
+      expect(newest.at(-1)).toBe(`${shop}/3.md`)
+      // The time comes before the limit.
+      expect(await read(new Date(2 * 86_400_000))).toEqual([
+        `${shop}/2.md`,
+        `${shop}/1.md`,
+      ])
+      expect(
+        await store.readPathRepositories(at(orgA), {
+          repositories: [shop, web],
+          path: "src",
+        }),
+      ).toEqual([
+        { repository: shop, hasPath: true, cutFileLists: 0 },
+        { repository: web, hasPath: false, cutFileLists: 1 },
+      ])
+    } finally {
+      await store.close()
+    }
+  })
+
+  it("gives a history page at most 50 links of a document, those with a start time first, and no other relation", async () => {
+    const store = createKnowledgeStore(await freshDatabase())
+    try {
+      const page = rowsOf("Page", "page.md")
+      const [stated] = page.relations
+      if (!stated) throw new Error("rowsOf has no relation")
+      const issues = Array.from({ length: 60 }, (_, i) => `issue-${i}.md`)
+      page.relations = [
+        stated,
+        ...issues.map((dstDoc, i) => ({
+          ...stated,
+          predicate: "LINKS_TO",
+          dstDoc,
+          // The last one is the least sure, and it has a start time.
+          confidence: i === 59 ? 0.1 : 0.75,
+          validFrom: i === 59 ? observedAt : null,
+        })),
+      ]
+      await put(store, orgA, [
+        page,
+        ...issues.map((docKey) => rowsOf("Issue", docKey)),
+      ])
+      const { documents, openings, relations } = await store.readHistoryPage(
+        at(orgA),
+        [{ workspaceId: orgA.workspaceId, docKey: "page.md" }],
+      )
+      expect(documents).toHaveLength(1)
+      expect(openings[0]?.texts).toHaveLength(2)
+      expect(relations).toHaveLength(50)
+      expect(relations[0]?.neighbor.docKey).toBe("issue-59.md")
+      expect(
+        new Set(relations.map(({ relation }) => relation.predicate)),
+      ).toEqual(new Set(["LINKS_TO"]))
     } finally {
       await store.close()
     }

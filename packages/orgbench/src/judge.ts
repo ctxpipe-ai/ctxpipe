@@ -155,7 +155,7 @@ function normalizeForJudge(twin: Twin, answer: string): string {
       // The arm: the tool names and the workspace layout of each arm.
       .replace(/\bmcp__\w+/g, "[tool]")
       .replace(
-        /\b(?:search_knowledge|read_file|list_files|list_workspaces|search_code|find_symbol|get_related|follow_links|issue_read|search_issues|list_issues|pull_request_read|list_pull_requests|search_pull_requests)\b/g,
+        /\b(?:search_knowledge|read_file|list_files|list_workspaces|search_code|find_symbol|get_related|follow_links|file_history|issue_read|search_issues|list_issues|pull_request_read|list_pull_requests|search_pull_requests)\b/g,
         "[tool]",
       )
       .replace(/ctxpipe|github-snapshot/gi, "[tool]")

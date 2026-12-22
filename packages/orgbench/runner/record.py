@@ -813,12 +813,13 @@ def server_refusal(proxy, mcp_calls, vendor=False):
     return None
 
 
-def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None, panel_and_agent_usd=None, servers=None, session_tools=None, records_owner=None):
+def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None, panel_and_agent_usd=None, servers=None, session_tools=None, optional_tools=(), records_owner=None):
     """The record of one run. `rovo` is the site of the arm tools-rovo (site.json of rovo_load.py), else None.
 
     `session_tools`: the tools that the session of a records arm must list (its init
     event); a session with another set is an infrastructure error, so the
-    attempt runs again. `records_owner`: the GitHub owner of the `PR/`
+    attempt runs again. `optional_tools`: the tools that it can also list (a
+    newer build has them). `records_owner`: the GitHub owner of the `PR/`
     citations of a records arm (`records_citations`).
 
     `panel_and_agent_usd`: the judges get at most what the agent left of it (--run-total-usd of run.py).
@@ -882,8 +883,8 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     # session had another tool set. A run that the server refused, or with an
     # error of the own service, keeps its class: its tools can be absent for
     # that reason.
-    if session_tools is not None and error_class not in ("refused", "own-service") and sorted(init_tools) != sorted(session_tools):
-        missing, extra = sorted(set(session_tools) - set(init_tools)), sorted(set(init_tools) - set(session_tools))
+    if session_tools is not None and error_class not in ("refused", "own-service") and sorted(init_tools) != sorted([*session_tools, *(set(optional_tools) & set(init_tools))]):
+        missing, extra = sorted(set(session_tools) - set(init_tools)), sorted(set(init_tools) - set(session_tools) - set(optional_tools))
         error, error_class = error or f"the session did not have the tools of the arm (missing {missing}, extra {extra})", "infra"
     raw = float(reward_path.read_text()) if reward_path.is_file() else None
     panel = None

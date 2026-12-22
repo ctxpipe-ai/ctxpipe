@@ -187,25 +187,29 @@ export async function loadOrgRepositoryHandles(
 }
 
 /**
- * The handles of the links of one Workspace, from the org-level `handles`.
+ * The handles of the links of one Workspace, from the org-level `handles`,
+ * and their stored URLs (`linkedUrls`). Two repositories of different hosts
+ * can have the same handle, and never the same URL.
  * `invalid` is true when a stored URL has no handle, because it does not
  * parse as a git address; the URL is left out and never echoed.
  */
 export function workspaceLinkHandles(
   handles: RepositoryHandles,
   links: ReadonlyArray<{ gitUrl: string }>,
-): { linked: Set<string>; invalid: boolean } {
+): { linked: Set<string>; linkedUrls: Set<string>; invalid: boolean } {
   const linked = new Set<string>()
+  const linkedUrls = new Set<string>()
   let invalid = false
   for (const link of links) {
     try {
       linked.add(handles.resolve(link.gitUrl).handle)
+      linkedUrls.add(link.gitUrl)
     } catch (error) {
       if (!(error instanceof McpToolError)) throw error
       invalid = true
     }
   }
-  return { linked, invalid }
+  return { linked, linkedUrls, invalid }
 }
 
 /** The org-level handles, and the handles that one Workspace links. */
@@ -215,6 +219,7 @@ export async function loadWorkspaceHandles(
 ): Promise<{
   handles: RepositoryHandles
   linked: Set<string>
+  linkedUrls: Set<string>
   invalid: boolean
 }> {
   const links = await listOrgRepositoryLinks(org)

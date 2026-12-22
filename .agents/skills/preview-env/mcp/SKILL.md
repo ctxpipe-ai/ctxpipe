@@ -1,12 +1,12 @@
 ---
 name: preview-env-mcp
-description: Hosted product MCP on the target origin: discovery, API keys, the seven read tools, and cross-tenant denial (preview-env).
+description: Hosted product MCP on the target origin: discovery, API keys, the eight read tools, and cross-tenant denial (preview-env).
 disable-model-invocation: true
 ---
 
 # preview-env mcp
 
-`{BASE_URL}/mcp`. The product MCP exposes **seven** read tools ([ADR-051](../../../../.ai/memory/decisions/ADR-051-mcp-read-surface.md)): `list_workspaces`, `search_knowledge`, `search_code`, `find_symbol`, `read_file`, `list_files`, and `follow_links`, plus the resource template `ctxpipe://{org}/{workspace}/{+ref}`. Each call names one `org` slug; a connection with one org can leave it out. The server ignores `?orgSlug=`. No tool runs a model or a chat turn. `ctx_advisor` is gone. [Harness](../harness.md) is `PASS`. HTTP/CLI plus a short browser task. Flow format: [run-setup](../run-setup.md#flow-format).
+`{BASE_URL}/mcp`. The product MCP exposes **eight** read tools ([ADR-051](../../../../.ai/memory/decisions/ADR-051-mcp-read-surface.md)): `list_workspaces`, `search_knowledge`, `search_code`, `find_symbol`, `read_file`, `list_files`, `follow_links`, and `file_history`, plus the resource template `ctxpipe://{org}/{workspace}/{+ref}`. Each call names one `org` slug; a connection with one org can leave it out. The server ignores `?orgSlug=`. No tool runs a model or a chat turn. `ctx_advisor` is gone. [Harness](../harness.md) is `PASS`. HTTP/CLI plus a short browser task. Flow format: [run-setup](../run-setup.md#flow-format).
 
 ### MCP-1 Discovery
 **Requires** ONB-2.
@@ -48,7 +48,7 @@ disable-model-invocation: true
 1. `initialize` and then `tools/list` on `POST {BASE_URL}/mcp` with `x-api-key` and `accept: application/json, text/event-stream`. Keep the `instructions` text of the `initialize` result.
 
 **Expect (UI)** none.
-**Expect (backend)** `tools/list` contains exactly the seven read tools and no `ctx_advisor`; each tool has a `title` and `readOnlyHint: true`; `search_knowledge`, `search_code` and `read_file` carry `_meta["anthropic/alwaysLoad"]: true`, and the other tools do not; the `initialize` `instructions` say what ctxpipe holds and when to use it in the first 512 characters, then give the loop "ask, open, follow", then name `{orgSlug}` with its Workspace slugs, and are under 2,048 characters in total; actor type in the trace is `org_api_key`.
+**Expect (backend)** `tools/list` contains exactly the eight read tools and no `ctx_advisor`; each tool has a `title` and `readOnlyHint: true`; `search_knowledge`, `search_code`, `read_file` and `file_history` carry `_meta["anthropic/alwaysLoad"]: true`, and the other tools do not; the `initialize` `instructions` say what ctxpipe holds and when to use it in the first 512 characters, then give the loop "ask, open, follow", then name `{orgSlug}` with its Workspace slugs, and are under 2,048 characters in total; actor type in the trace is `org_api_key`.
 **Budget** 2 s / 5 s.
 **Evidence** the JSON-RPC result; trace.
 
