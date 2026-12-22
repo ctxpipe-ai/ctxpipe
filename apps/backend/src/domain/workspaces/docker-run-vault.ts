@@ -328,6 +328,23 @@ export function nitroTurnVault(input: {
   }
 }
 
+/**
+ * Closes the session vault of an idle chat on self-host: a backend that
+ * stopped during a turn left it open. The caller holds the conversation.
+ * Never throws: the caller runs again for a session that stays.
+ */
+export async function closeIdleSessionVault(sessionId: string): Promise<void> {
+  const access = agentVaultAccess()
+  if (!access?.hosted?.selfHost) return
+  await setUnmatchedHostPolicy(access, runVaultName(sessionId), "deny").catch(
+    (error: unknown) =>
+      log.warn({
+        step: "agent-vault-idle-close",
+        message: `Closing the vault of an idle session failed: ${String(error)}`,
+      }),
+  )
+}
+
 /** See {@link nitroTurnVault}. */
 export type NitroTurnVault = Pick<DockerRunVault, "addRules" | "github"> & {
   /** Binds the turn to the session of its sandbox, and writes its rules. */

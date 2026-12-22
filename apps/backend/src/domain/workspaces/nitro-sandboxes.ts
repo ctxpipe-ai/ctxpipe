@@ -72,6 +72,7 @@ import {
   deleteCleanedPoolTask,
   failingPoolTask,
   failOtherReleaseTasks,
+  failReadyPoolTask,
   isClaimOpen,
   deletePoolTask,
   deletePoolWait,
@@ -661,7 +662,7 @@ async function cleanUpSession(
         taskArn,
         sessionId
           ? "The agent session ended"
-          : "The pool task is of another release",
+          : "The pool task ended before a claim",
       )
     },
   }
@@ -779,19 +780,20 @@ export async function poolTick(target: NitroTarget): Promise<void> {
         logPoolTaskEnded(row, "the task does not run", task)
         await stopTask(target, row.taskArn, "The pool task does not run")
       }
-    } else if (
-      // The sweep stops a task of another release: it keeps the place of the
-      // task until ECS accepts the stop.
-      row.taskDefinition === target.taskDefinition &&
-      row.urlExpiresAt &&
-      row.urlExpiresAt.getTime() <= dueAt
-    ) {
-      if (await deletePoolTask(row.id, "ready"))
-        await stopTask(
-          target,
-          row.taskArn,
-          "The URLs of the pool task end soon",
-        )
+    } else if (row.urlExpiresAt && row.urlExpiresAt.getTime() <= dueAt) {
+      // The task keeps its place until ECS accepts its stop. When the stop
+      // fails, the sweep tries again.
+      if (await failReadyPoolTask(row.id))
+        try {
+          await sendStop(
+            target,
+            row.taskArn,
+            "The URLs of the pool task end soon",
+          )
+          await deleteCleanedPoolTask(row.id)
+        } catch (error) {
+          logCleanupFailed(row.taskKey, "task", error)
+        }
     }
   }
   await refill(target)

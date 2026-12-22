@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm"
+import { setupServer } from "msw/node"
 import {
   afterAll,
   afterEach,
@@ -23,7 +24,9 @@ import {
 } from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
 import { getSandboxInstance } from "../../models/workspaces.js"
+import { agentVaultServices } from "../../test/agent-vault-services.js"
 import { RUNTIME_ARN, startFakeAgentCore } from "../../test/agentcore-fake.js"
+import { runVaultName } from "./agent-vault.js"
 import { CHAT_SANDBOX_IDLE_STOP_MS } from "./chat-lifecycle.js"
 import { sweepConversationSandboxes } from "./conversation-sandbox-lifecycle.js"
 
@@ -52,7 +55,7 @@ function useAgentCore() {
   vi.stubEnv("AWS_SECRET_ACCESS_KEY", "test")
 }
 
-/** An org with a conversation whose AgentCore sandbox was last used `idleMs` ago. */
+/** An org with a conversation whose hosted sandbox was last used `idleMs` ago. */
 async function withAgentCoreSandbox<T>(
   idleMs: number,
   fn: (input: {
@@ -60,6 +63,7 @@ async function withAgentCoreSandbox<T>(
     rowId: string
     sessionId: string
   }) => Promise<T>,
+  provider: "agentcore" | "nitro" = "agentcore",
 ): Promise<T> {
   const orgId = generateObjectId("org")
   const workspaceId = generateObjectId("ws")
@@ -93,7 +97,7 @@ async function withAgentCoreSandbox<T>(
         orgId,
         workspaceId,
         conversationId,
-        provider: "agentcore",
+        provider,
         providerSandboxId: sessionId,
         image: "agentcore-agent",
         revision: {
@@ -156,5 +160,34 @@ describe("the sweep of AgentCore conversation sandboxes (Postgres)", () => {
         false,
       )
     })
+  })
+
+  it("closes the open vault of an idle nitro session on self-host, also when the session cannot be deleted yet", async () => {
+    const address = "http://agent-vault-idle.test"
+    const vault = agentVaultServices(address)
+    const server = setupServer(...vault.handlers)
+    server.listen({ onUnhandledFrame: "bypass" })
+    vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+    vi.stubEnv("CTXPIPE_SELF_HOST", "true")
+    vi.stubEnv("AGENT_VAULT_ADDR", address)
+    vi.stubEnv("AGENT_VAULT_OWNER_PASSWORD", "owner-password")
+    try {
+      await withAgentCoreSandbox(
+        CHAT_SANDBOX_IDLE_STOP_MS + 60_000,
+        async ({ orgId, rowId, sessionId }) => {
+          // No nitro broker runs here, so the push before the delete fails.
+          expect(await sweepConversationSandboxes(orgId)).toMatchObject({
+            deleted: 0,
+          })
+          expect((await getSandboxInstance(rowId, orgId))?.state).toBe("live")
+          expect(vault.policies).toEqual([
+            { vault: runVaultName(sessionId), policy: "deny" },
+          ])
+        },
+        "nitro",
+      )
+    } finally {
+      server.close()
+    }
   })
 })
