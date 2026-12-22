@@ -182,7 +182,13 @@ export function healthyWorld(): World {
     secret: { value: GOOD_KEY, readable: true },
     calls: [],
     zoneListKeys: [],
-    agentZones: ["us-east-1a", "us-east-1b", "us-east-1c"],
+    agentZones: [
+      "us-east-1d",
+      "us-east-1b",
+      "us-east-1f",
+      "us-east-1c",
+      "us-east-1a",
+    ],
     vpcs: [
       {
         id: "vpc-0default",
@@ -549,6 +555,12 @@ export function awsHandlers(world: World) {
             .join("")}</securityGroupInfo>`,
         )
       }
+      // The two zone answers have the form and the values of the answers of
+      // us-east-1, read on 2026-12-22. A test changes `agentZones`.
+      if (action === "DescribeAvailabilityZones")
+        return ec2Xml(
+          `<availabilityZoneInfo>${["a", "b", "c", "d", "e", "f"].map((zone) => `<item><zoneName>us-east-1${zone}</zoneName><zoneState>available</zoneState><zoneType>availability-zone</zoneType></item>`).join("")}</availabilityZoneInfo>`,
+        )
       if (action === "DescribeInstanceTypeOfferings")
         return ec2Xml(
           `<instanceTypeOfferingSet>${world.agentZones.map((zone) => `<item><instanceType>${filter("instance-type")[0]}</instanceType><locationType>availability-zone</locationType><location>${zone}</location></item>`).join("")}</instanceTypeOfferingSet>`,

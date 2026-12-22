@@ -720,7 +720,7 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       { id: "subnet-0a2" },
     ])
 
-    // The data volume of a deployed stack is in the zone of the first one.
+    // An earlier run chose the first one, and a deploy can have used it.
     world.agentZones = ["us-east-1a", "us-east-1b"]
     await initApp(flags, () => {}, work)
     expect(appConfig().network.privateSubnets).toMatchObject([
@@ -728,6 +728,69 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       { id: "subnet-0a2" },
     ])
   })
+
+  it("keeps the zone of a deployed stack, which holds its data and its agents", async () => {
+    const vpc = userVpc()
+    vpc.subnets.push({
+      id: "subnet-0c2",
+      zone: "us-east-1c",
+      cidr: "10.20.48.0/20",
+      free: 4000,
+    })
+    vpc.routeTables
+      .find((table) => table.id === "rtb-0c0c")
+      ?.subnets.push("subnet-0c2")
+    world.vpcs.push(vpc)
+    const flags = {
+      ...byo,
+      vpcId: VPC_ID,
+      privateSubnetIds: "subnet-0a2,subnet-0b2",
+      certificateArn: CERT_ARN,
+    }
+    await initApp(flags, () => {}, work)
+    const earlier = appConfig()
+    vpc.subnets.push({
+      id: "subnet-0f1",
+      zone: "us-east-1a",
+      cidr: "10.20.255.192/27",
+      free: 26,
+      stack: earlier.stackName,
+    })
+    const out = await initApp(
+      { ...flags, privateSubnetIds: "subnet-0b2,subnet-0c2" },
+      () => {},
+      work,
+    )
+    const network = out.checks.find((c) => c.id === "network.vpc")
+    expect(network?.status).toBe("fail")
+    expect(network?.detail).toContain("in us-east-1a, the Availability Zone")
+    expect(appConfig()).toEqual(earlier)
+  })
+
+  it.each(["10.20.255.224/27", "10.20.255.200/26", "10.20.0.0/15"])(
+    "finds another range when the construct refuses the earlier one: %s",
+    async (agentSubnetCidr) => {
+      world.vpcs.push(userVpc())
+      const flags = {
+        ...byo,
+        vpcId: VPC_ID,
+        privateSubnetIds: "subnet-0a2,subnet-0b2",
+        certificateArn: CERT_ARN,
+      }
+      await initApp(flags, () => {}, work)
+      const file = join(work, "ctxpipe-aws/ctxpipe.aws.json")
+      const config = appConfig()
+      writeFileSync(
+        file,
+        JSON.stringify({
+          ...config,
+          network: { ...config.network, agentSubnetCidr },
+        }),
+      )
+      await initApp(flags, () => {}, work)
+      expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.192/26")
+    },
+  )
 
   it.each([
     ["is full", "10.20.0.0/18", "10.21.0.0/24", "10.21.0.192/26"],

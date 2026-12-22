@@ -13,11 +13,11 @@ import { Construct } from "constructs"
 import { grantAgentBroker } from "./internal/agent-broker-rights"
 import {
   addAgentBrokerSettings,
-  AGENT_TASK_LIMIT,
   AgentTasksConstruct,
 } from "./internal/agent-sandbox-construct"
 import { AgentSandboxNetworkConstruct } from "./internal/agent-sandbox-network"
 import { AgentVaultConstruct } from "./internal/agent-vault-construct"
+import { AGENT_TASK_LIMIT } from "./internal/agent-vault-limits"
 import { CodesearchOldDataConstruct } from "./internal/codesearch-old-data-construct"
 import type {
   CtxPipeResolvedDefaults,

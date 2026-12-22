@@ -4,11 +4,9 @@ import {
   resolveEmail,
   SIZE_PROFILES,
 } from "./ctxpipe"
-import {
-  AGENT_INSTANCE_TYPE,
-  AGENT_TASK_LIMIT,
-} from "./internal/agent-sandbox-construct"
+import { AGENT_INSTANCE_TYPE } from "./internal/agent-sandbox-construct"
 import { AGENT_VAULT_TASK_SIZE } from "./internal/agent-vault-construct"
+import { AGENT_TASK_LIMIT } from "./internal/agent-vault-limits"
 import { AURORA_POSTGRES_ENGINE_VERSION } from "./internal/data-plane-construct"
 import {
   bedrockPlaneEmbeddingModel,

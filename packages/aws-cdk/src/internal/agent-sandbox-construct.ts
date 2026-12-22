@@ -20,9 +20,6 @@ import type {
  */
 export const AGENT_INSTANCE_TYPE = "m8g.large"
 
-/** The most agent tasks that the backend runs at once (its AGENT_TASK_LIMIT). */
-export const AGENT_TASK_LIMIT = 10
-
 /**
  * The agent tasks (ADR-082): each chat or ingest session in an ECS task of
  * its own, isolated in a Nitro sandbox on ECS Managed Instances. The brokers
@@ -300,7 +297,8 @@ exports.handler = async (event) => {
   if (event.RequestType !== "Delete") return answer;
   const ecs = new ECSClient({});
   const deadline = Date.now() + 13 * 60 * 1000;
-  // Each task seen here stays in the list until ECS says that it has stopped.
+  // Each task seen here stays in the list until ECS says that it has stopped,
+  // or no longer lists or describes it.
   const open = new Set();
   const ended = new Set();
   const instances = async (status) => {
@@ -310,9 +308,11 @@ exports.handler = async (event) => {
     return arns;
   };
   for (;;) {
+    const listed = new Set();
     for (const desiredStatus of ["RUNNING", "STOPPED"])
       for await (const page of paginateListTasks({ client: ecs }, { cluster, desiredStatus }))
-        for (const arn of page.taskArns || []) if (!ended.has(arn)) open.add(arn);
+        for (const arn of page.taskArns || []) listed.add(arn);
+    for (const arn of listed) if (!ended.has(arn)) open.add(arn);
     const arns = [...open];
     const close = (arn) => open.delete(arn) && ended.add(arn);
     let elsewhere = 0;
@@ -321,7 +321,8 @@ exports.handler = async (event) => {
       const { tasks = [], failures = [] } = await ecs.send(
         new DescribeTasksCommand({ cluster, tasks: arns.slice(at, at + 100) }),
       );
-      for (const { arn, reason } of failures) if (reason === "MISSING") close(arn);
+      for (const { arn, reason } of failures)
+        if (reason === "MISSING" && !listed.has(arn)) close(arn);
       for (const task of tasks) {
         const subnet = (task.attachments || [])
           .flatMap((attachment) => attachment.details || [])
@@ -329,7 +330,8 @@ exports.handler = async (event) => {
         // A task that stops still holds its network interface.
         if (task.lastStatus === "STOPPED") close(task.taskArn);
         else if (subnet && subnet.value !== SubnetId) elsewhere++;
-        else if (task.desiredStatus !== "STOPPED")
+        // The next look tells the subnet of a task that has no interface yet.
+        else if (subnet && task.desiredStatus !== "STOPPED")
           await ecs.send(
             new StopTaskCommand({
               cluster,

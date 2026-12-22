@@ -12,7 +12,11 @@ import {
   checkRecord,
   checkZone,
 } from "./checks/dns.js"
-import { checkNetwork, otherVpcs } from "./checks/network.js"
+import {
+  checkNetwork,
+  newVpcZoneWithoutAgents,
+  otherVpcs,
+} from "./checks/network.js"
 import { checkComputeQuotas } from "./checks/quotas.js"
 import { checkSesIdentity, checkSesSandbox } from "./checks/ses.js"
 import {
@@ -120,17 +124,27 @@ export async function runDoctor(
   const { vpcId } = settings
   const network = vpcId
     ? run("network.vpc", () => checkNetwork(context, vpcId))
-    : settings.app
-      ? Promise.resolve(skip("network.vpc", "The stack makes a new VPC."))
-      : run("network.vpc", async () => {
-          const others = await otherVpcs(context)
-          return skip(
-            "network.vpc",
-            others.length === 0
+    : run("network.vpc", async () => {
+        const zone = await newVpcZoneWithoutAgents(context)
+        if (zone)
+          return {
+            id: "network.vpc",
+            status: "fail",
+            detail: `The stack makes a new VPC with its agent sandboxes in ${zone}, and that Availability Zone does not offer their instance type. No agent task could start.`,
+            fix: {
+              say: "Deploy into a VPC of your own, with a private subnet in a zone that has the instance type (--vpc-id of ctxpipe aws init), or deploy in another region.",
+            },
+          }
+        const others = settings.app ? undefined : await otherVpcs(context)
+        return skip(
+          "network.vpc",
+          !others
+            ? "The stack makes a new VPC."
+            : others.length === 0
               ? "A new VPC: the region has no VPC other than the default VPC."
               : `A new VPC, unless the user wants one of the VPCs of the region: ${others.join(", ")}. Ask the allowed question vpc, then give --vpc-id to init for a VPC of the user.`,
-          )
-        })
+        )
+      })
 
   progress(
     "Checking the region, network, DNS, stack, SES, Bedrock, quotas and the decision key",

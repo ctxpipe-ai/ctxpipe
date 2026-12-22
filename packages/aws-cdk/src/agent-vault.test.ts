@@ -9,7 +9,10 @@ import {
   AGENT_VAULT_IMAGE,
   AgentVaultConstruct,
 } from "./internal/agent-vault-construct"
-import { AGENT_VAULT_NITRO_LIMIT_ENV } from "./internal/agent-vault-limits"
+import {
+  AGENT_TASK_LIMIT,
+  AGENT_VAULT_NITRO_LIMIT_ENV,
+} from "./internal/agent-vault-limits"
 import { NetworkingConstruct } from "./internal/networking-construct"
 import {
   customerNetwork,
@@ -201,12 +204,11 @@ describe("Agent Vault", () => {
         Number(limits.AGENT_VAULT_MAX_REQUEST_BYTES)) /
       1024 ** 2
     const memoryMiB = Number(stack.task.Properties.Memory)
-    // The backend runs at most 10 sessions (AGENT_TASK_LIMIT). Agent Vault took
-    // 1,757 MiB for 960 MiB of bodies, so 1.85 MiB for each.
-    expect(10 * vaultMiB * 1.85).toBeLessThan(memoryMiB)
+    // Agent Vault took 1,757 MiB for 960 MiB of bodies, so 1.85 MiB for each.
+    expect(AGENT_TASK_LIMIT * vaultMiB * 1.85).toBeLessThan(memoryMiB)
     // Each session has a second vault, for the command channel. No command has
     // its token, and it sends one batch at a time; the bodies fit all the same.
-    expect(20 * vaultMiB).toBeLessThan(memoryMiB)
+    expect(2 * AGENT_TASK_LIMIT * vaultMiB).toBeLessThan(memoryMiB)
   })
 
   it("may dial no private address outside the private subnets, unless the operator allows it", () => {
@@ -246,6 +248,21 @@ describe("Agent Vault", () => {
       expect(() => synth(undefined, [], cidr)).toThrow(/private range/)
     },
   )
+
+  it("refuses a private subnet with a CIDR that only the deploy knows, which can hold its own subnet", () => {
+    const network = (scope: cdk.Stack) =>
+      customerNetwork(
+        ec2.Vpc.fromVpcAttributes(scope, "Late", {
+          vpcId: "vpc-1",
+          availabilityZones: ["us-east-1a"],
+          publicSubnetIds: ["subnet-public"],
+          privateSubnetIds: ["subnet-private"],
+          privateSubnetRouteTableIds: ["rtb-1"],
+          privateSubnetIpv4CidrBlocks: [cdk.Fn.importValue("PrivateCidr")],
+        }),
+      )
+    expect(() => synth(network)).toThrow(/as a literal value/)
+  })
 
   it("accepts an entry beside its own subnet", () => {
     expect(() => synth(undefined, ["10.1.9.16/28"])).not.toThrow()

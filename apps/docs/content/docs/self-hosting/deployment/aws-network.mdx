@@ -50,8 +50,10 @@ new CtxPipe(stack, "CtxPipe", {
 Ingestion calls the app domain from the NAT gateways of the private subnets, and
 it fails when the load balancer does not admit them. With `allowedCidrs` and a
 new VPC, the stack admits them. With your own VPC or `securityGroup`, or with a
-proxy in front of the stack, admit the public address of each NAT gateway. In
-the VPC, the domain must resolve to a public address.
+proxy in front of the stack, admit the public address of the NAT gateway of
+each private subnet of the stack. This admits each workload behind that gateway,
+so a gateway that only ctxpipe uses is better. In the VPC, the domain must
+resolve to a public address.
 
 Without a hosted zone, the stack output `DnsRecords` is a JSON list of the
 records that your DNS admin writes after the deploy:

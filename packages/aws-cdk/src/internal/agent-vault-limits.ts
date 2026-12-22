@@ -46,3 +46,9 @@ export const AGENT_VAULT_NITRO_LIMIT_ENV = {
   // (below 4 MiB).
   AGENT_VAULT_MAX_REQUEST_BYTES: "6291456",
 } as const
+
+/**
+ * The most agent tasks that the backend runs at once (a backend test keeps it
+ * equal to the limit there). The memory of Agent Vault must hold them all.
+ */
+export const AGENT_TASK_LIMIT = 10

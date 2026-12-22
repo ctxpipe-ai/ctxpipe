@@ -2,6 +2,7 @@
 // 2.2). `init` reads the same VPC to write its subnets into ctxpipe.aws.json.
 
 import {
+  DescribeAvailabilityZonesCommand,
   DescribeInstanceTypeOfferingsCommand,
   DescribeNetworkInterfacesCommand,
   DescribeRouteTablesCommand,
@@ -72,20 +73,24 @@ function overlaps(a: string, b: string): boolean {
 
 /**
  * True when the stack can make the subnets of the agent sandboxes and of Agent
- * Vault in `cidr`: it is a private range of the VPC, and holds no subnet of
- * another owner.
+ * Vault in `cidr`: it is an aligned private range of the VPC, from /16 to /26,
+ * and holds no subnet of another owner.
  */
 function canHoldAgents(
   { vpcCidrs, subnets }: ReadNetwork,
   cidr: string,
   stackName: string,
 ): boolean {
+  const [start, end] = range(cidr)
+  const size = end - start
   const within = (outer: string) => {
     const [from, to] = range(outer)
-    const [start, end] = range(cidr)
     return start >= from && end <= to
   }
   return (
+    size >= 2 ** 6 &&
+    size <= 2 ** 16 &&
+    start % size === 0 &&
     vpcCidrs.some(within) &&
     // The ranges that the construct takes: Agent Vault refuses its own address
     // only there.
@@ -356,20 +361,29 @@ export async function networkOfVpc(
     return {
       check: notOnlyCtxpipe(privateSubnetIds, foreign, stackName, select),
     }
-  // The construct puts the agent instances in the first private subnet.
-  const zones = await agentZones(aws)
-  const hostsAgents = (s: ReadSubnet) => zones.has(s.availabilityZone)
-  if (!selected.some(hostsAgents))
+  // The construct puts the agent instances, the subnets of the agents and the
+  // data volume of the knowledge store in the zone of the first private subnet.
+  // So that zone stays when the stack is deployed.
+  const first = written?.vpcId === vpcId ? written.privateSubnets[0] : undefined
+  const deployed =
+    ownCidr !== undefined &&
+    read.subnets.some(
+      ({ cidr, stack }) => stack === stackName && overlaps(cidr, ownCidr),
+    )
+  const zones =
+    deployed && first
+      ? new Set([first.availabilityZone])
+      : await agentZones(aws)
+  if (!selected.some((s) => zones.has(s.availabilityZone)))
     return {
       check: missing(vpcId, [
-        `a private subnet of --private-subnet-ids in an Availability Zone with the instance type ${agentInstanceType} (${[...zones].sort().join(", ") || "no zone of the region has it"})`,
+        deployed
+          ? `a private subnet of --private-subnet-ids in ${first?.availabilityZone}, the Availability Zone of the data and the agents of the deployed stack ${stackName}`
+          : `a private subnet of --private-subnet-ids in an Availability Zone with the instance type ${agentInstanceType} (${[...zones].sort().join(", ") || "no zone of the region has it"})`,
       ]),
     }
-  // The data volume of the knowledge store is in the zone of the first subnet
-  // too, so a second init keeps the first one.
-  const first =
-    written?.vpcId === vpcId ? written.privateSubnets[0]?.id : undefined
-  const rank = (s: ReadSubnet) => (!hostsAgents(s) ? 2 : s.id === first ? 0 : 1)
+  const rank = (s: ReadSubnet) =>
+    !zones.has(s.availabilityZone) ? 2 : s.id === first?.id ? 0 : 1
   selected.sort((a, b) => rank(a) - rank(b))
   const agentSubnetCidr = ownCidr ?? freeRange(read, stackName)
   if (!agentSubnetCidr)
@@ -453,19 +467,20 @@ export async function checkNetwork(
   let subnets: Pick<ReadNetwork, "public" | "private"> = read
   if (configured) {
     const now = (kind: "public" | "private") =>
-      configured[`${kind}Subnets`].map(({ id }) => ({
+      configured[`${kind}Subnets`].map(({ id, routeTableId }) => ({
         id,
+        routeTableId,
         found: read[kind].find((r) => r.id === id),
       }))
     const listed = { public: now("public"), private: now("private") }
     const changed = [...listed.public, ...listed.private]
-      .filter((s) => !s.found)
+      .filter((s) => s.found?.routeTableId !== s.routeTableId)
       .map((s) => s.id)
     if (changed.length > 0)
       return {
         id: "network.vpc",
         status: "fail",
-        detail: `The subnets ${changed.join(", ")} of ctxpipe.aws.json are not in the VPC ${vpcId}, or their default route changed.`,
+        detail: `The subnets ${changed.join(", ")} of ctxpipe.aws.json are not in the VPC ${vpcId}, or their route table or default route changed.`,
         fix: {
           say: `Run \`ctxpipe aws init --vpc-id ${vpcId}\` again, so that it reads the subnets of the VPC as they are now.`,
         },
@@ -580,4 +595,20 @@ export async function otherVpcs(context: DoctorContext): Promise<string[]> {
   return Vpcs.filter((vpc) => !vpc.IsDefault && vpc.VpcId).map(
     (vpc) => vpc.VpcId as string,
   )
+}
+
+/**
+ * For a new VPC: the CDK puts the first private subnet, which holds the agent
+ * instances, in the first available zone of the region. Gives that zone when
+ * it does not offer the instances.
+ */
+export async function newVpcZoneWithoutAgents(
+  context: DoctorContext,
+): Promise<string | undefined> {
+  const aws = context.aws()
+  const { AvailabilityZones = [] } = await new EC2Client(aws).send(
+    new DescribeAvailabilityZonesCommand({}),
+  )
+  const first = AvailabilityZones.find((z) => z.State === "available")?.ZoneName
+  return first && !(await agentZones(aws)).has(first) ? first : undefined
 }

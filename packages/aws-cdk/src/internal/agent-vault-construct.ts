@@ -241,11 +241,16 @@ function checkVaultSubnet(
     contains(range, cidr) || contains(cidr, range)
   // A later lookup of the VPC can sort the vault subnet, which has a way out,
   // with the private subnets of the customer.
-  for (const range of privateCidrs)
-    if (!cdk.Token.isUnresolved(range) && overlaps(range))
+  for (const range of privateCidrs) {
+    if (cdk.Token.isUnresolved(range))
+      throw new Error(
+        "network.privateSubnets: give the IPv4 CIDR of each subnet as a literal value, not as a value of the deploy (an import or a parameter). Synth must check that no range holds the subnet of Agent Vault.",
+      )
+    if (overlaps(range))
       throw new Error(
         `network.privateSubnets: ${range} overlaps the subnet of Agent Vault (${cidr}). Select the subnets by group name or by id, without the subnets that the stack made.`,
       )
+  }
   for (const entry of networkAllowlist)
     if (overlaps(entry))
       throw new Error(

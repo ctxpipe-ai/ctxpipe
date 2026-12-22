@@ -434,8 +434,11 @@ describe("the cleanup at a delete of the stack", () => {
   )
   const [runningTask] = describedRunning.tasks as [Properties]
   /** The answers of ECS: the task runs, then it stops, then it has stopped. */
-  let state: "running" | "stopping" | "stopped"
-  /** By hand: DescribeTasks once gives no answer for the task that stops. */
+  let state: "starting" | "running" | "stopping" | "stopped" | "gone"
+  /**
+   * By hand: DescribeTasks once gives no answer for the task that stops. After
+   * MISSING, ECS lists the task once more and then knows it no longer.
+   */
   let failure: "InternalFailure" | "MISSING" | undefined
   const sent: Array<{ action: string; body: Properties }> = []
   /** ECS ends a drained instance. */
@@ -449,10 +452,14 @@ describe("the cleanup at a delete of the stack", () => {
       return { containerInstances: [], failures: [] }
     }
     if (action === "ListTasks" && body.desiredStatus === "RUNNING")
-      return state === "running" ? listedStoppingStopped : listedStoppingRunning
+      return state === "running" || state === "starting"
+        ? listedStoppingStopped
+        : listedStoppingRunning
     if (action === "ListTasks") {
       if (!body.nextToken) return { taskArns: endedArns, nextToken: "page-2" }
-      return state === "running" ? { taskArns: [] } : listedStoppingStopped
+      return state === "stopping" || state === "stopped"
+        ? listedStoppingStopped
+        : { taskArns: [] }
     }
     if (action === "StopTask") {
       state = "stopping"
@@ -464,8 +471,18 @@ describe("the cleanup at a delete of the stack", () => {
       if (arn !== taskArn || state === "stopped")
         return [{ ...endedTask, taskArn: arn }]
       if (state === "running") return [{ ...runningTask, taskArn: arn }]
+      if (state === "starting") {
+        state = "running"
+        // By hand: a task that starts has no interface yet.
+        return [{ ...runningTask, taskArn: arn, attachments: [] }]
+      }
+      if (state === "gone") {
+        failures.push({ arn, reason: "MISSING" })
+        return []
+      }
       if (failure) {
         failures.push({ arn, reason: failure })
+        if (failure === "MISSING") state = "gone"
         failure = undefined
         return []
       }
@@ -576,11 +593,14 @@ describe("the cleanup at a delete of the stack", () => {
   it("does not wait for a task that ECS no longer knows", async () => {
     failure = "MISSING"
     await run("Delete")
-    expect(looksAtTheTask()).toBe(2)
+    // Running, missing but listed, missing.
+    expect(looksAtTheTask()).toBe(3)
   })
 
   it("leaves the tasks in the new subnet and the instances when an update replaced the subnet", async () => {
+    state = "starting"
     await run("Delete", "subnet-old")
+    expect(looksAtTheTask()).toBe(2)
     const actions = sent.map(({ action }) => action)
     expect(actions).not.toContain("StopTask")
     expect(actions).not.toContain("UpdateContainerInstancesState")
