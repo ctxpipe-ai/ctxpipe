@@ -5,10 +5,15 @@ import { quiet, root, serve, step } from "./shared.mjs"
 // The file converter of the knowledge plane (apps/backend/converter): the
 // backend tests run the real CLI. The global setup of the backend Vitest
 // config runs this before any test file, so no test waits for a build.
-// Cargo reuses an earlier build. CI restores or builds it in a job step
-// and sets SKIP_CONVERTER_BUILD=1, as for the Storybook build.
+// Cargo reuses an earlier build, but each `cargo build` removes the binary
+// and copies it again. Thus the runner of the checks builds it once, before
+// the shards of a lane start, and sets SKIP_CONVERTER_BUILD=1 for them: a
+// build of one shard must not remove the binary that another one starts. A
+// second run in the same checkout can still do that.
+// CI restores or builds it in a job step and sets SKIP_CONVERTER_BUILD=1, as
+// for the Storybook build.
 await serve(import.meta.url, () => {
-  if (process.env.SKIP_CONVERTER_BUILD !== "1")
+  if (process.env.SKIP_CONVERTER_BUILD !== "1") {
     step(
       "cargo",
       ["build", "--release", "--locked"],
@@ -26,6 +31,8 @@ await serve(import.meta.url, () => {
           .map((name) => [name, process.env[name]]),
       ),
     )
+    process.env.SKIP_CONVERTER_BUILD = "1"
+  }
   quiet(
     join(root, "apps/backend/converter/target/release/ctxpipe-convert"),
     ["--version"],
