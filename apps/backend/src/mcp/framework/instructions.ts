@@ -1,5 +1,6 @@
 import { isValidSlug } from "../../domain/workspaces/slug.js"
 import { DOCS_URL } from "../../lib/docs-url.js"
+import { mapPool } from "../../lib/mapPool.js"
 import {
   CONTENT_KINDS,
   loadOrgContent,
@@ -336,6 +337,11 @@ function orgList(
 export function loadConnectionText(): Promise<ConnectionText> {
   return withCallOrg(undefined, async () => {
     const orgs = await listToolOrgs()
-    return buildConnectionText(await Promise.all(orgs.map(loadOrgContent)))
+    // A client waits for this text when it connects: 2 s for all orgs. A few
+    // at a time, so that one call does not start a read for each org at once.
+    const signal = AbortSignal.timeout(2_000)
+    return buildConnectionText(
+      await mapPool(orgs, 4, (org) => loadOrgContent(org, signal)),
+    )
   })
 }

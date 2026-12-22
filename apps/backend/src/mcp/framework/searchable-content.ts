@@ -215,9 +215,13 @@ function workspaceContent(
  * now. It comes only from the files that the knowledge store serves, the
  * same that a search reads. Thus a source in its first import is not in the
  * result, and content that a team syncs with its own job is. One query for
- * each table, for all Workspaces of the org.
+ * each table, for all Workspaces of the org. The content is not known when
+ * `signal` aborts first.
  */
-export async function loadOrgContent(org: CallOrg): Promise<OrgContent> {
+export async function loadOrgContent(
+  org: CallOrg,
+  signal: AbortSignal,
+): Promise<OrgContent> {
   const rows = await withOrgDbContext(org.id, (db) =>
     db
       .select({ id: workspaces.id, slug: workspaces.slug })
@@ -239,8 +243,6 @@ export async function loadOrgContent(org: CallOrg): Promise<OrgContent> {
     orgId: org.id,
     heads: [...heads].map(([workspaceId, head]) => ({ workspaceId, ...head })),
   }
-  // A client waits for this text when it connects.
-  const signal = AbortSignal.timeout(2_000)
   try {
     const depths: Record<string, number> = {}
     for (const { prefix, depth } of FOLDER_KINDS) {
@@ -252,12 +254,11 @@ export async function loadOrgContent(org: CallOrg): Promise<OrgContent> {
       { depths, kindWords: KIND_WORDS },
       signal,
     )
+    const byWorkspace = Map.groupBy(folders, (row) => row.workspaceId)
     const found = rows.map(({ id, slug }) => ({
       id,
       slug,
-      content: workspaceContent(
-        folders.filter(({ workspaceId }) => workspaceId === id),
-      ),
+      content: workspaceContent(byWorkspace.get(id) ?? []),
     }))
     // A Slack folder can have only the id of its channel. The title of the
     // index file of the channel is its name (`#eng`).
