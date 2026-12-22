@@ -7,6 +7,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   not,
   notExists,
   or,
@@ -128,7 +129,7 @@ export async function listPoolTasks(
 }
 
 /** Records the task definition of a task whose row has none. */
-export async function adoptPoolTask(id: string, taskDefinition: string) {
+export async function recordTaskDefinition(id: string, taskDefinition: string) {
   const t = agentSandboxPoolTasks
   await getSystemDb()
     .update(t)
@@ -363,7 +364,8 @@ export async function failOtherReleaseTasks(input: {
     .where(
       and(
         eq(t.state, "ready"),
-        sql`${t.taskDefinition} is distinct from ${input.taskDefinition}`,
+        // Not true for a row with no task definition: its release is not known.
+        ne(t.taskDefinition, input.taskDefinition),
         lt(t.startedAt, input.startedBefore),
       ),
     )

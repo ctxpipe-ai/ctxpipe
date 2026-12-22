@@ -66,7 +66,6 @@ import type {
 import {
   addPoolWait,
   admitPoolTask,
-  adoptPoolTask,
   claimedPoolTask,
   claimPoolTask,
   deleteCleanedPoolTask,
@@ -84,6 +83,7 @@ import {
   markPoolTaskHandedOff,
   type PoolTask,
   recordPoolTaskStart,
+  recordTaskDefinition,
 } from "../../models/agent-sandbox-pool.js"
 import { log } from "../../observability/logger.js"
 import {
@@ -750,23 +750,21 @@ async function refill(target: NitroTarget): Promise<void> {
 }
 
 /**
- * Takes over the tasks of this release that a broker of the version that
- * recorded no task definition started: that broker starts the latest
- * revision of the family, also for the waits of this release. This goes
- * after the first deploy with task definitions (CTX-2094).
+ * Records the task definition that ECS shows for each row that has none. A
+ * broker of the version that recorded none starts the latest revision of
+ * the family, also for the waits of this release: such a task is then in
+ * the pool of its release. This goes after the first deploy with task
+ * definitions (CTX-2094).
  */
-async function adoptOwnTasks(
-  target: NitroTarget,
+async function recordTaskDefinitions(
   rows: PoolTask[],
   tasks: Map<string, Task>,
 ): Promise<void> {
-  for (const row of rows)
-    if (
-      row.taskDefinition === null &&
-      row.taskArn &&
-      tasks.get(row.taskArn)?.taskDefinitionArn === target.taskDefinition
-    )
-      await adoptPoolTask(row.id, target.taskDefinition)
+  for (const row of rows) {
+    const shown = row.taskArn && tasks.get(row.taskArn)?.taskDefinitionArn
+    if (row.taskDefinition === null && shown)
+      await recordTaskDefinition(row.id, shown)
+  }
 }
 
 /**
@@ -778,7 +776,7 @@ async function adoptOwnTasks(
 export async function poolTick(target: NitroTarget): Promise<void> {
   const rows = await listPoolTasks(["starting", "ready"])
   const tasks = await describeTasks(target, taskArnsOf(rows))
-  await adoptOwnTasks(target, rows, tasks)
+  await recordTaskDefinitions(rows, tasks)
   const dueAt = Date.now() + URL_MARGIN_MS
   for (const row of rows) {
     if (!row.taskArn) continue
@@ -893,13 +891,12 @@ export async function sweepAgentTasks(
   ])
 
   await sweepStep("other-release", async () => {
-    // The pool loop can have failed until now. When ECS does not answer,
-    // the step fails, and no task stops.
+    // The pool loop can have failed until now. A task that ECS does not show
+    // has no known release, so it stays.
     const unnamed = (await listPoolTasks(["ready"])).filter(
       (row) => row.taskDefinition === null,
     )
-    await adoptOwnTasks(
-      target,
+    await recordTaskDefinitions(
       unnamed,
       await describeTasks(target, taskArnsOf(unnamed)),
     )

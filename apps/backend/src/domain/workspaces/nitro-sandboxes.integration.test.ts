@@ -1376,7 +1376,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     await poolTick(nitroTarget())
     expect(
       (await readyRows()).map((row) => row.taskDefinition).toSorted(),
-    ).toEqual([revision(8), null])
+    ).toEqual([revision(7), revision(8)])
 
     const handle = await provider(fakeChannel()).create({})
     const row = await claimedRow(handle.id)
@@ -1399,6 +1399,23 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect((await readyRows()).map((row) => row.taskDefinition)).toEqual([
       ready?.taskDefinition,
     ])
+  })
+
+  it("does not stop an old task with no recorded task definition that it cannot read", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ taskDefinition: null })
+    await startedBefore(ready?.id, 11 * 60_000)
+    const task = ecs.tasks.get(ready?.taskArn ?? "")
+    if (task) task.denied = true
+    await sweepAgentTasks(nitroTarget(), {
+      channel: fakeChannel(),
+      vaultAccess,
+    })
+    expect(ecs.stopped).toEqual([])
+    expect(await readyRows()).toHaveLength(1)
   })
 
   it("keeps the place of an old task that it cannot read until ECS accepts its stop", async () => {
