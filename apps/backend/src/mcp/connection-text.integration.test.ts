@@ -340,6 +340,23 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
     expect(description).toContain(`of ${seed.orgSlug}`)
   })
 
+  it("gives the general text when the folder names are too large to read", async () => {
+    await clearOrgs()
+    const long = "x".repeat(60_000)
+    await seedWorkspace(
+      seed.orgId,
+      "main",
+      Object.fromEntries(
+        Array.from({ length: 100 }, (_, n) => [`${n}${long}/a.md`, "File"]),
+      ),
+    )
+    const { instructions, description } = await connect(seed.orgApiKey)
+    expect(description).toContain("Search the issues, pull requests,")
+    expect(instructions).toContain(
+      `\n- ${seed.orgSlug} (sources not known now): main`,
+    )
+  })
+
   it("promises nothing while no Workspace has content", async () => {
     await clearOrgs()
     await seedWorkspace(seed.orgId, "payments", {}, [

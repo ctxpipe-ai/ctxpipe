@@ -146,7 +146,7 @@ type NamedOrg = {
 /**
  * The sentence that says what a search reads, at most `maxChars`: for each
  * org, its products with their scopes. A long list first loses scope names,
- * then the scopes, then the split by org, which the org list of the
+ * then the scopes, then the kinds of content, then the split by org, which the org list of the
  * instructions still gives. It always names each product.
  */
 function searchableSentence(
@@ -162,6 +162,10 @@ function searchableSentence(
       .join("; the ")}.`
     if (sentence.length <= maxChars) return sentence
   }
+  const byOrg = `Search the content of ${orgs
+    .map(({ slug, content }) => withProducts(slug, content))
+    .join(", ")}.`
+  if (byOrg.length <= maxChars) return byOrg
   const every = productLabels(orgs.flatMap(({ content }) => content))
   return `Search the ${joined(every.map(({ label }) => label))} of ${orgs.length} orgs.`
 }

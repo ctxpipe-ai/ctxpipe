@@ -552,7 +552,7 @@ export type KnowledgeStore = {
    * to its first folders: `depths` gives how many for a top folder, else 1.
    * A file with no folder gives "". The read has the server limits of a
    * search, it stops when `signal` aborts, and it fails when the result has
-   * more than 20,000 rows.
+   * more than 20,000 rows or 4 MiB.
    */
   listContentFolders(
     scope: KnowledgeReadScope,
@@ -734,7 +734,11 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
           words: Object.values(kindWords),
         },
         {
-          settings: { ...SEARCH_SETTINGS, max_result_rows: "20000" },
+          settings: {
+            ...SEARCH_SETTINGS,
+            max_result_rows: "20000",
+            max_result_bytes: String(4 * 1024 ** 2),
+          },
           signal,
         },
       ),

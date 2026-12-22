@@ -155,6 +155,25 @@ describe("buildConnectionText", () => {
     )
   })
 
+  it("keeps the products of each org in the description of a connection with many orgs", () => {
+    const { searchable } = buildConnectionText(
+      Array.from({ length: 14 }, (_, n) =>
+        org(`organization-${n}`, {
+          main: [
+            "slack/channels/#eng",
+            "notion/a",
+            "confluence/HR",
+            n % 2 ? "linear/teams/ENG" : "github/issues/acme/web",
+          ],
+        }),
+      ),
+    )
+    expect(searchable).toContain(
+      "organization-12 (GitHub, Slack, Notion, Confluence), organization-13 (Linear, Slack, Notion, Confluence).",
+    )
+    expect(searchable.length).toBeLessThanOrEqual(1_100)
+  })
+
   it("shortens the scopes, and names each product, when the list does not fit", () => {
     const names = Array.from({ length: 60 }, (_, n) => `team-with-a-name-${n}`)
     const sources = [
