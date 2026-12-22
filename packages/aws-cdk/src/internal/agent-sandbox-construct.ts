@@ -176,7 +176,8 @@ export class AgentTasksConstruct extends Construct {
   /**
    * The brokers start the agent tasks, so CloudFormation does not know them.
    * While one runs, the delete of the stack fails at the capacity provider,
-   * the cluster and the task subnet. This resource stops them all at its
+   * the cluster and the task subnet, and an idle instance blocks the capacity
+   * provider too. This resource stops the tasks and ends the instances at its
    * delete, after the services of the brokers and before `deletedAfter`.
    * Its id is the task subnet: when an update replaces the subnet,
    * CloudFormation deletes this resource for the old subnet too, before the
@@ -206,6 +207,20 @@ export class AgentTasksConstruct extends Construct {
         actions: ["ecs:StopTask", "ecs:DescribeTasks"],
         resources: [
           `arn:${partition}:ecs:${region}:${account}:task/${cluster.clusterName}/*`,
+        ],
+      }),
+    )
+    stopTasks.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["ecs:ListContainerInstances"],
+        resources: [cluster.clusterArn],
+      }),
+    )
+    stopTasks.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["ecs:UpdateContainerInstancesState"],
+        resources: [
+          `arn:${partition}:ecs:${region}:${account}:container-instance/${cluster.clusterName}/*`,
         ],
       }),
     )
@@ -275,6 +290,8 @@ const {
   DescribeTasksCommand,
   ECSClient,
   StopTaskCommand,
+  UpdateContainerInstancesStateCommand,
+  paginateListContainerInstances,
   paginateListTasks,
 } = require("@aws-sdk/client-ecs");
 
@@ -287,12 +304,19 @@ exports.handler = async (event) => {
   // Each task seen here stays in the list until ECS says that it has stopped.
   const open = new Set();
   const ended = new Set();
+  const instances = async (status) => {
+    const arns = [];
+    for await (const page of paginateListContainerInstances({ client: ecs }, { cluster, status }))
+      arns.push(...(page.containerInstanceArns || []));
+    return arns;
+  };
   for (;;) {
     for (const desiredStatus of ["RUNNING", "STOPPED"])
       for await (const page of paginateListTasks({ client: ecs }, { cluster, desiredStatus }))
         for (const arn of page.taskArns || []) if (!ended.has(arn)) open.add(arn);
     const arns = [...open];
     const close = (arn) => open.delete(arn) && ended.add(arn);
+    let elsewhere = 0;
     // ECS describes 100 tasks at a time.
     for (let at = 0; at < arns.length; at += 100) {
       const { tasks = [], failures = [] } = await ecs.send(
@@ -304,8 +328,8 @@ exports.handler = async (event) => {
           .flatMap((attachment) => attachment.details || [])
           .find((detail) => detail.name === "subnetId");
         // A task that stops still holds its network interface.
-        if (task.lastStatus === "STOPPED" || (subnet && subnet.value !== SubnetId))
-          close(task.taskArn);
+        if (task.lastStatus === "STOPPED") close(task.taskArn);
+        else if (subnet && subnet.value !== SubnetId) elsewhere++;
         else if (task.desiredStatus !== "STOPPED")
           await ecs.send(
             new StopTaskCommand({
@@ -316,8 +340,25 @@ exports.handler = async (event) => {
           );
       }
     }
-    if (!open.size) return answer;
-    if (Date.now() > deadline) throw new Error("The agent tasks did not stop");
+    if (open.size === elsewhere) {
+      // Tasks in another subnet: only the subnet goes, and the instances stay.
+      if (elsewhere) return answer;
+      // ECS keeps an idle instance for scaleInAfter, and the delete of the
+      // capacity provider fails before that. It ends a drained one at once.
+      if (!(await instances()).length) return answer;
+      const active = await instances("ACTIVE");
+      // ECS takes 10 instances at a time.
+      for (let at = 0; at < active.length; at += 10)
+        await ecs.send(
+          new UpdateContainerInstancesStateCommand({
+            cluster,
+            containerInstances: active.slice(at, at + 10),
+            status: "DRAINING",
+          }),
+        );
+    }
+    if (Date.now() > deadline)
+      throw new Error("The agent tasks and their instances did not stop");
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }
 };

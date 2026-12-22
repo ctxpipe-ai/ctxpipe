@@ -719,6 +719,14 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       { id: "subnet-0b2" },
       { id: "subnet-0a2" },
     ])
+
+    // The data volume of a deployed stack is in the zone of the first one.
+    world.agentZones = ["us-east-1a", "us-east-1b"]
+    await initApp(flags, () => {}, work)
+    expect(appConfig().network.privateSubnets).toMatchObject([
+      { id: "subnet-0b2" },
+      { id: "subnet-0a2" },
+    ])
   })
 
   it.each([

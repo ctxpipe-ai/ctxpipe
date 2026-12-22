@@ -19,6 +19,7 @@ import { CtxPipe } from "./ctxpipe"
 import { STOP_TASKS_SOURCE } from "./internal/agent-sandbox-construct"
 import describedExit0 from "./recordings/ecs/describetasks-exit0.json"
 import describedRunning from "./recordings/ecs/describetasks-running.json"
+import listedInstances from "./recordings/ecs/listcontainerinstances.json"
 import listedStoppingRunning from "./recordings/ecs/listtasks-stopping-running.json"
 import listedStoppingStopped from "./recordings/ecs/listtasks-stopping-stopped.json"
 import stopping from "./recordings/ecs/stoptask-stopping.json"
@@ -438,7 +439,16 @@ describe("the cleanup at a delete of the stack", () => {
   /** By hand: DescribeTasks once gives no answer for the task that stops. */
   let failure: "InternalFailure" | "MISSING" | undefined
   const sent: Array<{ action: string; body: Properties }> = []
+  /** ECS ends a drained instance. */
+  let drained: boolean
   const answerOf = (action: string, body: Properties): Properties => {
+    if (action === "ListContainerInstances")
+      return drained ? { containerInstanceArns: [] } : listedInstances
+    if (action === "UpdateContainerInstancesState") {
+      drained = true
+      // By hand: the handler does not read this answer.
+      return { containerInstances: [], failures: [] }
+    }
     if (action === "ListTasks" && body.desiredStatus === "RUNNING")
       return state === "running" ? listedStoppingStopped : listedStoppingRunning
     if (action === "ListTasks") {
@@ -496,6 +506,7 @@ describe("the cleanup at a delete of the stack", () => {
   beforeEach(() => {
     state = "running"
     failure = undefined
+    drained = false
     sent.length = 0
   })
 
@@ -537,6 +548,26 @@ describe("the cleanup at a delete of the stack", () => {
         expect(body.tasks.length).toBeLessThanOrEqual(100)
   })
 
+  it("ends the idle instances after the tasks, so that the capacity provider can go", async () => {
+    await run("Delete")
+    const actions = sent.map(({ action }) => action)
+    const drains = sent.filter(
+      ({ action }) => action === "UpdateContainerInstancesState",
+    )
+    expect(drains.map(({ body }) => body)).toEqual([
+      {
+        cluster: "agents",
+        containerInstances: listedInstances.containerInstanceArns,
+        status: "DRAINING",
+      },
+    ])
+    expect(actions.indexOf("UpdateContainerInstancesState")).toBeGreaterThan(
+      actions.lastIndexOf("StopTask"),
+    )
+    // It returns only when ECS lists no instance any more.
+    expect(actions.at(-1)).toBe("ListContainerInstances")
+  })
+
   it("does not take a task without an answer for a stopped one", async () => {
     failure = "InternalFailure"
     await run("Delete")
@@ -549,9 +580,11 @@ describe("the cleanup at a delete of the stack", () => {
     expect(looksAtTheTask()).toBe(2)
   })
 
-  it("leaves the tasks in the new subnet when an update replaced the subnet", async () => {
+  it("leaves the tasks in the new subnet and the instances when an update replaced the subnet", async () => {
     await run("Delete", "subnet-old")
-    expect(sent.map(({ action }) => action)).not.toContain("StopTask")
+    const actions = sent.map(({ action }) => action)
+    expect(actions).not.toContain("StopTask")
+    expect(actions).not.toContain("UpdateContainerInstancesState")
   })
 
   it("gives CloudFormation a new id for a new subnet, so that it deletes the old one", async () => {

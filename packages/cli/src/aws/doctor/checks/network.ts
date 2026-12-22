@@ -365,7 +365,12 @@ export async function networkOfVpc(
         `a private subnet of --private-subnet-ids in an Availability Zone with the instance type ${agentInstanceType} (${[...zones].sort().join(", ") || "no zone of the region has it"})`,
       ]),
     }
-  selected.sort((a, b) => Number(hostsAgents(b)) - Number(hostsAgents(a)))
+  // The data volume of the knowledge store is in the zone of the first subnet
+  // too, so a second init keeps the first one.
+  const first =
+    written?.vpcId === vpcId ? written.privateSubnets[0]?.id : undefined
+  const rank = (s: ReadSubnet) => (!hostsAgents(s) ? 2 : s.id === first ? 0 : 1)
+  selected.sort((a, b) => rank(a) - rank(b))
   const agentSubnetCidr = ownCidr ?? freeRange(read, stackName)
   if (!agentSubnetCidr)
     return {
