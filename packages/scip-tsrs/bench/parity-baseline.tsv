@@ -1,6 +1,7 @@
 # The differences of the last reviewed parity report (PARITY.md), from the
 # end of parity.md. Other differences fail the parity harness.
-# A digest leaves out the version of svelte, which changes with each svelte release (`digest` in parity.py).
+# 2026-12-14: the two tanstack-query class 7 digests follow svelte 5.61.0 (was 5.59.2), the version that
+# scip-typescript names; the differences are otherwise the same (CTX-2051).
 # repository	class	cause	count	digest
 next.js	1	another library declaration	13	51a6d4c7b656
 next.js	2	a reference to a local of another file	48	c9fe7f5fe0a7
@@ -26,8 +27,8 @@ tanstack-query	3	another `typeLiteral<N>:` or `<name><N>:` number	29	03c99bc8dab
 tanstack-query	3	another number of a local with no definition	719	92a3f4b564fa
 tanstack-query	5	a declaration that only TypeScript 6 resolves	2	0c8aa07cbd6b
 tanstack-query	5	another declaration of the same name	4	d5db1e32e24d
-tanstack-query	7	a `.svelte` document	2259	ebd2ee417196
-tanstack-query	7	a reference to a Svelte component or to the `svelte` package	330	e5bf32ce90ff
+tanstack-query	7	a `.svelte` document	2259	9758bbc39a34
+tanstack-query	7	a reference to a Svelte component or to the `svelte` package	330	ce43d87318ee
 typescript	3	another number of a local with no definition	8	9440479f11a6
 typescript	5	a declaration that only TypeScript 6 resolves	3	3486ba8ea14c
 typescript	5	a declaration that the walk does not visit	3	ba70f13edd77

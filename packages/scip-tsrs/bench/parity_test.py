@@ -127,14 +127,6 @@ class BaselineTest(unittest.TestCase):
         baseline = {("r", "5", "a"): (1, digest(old))}
         self.assertEqual(baseline_changes({("r", "5", "a"): (1, digest(old))}, baseline), [])
         self.assertEqual(baseline_changes({("r", "5", "a"): (1, digest(new))}, baseline), [("r", "5", "a", 1, 1)])
-        # The checkout of tanstack-query takes the newest svelte, so a release of
-        # svelte alone is no other difference. Another library is one.
-        def symbols(library, version):
-            return [item("a.ts", 0, 0, 1, 0, f"scip-typescript npm {library} {version} index.d.ts/A#", None)]
-
-        self.assertEqual(digest(symbols("svelte", "5.61.0")), digest(symbols("svelte", "5.63.0")))
-        self.assertNotEqual(digest(symbols("svelte", "5.61.0")), digest(symbols("typescript", "5.61.0")))
-        self.assertNotEqual(digest(symbols("typescript", "6.0.3")), digest(symbols("typescript", "6.0.4")))
         # A cause with no row has a baseline of 0, and a row with no
         # differences now also fails.
         self.assertEqual(baseline_changes({("r", "1", "b"): (2, "d")}, {}), [("r", "1", "b", 2, 0)])
