@@ -170,8 +170,12 @@ describe("buildConnectionText", () => {
         }),
       ),
     )
+    // The orgs with the same products share one entry.
     expect(searchable).toContain(
-      "organization-12 (GitHub, Slack, Notion, Confluence), organization-13 (Linear, Slack, Notion, Confluence).",
+      "organization-10, organization-12 (GitHub, Slack, Notion, Confluence); organization-1, organization-3,",
+    )
+    expect(searchable).toContain(
+      "organization-13 (Linear, Slack, Notion, Confluence).",
     )
     expect(searchable.length).toBeLessThanOrEqual(1_177)
   })
@@ -188,7 +192,9 @@ describe("buildConnectionText", () => {
     let count = 1
     while (!many(count + 1).searchable.endsWith(" orgs.")) count++
     const { searchable } = many(count)
-    expect(searchable).toContain(`organization-${count + 9} (`)
+    for (let n = 0; n < count; n++)
+      expect(searchable).toContain(`organization-${n + 10}`)
+    expect(searchable).toMatch(/ \(Notion\); .* \(Linear\)\.$/)
     // One more org is longer than the room that is left.
     expect(searchable.length).toBeGreaterThan(1_177 - 30)
     expect(many(count + 1).instructions).toContain(

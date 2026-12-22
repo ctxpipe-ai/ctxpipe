@@ -165,24 +165,36 @@ function searchableSentence(
       .join("; the ")}.`
     if (sentence.length <= maxChars) return sentence
   }
-  const byOrg = `Search the content of ${orgs
-    .map(({ slug, content }) => withProducts(slug, content))
-    .join(", ")}.`
+  // The orgs with the same products share one entry, which is the shortest.
+  const slugs = new Map<string, string[]>()
+  for (const { slug, content } of orgs) {
+    const products = productNames(content)
+    slugs.set(products, [...(slugs.get(products) ?? []), slug])
+  }
+  const byOrg = `Search the content of ${[...slugs]
+    .map(([products, same]) => `${same.join(", ")} (${products})`)
+    .join("; ")}.`
   if (byOrg.length <= maxChars) return byOrg
   const every = productLabels(orgs.flatMap(({ content }) => content))
   const labels = `Search the ${joined(every.map(({ label }) => label))} of ${orgs.length} orgs.`
   return labels.length <= maxChars
     ? labels
-    : `Search the content of ${orgs.length} orgs (${every.map(({ product }) => product).join(", ")}).`
+    : `Search the content of ${orgs.length} orgs (${productNames(orgs.flatMap(({ content }) => content))}).`
 }
+
+/** For example `Linear, Slack`; empty for no content. */
+const productNames = (content: readonly SearchableContent[]) =>
+  productLabels(content)
+    .map(({ product }) => product)
+    .join(", ")
 
 /** `slug (Linear, Slack)`, or the slug alone. */
 function withProducts(
   slug: string,
   content: readonly SearchableContent[],
 ): string {
-  const products = productLabels(content).map(({ product }) => product)
-  return products.length > 0 ? `${slug} (${products.join(", ")})` : slug
+  const products = productNames(content)
+  return products ? `${slug} (${products})` : slug
 }
 
 /**
