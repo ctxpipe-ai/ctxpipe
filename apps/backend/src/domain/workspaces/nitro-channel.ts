@@ -306,7 +306,8 @@ const newCommandId = () => randomBytes(16).toString("hex")
 
 /**
  * The chunks of a hop answer. The holder cuts an answer above an output
- * limit when bytes still wait in it, so a cut names the limits.
+ * limit when bytes still wait in it. The caller cannot tell this from a
+ * holder that stopped, so the error names both.
  */
 async function* hopChunks(
   body: NonNullable<Response["body"]>,
@@ -317,7 +318,7 @@ async function* hopChunks(
   } catch (error) {
     if (signal?.aborted) throw error
     throw new Error(
-      "The process that holds the sandbox channel cut the output of the command. It does this above its output limits: 32 MiB that the caller did not read, 128 MiB for a session, 256 MiB for all sessions",
+      "The connection to the process that holds the sandbox channel ended before the command did. The process stopped, or it cut an output above its output limits: 32 MiB that the caller did not read, 128 MiB for a session, 256 MiB for all sessions",
       { cause: error },
     )
   }
