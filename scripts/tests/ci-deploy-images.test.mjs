@@ -241,11 +241,16 @@ test("a change to the lockfile or the chat sandbox files builds the images that 
   assert.deepEqual(built(await plan(proxy.dir)), [
     "chat-sandbox",
     "chat-sandbox-agentcore",
+    "chat-sandbox-nitro",
   ])
   // Only the agentcore target copies the shim.
   const shim = repository({ "scripts/chat-sandbox/agentcore-shim.mjs": "x\n" })
   server.use(...github({ base: shim.base }))
   assert.deepEqual(built(await plan(shim.dir)), ["chat-sandbox-agentcore"])
+  // Only the nitro target copies the session agent.
+  const agent = repository({ "scripts/chat-sandbox/session-agent.mjs": "x\n" })
+  server.use(...github({ base: agent.base }))
+  assert.deepEqual(built(await plan(agent.dir)), ["chat-sandbox-nitro"])
 })
 
 test("a change to the cost job's source builds only its image", async () => {
@@ -506,6 +511,7 @@ test("an image without exactly one valid digest notice in the base run builds", 
   assert.deepEqual(Object.keys(result.reuse), [
     "chat-sandbox",
     "chat-sandbox-agentcore",
+    "chat-sandbox-nitro",
     "cost-telemetry",
     "docs",
   ])
