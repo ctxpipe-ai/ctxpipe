@@ -69,6 +69,8 @@ describe("checkPlainGitUrl", () => {
     ["path", "https://git.example.org/team/%2e%2e/app.git"],
     ["path", "https://git.example.org/team/app%20x.git"],
     ["path", "https://git.example.org/team//app.git"],
+    ["path", "https://git.example.org/team/app.git.git"],
+    ["path", "https://git.example.org/team/app.git/.git"],
   ] as const)("refuses %s: %s", (rule, url) => {
     expect(checkPlainGitUrl(url)).toEqual(
       expect.objectContaining({ ok: false, rule }),

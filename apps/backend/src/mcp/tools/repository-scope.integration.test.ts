@@ -15,6 +15,7 @@ import { useMswServer } from "../../../test/msw.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { repositoryCheckouts } from "../../db/schema/repository_checkouts.js"
+import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
 import { seedServedWorkspace } from "../../test/knowledge-search-fixture.js"
@@ -41,9 +42,19 @@ const SUFFIX = "https://github.com/acme/shop.git"
 
 const server = useMswServer()
 let seed: SeededOrg
+let allWorkspaceId: string
 /** The repository id and the Zoekt id of each indexed URL. */
 const ids = new Map<string, { repository: string; zoekt: number }>()
 let requests: { url: string; repoIds: unknown }[] = []
+
+/** Set the status of the source that links `GITHUB` and `OTHER_HOST`. */
+const setSourceOfAll = (status: "ok" | "out_of_access") =>
+  withOrgDbContext(seed.orgId, (db) =>
+    db
+      .update(workspaceSources)
+      .set({ status })
+      .where(eq(workspaceSources.workspaceId, allWorkspaceId)),
+  )
 
 /** The URLs of the repositories that the requests of a call read. */
 const readUrls = () =>
@@ -72,6 +83,7 @@ beforeAll(async () => {
       slug,
       sha: "a".repeat(40),
     })
+    if (slug === "all") allWorkspaceId = workspaceId
     await withOrgDbContext(seed.orgId, (db) =>
       insertLinkedRepositoryRows(
         db,
@@ -162,9 +174,15 @@ describe.each([
     }),
   },
 ])("$tool.name", ({ tool, argsOf }) => {
-  it.each(["nested", "suffix"])(
-    "reads no repository that the Workspace %s does not link",
-    async (workspace) => {
+  it.each([
+    ["nested", "ok"],
+    ["suffix", "ok"],
+    // The checkout of the other repository stays when its access ends.
+    ["suffix", "out_of_access"],
+  ] as const)(
+    "reads no repository that the Workspace %s does not link, when the source of that repository is %s",
+    async (workspace, status) => {
+      await setSourceOfAll(status)
       const client = await connectToolClient(seed, tool)
       try {
         for (const name of [
@@ -188,6 +206,7 @@ describe.each([
         }
       } finally {
         await client.close()
+        await setSourceOfAll("ok")
       }
     },
   )

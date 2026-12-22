@@ -198,7 +198,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
         db,
         [
           `https://github.com/${name("alpha")}`,
-          `git@github.com:${name("beta")}.git`,
+          `https://github.com/${name("beta")}`,
           `https://github.com/${name("unindexed")}`,
         ].map((gitUrl) => ({
           id: generateObjectId("wlr"),

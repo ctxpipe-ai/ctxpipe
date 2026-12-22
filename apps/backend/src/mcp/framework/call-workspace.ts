@@ -3,8 +3,10 @@ import { and, asc, eq, sql } from "drizzle-orm"
 import { withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { workspaceRevisionSchema } from "../../domain/workspaces/revision.js"
-import { isValidSlug } from "../../domain/workspaces/slug.js"
-import { normalizeWorkspaceRepositoryUrl } from "../../domain/workspaces/slug.js"
+import {
+  isValidSlug,
+  normalizeWorkspaceRepositoryUrl,
+} from "../../domain/workspaces/slug.js"
 import { listServedRepositoryPins } from "../../models/workspace-source-state.js"
 import { RepositoryHandles } from "./repository-handles.js"
 import { McpToolError, workspaceNotFound } from "./tool-errors.js"
@@ -164,25 +166,20 @@ async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
  * serves only the links of `ok` sources. With `workspaceId`, only the links
  * of that Workspace.
  *
- * A stored URL is normalized. One that a second normalization changes names
- * a repository such as `shop.git`, and its handle is the handle of `shop`.
- * When the org links `shop` too, that link is left out, so it cannot give
- * access to `shop`.
+ * A stored URL is normalized. One that a second normalization changes came
+ * from an address such as `shop.git.git`, which a source can no longer have.
+ * ctxpipe cannot tell that repository from `shop`, so the link is left out:
+ * it must not give access to `shop`.
  */
 export async function listOrgRepositoryLinks(
   org: CallOrg,
   workspaceId?: string,
 ): Promise<Array<{ workspaceId: string; gitUrl: string }>> {
   const pins = await withOrgDbContext(org.id, (db) =>
-    listServedRepositoryPins(db, { orgId: org.id }),
+    listServedRepositoryPins(db, { orgId: org.id, workspaceId }),
   )
-  const urls = new Set(pins.map((pin) => pin.gitUrl))
   return pins
-    .filter((pin) => !workspaceId || pin.workspaceId === workspaceId)
-    .filter(({ gitUrl }) => {
-      const normalized = normalizeWorkspaceRepositoryUrl(gitUrl)
-      return normalized === gitUrl || !urls.has(normalized)
-    })
+    .filter(({ gitUrl }) => normalizeWorkspaceRepositoryUrl(gitUrl) === gitUrl)
     .map(({ workspaceId, gitUrl }) => ({ workspaceId, gitUrl }))
 }
 
@@ -210,7 +207,7 @@ export async function loadOrgRepositoryHandles(
 /**
  * The handles of the links of one Workspace, from the org-level `handles`,
  * and their stored URLs (`linkedUrls`). `file_history` compares the URLs,
- * because a handle drops a `.git` that is a part of the stored name.
+ * because a handle ignores the port.
  * `invalid` is true when a stored URL has no handle, because it does not
  * parse as a git address; the URL is left out and never echoed.
  */
