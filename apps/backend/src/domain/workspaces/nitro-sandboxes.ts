@@ -28,9 +28,9 @@
  *
  * A `failing` row stays until its four cleanup steps (the vault, the
  * config, the channel and the task) succeeded. Each sweep runs them again
- * until then, and each step is safe to run twice. Each session has a run
- * vault of its own, named by its random session id. A broker that knows
- * that its session ended deletes that vault at once, before any other step
+ * until then, and each step is safe to run twice. Each session has a session
+ * vault and a channel vault, named by its random session id. A broker that
+ * knows that its session ended deletes both at once, before any other step
  * and before Postgres.
  *
  * The session's command channel (CTX-2088) is the `NitroChannel` of the
@@ -253,8 +253,6 @@ const UNCLAIMED_CHANNEL_MS = 10 * 60_000
  * included, so a stalled call never holds back a sweep.
  */
 const callLimit = () => ({ abortSignal: AbortSignal.timeout(10_000) })
-/** The session vault outlives the 8-hour end of its session by this much. */
-const VAULT_MARGIN_MS = 10 * 60_000
 
 /**
  * The run-task call of the hosted broker. The only overrides are the two
@@ -604,7 +602,6 @@ export async function openSession(
     const vault = await openRunVault({
       access: services.vaultAccess,
       runKey,
-      ttlSeconds: (AGENT_SESSION_MAX_MS + VAULT_MARGIN_MS) / 1000,
       rules: [],
       unmatchedHosts: "deny",
     })

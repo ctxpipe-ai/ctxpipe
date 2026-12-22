@@ -149,7 +149,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 - **No task role.** Nothing in a session needs AWS: git and the model go through Agent Vault, and the config comes through a presigned URL. The execution role only pulls the sandbox image. The task has no log driver.
 - **The config object** holds four things: the proxy URL with the session credential, the CA of the proxy, the address of the channel route, and the proxy URL with the channel credential. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned URLs (the GET of the config and the PUT of the start marker), never a proxy credential.
-- **The secrets in a session** stay as today: the vault session credential (with a TTL) and the OpenCode password of each turn. The session agent also holds the channel credential (decision 11), in its memory only. These are not AWS credentials.
+- **The secrets in a session** stay as today: the proxy token of the turn vault (it ends with the vault, ADR-049) and the OpenCode password of each turn. The session agent also holds the channel credential (decision 11), in its memory only. These are not AWS credentials.
 - **The broker rights:** the backend and the worker may run only the agent task family, on the shared cluster and capacity provider (a preview: its own, decision 10a), in the agent task subnet, with no public address. They always pass the security group of the agent sessions, and no other group. They never set a `taskRoleArn` or `executionRoleArn` override (the conditions of ADR-081 decision 3). A test of the run-task call of the broker checks the security group and the overrides (decision 13).
 
 ### 6. Security of the pool

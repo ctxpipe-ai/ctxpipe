@@ -8,7 +8,6 @@ import { promisify } from "node:util"
 import { testLabelArgs } from "../../../../scripts/ci/test-containers.mjs"
 import { workspaceChatDockerImage } from "../domain/workspaces/chat-runtime.js"
 import type { AgentConfig } from "../domain/workspaces/nitro-contract.js"
-import { AGENT_TASK_CAPABILITY_ARGS } from "./agent-task-capabilities.js"
 
 const exec = promisify(execFile)
 const docker = async (...args: string[]) =>
@@ -21,7 +20,7 @@ const listen = (server: Server) =>
     ),
   )
 
-/** A host port for the channel of a test. */
+/** A free host port for a test. */
 export async function freePort(): Promise<number> {
   const server = createServer()
   const port = await listen(server)
@@ -87,7 +86,13 @@ export async function startNitroSessionAgent(network: string) {
       "--init",
       "--user",
       "0:0",
-      ...AGENT_TASK_CAPABILITY_ARGS,
+      // The capabilities of the agent task (factory `sandbox-tasks.ts`,
+      // `AGENT_SESSION_CAPABILITIES`): the task drops all others.
+      "--cap-drop",
+      "ALL",
+      ...["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"].flatMap(
+        (name) => ["--cap-add", name],
+      ),
       "-v",
       `${agent}:/usr/local/lib/ctxpipe/session-agent.mjs:ro`,
       "-e",

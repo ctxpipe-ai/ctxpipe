@@ -17,6 +17,8 @@ import { promisify } from "node:util"
 
 import type Docker from "dockerode"
 
+import { freePort } from "./nitro-session-agent.js"
+
 const exec = promisify(execFile)
 
 interface NativeHttpsGitRemote {
@@ -200,9 +202,7 @@ export async function withNativeHttpsGitFixture<T>(
         const repositoryPath = githubAuth
           ? "/fixture/workspace.git"
           : "/repo.git"
-        const port = githubAuth
-          ? 443
-          : 30_000 + (Number.parseInt(suffix.slice(0, 8), 16) % 20_000)
+        const port = githubAuth ? 443 : await freePort()
         const networkName = `${derivedRepository}-net`
         const requestLog = "/tmp/ctxpipe-git-fixture/requests.log"
 

@@ -21,7 +21,6 @@ describe("the session vault of a nitro task across turns", () => {
         const session = await openRunVault({
           access: fixture.access,
           runKey: sessionId,
-          ttlSeconds: 600,
           rules: [],
           unmatchedHosts: "deny",
         })

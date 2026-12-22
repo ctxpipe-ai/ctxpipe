@@ -373,8 +373,8 @@ describe("ingest sandbox sweep (Postgres, unsandboxed)", () => {
         // A younger sandbox is the step's sandbox.
         expect((await sandbox.ensureExisting())?.id).toBe(first.id)
 
-        // The sandbox's proxy session ends 15 minutes after the shard limit,
-        // so a step that starts on it from now could outlive the session.
+        // The vault sweep deletes an old vault, so a step that starts on the
+        // sandbox from now could outlive it.
         const row = await getSandboxInstance(sandbox.key, org.orgId)
         if (!row) throw new Error("ingest row missing")
         await withOrgDbContext(org.orgId, (db) =>
