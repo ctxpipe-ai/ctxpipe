@@ -184,7 +184,6 @@ const addedLookup = (cache = {}) => ({
   cache: {
     ...selectRecord().cache,
     hits: [...selectRecord().cache.hits, hit(omitted, "agent", 9)],
-    quarantined: [],
     ...cache,
   },
 })
@@ -736,6 +735,37 @@ test("a pass of the PR head carries when main's delta omits its check, and its c
     ]),
   })
   assert.equal(fromPr.hits.find((item) => item.id === ui)?.headSource, "pr")
+})
+
+test("a pass of the PR head carries to no quarantined key of a check that only the LLM stage selected", () => {
+  const select = selectRecord()
+  const missed = (quarantined) =>
+    addedLookup({
+      hits: [],
+      misses: [{ id: omitted, key: key(9), mode: "traced" }],
+      quarantined,
+    })
+  const lookup = { ...select, cache: { ...select.cache, quarantined: [] } }
+  const runs = (added) =>
+    withAdded(added, {
+      files: {
+        "selection.json": lookup,
+        // The PR head selects the check, and has a pass for it.
+        "head-lookup.json": {
+          ...lookup,
+          selected: [...lookup.selected, check(omitted)],
+          cache: { ...lookup.cache, hits: [hit(omitted, "agent", 1)] },
+        },
+        "main-delta.json": {
+          ...mainDelta(),
+          omitted: [{ id: omitted, lane: "backend", reason: "not reached" }],
+        },
+      },
+    }).ran.includes(omitted)
+  assert.ok(!runs(missed([])))
+  assert.ok(runs(missed([key(9)])))
+  // A lookup that did not read the quarantine proves nothing about its keys.
+  assert.ok(runs(missed(undefined)))
 })
 
 test("a pass of a check that only its own inputs select never carries", () => {

@@ -333,6 +333,15 @@ export function combine(
       hits: joined("hits"),
       misses: joined("misses"),
       unkeyed: joined("unkeyed"),
+      // withCarry carries no pass to a quarantined key. A lookup that names
+      // none did not read the quarantine, so each of its misses counts.
+      ...(select.cache.quarantined && {
+        quarantined: [
+          ...select.cache.quarantined,
+          ...(lookup.quarantined ??
+            (lookup.misses ?? []).map((miss) => miss.key)),
+        ],
+      }),
     },
   }
 }
