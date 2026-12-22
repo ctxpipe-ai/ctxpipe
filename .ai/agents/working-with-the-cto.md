@@ -8,14 +8,14 @@ Find the action before you ask. "You" is the agent that does the work. While you
 
 | Action | Who decides | With no answer |
 | --- | --- | --- |
-| Merge a PR with a green merge gate, when no row below names it | You. Merge it at once, or in its [order](#merge) | Do not ask |
+| Merge a PR with a green merge gate, when no row below names it | You. Turn on [auto-merge](#merge) after `factory check` passed, or merge it in its [order](#merge) | Do not ask |
 | Merge a PR that changes a path in the `CODEOWNERS` file of its repository | A code owner approves, then you merge | Move the issue to [`Waiting for human`](issue-tracker.md) |
 | Merge the version packages PR (it publishes a stable release) | The CTO decides on the release. Then only the agent of the release merges it, after the [release test](../../.changeset/README.md) | Do not merge it |
 | Merge a PR that changes a guardrail: a rule of a critic, a row of this table, a standing consent, or the merge gate of ctxpipe | The CTO approves the change on the PR or in the conversation, then you merge. Quote the words in the PR | Do not merge it |
 | A choice that an ADR, a lesson or an earlier answer of the CTO covers | You. When two answers fit, take the stricter one | Do not ask |
 | Fix or dispute a finding of a critic | You | Do not ask |
 | An escalated finding that you do not fix | The CTO ([below](#escalate-only-a-real-judgment)) | The finding holds its PR |
-| Start a ticket that an approved plan names | You | Do not ask |
+| Start a ticket that an approved plan names (the CTO, 2026-12-22) | You | Do not ask |
 | The plan of a new goal, or a material change of an approved plan | The CTO | Do not start it |
 | A product decision or a trade-off that nothing covers | The CTO | Take the default of your question when it is easy to undo. If it is not, wait |
 | An action in [Standing consents](#standing-consents) | You, inside its limits | Do not ask |
@@ -38,6 +38,9 @@ The CTO already said yes to these actions. Do them without a question, and name 
 
 ## Merge
 
+- After `factory check` passed and the PR is open, run `gh pr merge <n> --squash --auto` once. GitHub merges the PR when its Merge gate is green and each needed approval is there (the CTO, 2026-12-22: "yes" to "may GitHub merge a PR by itself when it is approved and green"). `--auto` never replaces `factory check`: the agent host runs the checks, and the gate only verifies them.
+- Do not use `--auto` for a PR that the table gives to the CTO, or for a PR that must merge after another one. `gh pr merge <n> --disable-auto` stops it.
+- A step after the merge (an install, the Linear issue) is still yours. Subscribe to the PR, and do the step when it merged.
 - Hold a merge only when its order is important, for example a cleanup migration that must wait for an earlier deploy. Say what you wait for, and merge when it is done.
 - Keep a change to a `CODEOWNERS` path or a guardrail in a small PR of its own. Never use `gh pr merge --admin`.
 - An approval of the CTO on a PR is consent for all that the PR needs from a person. Before you list a PR for the CTO, read its reviews (`gh pr view <n> --json reviews`). Do not list an approved PR.
