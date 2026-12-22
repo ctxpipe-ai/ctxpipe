@@ -34,7 +34,6 @@ type Rule = {
 /** Agent Vault alone, with a stand-in for the network of the agent tasks. */
 function synth(
   network?: (stack: cdk.Stack) => CtxPipeNetworkProps,
-  networkAllowlist: string[] = [],
   vaultSubnetCidr = "10.1.9.0/28",
 ) {
   const stack = new cdk.Stack(new cdk.App(), "TestStack", {
@@ -63,7 +62,6 @@ function synth(
         cidrBlock: vaultSubnetCidr,
       }),
     },
-    networkAllowlist,
   }).resources
   const template = Template.fromStack(stack)
   const names = new Map(
@@ -139,23 +137,21 @@ describe("Agent Vault", () => {
     expect(stack.ownRules("AgentVaultClientSecurityGroup").ingress).toEqual([])
   })
 
-  it("dials out only to web ports and to the callback ports of the backend and the worker", () => {
+  it("dials out only to HTTPS and to the callback ports of the backend and the worker", () => {
     expect(stack.rules("Egress")).toEqual([
       "agents vault 14322-14322",
       "vault clients 14330-14330",
       "vault clients 3000-3000",
       "vault clients 32768-60999",
     ])
-    expect(stack.ownRules("AgentVaultSecurityGroup").egress).toEqual(
-      [80, 443].map((port) =>
-        expect.objectContaining({
-          CidrIp: "0.0.0.0/0",
-          IpProtocol: "tcp",
-          FromPort: port,
-          ToPort: port,
-        }),
-      ),
-    )
+    expect(stack.ownRules("AgentVaultSecurityGroup").egress).toEqual([
+      expect.objectContaining({
+        CidrIp: "0.0.0.0/0",
+        IpProtocol: "tcp",
+        FromPort: 443,
+        ToPort: 443,
+      }),
+    ])
   })
 
   it("runs one task at a time, with a name that stays", () => {
@@ -211,33 +207,16 @@ describe("Agent Vault", () => {
     expect(2 * AGENT_TASK_LIMIT * vaultMiB).toBeLessThan(memoryMiB)
   })
 
-  it("may dial no private address outside the private subnets, unless the operator allows it", () => {
+  it("may dial no private address outside the private subnets", () => {
     const network = (scope: cdk.Stack) => customerNetwork(existingVpc(scope))
     expect(synth(network).environment.AGENT_VAULT_NETWORK_ALLOWLIST).toBe(
       "10.1.2.0/24,10.1.3.0/24",
     )
-    const open = synth(network, ["192.168.40.0/24", "172.31.5.9"])
-    expect(open.environment.AGENT_VAULT_NETWORK_ALLOWLIST).toBe(
-      "10.1.2.0/24,10.1.3.0/24,192.168.40.0/24,172.31.5.9",
-    )
-    expect(open.ownRules("AgentVaultSecurityGroup").egress.slice(2)).toEqual([
-      expect.objectContaining({ CidrIp: "192.168.40.0/24", IpProtocol: "tcp" }),
-      expect.objectContaining({ CidrIp: "172.31.5.9/32", IpProtocol: "tcp" }),
-    ])
   })
-
-  it.each(["10.1.0.0/16", "10.1.9.8/29", "10.1.9.3", "0.0.0.0/0"])(
-    "refuses the allowlist entry %s, which holds an address of its own subnet",
-    (entry) => {
-      expect(() => synth(undefined, [entry])).toThrow(
-        /overlaps the subnet of Agent Vault/,
-      )
-    },
-  )
 
   it("refuses private subnets that hold its own subnet, as a later lookup of the VPC can give", () => {
     const network = (scope: cdk.Stack) => customerNetwork(existingVpc(scope))
-    expect(() => synth(network, [], "10.1.3.0/28")).toThrow(
+    expect(() => synth(network, "10.1.3.0/28")).toThrow(
       /network\.privateSubnets: 10\.1\.3\.0\/24 overlaps the subnet of Agent Vault/,
     )
   })
@@ -245,7 +224,7 @@ describe("Agent Vault", () => {
   it.each(["172.32.0.0/28", "100.128.0.0/28", "198.51.100.0/28"])(
     "refuses a subnet that is not private: %s",
     (cidr) => {
-      expect(() => synth(undefined, [], cidr)).toThrow(/private range/)
+      expect(() => synth(undefined, cidr)).toThrow(/private range/)
     },
   )
 
@@ -262,10 +241,6 @@ describe("Agent Vault", () => {
         }),
       )
     expect(() => synth(network)).toThrow(/as a literal value/)
-  })
-
-  it("accepts an entry beside its own subnet", () => {
-    expect(() => synth(undefined, ["10.1.9.16/28"])).not.toThrow()
   })
 
   it("names the subnet of an existing VPC that has no CIDR", () => {

@@ -256,8 +256,6 @@ export function addAgentBrokerSettings(
   })
   const settings = {
     SANDBOX_PROVIDER: "nitro",
-    // A customer runs this ctxpipe: not the strict rules of hosted ctxpipe.
-    CTXPIPE_SELF_HOST: "true",
     AGENT_SANDBOX_CLUSTER: target.tasks.cluster.clusterName,
     AGENT_SANDBOX_CAPACITY_PROVIDER: target.tasks.capacityProviderName,
     AGENT_SANDBOX_TASK_DEFINITION: target.tasks.taskDefinitionArn,

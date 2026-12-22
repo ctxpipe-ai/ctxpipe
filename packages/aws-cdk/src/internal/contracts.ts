@@ -231,11 +231,6 @@ export interface AgentVaultConstructProps {
     AgentSandboxNetworkResources,
     "taskSecurityGroup" | "vaultSubnet"
   >
-  /**
-   * The IPv4 addresses that Agent Vault may dial, after the private subnets
-   * of the stack (`agentVaultNetworkAllowlist`, checked).
-   */
-  readonly networkAllowlist: readonly string[]
 }
 
 export interface AgentVaultResources {

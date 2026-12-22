@@ -7,7 +7,6 @@ import { repositories } from "../../db/schema/repositories.js"
 import { getWorkspaceGithubReadToken } from "../../models/github-installation.js"
 import { listServedRepositoryPins } from "../../models/workspace-source-state.js"
 import { log } from "../../observability/logger.js"
-import { resolvePlainGitRemote } from "../../services/git/plain-git-remote.js"
 import {
   type AgentVaultAccess,
   AgentVaultUnavailableError,
@@ -18,13 +17,9 @@ import {
   setRunVaultRules,
 } from "./agent-vault.js"
 import { GITHUB_PENDING_GUARD } from "./chat-runtime.js"
-import { originUrlWithoutCredentials } from "./clone-credentials.js"
 import type { WorkspaceRevision } from "./revision.js"
 import { recordedRunGitToken, revokeRunGitTokens } from "./run-git-tokens.js"
-import {
-  githubCredentialRules,
-  plainGitFetchRules,
-} from "./sandbox-credential-rules.js"
+import { githubCredentialRules } from "./sandbox-credential-rules.js"
 import { wrapSandboxHandles } from "./sandbox-process-guards.js"
 
 /** The `owner/name` of an exact HTTPS GitHub repository URL. */
@@ -230,12 +225,6 @@ export async function openDockerRunVault(input: {
  * `endRules` replaces them with none. The session vault never holds the
  * channel rule. Before `bind`, the rules wait in this object. The GitHub rules come on first use, as in a lazy
  * {@link openDockerRunVault}.
- *
- * On self-host, a Workspace can be a plain git repository, or a public
- * GitHub repository with no connection. `bind` then adds the rules that
- * fetch this one repository, with no credential, and `endSetup` removes
- * them before the agent gets its prompt: a Git fetch sends a body that no
- * rule checks (ADR-052, as for ingest).
  */
 export function nitroTurnVault(input: {
   orgId: string
@@ -249,8 +238,6 @@ export function nitroTurnVault(input: {
   const rules = new Map<string, RunVaultRule>()
   let sessionId: string | undefined
   let ended: Promise<void> | undefined
-  /** The names of the rules that only the setup of the sandbox needs. */
-  let setupRules: string[] = []
   // One write at a time, in order, so that the last write holds each rule.
   let writes: Promise<void> = Promise.resolve()
   const write = () => {
@@ -285,33 +272,15 @@ export function nitroTurnVault(input: {
   return {
     addRules,
     github: () => {
-      if (!input.revision.remote.connectionId) return Promise.resolve()
       github ??= githubRules
         .mint()
         .then((minted) => (minted.length > 0 ? addRules(minted) : undefined))
       return github
     },
     bind: async (id) => {
-      const { url, connectionId } = input.revision.remote
-      // The URL and its addresses pass the plain git policy first.
-      const fetchRules =
-        access.hosted?.selfHost && !connectionId
-          ? plainGitFetchRules(
-              await resolvePlainGitRemote(originUrlWithoutCredentials(url)),
-            )
-          : []
-      // A turn that ended, also during the lookup, gives no rules to a
-      // session. No await between this check and the session id.
+      // A turn that ended gives no rules to a session.
       if (ended) throw new Error("The turn ended before it had its sandbox")
-      for (const rule of fetchRules) rules.set(rule.name, rule)
-      setupRules = fetchRules.map((rule) => rule.name)
       sessionId = id
-      await write()
-    },
-    endSetup: async () => {
-      if (ended || setupRules.length === 0) return
-      for (const name of setupRules) rules.delete(name)
-      setupRules = []
       await write()
     },
     endRules,
@@ -331,11 +300,6 @@ export function nitroTurnVault(input: {
 export type NitroTurnVault = Pick<DockerRunVault, "addRules" | "github"> & {
   /** Binds the turn to the session of its sandbox, and writes its rules. */
   bind: (sessionId: string) => Promise<void>
-  /**
-   * Removes the rules that only the setup needs. Call it before the agent
-   * gets its prompt. It throws when the rules stay.
-   */
-  endSetup: () => Promise<void>
   /**
    * Leaves no rule in the session vault. Call it while the
    * turn still holds the conversation, so that it never removes the rules

@@ -60,11 +60,10 @@ export class AgentVaultConstruct extends Construct {
     super(scope, id)
     const { vpc, cluster, privateSubnets } = props.networking
     const { taskSecurityGroup, vaultSubnet } = props.sandboxNetwork
-    const { networkAllowlist } = props
     const privateCidrs = vpc
       .selectSubnets(privateSubnets)
       .subnets.map(subnetCidr)
-    checkVaultSubnet(vaultSubnet.ipv4CidrBlock, privateCidrs, networkAllowlist)
+    checkVaultSubnet(vaultSubnet.ipv4CidrBlock, privateCidrs)
 
     // The private subnets also hold the database, ClickHouse, EFS and the other
     // services, and the network allowlist below admits these subnets. So the
@@ -101,19 +100,11 @@ export class AgentVaultConstruct extends Construct {
       ec2.Port.tcp(AGENT_VAULT_PROXY_PORT),
       "Agent Vault proxy",
     )
-    for (const port of [80, 443])
-      securityGroup.addEgressRule(
-        ec2.Peer.anyIpv4(),
-        ec2.Port.tcp(port),
-        "Git hosts and the other hosts that a sandbox may reach",
-      )
-    // A private git server of the operator can listen on another port.
-    for (const entry of networkAllowlist)
-      securityGroup.addEgressRule(
-        ec2.Peer.ipv4(entry.includes("/") ? entry : `${entry}/32`),
-        ec2.Port.allTcp(),
-        "agentVaultNetworkAllowlist",
-      )
+    securityGroup.addEgressRule(
+      ec2.Peer.anyIpv4(),
+      ec2.Port.tcp(443),
+      "Git hosts and the other hosts that a sandbox may reach",
+    )
     // What a sandbox calls back through the proxy: the model proxy on the
     // backend's port, the command channel, and the tool bridge of a turn, which
     // listens on a port that Linux picks (`ip_local_port_range`).
@@ -166,11 +157,8 @@ export class AgentVaultConstruct extends Construct {
         AGENT_VAULT_LOG_LEVEL: "info",
         ...AGENT_VAULT_NITRO_LIMIT_ENV,
         // The only private addresses that the proxy may dial: for the
-        // callbacks to the backend and the worker, and those of the operator.
-        AGENT_VAULT_NETWORK_ALLOWLIST: [
-          ...privateCidrs,
-          ...networkAllowlist,
-        ].join(","),
+        // callbacks to the backend and the worker.
+        AGENT_VAULT_NETWORK_ALLOWLIST: privateCidrs.join(","),
       },
       portMappings: [
         { containerPort: AGENT_VAULT_API_PORT },
@@ -228,11 +216,7 @@ export class AgentVaultConstruct extends Construct {
 }
 
 /** Throws when Agent Vault could dial an address of its own subnet. */
-function checkVaultSubnet(
-  cidr: string,
-  privateCidrs: readonly string[],
-  networkAllowlist: readonly string[],
-) {
+function checkVaultSubnet(cidr: string, privateCidrs: readonly string[]) {
   if (!PRIVATE_RANGES.some((range) => contains(range, cidr)))
     throw new Error(
       `network.agentSubnetCidr must be in a private range (${PRIVATE_RANGES.join(", ")}): Agent Vault refuses its own address only there; its subnet is ${cidr}`,
@@ -251,11 +235,6 @@ function checkVaultSubnet(
         `network.privateSubnets: ${range} overlaps the subnet of Agent Vault (${cidr}). Select the subnets by group name or by id, without the subnets that the stack made.`,
       )
   }
-  for (const entry of networkAllowlist)
-    if (overlaps(entry))
-      throw new Error(
-        `agentVaultNetworkAllowlist: ${entry} overlaps the subnet of Agent Vault (${cidr}). Give smaller ranges, or another network.agentSubnetCidr.`,
-      )
 }
 
 /** True when `range` holds the first address of `other`. Both are IPv4. */

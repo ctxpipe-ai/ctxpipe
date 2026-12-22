@@ -12,7 +12,6 @@ import {
 import { organizations } from "../../db/schema/auth.js"
 import { connections } from "../../db/schema/connections.js"
 import { generateObjectId } from "../../lib/id.js"
-import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
 import { agentVaultServices } from "../../test/agent-vault-services.js"
 import {
   type GithubTokenLog,
@@ -20,7 +19,7 @@ import {
   insertGithubConnection,
   stubGithubApp,
 } from "../../test/ingest-github.js"
-import { agentVaultAccess, runVaultName } from "./agent-vault.js"
+import { runVaultName } from "./agent-vault.js"
 import { nitroTurnVault } from "./docker-run-vault.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
 import { attachProviderSandbox } from "./sandbox-provider.js"
@@ -124,33 +123,6 @@ const turnVault = () =>
     },
   })
 
-/** A turn of a Workspace on the plain git repository `url`. */
-function plainTurn(url: string, selfHost?: string) {
-  vi.stubEnv("SANDBOX_PROVIDER", "nitro")
-  vi.stubEnv("CTXPIPE_SELF_HOST", selfHost)
-  const access = agentVaultAccess({
-    ...process.env,
-    AGENT_VAULT_ADDR: address,
-    AGENT_VAULT_OWNER_PASSWORD: "owner-password",
-    SANDBOX_CALLBACK_HOST: "backend.test",
-  })
-  if (!access) throw new Error("No access")
-  return nitroTurnVault({
-    access,
-    orgId,
-    conversationId: crypto.randomUUID(),
-    label: `clone:${crypto.randomUUID()}`,
-    revision: {
-      workspaceId: "wks_nitro_wiring",
-      generation: 1,
-      remote: { url, connectionId: null },
-      defaultBranch: "main",
-      sha: "0".repeat(40),
-      access: "read",
-    },
-  })
-}
-
 const lastWrite = () => vault.writes.at(-1)
 
 describe("the rules of a nitro turn in the session vault", () => {
@@ -220,75 +192,6 @@ describe("the rules of a nitro turn in the session vault", () => {
       },
     ])
     await next.close()
-  })
-
-  it("fetches the repository of a Workspace with no connection on self-host, and only that one", async () => {
-    const restore = usePlainGitNetwork({
-      lookup: async () => [{ address: "10.20.64.5" }],
-    })
-    const hosts = async (url: string, selfHost?: string) => {
-      const turn = plainTurn(url, selfHost)
-      await turn.bind("session-plain")
-      const written = lastWrite()?.hosts
-      // The agent starts after the setup: it gets the model proxy only.
-      await turn.addRules([
-        bearerUrlRule(
-          "model-proxy-chat",
-          "http://backend.test:8080/one",
-          "one",
-        ),
-      ])
-      await turn.endSetup()
-      expect(lastWrite()?.hosts).toEqual(["backend.test:8080/one"])
-      await turn.close()
-      expect(lastWrite()?.hosts).toEqual([])
-      return written
-    }
-    try {
-      expect(await hosts("http://git.internal:8080/team/repo", "true")).toEqual(
-        [
-          "git.internal:8080/team/repo/info/refs",
-          "git.internal:8080/team/repo/git-upload-pack",
-        ],
-      )
-      expect(await hosts("https://git.internal/team/repo.git", "true")).toEqual(
-        [
-          "git.internal:443/team/repo.git/info/refs",
-          "git.internal:443/team/repo.git/git-upload-pack",
-        ],
-      )
-      expect(await hosts("https://git.internal/team/repo.git")).toEqual([])
-    } finally {
-      restore()
-      vi.stubEnv("SANDBOX_PROVIDER", undefined)
-      vi.stubEnv("CTXPIPE_SELF_HOST", undefined)
-    }
-  })
-
-  it("writes nothing when the turn ends while the host of its repository resolves", async () => {
-    let resolveHost = () => {}
-    const resolved = new Promise<void>((done) => {
-      resolveHost = done
-    })
-    const restore = usePlainGitNetwork({
-      lookup: async () => {
-        await resolved
-        return [{ address: "10.20.64.5" }]
-      },
-    })
-    try {
-      const turn = plainTurn("https://git.internal/team/repo.git", "true")
-      const writes = vault.writes.length
-      const bound = turn.bind("session-late")
-      await turn.endRules()
-      resolveHost()
-      await expect(bound).rejects.toThrow("The turn ended")
-      expect(vault.writes).toHaveLength(writes)
-    } finally {
-      restore()
-      vi.stubEnv("SANDBOX_PROVIDER", undefined)
-      vi.stubEnv("CTXPIPE_SELF_HOST", undefined)
-    }
   })
 
   it("ends a new session whose rules cannot be written: no task stays claimed with no owner", async () => {

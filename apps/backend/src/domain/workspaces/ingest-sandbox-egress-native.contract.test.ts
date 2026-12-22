@@ -715,8 +715,7 @@ describe("the Docker ingest sandbox has closed egress", () => {
     async () => {
       // The upstream has a private address on the test network, and the
       // fixture puts it in AGENT_VAULT_NETWORK_ALLOWLIST. An operator does the
-      // same for a private git server: the Compose variable, or
-      // `agentVaultNetworkAllowlist` on AWS CDK.
+      // same for a private git server with the Compose variable.
       await withAgentVault({ image, closed: true }, async (fixture) => {
         gitToken = fixture.gitToken
         const base = `http://${fixture.upstream}:8080`

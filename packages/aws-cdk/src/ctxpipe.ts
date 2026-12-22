@@ -1,4 +1,4 @@
-import { BlockList, isIP } from "node:net"
+import { isIP } from "node:net"
 
 import * as cdk from "aws-cdk-lib"
 import * as acm from "aws-cdk-lib/aws-certificatemanager"
@@ -263,7 +263,6 @@ export class CtxPipe extends Construct {
     const agentVault = new AgentVaultConstruct(this, "AgentVault", {
       networking: networking.resources,
       sandboxNetwork: sandboxNetwork.resources,
-      networkAllowlist: agentSandboxes.networkAllowlist,
     })
     const agentTasks = new AgentTasksConstruct(this, "AgentTasks", {
       networking: networking.resources,
@@ -452,7 +451,6 @@ export function resolveAgentSandboxes(props: CtxPipeProps): {
   taskSubnetCidr: string
   vaultSubnetCidr: string
   poolSize: number
-  networkAllowlist: readonly string[]
 } {
   // Agent Vault may connect to each address of the private subnets. In a VPC
   // of the customer, the customer selects them on purpose.
@@ -477,17 +475,10 @@ export function resolveAgentSandboxes(props: CtxPipeProps): {
   const [taskSubnetCidr, vaultSubnetCidr] = halves(
     props.network?.agentSubnetCidr ?? "10.0.80.0/23",
   )
-  const networkAllowlist = props.agentVaultNetworkAllowlist ?? []
-  for (const entry of networkAllowlist)
-    if (!agentVaultAllowlistEntryOk(entry))
-      throw new Error(
-        `agentVaultNetworkAllowlist must hold IPv4 addresses or CIDRs (the subnet of Agent Vault has no IPv6) with no cloud metadata, link-local, loopback, or unspecified address; got ${JSON.stringify(entry)}`,
-      )
   return {
     taskSubnetCidr,
     vaultSubnetCidr,
     poolSize,
-    networkAllowlist,
   }
 }
 
@@ -542,30 +533,4 @@ export function resolveEmail(
     zoneName !== undefined &&
     (domain === zoneName || domain.endsWith(`.${zoneName}`))
   return { domain, fromAddress, hostedZone: inZone ? zone : undefined }
-}
-
-/**
- * True when `entry` is an IPv4 address or CIDR that holds no cloud
- * metadata, link-local, loopback, or unspecified address.
- */
-function agentVaultAllowlistEntryOk(entry: string): boolean {
-  const [address = "", prefix = "32", ...rest] = entry.split("/")
-  if (isIP(address) !== 4 || rest.length) return false
-  if (!/^\d{1,2}$/.test(prefix) || Number(prefix) > 32) return false
-  const range = new BlockList()
-  range.addSubnet(address, Number(prefix))
-  const denied = new BlockList()
-  const deniedSubnets = [
-    // With the metadata addresses of EC2 and ECS.
-    ["169.254.0.0", 16],
-    ["127.0.0.0", 8],
-    ["0.0.0.0", 32],
-  ] as const
-  for (const [network, length] of deniedSubnets)
-    denied.addSubnet(network, length)
-  // Reject an entry that is inside a denied range or that covers one.
-  return (
-    !denied.check(address) &&
-    !deniedSubnets.some(([network]) => range.check(network))
-  )
 }

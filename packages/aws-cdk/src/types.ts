@@ -307,14 +307,4 @@ export interface CtxPipeProps {
    * until an instance and a task have started.
    */
   readonly agentPoolSize?: number
-  /**
-   * More private addresses or CIDRs that Agent Vault may dial, after the
-   * private subnets of the stack. Add the address of a private git server
-   * here, so that ingestion can fetch a plain git source from it. The private
-   * subnets must also have a route to that network (for example VPC peering
-   * or a transit gateway). An IPv4 address or CIDR only: the subnet of
-   * Agent Vault has no IPv6. A cloud
-   * metadata, link-local, loopback or unspecified address is refused.
-   */
-  readonly agentVaultNetworkAllowlist?: readonly string[]
 }

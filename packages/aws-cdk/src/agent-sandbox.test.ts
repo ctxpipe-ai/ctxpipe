@@ -204,7 +204,6 @@ describe("the brokers of the agent tasks", () => {
       )
       expect(env).toMatchObject({
         SANDBOX_PROVIDER: "nitro",
-        CTXPIPE_SELF_HOST: "true",
         AGENT_SANDBOX_CLUSTER: {
           Ref: ref("CtxPipeAgentTasksCluster", "AWS::ECS::Cluster"),
         },
@@ -344,28 +343,6 @@ describe("the agent settings of CtxPipe", () => {
 
   it.each([-1, 1.5, 11])("refuses a pool of %d", (agentPoolSize) => {
     expect(() => synth(() => ({ agentPoolSize }))).toThrow(/agentPoolSize/)
-  })
-
-  it.each([
-    ["a cloud metadata address", "169.254.169.254"],
-    ["a range with the metadata address", "169.254.0.0/16"],
-    ["every address", "0.0.0.0/0"],
-    ["a loopback address", "127.0.0.1"],
-    ["the loopback range", "127.0.0.0/8"],
-    ["a range with the loopback range", "126.0.0.0/7"],
-    ["the IPv4 unspecified address", "0.0.0.0"],
-    ["an IPv6 address", "fd00:1::9"],
-    ["an IPv6 range", "2001:db8::/64"],
-    ["a range that covers part of the link-local range", "169.254.170.0/24"],
-    ["a host name", "git.internal"],
-    ["a shell quote", "10.0.0.1' && curl x '"],
-    // The proxy must not dial the management API of Agent Vault.
-    ["a range with the subnet of Agent Vault", "10.0.0.0/8"],
-    ["an address in the subnet of Agent Vault", "10.0.81.7"],
-  ])("refuses %s in the Agent Vault allowlist", (_kind, entry) => {
-    expect(() =>
-      synth(() => ({ agentVaultNetworkAllowlist: [entry] })),
-    ).toThrow(/agentVaultNetworkAllowlist/)
   })
 
   it.each([

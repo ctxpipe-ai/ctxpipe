@@ -29,7 +29,6 @@ import { localProcessSandbox } from "@tanstack/ai-sandbox-local-process"
 import { eq } from "drizzle-orm"
 
 import { parseEnv } from "../../config/env.js"
-import { isSelfHost } from "../../config/self-host.js"
 import { getSystemDb } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
 import { DOCS_URL } from "../../lib/docs-url.js"
@@ -1013,7 +1012,6 @@ async function startWorkspaceChat(
             // a revision conflict follow the other system prompts.
             beforePrompt: async () => {
               await turnSetup
-              await built.endSetup()
               return {
                 systemPrompts: [
                   ...(orientationPrompt ? [orientationPrompt] : []),
@@ -1364,14 +1362,12 @@ async function buildWorkspaceChatSandbox(
       error: error instanceof Error ? error.message : String(error),
     }
   }
-  // On hosted, a sandbox reaches only the hosts of its vault's rules (ADR-049
-  // amendment): GitHub needs a connection that mints the token. On
-  // self-host, the vault gets a rule for the repository of a Workspace with
-  // no connection (`nitroTurnVault`).
+  // A hosted sandbox (AgentCore, nitro) reaches only the hosts of its
+  // vault's rules (ADR-049 amendment): GitHub needs a connection that mints
+  // the token.
   const hosted = isHostedProvider(selectedProvider)
   if (
     hosted &&
-    !isSelfHost(process.env) &&
     (!githubRepoFullNameFromWorkspaceUrl(desiredUrl) ||
       !input.githubConnectionId)
   )
@@ -1381,8 +1377,7 @@ async function buildWorkspaceChatSandbox(
       error:
         "Hosted sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
     }
-  // An AgentCore or nitro session reaches the backend only by its private
-  // name.
+  // A hosted session reaches the backend only by its private name.
   if (hosted && !callbackHost)
     return {
       ok: false as const,
@@ -1552,10 +1547,6 @@ async function buildWorkspaceChatSandbox(
       nitro
         ? stopNodeProcessesAsRoot(nitro.channel.handle(handle.id))
         : stopEarlierTurnProcesses(handle),
-    /** Nitro: remove the rules that only the setup needs. */
-    endSetup: async () => {
-      await nitroTurn?.endSetup()
-    },
     /**
      * Nitro: remove this call's rules from the session vault. Call it while
      * the call holds the conversation, so that it never removes the rules of
