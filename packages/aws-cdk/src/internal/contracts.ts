@@ -91,7 +91,6 @@ export interface CtxPipeSizeProfile {
     readonly codesearchIndexPipelineConcurrency: number
   }
   readonly backupRetentionDays: number
-  readonly sandboxHost: CtxPipeSandboxHostProfile
   readonly knowledgeStore: CtxPipeKnowledgeStoreProfile
 }
 
@@ -100,13 +99,6 @@ interface CtxPipeKnowledgeStoreProfile {
   readonly instanceType: ec2.InstanceType
   /** The EBS volume of the hot parts and the cache of the cold parts. */
   readonly dataVolumeSizeGiB: number
-}
-
-interface CtxPipeSandboxHostProfile {
-  readonly instanceType: ec2.InstanceType
-  readonly dockerVolumeSizeGiB: number
-  /** Checked entries that Agent Vault may dial, after the backend subnets. */
-  readonly agentVaultNetworkAllowlist?: readonly string[]
 }
 
 export interface NetworkingResources {
@@ -181,22 +173,6 @@ export interface ServiceResources {
   readonly codesearchService: ecs.FargateService
 }
 
-export interface SandboxHostResources {
-  readonly autoScalingGroup: autoscaling.AutoScalingGroup
-  /** Docker API client; the only group sandboxes may call back. */
-  readonly backendSecurityGroup: ec2.SecurityGroup
-  /** Docker API client only. */
-  readonly workerSecurityGroup: ec2.SecurityGroup
-  readonly clientTlsSecret: secretsmanager.Secret
-  /** `DOCKER_HOST` for the clients. */
-  readonly dockerHost: string
-  /** Agent Vault on the host: the API for backend and worker. */
-  readonly agentVaultAddress: string
-  /** The generated owner password that backend and worker log in with. */
-  readonly agentVaultOwnerSecret: secretsmanager.Secret
-  readonly alarms: cloudwatch.Alarm[]
-}
-
 /**
  * The agent sandboxes (ADR-082): each chat or ingest session in an ECS task
  * of its own, in a Nitro sandbox. The brokers are the backend and the worker.
@@ -210,15 +186,24 @@ export interface AgentSandboxNetworkConstructProps {
   readonly brokerRoles: readonly iam.IRole[]
   /** The IPv4 CIDR of the agent task subnet: a free range of the VPC. */
   readonly taskSubnetCidr: string
+  /** The IPv4 CIDR of the subnet of Agent Vault: another free range of the VPC. */
+  readonly vaultSubnetCidr: string
 }
 
 export interface AgentSandboxNetworkResources {
   /**
    * The agent task subnet: no default route. In the zone of `instanceSubnet`.
    * Its network ACL drops each private range, except the proxy port of Agent
-   * Vault (14322) in the private subnets of the stack.
+   * Vault (14322) in `vaultSubnet`.
    */
   readonly taskSubnetId: string
+  /**
+   * The subnet of Agent Vault only, with the route table (the way out) of
+   * `instanceSubnet`. Agent Vault may dial the private subnets, and no
+   * security group applies when it dials its own address. So it is in none of
+   * them: else a sandbox reaches its management API through the proxy.
+   */
+  readonly vaultSubnet: ec2.ISubnet
   /**
    * The first private subnet of the stack, for the Managed Instances. ECS
    * gives a task its interface in the zone of its instance.
@@ -238,6 +223,11 @@ export interface AgentSandboxNetworkResources {
 export interface AgentVaultConstructProps {
   readonly networking: NetworkingResources
   readonly sandboxNetwork: AgentSandboxNetworkResources
+  /**
+   * The private addresses that Agent Vault may dial, after the private subnets
+   * of the stack (`agentVaultNetworkAllowlist`, checked).
+   */
+  readonly networkAllowlist: readonly string[]
 }
 
 export interface AgentVaultResources {
@@ -353,10 +343,6 @@ export interface KnowledgeStoreConstructProps extends CtxPipeKnowledgeStoreProfi
   readonly networking: NetworkingResources
 }
 
-export interface SandboxHostConstructProps extends CtxPipeSandboxHostProfile {
-  readonly networking: NetworkingResources
-}
-
 export interface TaskDefinitionsConstructProps {
   readonly networking: NetworkingResources
   readonly dataPlane: DataPlaneResources
@@ -370,8 +356,6 @@ export interface TaskDefinitionsConstructProps {
   readonly otel?: CtxPipeOtelProps
   /** `GITHUB_APP_SLUG` of the backend: the operator's GitHub App. */
   readonly githubAppSlug?: string
-  /** Absent when the host is turned off. */
-  readonly sandboxHost?: SandboxHostResources
   readonly knowledgeStore: KnowledgeStoreResources
 }
 
@@ -381,8 +365,8 @@ export interface ServicesConstructProps {
   readonly sizeProfile: CtxPipeSizeProfile
   readonly migrateDependency?: IDependable
   readonly codesearchEfsMountDependency?: IDependable
-  /** Absent when the host is turned off. */
-  readonly sandboxHost?: SandboxHostResources
+  readonly agentVault: AgentVaultResources
+  readonly agentTasks: AgentTasksResources
   readonly knowledgeStore: KnowledgeStoreResources
 }
 
@@ -408,6 +392,5 @@ export interface OutputsConstructProps {
   readonly connectorSecretArn?: string
   /** The records for the DNS admin; the output is absent when it is empty. */
   readonly dnsRecords: CtxPipeDnsRecord[]
-  readonly sandboxHostAutoScalingGroupName?: string
   readonly knowledgeStoreAutoScalingGroupName: string
 }

@@ -27,7 +27,7 @@ export class ServicesConstruct extends Construct {
       securityGroups: [
         props.networking.appSecurityGroup,
         props.knowledgeStore.clientSecurityGroup,
-        ...(props.sandboxHost ? [props.sandboxHost.backendSecurityGroup] : []),
+        props.agentVault.clientSecurityGroup,
       ],
       cloudMapOptions: {
         name: "backend",
@@ -47,7 +47,7 @@ export class ServicesConstruct extends Construct {
       securityGroups: [
         props.networking.appSecurityGroup,
         props.knowledgeStore.clientSecurityGroup,
-        ...(props.sandboxHost ? [props.sandboxHost.workerSecurityGroup] : []),
+        props.agentVault.clientSecurityGroup,
       ],
       cloudMapOptions: {
         name: "worker",
@@ -113,12 +113,13 @@ export class ServicesConstruct extends Construct {
       codesearchService.node.addDependency(props.migrateDependency)
     }
 
-    // The host signals CloudFormation once its TLS secret and chat image exist;
-    // tasks read that secret at start.
-    if (props.sandboxHost) {
-      backendService.node.addDependency(props.sandboxHost.autoScalingGroup)
-      workerService.node.addDependency(props.sandboxHost.autoScalingGroup)
-    }
+    // The brokers start the agent tasks. At a delete of the stack they go
+    // first, so that no broker starts a task after the cleanup.
+    for (const broker of [backendService, workerService])
+      broker.node.addDependency(
+        props.agentVault.service,
+        props.agentTasks.cleanup,
+      )
 
     if (props.codesearchEfsMountDependency) {
       codesearchService.node.addDependency(props.codesearchEfsMountDependency)

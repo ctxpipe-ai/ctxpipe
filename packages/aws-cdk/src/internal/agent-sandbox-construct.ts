@@ -8,7 +8,12 @@ import * as lambda from "aws-cdk-lib/aws-lambda"
 import * as cr from "aws-cdk-lib/custom-resources"
 import { Construct } from "constructs"
 
-import type { AgentTasksConstructProps, AgentTasksResources } from "./contracts"
+import type {
+  AgentBrokerTarget,
+  AgentTasksConstructProps,
+  AgentTasksResources,
+  AgentVaultResources,
+} from "./contracts"
 
 /**
  * The instance type of the agent tasks. It is the smallest one that ECS
@@ -91,7 +96,9 @@ export class AgentTasksConstruct extends Construct {
       }
     // An update in place turns Nitro off: UpdateCapacityProvider has no
     // `nitroEnclavesEnabled`. The name holds a hash of the settings and the
-    // tags, so each change makes a new provider. CloudFormation deletes the
+    // tags, so each change makes a new provider. A role, group or subnet is a
+    // logical id in the hash: a change that replaces one needs a new id for it.
+    // CloudFormation deletes the
     // old one after the update. When a session still runs on it, that delete
     // fails and the deploy still succeeds: the sessions end after 8 hours at
     // most, ECS then stops the idle instances, and an empty provider stays,
@@ -170,7 +177,11 @@ export class AgentTasksConstruct extends Construct {
       taskFamily,
       taskDefinitionArn: taskDefinition.ref,
       executionRole,
-      cleanup: this.stopTasksOnDelete(cluster, capacityProvider),
+      cleanup: this.stopTasksOnDelete(cluster, capacityProvider, {
+        // The interfaces of the tasks hold both.
+        SubnetId: props.sandboxNetwork.taskSubnetId,
+        SecurityGroupId: props.sandboxNetwork.taskSecurityGroup.securityGroupId,
+      }),
     }
   }
 
@@ -178,11 +189,13 @@ export class AgentTasksConstruct extends Construct {
    * The brokers start the agent tasks, so CloudFormation does not know them.
    * While one runs, the delete of the stack fails at the capacity provider,
    * the cluster and the task subnet. This resource stops them all at its
-   * delete, after the services of the brokers and before those three.
+   * delete, after the services of the brokers and before those three. The
+   * properties name what CloudFormation deletes after it.
    */
   private stopTasksOnDelete(
     cluster: ecs.Cluster,
     capacityProvider: ecs.CfnCapacityProvider,
+    deletedAfter: Record<string, string>,
   ): cdk.CustomResource {
     const stopTasks = new lambda.Function(this, "StopTasks", {
       runtime: lambda.Runtime.NODEJS_24_X,
@@ -211,11 +224,59 @@ export class AgentTasksConstruct extends Construct {
     })
     const resource = new cdk.CustomResource(this, "StopTasksOnDelete", {
       serviceToken: provider.serviceToken,
-      properties: { Cluster: cluster.clusterName },
+      properties: { Cluster: cluster.clusterName, ...deletedAfter },
     })
     resource.node.addDependency(capacityProvider)
     return resource
   }
+}
+
+/**
+ * The settings of a broker (the backend and the worker): where it runs the
+ * agent tasks (`nitroTarget` of the backend), Agent Vault, and the DNS suffix
+ * of its own callback name.
+ */
+export function addAgentBrokerSettings(
+  task: ecs.FargateTaskDefinition,
+  target: AgentBrokerTarget & {
+    vault: AgentVaultResources
+    poolSize: number
+  },
+): void {
+  const app = task.defaultContainer
+  if (!app) throw new Error("The task of a broker needs its container")
+  // An agent task calls the broker back by its VPC DNS name: Agent Vault rules
+  // take host names. The names of us-east-1 differ from the other regions.
+  const usEast1 = new cdk.CfnCondition(app, "UsEast1Callback", {
+    expression: cdk.Fn.conditionEquals(cdk.Aws.REGION, "us-east-1"),
+  })
+  const settings = {
+    SANDBOX_PROVIDER: "nitro",
+    // A customer runs this ctxpipe: not the strict rules of hosted ctxpipe.
+    CTXPIPE_SELF_HOST: "true",
+    AGENT_SANDBOX_CLUSTER: target.tasks.cluster.clusterName,
+    AGENT_SANDBOX_CAPACITY_PROVIDER: target.tasks.capacityProviderName,
+    AGENT_SANDBOX_TASK_DEFINITION: target.tasks.taskDefinitionArn,
+    AGENT_SANDBOX_TASK_FAMILY: target.tasks.taskFamily,
+    AGENT_SANDBOX_SUBNET: target.network.taskSubnetId,
+    AGENT_SANDBOX_SECURITY_GROUP:
+      target.network.taskSecurityGroup.securityGroupId,
+    AGENT_SANDBOX_BUCKET: target.network.configBucket.bucketName,
+    AGENT_SANDBOX_POOL_SIZE: String(target.poolSize),
+    AGENT_VAULT_ADDR: target.vault.apiUrl,
+    AGENT_VAULT_SANDBOX_PROXY_HOST: target.vault.proxyHost,
+    SANDBOX_CALLBACK_DNS_SUFFIX: cdk.Fn.conditionIf(
+      usEast1.logicalId,
+      "ec2.internal",
+      `${cdk.Aws.REGION}.compute.internal`,
+    ).toString(),
+  }
+  for (const [name, value] of Object.entries(settings))
+    app.addEnvironment(name, value)
+  app.addSecret(
+    "AGENT_VAULT_OWNER_PASSWORD",
+    ecs.Secret.fromSecretsManager(target.vault.ownerSecret),
+  )
 }
 
 /** The handler of `StopTasksOnDelete` (exported for its test). */
