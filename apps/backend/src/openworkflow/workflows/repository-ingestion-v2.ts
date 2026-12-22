@@ -395,37 +395,10 @@ export function defineRepositoryIngestionV2Workflow(
         }
         // A crash loop ends the run `partial` with the cause and the fix. A
         // throw would make OpenWorkflow retry the step 10 times (CTX-971).
-        const sandbox = await runSandboxStep(
-          step,
-          { name: "ensure-sandbox" },
-          (name) =>
-            withCrashLoopGuard(
-              run.id,
-              name,
-              async (): Promise<{ partial?: string }> => {
-                await deps
-                  .runtime({
-                    orgId: input.orgId,
-                    runId: run.id,
-                    shard: 0,
-                    bundle: await deps.bundle(),
-                    source,
-                    destinations,
-                  })
-                  .ensure()
-                return {}
-              },
-              (error) => ({ partial: error.message }),
-            ),
-        )
-        if (sandbox.partial !== undefined) {
-          await release()
-          return { status: "partial", reason: sandbox.partial }
-        }
-        const scope = await step.run({ name: "discover-roots" }, () =>
+        const discover = (name: string) =>
           withCrashLoopGuard(
             run.id,
-            "discover-roots",
+            name,
             async (): Promise<
               | { partial: string; usage?: IngestStepUsage }
               | {
@@ -528,7 +501,12 @@ export function defineRepositoryIngestionV2Workflow(
               const usage = await withRecordedModelCost(discovery, undefined)
               return { partial: error.message, ...(usage ? { usage } : {}) }
             },
-          ),
+          )
+        // Other code reads the roots with `holdsDiscoveredRoots`.
+        const scope = await runSandboxStep(
+          step,
+          { name: "discover-roots" },
+          discover,
         )
         if (scope.partial !== undefined) {
           await release()

@@ -19,8 +19,8 @@ export type SandboxStepApi = {
  * free (`IngestSandboxSlotsFull`), the step ends with no error and no retry.
  * The run then sleeps and does the step again, so a run that waits for a
  * sandbox holds no worker slot. `fn` gets the name of its step: after a wait,
- * that name and the output are not those of the first try. So do not use it
- * for a step whose output another reader finds by its name.
+ * that name and the output are not those of the first try. A reader of the
+ * output by name must accept both (`holdsDiscoveredRoots`).
  *
  * The wait is the same each time: a wait that grows lets a new shard take
  * each free sandbox before an old one (ADR-052). One wait is two step

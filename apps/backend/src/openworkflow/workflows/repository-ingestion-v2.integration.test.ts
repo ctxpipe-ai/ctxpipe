@@ -100,8 +100,8 @@ const sourcePathOf = (repository: string) => {
  */
 const wide = {
   failFirst: true,
-  /** The starts of the sandbox of shard 0, by run. */
-  starts: new Map<string, number>(),
+  /** The runs whose discovery found no free sandbox once. */
+  refused: new Set<string>(),
   waiting: false,
   release: () => {},
   gate: Promise.resolve(),
@@ -361,16 +361,17 @@ beforeAll(async () => {
         return {
           ...inner,
           async ensure() {
-            if (spec.shard === 0 && wide.failFirst) {
-              // The run finds no free sandbox at first. Then it starts one
-              // for its discovery, and the shard child cannot start.
-              const starts = (wide.starts.get(spec.runId) ?? 0) + 1
-              wide.starts.set(spec.runId, starts)
-              if (starts === 1) throw new IngestSandboxSlotsFull()
-              if (starts > 2)
-                throw new Error("The sandbox of shard 0 does not start")
-            }
+            if (spec.shard === 0 && wide.failFirst)
+              throw new Error("The sandbox of shard 0 does not start")
             return inner.ensure()
+          },
+          async discoverRoots() {
+            // The run finds no free sandbox at its first try.
+            if (wide.failFirst && !wide.refused.has(spec.runId)) {
+              wide.refused.add(spec.runId)
+              throw new IngestSandboxSlotsFull()
+            }
+            return inner.discoverRoots()
           },
           async runStep(step: Parameters<typeof inner.runStep>[0]) {
             if (spec.shard === 1 && ++steps === 2) {
@@ -816,23 +817,22 @@ describe("ingestion v2 with a failed shard", () => {
       await expect(handle.result({ timeoutMs: 300_000 })).rejects.toThrow(
         /The sandbox of shard 0 does not start/,
       )
-      // The wait for the sandbox comes before discovery, so the roots stay
-      // under the name that other readers use.
+      // Discovery waited for a sandbox: no error and no retry.
       const steps = await getSystemDb().execute<{
         name: string
+        status: string
         roots: boolean
       }>(sql`
-        select step_name as name, output->>'roots' is not null as roots
+        select step_name as name, status, output->>'roots' is not null as roots
         from openworkflow.step_attempts
         where namespace_id = ${openWorkflowNamespaceId()}
-          and workflow_run_id = ${runId} and status = 'completed'
-          and (step_name like 'ensure-sandbox%' or step_name = 'discover-roots')
+          and workflow_run_id = ${runId}
+          and step_name like 'discover-roots%'
         order by created_at
       `)
       expect(steps.rows).toEqual([
-        { name: "ensure-sandbox", roots: false },
-        { name: "ensure-sandbox:wait-1", roots: false },
-        { name: "discover-roots", roots: true },
+        { name: "discover-roots", status: "completed", roots: false },
+        { name: "discover-roots:wait-1", status: "completed", roots: true },
       ])
       expect(heldIngestSourceTrees(runId)).toBe(0)
     },

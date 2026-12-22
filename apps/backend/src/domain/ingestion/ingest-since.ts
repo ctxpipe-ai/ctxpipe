@@ -4,7 +4,10 @@ import { documentClass } from "../../../ingest-skills/instruction-areas/scripts/
 import { getSystemDb } from "../../db/client.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { unpackRoots } from "./ingestion-plan.js"
-import { INGESTION_V2_WORKFLOW_NAME } from "./ingestion-run.js"
+import {
+  holdsDiscoveredRoots,
+  INGESTION_V2_WORKFLOW_NAME,
+} from "./ingestion-run.js"
 
 /*
  * The base of a push run (CTX-2110, CTX-1101): the source SHA of the last
@@ -93,10 +96,11 @@ export async function findIngestBase(input: {
           then base.output->'workspaces' else '[]'::jsonb end
       ) w
       left join lateral (
-        select output from openworkflow.step_attempts
-        where namespace_id = base.namespace_id and workflow_run_id = base.id
-          and step_name = 'discover-roots' and status = 'completed'
-        order by created_at desc limit 1
+        select s.output from openworkflow.step_attempts s
+        where s.namespace_id = base.namespace_id
+          and s.workflow_run_id = base.id
+          and ${holdsDiscoveredRoots(sql`s`)}
+        order by s.created_at desc limit 1
       ) discovery on true
       where me.namespace_id = ${openWorkflowNamespaceId()}
         and me.id = ${input.runId}
