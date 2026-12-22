@@ -88,8 +88,10 @@ export async function deployFailure(
     )
 
   const services: DeployFailure["services"] = []
-  const cluster = ids("AWS::ECS::Cluster")[0]
   const serviceArns = ids("AWS::ECS::Service")
+  // The cluster of the services, not the one of the agent tasks. The ARN is
+  // arn:…:service/<cluster>/<service>.
+  const cluster = serviceArns[0]?.split("/")[1]
   if (cluster && serviceArns.length > 0) {
     // DescribeServices takes at most 10 services; the stack has fewer.
     const described = await ecs.send(

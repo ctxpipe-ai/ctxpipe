@@ -22,7 +22,7 @@ import {
 import {
   checkAdminIdentity,
   checkCaller,
-  checkHost,
+  checkKnowledgeStore,
   checkServices,
   checkStack,
   stackOutput,
@@ -71,8 +71,7 @@ export async function runVerify(
   progress("Checking the ECS services, the hosts and SES")
   const resources = await Promise.all([
     run("ecs.services", () => checkServices(context)),
-    run("sandbox.host", (s) => checkHost(context, "sandbox.host", s)),
-    run("knowledge.store", (s) => checkHost(context, "knowledge.store", s)),
+    run("knowledge.store", (s) => checkKnowledgeStore(context, s)),
     run("ses.admin", () => checkAdminIdentity(context)),
   ])
 

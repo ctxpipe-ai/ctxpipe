@@ -31,15 +31,23 @@ test("compose runs the ClickHouse image that the contract tests use", () => {
 test("compose runs the DinD image that the contract tests use", () => {
   const pin = pins.contracts.dind
   const image = `${pin.image}:${pin.tag}@${pin.digest}`
-  assert.match(read("docker-compose.yml"), new RegExp(`&dind-image ${image}\\n`))
+  assert.match(
+    read("docker-compose.yml"),
+    new RegExp(`&dind-image ${image}\\n`),
+  )
 })
 
-test("compose and the AWS sandbox host run the pinned Agent Vault image", () => {
+test("compose and the CDK package run the pinned Agent Vault image", () => {
   const pin = pins.contracts.agentVault
   const image = `${pin.image}:${pin.tag}@${pin.digest}`
-  assert.match(read("docker-compose.yml"), new RegExp(`&agent-vault-image ${image}\\n`))
+  assert.match(
+    read("docker-compose.yml"),
+    new RegExp(`&agent-vault-image ${image}\\n`),
+  )
   assert.ok(
-    read("packages/aws-cdk/src/internal/sandbox-host-construct.ts").includes(`"${image}"`),
+    read("packages/aws-cdk/src/internal/agent-vault-construct.ts").includes(
+      `"${image}"`,
+    ),
   )
 })
 

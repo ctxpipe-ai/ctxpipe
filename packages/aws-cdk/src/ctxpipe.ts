@@ -10,13 +10,6 @@ import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import { Construct } from "constructs"
 
-import { CodesearchOldDataConstruct } from "./internal/codesearch-old-data-construct"
-import type {
-  CtxPipeResolvedDefaults,
-  CtxPipeSizeProfile,
-  ResolvedCtxPipeCustomDomainProps,
-  ResolvedCtxPipeEmail,
-} from "./internal/contracts"
 import { grantAgentBroker } from "./internal/agent-broker-rights"
 import {
   addAgentBrokerSettings,
@@ -24,6 +17,13 @@ import {
 } from "./internal/agent-sandbox-construct"
 import { AgentSandboxNetworkConstruct } from "./internal/agent-sandbox-network"
 import { AgentVaultConstruct } from "./internal/agent-vault-construct"
+import { CodesearchOldDataConstruct } from "./internal/codesearch-old-data-construct"
+import type {
+  CtxPipeResolvedDefaults,
+  CtxPipeSizeProfile,
+  ResolvedCtxPipeCustomDomainProps,
+  ResolvedCtxPipeEmail,
+} from "./internal/contracts"
 import { DataPlaneConstruct } from "./internal/data-plane-construct"
 import { IngressConstruct } from "./internal/ingress-construct"
 import { KnowledgeStoreConstruct } from "./internal/knowledge-store-construct"
@@ -443,8 +443,11 @@ export class CtxPipe extends Construct {
   }
 }
 
-/** The agent settings of `props`. It throws for settings that the construct refuses. */
-function resolveAgentSandboxes(props: CtxPipeProps): {
+/**
+ * The agent settings of `props`. It throws for settings that the construct
+ * refuses. The construct and `deploymentNeeds` both use it.
+ */
+export function resolveAgentSandboxes(props: CtxPipeProps): {
   taskSubnetCidr: string
   vaultSubnetCidr: string
   poolSize: number
@@ -464,16 +467,16 @@ function resolveAgentSandboxes(props: CtxPipeProps): {
   // The backend runs at most 10 agent tasks (AGENT_TASK_LIMIT).
   if (!Number.isInteger(poolSize) || poolSize < 0 || poolSize > 10)
     throw new Error("agentPoolSize must be a whole number from 0 to 10")
+  // A new VPC is 10.0.0.0/16, and its other subnets start at 10.0.0.0.
+  const [taskSubnetCidr, vaultSubnetCidr] = halves(
+    props.network?.agentSubnetCidr ?? "10.0.80.0/23",
+  )
   const networkAllowlist = props.agentVaultNetworkAllowlist ?? []
   for (const entry of networkAllowlist)
     if (!agentVaultAllowlistEntryOk(entry))
       throw new Error(
         `agentVaultNetworkAllowlist must hold IPv4 or IPv6 addresses or CIDRs with no cloud metadata, link-local, loopback, or unspecified address; got ${JSON.stringify(entry)}`,
       )
-  // A new VPC is 10.0.0.0/16, and its other subnets start at 10.0.0.0.
-  const [taskSubnetCidr, vaultSubnetCidr] = halves(
-    props.network?.agentSubnetCidr ?? "10.0.80.0/23",
-  )
   return {
     taskSubnetCidr,
     vaultSubnetCidr,

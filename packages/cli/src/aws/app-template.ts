@@ -76,6 +76,7 @@ new CtxPipe(stack, "CtxPipe", {
       }),
       publicSubnets: subnets("Public", network.publicSubnets),
       privateSubnets: subnets("Private", network.privateSubnets),
+      agentSubnetCidr: network.agentSubnetCidr,
     },
   }),
   ...(config.allowedCidrs && {

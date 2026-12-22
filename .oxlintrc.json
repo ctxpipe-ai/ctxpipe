@@ -278,7 +278,7 @@
         "apps/ui/src/lib/hyperdxBrowser.test.ts",
         "apps/ui/src/providers/AuthProvider.test.tsx",
         "packages/aws-cdk/src/efs-mount.test.ts",
-        "packages/aws-cdk/src/sandbox-host.test.ts",
+        "packages/aws-cdk/src/agent-sandbox.test.ts",
         "packages/aws-cdk/src/secrets-construct.test.ts"
       ],
       "rules": {

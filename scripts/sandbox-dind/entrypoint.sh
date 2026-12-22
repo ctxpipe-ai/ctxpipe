@@ -1,6 +1,5 @@
 #!/bin/sh
-# Stock docker:dind plus what the AWS sandbox host also applies
-# (packages/aws-cdk/src/internal/sandbox-host-construct.ts). Compose runs this
+# Stock docker:dind plus the firewall of the sandboxes. Compose runs this
 # through the image's own `dind` wrapper, so cgroup nesting is already set up.
 set -eu
 

@@ -41,6 +41,7 @@ exports.CtxPipe = class CtxPipe {
       vpc: network && [network.vpc.vpcId, network.vpc.vpcCidrBlock, network.vpc.availabilityZones],
       publicSubnets: network && subnets(network.publicSubnets),
       privateSubnets: network && subnets(network.privateSubnets),
+      agentSubnetCidr: network?.agentSubnetCidr,
       allowedCidrs: loadBalancer?.allowedCidrs,
       size: props.size,
       decisionModel: [props.decisionModel.provider, props.decisionModel.model, props.decisionModel.baseUrl],
@@ -167,6 +168,7 @@ describe("bin/app.ts of ctxpipe aws init", () => {
           subnet("subnet-0b2", "us-east-1b", "rtb-0c0c", "10.20.32.0/20"),
           subnet("subnet-0c2", "us-east-1c", "rtb-0d0d", "10.20.48.0/20"),
         ],
+        agentSubnetCidr: "10.20.255.192/26",
       },
       allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"],
     })
@@ -188,6 +190,7 @@ describe("bin/app.ts of ctxpipe aws init", () => {
         ["subnet-0b2", "us-east-1b", "rtb-0c0c", "10.20.32.0/20"],
         ["subnet-0c2", "us-east-1c", "rtb-0d0d", "10.20.48.0/20"],
       ],
+      agentSubnetCidr: "10.20.255.192/26",
       allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"],
       size: "small",
       decisionModel: ["gemini", null, null],

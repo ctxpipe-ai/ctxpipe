@@ -308,7 +308,6 @@ describe("knowledge store", () => {
 
   it.each([
     ["CtxPipeKnowledgeStoreInstanceRole", "CtxPipeKnowledgeStoreDiscovery"],
-    ["CtxPipeSandboxHostInstanceRole", "CtxPipeSandboxHostDiscovery"],
   ])(
     "lets %s register only in its own Cloud Map service, with no Route 53 or EC2 action",
     (role, service) => {

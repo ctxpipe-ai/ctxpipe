@@ -22,11 +22,8 @@ import working from "./recorded.json" with { type: "json" }
 export const REGION = "us-east-1"
 export const ORIGIN = "https://ctxpipe.example.com"
 export const ADMIN = "admin@person.test"
-/** The instance and the address of each host of the recorded stack. */
+/** The instance and the address of the knowledge store of the recorded stack. */
 export const KNOWLEDGE = { instance: "i-02191af701aa2e334", ip: "10.0.4.40" }
-export const SANDBOX = { instance: "i-0689405e045523c06", ip: "10.0.3.30" }
-export const SANDBOX_OUTPUT =
-  "CtxPipeOutputsSandboxHostAutoScalingGroupName28465E46"
 export const APP_URL_OUTPUT = "CtxPipeOutputsAppUrlD312BE55"
 
 export interface Answer {

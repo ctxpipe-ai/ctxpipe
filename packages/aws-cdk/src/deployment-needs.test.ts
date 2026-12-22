@@ -17,9 +17,7 @@ import type { CtxPipeProps, CtxPipeSize } from "./types"
 
 // The vCPUs of the instance types that the sizes use, from the EC2 docs.
 const VCPUS: Record<string, number> = {
-  "t4g.medium": 2,
   "t4g.large": 2,
-  "t4g.xlarge": 4,
   "r7g.large": 2,
   "r7g.xlarge": 4,
 }
@@ -168,7 +166,8 @@ describe("deploymentNeeds", () => {
       expect(quota("L-1216C47A")).toBe(
         launchTemplateInstanceTypes(template).reduce(
           (sum, type) => sum + (VCPUS[type] ?? Number.NaN),
-          0,
+          // At most 10 agent tasks, two on each m8g.large of 2 vCPUs.
+          10,
         ),
       )
       expect(quota("L-F678F1CE")).toBe(
@@ -205,6 +204,7 @@ describe("deploymentNeeds", () => {
       },
       network: {
         vpc: existingVpc(stack),
+        agentSubnetCidr: "10.1.80.0/23",
         privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
       },
       modelProvider: { kind: "bedrock" },
@@ -332,72 +332,25 @@ describe("deploymentNeeds", () => {
     ])
   })
 
-  it("counts no sandbox host when it is off", () => {
-    const props = (enabled: boolean): CtxPipeProps => ({
-      customDomain: domain,
-      modelProvider: { kind: "bedrock" },
-      sandboxHost: { enabled },
-    })
-    const target = { region: "us-east-1" }
-    const on = deploymentNeeds(props(true), target)
-    const off = deploymentNeeds(props(false), target)
-    const ec2 = (needs: typeof on) =>
-      needs.quotas.find((quota) => quota.quotaCode === "L-1216C47A")?.need
-
-    expect(off.monthlyCostUsd.sandboxHost).toBe(0)
-    expect(off.monthlyCostUsd.total).toBe(
-      on.monthlyCostUsd.total - on.monthlyCostUsd.sandboxHost,
-    )
-    expect(ec2(off)).toBe((ec2(on) ?? 0) - 2)
-  })
-
-  it("prices the sandbox host that the props set", () => {
-    const target = { region: "us-east-1" }
-    const base = deploymentNeeds(
-      { customDomain: domain, modelProvider: { kind: "bedrock" } },
-      target,
-    )
-    const bigger = deploymentNeeds(
-      {
-        customDomain: domain,
-        modelProvider: { kind: "bedrock" },
-        sandboxHost: {
-          instanceType: new ec2.InstanceType("t4g.xlarge"),
-          dockerVolumeSizeGiB: 500,
-        },
-      },
-      target,
-    )
-
-    // t4g.xlarge is $0.1344 an hour; the volumes are 500 + 16 GiB of gp3.
-    expect(bigger.monthlyCostUsd.sandboxHost).toBe(
-      Math.round(0.1344 * 730 + 516 * 0.08),
-    )
-    expect(bigger.monthlyCostUsd.sandboxHost).toBeGreaterThan(
-      base.monthlyCostUsd.sandboxHost,
-    )
-    // m7g.medium has 1 vCPU; the t4g.medium of `small` has 2.
-    const ec2Need = (needs: typeof base) =>
-      needs.quotas.find((quota) => quota.quotaCode === "L-1216C47A")?.need
-    const oneVcpu = deploymentNeeds(
-      {
-        customDomain: domain,
-        modelProvider: { kind: "bedrock" },
-        sandboxHost: { instanceType: new ec2.InstanceType("m7g.medium") },
-      },
-      target,
-    )
-    expect(ec2Need(oneVcpu)).toBe((ec2Need(base) ?? 0) - 1)
-    expect(() =>
+  it("prices the instances of the agent pool, two tasks on each one", () => {
+    const cost = (agentPoolSize?: number) =>
       deploymentNeeds(
         {
           customDomain: domain,
           modelProvider: { kind: "bedrock" },
-          sandboxHost: { instanceType: new ec2.InstanceType("x2gd.xlarge") },
+          agentPoolSize,
         },
-        target,
-      ),
-    ).toThrow(/no price for x2gd\.xlarge/)
+        { region: "us-east-1" },
+      ).monthlyCostUsd.agentSandboxes
+
+    // Agent Vault alone: 0.25 vCPU and 2 GiB on Fargate.
+    expect(cost(0)).toBe(Math.round((0.25 * 0.04048 + 2 * 0.004445) * 730))
+    // An m8g.large with the Managed Instances fee, and its 80 GiB volume.
+    const instance = 0.100536 * 730 + 80 * 0.08
+    expect(cost()).toBe(cost(1))
+    expect(Math.abs(cost(1) - cost(0) - instance)).toBeLessThanOrEqual(1)
+    expect(cost(2)).toBe(cost(1))
+    expect(Math.abs(cost(3) - cost(0) - 2 * instance)).toBeLessThanOrEqual(1)
   })
 
   it("calls no Bedrock model with an OpenAI-compatible provider", () => {

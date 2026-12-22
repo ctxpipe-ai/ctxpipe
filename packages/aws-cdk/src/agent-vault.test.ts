@@ -5,13 +5,14 @@ import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
 import * as s3 from "aws-cdk-lib/aws-s3"
 import { describe, expect, it } from "vitest"
 
+import { CtxPipe } from "./ctxpipe"
 import {
   AGENT_VAULT_IMAGE,
   AgentVaultConstruct,
 } from "./internal/agent-vault-construct"
 import { AGENT_VAULT_RATE_LIMIT_ENV } from "./internal/agent-vault-limits"
 import { NetworkingConstruct } from "./internal/networking-construct"
-import { existingVpc } from "./test-fixtures"
+import { existingVpc, TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 import type { CtxPipeNetworkProps } from "./types"
 
 type Rule = {
@@ -26,7 +27,8 @@ type Rule = {
 /** Agent Vault alone, with a stand-in for the network of the agent tasks. */
 function synth(
   network?: (stack: cdk.Stack) => CtxPipeNetworkProps,
-  networkAllowlist?: string[],
+  networkAllowlist: string[] = [],
+  vaultSubnetCidr = "10.1.9.0/28",
 ) {
   const stack = new cdk.Stack(new cdk.App(), "TestStack", {
     env: { account: "123456789012", region: "us-east-1" },
@@ -53,6 +55,11 @@ function synth(
       taskSecurityGroup,
       configBucket: new s3.Bucket(stack, "Config"),
       s3EndpointId: "vpce-1",
+      vaultSubnet: new ec2.Subnet(stack, "VaultSubnet", {
+        vpcId: networking.vpc.vpcId,
+        availabilityZone: "us-east-1a",
+        cidrBlock: vaultSubnetCidr,
+      }),
     },
     networkAllowlist,
   }).resources
@@ -160,6 +167,7 @@ describe("Agent Vault", () => {
       NetworkConfiguration: {
         AwsvpcConfiguration: Match.objectLike({
           AssignPublicIp: "DISABLED",
+          Subnets: [{ Ref: Match.stringLikeRegexp("^VaultSubnet") }],
           SecurityGroups: [
             {
               "Fn::GetAtt": [
@@ -215,6 +223,26 @@ describe("Agent Vault", () => {
     ])
   })
 
+  it.each(["10.1.0.0/16", "10.1.9.8/29", "10.1.9.3", "0.0.0.0/0"])(
+    "refuses the allowlist entry %s, which holds an address of its own subnet",
+    (entry) => {
+      expect(() => synth(undefined, [entry])).toThrow(
+        /overlaps the subnet of Agent Vault/,
+      )
+    },
+  )
+
+  it.each(["172.32.0.0/28", "100.128.0.0/28", "198.51.100.0/28"])(
+    "refuses a subnet that is not private: %s",
+    (cidr) => {
+      expect(() => synth(undefined, [], cidr)).toThrow(/private range/)
+    },
+  )
+
+  it("accepts an entry beside its own subnet, and an IPv6 entry", () => {
+    expect(() => synth(undefined, ["10.1.9.16/28", "fd00::/8"])).not.toThrow()
+  })
+
   it("names the subnet of an existing VPC that has no CIDR", () => {
     expect(() =>
       synth((scope) => ({
@@ -226,5 +254,74 @@ describe("Agent Vault", () => {
         }),
       })),
     ).toThrow(/subnet-private has no IPv4 CIDR/)
+  })
+})
+
+describe("Agent Vault in the complete stack", () => {
+  const app = new cdk.Stack(new cdk.App(), "TestStack", {
+    env: { account: "123456789012", region: "us-east-1" },
+  })
+  new CtxPipe(app, "CtxPipe", {
+    customDomain: testDomain(app),
+    modelProvider: { kind: "bedrock", models: { fast: "openai.gpt-5.5" } },
+    decisionModel: TEST_DECISION_MODEL,
+  })
+  const template = Template.fromStack(app)
+  const groupId = (prefix: string) => {
+    const ids = Object.keys(
+      template.findResources("AWS::EC2::SecurityGroup"),
+    ).filter((id) => id.startsWith(prefix))
+    expect(ids, prefix).toHaveLength(1)
+    return ids[0] as string
+  }
+  const vault = groupId("CtxPipeAgentVaultSecurityGroup")
+  const clients = groupId("CtxPipeAgentVaultClientSecurityGroup")
+
+  it("is admitted by no group but that of the backend and the worker", () => {
+    const admitting = Object.values(
+      template.findResources("AWS::EC2::SecurityGroupIngress"),
+    )
+      .filter((rule) =>
+        JSON.stringify(rule.Properties.SourceSecurityGroupId).includes(vault),
+      )
+      .map((rule) => rule.Properties.GroupId["Fn::GetAtt"][0])
+    expect(new Set(admitting)).toEqual(new Set([clients]))
+    // Nor by a rule that a group holds itself.
+    expect(
+      JSON.stringify(template.findResources("AWS::EC2::SecurityGroup")),
+    ).not.toContain(`"${vault}","GroupId"`)
+  })
+
+  it("carries only its own group, in a subnet that it may not dial", () => {
+    const [service] = Object.entries(
+      template.findResources("AWS::ECS::Service"),
+    )
+      .filter(([id]) => id.startsWith("CtxPipeAgentVault"))
+      .map(([, resource]) => resource)
+    const network = service?.Properties.NetworkConfiguration.AwsvpcConfiguration
+    expect(network.SecurityGroups).toEqual([
+      { "Fn::GetAtt": [vault, "GroupId"] },
+    ])
+    expect(network.Subnets).toHaveLength(1)
+    const subnet =
+      template.findResources("AWS::EC2::Subnet")[network.Subnets[0].Ref]
+    const cidr = subnet?.Properties.CidrBlock
+    expect(cidr).toMatch(/^10\./)
+    const [environment] = Object.entries(
+      template.findResources("AWS::ECS::TaskDefinition"),
+    )
+      .filter(([id]) => id.startsWith("CtxPipeAgentVault"))
+      .map(
+        ([, task]) =>
+          task.Properties.ContainerDefinitions[0].Environment as {
+            Name: string
+            Value: unknown
+          }[],
+      )
+    const allowlist = environment?.find(
+      ({ Name }) => Name === "AGENT_VAULT_NETWORK_ALLOWLIST",
+    )?.Value
+    expect(JSON.stringify(allowlist)).not.toContain(network.Subnets[0].Ref)
+    expect(JSON.stringify(allowlist)).not.toContain(cidr)
   })
 })

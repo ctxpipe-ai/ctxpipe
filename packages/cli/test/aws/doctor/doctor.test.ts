@@ -779,6 +779,7 @@ describe("ctxpipe aws doctor", () => {
         network: {
           vpcId: VPC_ID,
           vpcCidr: "10.20.0.0/16",
+          agentSubnetCidr: "10.20.255.192/26",
           publicSubnets: [
             subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
             subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
@@ -806,6 +807,7 @@ describe("ctxpipe aws doctor", () => {
         network: {
           vpcId: VPC_ID,
           vpcCidr: "10.20.0.0/16",
+          agentSubnetCidr: "10.20.255.192/26",
           publicSubnets: [
             subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
             subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
@@ -846,6 +848,7 @@ describe("ctxpipe aws doctor", () => {
         network: {
           vpcId: VPC_ID,
           vpcCidr: "10.20.0.0/16",
+          agentSubnetCidr: "10.20.255.192/26",
           publicSubnets: [
             {
               id: "subnet-0a1",
