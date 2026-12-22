@@ -175,6 +175,119 @@ test("the plan takes the LLM selection with the cache lookup of the select job",
   assert.equal(planned.selection.llm.change, "renames a UI prop")
 })
 
+// The lookup of the LLM job for the checks that only the LLM stage selected
+// (`factory check --cache-only --added --json`): it keys the checks of the
+// deterministic selection too.
+const addedLookup = (cache = {}) => ({
+  ...selectRecord(),
+  selected: [...selectRecord().selected, check(omitted)],
+  cache: {
+    ...selectRecord().cache,
+    hits: [...selectRecord().cache.hits, hit(omitted, "agent", 9)],
+    quarantined: [],
+    ...cache,
+  },
+})
+const withAdded = (lookup, options = {}) =>
+  planOf({
+    ...options,
+    files: {
+      "llm-selection.json": {
+        ...llmRecord(),
+        selected: [...llmRecord().selected, check(omitted)],
+        omitted: [{ id: backend, lane: "backend", reason: "dropped" }],
+      },
+      ...(lookup && { "added-lookup.json": lookup }),
+      ...options.files,
+    },
+  })
+
+test("a check that only the LLM stage selected reuses the pass of its key", () => {
+  const planned = withAdded(addedLookup())
+  assert.deepEqual(
+    planned.hits.map(({ id, source }) => [id, source]),
+    [
+      [story, "ci"],
+      [lint, "agent"],
+      [omitted, "agent"],
+    ],
+  )
+  assert.deepEqual(planned.ran, [ui, contract, image, latency, addedLatency])
+})
+
+test("a check that only the LLM stage selected runs when no pass has its key, and its pass counts in the next run of the PR", () => {
+  const missed = addedLookup({
+    hits: [],
+    misses: [{ id: omitted, key: key(9), mode: "traced" }],
+  })
+  assert.ok(withAdded(missed).ran.includes(omitted))
+  const entry = (n) => ({
+    id: omitted,
+    key: key(n),
+    run: "1",
+    createdAt: "2026-10-28T10:00:00Z",
+  })
+  assert.ok(
+    !withAdded(missed, { store: store([entry(9)]) }).ran.includes(omitted),
+  )
+  // An input of the check changed, so its key changed: the old pass is no hit.
+  assert.ok(
+    withAdded(missed, { store: store([entry(1)]) }).ran.includes(omitted),
+  )
+})
+
+test("the lookup of the LLM job changes no check that the select job looked up", () => {
+  // The LLM job gives a hit for a check that the select job missed.
+  const planned = withAdded(
+    addedLookup({ hits: [hit(ui, "agent", 5), hit(omitted, "agent", 9)] }),
+  )
+  assert.ok(planned.ran.includes(ui))
+  assert.deepEqual(
+    planned.hits.map(({ id }) => id),
+    [story, lint, omitted],
+  )
+})
+
+test("without a valid lookup of the LLM job, each check that only the LLM stage selected runs", () => {
+  for (const lookup of [
+    undefined,
+    { ...addedLookup(), cache: undefined },
+    { ...addedLookup(), selected: "all" },
+  ])
+    assert.ok(withAdded(lookup).ran.includes(omitted))
+  const planned = withAdded(undefined, {
+    files: { "added-lookup-cause.txt": "the lookup did not finish" },
+  })
+  assert.ok(
+    planned.selection.notes.some((note) =>
+      note.includes("the lookup did not finish"),
+    ),
+  )
+})
+
+test("a check that only the LLM stage selected takes no pass that the pin refuses or that the quarantine holds", () => {
+  const refused = plan({
+    config: { ...config(), acceptAgentResults: false },
+    inputs: inputs({
+      "mode.json": { mode: "select", reason: "gate" },
+      "selection.json": selectRecord(),
+      "llm-selection.json": {
+        ...llmRecord(),
+        selected: [...llmRecord().selected, check(omitted)],
+      },
+      "added-lookup.json": addedLookup(),
+    }),
+    needs,
+    store: store(),
+  })
+  assert.ok(refused.ran.includes(omitted))
+  assert.ok(
+    withAdded(addedLookup(), { store: store([], [key(9)]) }).ran.includes(
+      omitted,
+    ),
+  )
+})
+
 test("a failed LLM job, an invalid LLM record or a provider fallback runs the deterministic selection and fails the gate", () => {
   for (const [files, cause] of [
     [
