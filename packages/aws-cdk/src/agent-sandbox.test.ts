@@ -199,7 +199,7 @@ describe("the brokers of the agent tasks", () => {
   const others = ["Ui", "Codesearch", "Migrate"]
 
   it("are the backend and the worker only: the same settings and the owner password", () => {
-    const { id, properties } = agentTask()
+    const { id } = agentTask()
     const ref = (prefix: string, type: string) => one(template, type, prefix).id
     for (const name of ["Backend", "Worker"]) {
       const env = Object.fromEntries(
