@@ -6,8 +6,10 @@ import type * as ec2 from "aws-cdk-lib/aws-ec2"
 import type * as ecs from "aws-cdk-lib/aws-ecs"
 import type * as efs from "aws-cdk-lib/aws-efs"
 import type * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
+import type * as iam from "aws-cdk-lib/aws-iam"
 import type * as rds from "aws-cdk-lib/aws-rds"
 import type * as route53 from "aws-cdk-lib/aws-route53"
+import type * as s3 from "aws-cdk-lib/aws-s3"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import type { IDependable } from "constructs"
 
@@ -193,6 +195,90 @@ export interface SandboxHostResources {
   /** The generated owner password that backend and worker log in with. */
   readonly agentVaultOwnerSecret: secretsmanager.Secret
   readonly alarms: cloudwatch.Alarm[]
+}
+
+/**
+ * The agent sandboxes (ADR-082): each chat or ingest session in an ECS task
+ * of its own, in a Nitro sandbox. The brokers are the backend and the worker.
+ * `CtxPipe` makes the parts in this order: the task definitions of the
+ * services (their roles are the broker roles), the network, Agent Vault, the
+ * agent tasks. Then it gives the two brokers their rights and settings.
+ */
+export interface AgentSandboxNetworkConstructProps {
+  readonly networking: NetworkingResources
+  /** The task roles of the backend and the worker: only their presigned URLs pass the S3 endpoint. */
+  readonly brokerRoles: readonly iam.IRole[]
+  /** The IPv4 CIDR of the agent task subnet: a free range of the VPC. */
+  readonly taskSubnetCidr: string
+}
+
+export interface AgentSandboxNetworkResources {
+  /** The agent task subnet: no default route. In the zone of `instanceSubnet`. */
+  readonly taskSubnetId: string
+  /**
+   * The first private subnet of the stack, for the Managed Instances. ECS
+   * gives a task its interface in the zone of its instance.
+   */
+  readonly instanceSubnet: ec2.ISubnet
+  /**
+   * The group of the agent tasks: nothing in; out only 443 to S3. Agent Vault
+   * adds the rule to its endpoint.
+   */
+  readonly taskSecurityGroup: ec2.SecurityGroup
+  /** The config objects and the start markers of the agent tasks. */
+  readonly configBucket: s3.Bucket
+  /** The S3 gateway endpoint of the agent task subnet. */
+  readonly s3EndpointId: string
+}
+
+export interface AgentVaultConstructProps {
+  readonly networking: NetworkingResources
+  readonly sandboxNetwork: AgentSandboxNetworkResources
+}
+
+export interface AgentVaultResources {
+  readonly service: ecs.FargateService
+  /** `AGENT_VAULT_ADDR`: the API, for the backend and the worker. */
+  readonly apiUrl: string
+  /** `AGENT_VAULT_SANDBOX_PROXY_HOST`: the endpoint in the agent task subnet. */
+  readonly proxyHost: string
+  /**
+   * The backend and the worker join it: the clients of the API, and the only
+   * targets of the callbacks of the sandboxes (3000, 14330 and the ephemeral
+   * ports). Its members also reach each other on 14330 (the channel hop).
+   */
+  readonly clientSecurityGroup: ec2.SecurityGroup
+  /** `AGENT_VAULT_OWNER_PASSWORD`: the whole secret string. */
+  readonly ownerSecret: secretsmanager.Secret
+}
+
+export interface AgentTasksConstructProps {
+  readonly networking: NetworkingResources
+  readonly sandboxNetwork: AgentSandboxNetworkResources
+  readonly defaultImageTag: string
+}
+
+export interface AgentTasksResources {
+  /** The cluster of the agent tasks only. */
+  readonly cluster: ecs.Cluster
+  readonly capacityProviderName: string
+  /** The family: the rights of the brokers name each revision of it. */
+  readonly taskFamily: string
+  /** The revision of this deploy: `arn:…:task-definition/<family>:<n>`. */
+  readonly taskDefinitionArn: string
+  /** It only pulls the image: it has no right of its own. */
+  readonly executionRole: iam.IRole
+  /**
+   * At a delete of the stack, it stops the agent tasks after the brokers are
+   * gone: the services of the brokers depend on it.
+   */
+  readonly cleanup: IDependable
+}
+
+/** What `grantAgentBroker(role, target)` needs (`agent-broker-rights.ts`). */
+export interface AgentBrokerTarget {
+  readonly tasks: AgentTasksResources
+  readonly network: AgentSandboxNetworkResources
 }
 
 export interface KnowledgeStoreResources {
