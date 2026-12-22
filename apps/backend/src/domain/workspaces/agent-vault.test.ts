@@ -173,21 +173,21 @@ describe("openRunVault with unmatchedHosts deny", () => {
 })
 
 /**
- * The access of a hosted AgentCore backend, as `agentVaultAccess` reads it
+ * The access of a hosted backend, as `agentVaultAccess` reads it
  * from the environment, with the DNS answers of the test (`answers`, by
  * host name; each other name resolves to a public address).
  */
-function agentCoreAccess(
+function hostedAccess(
   address: string,
   answers: Record<string, string[]> = {},
 ): AgentVaultAccess {
   const access = agentVaultAccess({
     AGENT_VAULT_ADDR: address,
     AGENT_VAULT_OWNER_PASSWORD: "owner-password",
-    SANDBOX_PROVIDER: "agentcore",
+    SANDBOX_PROVIDER: "nitro",
     SANDBOX_CALLBACK_HOST: "backend.ctxpipe.test",
   })
-  if (!access?.hosted) throw new Error("No AgentCore access")
+  if (!access?.hosted) throw new Error("No hosted access")
   return {
     ...access,
     proxyHost: "10.0.0.1",
@@ -214,14 +214,14 @@ const plainGitEgress = (host: string, port?: number) => ({
   bridge: { url: "https://api.ctxpipe.test/ingest/tools", token: "bridge" },
 })
 
-describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
+describe("run vault rules on hosted (CTX-1287)", () => {
   it("refuses a plain git host that resolves to a private address, before a vault exists", async () => {
     const address = "http://agent-vault-private-git.test"
     const calls = agentVault(address, () =>
       HttpResponse.json({ unmatched_host_policy: "deny" }),
     )
     const opened = openRunVault({
-      access: agentCoreAccess(address, { "git.example.test": ["10.20.64.5"] }),
+      access: hostedAccess(address, { "git.example.test": ["10.20.64.5"] }),
       runKey: `test:${crypto.randomUUID()}`,
       rules: ingestCredentialRules(plainGitEgress("git.example.test"), [], {
         fetchSource: true,
@@ -249,7 +249,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
       )
       await expect(
         openRunVault({
-          access: agentCoreAccess(address),
+          access: hostedAccess(address),
           runKey: `test:${crypto.randomUUID()}`,
           rules: ingestCredentialRules(
             plainGitEgress("git.example.test", port),
@@ -268,7 +268,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
     const calls = agentVault(address, () =>
       HttpResponse.json({ unmatched_host_policy: "deny" }),
     )
-    const access = agentCoreAccess(address)
+    const access = hostedAccess(address)
     const runKey = `test:${crypto.randomUUID()}`
     await setRunVaultRules(access, runKey, [
       ...githubCredentialRules("ghs_test"),
@@ -306,7 +306,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
     const calls = agentVault(address, () =>
       HttpResponse.json({ unmatched_host_policy: "deny" }),
     )
-    const access = agentCoreAccess(address)
+    const access = hostedAccess(address)
     await expect(
       setRunVaultRules(
         {
@@ -330,7 +330,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
     )
     await expect(
       openRunVault({
-        access: agentCoreAccess(address),
+        access: hostedAccess(address),
         runKey: `test:${crypto.randomUUID()}`,
         rules: [],
         unmatchedHosts: "passthrough",
@@ -396,7 +396,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
   it("knows the backend's own callback name under the VPC DNS suffix only for a local address", () => {
     const access = agentVaultAccess({
       AGENT_VAULT_ADDR: "http://agent-vault.test",
-      SANDBOX_PROVIDER: "agentcore",
+      SANDBOX_PROVIDER: "nitro",
       SANDBOX_CALLBACK_DNS_SUFFIX: "us-west-2.compute.internal",
     })
     const isCallbackHost = access?.hosted?.isCallbackHost

@@ -1,6 +1,6 @@
 # ADR-049: Self-host chat sandboxes: stock Docker on DinD and an EC2 host
 
-**Status:** Accepted for Docker Compose; the AWS CDK part is superseded by [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) decision 14 (2026-12-22, see the end) | **Date:** 2026-10-05 (credentials: 2026-10-08) | **Tags:** sandbox, self-host, docker, compose, aws-cdk, security
+**Status:** Accepted for Docker Compose; the AWS CDK part is superseded by [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) decision 14 (2026-12-22, see the end), and ADR-082 also replaces the AgentCore amendment of 2026-11-10, whose code CTX-2094 deleted | **Date:** 2026-10-05 (credentials: 2026-10-08) | **Tags:** sandbox, self-host, docker, compose, aws-cdk, security
 
 ## Context
 

@@ -13,7 +13,6 @@ import {
   CHAT_SANDBOX_RETENTION_MS,
   shouldDestroyJobSandbox,
 } from "./chat-lifecycle.js"
-import { poolRowDueAt } from "./chat-sandbox-pool.js"
 import { postgresSandboxLocks } from "./sandbox-lock-store.js"
 import { destroyDetachedProviderSandbox } from "./sandbox-provider.js"
 import {
@@ -195,25 +194,16 @@ const basesLast = (rows: SandboxInstanceRecord[]) => [
 /**
  * Delete each sandbox that a deleted organization left (its delete keeps the
  * Workspaces and their sandbox rows). No lock: the lock rows need the
- * organization row, and nothing can start a turn, a write or a new pool fill
- * for the organization. A pool fill that was in flight at the delete keeps
- * its row until its lease ends, because the fill writes its row again. A row
- * that is kept or that failed stays for the next sweep.
+ * organization row, and nothing can start a turn or a write for the
+ * organization. A row that is kept or that failed stays for the next sweep.
  */
 export async function destroyDeletedOrgSandboxes(
   orgId: string,
-  now: Date,
 ): Promise<{ deleted: number; left: number }> {
   assertNotInOrgDbContext()
   const rows = await withOrgDbContext(orgId, () => listSandboxInstances({}))
   let deleted = 0
   for (const row of basesLast(rows)) {
-    if (
-      row.kind === "pool" &&
-      row.state === "building" &&
-      poolRowDueAt(row) > now.getTime()
-    )
-      continue
     try {
       if (await destroyStoredSandbox(row)) deleted += 1
     } catch (error) {

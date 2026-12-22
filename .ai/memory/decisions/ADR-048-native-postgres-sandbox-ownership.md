@@ -1,6 +1,6 @@
 # ADR-048: Conversation sandboxes: stock providers, Postgres ownership, git as durable state
 
-**Status:** Accepted (revised 2026-10-02; amended 2026-10-13 by [ADR-051](ADR-051-mcp-read-surface.md) and [ADR-052](ADR-052-ingestion-sandbox-skills-patches.md); amended 2026-11-10 for AgentCore and 2026-11-12 for the removal of Vercel; amended 2026-12-22 for AWS CDK on Nitro, see the end) | **Date:** 2026-09-09 | **Tags:** tanstack, postgres, sandbox, chat
+**Status:** Accepted (revised 2026-10-02; amended 2026-10-13 by [ADR-051](ADR-051-mcp-read-surface.md) and [ADR-052](ADR-052-ingestion-sandbox-skills-patches.md); amended 2026-11-10 for AgentCore and 2026-11-12 for the removal of Vercel; amended 2026-12-22 for AWS CDK on Nitro, see the end; [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) replaces the AgentCore parts, and CTX-2094 deleted their code) | **Date:** 2026-09-09 | **Tags:** tanstack, postgres, sandbox, chat
 
 ## Context
 

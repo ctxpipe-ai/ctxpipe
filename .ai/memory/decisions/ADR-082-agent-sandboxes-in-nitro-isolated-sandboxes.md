@@ -1,6 +1,6 @@
 # ADR-082: Agent sandboxes in Nitro isolated sandboxes
 
-**Status:** Accepted 2026-12-12 (amended 2026-12-22: self-host on AWS runs on Nitro too, decision 14) | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
+**Status:** Accepted 2026-12-12 (amended 2026-12-22: self-host on AWS runs on Nitro too, decision 14; CTX-2094 deleted the AgentCore provider, the shim follows) | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
 
 Ticket: [CTX-2076](https://linear.app/ctxpipe/issue/CTX-2076).
 
@@ -114,7 +114,7 @@ A session starts on a task that is already up, so that it does not wait for the 
   - It fails a session that no sandbox row names 5 minutes after its claim, when its channel does not answer. So a broker that stops while it creates the sandbox leaves no session behind. A long clone keeps its session, because its broker answers.
   - It deletes a channel row that has no pool row after 10 minutes.
 - **A pool task has a deadline of its own.** It reads the expiry from its config URL (`X-Amz-Date` and `X-Amz-Expires`), and it exits at that time if no claim came.
-- **One release, one pool.** The deploy gives each broker the ARN of the task definition with its revision. The broker starts that revision, and it writes the ARN in the pool row and in the wait. It counts and claims only pool tasks of its own ARN, so during a deploy no session gets the agent image of the other release. The limit of decision 8 counts the tasks of all revisions. It counts a wait and the task that started for it as one place, and it keeps the place of a session that waits. The sweep stops a `ready` task of another revision 10 minutes after its start, and the task keeps its place until ECS accepts its stop. A broker of the version before this rule records no ARN and starts the latest revision: a broker takes such a task into its pool when ECS shows that the task has its own revision.
+- **One release, one pool.** The deploy gives each broker the ARN of the task definition with its revision. The broker starts that revision, and it writes the ARN in the pool row and in the wait. It counts and claims only pool tasks of its own ARN, so during a deploy no session gets the agent image of the other release. The limit of decision 8 counts the tasks of all revisions. It counts a wait and the task that started for it as one place, and it keeps the place of a session that waits. The sweep stops a `ready` task of another revision 10 minutes after its start, and the task keeps its place until ECS accepts its stop.
 - **The pool size** is a deploy setting. The default is 1 (the ruling). The floor (one m8g.large) holds 2 tasks of this size, so a pool of 2 fits the floor too; its cost is in the cost section.
 - A pool task whose config URL nears its end is stopped and replaced, 10 minutes before the expiry (decision 6).
 - The index runs keep the `RunTask` env path of ADR-081.

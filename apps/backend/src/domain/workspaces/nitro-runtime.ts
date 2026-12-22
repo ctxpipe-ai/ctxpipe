@@ -22,8 +22,8 @@ type NitroRuntime = {
   channel: NitroChannel
   vaultAccess: AgentVaultAccess
   /**
-   * The provider of the chat sessions. Each command runs as node, as on
-   * AgentCore; a root command uses the channel handle of the session.
+   * The provider of the chat sessions. Each command runs as node; a root
+   * command uses the channel handle of the session.
    */
   chatProvider: SandboxProvider
   /** The same for the ingest sessions, which have a lower task limit. */

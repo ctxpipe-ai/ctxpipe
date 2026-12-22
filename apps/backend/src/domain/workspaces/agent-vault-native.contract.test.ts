@@ -403,7 +403,7 @@ ${fetchStatus("http://example.com/")}
   )
 
   it(
-    "on AgentCore, a host that a customer names reaches only port 443, also when its DNS points at the backend at connect time; the callback rules still work (CTX-1287)",
+    "on hosted, a host that a customer names reaches only port 443, also when its DNS points at the backend at connect time; the callback rules still work (CTX-1287)",
     { timeout: 240_000 },
     async () => {
       // The upstream's address is in Agent Vault's network allowlist, as the
@@ -416,11 +416,11 @@ ${fetchStatus("http://example.com/")}
         const { upstream, backend } = fixture
         const env = {
           AGENT_VAULT_ADDR: fixture.access.address,
-          SANDBOX_PROVIDER: "agentcore",
+          SANDBOX_PROVIDER: "nitro",
           SANDBOX_CALLBACK_HOST: backend,
         }
         const fromEnv = agentVaultAccess(env)
-        if (!fromEnv?.hosted) throw new Error("No AgentCore access")
+        if (!fromEnv?.hosted) throw new Error("No hosted access")
         const access = {
           ...fixture.access,
           hosted: {
@@ -447,7 +447,7 @@ ${fetchStatus("http://example.com/")}
           rules,
           unmatchedHosts: "deny",
         })
-        // Outside AgentCore, a rule with no port matches each port: the
+        // Outside hosted, a rule with no port matches each port: the
         // same host then reaches the backend's port.
         const unpinned = await openRunVault({
           access: fixture.access,

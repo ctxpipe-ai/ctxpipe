@@ -40,7 +40,7 @@ ctxpipe is a job engine over **Workspaces**. An organization's portable knowledg
 
 ## Sandboxes
 
-- **Hosted:** Amazon Bedrock AgentCore Runtime, one microVM session for each conversation or ingest shard. A new sandbox starts from git: the Workspace commit, then the conversation's session branch ([ADR-048](../decisions/ADR-048-native-postgres-sandbox-ownership.md), amendments 2026-11-10 and 2026-11-12). Vercel Sandbox ran hosted chat until CTX-1220.
+- **Hosted:** one isolated ECS task (Nitro) for each conversation or ingest shard ([ADR-082](../decisions/ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md)). A new sandbox starts from git: the Workspace commit, then the conversation's session branch ([ADR-048](../decisions/ADR-048-native-postgres-sandbox-ownership.md), amendments 2026-11-10 and 2026-11-12). Vercel Sandbox ran hosted chat until CTX-1220, and Amazon Bedrock AgentCore until CTX-2094.
 - **Self-host on Docker Compose:** stock TanStack `dockerSandbox` on a DinD sidecar. See [ADR-049](../decisions/ADR-049-self-host-chat-sandbox-stock-docker.md). Containers and snapshot images are cleaned up so the host never fills its disk *(ticket 03)*.
 - **Self-host on AWS CDK:** a Nitro isolated ECS task for each conversation or ingest shard. See [ADR-082](../decisions/ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) decision 14.
 - **Isolation** is what stock TanStack sandbox policy supports (`commands`, `capabilities.fileWrite/network`, `default`). No custom quotas, egress proxy, or patched providers *(ticket 01)*.

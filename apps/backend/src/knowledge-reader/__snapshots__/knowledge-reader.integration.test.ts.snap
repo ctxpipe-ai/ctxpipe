@@ -5,8 +5,8 @@ exports[`the plane reader through the MCP tools > the output of both tools keeps
   "hits": [
     {
       "createdAt": "string",
-      "endLine": "number",
       "kind": "string",
+      "lines": "string",
       "linked": [
         {
           "ref": "string",
@@ -16,9 +16,7 @@ exports[`the plane reader through the MCP tools > the output of both tools keeps
       ],
       "ref": "string",
       "score": "number",
-      "snippet": "string",
-      "source": "string",
-      "startLine": "number",
+      "text": "string",
       "title": "string",
       "updatedAt": "string",
     },

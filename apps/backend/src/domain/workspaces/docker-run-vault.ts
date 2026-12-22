@@ -111,16 +111,11 @@ function runGithubRules(input: {
   conversationId: string
   label: string
   revision: WorkspaceRevision
-  workspaceRepositoryOnly?: boolean
 }) {
   return {
     mint: async () => {
       const connectionId = input.revision.remote.connectionId
-      const names = input.workspaceRepositoryOnly
-        ? [
-            workspaceChatGithubRepository(input.revision.remote.url) ?? [],
-          ].flat()
-        : await workspaceGithubReadScope(input.orgId, input.revision)
+      const names = await workspaceGithubReadScope(input.orgId, input.revision)
       const token =
         connectionId && names.length > 0
           ? await recordedRunGitToken({
@@ -163,13 +158,6 @@ export async function openDockerRunVault(input: {
   /** Defaults to the deployment's (`AGENT_VAULT_ADDR`). */
   access?: AgentVaultAccess
   /**
-   * What the proxy does with a host that no rule names. `deny` closes the
-   * sandbox's egress to the rules (hosted AgentCore, ADR-049 amendment).
-   */
-  unmatchedHosts?: "passthrough" | "deny"
-  /** Read only the Workspace repository, not the linked ones (a pool fill). */
-  workspaceRepositoryOnly?: boolean
-  /**
    * `lazy`: the vault opens with no GitHub rule, and `github` mints the
    * token and adds its rules on first use (CTX-1322). A prepare that runs no
    * Git network command then mints and revokes nothing.
@@ -188,7 +176,6 @@ export async function openDockerRunVault(input: {
       access,
       runKey: `${input.conversationId}:${input.label}`,
       rules: lazy ? [] : await githubRules.mint(),
-      ...(input.unmatchedHosts ? { unmatchedHosts: input.unmatchedHosts } : {}),
     })
     let github: Promise<void> | undefined
     return {
