@@ -29,12 +29,17 @@ import {
   initDb,
   withOrgDbContext,
 } from "../../db/client.js"
-import { agentSandboxPoolTasks } from "../../db/schema/agent_sandbox_pool.js"
+import {
+  agentSandboxPoolTasks,
+  agentSandboxWaits,
+} from "../../db/schema/agent_sandbox_pool.js"
 import { organizations } from "../../db/schema/auth.js"
 import { sandboxChannels } from "../../db/schema/sandbox-channels.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
 import {
+  addPoolWait,
+  insertStartingPoolTasks,
   markPoolSessionRecorded,
   markPoolTaskFailing,
   markPoolTaskHandedOff,
@@ -53,6 +58,7 @@ import type { NitroChannel } from "./nitro-channel.js"
 import { type AgentConfig, agentConfigSchema } from "./nitro-contract.js"
 import {
   channelRunKey,
+  type NitroTarget,
   nitroSandboxProvider,
   nitroTarget,
   poolTick,
@@ -85,6 +91,9 @@ const s3Host = `https://${bucket}.s3.${region}.amazonaws.com`
 const vaultAddress = "http://agent-vault.test:14321"
 const amzJson = { "content-type": "application/x-amz-json-1.1" }
 const caPem = "-----BEGIN CERTIFICATE-----\nMIIBtest\n-----END CERTIFICATE-----"
+/** A revision of the agent task definition, as a deploy gives it. */
+const revision = (n: number) =>
+  `arn:aws:ecs:${region}:123456789012:task-definition/agent-session:${n}`
 const noSuchKey = readFileSync(
   resolve(__dirname, "recordings/s3/getobject-nosuchkey.xml"),
   "utf8",
@@ -114,6 +123,8 @@ type FakeTask = {
   status: "PROVISIONING" | "RUNNING" | "STOPPED"
   exitCode?: number
   env: Record<string, string>
+  /** The ARN of the task definition that RunTask named. */
+  definition?: string
   /** The config that the fake agent read. */
   config?: AgentConfig
   /** The fake agent does not poll. */
@@ -161,6 +172,8 @@ let describeFailsWithout: string | undefined
 let vaultDeleteErrors = 0
 let configDeleteErrors = 0
 let listTasksErrors = 0
+/** ECS answers each StopTask with 500. */
+let stopTaskFails = false
 let credentialHours = 6
 let taskCount = 0
 
@@ -178,6 +191,7 @@ function describedTask(task: FakeTask) {
   return {
     ...recorded,
     taskArn: task.arn,
+    taskDefinitionArn: task.definition ?? recorded?.taskDefinitionArn,
     // Epoch seconds, as ECS gives it; no value when the task has none.
     createdAt: task.createdAt,
     containers: task.noAgentContainer
@@ -276,6 +290,7 @@ useMswServer(
         ]),
       )
       const task = startFakeTask(env)
+      task.definition = String(body.taskDefinition)
       return HttpResponse.json(
         { failures: [], tasks: [describedTask(task)] },
         { headers: amzJson },
@@ -316,6 +331,12 @@ useMswServer(
       )
     }
     if (action === "StopTask") {
+      // Written by hand: a failure of ECS.
+      if (stopTaskFails)
+        return HttpResponse.json(
+          { __type: "ServerException", message: "Service unavailable" },
+          { status: 500, headers: amzJson },
+        )
       const task = ecs.tasks.get(String(body.task))
       ecs.stopped.push(String(body.task))
       if (task) task.status = "STOPPED"
@@ -508,9 +529,13 @@ const vaultAccess = {
   ownerPassword: async () => "owner-password",
 }
 
-function provider(channel: NitroChannel, ingest = false) {
+function provider(
+  channel: NitroChannel,
+  ingest = false,
+  target = nitroTarget(),
+) {
   return nitroSandboxProvider({
-    target: nitroTarget(),
+    target,
     channel,
     vaultAccess,
     ingest,
@@ -587,9 +612,10 @@ async function startedBefore(id: string | undefined, ms: number) {
 /** Runs the pool loop until `done` holds, at most 10 s. */
 async function tickUntil(
   done: () => Promise<boolean> | boolean,
+  target?: NitroTarget,
 ): Promise<void> {
   for (const until = Date.now() + 10_000; Date.now() < until;) {
-    await poolTick(nitroTarget())
+    await poolTick(target ?? nitroTarget())
     if (await done()) return
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
@@ -622,11 +648,14 @@ async function limitOrg() {
 }
 
 /** Runs the pool loop in the background while `work` runs. */
-async function withPoolLoop<T>(work: () => Promise<T>): Promise<T> {
+async function withPoolLoop<T>(
+  work: () => Promise<T>,
+  target?: NitroTarget,
+): Promise<T> {
   let running = true
   const loop = (async () => {
     while (running) {
-      await poolTick(nitroTarget())
+      await poolTick(target ?? nitroTarget())
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
   })()
@@ -687,13 +716,14 @@ describe("nitro sandbox provider (Postgres)", () => {
     vaultDeleteErrors = 0
     configDeleteErrors = 0
     listTasksErrors = 0
+    stopTaskFails = false
     for (const [name, value] of Object.entries({
       AWS_REGION: region,
       AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: "/v2/credentials/test",
       AWS_CONFIG_FILE: "/nonexistent/aws-config",
       AWS_SHARED_CREDENTIALS_FILE: "/nonexistent/aws-credentials",
       AGENT_SANDBOX_CLUSTER: "agent-sessions",
-      AGENT_SANDBOX_TASK_FAMILY: "agent-session",
+      AGENT_SANDBOX_TASK_DEFINITION: revision(7),
       AGENT_SANDBOX_BUCKET: bucket,
       AGENT_SANDBOX_CAPACITY_PROVIDER: "index-runs-nitro",
       AGENT_SANDBOX_SUBNET: "subnet-0agent",
@@ -730,7 +760,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     const [row] = await rows()
     expect(body).toEqual({
       cluster: "agent-sessions",
-      taskDefinition: "agent-session",
+      taskDefinition: revision(7),
       count: 1,
       capacityProviderStrategy: [{ capacityProvider: "index-runs-nitro" }],
       networkConfiguration: {
@@ -1256,6 +1286,201 @@ describe("nitro sandbox provider (Postgres)", () => {
       `${first?.taskKey}/config.json`,
     )
     expect((await claimedRow(handle.id))?.taskArn).not.toBe(first?.taskArn)
+  })
+
+  it("keeps the tasks of two releases apart while both run", async () => {
+    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "0")
+    const broker = (n: number) => {
+      vi.stubEnv("AGENT_SANDBOX_TASK_DEFINITION", revision(n))
+      const target = nitroTarget()
+      return {
+        target,
+        sessions: provider(fakeChannel(), false, target),
+      }
+    }
+    const before = broker(7)
+    const after = broker(8)
+    before.target.poolSize = 1
+    await tickUntil(async () => (await readyRows()).length === 1, before.target)
+    const [readyBefore] = await readyRows()
+
+    // The new release waits: the ready task of the old one is not for it,
+    // and the old release starts no task for its wait.
+    const created = after.sessions.create({})
+    await vi.waitFor(async () =>
+      expect(await getSystemDb().select().from(agentSandboxWaits)).toHaveLength(
+        1,
+      ),
+    )
+    await poolTick(before.target)
+    expect(await rows()).toHaveLength(1)
+
+    const handle = await withPoolLoop(() => created, after.target)
+    expect((await claimedRow(handle.id))?.taskDefinition).toBe(revision(8))
+    expect(await readyRows()).toEqual([readyBefore])
+
+    // The old release still claims its own task.
+    const old = await before.sessions.create({})
+    expect((await claimedRow(old.id))?.id).toBe(readyBefore?.id)
+    expect(ecs.runTaskBodies.map((body) => body.taskDefinition)).toEqual([
+      revision(7),
+      revision(8),
+    ])
+  })
+
+  it("counts a session of another release once, and keeps the place of a session that waits", async () => {
+    const waitsSince = new Date(Date.now() - 60_000)
+    const release = (n: number) => ({
+      wait: () =>
+        addPoolWait({
+          taskDefinition: revision(n),
+          ingest: false,
+          limit: 10,
+          ingestLimit: 8,
+          waitsSince,
+        }),
+      start: (poolSize: number) =>
+        insertStartingPoolTasks({
+          taskDefinition: revision(n),
+          poolSize,
+          limit: 10,
+          waitsSince,
+        }),
+    })
+    const before = release(7)
+    const after = release(8)
+    // Five sessions of the old release, each with its starting task.
+    for (let i = 0; i < 5; i += 1) expect(await before.wait()).not.toBeNull()
+    expect(await before.start(0)).toHaveLength(5)
+
+    // The other five places are free for the new release, and no more.
+    for (let i = 0; i < 5; i += 1) expect(await after.wait()).not.toBeNull()
+    expect(await after.wait()).toBeNull()
+
+    // The pool of the old release takes no place of a waiting session.
+    expect(await before.start(1)).toEqual([])
+    expect(await after.start(1)).toHaveLength(5)
+  })
+
+  it("takes over a task of its revision that a broker without task definitions started", async () => {
+    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "1")
+    await tickUntil(async () => (await readyRows()).length === 1)
+    vi.stubEnv("AGENT_SANDBOX_TASK_DEFINITION", revision(8))
+    await tickUntil(async () => (await readyRows()).length === 2)
+    // The rows as that broker writes them.
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ taskDefinition: null })
+    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "0")
+
+    await poolTick(nitroTarget())
+    expect(
+      (await readyRows()).map((row) => row.taskDefinition).toSorted(),
+    ).toEqual([revision(7), revision(8)])
+
+    const handle = await provider(fakeChannel()).create({})
+    const row = await claimedRow(handle.id)
+    expect(ecs.tasks.get(row?.taskArn ?? "")?.definition).toBe(revision(8))
+    expect(ecs.runTaskBodies).toHaveLength(2)
+  })
+
+  it("keeps an old task of its revision with no recorded task definition when the sweep comes before the pool loop", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ taskDefinition: null })
+    await startedBefore(ready?.id, 11 * 60_000)
+    await sweepAgentTasks(nitroTarget(), {
+      channel: fakeChannel(),
+      vaultAccess,
+    })
+    expect(ecs.stopped).toEqual([])
+    expect((await readyRows()).map((row) => row.taskDefinition)).toEqual([
+      ready?.taskDefinition,
+    ])
+  })
+
+  it("does not stop an old task with no recorded task definition that it cannot read", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ taskDefinition: null })
+    await startedBefore(ready?.id, 11 * 60_000)
+    const task = ecs.tasks.get(ready?.taskArn ?? "")
+    if (task) task.denied = true
+    await sweepAgentTasks(nitroTarget(), {
+      channel: fakeChannel(),
+      vaultAccess,
+    })
+    expect(ecs.stopped).toEqual([])
+    expect(await readyRows()).toHaveLength(1)
+  })
+
+  it("keeps the place of an old task that it cannot read until ECS accepts its stop", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [old] = await readyRows()
+    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "0")
+    vi.stubEnv("AGENT_SANDBOX_TASK_DEFINITION", revision(8))
+    const task = ecs.tasks.get(old?.taskArn ?? "")
+    if (task) task.denied = true
+    await startedBefore(old?.id, 11 * 60_000)
+    const sweep = () =>
+      sweepAgentTasks(nitroTarget(), { channel: fakeChannel(), vaultAccess })
+    stopTaskFails = true
+    await sweep()
+    expect((await rows()).map((row) => row.state)).toEqual(["failing"])
+
+    stopTaskFails = false
+    await sweep()
+    expect(ecs.stopped).toEqual([old?.taskArn])
+    expect(await rows()).toEqual([])
+  })
+
+  it("stops a ready task of another release after 10 minutes, and counts it until then", async () => {
+    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "10")
+    await tickUntil(async () => (await readyRows()).length === 10)
+    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "0")
+    vi.stubEnv("AGENT_SANDBOX_TASK_DEFINITION", revision(8))
+
+    const sweep = () =>
+      sweepAgentTasks(nitroTarget(), { channel: fakeChannel(), vaultAccess })
+    await sweep()
+    expect(ecs.stopped).toEqual([])
+    await expect(provider(fakeChannel()).create({})).rejects.toBeInstanceOf(
+      AgentTaskLimitError,
+    )
+
+    const [old, expiring] = await readyRows()
+    // The task keeps its place while its stop fails, also when its URLs end.
+    stopTaskFails = true
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ urlExpiresAt: new Date(Date.now() + 9 * 60_000) })
+      .where(eq(agentSandboxPoolTasks.id, expiring?.id ?? ""))
+    await poolTick(nitroTarget())
+    expect(await rows()).toHaveLength(10)
+    expect(await readyRows()).toHaveLength(9)
+    await expect(provider(fakeChannel()).create({})).rejects.toBeInstanceOf(
+      AgentTaskLimitError,
+    )
+    stopTaskFails = false
+    await sweep()
+    expect(ecs.stopped).toEqual([expiring?.taskArn])
+
+    stopTaskFails = true
+    await startedBefore(old?.id, 11 * 60_000)
+    await sweep()
+    expect(ecs.stopped).toEqual([expiring?.taskArn])
+    expect(await rows()).toHaveLength(9)
+    expect(await readyRows()).toHaveLength(8)
+
+    stopTaskFails = false
+    await sweep()
+    expect(ecs.stopped).toEqual([expiring?.taskArn, old?.taskArn])
+    const handle = await withPoolLoop(() => provider(fakeChannel()).create({}))
+    expect((await claimedRow(handle.id))?.taskDefinition).toBe(revision(8))
   })
 
   it("starts at most 10 tasks when two brokers start tasks at the same time", async () => {
@@ -2179,8 +2404,11 @@ describe("nitro sandbox provider (Postgres)", () => {
       const handle = await provider(channel).create({})
       const row = await claimedRow(handle.id)
       const task = ecs.tasks.get(row?.taskArn ?? "")
-      // ECS answers MISSING for the task, long after its start.
-      if (task) task.hidden = true
+      // Long after its start, ECS answers MISSING and does not list the task.
+      if (task) {
+        task.hidden = true
+        task.status = "STOPPED"
+      }
       await startedBefore(row?.id, 5 * 60_000 + 1000)
       ecs.autoRun = false
 
