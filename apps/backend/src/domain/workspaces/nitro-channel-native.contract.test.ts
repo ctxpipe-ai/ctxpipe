@@ -9,6 +9,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { testLabelArgs } from "../../../../../scripts/ci/test-containers.mjs"
 import { closeDb, initDb } from "../../db/client.js"
+import { AGENT_TASK_CAPABILITY_ARGS } from "../../test/agent-task-capabilities.js"
+import { withAgentVault } from "../../test/agent-vault-fixture.js"
 import {
   INGEST_AGENT_USER,
   prepareIngestSandbox,
@@ -16,12 +18,11 @@ import {
 } from "../ingestion/ingest-prepare.js"
 import { nitroRootExec } from "../ingestion/ingest-root.js"
 import {
+  INGEST_HOME,
   INGEST_OUT_ROOT,
   INGEST_SKILLS_ROOT,
   readIngestSkillBundle,
 } from "../ingestion/skill-bundle.js"
-import { AGENT_TASK_CAPABILITY_ARGS } from "../../test/agent-task-capabilities.js"
-import { withAgentVault } from "../../test/agent-vault-fixture.js"
 import { openRunVault } from "./agent-vault.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import { nitroChannel } from "./nitro-channel.js"
@@ -178,9 +179,7 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
 
           // A command of `node` has no capability, and it cannot signal or
           // read the root agent.
-          const agentPid = (
-            await root.process.exec("echo $PPID")
-          ).stdout.trim()
+          const agentPid = (await root.process.exec("echo $PPID")).stdout.trim()
           expect(
             await node.process.exec(
               `grep -E '^Cap(Prm|Eff|Amb):' /proc/self/status; kill -0 ${agentPid} 2>/dev/null || echo no-signal; cat /proc/${agentPid}/environ >/dev/null 2>&1 || echo no-read`,
@@ -209,14 +208,14 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
           // The ingest prepare step: node writes the staging copy, root
           // makes the agent user and the layout, and the reset of a step
           // stops the agent's processes and empties its folders, also a
-          // private folder of the agent.
+          // private and a sticky folder of the agent.
           const rootExec = nitroRootExec(root)
           await prepareIngestSandbox(node, rootExec, {
             bundle: await readIngestSkillBundle(),
             opencodeConfig: {},
           })
           const agentJob = await root.process.spawn(
-            `runuser -u ${INGEST_AGENT_USER} -- sh -c 'mkdir -m 700 ${INGEST_OUT_ROOT}/private && touch ${INGEST_OUT_ROOT}/private/f && echo started && exec sleep 300'`,
+            `runuser -u ${INGEST_AGENT_USER} -- sh -c 'mkdir -m 700 ${INGEST_OUT_ROOT}/private && touch ${INGEST_OUT_ROOT}/private/f && mkdir -m 1777 ${INGEST_HOME}/sticky && touch ${INGEST_HOME}/sticky/f && echo started && exec sleep 300'`,
           )
           expect(
             (await agentJob.stdout[Symbol.asyncIterator]().next()).value,
@@ -226,7 +225,7 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
           expect(
             (
               await root.process.exec(
-                `stat -c '%U %a' ${INGEST_SKILLS_ROOT} ${INGEST_OUT_ROOT}; ls -A ${INGEST_OUT_ROOT}`,
+                `stat -c '%U %a' ${INGEST_SKILLS_ROOT} ${INGEST_OUT_ROOT}; ls -A ${INGEST_OUT_ROOT}; ls -A ${INGEST_HOME}`,
               )
             ).stdout,
           ).toBe(`root 755\n${INGEST_AGENT_USER} 755\nfiles\n`)

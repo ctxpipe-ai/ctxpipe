@@ -256,11 +256,18 @@ export async function sealIngestCheckout(
 const INGEST_REF =
   /^refs\/ctxpipe\/ingest\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+){0,3}$/
 
+/**
+ * A shell line that deletes /ctxpipe/out and /ctxpipe/home. Root takes each
+ * folder first: with no FOWNER capability (the Nitro task), it may not delete
+ * a file of another user from a sticky folder of another user.
+ */
+export const DELETE_AGENT_FOLDERS = `find ${INGEST_OUT_ROOT} ${INGEST_HOME} -type d -exec chown root:root {} + 2>/dev/null; rm -rf ${INGEST_OUT_ROOT} ${INGEST_HOME}`
+
 /** Shell lines that empty /ctxpipe/out and /ctxpipe/home and give them to the agent user. */
 function emptyAgentFolders(): string[] {
   const agent = INGEST_AGENT_USER
   return [
-    `rm -rf ${INGEST_OUT_ROOT} ${INGEST_HOME} ${INGEST_STEP_OUTPUT} || { echo "Cannot empty ${INGEST_OUT_ROOT} and ${INGEST_HOME}" >&2; exit 1; }`,
+    `{ ${DELETE_AGENT_FOLDERS} ${INGEST_STEP_OUTPUT}; } || { echo "Cannot empty ${INGEST_OUT_ROOT} and ${INGEST_HOME}" >&2; exit 1; }`,
     `mkdir -p ${INGEST_OUT_ROOT}/files ${INGEST_HOME}`,
     // The mode first: root may not change the mode of a file of another
     // user, as the Nitro task has no FOWNER capability.
