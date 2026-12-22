@@ -98,7 +98,7 @@ describe("buildConnectionText", () => {
     const { instructions, searchable } = buildConnectionText([
       org("acme", { payments: [] }),
     ])
-    expect(searchable).toContain("No connected source has content")
+    expect(searchable).toContain("No source has content")
     expect(instructions).toContain("\n- acme: payments")
   })
 
@@ -164,6 +164,8 @@ describe("buildConnectionText", () => {
       "plain/threads/labels/a",
       "plain/help-centers/a",
       "knowledge/",
+      "chat/zulip",
+      "jira",
     ]
     const orgs = Array.from({ length: 12 }, (_, n) =>
       org(`org-${n}-${"x".repeat(50)}`, { main: sources }),

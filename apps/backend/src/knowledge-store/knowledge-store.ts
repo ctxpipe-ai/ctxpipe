@@ -546,15 +546,17 @@ export type KnowledgeStore = {
     prefix: string,
   ): Promise<{ workspaceId: string; path: string; branch: string }[]>
   /**
-   * The folders of `folders` (each ends with "/") that hold a searchable
-   * file of the view, at any depth, for each Workspace. The read has the
-   * server limits of a search, and it stops when `signal` aborts.
+   * The folders of the searchable files of the view, with the kinds of
+   * their documents, for each Workspace. A path is cut to its first folders:
+   * `depths` gives how many for a top folder, else 1. A file with no folder
+   * is not in the list. The read has the server limits of a search, and it
+   * stops when `signal` aborts.
    */
-  listFoldersWithFiles(
+  listContentFolders(
     scope: KnowledgeReadScope,
-    folders: string[],
+    depths: Readonly<Record<string, number>>,
     signal: AbortSignal,
-  ): Promise<{ workspaceId: string; folder: string }[]>
+  ): Promise<{ workspaceId: string; folder: string; kind: string }[]>
   /**
    * The document rows of `refs`, with no chunks. With `signal`, the read has
    * the server limits of a search, and it stops when `signal` aborts.
@@ -685,34 +687,27 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
          ORDER BY workspaceId, path`,
         { prefix },
       ),
-    listFoldersWithFiles: async (scope, folders, signal) =>
-      (
-        await readInBatches(
-          folders.map((folder) => new TupleParam([folder])),
-          1,
-          (batch) =>
-            selectIn<{ workspaceId: string; folder: string }>(
-              client,
-              scope,
-              "folders_with_files",
-              // Each folder above a file, then only the wanted ones: one
-              // hash lookup for each folder, also with many wanted folders.
-              `WITH tree_view AS (${treeView})
-               SELECT DISTINCT workspaceId, folder FROM (
-                 SELECT workspace_id AS workspaceId,
-                   splitByChar('/', path) AS parts,
-                   arrayJoin(arrayMap(
-                     depth -> concat(
-                       arrayStringConcat(arraySlice(parts, 1, depth), '/'),
-                       '/'),
-                     range(1, length(parts)))) AS folder
-                 FROM tree_view WHERE kind = 'file' AND status = 'active'
-               ) WHERE folder IN {folders:Array(String)}`,
-              { folders: batch.map((tuple) => tuple.values[0]) },
-              { settings: SEARCH_SETTINGS, signal },
-            ),
-        )
-      ).flat(),
+    listContentFolders: (scope, depths, signal) =>
+      selectIn<{ workspaceId: string; folder: string; kind: string }>(
+        client,
+        scope,
+        "content_folders",
+        `WITH tree_view AS (${treeView})
+         SELECT DISTINCT workspace_id AS workspaceId,
+           concat(arrayStringConcat(arraySlice(folders, 1,
+             transform(folders[1], {tops:Array(String)},
+               {depths:Array(UInt8)}, 1)), '/'), '/') AS folder,
+           doc_kind AS kind
+         FROM (
+           SELECT workspace_id, doc_kind,
+             arrayPopBack(splitByChar('/', path)) AS folders
+           FROM tree_view WHERE kind = 'file' AND status = 'active'
+         )
+         WHERE notEmpty(folders)
+         ORDER BY workspaceId, folder, kind`,
+        { tops: Object.keys(depths), depths: Object.values(depths) },
+        { settings: SEARCH_SETTINGS, signal },
+      ),
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),

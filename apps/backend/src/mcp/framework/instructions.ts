@@ -194,7 +194,7 @@ export function buildConnectionText(
         )
       : valid.every(({ known }) => known)
         ? connectionText(
-            "No connected source has content to search yet. list_workspaces shows the state of each source.",
+            "No source has content to search yet. list_workspaces shows the state of each source.",
           )
         : GENERAL_CONNECTION_TEXT
   const room = INSTRUCTIONS_MAX_CHARS - 1 - text.instructions.length
