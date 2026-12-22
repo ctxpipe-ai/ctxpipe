@@ -187,10 +187,12 @@ function stringList(raw: unknown): string[] {
 function mirroredPullRequest(attributes: Record<string, unknown>) {
   const repository = githubRepositoryNameSchema.safeParse(attributes.repository)
   if (attributes.type !== "pull_request" || !repository.success) return null
+  const repositoryUrl = `https://github.com/${repository.data.toLowerCase()}`
+  // A name such as `acme/shop.git` must not stand for `acme/shop`.
+  if (normalizeWorkspaceRepositoryUrl(repositoryUrl) !== repositoryUrl)
+    return null
   return {
-    repositoryUrl: normalizeWorkspaceRepositoryUrl(
-      `https://github.com/${repository.data}`,
-    ),
+    repositoryUrl,
     merged: attributes.merged === true,
     files: parseGithubPrFiles(attributes.files).slice(0, GITHUB_PR_LIST_MAX),
   }

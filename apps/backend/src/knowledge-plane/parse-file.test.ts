@@ -308,8 +308,10 @@ describe("parseKnowledgeFile", () => {
       "github/pulls/acme/shop.git/1--1.md",
     ])
       expect(changesAt(path), path).toBe(0)
-    expect(
-      changesAt("github/pulls/acme/shop.git/1--1.md", "acme/shop.git"),
-    ).toBe(0)
+    for (const folder of ["acme/shop", "acme/shop.git"])
+      expect(
+        changesAt(`github/pulls/${folder}/1--1.md`, "acme/shop.git"),
+        folder,
+      ).toBe(0)
   })
 })
