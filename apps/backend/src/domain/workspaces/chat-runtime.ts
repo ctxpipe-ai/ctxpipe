@@ -131,7 +131,10 @@ fi)`,
   `OPENCODE_HOME="\${HOME:-/tmp/ctxpipe-opencode-home}"
 mkdir -p "$OPENCODE_HOME"
 if [ -n "\${CTXPIPE_OPENCODE_JSON:-}" ]; then
-  printf '%s\\n' "$CTXPIPE_OPENCODE_JSON" > "$OPENCODE_HOME/opencode.json"
+  # OPENCODE_CONFIG is the path that OpenCode reads. HOME can be another folder:
+  # a Nitro session gives each command the home of its user.
+  mkdir -p "$(dirname "$OPENCODE_CONFIG")" &&
+  printf '%s\\n' "$CTXPIPE_OPENCODE_JSON" > "$OPENCODE_CONFIG" || exit 1
 fi
 # OpenCode does not npm-install its plugin package at start (CTX-1903).
 CONFIG_FOLDER="\${XDG_CONFIG_HOME:-$OPENCODE_HOME/.config}/opencode"
