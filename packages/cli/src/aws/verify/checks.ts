@@ -34,6 +34,7 @@ import {
   shellCommand,
 } from "../doctor/context.js"
 import type { CheckResult } from "../result.js"
+import { serviceCluster } from "../service-cluster.js"
 
 /** `sts:GetCallerIdentity`: the credentials work. */
 export async function checkCaller(
@@ -149,10 +150,8 @@ export async function checkServices(
   const arns = resources
     .filter((r) => r.ResourceType === "AWS::ECS::Service")
     .flatMap((r) => (r.PhysicalResourceId ? [r.PhysicalResourceId] : []))
-  // The cluster of the services. The stack has a second one, which holds only
-  // the agent tasks. The ARN is arn:…:service/<cluster>/<service>.
-  const cluster = arns[0]?.split("/")[1]
-  if (!cluster || arns.length === 0)
+  const cluster = serviceCluster(arns)
+  if (!cluster)
     return {
       id: "ecs.services",
       status: "fail",

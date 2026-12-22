@@ -11,7 +11,12 @@ import {
 } from "./internal/agent-vault-construct"
 import { AGENT_VAULT_NITRO_LIMIT_ENV } from "./internal/agent-vault-limits"
 import { NetworkingConstruct } from "./internal/networking-construct"
-import { existingVpc, TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
+import {
+  customerNetwork,
+  existingVpc,
+  TEST_DECISION_MODEL,
+  testDomain,
+} from "./test-fixtures"
 import type { CtxPipeNetworkProps } from "./types"
 
 type Rule = {
@@ -205,7 +210,7 @@ describe("Agent Vault", () => {
   })
 
   it("may dial no private address outside the private subnets, unless the operator allows it", () => {
-    const network = (scope: cdk.Stack) => ({ vpc: existingVpc(scope) })
+    const network = (scope: cdk.Stack) => customerNetwork(existingVpc(scope))
     expect(synth(network).environment.AGENT_VAULT_NETWORK_ALLOWLIST).toBe(
       "10.1.2.0/24,10.1.3.0/24",
     )
@@ -229,7 +234,7 @@ describe("Agent Vault", () => {
   )
 
   it("refuses private subnets that hold its own subnet, as a later lookup of the VPC can give", () => {
-    const network = (scope: cdk.Stack) => ({ vpc: existingVpc(scope) })
+    const network = (scope: cdk.Stack) => customerNetwork(existingVpc(scope))
     expect(() => synth(network, [], "10.1.3.0/28")).toThrow(
       /network\.privateSubnets: 10\.1\.3\.0\/24 overlaps the subnet of Agent Vault/,
     )
@@ -248,14 +253,16 @@ describe("Agent Vault", () => {
 
   it("names the subnet of an existing VPC that has no CIDR", () => {
     expect(() =>
-      synth((scope) => ({
-        vpc: ec2.Vpc.fromVpcAttributes(scope, "NoCidr", {
-          vpcId: "vpc-1",
-          availabilityZones: ["us-east-1a"],
-          publicSubnetIds: ["subnet-public"],
-          privateSubnetIds: ["subnet-private"],
-        }),
-      })),
+      synth((scope) =>
+        customerNetwork(
+          ec2.Vpc.fromVpcAttributes(scope, "NoCidr", {
+            vpcId: "vpc-1",
+            availabilityZones: ["us-east-1a"],
+            publicSubnetIds: ["subnet-public"],
+            privateSubnetIds: ["subnet-private"],
+          }),
+        ),
+      ),
     ).toThrow(/subnet-private has no IPv4 CIDR/)
   })
 })

@@ -9,6 +9,7 @@ import * as route53 from "aws-cdk-lib/aws-route53"
 import type {
   CtxPipeCustomDomainProps,
   CtxPipeDecisionModelProps,
+  CtxPipeNetworkProps,
 } from "./types"
 
 /** The Route 53 zone `example.com`, imported with no lookup. */
@@ -47,6 +48,15 @@ export function existingVpc(scope: cdk.Stack, id = "ExistingVpc"): ec2.IVpc {
     privateSubnetIpv4CidrBlocks: ["10.1.2.0/24", "10.1.3.0/24"],
     privateSubnetRouteTableIds: ["rtb-priv-a", "rtb-priv-b"],
   })
+}
+
+/** The `network` of a stack in `vpc`: `existingVpc`, or another VPC of the customer. */
+export function customerNetwork(vpc: ec2.IVpc): CtxPipeNetworkProps {
+  return {
+    vpc,
+    privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+    agentSubnetCidr: "10.1.80.0/23",
+  }
 }
 
 /** The environment of the backend container, with `<secret>` for each secret. */
