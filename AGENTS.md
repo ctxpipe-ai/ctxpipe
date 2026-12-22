@@ -55,6 +55,8 @@ When you edit a file, write each new sentence to the standard. Change an old sen
 
 After you complete the requested code changes, commit them. Then run `factory check --input <ticket or brief file>`. Fix what it reports, commit, and run it again until it passes. Then push and open or update a PR against `main`. Merge it when the merge gate passes. Analysis-only work needs no commit. Proving a fix uses the [tdd](.agents/skills/tdd/SKILL.md) skill; _proof_ is a real collaborator ([mocking.md](.agents/skills/tdd/mocking.md)).
 
+**Waiting** (for `factory check`, CI, a deploy, or a child agent): run the command in the background and wait for its completion notification, or use Monitor. For a pull request, a Paseo agent can use `subscribe_change_request`. Keep each wait in a Bash call under 5 minutes: no foreground `sleep` and no polling loop that runs longer. Say this in the brief of each agent that you start ([builder brief](.ai/agents/builder-brief.md)).
+
 ### Sub-agent models
 
 The orchestrator app (Paseo) or the harness's own sub-agent tool starts each agent. Always set the model and the effort explicitly. Use the harness's own name for each model and its effort setting. The token total is the limit. The number of agents in parallel is not the limit. Use Opus 5.5 for all builds, fixes and diagnoses. The only exceptions are the row for the `local` profile and the Haiku row for status checks and triage. Use a second model family (Codex GPT) only for reviews. Then the review findings come from different blind spots. When the Codex plan has no tokens left, use the Claude fallback in the same row.

@@ -26,7 +26,7 @@ Issues, plans, and specs (you may know a spec as a PRD) for this repo live in Li
 ## Workflow rules
 
 - **Plan review gate.** A ticket gets a plan (in its description) before work starts. [Who decides](working-with-the-cto.md#who-decides) says which plan needs an approval. A ticket whose plan needs one moves to `Todo` only after it. A ticket of an approved plan links that plan.
-- **Delegation brief.** Before you give a ticket to a sub-agent, write a brief that a cold agent can work from alone: inputs, files to read first, constraints, acceptance checks, and what to report back. Keep the brief outside the repo. Follow the sub-agent model rules in root `AGENTS.md`. Record the agent in a comment.
+- **Delegation brief.** Before you give a ticket to a sub-agent, fill in the [builder brief](builder-brief.md). Follow the sub-agent model rules in root `AGENTS.md`. Record the agent in a comment.
 - **Claim.** Set `In Progress` and the assignee before you start. One owner per ticket.
 - **Review before Done.** Each diff gets the adversarial review (Standards, Spec, Simplicity, and Security when it applies), and the fixes, before the ticket is `Done`. A ticket can be `Waiting for human` earlier, when the work or its review needs a person. `factory check` runs these critics before each push ([code-review skill](../../.agents/skills/code-review/SKILL.md)); do not start review sub-agents.
 - **Split.** When a ticket grows, create follow-up issues and relate them in both directions.
