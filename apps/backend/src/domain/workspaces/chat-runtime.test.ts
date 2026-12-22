@@ -64,13 +64,15 @@ describe("workspace chat runtime", () => {
     expect(sandboxImage).toContain(` ${pinned("@ast-grep/cli")} `)
   })
 
-  it("writes OpenCode config under HOME, the config folder files under XDG_CONFIG_HOME, and excludes harness paths from git", () => {
+  it("writes the OpenCode config where OpenCode reads it, the config folder files under XDG_CONFIG_HOME, and excludes harness paths from git", () => {
     const cloneSetup = [
       WORKSPACE_CHAT_SANDBOX_SETUP[1],
       WORKSPACE_CHAT_THREAD_SETUP[1],
     ].join("\n")
     const repo = mkdtempSync(join(tmpdir(), "ws-chat-exclude-"))
     const home = mkdtempSync(join(tmpdir(), "ws-chat-opencode-home-"))
+    // Not in HOME: a Nitro session gives each command the home of its user.
+    const opencodeConfig = join(home, "conversation", "opencode.json")
     execFileSync("git", ["init", "-b", "main"], { cwd: repo })
     writeFileSync(join(repo, "README.md"), "already cloned\n")
     execFileSync("git", ["add", "README.md"], { cwd: repo })
@@ -97,15 +99,14 @@ describe("workspace chat runtime", () => {
           ...process.env,
           HOME: home,
           XDG_CONFIG_HOME: join(home, "config"),
+          OPENCODE_CONFIG: opencodeConfig,
           CTXPIPE_OPENCODE_JSON: '{"enabled_providers":["ctxpipe"]}',
         },
       },
     )
     expect(out).toMatch(/__BSSH_0__ 0/)
     expect(existsSync(join(repo, "opencode.json"))).toBe(false)
-    expect(readFileSync(join(home, "opencode.json"), "utf8")).toContain(
-      "enabled_providers",
-    )
+    expect(readFileSync(opencodeConfig, "utf8")).toContain("enabled_providers")
     // OpenCode does not npm-install its plugin package (CTX-1903).
     const configFolder = join(home, "config", "opencode")
     expect(readdirSync(join(configFolder, "node_modules"))).toEqual([])
