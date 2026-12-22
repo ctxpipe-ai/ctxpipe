@@ -165,7 +165,7 @@ export interface CtxPipeNetworkProps {
    */
   readonly privateSubnets: ec2.SubnetSelection
   /**
-   * A free IPv4 CIDR of `vpc`, from /16 to /27, for example `10.0.80.0/23`.
+   * A free IPv4 CIDR of `vpc`, from /16 to /26, for example `10.0.80.0/23`.
    * The stack splits it into two subnets that it makes: one for the agent
    * sandboxes, with no route to the internet, and one for Agent Vault, with
    * the route table of the first private subnet.

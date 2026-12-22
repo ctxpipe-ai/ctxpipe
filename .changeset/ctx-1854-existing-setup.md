@@ -3,7 +3,7 @@
 ---
 
 feature!: **AWS CDK:** `CtxPipe` can use AWS resources that you have. The stack makes each resource only when you omit its prop:
-- `network`: a VPC and its private subnets, and `agentSubnetCidr`, a free IPv4 range (/16 to /27) in which the stack makes the subnets of the agent sandboxes and of Agent Vault. Give private subnets that only ctxpipe uses: Agent Vault may connect to the addresses in them.
+- `network`: a VPC and its private subnets, and `agentSubnetCidr`, a free IPv4 range (/16 to /26) in which the stack makes the subnets of the agent sandboxes and of Agent Vault. Give private subnets that only ctxpipe uses: Agent Vault may connect to the addresses in them.
 - `customDomain.hostedZone`: a Route 53 hosted zone, now optional.
 - `customDomain.certificate`: an issued ACM certificate.
 - `email`: the SES domain and sender.

@@ -25,7 +25,7 @@ new CtxPipe(stack, "CtxPipe", {
     vpc: ec2.Vpc.fromLookup(stack, "Vpc", { vpcId: "vpc-0123456789abcdef0" }),
     // Subnets that only ctxpipe uses. publicSubnets defaults to the public subnets.
     privateSubnets: { subnetGroupName: "ctxpipe" },
-    // A free range of the VPC, from /16 to /27. The stack makes two subnets in it.
+    // A free range of the VPC, from /16 to /26. The stack makes two subnets in it.
     agentSubnetCidr: "10.20.80.0/23",
   },
   loadBalancer: { allowedCidrs: ["203.0.113.0/24"] },
@@ -39,7 +39,7 @@ new CtxPipe(stack, "CtxPipe", {
 | `network.vpc` | The VPC of the stack. Default: a new VPC with public and private subnets, one NAT gateway, and an S3 gateway endpoint. The stack needs the IPv4 CIDR of the VPC (`Vpc.fromLookup` gives it). With `Vpc.fromVpcAttributes`, give `vpcCidrBlock`, `privateSubnetIpv4CidrBlocks` and `privateSubnetRouteTableIds`. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. |
 | `network.publicSubnets` | The subnets of the load balancer. Default: the public subnets of the VPC. |
 | `network.privateSubnets` | Required with `network`. The subnets of the services, the database, EFS, the knowledge store, and the instances of the agent sandboxes. They need a route to the internet, for example a NAT gateway. Each subnet needs its IPv4 CIDR and its route table ID (`Vpc.fromLookup` gives both). Agent Vault may connect to the addresses of these subnets, and only security groups limit it. Thus, give subnets that only ctxpipe uses. The Availability Zone of the first one must offer `m8g.large`. |
-| `network.agentSubnetCidr` | Required with `network`. A free private IPv4 range of the VPC (in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `100.64.0.0/10`), from /16 to /27, for example `10.0.80.0/23`. The stack splits it into two subnets that it makes: one for the [agent sandboxes](/docs/self-hosting/deployment/aws-operations#agent-sandboxes), with no route to the internet, and one for Agent Vault, with the route table of the first private subnet. A new VPC uses `10.0.80.0/23`. |
+| `network.agentSubnetCidr` | Required with `network`. A free private IPv4 range of the VPC (in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `100.64.0.0/10`), from /16 to /26, for example `10.0.80.0/23`. The stack splits it into two subnets that it makes: one for the [agent sandboxes](/docs/self-hosting/deployment/aws-operations#agent-sandboxes), with no route to the internet, and one for Agent Vault, with the route table of the first private subnet. A new VPC uses `10.0.80.0/23`. |
 | `customDomain.hostedZone` | A public Route 53 zone that holds the domain. The construct reads its name, so import it with `fromHostedZoneAttributes` or `fromLookup`. |
 | `customDomain.certificate` | An issued ACM certificate in the stack Region that covers the domain. Default: a new certificate, validated in `hostedZone`. Synth fails when you give neither `hostedZone` nor `certificate`. |
 | `email.domain` | The SES domain identity. Default: the name of the zone, else the domain name. |

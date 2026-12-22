@@ -485,7 +485,7 @@ export function resolveAgentSandboxes(props: CtxPipeProps): {
   }
 }
 
-/** The two halves of an IPv4 CIDR: two subnets of /28 (the AWS limit) or larger. */
+/** The two halves of an IPv4 CIDR: a /27 holds the 10 agent tasks and their replacements. */
 function halves(cidr: string): [string, string] {
   const [address = "", length = ""] = cidr.split("/")
   const prefix = Number(length)
@@ -496,11 +496,11 @@ function halves(cidr: string): [string, string] {
     isIP(address) !== 4 ||
     !/^\d+$/.test(length) ||
     prefix < 16 ||
-    prefix > 27 ||
+    prefix > 26 ||
     start % 2 ** (32 - prefix) !== 0
   )
     throw new Error(
-      `network.agentSubnetCidr must be an IPv4 CIDR from /16 to /27, such as 10.0.80.0/23; got ${JSON.stringify(cidr)}`,
+      `network.agentSubnetCidr must be an IPv4 CIDR from /16 to /26, such as 10.0.80.0/23; got ${JSON.stringify(cidr)}`,
     )
   const half = (from: number) =>
     `${[24, 16, 8, 0].map((bits) => Math.floor(from / 2 ** bits) % 256).join(".")}/${prefix + 1}`

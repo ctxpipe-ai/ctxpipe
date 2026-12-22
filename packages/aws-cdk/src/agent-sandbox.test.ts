@@ -339,7 +339,7 @@ describe("the agent settings of CtxPipe", () => {
   it.each([
     ["no range", undefined],
     ["a range with no length", "10.1.80.0"],
-    ["a range that is too small for two subnets", "10.1.80.0/28"],
+    ["a range that is too small for two subnets", "10.1.80.0/27"],
     ["an address inside a range", "10.1.80.1/23"],
     ["a public range", "203.0.113.0/24"],
     ["an IPv6 range", "2001:db8::/64"],

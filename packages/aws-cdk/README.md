@@ -50,7 +50,7 @@ new CtxPipe(stack, "CtxPipe", {
     vpc: ec2.Vpc.fromLookup(stack, "Vpc", { vpcId: "vpc-0123456789abcdef0" }),
     // Subnets that only ctxpipe uses. publicSubnets defaults to the public subnets.
     privateSubnets: { subnetGroupName: "ctxpipe" },
-    // A free range of the VPC, from /16 to /27. The stack makes two subnets in it.
+    // A free range of the VPC, from /16 to /26. The stack makes two subnets in it.
     agentSubnetCidr: "10.20.80.0/23",
   },
   loadBalancer: { allowedCidrs: ["203.0.113.0/24"] },
@@ -62,7 +62,7 @@ new CtxPipe(stack, "CtxPipe", {
 });
 ```
 
-- `network`: the VPC and its subnets. The load balancer goes in `publicSubnets` (default: the public subnets). The services, the database, EFS, the knowledge store and the instances of the agent sandboxes go in `privateSubnets`. These subnets need a route to the internet (for example a NAT gateway). The stack needs the IPv4 CIDR of the VPC, and the IPv4 CIDR and route table ID of each private subnet. `Vpc.fromLookup` gives them. With `Vpc.fromVpcAttributes`, give `vpcCidrBlock`, `privateSubnetIpv4CidrBlocks` and `privateSubnetRouteTableIds`. Agent Vault may connect to the addresses of `privateSubnets`, and only security groups limit it. Thus, give subnets that only ctxpipe uses. `privateSubnets` and `agentSubnetCidr` are required with `network`. `agentSubnetCidr` is a free private IPv4 range of the VPC, from /16 to /27. The stack splits it into two subnets that it makes: one for the agent sandboxes, with no route to the internet, and one for Agent Vault, with the route table of the first private subnet. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. Default: a new VPC with a NAT gateway.
+- `network`: the VPC and its subnets. The load balancer goes in `publicSubnets` (default: the public subnets). The services, the database, EFS, the knowledge store and the instances of the agent sandboxes go in `privateSubnets`. These subnets need a route to the internet (for example a NAT gateway). The stack needs the IPv4 CIDR of the VPC, and the IPv4 CIDR and route table ID of each private subnet. `Vpc.fromLookup` gives them. With `Vpc.fromVpcAttributes`, give `vpcCidrBlock`, `privateSubnetIpv4CidrBlocks` and `privateSubnetRouteTableIds`. Agent Vault may connect to the addresses of `privateSubnets`, and only security groups limit it. Thus, give subnets that only ctxpipe uses. `privateSubnets` and `agentSubnetCidr` are required with `network`. `agentSubnetCidr` is a free private IPv4 range of the VPC, from /16 to /26. The stack splits it into two subnets that it makes: one for the agent sandboxes, with no route to the internet, and one for Agent Vault, with the route table of the first private subnet. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. Default: a new VPC with a NAT gateway.
 - `customDomain.hostedZone`: a public Route 53 zone that holds the domain, imported with `HostedZone.fromHostedZoneAttributes` or `HostedZone.fromLookup`. With a zone, the stack writes the certificate validation record, the alias records and the DKIM records in it.
 - `customDomain.certificate`: an issued ACM certificate in the stack Region that covers the domain. Without it, the stack makes a certificate and validates it in the zone. Synth fails when you set neither `hostedZone` nor `certificate`.
 - `email`: `domain` is the SES domain identity (default: the zone name, else the app domain), and `fromAddress` is the sender (default `ctxpipe-noreply@<domain>`).
