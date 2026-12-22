@@ -46,7 +46,7 @@ test("the container lanes run on the platform that the toolchain record names", 
   }
   const arch = (label) => (label.endsWith("-arm") ? "arm64" : "x64")
   const recorded = arch(runner("merge-gate-manifest"))
-  for (const job of ["test-shards", "codesearch"])
+  for (const job of ["test-shards", "codesearch", "production-builds"])
     assert.equal(arch(runner(job)), recorded, job)
 })
 
