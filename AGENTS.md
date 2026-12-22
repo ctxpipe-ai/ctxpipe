@@ -55,19 +55,19 @@ After you complete the requested code changes, commit them. Then run `factory ch
 
 ### Sub-agent models
 
-This table is the only place that maps a role to a model and an effort. Each other text names the role. The orchestrator app (Paseo) or the harness's own sub-agent tool starts each agent: always set the model and the effort explicitly.
+This table is the only place that maps a role to a model and an effort. Each other text names the role. The orchestrator app (Paseo) or the harness's own sub-agent tool starts each agent: always set the model and the effort explicitly. The token total is the limit. The number of agents in parallel is not the limit.
 
 | Role | Work | Model and effort |
 | --- | --- | --- |
 | Build | A ticket, a fix, a mechanical review fix, exploration of code | Opus 5.6, medium |
 | Lead | A lead, a diagnosis, a security design, an audit of an area | Opus 5.6, high |
 | Status check | Status checks, file search, log triage | Haiku 5.5, low |
-| Local | A small fix that has acceptance tests in the brief, on a host where `list_profiles` shows `local` | The `local` profile; read its notes. Review its diff before you accept it. Fallback: Build |
-| Review critic | Only `factory check` starts it | What [`critics.json`](.agents/skills/code-review/critics.json) names: Opus and Codex GPT-6.3-Astra; for a follow-up round, Sonnet and Codex GPT-6-Luna |
+| Local | A small fix that has acceptance tests in the brief, on a host where `list_profiles` shows `local` | The `local` profile; read its notes. Review its diff before you accept it. Fallback: Opus 5.6, low |
+| Review critic | Only `factory check` starts it | What [`critics.json`](.agents/skills/code-review/critics.json) names: Claude and Codex models, with the effort of each round |
 
 Codex reviews and does not build: findings of a second model family come from different blind spots. `factory check` handles a usage limit of a review login.
 
-Start an agent with a short brief that holds only the relevant context: the branch, the findings to fix or check, and the files. A builder fixes the findings on its own change in its own conversation.
+Start most agents fresh, with a short brief that holds only the relevant context: the branch, the findings to fix or check, and the files. Do not resume a long-context builder for a list of fixes. Resume a builder only for a question that needs its context.
 
 ### Issue tracker
 
