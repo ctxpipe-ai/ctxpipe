@@ -22,10 +22,11 @@ type NitroRuntime = {
   channel: NitroChannel
   vaultAccess: AgentVaultAccess
   /**
-   * The provider of the sessions. Each command runs as node, as on AgentCore;
+   * The providers of the chat and of the ingest sessions. Each command runs as node, as on AgentCore;
    * a root command uses the channel handle of the session.
    */
   provider: SandboxProvider
+  ingestProvider: SandboxProvider
 }
 
 let runtime: Promise<NitroRuntime> | undefined
@@ -52,16 +53,13 @@ export function nitroRuntime(): Promise<NitroRuntime> {
         "Nitro agent sandboxes need SANDBOX_CALLBACK_HOST or SANDBOX_CALLBACK_DNS_SUFFIX: the name of this process on the private network",
       )
     const channel = nitroChannel({ callbackHost, authSecret })
+    const sessions = { target, channel, vaultAccess, user: "node" }
     return {
       target,
       channel,
       vaultAccess,
-      provider: nitroSandboxProvider({
-        target,
-        channel,
-        vaultAccess,
-        user: "node",
-      }),
+      provider: nitroSandboxProvider({ ...sessions, ingest: false }),
+      ingestProvider: nitroSandboxProvider({ ...sessions, ingest: true }),
     }
   })().catch((error: unknown) => {
     runtime = undefined

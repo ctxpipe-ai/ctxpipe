@@ -62,6 +62,7 @@ import {
   readIngestSkillBundle,
 } from "../../domain/ingestion/skill-bundle.js"
 import { checkSourcePath } from "../../domain/workspace-sources/source-file.js"
+import { IngestSandboxSlotsFull } from "../../domain/workspaces/conversation-sandbox-lifecycle.js"
 import { workspaceRootPathSchema } from "../../domain/workspaces/root-path.js"
 import {
   findWorkspaceStepCommit,
@@ -79,6 +80,7 @@ import {
   cleanUpUnlessParked,
   isWorkflowControlSignal,
 } from "../isSleepSignal.js"
+import { runSandboxStep, type SandboxStepApi } from "../sandbox-step.js"
 
 /*
  * The shard child of an ingestion v2 run (ADR-052, T09). One sandbox for
@@ -315,10 +317,11 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
         })
         // Each step makes the sandbox again when it is gone. This step
         // makes a provider that cannot start fail the child soon.
-        await step.run(
+        await runSandboxStep(
+          step,
           { name: "ensure-sandbox", retryPolicy: { maximumAttempts: 2 } },
-          () =>
-            withCrashLoopGuard(run.id, "ensure-sandbox", async () => {
+          (name) =>
+            withCrashLoopGuard(run.id, name, async () => {
               await runtime.ensure()
               return { ready: true }
             }),
@@ -561,33 +564,31 @@ export function workspaceSkillBroker(input: {
  * cost that the proxy recorded for the stopped attempts (CTX-1522).
  */
 export function guardedSkillStep(
-  step: {
-    run: <O>(
-      config: { name: string; retryPolicy: { maximumAttempts: number } },
-      fn: () => Promise<O>,
-    ) => Promise<O>
-  },
+  step: SandboxStepApi<{ retryPolicy: { maximumAttempts: number } }>,
   workflowRunId: string,
   ingest: { orgId: string; runId: string; shard: number },
 ): SkillPages["step"] {
   return (name, fn) =>
-    step.run({ name, retryPolicy: { maximumAttempts: 1 } }, () =>
-      withCrashLoopGuard(
-        workflowRunId,
-        name,
-        () => withIngestionOrg(ingest.orgId, fn),
-        async (): Promise<StepResult> => {
-          const usage = await withRecordedModelCost(
-            { ...ingest, step: name },
-            undefined,
-          )
-          return {
-            partial: true,
-            failed: "crashLoop",
-            ...(usage ? { usage } : {}),
-          }
-        },
-      ),
+    runSandboxStep(
+      step,
+      { name, retryPolicy: { maximumAttempts: 1 } },
+      (attempt) =>
+        withCrashLoopGuard(
+          workflowRunId,
+          attempt,
+          () => withIngestionOrg(ingest.orgId, fn),
+          async (): Promise<StepResult> => {
+            const usage = await withRecordedModelCost(
+              { ...ingest, step: name },
+              undefined,
+            )
+            return {
+              partial: true,
+              failed: "crashLoop",
+              ...(usage ? { usage } : {}),
+            }
+          },
+        ),
     )
 }
 
@@ -1064,6 +1065,8 @@ async function attemptSkillStep(
       })
     } catch (error) {
       if (isWorkflowControlSignal(error)) throw error
+      // The sandbox was gone and no other one is free: the step waits.
+      if (error instanceof IngestSandboxSlotsFull) throw error
       const refused = error instanceof IngestRefRefusedError
       reason = refused ? "broker_refused" : "step_failed"
       // The error text can hold source text, so the log has only where the

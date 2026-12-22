@@ -32,6 +32,7 @@ import {
   ORG_RUNNING_SANDBOX_LIMIT,
 } from "./chat-lifecycle.js"
 import {
+  IngestSandboxSlotsFull,
   SandboxCapacityError,
   sweepConversationSandboxes,
   withConversationSandboxSlots,
@@ -194,13 +195,12 @@ describe("ingest sandbox slots (Postgres)", () => {
     })
   })
 
-  it("makes an ingest start wait, with no row, while the org runs 50 sandboxes", async () => {
+  it("refuses an ingest start, with no row, while the org runs 50 sandboxes", async () => {
     await withOrg(async (org) => {
       const full = await fillSlots(org, {
         ingest: ORG_INGEST_SANDBOX_LIMIT - 10,
         chat: ORG_RUNNING_SANDBOX_LIMIT - ORG_INGEST_SANDBOX_LIMIT + 10,
       })
-      const abort = new AbortController()
       const sandbox = ingestSandbox({
         ...org,
         runId: generateObjectId("run"),
@@ -208,35 +208,26 @@ describe("ingest sandbox slots (Postgres)", () => {
         isolation: "docker",
         provider: dockerSandbox({ image: IMAGE }),
         image: IMAGE,
-        signal: abort.signal,
-        slotPollMs: 50,
       })
       try {
-        const started = sandbox.ensure()
-        const outcome = started.then(
-          () => "started",
-          (error: unknown) => error,
+        await expect(sandbox.ensure()).rejects.toBeInstanceOf(
+          IngestSandboxSlotsFull,
         )
-        await new Promise((resolve) => setTimeout(resolve, 500))
-        expect(await getSandboxInstance(sandbox.key, org.orgId)).toBeNull()
-        // Whether the abort lands in the wait or in a start, the caller gets
-        // the reason: it tells a cancelled step from an ended one.
-        const reason = new Error("step ended")
-        abort.abort(reason)
-        expect(await outcome).toBe(reason)
         expect(await getSandboxInstance(sandbox.key, org.orgId)).toBeNull()
       } finally {
         await full.remove()
       }
     })
   })
-  it("stops waiting at once when its signal was aborted before the start", async () => {
+
+  it("rejects with the reason of a signal that was aborted before the start", async () => {
     await withOrg(async (org) => {
       const full = await fillSlots(org, {
         ingest: ORG_INGEST_SANDBOX_LIMIT,
         chat: 0,
       })
       try {
+        const reason = new Error("step ended")
         const sandbox = ingestSandbox({
           ...org,
           runId: generateObjectId("run"),
@@ -244,17 +235,9 @@ describe("ingest sandbox slots (Postgres)", () => {
           isolation: "docker",
           provider: dockerSandbox({ image: IMAGE }),
           image: IMAGE,
-          signal: AbortSignal.abort(new Error("step ended")),
-          slotPollMs: 50,
+          signal: AbortSignal.abort(reason),
         })
-        const outcome = await Promise.race([
-          sandbox.ensure().then(
-            () => "started",
-            (error: unknown) => error,
-          ),
-          new Promise((resolve) => setTimeout(() => resolve("waiting"), 2_000)),
-        ])
-        expect(outcome).toBeInstanceOf(Error)
+        await expect(sandbox.ensure()).rejects.toBe(reason)
         expect(await getSandboxInstance(sandbox.key, org.orgId)).toBeNull()
       } finally {
         await full.remove()

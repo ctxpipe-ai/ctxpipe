@@ -16,6 +16,9 @@
  *   and the broker records the handoff. Each failure after the write fails
  *   the session. A session that finds the pool empty waits for the next
  *   admission (one start path).
+ * - The deploy runs at most `AGENT_TASK_LIMIT` tasks. A session takes its
+ *   place under that limit before its claim, and a session with no place
+ *   fails at once with `AgentTaskLimitError`.
  * - The lifecycle sweep (`sweepAgentTasks`, each minute) stops each agent
  *   task with no row, each `starting` row after 5 minutes, and each claimed
  *   task that stopped, whose handoff has no record after its deadline, or
@@ -85,6 +88,11 @@ import {
   openRunVault,
   runVaultName,
 } from "./agent-vault.js"
+import {
+  AGENT_TASK_LIMIT,
+  AgentTaskLimitError,
+  INGEST_AGENT_TASK_LIMIT,
+} from "./chat-lifecycle.js"
 import type { NitroChannel } from "./nitro-channel.js"
 import {
   AGENT_CONFIG_MAX_BYTES,
@@ -635,6 +643,7 @@ async function refill(target: NitroTarget): Promise<void> {
   if (Date.now() < target.startsPausedUntil) return
   const rows = await insertStartingPoolTasks({
     poolSize: target.poolSize,
+    limit: AGENT_TASK_LIMIT,
     waitsSince: new Date(Date.now() - CLAIM_WAIT_MS),
   })
   await Promise.all(
@@ -1050,30 +1059,37 @@ async function dropClaim(
 async function claimTask(
   target: NitroTarget,
   services: NitroServices,
-  input: { sessionId: string; config: AgentConfig },
+  input: { sessionId: string; ingest: boolean; config: AgentConfig },
 ): Promise<void> {
   const configBody = JSON.stringify(agentConfigSchema.parse(input.config))
   // The agent refuses a larger config.
   if (Buffer.byteLength(configBody) > AGENT_CONFIG_MAX_BYTES)
     throw new Error("The config of the agent session is too large")
   const until = Date.now() + CLAIM_WAIT_MS
-  let waitId: string | undefined
+  let waitId: string | null = null
   try {
     for (;;) {
       if (Date.now() > until)
         throw new Error("No agent task became ready in time")
+      waitId ??= await addPoolWait({
+        ingest: input.ingest,
+        limit: AGENT_TASK_LIMIT,
+        ingestLimit: INGEST_AGENT_TASK_LIMIT,
+        waitsSince: new Date(Date.now() - CLAIM_WAIT_MS),
+      })
+      if (!waitId) throw new AgentTaskLimitError()
       const row = await claimPoolTask({
         sessionId: input.sessionId,
+        ingest: input.ingest,
         urlsEndAfter: new Date(Date.now() + URL_MARGIN_MS),
         waitId,
       })
       if (!row) {
-        waitId ??= await addPoolWait()
         await sleep(500)
         continue
       }
       // The claim deleted the wait.
-      waitId = undefined
+      waitId = null
       let outcome: "handed" | "discard"
       try {
         outcome = await handOff(target, services, row, {
@@ -1131,6 +1147,8 @@ export function nitroSandboxProvider(input: {
   target: NitroTarget
   channel: NitroChannel
   vaultAccess: AgentVaultAccess
+  /** The sessions are ingest shards, not chats. */
+  ingest: boolean
   /** The user of each command (a root command uses the channel handle). */
   user: string
 }): SandboxProvider {
@@ -1184,6 +1202,7 @@ export function nitroSandboxProvider(input: {
         const sandbox = handle(sessionId)
         await claimTask(target, services, {
           sessionId,
+          ingest: input.ingest,
           config: {
             version: 1,
             proxyUrl,

@@ -25,6 +25,7 @@ import {
 import { log } from "../../observability/logger.js"
 import { INGESTION_V2_WORKFLOW_NAME } from "../ingestion/ingestion-run.js"
 import {
+  AgentTaskLimitError,
   CHAT_SANDBOX_DELETE_AFTER_MS,
   CHAT_SANDBOX_IDLE_STOP_MS,
   CHAT_SANDBOX_RETENTION_MS,
@@ -101,11 +102,11 @@ export function withConversationSandboxSlots(
   )
 }
 
-/** All of the org's ingest slots (or all of its slots) are in use now. */
+/** No ingest slot of the org, or no agent task of the deploy, is free now. */
 export class IngestSandboxSlotsFull extends Error {
   constructor() {
     super(
-      `The organization already runs ${ORG_INGEST_SANDBOX_LIMIT} ingest sandboxes or ${ORG_RUNNING_SANDBOX_LIMIT} sandboxes in total`,
+      `The organization already runs ${ORG_INGEST_SANDBOX_LIMIT} ingest sandboxes or ${ORG_RUNNING_SANDBOX_LIMIT} sandboxes in total, or the deploy runs all its agent tasks`,
     )
     this.name = "IngestSandboxSlotsFull"
   }
@@ -115,7 +116,7 @@ export class IngestSandboxSlotsFull extends Error {
  * The same slots for one ingest shard (ADR-052). An ingest start also counts
  * against the org's ingest limit (40 of the 50), so chat keeps 10 slots. At
  * capacity the start fails with `IngestSandboxSlotsFull` before it holds a
- * sandbox; the caller waits outside its locks and tries again.
+ * sandbox; the workflow waits and tries again (`runSandboxStep`).
  */
 export function withIngestSandboxSlots(
   provider: TanstackSandboxProvider,
@@ -149,7 +150,8 @@ export function withIngestSandboxSlots(
 }
 
 /**
- * At capacity a start fails with `full()`. `kindFree` adds a limit for the
+ * At capacity a start fails with `full()`: the capacity of the organization,
+ * or the agent tasks of the deploy (nitro). `kindFree` adds a limit for the
  * sandbox's own kind.
  */
 function withSandboxSlots(
@@ -242,7 +244,7 @@ function withSandboxSlots(
         created = await provider.create(input)
       } catch (error) {
         await release(key)
-        throw error
+        throw error instanceof AgentTaskLimitError ? full() : error
       }
       // Stock ensure destroys the handle when setup fails or is aborted.
       const { snapshot, fork } = created
