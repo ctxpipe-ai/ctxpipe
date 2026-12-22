@@ -682,21 +682,6 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     return { sessionId, channelUrl, post, ids, jobs, waits }
   }
 
-  /** A command on the internal hop whose caller never reads the answer. */
-  const stalledHop = (sessionId: string, channelUrl: string, id: string) => {
-    const hopToken = createHmac("sha256", AUTH_SECRET)
-      .update(`ctxpipe-sandbox-channel-hop-v1\n${sessionId}`)
-      .digest("hex")
-    const request = httpRequest(
-      new URL(`/internal/sandbox-channel/v1/${sessionId}`, channelUrl),
-      { method: "POST", headers: { authorization: `Bearer ${hopToken}` } },
-      (answer) => answer.pause(),
-    )
-    request.on("error", () => undefined)
-    request.end(JSON.stringify({ id, type: "exec", script: "yes" }))
-    return request
-  }
-
   it("stops a command whose caller does not read 64 MiB of its output, when the sandbox ignores the kill", async () => {
     const { post, ids, waits } = await startedCommands(1)
     const id = ids[0] ?? ""
@@ -774,6 +759,36 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     }
     // Two sessions hold 240 MiB, and a third does not fit.
     expect(completed).toBe(2)
+  }, 60_000)
+
+  it("names the output limits to a caller in another process whose output is cut", async () => {
+    const { sessionId, post, ids } = await startedCommands(2)
+    let seq = 2
+    // 127.5 MiB of the 128 MiB of the session.
+    for (const id of ids)
+      seq = await flood(post, { id, type: "stdout", mib: 63.75, seq, ack: 2 })
+    const remote = driver
+      .handle(sessionId)
+      .process.spawn("yes", { cwd: workdir })
+    const polled = await post({ wait: true, ack: 2, seq: 0, events: [] })
+    const id = polled.commands[0]?.command.id
+    // The holder writes the whole batch before the caller can read it.
+    const data = Buffer.alloc(64 * 1024, "x").toString("base64")
+    const output = Array.from({ length: 20 }, () => ({
+      id,
+      type: "stdout",
+      data,
+    }))
+    await post({
+      wait: false,
+      ack: 3,
+      seq: seq++,
+      events: [{ id, type: "started", pid: 9 }],
+    })
+    const end = (await remote).wait().catch(String)
+    await post({ wait: false, ack: 3, seq, events: output })
+    expect(await end).toContain("above its output limits")
+    await holder.close(sessionId)
   }, 60_000)
 
   it("counts the output that waits for callers in another process in the 256 MiB, and gives a caller there the reason of a stop", async () => {
@@ -868,7 +883,16 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   ) {
     const { sessionId, channelUrl, post } = session
     const id = randomBytes(16).toString("hex")
-    const request = stalledHop(sessionId, channelUrl, id)
+    const hopToken = createHmac("sha256", AUTH_SECRET)
+      .update(`ctxpipe-sandbox-channel-hop-v1\n${sessionId}`)
+      .digest("hex")
+    const request = httpRequest(
+      new URL(`/internal/sandbox-channel/v1/${sessionId}`, channelUrl),
+      { method: "POST", headers: { authorization: `Bearer ${hopToken}` } },
+      (answer) => answer.pause(),
+    )
+    request.on("error", () => undefined)
+    request.end(JSON.stringify({ id, type: "exec", script: "yes" }))
     await post({ wait: true, ack: sent.ack, seq: 0, events: [] })
     await post({
       wait: false,

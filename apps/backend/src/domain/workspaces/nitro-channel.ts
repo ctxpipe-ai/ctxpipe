@@ -305,6 +305,25 @@ function answer(
 const newCommandId = () => randomBytes(16).toString("hex")
 
 /**
+ * The chunks of a hop answer. The holder cuts an answer above an output
+ * limit when bytes still wait in it, so a cut names the limits.
+ */
+async function* hopChunks(
+  body: NonNullable<Response["body"]>,
+  signal?: AbortSignal,
+) {
+  try {
+    yield* body
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new Error(
+      "The process that holds the sandbox channel cut the output of the command. It does this above its output limits: 32 MiB that the caller did not read, 128 MiB for a session, 256 MiB for all sessions",
+      { cause: error },
+    )
+  }
+}
+
+/**
  * The channel of this process: the channel route and the internal hop on
  * one server (`port`, on the interface of `callbackHost`), and the client
  * side for each handle. Make one for each process. The server starts at
@@ -707,7 +726,7 @@ export function nitroChannel(input: {
     }
     const decoder = new TextDecoder()
     let buffer = ""
-    for await (const chunk of response.body) {
+    for await (const chunk of hopChunks(response.body, signal)) {
       buffer += decoder.decode(chunk, { stream: true })
       for (
         let end = buffer.indexOf("\n");
