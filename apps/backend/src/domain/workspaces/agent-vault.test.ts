@@ -48,9 +48,10 @@ function agentVault(
     http.post(`${address}/v1/credentials`, () =>
       HttpResponse.json({ set: [] }),
     ),
-    http.post(`${address}/v1/sessions`, () => {
+    http.post(`${address}/v1/agents/:name/delete`, () => HttpResponse.json({})),
+    http.post(`${address}/v1/agents`, () => {
       calls.sessions += 1
-      return HttpResponse.json({ token: "session" })
+      return HttpResponse.json({ av_agent_token: "session" })
     }),
     http.get(
       `${address}/v1/mitm/ca.pem`,
@@ -88,7 +89,6 @@ const open = (address: string) =>
       ownerPassword: async () => "owner-password",
     },
     runKey: `test:${crypto.randomUUID()}`,
-    ttlSeconds: 60,
     rules: [],
     unmatchedHosts: "deny",
   })
@@ -223,7 +223,6 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
     const opened = openRunVault({
       access: agentCoreAccess(address, { "git.example.test": ["10.20.64.5"] }),
       runKey: `test:${crypto.randomUUID()}`,
-      ttlSeconds: 60,
       rules: ingestCredentialRules(plainGitEgress("git.example.test"), [], {
         fetchSource: true,
       }),
@@ -252,7 +251,6 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
         openRunVault({
           access: agentCoreAccess(address),
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 60,
           rules: ingestCredentialRules(
             plainGitEgress("git.example.test", port),
             [],
@@ -334,7 +332,6 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
       openRunVault({
         access: agentCoreAccess(address),
         runKey: `test:${crypto.randomUUID()}`,
-        ttlSeconds: 60,
         rules: [],
         unmatchedHosts: "passthrough",
       }),
@@ -388,7 +385,6 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
       openRunVault({
         access: nitro,
         runKey: sessionId,
-        ttlSeconds: 60,
         rules: [],
         unmatchedHosts: "passthrough",
       }),
@@ -454,7 +450,6 @@ describe("the proxy host that sandboxes connect to", () => {
     const vault = await openRunVault({
       access,
       runKey: `test:${crypto.randomUUID()}`,
-      ttlSeconds: 60,
       rules: [],
     })
     const { HTTPS_PROXY, HTTP_PROXY, https_proxy, http_proxy } = vault.env

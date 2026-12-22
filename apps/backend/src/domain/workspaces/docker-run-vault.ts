@@ -93,7 +93,7 @@ export async function workspaceGithubReadScope(
     .slice(0, 500)
 }
 
-/** A turn's session lasts at most this long; the sweep waits for it. */
+/** A turn lasts at most this long. The sweep deletes an older run vault. */
 export const RUN_VAULT_TTL_SECONDS = 2 * 60 * 60
 
 /** A run vault whose GitHub read rules can come on first use. */
@@ -187,7 +187,6 @@ export async function openDockerRunVault(input: {
     const vault = await openRunVault({
       access,
       runKey: `${input.conversationId}:${input.label}`,
-      ttlSeconds: RUN_VAULT_TTL_SECONDS,
       rules: lazy ? [] : await githubRules.mint(),
       ...(input.unmatchedHosts ? { unmatchedHosts: input.unmatchedHosts } : {}),
     })

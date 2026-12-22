@@ -60,7 +60,6 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
           const vault = await openRunVault({
             access: fixture.access,
             runKey: `nitro-native-${randomBytes(8).toString("hex")}`,
-            ttlSeconds: 900,
             rules: [],
             unmatchedHosts: "deny",
           })
@@ -181,7 +180,6 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
           const idleVault = await openRunVault({
             access: fixture.access,
             runKey: `nitro-native-idle-${randomBytes(8).toString("hex")}`,
-            ttlSeconds: 900,
             rules: [],
             unmatchedHosts: "deny",
           })
