@@ -8,7 +8,7 @@ Implement the work described by the user in the spec or tickets.
 
 Use Opus at medium effort for implementation sub-agents.
 
-Use /tdd where possible, at pre-agreed seams.
+Use /tdd where possible, at the seams that the ticket names.
 
 Run typechecking regularly. During a red-green loop, run the one test file that you work on. Before each push, run `factory check`. Do not start review or test sub-agents.
 
