@@ -144,8 +144,8 @@ const searchPageSchema = z.looseObject({
     z.looseObject({
       ref: z.string(),
       title: z.string().nullable(),
-      source: z.string(),
-      snippet: z.string(),
+      /** The best chunk, only in a run from before the full passages. */
+      snippet: z.string().optional(),
     }),
   ),
 })
@@ -156,7 +156,14 @@ const armAnswerSchema = z.object({
   arm: z.enum(ARMS),
   question: z.string(),
   search: z.union([
-    rankedSchema.extend({ page: searchPageSchema.optional() }),
+    rankedSchema.extend({
+      page: searchPageSchema.optional(),
+      /**
+       * The stored text of the best chunk of each hit of `page`. Absent in a
+       * run whose page has it as `snippet`.
+       */
+      bestChunks: z.array(z.string()).optional(),
+    }),
     callFailureSchema,
   ]),
   /** Only for a question with seeds. */
@@ -499,6 +506,9 @@ async function ask(
       latencyMs,
       ...quietBefore,
       page,
+      bestChunks: result.hits
+        .slice(0, page.hits.length)
+        .map((hit) => hit.passages[0].text),
     }
   } catch (error) {
     search = {

@@ -66,6 +66,8 @@ type PlaneUnit = {
   kind?: string
   updatedAt: string
   body: string
+  /** The later sections of the unit, each one chunk with its heading path. */
+  sections?: { heading: string; text: string }[]
   claims?: Array<{
     to: string
     predicate: string
@@ -85,7 +87,14 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
       { orgId: seed.orgId, workspaceId: id },
       units.map((unit) => {
         const observedAt = new Date(unit.updatedAt)
-        const text = `${unit.title}\n\n${unit.body}`
+        const sections = [
+          { context: unit.title, text: unit.body },
+          ...(unit.sections ?? []).map(({ heading, text }) => ({
+            context: `${unit.title} > ${heading}`,
+            text: `### ${heading}\n\n${text}`,
+          })),
+        ]
+        let line = 1
         return {
           document: {
             docKey: key(unit.path),
@@ -99,15 +108,18 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
             updatedAt: observedAt,
             observedAt,
           },
-          chunks: [
-            {
-              ordinal: 0,
-              text,
-              startLine: 1,
-              endLine: unit.body.split("\n").length,
-              embedding: embedText(text),
-            },
-          ],
+          chunks: sections.map(({ context, text }, ordinal) => {
+            const startLine = line
+            const endLine = startLine + text.split("\n").length - 1
+            line = endLine + 2
+            return {
+              ordinal,
+              text: `${context}\n\n${text}`,
+              startLine,
+              endLine,
+              embedding: embedText(`${context}\n\n${text}`),
+            }
+          }),
           relations: (unit.claims ?? []).map((claim) => ({
             srcChunk: 0,
             predicate: claim.predicate,
@@ -237,7 +249,7 @@ describe("search_knowledge through the MCP client", () => {
     modelServer.close()
     vi.unstubAllEnvs()
   })
-  it("returns the best chunk with a file ref, the served revision once, and the refs to open last", async () => {
+  it("returns the passage with a file ref, the served revision once, and when to use read_file last", async () => {
     const result = await call({ workspace: "handbook" })
     expect(result.isError).not.toBe(true)
     expect(result.structuredContent).toEqual({
@@ -247,28 +259,27 @@ describe("search_knowledge through the MCP client", () => {
           ref: "runbooks/gateway.md",
           title: "Gateway handbook",
           kind: "Runbook",
-          source: "authored",
           createdAt: null,
-          updatedAt: "2026-01-10T00:00:00.000Z",
-          snippet: expect.stringContaining("Restart the gateway"),
-          startLine: 1,
-          endLine: 3,
+          updatedAt: "2026-01-10",
+          lines: "1-3",
+          // The section, with no second title line.
+          text: "# Gateway handbook\n\nRestart the gateway during downtime.",
           score: expect.any(Number),
         },
       ],
       partial: true,
       partialReason: "judge_unavailable",
-      next: 'The snippets are previews. Open the hits that you rely on with read_file (workspace handbook; refs ["runbooks/gateway.md"]), and their linked items the same way.',
+      next: "Cite the refs. Use read_file (workspace handbook) for the rest of a long unit or for a linked item.",
     })
-    // The last line of the text that the agent reads names the refs.
+    // It is also the last line of the TOON text.
     const [text] = result.content as Array<{ text: string }>
     expect(text?.text.trimEnd().split("\n").at(-1)).toContain(
-      "read_file (workspace handbook; refs",
+      "Use read_file (workspace handbook) for the rest",
     )
     // A search of a named branch names the branch for read_file too.
     const onBranch = await call({ workspace: "handbook", branch: "main" })
     expect(onBranch.structuredContent?.next).toContain(
-      'read_file (workspace handbook branch main; refs ["runbooks/gateway.md"])',
+      "read_file (workspace handbook, branch main)",
     )
     // One search reads one Workspace: with two in the org, the call must
     // name one (ADR-051 section 12).
@@ -433,30 +444,105 @@ describe("search_knowledge through the MCP client", () => {
     ])
   })
 
-  it("cuts the snippet to 300 characters around the first query word", async () => {
+  /** The one hit of a search in the folder `long/`. */
+  async function onlyHit(query: string, unit: Omit<PlaneUnit, "updatedAt">) {
     await seedPlaneUnits(workspaceId, [
-      {
-        path: "long/page.md",
-        title: "Long page",
-        updatedAt: "2026-01-01T00:00:00Z",
-        body: `# Long page\n\n${"Filler text about other topics. ".repeat(30)}The zeppelin limit is 40 knots. ${"More filler. ".repeat(30)}`,
-      },
+      { updatedAt: "2026-01-01T00:00:00Z", ...unit },
     ])
-    const [hit] = (await call({ query: "zeppelin", pathPrefix: "long/" }))
-      .structuredContent?.hits as Array<{ snippet: string }>
-    expect(hit?.snippet.length).toBeLessThanOrEqual(300)
-    expect(hit?.snippet).toContain("The zeppelin limit is 40 knots.")
-    expect(hit?.snippet.startsWith("…")).toBe(true)
-    // A question: its stop words ("what", "the", "is") place no snippet,
-    // and a short term ("CI") counts.
-    const [question] = (
-      await call({
-        query: "What is the zeppelin limit in CI?",
-        pathPrefix: "long/",
-      })
-    ).structuredContent?.hits as Array<{ snippet: string }>
-    expect(question?.snippet).toContain("The zeppelin limit is 40 knots.")
+    const hits = (await call({ query, pathPrefix: "long/" })).structuredContent
+      ?.hits as Array<{ text: string; lines: string }>
+    expect(hits).toHaveLength(1)
+    return hits[0] as { text: string; lines: string }
+  }
+
+  it("gives the full passage that matches, not a cut", async () => {
+    const body = `# Long page\n\n${"Filler text about other topics. ".repeat(30)}The zeppelin limit is 40 knots. ${"More filler. ".repeat(30)}End.`
+    const hit = await onlyHit("zeppelin", {
+      path: "long/page.md",
+      title: "Long page",
+      body,
+    })
+    expect(hit.text).toBe(body)
   })
+
+  it("a short comment that matches also shows the start of its unit, also in structuredContent", async () => {
+    const hit = await onlyHit("ready for review zeppelin", {
+      path: "long/pull.md",
+      title: "Mooring rework",
+      kind: "PullRequest",
+      body: "# Mooring rework\n\nThis change adds a second mast lock.",
+      sections: [
+        { heading: "ana", text: "Unrelated words." },
+        { heading: "bo", text: "Other unrelated words." },
+        { heading: "cy", text: "The zeppelin is ready for review." },
+      ],
+    })
+    expect(hit.text).toContain("This change adds a second mast lock.")
+    expect(hit.text).toContain("### cy\n\nThe zeppelin is ready for review.")
+    // File order, with a mark for the sections between.
+    expect(hit.text.indexOf("mast lock")).toBeLessThan(
+      hit.text.indexOf("ready for review"),
+    )
+    expect(hit.text).toContain("\n\n[…]\n\n")
+    expect(hit.lines).toMatch(/^1-3, /)
+  })
+
+  it("gives the best hit the most room, and marks each cut at the end of a word", async () => {
+    const words = Array.from({ length: 260 }, (_, index) => `w${index}x`)
+    await seedPlaneUnits(
+      workspaceId,
+      Array.from({ length: 6 }, (_, index) => ({
+        path: `long/${index}.md`,
+        title: `Handbook ${index}`,
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: `# Handbook ${index}\n\n${words.join(" ")}`,
+      })),
+    )
+    const hits = (await call({ pathPrefix: "long/" })).structuredContent
+      ?.hits as Array<{ text: string }>
+    expect(hits).toHaveLength(6)
+    const [best, ...lower] = hits.map((hit) => hit.text)
+    expect(best).toContain("w259x")
+    expect(best).not.toContain("[…]")
+    for (const text of lower) {
+      expect(text.length).toBeLessThan(best?.length ?? 0)
+      expect(text).toMatch(/ w\d+x \[…\]$/)
+    }
+    // A match after the cut: the text starts at its line.
+    await seedPlaneUnits(
+      workspaceId,
+      Array.from({ length: 6 }, (_, index) => ({
+        path: `late/${index}.md`,
+        title: `Page ${index}`,
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: `${words.join(" ")}\nThe zeppelin limit is 40 knots.`,
+      })),
+    )
+    // The stop words of a question ("what", "the", "is") place no cut.
+    const late = (
+      await call({
+        query: "What is the zeppelin limit?",
+        pathPrefix: "late/",
+      })
+    ).structuredContent?.hits as Array<{ text: string }>
+    expect(late.at(-1)?.text).toBe("[…]\nThe zeppelin limit is 40 knots.")
+    // The same in one long line: the text starts at a word before the match.
+    await seedPlaneUnits(
+      workspaceId,
+      Array.from({ length: 6 }, (_, index) => ({
+        path: `line/${index}.md`,
+        title: `Page ${index}`,
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: `${words.join(" ")} zeppelin ${words.slice(0, 50).join(" ")}`,
+      })),
+    )
+    const line = (await call({ query: "zeppelin", pathPrefix: "line/" }))
+      .structuredContent?.hits as Array<{ text: string }>
+    expect(line.at(-1)?.text).toMatch(
+      /^\[…\]\nw\d+x .*w259x zeppelin w0x .*w\d+x( \[…\])?$/,
+    )
+  })
+
   it("applies each filter in the Workspace of the call", async () => {
     expect((await call()).structuredContent?.hits).toMatchObject([
       { ref: "runbooks/gateway.md" },
@@ -600,11 +686,10 @@ describe("search_knowledge through the MCP client", () => {
       )
       const hits = result.structuredContent?.hits as Array<{
         ref: string
-        snippet: string
+        text: string
       }>
       expect(hits.length).toBeGreaterThan(0)
-      for (const hit of hits)
-        expect(hit.snippet.length).toBeLessThanOrEqual(300)
+      for (const hit of hits) expect(hit.text).toContain("# Handbook")
       found.push(...hits.map((hit) => hit.ref))
       cursor = result.structuredContent?.cursor
       if (!cursor) break

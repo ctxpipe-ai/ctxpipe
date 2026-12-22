@@ -32,7 +32,16 @@ export type SearchRequest = {
   limit?: number
 }
 
-/** The best chunk of one unit. */
+/** One chunk of a unit. */
+export type Passage = {
+  /** Title and heading path, then the section text. */
+  text: string
+  /** 1-based file lines of the chunk, inclusive. */
+  startLine: number
+  endLine: number
+}
+
+/** One unit that the search found. */
 export type KnowledgeHit = {
   workspaceId: string
   unitId: string
@@ -48,11 +57,10 @@ export type KnowledgeHit = {
   createdAt: Date | null
   updatedAt: Date | null
   expiresAt: Date | null
-  /** 1-based file lines of the chunk, inclusive. */
-  startLine: number
-  endLine: number
-  /** Title and heading path, then the section text. */
-  text: string
+  /** The chunks that match best, best first: the ones that Jev read. */
+  passages: [Passage, ...Passage[]]
+  /** The first chunk of the unit. Null: it is a passage, or it was not read. */
+  opening: Passage | null
   /** The claims of the unit. Front matter can hold facts that no chunk states. */
   claims: Array<{ predicate: string | null; to: string }>
   /** The linked items of the unit, best first (ADR-051 section 12). */

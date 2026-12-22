@@ -51,6 +51,7 @@ import type {
   ExpandedNode,
   GraphExpansion,
   KnowledgeHit,
+  Passage,
   RelatedRequest,
   SearchRequest,
   SearchResult,
@@ -276,8 +277,8 @@ async function search(
   }))
   // A Jev failure or the end of the time budget keeps the search order.
   let unjudged: SearchResult["partialReason"]
-  const claimsEnd = new AbortController()
-  const [judged, relations] = await Promise.all([
+  const readsEnd = new AbortController()
+  const [judged, [relations, openings]] = await Promise.all([
     judge(inputs, query, "search", deadline).catch((error: unknown) => {
       // A Jev timeout is the end of the budget: Jev gets the rest of it.
       if (isBudgetSpent(error, deadline)) unjudged = "total_timeout"
@@ -287,19 +288,29 @@ async function search(
     }),
     // The claims of the hits are their out-relations. The linked items
     // also take the `LINKS_TO` in-relations, not each in-relation of a hub
-    // (CTX-1688, CTX-1907). With no time left, the hits have neither, and
-    // the read stops its ClickHouse queries (CTX-1909).
+    // (CTX-1688, CTX-1907). The opening of a unit says what the unit is
+    // about when its best chunk does not. With no time left, the hits have
+    // none of these, and the reads stop their ClickHouse queries (CTX-1909).
     beforeDeadline(deadline, () =>
-      store.readFrontier(
-        scope,
-        inputs.map((input) => input.ref),
-        "links",
-        claimsEnd.signal,
-      ),
-    ).catch((error: unknown) => {
-      claimsEnd.abort()
+      Promise.all([
+        store.readFrontier(
+          scope,
+          inputs.map((input) => input.ref),
+          "links",
+          readsEnd.signal,
+        ),
+        store.readOpenings(
+          scope,
+          found
+            .filter((hit) => hit.chunks.every((chunk) => chunk.ordinal > 0))
+            .map(refOf),
+          readsEnd.signal,
+        ),
+      ]),
+    ).catch((error: unknown): [FrontierRelation[], Map<string, Passage>] => {
+      readsEnd.abort()
       if (!isBudgetSpent(error, deadline)) throw error
-      return []
+      return [[], new Map()]
     }),
   ])
   const claimsOf = claimsByDocument(relations)
@@ -309,7 +320,7 @@ async function search(
   const linkedOf = linkedItemsByDocument(relations, (key) => kinds.get(key))
   const hits = found.flatMap(
     (hit, index): (KnowledgeHit & { order: number })[] => {
-      const chunk = hit.chunks[0]
+      const [chunk, ...others] = hit.chunks
       const sha = heads.get(hit.workspaceId)?.sha
       if (!chunk || !sha) return []
       return [
@@ -324,9 +335,8 @@ async function search(
           createdAt: hit.document.createdAt,
           updatedAt: hit.document.updatedAt,
           expiresAt: hit.document.expiresAt,
-          startLine: chunk.startLine,
-          endLine: chunk.endLine,
-          text: chunk.text,
+          passages: [chunk, ...others],
+          opening: openings.get(documentId(refOf(hit))) ?? null,
           claims: claimsOf.get(documentId(refOf(hit))) ?? [],
           linked: linkedOf.get(documentId(refOf(hit))) ?? [],
           score: judged ? (judged[index]?.pAnswers ?? 0) : chunk.score,

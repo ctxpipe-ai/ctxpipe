@@ -550,6 +550,15 @@ export type KnowledgeStore = {
     scope: KnowledgeReadScope,
     refs: DocumentRef[],
   ): Promise<{ workspaceId: string; document: KnowledgeDocument }[]>
+  /**
+   * The first chunk of each of the documents `refs`, by {@link documentId}.
+   * The read stops when `signal` aborts.
+   */
+  readOpenings(
+    scope: KnowledgeReadScope,
+    refs: DocumentRef[],
+    signal: AbortSignal,
+  ): Promise<Map<string, ChunkLines>>
   /** The documents `refs` with their chunks closest to `vector`. */
   readEvidence(
     scope: KnowledgeReadScope,
@@ -664,6 +673,8 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
          ORDER BY workspaceId, path`,
         { prefix },
       ),
+    readOpenings: (scope, refs, signal) =>
+      readOpenings(client, scope, refs, signal),
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),
@@ -3094,6 +3105,37 @@ async function readDocuments(
       workspaceId,
       document: toDocument(record),
     }))
+}
+
+async function readOpenings(
+  client: ClickHouseClient,
+  scope: KnowledgeReadScope,
+  refs: DocumentRef[],
+  signal: AbortSignal,
+): Promise<Map<string, ChunkLines>> {
+  assertReadScope(scope)
+  if (refs.length === 0) return new Map()
+  const rows = await selectIn<DocumentRef & ChunkLines>(
+    client,
+    scope,
+    "openings",
+    `WITH tree_view AS (${treeView})
+     SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal, text,
+       start_line AS startLine, end_line AS endLine
+     FROM chunks WHERE ${inWorkspaces} AND ordinal = 0
+       AND (workspace_id, doc_key, version) IN (
+         SELECT workspace_id, doc_key, version FROM tree_view
+         WHERE kind = 'file'
+           AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))})`,
+    { refs: refTuples(refs) },
+    { settings: SEARCH_SETTINGS, signal },
+  )
+  return new Map(
+    rows.map(({ workspaceId, docKey, ...chunk }) => [
+      documentId({ workspaceId, docKey }),
+      chunk,
+    ]),
+  )
 }
 
 /**

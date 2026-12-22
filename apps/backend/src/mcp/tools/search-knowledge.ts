@@ -1,6 +1,9 @@
 import { z } from "zod"
 
-import type { KnowledgeHit } from "../../knowledge-reader/knowledge-reader.js"
+import type {
+  KnowledgeHit,
+  Passage,
+} from "../../knowledge-reader/knowledge-reader.js"
 import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
 import {
   orderLinkedItems,
@@ -33,73 +36,131 @@ import {
   workspaceArgument,
 } from "../framework/schemas.js"
 import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
-import { MAX_READ_REFS } from "./read-file.js"
 
 const hitSchema = z.object({
   ref: z.string(),
   title: z.string().nullable(),
   kind: z.string().nullable(),
-  source: z.string(),
+  // The day of each time is enough to compare sources, and it is short.
   ...documentTimesShape,
-  snippet: z
+  lines: z.string().describe("The file lines of the text."),
+  text: z
     .string()
-    .describe("A preview of the best chunk, not the source: open the ref."),
-  startLine: z.number().int(),
-  endLine: z.number().int(),
+    .describe(
+      "The passages of the source that match. […] marks text that is left out.",
+    ),
   score: z.number(),
   linked: linkedSchema.optional().describe("At most 3 for each hit."),
 })
 
+/** Characters of text that the hits of one page share (ADR-051 section 12). */
+const TEXT_CHARS = 4_500
+
 /** The hits of a page when the call gives no `limit`. */
 export const SEARCH_PAGE_LIMIT = 6
 
-/** Characters of a snippet (ADR-051 section 12). */
-const SNIPPET_CHARS = 300
+/** The mark of text that a hit leaves out. */
+const CUT = "[…]"
 
 /**
- * At most 300 characters of `text` around the first query word in it, else
- * from its start. A cut at either end is marked with `…`.
+ * The section text of a chunk. A stored chunk starts with a line of its
+ * title and its heading path. The hit gives the title, and a section starts
+ * with its heading; only a later part of a long section needs the path.
  */
-function snippetOf(text: string, words: readonly string[]): string {
-  if (text.length <= SNIPPET_CHARS) return text
-  const lower = text.toLowerCase()
-  // The first query word at the start of a word of the text.
-  const first = Math.min(
-    ...words.map((word) => {
-      const at = wordStart(lower, word)
-      return at >= 0 ? at : Number.POSITIVE_INFINITY
-    }),
-  )
-  // Some text before the match, from the start of a word, and never past
-  // the match.
-  let start = Number.isFinite(first) ? Math.max(0, first - 80) : 0
-  if (start > 0) start += text.slice(start).search(/\s/) + 1
-  if (Number.isFinite(first)) start = Math.min(start, first)
-  start = Math.min(start, text.length - (SNIPPET_CHARS - 1))
-  const lead = start > 0 ? "…" : ""
-  return lead + truncateText(text.slice(start), SNIPPET_CHARS - lead.length)
+function sectionOf(chunk: string, title: string | null): string {
+  const [context = "", ...rest] = chunk.split("\n\n")
+  if (!title || rest.length === 0 || !context.startsWith(title)) return chunk
+  const section = rest.join("\n\n")
+  const path = context.slice(title.length).replace(/^ > /, "")
+  return path && !section.startsWith("#") ? `${path}\n\n${section}` : section
 }
 
 /**
- * The last line of a page: the refs to open, with the Workspace and the
- * branch of the search once, in groups of the refs that one read_file call
- * takes.
+ * At most `room` characters of `text`: from its start, or from near the
+ * first query word when that word comes late (from the start of its line, or
+ * of a word in a long line). A cut is at the
+ * end of a line or of a word, and has the mark `[…]`.
  */
-function nextLine(
-  refs: readonly string[],
-  workspace: string,
-  branch: string | undefined,
-): string | undefined {
-  if (refs.length === 0) return undefined
-  const groups = Array.from(
-    { length: Math.ceil(refs.length / MAX_READ_REFS) },
-    (_, index) =>
-      `refs ${JSON.stringify(refs.slice(index * MAX_READ_REFS, (index + 1) * MAX_READ_REFS))}`,
-  )
+function cutText(text: string, room: number, words: readonly string[]) {
+  if (text.length <= room) return text
+  const lower = text.toLowerCase()
+  const matches = words
+    .map((word) => wordStart(lower, word))
+    .filter((at) => at >= 0)
+  const first = matches.length ? Math.min(...matches) : 0
+  const near = first - Math.floor(room / 2)
+  const word = near + text.slice(near).search(/\s/) + 1
+  const start =
+    near <= 0
+      ? 0
+      : Math.max(text.lastIndexOf("\n", first) + 1, Math.min(word, first))
+  const lead = start > 0 ? `${CUT}\n` : ""
+  const rest = text.slice(start)
+  const size = room - lead.length - CUT.length - 1
+  if (rest.length <= size) return lead + rest
+  const part = truncateText(rest, size).slice(0, -1)
+  const line = part.lastIndexOf("\n")
+  const end = line > size / 2 ? line : part.search(/\s\S*$/)
+  return `${lead}${(end > 0 ? part.slice(0, end) : part).trimEnd()} ${CUT}`
+}
+
+/**
+ * The text of a hit in at most `room` characters, in file order, with its
+ * file lines: the best passage, then the start of the unit when that passage
+ * is short (a comment does not say what its pull request does), then the
+ * other passages.
+ */
+function textOf(hit: KnowledgeHit, room: number, words: readonly string[]) {
+  const [best, ...others] = hit.passages
+  const short = sectionOf(best.text, hit.title).length < 600
+  const parts: Passage[] = []
+  let left = room
+  for (const passage of [
+    best,
+    ...(short && hit.opening ? [hit.opening] : []),
+    ...others,
+  ]) {
+    // The start of a long passage in less than this says nothing.
+    if (parts.length > 0 && left < 200) break
+    const text = cutText(sectionOf(passage.text, hit.title), left, words)
+    parts.push({ ...passage, text })
+    left -= text.length
+  }
+  parts.sort((a, b) => a.startLine - b.startLine)
+  return {
+    // One mark where a cut meets the gap between two passages.
+    text: parts
+      .map(({ text }) => text)
+      .join(`\n\n${CUT}\n\n`)
+      .replace(/(?:\s*\[…\]){2,}\s*/g, `\n\n${CUT}\n\n`),
+    lines: parts
+      .map(({ startLine, endLine }) => `${startLine}-${endLine}`)
+      .join(", "),
+  }
+}
+
+/**
+ * The texts of the hits of one page. They share `TEXT_CHARS`: the hit at
+ * place n has the weight 1/n, and what a hit does not use goes to the hits
+ * after it.
+ */
+function pageTexts(hits: readonly KnowledgeHit[], words: readonly string[]) {
+  let left = TEXT_CHARS
+  return hits.map((hit, index) => {
+    const weights = hits.slice(index).map((_, after) => 1 / (index + after + 1))
+    const share = 1 / (index + 1) / weights.reduce((sum, one) => sum + one, 0)
+    // With many hits on the page, a low hit still has a few lines.
+    const result = textOf(hit, Math.max(300, left * share), words)
+    left = Math.max(0, left - result.text.length)
+    return { hit, ...result }
+  })
+}
+
+/** The last line of a page: when read_file still helps, and its arguments. */
+function nextLine(workspace: string, branch: string | undefined): string {
   // A search of a branch reads that branch; read_file needs it too.
-  const where = `workspace ${workspace}${branch === undefined ? "" : ` branch ${branch}`}`
-  // No cut: a cut could break a ref, and `fitPage` measures the line.
-  return `The snippets are previews. Open the hits that you rely on with read_file (${where}; ${groups.join("; ")}), and their linked items the same way.`
+  const where = `workspace ${workspace}${branch === undefined ? "" : `, branch ${branch}`}`
+  return `Cite the refs. Use read_file (${where}) for the rest of a long unit or for a linked item.`
 }
 
 /**
@@ -128,16 +189,15 @@ export function searchKnowledgePage(input: {
   /** The branch that the call names, if any. */
   branch?: string
 }) {
-  const words = queryWords(input.query)
+  const pageHits = input.hits.slice(input.offset, input.offset + input.limit)
   // A linked item that is a hit of the page goes last in its group: the
   // agent sees that hit already. The page is the hits before the budget
   // cut, so a hit that the cut leaves out counts as shown too.
   const shown = new Set(
-    input.hits
-      .slice(input.offset, input.offset + input.limit)
-      .map((hit) => pathKey(hit.workspaceId, hit.path)),
+    pageHits.map((hit) => pathKey(hit.workspaceId, hit.path)),
   )
-  const items = input.hits.map((hit) => {
+  const texts = pageTexts(pageHits, queryWords(input.query))
+  const items = texts.map(({ hit, text, lines }) => {
     // At most 3 linked items for each hit (ADR-051 section 12).
     const linked = linkedOutput(
       orderLinkedItems(hit.linked, (item) =>
@@ -145,16 +205,18 @@ export function searchKnowledgePage(input: {
       ),
       3,
     )
+    const times = documentTimesOutput(hit)
     return {
       ref: hit.path,
       title: hit.title,
       kind: hit.kind,
-      source: hit.source,
-      ...documentTimesOutput(hit),
-      snippet: snippetOf(hit.text, words),
-      startLine: hit.startLine,
-      endLine: hit.endLine,
-      score: hit.score,
+      createdAt: times.createdAt?.slice(0, 10) ?? null,
+      updatedAt: times.updatedAt?.slice(0, 10) ?? null,
+      ...(times.expiresAt ? { expiresAt: times.expiresAt.slice(0, 10) } : {}),
+      lines,
+      text,
+      // Rounded down, as the score in the line of `noRelevantMatch`.
+      score: Math.floor(hit.score * 100 + 1e-9) / 100,
       ...(linked.length ? { linked } : {}),
     }
   })
@@ -170,32 +232,29 @@ export function searchKnowledgePage(input: {
     ...(input.notices?.length ? { notices: input.notices } : {}),
   }
   const build = (page: typeof items) => {
-    const next = nextLine(
-      page.map((hit) => hit.ref),
-      input.workspace.slug,
-      input.branch,
-    )
     return {
       ...lead,
       served,
       hits: page,
       ...annotations,
-      ...(next ? { next } : {}),
+      ...(page.length
+        ? { next: nextLine(input.workspace.slug, input.branch) }
+        : {}),
     }
   }
   const { page, nextOffset, truncated } = fitPage(items, {
-    offset: input.offset,
     limit: input.limit,
     maxTokens: 4_000,
     result: build,
   })
   const { next, ...fields } = build(page)
+  const end = input.offset + (nextOffset ?? items.length)
   // The cursor and `truncated` come before the last line of the text that
   // the agent reads.
   return {
     ...fields,
-    ...(nextOffset !== null && input.cursorOf
-      ? { cursor: input.cursorOf(nextOffset) }
+    ...(end < input.hits.length && input.cursorOf
+      ? { cursor: input.cursorOf(end) }
       : {}),
     ...(truncated ? { truncated } : {}),
     ...(next ? { next } : {}),
