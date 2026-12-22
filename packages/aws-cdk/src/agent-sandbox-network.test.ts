@@ -17,10 +17,12 @@ import type { CtxPipeNetworkProps } from "./types"
 
 const ACCOUNT = "111111111111"
 const REGION = "us-east-1"
-const TASK_CIDR = "10.0.81.0/24"
+const TASK_CIDR = "10.0.80.0/24"
+const VAULT_CIDR = "10.0.81.0/24"
 
 function synth(
   taskSubnetCidr = TASK_CIDR,
+  vaultSubnetCidr = VAULT_CIDR,
   network?: (stack: cdk.Stack) => CtxPipeNetworkProps,
 ) {
   const stack = new cdk.Stack(new cdk.App(), "Test", {
@@ -44,6 +46,7 @@ function synth(
     networking,
     brokerRoles: [broker, role("Worker")],
     taskSubnetCidr,
+    vaultSubnetCidr,
   }).resources
   grantAgentBroker(broker, {
     network: sandbox,
@@ -175,17 +178,31 @@ describe("the network of the agent tasks", () => {
       [200, "allow", -1, "0.0.0.0/0"],
     ]
     const entries = all("AWS::EC2::NetworkAclEntry")
-    // The two private subnets of a new VPC.
     expect(aclEntries(entries, true)).toEqual([
-      [10, "allow", 6, "10.0.2.0/24", 14322, 14322],
-      [11, "allow", 6, "10.0.3.0/24", 14322, 14322],
+      [10, "allow", 6, VAULT_CIDR, 14322, 14322],
       ...drops,
     ])
     expect(aclEntries(entries, false)).toEqual([
-      [10, "allow", 6, "10.0.2.0/24", 1024, 65535],
-      [11, "allow", 6, "10.0.3.0/24", 1024, 65535],
+      [10, "allow", 6, VAULT_CIDR, 1024, 65535],
       ...drops,
     ])
+  })
+
+  it("gives Agent Vault a subnet of its own, with the way out of the instances", () => {
+    const vault = named("AWS::EC2::Subnet", "SandboxVaultSubnet")
+    expect(vault).toMatchObject({
+      CidrBlock: VAULT_CIDR,
+      AvailabilityZone: subnet.AvailabilityZone,
+      MapPublicIpOnLaunch: false,
+    })
+    expect(stack.resolve(sandbox.vaultSubnet.subnetId)).toEqual({
+      Ref: vault.id,
+    })
+    expect(
+      all("AWS::EC2::SubnetRouteTableAssociation")
+        .filter(({ SubnetId }) => SubnetId.Ref === vault.id)
+        .map(({ RouteTableId }) => RouteTableId),
+    ).toEqual([stack.resolve(sandbox.instanceSubnet.routeTable.routeTableId)])
   })
 
   it("has a group with nothing in, and out only 443 to S3", () => {
@@ -247,8 +264,8 @@ describe("the network of the agent tasks", () => {
     ])
   })
 
-  it("in a VPC of the customer, drops its range and admits Agent Vault in the selected subnets", () => {
-    const customer = synth("11.1.81.0/24", (scope) => ({
+  const customerNetwork =
+    (privateSubnetRouteTableIds?: string[]) => (scope: cdk.Stack) => ({
       vpc: ec2.Vpc.fromVpcAttributes(scope, "Vpc", {
         vpcId: "vpc-1",
         vpcCidrBlock: "11.1.0.0/16",
@@ -256,19 +273,45 @@ describe("the network of the agent tasks", () => {
         publicSubnetIds: ["subnet-public"],
         privateSubnetIds: ["subnet-private"],
         privateSubnetIpv4CidrBlocks: ["11.1.2.0/24"],
+        privateSubnetRouteTableIds,
       }),
-    }))
-    expect(customer.named("AWS::EC2::Subnet", "SandboxSubnet")).toMatchObject({
-      VpcId: "vpc-1",
-      CidrBlock: "11.1.81.0/24",
-      AvailabilityZone: "us-east-1b",
+      privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+      agentSubnetCidr: "11.1.80.0/23",
     })
+
+  it("in a VPC of the customer, drops its range and uses the route table of its private subnet", () => {
+    const customer = synth(
+      "11.1.80.0/24",
+      "11.1.81.0/24",
+      customerNetwork(["rtb-private"]),
+    )
+    for (const [prefix, CidrBlock] of [
+      ["SandboxSubnet", "11.1.80.0/24"],
+      ["SandboxVaultSubnet", "11.1.81.0/24"],
+    ] as const)
+      expect(customer.named("AWS::EC2::Subnet", prefix)).toMatchObject({
+        VpcId: "vpc-1",
+        CidrBlock,
+        AvailabilityZone: "us-east-1b",
+      })
+    expect(
+      customer.named(
+        "AWS::EC2::SubnetRouteTableAssociation",
+        "SandboxVaultSubnet",
+      ).RouteTableId,
+    ).toBe("rtb-private")
     expect(
       aclEntries(customer.all("AWS::EC2::NetworkAclEntry"), true).slice(0, 2),
     ).toEqual([
-      [10, "allow", 6, "11.1.2.0/24", 14322, 14322],
+      [10, "allow", 6, "11.1.81.0/24", 14322, 14322],
       [100, "deny", -1, "11.1.0.0/16"],
     ])
+  })
+
+  it("refuses a private subnet with no route table id", () => {
+    expect(() =>
+      synth("11.1.80.0/24", "11.1.81.0/24", customerNetwork()),
+    ).toThrow(/subnet subnet-private has no route table id/)
   })
 })
 

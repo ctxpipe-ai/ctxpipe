@@ -44,6 +44,7 @@ export function existingVpc(scope: cdk.Stack, id = "ExistingVpc"): ec2.IVpc {
     publicSubnetIds: PUBLIC_SUBNETS,
     privateSubnetIds: PRIVATE_SUBNETS,
     privateSubnetIpv4CidrBlocks: ["10.1.2.0/24", "10.1.3.0/24"],
+    privateSubnetRouteTableIds: ["rtb-priv-a", "rtb-priv-b"],
   })
 }
 
