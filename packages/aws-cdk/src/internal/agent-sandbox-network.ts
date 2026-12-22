@@ -1,0 +1,219 @@
+import * as cdk from "aws-cdk-lib"
+import * as ec2 from "aws-cdk-lib/aws-ec2"
+import * as iam from "aws-cdk-lib/aws-iam"
+import * as s3 from "aws-cdk-lib/aws-s3"
+import * as cr from "aws-cdk-lib/custom-resources"
+import { Construct } from "constructs"
+
+import type {
+  AgentSandboxNetworkConstructProps,
+  AgentSandboxNetworkResources,
+} from "./contracts"
+
+/** The proxy of Agent Vault. Its API port has no way in from a session. */
+const AGENT_VAULT_PROXY_PORT = 14322
+
+/** The private and shared IPv4 ranges: peered VPCs, Transit Gateway, VPN. */
+const PRIVATE_RANGES = [
+  "10.0.0.0/8",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "100.64.0.0/10",
+]
+
+/**
+ * The network of the agent tasks (ADR-082 decision 4). A session reaches two
+ * things: the objects of the config bucket that a broker signed a URL for,
+ * and the proxy of Agent Vault.
+ *
+ * - The subnet has its own route table with no default route. It is not in the
+ *   subnet configuration of the VPC: the S3 endpoint of the VPC has no policy.
+ * - Its own S3 endpoint passes only the presigned URLs of the brokers.
+ * - The network ACL drops the VPC and each private range, except the proxy
+ *   port to the private subnets, where Agent Vault runs. It does not act
+ *   inside the subnet, and it cannot tell Agent Vault from its neighbors. The
+ *   security group does both: it has no inbound rule, and Agent Vault adds the
+ *   rule to its own group.
+ */
+export class AgentSandboxNetworkConstruct extends Construct {
+  public readonly resources: AgentSandboxNetworkResources
+
+  public constructor(
+    scope: Construct,
+    id: string,
+    props: AgentSandboxNetworkConstructProps,
+  ) {
+    super(scope, id)
+    const { vpc, privateSubnets } = props.networking
+    const stack = cdk.Stack.of(this)
+    const { subnets } = vpc.selectSubnets(privateSubnets)
+    const instanceSubnet = subnets[0]
+    if (!instanceSubnet)
+      throw new Error("The agent sandboxes need a private subnet of the stack")
+
+    const subnet = new ec2.Subnet(this, "Subnet", {
+      vpcId: vpc.vpcId,
+      cidrBlock: props.taskSubnetCidr,
+      availabilityZone: instanceSubnet.availabilityZone,
+      mapPublicIpOnLaunch: false,
+    })
+
+    const acl = new ec2.NetworkAcl(this, "Acl", {
+      vpc,
+      subnetSelection: { subnets: [subnet] },
+    })
+    const entry = (
+      name: string,
+      direction: ec2.TrafficDirection,
+      ruleNumber: number,
+      ruleAction: ec2.Action,
+      cidr: string,
+      traffic: ec2.AclTraffic,
+    ) =>
+      acl.addEntry(name, {
+        direction,
+        ruleNumber,
+        ruleAction,
+        cidr: ec2.AclCidr.ipv4(cidr),
+        traffic,
+      })
+    const { EGRESS, INGRESS } = ec2.TrafficDirection
+    for (const [i, { ipv4CidrBlock }] of subnets.entries()) {
+      entry(
+        `VaultOut${i}`,
+        EGRESS,
+        10 + i,
+        ec2.Action.ALLOW,
+        ipv4CidrBlock,
+        ec2.AclTraffic.tcpPort(AGENT_VAULT_PROXY_PORT),
+      )
+      // The replies. A network ACL keeps no state.
+      entry(
+        `VaultIn${i}`,
+        INGRESS,
+        10 + i,
+        ec2.Action.ALLOW,
+        ipv4CidrBlock,
+        ec2.AclTraffic.tcpPortRange(1024, 65535),
+      )
+    }
+    for (const [name, direction] of [
+      ["Out", EGRESS],
+      ["In", INGRESS],
+    ] as const) {
+      // A VPC can have a range that is not private.
+      for (const [i, cidr] of [vpc.vpcCidrBlock, ...PRIVATE_RANGES].entries())
+        entry(
+          `Drop${name}${i}`,
+          direction,
+          100 + 10 * i,
+          ec2.Action.DENY,
+          cidr,
+          ec2.AclTraffic.allTraffic(),
+        )
+      // S3 has public addresses. The route table has a route to nothing else.
+      entry(
+        `Rest${name}`,
+        direction,
+        200,
+        ec2.Action.ALLOW,
+        "0.0.0.0/0",
+        ec2.AclTraffic.allTraffic(),
+      )
+    }
+
+    const configBucket = new s3.Bucket(this, "ConfigBucket", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      // The brokers delete the objects; this is the second guard.
+      lifecycleRules: [{ expiration: cdk.Duration.days(1) }],
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+    })
+
+    const s3Endpoint = new ec2.GatewayVpcEndpoint(this, "S3Endpoint", {
+      vpc,
+      service: ec2.GatewayVpcEndpointAwsService.S3,
+      subnets: [{ subnets: [subnet] }],
+    })
+    // Without a policy, an endpoint passes each bucket of each account.
+    s3Endpoint.addToPolicy(
+      new iam.PolicyStatement({
+        sid: "AgentConfigObjects",
+        principals: [new iam.AnyPrincipal()],
+        actions: ["s3:GetObject", "s3:PutObject"],
+        resources: [configBucket.arnForObjects("*")],
+        conditions: {
+          StringEquals: {
+            "aws:PrincipalAccount": stack.account,
+            "aws:ResourceAccount": stack.account,
+          },
+          ArnEquals: {
+            "aws:PrincipalArn": props.brokerRoles.map((role) => role.roleArn),
+          },
+        },
+      }),
+    )
+    // A presigned URL works only from the agent subnet. The calls of the
+    // brokers themselves sign a header, and can come through a NAT gateway.
+    configBucket.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: "PresignedOnlyFromTheAgentSubnet",
+        effect: iam.Effect.DENY,
+        principals: [new iam.AnyPrincipal()],
+        actions: ["s3:*"],
+        resources: [configBucket.bucketArn, configBucket.arnForObjects("*")],
+        conditions: {
+          StringEquals: { "s3:authType": "REST-QUERY-STRING" },
+          StringNotEquals: { "aws:SourceVpce": s3Endpoint.vpcEndpointId },
+        },
+      }),
+    )
+
+    const taskSecurityGroup = new ec2.SecurityGroup(this, "TaskSecurityGroup", {
+      vpc,
+      description: "ctxpipe agent sessions: out to S3 and Agent Vault only",
+      allowAllOutbound: false,
+    })
+    // CloudFormation does not give the prefix list of a gateway endpoint.
+    const s3PrefixList = new cr.AwsCustomResource(this, "S3PrefixList", {
+      onUpdate: {
+        service: "EC2",
+        action: "describeManagedPrefixLists",
+        parameters: {
+          Filters: [
+            {
+              Name: "prefix-list-name",
+              Values: [`com.amazonaws.${stack.region}.s3`],
+            },
+          ],
+        },
+        outputPaths: ["PrefixLists.0.PrefixListId"],
+        physicalResourceId: cr.PhysicalResourceId.of("s3-prefix-list"),
+      },
+      policy: cr.AwsCustomResourcePolicy.fromStatements([
+        new iam.PolicyStatement({
+          actions: ["ec2:DescribeManagedPrefixLists"],
+          resources: ["*"],
+        }),
+      ]),
+      installLatestAwsSdk: false,
+    })
+    taskSecurityGroup.addEgressRule(
+      ec2.Peer.prefixList(
+        s3PrefixList.getResponseField("PrefixLists.0.PrefixListId"),
+      ),
+      ec2.Port.tcp(443),
+      "S3 through the endpoint of the agent subnet",
+    )
+
+    this.resources = {
+      taskSubnetId: subnet.subnetId,
+      instanceSubnet,
+      taskSecurityGroup,
+      configBucket,
+      s3EndpointId: s3Endpoint.vpcEndpointId,
+    }
+  }
+}
