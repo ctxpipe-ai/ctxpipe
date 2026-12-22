@@ -244,7 +244,7 @@ When all sessions run on Nitro, these go:
 - **Amendment (2026-12-22, CTO decision): self-host on AWS runs on Nitro too.** Before, this decision kept the Docker
   provider of ADR-049 for each self-host path. The CTO: "ship Nitro to the hosted version and to the CDK". Decision 14
   gives the details.
-- **Who runs ctxpipe is a setting of its own.** Nitro runs on hosted and in the stack of a customer (`@ctxpipe/aws-cdk`), so `SANDBOX_PROVIDER` says only where the sandboxes run. With `CTXPIPE_SELF_HOST=true`, nitro gets two product rules of Docker: chat needs no GitHub repository or connection, and a plain git URL can use a private host, `http://` and another port. Without that exact value, the rules of hosted apply. This changes the plain git rule of [ADR-052](ADR-052-ingestion-sandbox-skills-patches.md) (revision 2026-10-18), which named Docker only. On both, each vault is `deny`: a chat on self-host reaches only the hosts of its rules, as on hosted. A Workspace with no connection gets rules that fetch its own repository, with no credential. Each vault rule that holds a credential keeps the check of hosted: the backend's own callback name, or port 443 of a public host. Agent Vault refuses private and metadata addresses that its network allowlist does not hold, so the allowlist must hold the address of a private git host. On self-host, the security group of Agent Vault reaches only the callback ports of the backend, the allowlist of the operator, and ports 80 and 443.
+- **Who runs ctxpipe is a setting of its own.** Nitro runs on hosted and in the stack of a customer (`@ctxpipe/aws-cdk`), so `SANDBOX_PROVIDER` says only where the sandboxes run. With `CTXPIPE_SELF_HOST=true`, nitro gets two product rules of Docker: chat needs no GitHub repository or connection, and a plain git URL can use a private host, `http://` and another port. Without that exact value, the rules of hosted apply. This changes the plain git rule of [ADR-052](ADR-052-ingestion-sandbox-skills-patches.md) (revision 2026-10-18), which named Docker only. On both, each vault is `deny`: a chat on self-host reaches only the hosts of its rules, as on hosted. A Workspace with no connection gets rules that fetch its own repository, with no credential, only while the sandbox is set up: they go before the agent gets its prompt. Each vault rule that holds a credential keeps the check of hosted: the backend's own callback name, or port 443 of a public host. Agent Vault refuses private and metadata addresses that its network allowlist does not hold, so the allowlist must hold the address of a private git host. On self-host, the security group of Agent Vault reaches only the callback ports of the backend, the allowlist of the operator, and ports 80 and 443.
 
 ### 12. The migration order
 
@@ -291,8 +291,8 @@ migration path and no option to choose.
 - **The stack makes the two subnets** (agent tasks, Agent Vault) in `network.agentSubnetCidr`, because the operator must not
   build the closed subnet by hand.
 - **`agentPoolSize`** (0 to 10, default 1) is the pool of decision 2. With 0, no instance runs at rest.
-- **The egress is that of hosted.** An agent reaches only the hosts that a rule names: its git repositories, the model proxy
-  and its tools. It cannot install packages or call other sites. Docker Compose keeps the open rule of ADR-049.
+- **The egress is that of hosted.** An agent reaches only the hosts that a rule names: GitHub, the model proxy and its
+  tools. A Workspace with no GitHub connection has a rule for its repository only during the setup of the sandbox. It cannot install packages or call other sites. Docker Compose keeps the open rule of ADR-049.
 - **`CTXPIPE_SELF_HOST=true`,** which the package sets, permits plain git URLs that are private or `http://`, and chat with no
   GitHub connection. A private git server also needs its address in `agentVaultNetworkAllowlist`.
 - **Docker stays only for Docker Compose.**

@@ -1376,12 +1376,66 @@ describe("nitro sandbox provider (Postgres)", () => {
     await poolTick(nitroTarget())
     expect(
       (await readyRows()).map((row) => row.taskDefinition).toSorted(),
-    ).toEqual([revision(8), null])
+    ).toEqual([revision(7), revision(8)])
 
     const handle = await provider(fakeChannel()).create({})
     const row = await claimedRow(handle.id)
     expect(ecs.tasks.get(row?.taskArn ?? "")?.definition).toBe(revision(8))
     expect(ecs.runTaskBodies).toHaveLength(2)
+  })
+
+  it("keeps an old task of its revision with no recorded task definition when the sweep comes before the pool loop", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ taskDefinition: null })
+    await startedBefore(ready?.id, 11 * 60_000)
+    await sweepAgentTasks(nitroTarget(), {
+      channel: fakeChannel(),
+      vaultAccess,
+    })
+    expect(ecs.stopped).toEqual([])
+    expect((await readyRows()).map((row) => row.taskDefinition)).toEqual([
+      ready?.taskDefinition,
+    ])
+  })
+
+  it("does not stop an old task with no recorded task definition that it cannot read", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [ready] = await readyRows()
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ taskDefinition: null })
+    await startedBefore(ready?.id, 11 * 60_000)
+    const task = ecs.tasks.get(ready?.taskArn ?? "")
+    if (task) task.denied = true
+    await sweepAgentTasks(nitroTarget(), {
+      channel: fakeChannel(),
+      vaultAccess,
+    })
+    expect(ecs.stopped).toEqual([])
+    expect(await readyRows()).toHaveLength(1)
+  })
+
+  it("keeps the place of an old task that it cannot read until ECS accepts its stop", async () => {
+    await tickUntil(async () => (await readyRows()).length === 1)
+    const [old] = await readyRows()
+    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "0")
+    vi.stubEnv("AGENT_SANDBOX_TASK_DEFINITION", revision(8))
+    const task = ecs.tasks.get(old?.taskArn ?? "")
+    if (task) task.denied = true
+    await startedBefore(old?.id, 11 * 60_000)
+    const sweep = () =>
+      sweepAgentTasks(nitroTarget(), { channel: fakeChannel(), vaultAccess })
+    stopTaskFails = true
+    await sweep()
+    expect((await rows()).map((row) => row.state)).toEqual(["failing"])
+
+    stopTaskFails = false
+    await sweep()
+    expect(ecs.stopped).toEqual([old?.taskArn])
+    expect(await rows()).toEqual([])
   })
 
   it("stops a ready task of another release after 10 minutes, and counts it until then", async () => {
@@ -2350,8 +2404,11 @@ describe("nitro sandbox provider (Postgres)", () => {
       const handle = await provider(channel).create({})
       const row = await claimedRow(handle.id)
       const task = ecs.tasks.get(row?.taskArn ?? "")
-      // ECS answers MISSING for the task, long after its start.
-      if (task) task.hidden = true
+      // Long after its start, ECS answers MISSING and does not list the task.
+      if (task) {
+        task.hidden = true
+        task.status = "STOPPED"
+      }
       await startedBefore(row?.id, 5 * 60_000 + 1000)
       ecs.autoRun = false
 

@@ -132,6 +132,7 @@ function plainTurn(url: string, selfHost?: string) {
     ...process.env,
     AGENT_VAULT_ADDR: address,
     AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+    SANDBOX_CALLBACK_HOST: "backend.test",
   })
   if (!access) throw new Error("No access")
   return nitroTurnVault({
@@ -229,6 +230,16 @@ describe("the rules of a nitro turn in the session vault", () => {
       const turn = plainTurn(url, selfHost)
       await turn.bind("session-plain")
       const written = lastWrite()?.hosts
+      // The agent starts after the setup: it gets the model proxy only.
+      await turn.addRules([
+        bearerUrlRule(
+          "model-proxy-chat",
+          "http://backend.test:8080/one",
+          "one",
+        ),
+      ])
+      await turn.endSetup()
+      expect(lastWrite()?.hosts).toEqual(["backend.test:8080/one"])
       await turn.close()
       expect(lastWrite()?.hosts).toEqual([])
       return written
@@ -238,8 +249,6 @@ describe("the rules of a nitro turn in the session vault", () => {
         [
           "git.internal:8080/team/repo/info/refs",
           "git.internal:8080/team/repo/git-upload-pack",
-          "git.internal:8080/team/repo.git/info/refs",
-          "git.internal:8080/team/repo.git/git-upload-pack",
         ],
       )
       expect(await hosts("https://git.internal/team/repo.git", "true")).toEqual(

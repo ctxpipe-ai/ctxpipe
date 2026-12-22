@@ -233,7 +233,9 @@ export async function openDockerRunVault(input: {
  *
  * On self-host, a Workspace can be a plain git repository, or a public
  * GitHub repository with no connection. `bind` then adds the rules that
- * fetch this one repository, with no credential.
+ * fetch this one repository, with no credential, and `endSetup` removes
+ * them before the agent gets its prompt: a Git fetch sends a body that no
+ * rule checks (ADR-052, as for ingest).
  */
 export function nitroTurnVault(input: {
   orgId: string
@@ -247,6 +249,8 @@ export function nitroTurnVault(input: {
   const rules = new Map<string, RunVaultRule>()
   let sessionId: string | undefined
   let ended: Promise<void> | undefined
+  /** The names of the rules that only the setup of the sandbox needs. */
+  let setupRules: string[] = []
   // One write at a time, in order, so that the last write holds each rule.
   let writes: Promise<void> = Promise.resolve()
   const write = () => {
@@ -281,21 +285,33 @@ export function nitroTurnVault(input: {
   return {
     addRules,
     github: () => {
+      if (!input.revision.remote.connectionId) return Promise.resolve()
       github ??= githubRules
         .mint()
         .then((minted) => (minted.length > 0 ? addRules(minted) : undefined))
       return github
     },
     bind: async (id) => {
+      const { url, connectionId } = input.revision.remote
+      // The URL and its addresses pass the plain git policy first.
       const fetchRules =
-        access.hosted?.selfHost && !input.revision.remote.connectionId
-          ? await workspaceFetchRules(input.revision)
+        access.hosted?.selfHost && !connectionId
+          ? plainGitFetchRules(
+              await resolvePlainGitRemote(originUrlWithoutCredentials(url)),
+            )
           : []
       // A turn that ended, also during the lookup, gives no rules to a
       // session. No await between this check and the session id.
       if (ended) throw new Error("The turn ended before it had its sandbox")
       for (const rule of fetchRules) rules.set(rule.name, rule)
+      setupRules = fetchRules.map((rule) => rule.name)
       sessionId = id
+      await write()
+    },
+    endSetup: async () => {
+      if (ended || setupRules.length === 0) return
+      for (const name of setupRules) rules.delete(name)
+      setupRules = []
       await write()
     },
     endRules,
@@ -311,32 +327,15 @@ export function nitroTurnVault(input: {
   }
 }
 
-/**
- * The rules that fetch the repository of a Workspace with no connection. The
- * URL and its addresses pass the plain git policy of the deployment first. A
- * Workspace URL can have lost its `.git`, and a git server redirects to the
- * path with it, so both paths get rules.
- */
-async function workspaceFetchRules(
-  revision: WorkspaceRevision,
-): Promise<RunVaultRule[]> {
-  const { host, port, path } = await resolvePlainGitRemote(
-    originUrlWithoutCredentials(revision.remote.url),
-  )
-  return [...new Set([path, `${path.replace(/\.git$/, "")}.git`])].flatMap(
-    (repositoryPath) =>
-      plainGitFetchRules({ host, path: repositoryPath }).map((rule) => ({
-        ...rule,
-        host: `${host}:${port}`,
-        authorization: null,
-      })),
-  )
-}
-
 /** See {@link nitroTurnVault}. */
 export type NitroTurnVault = Pick<DockerRunVault, "addRules" | "github"> & {
   /** Binds the turn to the session of its sandbox, and writes its rules. */
   bind: (sessionId: string) => Promise<void>
+  /**
+   * Removes the rules that only the setup needs. Call it before the agent
+   * gets its prompt. It throws when the rules stay.
+   */
+  endSetup: () => Promise<void>
   /**
    * Leaves no rule in the session vault. Call it while the
    * turn still holds the conversation, so that it never removes the rules

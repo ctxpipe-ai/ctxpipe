@@ -157,7 +157,9 @@ at most 8 hours.
 An agent reaches only the hosts that ctxpipe allows: the git repositories of its
 session, the model proxy and its tools. This is the same as on hosted ctxpipe.
 It cannot install packages or call other sites; on Docker Compose, a chat agent
-can. Chat works without a GitHub connection, and with a private git server.
+can. Chat works without a GitHub connection, and with a private git server: for
+such a Workspace, ctxpipe clones the repository before the agent starts and
+updates it to a new commit, and the agent itself cannot connect to the git server.
 
 ### Private git servers
 
@@ -178,6 +180,9 @@ new CtxPipe(stack, "CtxPipe", {
 <Callout type="warn">
   Agent Vault has one allowlist for all sessions. Add only the single host address of the git server. Never add a whole subnet.
 </Callout>
+
+The git server must serve the URL without `.git`, with no redirect. A server that
+redirects to `<path>.git` does not work with the sandboxes on AWS.
 
 Each entry must be an IPv4 address or CIDR. Synth rejects an entry with
 a cloud metadata or link-local address, and an entry that overlaps the Agent
