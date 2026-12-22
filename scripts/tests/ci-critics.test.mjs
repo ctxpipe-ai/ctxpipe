@@ -161,9 +161,27 @@ test("Security runs on a diff that touches only agent instruction text", () => {
   ])
 })
 
-test("The docs that hold the rules of one component go to Standards and trigger Security", () => {
-  // lessons-learned.md lists these docs, so a rule keeps its review when it
-  // moves from there to a component.
+test("Security runs on a diff that touches only the doc of a component, but not on a changeset alone", () => {
+  // The capture-lesson skill writes the rule of one component to its
+  // README.md or to a doc that its AGENTS.md links (CTX-2230, CTX-2247).
+  assertSecurityRunsOn([
+    "README.md",
+    "packages/cli/README.md",
+    "apps/ui/DESIGN.md",
+    "packages/orgbench/RUNNER.md",
+    ...files.filter(
+      (file) => file.endsWith(".md") && !file.startsWith(".changeset/"),
+    ),
+  ])
+  const { triggers } = critic("security")
+  assert.ok(
+    !triggers.some((trigger) => matchesGlob(".changeset/a-fix.md", trigger)),
+  )
+})
+
+test("The Standards version holds each doc of the rules of one component", () => {
+  // lessons-learned.md lists these docs, so a rule keeps its Standards review
+  // when it moves from there to a component.
   const lessons = readFileSync(`${root}.ai/memory/lessons-learned.md`, "utf8")
   const docs = [
     ...lessons.matchAll(/\]\(\.\.\/\.\.\/((?:apps|packages)\/[^)#]+\.md)\)/g),
@@ -177,5 +195,4 @@ test("The docs that hold the rules of one component go to Standards and trigger 
       inputs.some((input) => matchesGlob(doc, input)),
       `${doc} is not an input of the Standards critic`,
     )
-  for (const doc of docs) assertSecurityRunsOn([doc])
 })
