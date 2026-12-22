@@ -2,6 +2,7 @@ import { defineSandbox } from "@tanstack/ai-sandbox"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { startContainerAgentCore } from "../../test/agentcore-fake.js"
+import { expectIngestStepReset } from "../../test/ingest-step-reset.js"
 import { agentCoreRootExec } from "../ingestion/ingest-root.js"
 import { agentCoreSandboxProvider } from "./agentcore-sandbox-provider.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
@@ -127,6 +128,15 @@ describe("the AgentCore provider in the chat sandbox image", () => {
     expect(left.stdout).toBe("checked\n")
     await provider.destroy({ id: handle.id })
   })
+
+  it("resets an ingest step: no process of the agent user is left", async () => {
+    const handle = await provider.create({})
+    await expectIngestStepReset(
+      handle,
+      agentCoreRootExec(fake.runtime, handle.id),
+    )
+    await provider.destroy({ id: handle.id })
+  }, 120_000)
 
   it("sets up a new chat sandbox with one command for its setup steps, and no lock-file probes", async () => {
     // Each AgentCore command is a round trip of 150-800 ms (production).

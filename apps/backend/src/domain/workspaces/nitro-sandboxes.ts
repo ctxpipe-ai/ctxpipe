@@ -27,9 +27,9 @@
  *
  * A `failing` row stays until its four cleanup steps (the vault, the
  * config, the channel and the task) succeeded. Each sweep runs them again
- * until then, and each step is safe to run twice. Each session has a run
- * vault of its own, named by its random session id. A broker that knows
- * that its session ended deletes that vault at once, before any other step
+ * until then, and each step is safe to run twice. Each session has a session
+ * vault and a channel vault, named by its random session id. A broker that
+ * knows that its session ended deletes both at once, before any other step
  * and before Postgres.
  *
  * The session's command channel (CTX-2088) is the `NitroChannel` of the

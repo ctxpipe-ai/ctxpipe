@@ -25,7 +25,7 @@ import type { ChannelEvent, ChannelSend } from "./nitro-channel.js"
  * and port request goes through the command channel of the session
  * (`nitro-channel.ts`). Each command is `sh -c` in the task, as the root of
  * the image or as `user`. The session agent gives each command the proxy
- * env of the run vault; the handle adds its own env.
+ * env of the session vault; the handle adds its own env.
  */
 
 const NITRO_CAPS: SandboxCapabilities = {
