@@ -287,11 +287,14 @@ export function nitroTurnVault(input: {
       return github
     },
     bind: async (id) => {
-      // A turn that ended gives no rules to a session.
+      const fetchRules =
+        access.hosted?.selfHost && !input.revision.remote.connectionId
+          ? await workspaceFetchRules(input.revision)
+          : []
+      // A turn that ended, also during the lookup, gives no rules to a
+      // session. No await between this check and the session id.
       if (ended) throw new Error("The turn ended before it had its sandbox")
-      if (access.hosted?.selfHost && !input.revision.remote.connectionId)
-        for (const rule of await workspaceFetchRules(input.revision))
-          rules.set(rule.name, rule)
+      for (const rule of fetchRules) rules.set(rule.name, rule)
       sessionId = id
       await write()
     },

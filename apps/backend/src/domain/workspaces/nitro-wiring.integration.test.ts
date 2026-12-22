@@ -124,6 +124,32 @@ const turnVault = () =>
     },
   })
 
+/** A turn of a Workspace on the plain git repository `url`. */
+function plainTurn(url: string, selfHost?: string) {
+  vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+  vi.stubEnv("CTXPIPE_SELF_HOST", selfHost)
+  const access = agentVaultAccess({
+    ...process.env,
+    AGENT_VAULT_ADDR: address,
+    AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+  })
+  if (!access) throw new Error("No access")
+  return nitroTurnVault({
+    access,
+    orgId,
+    conversationId: crypto.randomUUID(),
+    label: `clone:${crypto.randomUUID()}`,
+    revision: {
+      workspaceId: "wks_nitro_wiring",
+      generation: 1,
+      remote: { url, connectionId: null },
+      defaultBranch: "main",
+      sha: "0".repeat(40),
+      access: "read",
+    },
+  })
+}
+
 const lastWrite = () => vault.writes.at(-1)
 
 describe("the rules of a nitro turn in the session vault", () => {
@@ -200,28 +226,7 @@ describe("the rules of a nitro turn in the session vault", () => {
       lookup: async () => [{ address: "10.20.64.5" }],
     })
     const hosts = async (url: string, selfHost?: string) => {
-      vi.stubEnv("SANDBOX_PROVIDER", "nitro")
-      vi.stubEnv("CTXPIPE_SELF_HOST", selfHost)
-      const access = agentVaultAccess({
-        ...process.env,
-        AGENT_VAULT_ADDR: address,
-        AGENT_VAULT_OWNER_PASSWORD: "owner-password",
-      })
-      if (!access) throw new Error("No access")
-      const turn = nitroTurnVault({
-        access,
-        orgId,
-        conversationId: crypto.randomUUID(),
-        label: `clone:${crypto.randomUUID()}`,
-        revision: {
-          workspaceId: "wks_nitro_wiring",
-          generation: 1,
-          remote: { url, connectionId: null },
-          defaultBranch: "main",
-          sha: "0".repeat(40),
-          access: "read",
-        },
-      })
+      const turn = plainTurn(url, selfHost)
       await turn.bind("session-plain")
       const written = lastWrite()?.hosts
       await turn.close()
@@ -244,6 +249,32 @@ describe("the rules of a nitro turn in the session vault", () => {
         ],
       )
       expect(await hosts("https://git.internal/team/repo.git")).toEqual([])
+    } finally {
+      restore()
+      vi.stubEnv("SANDBOX_PROVIDER", undefined)
+      vi.stubEnv("CTXPIPE_SELF_HOST", undefined)
+    }
+  })
+
+  it("writes nothing when the turn ends while the host of its repository resolves", async () => {
+    let resolveHost = () => {}
+    const resolved = new Promise<void>((done) => {
+      resolveHost = done
+    })
+    const restore = usePlainGitNetwork({
+      lookup: async () => {
+        await resolved
+        return [{ address: "10.20.64.5" }]
+      },
+    })
+    try {
+      const turn = plainTurn("https://git.internal/team/repo.git", "true")
+      const writes = vault.writes.length
+      const bound = turn.bind("session-late")
+      await turn.endRules()
+      resolveHost()
+      await expect(bound).rejects.toThrow("The turn ended")
+      expect(vault.writes).toHaveLength(writes)
     } finally {
       restore()
       vi.stubEnv("SANDBOX_PROVIDER", undefined)
