@@ -2022,6 +2022,8 @@ jobs:
           # The plan compares the manifest that the selector keyed with the
           # listing of the base revision.
           cp "$RUNNER_TEMP/inputs/manifest.json" "$out/manifest.json"
+          # The LLM job takes both from this artifact.
+          cp "$RUNNER_TEMP/inputs/toolchain.json" "$out/toolchain.json"
           rm "$out/select-cause.txt"
           find "$XDG_CACHE_HOME/factory/traces" -name '*.json.gz' -exec cp {} "$out/trace.json.gz" \; -quit || true
       # Main-delta carry (scripts/checks/README.md, Main-delta carry). When
@@ -2343,10 +2345,9 @@ jobs:
           git show HEAD^1:.github/merge-gate.json > "$RUNNER_TEMP/gate/.github/merge-gate.json"
       - name: Next cause
         run: echo "the inputs of the select job did not download" > "$RUNNER_TEMP/out/llm-cause.txt"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: merge-gate-inputs
-          path: ${{ runner.temp }}/inputs
+      # The manifest and the toolchain record are those of the select job, by
+      # its artifact id: a job that runs PR code can upload an artifact with
+      # the name of the manifest job.
       - if: needs.merge-gate-select.outputs.artifact-id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2410,7 +2411,7 @@ jobs:
               echo "the selection of main's delta did not finish in 170 seconds" > "$out/main-delta-cause.txt"
               code=0
               timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^2 --k 3 \
-                --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
+                --manifest "$RUNNER_TEMP/selection/manifest.json" "${trace[@]}" \
                 --include-stochastic --llm-provider openrouter "${stored[@]}" \
                 --dry-run --json > "$RUNNER_TEMP/main-delta-raw.json" || code=$?
               [ "$code" != 124 ] || exit 1
@@ -2428,7 +2429,7 @@ jobs:
           fi
           code=0
           timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
-            --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
+            --manifest "$RUNNER_TEMP/selection/manifest.json" "${trace[@]}" \
             --include-stochastic --llm-provider openrouter "${stored[@]}" \
             --dry-run --json > "$RUNNER_TEMP/raw.json" 2> "$RUNNER_TEMP/llm.err" || code=$?
           redact < "$RUNNER_TEMP/llm.err" >&2
@@ -2474,8 +2475,8 @@ jobs:
           [ ! -f "$RUNNER_TEMP/selection/trace.json.gz" ] || trace=(--trace "$RUNNER_TEMP/selection/trace.json.gz")
           code=0
           "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
-            --manifest "$RUNNER_TEMP/inputs/manifest.json" \
-            --toolchain "$RUNNER_TEMP/inputs/toolchain.json" "${trace[@]}" \
+            --manifest "$RUNNER_TEMP/selection/manifest.json" \
+            --toolchain "$RUNNER_TEMP/selection/toolchain.json" "${trace[@]}" \
             --added "$RUNNER_TEMP/added.txt" \
             --include-stochastic --cache-only --llm-provider none --json > "$RUNNER_TEMP/added-raw.json" || code=$?
           if [ "$code" -gt 1 ]; then

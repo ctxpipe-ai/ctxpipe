@@ -1557,6 +1557,30 @@ test("each job that runs checks of a changed family keeps one check when the LLM
       ).sort(),
       [other, ui].sort(),
     )
+  // The lane of a runtime check can name a definition by its folder.
+  const folder = "apps/ui/.storybook/**"
+  const main = ["apps/ui/.storybook/main.ts"]
+  const stories = [...listed(), entry(other)].map((item) =>
+    [story, lint].includes(item.id)
+      ? { ...item, inputs: [...item.inputs, folder] }
+      : item,
+  )
+  const ofFolder = planOf({
+    files: {
+      "mode.json": { mode: "select", reason: "gate", definitions: main },
+      "llm-selection.json": {
+        ...llm,
+        selected: llm.selected.filter(({ id }) => ![story, lint].includes(id)),
+        omitted: [
+          ...llm.omitted,
+          ...[story, lint].map((id) => ({ id, lane: "x", reason: "dropped" })),
+        ],
+      },
+      "manifest.json": manifestOf(stories),
+      "base-manifest.json": manifestOf(stories),
+    },
+  })
+  assert.deepEqual(ofFolder.definitions.kept, [story])
   // A change of another family keeps nothing here.
   const storybook = keep({ definitions: ["scripts/checks/visual.mjs"] })
   assert.deepEqual(storybook.definitions.kept, [])
@@ -1591,7 +1615,7 @@ test("a check that starts a program without its platform in the key gets no stor
       ? { ...item, inputs: inputsOf }
       : item,
   )
-  const freshOf = ({ builds, recorded = ["execs"] }) =>
+  const freshOf = ({ builds, recorded = ["execs"], extra = [] }) =>
     planOf({
       files: {
         "mode.json": {
@@ -1601,6 +1625,7 @@ test("a check that starts a program without its platform in the key gets no stor
         },
         "selection.json": {
           ...select,
+          selected: [...select.selected, ...extra.map(({ id }) => check(id))],
           cache: {
             ...select.cache,
             hits: [
@@ -1612,7 +1637,14 @@ test("a check that starts a program without its platform in the key gets no stor
             misses: [],
           },
         },
-        "manifest.json": { ...manifestOf(checks), builds },
+        "llm-selection.json": {
+          ...llmRecord(),
+          selected: [
+            ...llmRecord().selected,
+            ...extra.map(({ id }) => check(id)),
+          ],
+        },
+        "manifest.json": { ...manifestOf([...checks, ...extra]), builds },
         "base-manifest.json": { ...manifestOf(checks), builds: [native] },
         // The trace: one check started the program, one did not, and it does
         // not know the contract check.
@@ -1639,6 +1671,16 @@ test("a check that starts a program without its platform in the key gets no stor
     freshOf({ builds: [{ ...native, inputs: ["apps/backend/other/**"] }] }),
     started,
   )
+  // A check that only the PR lists has no old entry.
+  const added = {
+    ...entry("vitest:backend:apps/backend/src/new.test.ts"),
+    inputs: inputsOf,
+  }
+  assert.deepEqual(
+    freshOf({ builds: [portable], extra: [added] }),
+    [...started, added.id].sort(),
+  )
+  assert.deepEqual(freshOf({ builds: [native], extra: [added] }), [])
   // The trace did not record which programs the UI check starts.
   assert.deepEqual(
     freshOf({ builds: [portable], recorded: ["mocks"] }),
@@ -2353,6 +2395,19 @@ test("a pass of a job whose ci.yaml steps the PR changed does not go to the PR s
   const ids = (entries) => entries.map(({ id }) => id)
   assert.deepEqual(ids(decide().store.entries).sort(), [contract, ui].sort())
   assert.deepEqual(ids(decide({ files }).store.entries), [contract])
+  // A gated run runs a required story in the Storybook plays job.
+  const plays = {
+    "mode.json": { mode: "select", reason: "gate", jobs: ["storybook-plays"] },
+  }
+  assert.ok(planOf({ files: plays }).ran.includes(story))
+  assert.ok(
+    !ids(
+      decide({
+        files: plays,
+        records: [ui, contract, story].map((id) => ({ id, status: "passed" })),
+      }).store.entries,
+    ).includes(story),
+  )
   // A failure still removes the stored pass of its key.
   const stored = store([
     { id: ui, key: key(5), run: "41", createdAt: "2026-10-28T11:00:00Z" },
@@ -3153,6 +3208,11 @@ test("the gate reads each record of a trusted job only by the artifact id that t
         `${reader} downloads ${id[1]} without the empty-id guard`,
       )
     }
+  // The LLM job selects with the manifest that the select job preserved, not
+  // with an artifact that it finds by name.
+  const selects = jobs["merge-gate-llm"].steps
+  assert.ok(!selects.some((step) => step.with?.name === "merge-gate-inputs"))
+  assert.ok(!selects.some((step) => step.run?.includes("RUNNER_TEMP/inputs")))
   // A failed upload of the critics shows as a failed job, and the critics
   // never fail the full verdict: gate.mjs decides them (criticsFail).
   assert.equal(jobs["merge-gate-critics"]["continue-on-error"], undefined)

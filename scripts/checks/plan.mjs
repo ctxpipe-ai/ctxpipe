@@ -92,7 +92,8 @@ export function inJobs(jobs) {
         : [job],
     ),
   )
-  return (check) => reached.has(runsInOf(check.id)?.job)
+  return (check) =>
+    reached.has(runsInOf(check.id)?.job) || reached.has(placeOf(check.id).job)
 }
 
 // The selection with each test of the CI scripts (`policy:tests-*`) of a
@@ -345,9 +346,8 @@ export function definitionChanges(
     fresh: changed.filter(
       (id) =>
         unproven.has(id) ||
-        (before.has(id) &&
-          (narrower(before.get(id), pr.get(id)) ||
-            startsNarrower(before.get(id)))),
+        (before.has(id) && narrower(before.get(id), pr.get(id))) ||
+        startsNarrower(pr.get(id)),
     ),
   }
 }
@@ -397,11 +397,15 @@ export const runnerImports = {
 // input names it, or an input imports it. A module that the PR changes
 // (`changed`) proves no import, because the PR can have removed it.
 const holds = (check, path, changed) =>
+  names(check, path) ||
+  check.inputs.some((input) => imports(input, path, changed))
+
+// True when an input of `check` is the file at `path` or a folder above it.
+const names = (check, path) =>
   check.inputs.some(
     (input) =>
       input === path ||
-      (input.endsWith("/**") && path.startsWith(input.slice(0, -2))) ||
-      imports(input, path, changed),
+      (input.endsWith("/**") && path.startsWith(input.slice(0, -2))),
   )
 
 // True when a runner module imports `path`, directly or not, and not through
@@ -423,11 +427,14 @@ export const moduleOf = (family) =>
   })[family] ?? "scripts/checks/projects.mjs"
 
 // True when a change to the definition at `path` can change how `check` runs:
-// the module of its family is that file or imports it, or its lane names it.
+// the module of its family is that file or imports it, or its lane names it. A
+// project check reads the folders of its inputs only as source.
 const runsWith = (check, path) =>
   moduleOf(check.family) === path ||
   imports(moduleOf(check.family), path) ||
-  check.inputs.includes(path)
+  (moduleOf(check.family) === moduleOf("lint")
+    ? check.inputs.includes(path)
+    : names(check, path))
 
 // The floor of a change to a definition of checks, which the LLM stage cannot
 // drop: each test of the CI scripts, each check whose definition the PR
