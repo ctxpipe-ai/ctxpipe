@@ -167,7 +167,7 @@ cross-tool edges require shared identity.
    ingested commit; webhook ingests stay incremental and keep using path-based
    retraction. Before this, a re-index at an unchanged tip was a partial ingest
    with an empty diff: extractors re-ran, nothing was retracted, and LLM naming
-   drift accumulated (one organization carried instruction-unit evidence from
+   drift accumulated (one production graph carried instruction-unit evidence from
    586 distinct ingestion hashes).
 
 ## Rationale

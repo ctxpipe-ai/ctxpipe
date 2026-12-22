@@ -3,7 +3,7 @@
 Rules for backend routes, Better Auth, service tokens and agent tools.
 
 ## Share domain services between REST routes and MCP tools; do not duplicate logic
-- **Rule:** shared between REST routes and MCP tools
+- **Rule:** REST routes and MCP tools call the same domain service.
 
 ## Fix @hono/zod-openapi typing in the dependency patch; do not override createRoute in app code
 - **Rule:** Do not override `createRoute` in app code. Fix typing in the dependency patch, with minimal const-generic and schema-inference relaxations that keep `c.req.valid("json")` typed. Keep request and response aligned: when you relax request-body typing, also relax the response `ExtractContent` (shared helper), or responses become `TypedResponse<never, ...>`. In declaration patches, do not index `Record<"schema", any>` (inference collapses to `any`); use `Record<"schema", infer Schema>` and infer input, output and content from `Schema`.
