@@ -2032,7 +2032,8 @@ jobs:
       # main's delta, and the plan joins the two. When this step fails, no
       # pass carries, and the checks run.
       - name: Look up the passes of the PR head
-        # A change to a definition of checks gets no carry (ADR-064).
+        # A change to a definition of checks gets no carry: the base listing
+        # covers only the merge revision, not the PR head (ADR-064).
         if: needs.merge-gate-manifest.outputs.definitions != 'true'
         timeout-minutes: 2
         continue-on-error: true

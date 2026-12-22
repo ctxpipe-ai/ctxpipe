@@ -28,6 +28,7 @@ import {
   jobPlans,
   nightlyPlan,
   plan,
+  moduleOf,
   placeOf,
   readStore,
   runnerImports,
@@ -135,7 +136,9 @@ function inputs(files) {
   for (const [name, value] of Object.entries(files))
     writeFileSync(
       join(directory, name),
-      typeof value === "string" ? value : JSON.stringify(value),
+      typeof value === "string" || Buffer.isBuffer(value)
+        ? value
+        : JSON.stringify(value),
     )
   return directory
 }
@@ -1380,6 +1383,7 @@ test("the LLM stage decides a change to a definition of checks, but drops no tes
     inputs: ["scripts/checks/lanes.mjs"],
     changed: [contract],
     fresh: [],
+    kept: [],
   })
   assert.match(
     planned.reason,
@@ -1445,7 +1449,7 @@ test("the LLM stage decides a change to a definition of checks, but drops no tes
   })
   assert.ok(
     gateText(decision, "https://example.com/run").includes(
-      "**Definitions of checks changed:** `scripts/checks/lanes.mjs`. The base revision listed the same tree. The definition of 1 checks changed, and 0 of them could not reuse a stored pass.",
+      "**Definitions of checks changed:** `scripts/checks/lanes.mjs`. The base revision listed the same tree. The definition of 1 checks changed, and 0 of them could not reuse a stored pass. Checks that the plan kept for a job of a changed family: none.",
     ),
   )
   // More inputs only widen a key, and the intent text is no part of it.
@@ -1463,6 +1467,175 @@ test("the LLM stage decides a change to a definition of checks, but drops no tes
       },
     }).hits.map(({ id }) => id),
     [story, lint],
+  )
+})
+
+test("each job that runs checks of a changed family keeps one check when the LLM stage drops them all", () => {
+  // Both listings are equal. The LLM stage drops each Vitest check.
+  const other = "vitest:backend:apps/backend/src/slow.test.ts"
+  const vitest = [ui, backend, contract, other]
+  const select = selectRecord()
+  const llm = llmRecord()
+  const keep = ({
+    definitions = ["scripts/checks/lanes.mjs"],
+    hits = [],
+    seconds = { [other]: 1000, [backend]: 5000, [contract]: 9000, [ui]: 10 },
+    ...options
+  } = {}) =>
+    planOf({
+      ...options,
+      files: {
+        "mode.json": { mode: "select", reason: "gate", definitions },
+        "selection.json": {
+          ...select,
+          selected: [...select.selected, check(other)],
+          cache: {
+            ...select.cache,
+            hits: [...select.cache.hits, ...hits],
+            misses: [
+              ...select.cache.misses,
+              { id: other, key: key(1), mode: "traced" },
+            ].filter((miss) => !hits.some(({ id }) => id === miss.id)),
+          },
+        },
+        "llm-selection.json": {
+          ...llm,
+          selected: llm.selected.filter(({ id }) => !vitest.includes(id)),
+          omitted: [
+            ...llm.omitted.filter(({ id }) => !vitest.includes(id)),
+            ...vitest.map((id) => ({ id, lane: "x", reason: "dropped" })),
+          ],
+        },
+        "manifest.json": manifestOf([...listed(), entry(other)]),
+        "base-manifest.json": manifestOf([...listed(), entry(other)]),
+        "trace.json.gz": gzipSync(
+          JSON.stringify({ checks: [], durations: seconds }),
+        ),
+      },
+    })
+  const ranOf = (planned) => planned.ran.filter((id) => vitest.includes(id))
+  // No check has a stored pass: the one with the fewest seconds of each job.
+  const none = keep()
+  assert.deepEqual(none.definitions.changed, [])
+  assert.deepEqual(none.definitions.kept.sort(), [other, ui].sort())
+  assert.deepEqual(ranOf(none).sort(), [other, ui].sort())
+  assert.equal(
+    describe(
+      none.selection.selected.find((selected) => selected.id === other).reason,
+    ),
+    "scripts/checks/lanes.mjs changed: one check of its family in job test-shards",
+  )
+  // A check with a stored pass comes first, and it does not run.
+  const passed = keep({ hits: [hit(contract, "agent", 8)] })
+  assert.deepEqual(passed.definitions.kept.sort(), [contract, ui].sort())
+  assert.deepEqual(ranOf(passed), [ui])
+  assert.ok(passed.hits.some(({ id }) => id === contract))
+  // So does a pass of an earlier run of the PR.
+  const earlier = keep({
+    store: store([
+      {
+        id: backend,
+        key: key(6),
+        run: "41",
+        createdAt: "2026-10-28T11:00:00Z",
+      },
+    ]),
+  })
+  assert.deepEqual(earlier.definitions.kept.sort(), [backend, ui].sort())
+  assert.deepEqual(ranOf(earlier), [ui])
+  // No key holds the list script, so no stored pass proves the change.
+  const unproven = keep({
+    definitions: ["scripts/checks/lanes.mjs", "scripts/checks/list.mjs"],
+    hits: [hit(contract, "agent", 8), hit(other, "agent", 1)],
+  })
+  assert.deepEqual(ranOf(unproven).sort(), [other, ui].sort())
+  // A change of another family keeps nothing here.
+  const storybook = keep({ definitions: ["scripts/checks/visual.mjs"] })
+  assert.deepEqual(storybook.definitions.kept, [])
+})
+
+test("the plan knows the module that runs each check family", () => {
+  const text = readFileSync(join(root, "scripts/checks/families.mjs"), "utf8")
+  const modules = new Map(
+    [...text.matchAll(/^import \{([^}]+)\} from "\.\/([^"]+)"/gm)].flatMap(
+      ([, names, file]) =>
+        names.split(",").map((name) => [name.trim(), `scripts/checks/${file}`]),
+    ),
+  )
+  const runners = [
+    ...text
+      .match(/export const runners = \{([^}]+)\}/)[1]
+      .matchAll(/(\w+): (\w+)/g),
+  ]
+  assert.ok(runners.length > 5)
+  for (const [, family, runner] of runners)
+    assert.equal(moduleOf(family), modules.get(runner), family)
+})
+
+test("a check that starts a program without its platform in the key gets no stored pass", () => {
+  const output = "apps/backend/converter/target/release/ctxpipe-convert"
+  const source = "apps/backend/converter/**"
+  const native = { output, inputs: [source], native: true }
+  const inputsOf = ["package.json", "scripts/checks/run.mjs", source]
+  const select = selectRecord()
+  const checks = listed().map((item) =>
+    [ui, backend, contract].includes(item.id)
+      ? { ...item, inputs: inputsOf }
+      : item,
+  )
+  const file = "apps/backend/src/convert.ts"
+  const freshOf = ({ builds, changed = [] }) =>
+    planOf({
+      files: {
+        "mode.json": {
+          mode: "select",
+          reason: "gate",
+          definitions: ["scripts/checks/builds.mjs"],
+        },
+        "selection.json": {
+          ...select,
+          changed,
+          cache: {
+            ...select.cache,
+            hits: [
+              ...select.cache.hits,
+              hit(ui, "agent", 5),
+              hit(backend, "agent", 6),
+              hit(contract, "agent", 8),
+            ],
+            misses: [],
+          },
+        },
+        "manifest.json": { ...manifestOf(checks), builds },
+        "base-manifest.json": { ...manifestOf(checks), builds: [native] },
+        // The trace: one check started the program, one did not, and it does
+        // not know the contract check.
+        "trace.json.gz": gzipSync(
+          JSON.stringify({
+            checks: [
+              { id: backend, cases: [{ durationMs: 1, execs: [output] }] },
+              { id: ui, cases: [{ durationMs: 1, lines: { [file]: [] } }] },
+            ].map((item) => ({ ...item, recorded: ["execs"] })),
+          }),
+        ),
+      },
+    }).definitions.fresh
+  const started = [backend, contract].sort()
+  assert.deepEqual(freshOf({ builds: [native] }), [])
+  const { native: _native, ...portable } = native
+  assert.deepEqual(freshOf({ builds: [portable] }), started)
+  assert.deepEqual(freshOf({ builds: [] }), started)
+  assert.deepEqual(
+    freshOf({ builds: [{ ...native, inputs: ["apps/backend/other/**"] }] }),
+    started,
+  )
+  // The trace does not know what a changed file starts.
+  assert.deepEqual(
+    freshOf({
+      builds: [portable],
+      changed: [{ path: file, kind: "modified" }],
+    }),
+    [...started, ui].sort(),
   )
 })
 
@@ -1571,6 +1744,7 @@ test("a test file that the PR adds and lists in another lane gives no full run",
   const file = "apps/backend/src/new.contract.test.ts"
   const inBase = `vitest:backend:${file}`
   const inPr = `vitest:contracts:${file}`
+  const inTaken = "vitest:contracts:apps/backend/src/old.contract.test.ts"
   const select = selectRecord()
   const planFor = ({
     kind = "added",
@@ -1637,6 +1811,14 @@ test("a test file that the PR adds and lists in another lane gives no full run",
     )
   // One new check does not stand for two of the base listing, and only a
   // Vitest check stands for a Vitest check.
+  // The id of the new entry is that of another check, so one selected id
+  // would stand for two checks.
+  const taken = {
+    entries: [{ ...entry(inPr), id: inTaken }],
+    base: [entry(inBase), entry(inTaken)],
+    ids: [inTaken],
+  }
+  assert.match(planFor(taken).reason, /drops 1 check/)
   const stories = "apps/ui/src/new.stories.tsx"
   const play = `storybook:plays:${stories}#new--one`
   for (const [count, options] of [
@@ -2155,6 +2337,33 @@ const decide = (options = {}) => {
     now: new Date("2026-10-28T12:00:00Z"),
   })
 }
+
+test("a pass of a job whose ci.yaml steps the PR changed does not go to the PR store", () => {
+  // No key holds ci.yaml: a later run without the change would accept it.
+  const files = {
+    "mode.json": { mode: "select", reason: "gate", jobs: ["package-tests"] },
+  }
+  const ids = (entries) => entries.map(({ id }) => id)
+  assert.deepEqual(ids(decide().store.entries).sort(), [contract, ui].sort())
+  assert.deepEqual(ids(decide({ files }).store.entries), [contract])
+  // A failure still removes the stored pass of its key.
+  const stored = store([
+    { id: ui, key: key(5), run: "41", createdAt: "2026-10-28T11:00:00Z" },
+  ])
+  assert.deepEqual(
+    ids(
+      decide({
+        files,
+        store: stored,
+        records: [
+          { id: ui, status: "failed" },
+          { id: contract, status: "passed" },
+        ],
+      }).store.entries,
+    ),
+    [contract],
+  )
+})
 
 test("the gated verdict needs a result for each planned check of CI", () => {
   const { decision, store: next } = decide()
