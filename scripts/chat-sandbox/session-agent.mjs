@@ -16,7 +16,7 @@
 //    through the proxy of the channel vault (`channelProxyUrl`). Agent Vault
 //    adds the bearer token of the session; the agent never sees it. Only the
 //    agent holds the channel credential, in memory only: the commands get
-//    the proxy of the run vault (`proxyUrl`), which has no channel rule.
+//    the proxy of the session vault (`proxyUrl`), which has no channel rule.
 //    Only the agent opens connections.
 //    It runs each command that it gets, sends each result with a POST, and
 //    forwards each HTTP request to a loopback port (the OpenCode server).
@@ -134,7 +134,7 @@ export function parseConfig(text) {
 
 /**
  * The env of each command: the agent's own env without the two presigned
- * URLs, and the proxy of the run vault with the names that `openRunVault`
+ * URLs, and the proxy of the session vault with the names that `openRunVault`
  * gives a Docker sandbox.
  */
 function commandEnv(base, proxyUrl) {

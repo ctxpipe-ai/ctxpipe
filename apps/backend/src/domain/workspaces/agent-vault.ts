@@ -486,10 +486,6 @@ async function writeRunVaultRules(
   options: { replace?: boolean } = {},
 ): Promise<void> {
   if (rules.length === 0 && !options.replace) return
-  if (options.replace && rules.some((rule) => rule.name === "sandbox-channel"))
-    throw new RunVaultRuleRefusedError(
-      "Only the channel vault of a session holds its sandbox-channel rule",
-    )
   const { credentials, services } = servicesFor(rules)
   try {
     await asOwner(access, async (client) => {

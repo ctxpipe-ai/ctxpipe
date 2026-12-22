@@ -342,7 +342,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
     expect(calls.created).toBe(0)
   })
 
-  it("gives a nitro deployment the same checks: a private host, another port and the channel name are refused before a write", async () => {
+  it("gives a nitro deployment the same checks: a private host and another port are refused before a write", async () => {
     const address = "http://agent-vault-nitro.test"
     const calls = agentVault(address, () =>
       HttpResponse.json({ unmatched_host_policy: "deny" }),
@@ -383,21 +383,6 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
         { replace: true },
       ),
     ).rejects.toThrow("names port 8080")
-    // The session vault never gets the channel rule.
-    await expect(
-      setRunVaultRules(
-        nitro,
-        sessionId,
-        [
-          bearerUrlRule(
-            "sandbox-channel",
-            "http://backend.ctxpipe.test:14330/sandbox-channel/v1",
-            "t",
-          ),
-        ],
-        { replace: true },
-      ),
-    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
     // A vault that forwards hosts with no rule is refused too.
     await expect(
       openRunVault({

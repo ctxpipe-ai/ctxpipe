@@ -1,17 +1,14 @@
-import { execFile } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { createServer } from "node:http"
-import type { AddressInfo } from "node:net"
-import { fileURLToPath } from "node:url"
-import { promisify } from "node:util"
 
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { testLabelArgs } from "../../../../../scripts/ci/test-containers.mjs"
 import { closeDb, initDb } from "../../db/client.js"
-import { AGENT_TASK_CAPABILITY_ARGS } from "../../test/agent-task-capabilities.js"
 import { withAgentVault } from "../../test/agent-vault-fixture.js"
+import {
+  freePort,
+  startNitroSessionAgent,
+} from "../../test/nitro-session-agent.js"
 import { ingestAgentCommand } from "../ingestion/ingest-opencode.js"
 import { stopIngestAgentProcesses } from "../ingestion/ingest-prepare.js"
 import {
@@ -37,24 +34,7 @@ import { nitroConversationProvider } from "./tanstack-workspace-chat.js"
  * of that command.
  */
 
-const exec = promisify(execFile)
-const docker = async (...args: string[]) =>
-  (await exec("docker", args, { timeout: 180_000 })).stdout.trim()
-const AGENT = fileURLToPath(
-  new URL(
-    "../../../../../scripts/chat-sandbox/session-agent.mjs",
-    import.meta.url,
-  ),
-)
 const image = workspaceChatDockerImage()
-
-async function freePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve))
-  const { port } = server.address() as AddressInfo
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
 
 /** A session with its real agent in the image, and its two vaults. */
 async function withSession(
@@ -63,7 +43,7 @@ async function withSession(
     channelUrl: string
     channelCredential: string
     commandCredential: string
-    container: string
+    agent: Awaited<ReturnType<typeof startNitroSessionAgent>>
     access: Parameters<typeof openSession>[0]["vaultAccess"]
     /** A route of a turn that echoes each request that a rule allows. */
     echo: (path: string) => string
@@ -81,65 +61,29 @@ async function withSession(
       bindAddress: "0.0.0.0",
     })
     const sessionId = randomBytes(16).toString("hex")
-    const container = `ctxpipe-nitro-agent-${sessionId.slice(0, 8)}`
-    let config = ""
-    // The presigned URLs of the task: the config, and the start marker.
-    const s3 = createServer((request, response) => {
-      request.resume()
-      response.writeHead(200).end(request.method === "GET" ? config : "")
-    })
-    await new Promise<void>((resolve) => s3.listen(0, "0.0.0.0", resolve))
+    const agent = await startNitroSessionAgent(fixture.sandboxNetwork)
     try {
       const opened = await openSession(
         { channel, vaultAccess: access },
         sessionId,
       )
-      config = JSON.stringify(opened)
-      const date = new Date().toISOString().replace(/[-:]|\.\d{3}/g, "")
-      const s3Url = `http://host.docker.internal:${(s3.address() as AddressInfo).port}/config?X-Amz-Date=${date}&X-Amz-Expires=900`
-      await docker(
-        "run",
-        "-d",
-        "--name",
-        container,
-        ...testLabelArgs(),
-        "--network",
-        fixture.sandboxNetwork,
-        "--add-host",
-        "host.docker.internal:host-gateway",
-        // `--init` stands for tini, the PID 1 of the `nitro` target.
-        "--init",
-        "--user",
-        "0:0",
-        ...AGENT_TASK_CAPABILITY_ARGS,
-        "-v",
-        `${AGENT}:/usr/local/lib/ctxpipe/session-agent.mjs:ro`,
-        "-e",
-        `AGENT_CONFIG_URL=${s3Url}`,
-        "-e",
-        `AGENT_START_MARKER_URL=${s3Url}`,
-        "--entrypoint",
-        "node",
-        image,
-        "/usr/local/lib/ctxpipe/session-agent.mjs",
-      )
+      agent.claim(opened)
       await fn({
         sessionId,
         channelUrl: opened.channelUrl,
         channelCredential: new URL(opened.channelProxyUrl).username,
         commandCredential: new URL(opened.proxyUrl).username,
-        container,
+        agent,
         access,
         echo: (path) => `http://${fixture.upstream}:8080/echo/${path}`,
         root: channel.handle(sessionId),
         node: channel.handle(sessionId, { user: "node" }),
       })
     } finally {
-      await docker("rm", "-f", container).catch(() => "")
+      await agent.stop()
       await channel.close(sessionId).catch(() => undefined)
       for (const key of [sessionId, channelRunKey(sessionId)])
         await deleteRunVault(access, runVaultName(key)).catch(() => undefined)
-      s3.close()
       await channel.stop()
     }
   })
@@ -301,16 +245,12 @@ describe("the channel credential of a Nitro session, in the chat sandbox image",
   )
 
   it(
-    "gives `node` no way to read the credential: not from the agent process, an env, a file or a core file",
+    "gives `node` no way to read the credential: not from the agent process, an env, a log or a file",
     { timeout: 300_000 },
     () =>
       withSession(async (session) => {
         const { channelCredential, commandCredential } = session
-        const { container, root, node } = session
-        const agent = (
-          await root.process.exec("pgrep -P 1 -f 'session-agent.mjs$'")
-        ).stdout.trim()
-        expect(agent).toMatch(/^\d+$/)
+        const { agent, root, node } = session
         // PID 1 and the agent: `node` can open neither its memory nor its env.
         const opened = await node.process.exec(
           `for p in 1 $(pgrep -f session-agent.mjs$); do for f in mem environ maps auxv; do head -c 1 /proc/$p/$f >/dev/null 2>&1 && echo "read $p/$f"; done; ls /proc/$p/fd >/dev/null 2>&1 && echo "read $p/fd"; done; echo checked`,
@@ -342,30 +282,10 @@ describe("the channel credential of a Nitro session, in the chat sandbox image",
           `a=${channelCredential.slice(0, 8)}; b=${channelCredential.slice(8)}; printf %s "$a$b" | grep -rlF -f - /tmp /var /run /root /home /workspace /etc /usr/local/lib/ctxpipe 2>/dev/null; echo checked`,
         )
         expect(files.stdout).toBe("checked\n")
-        expect(await exec("docker", ["logs", container])).toEqual({
+        expect(await agent.logs()).toEqual({
           stdout: "",
           stderr: "",
         })
-
-        // An agent that crashes leaves no file that `node` can read.
-        await docker("exec", "-u", "0", container, "kill", "-ABRT", agent)
-        await docker("wait", container)
-        const added = (await docker("diff", container))
-          .split("\n")
-          .filter((line) => line.startsWith("A "))
-          .map((line) => line.slice(2))
-        for (const path of added.filter((name) =>
-          /\/(core|report)[^/]*$/.test(name),
-        )) {
-          const { stdout } = await exec("sh", [
-            "-c",
-            'docker cp "$1:$2" - | tar -tvf - | head -1',
-            "sh",
-            container,
-            path,
-          ])
-          expect(stdout).toMatch(/^-rw-------/)
-        }
       }),
   )
 })

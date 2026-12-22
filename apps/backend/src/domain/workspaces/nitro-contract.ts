@@ -70,7 +70,7 @@ function plainUrl(options: { credentials: boolean; protocols: string[] }) {
 
 export const agentConfigSchema = z.strictObject({
   version: z.literal(1),
-  /** The proxy of the run vault, with the session credential in it. */
+  /** The proxy of the session vault, with the session credential in it. */
   proxyUrl: plainUrl({ credentials: true, protocols: ["http:", "https:"] }),
   /** The CA of the proxy (public). */
   proxyCaPem: z

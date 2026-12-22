@@ -607,9 +607,10 @@ export async function openSession(
 
 /**
  * Deletes the session vault and the channel vault of a session that ended,
- * so that their proxy credentials stop working. Gives false when the delete failed or did not end in time.
+ * so that their proxy credentials stop working. Gives false when a delete
+ * failed or did not end in time.
  */
-async function revokeVault(
+async function revokeVaults(
   services: NitroServices,
   sessionId: string,
 ): Promise<boolean> {
@@ -648,7 +649,7 @@ async function cleanUpSession(
   row: PoolTask,
 ): Promise<void> {
   const { sessionId, taskArn } = row
-  let cleaned = sessionId ? await revokeVault(services, sessionId) : true
+  let cleaned = sessionId ? await revokeVaults(services, sessionId) : true
   const steps = {
     config: async () => {
       if (!row.handedOffAt) await deleteConfig(target, row.taskKey)
@@ -693,7 +694,7 @@ async function endSession(
     configUnsettled?: boolean
   },
 ): Promise<void> {
-  await revokeVault(services, input.sessionId)
+  await revokeVaults(services, input.sessionId)
   try {
     await withinLimit(deleteConfig(target, row.taskKey), CLEANUP_STEP_MS)
   } catch (error) {
@@ -1074,7 +1075,7 @@ async function handOff(
       throw new Error("The agent task did not take its config in time")
     // The config delete and the wait for the first poll run at the same
     // time, and both end at the deadline. The acknowledgment of this
-    // handoff is the first poll: it comes through the session vault, which
+    // handoff is the first poll: it comes through the channel vault, which
     // only the holder of the config reaches, so a start marker with no poll
     // after it came from another holder of its URL. A delete that did not
     // end goes to the failure path, which deletes the vault first and tries
@@ -1251,11 +1252,11 @@ async function answers(sandbox: SandboxHandle): Promise<boolean> {
 }
 
 /**
- * Sandboxes on pool tasks. `create` opens the run vault of a new session
- * (named by its random session id, with no rule and with each other host
- * refused), opens its channel, and claims a task for it. The id of a
- * sandbox is its session id. `destroy` ends the session: it stops the
- * task, and deletes the config, the channel and the vault.
+ * Sandboxes on pool tasks. `create` opens the session vault and the channel
+ * vault of a new session (each named by its random session id, and each
+ * other host refused), opens its channel, and claims a task for it. The id
+ * of a sandbox is its session id. `destroy` ends the session: it stops the
+ * task, and deletes the config, the channel and the two vaults.
  */
 export function nitroSandboxProvider(input: {
   target: NitroTarget
@@ -1268,7 +1269,7 @@ export function nitroSandboxProvider(input: {
   const services = { channel, vaultAccess: input.vaultAccess }
   /** Ends the session. Its vault goes first, before Postgres. */
   const destroy = async (sessionId: string) => {
-    await revokeVault(services, sessionId)
+    await revokeVaults(services, sessionId)
     const row = await claimedPoolTask(sessionId)
     const failing = row && (await failSession(row, "the session ended"))
     if (failing) await cleanUpSession(target, services, failing)
@@ -1312,7 +1313,7 @@ export function nitroSandboxProvider(input: {
         // The broker that failed the session cleans up its channel and vault.
         if (error instanceof SessionFailedError) throw error
         // The vault first: a channel close that stalls keeps no credential.
-        await revokeVault(services, sessionId)
+        await revokeVaults(services, sessionId)
         await withinLimit(channel.close(sessionId), CLEANUP_STEP_MS).catch(
           (closeError: unknown) =>
             log.error({

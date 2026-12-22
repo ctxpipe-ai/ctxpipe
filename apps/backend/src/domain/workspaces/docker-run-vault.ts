@@ -220,11 +220,11 @@ export async function openDockerRunVault(input: {
 
 /**
  * The rules of one turn (or one prepare) in the session vault of a nitro
- * task (ADR-082, amendment of decision 11). The session vault lives as long as its task, and holds
- * only the rules of the turn that runs: `bind` replaces the rules of the
- * vault with the rules of this turn, and `endRules` replaces them with none.
- * The session vault never holds the channel rule. Before `bind`, the rules
- * wait in this object. The GitHub rules come on first use, as in a lazy
+ * task (ADR-082, amendment of decision 11). The session vault lives as long
+ * as its task, and holds only the rules of the turn that runs: `bind`
+ * replaces the rules of the vault with the rules of this turn, and
+ * `endRules` replaces them with none. The session vault never holds the
+ * channel rule. Before `bind`, the rules wait in this object. The GitHub rules come on first use, as in a lazy
  * {@link openDockerRunVault}.
  */
 export function nitroTurnVault(input: {
