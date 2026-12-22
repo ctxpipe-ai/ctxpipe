@@ -537,7 +537,7 @@ describe("file_history through the MCP client", () => {
       )
   })
 
-  it("shows nothing of a repository whose handle is equal to the handle of a linked one", async () => {
+  it("shows nothing of a repository whose host and name are the path of a linked one", async () => {
     // Two hosts have acme/shop, so the handle of the one on GitHub has its
     // host, and it is also the path of the nested repository.
     await projectedWorkspace(

@@ -206,7 +206,7 @@ describe("list_workspaces through MCP", () => {
           id: generateObjectId("wlr"),
           orgId: seed.orgId,
           workspaceId: id,
-          gitUrl: "git@github.com:example/api.git",
+          gitUrl: "https://github.com/example/api",
         },
         {
           id: generateObjectId("wlr"),

@@ -303,8 +303,8 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
         db,
         [
           "https://github.com/example/payments-api",
-          "git@github.com:example/ledger.git",
-          "https://gitlab.example.com/example/ledger.git",
+          "https://github.com/example/ledger",
+          "https://gitlab.example.com/example/ledger",
         ].map((gitUrl) => ({
           id: generateObjectId("wlr"),
           orgId: seed.orgId,

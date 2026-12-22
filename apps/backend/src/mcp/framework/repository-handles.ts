@@ -2,7 +2,10 @@ import { normalizeWorkspaceRepositoryUrl } from "../../domain/workspaces/slug.js
 import { McpToolError } from "./tool-errors.js"
 
 export type HandledRepository = {
-  /** `owner/name`, or `host/owner/name` when `owner/name` collides in the org. */
+  /**
+   * `owner/name`, or `host/owner/name` when `owner/name` collides in the org.
+   * No repository of the org with another host or path has the same handle.
+   */
   handle: string
   /** `normalizeWorkspaceRepositoryUrl` form of the first linked URL. */
   url: string
@@ -82,8 +85,10 @@ export class RepositoryHandles {
         key,
         url: repository.url,
         shortHandle: repository.path,
+        // A path can also be the `host/owner/name` of another repository.
         handle:
-          (hostsByPath.get(repository.path)?.size ?? 0) > 1
+          (hostsByPath.get(repository.path)?.size ?? 0) > 1 ||
+          byKey.has(repository.path)
             ? key
             : repository.path,
       })),
@@ -115,6 +120,9 @@ export class RepositoryHandles {
           within?.has(entry.handle) === true,
       )
     }
+    // A handle names one repository, also when it is the path of another.
+    const exact = this.entries.find((entry) => entry.handle === wanted)
+    if (exact) return [exact]
     return this.entries.filter(
       (entry) => entry.key === wanted || entry.shortHandle === wanted,
     )

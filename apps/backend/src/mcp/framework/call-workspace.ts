@@ -3,7 +3,10 @@ import { and, asc, eq, sql } from "drizzle-orm"
 import { withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { workspaceRevisionSchema } from "../../domain/workspaces/revision.js"
-import { isValidSlug } from "../../domain/workspaces/slug.js"
+import {
+  isValidSlug,
+  normalizeWorkspaceRepositoryUrl,
+} from "../../domain/workspaces/slug.js"
 import { listServedRepositoryPins } from "../../models/workspace-source-state.js"
 import { RepositoryHandles } from "./repository-handles.js"
 import { McpToolError, workspaceNotFound } from "./tool-errors.js"
@@ -160,30 +163,22 @@ async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
  * Every repository link of the org: the Workspace and the git URL, oldest
  * first. The GitHub sources of `.ctxpipe/sources.yaml` link repositories; the
  * pinned state of their `workspace_sources` rows lists them (ADR-050). MCP
- * serves only the links of `ok` sources. With `workspaceId`, only the links
- * of that Workspace.
+ * serves only the links of `ok` sources.
+ *
+ * A stored URL is normalized. One that a second normalization changes came
+ * from an address such as `shop.git.git`, which a source can no longer have.
+ * ctxpipe cannot tell that repository from `shop`, so the link is left out:
+ * it must not give access to `shop`.
  */
 export async function listOrgRepositoryLinks(
   org: CallOrg,
-  workspaceId?: string,
 ): Promise<Array<{ workspaceId: string; gitUrl: string }>> {
   const pins = await withOrgDbContext(org.id, (db) =>
-    listServedRepositoryPins(db, { orgId: org.id, workspaceId }),
+    listServedRepositoryPins(db, { orgId: org.id }),
   )
-  return pins.map((pin) => ({
-    workspaceId: pin.workspaceId,
-    gitUrl: pin.gitUrl,
-  }))
-}
-
-/** Git URLs of the repository links of the org, or of one Workspace. */
-export async function listOrgRepositoryUrls(
-  org: CallOrg,
-  workspaceId?: string,
-): Promise<string[]> {
-  return (await listOrgRepositoryLinks(org, workspaceId)).map(
-    (link) => link.gitUrl,
-  )
+  return pins
+    .filter(({ gitUrl }) => normalizeWorkspaceRepositoryUrl(gitUrl) === gitUrl)
+    .map(({ workspaceId, gitUrl }) => ({ workspaceId, gitUrl }))
 }
 
 /**
@@ -194,13 +189,14 @@ export async function listOrgRepositoryUrls(
 export async function loadOrgRepositoryHandles(
   org: CallOrg,
 ): Promise<RepositoryHandles> {
-  return RepositoryHandles.from(await listOrgRepositoryUrls(org))
+  const links = await listOrgRepositoryLinks(org)
+  return RepositoryHandles.from(links.map((link) => link.gitUrl))
 }
 
 /**
  * The handles of the links of one Workspace, from the org-level `handles`,
- * and their stored URLs (`linkedUrls`). Two repositories of different hosts
- * can have the same handle, and never the same URL.
+ * and their stored URLs (`linkedUrls`). The tools compare the URLs too,
+ * because a handle ignores the scheme, the port and the letter case.
  * `invalid` is true when a stored URL has no handle, because it does not
  * parse as a git address; the URL is left out and never echoed.
  */
