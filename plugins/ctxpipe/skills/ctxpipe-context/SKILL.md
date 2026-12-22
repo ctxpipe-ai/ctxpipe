@@ -20,7 +20,7 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: t
 
 ## Start
 
-1. The server instructions name the connected sources, the organizations, and the Workspace slugs of this connection. Start with `search_knowledge`.
+1. The server instructions name the content that a search can return, the organizations, and the Workspace slugs of this connection. Start with `search_knowledge`.
 2. When you do not see the slugs, call `list_workspaces`. Without `org`, it lists each organization that this connection can read. To see the repositories, sources, and readiness of one Workspace, call `list_workspaces` with `org` and `workspace`.
 3. If a call returns `org_not_found`, the connection cannot read that organization. Do not guess another slug. Tell the user to add the organization in ctxpipe under **Connected apps**.
 

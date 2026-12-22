@@ -59,7 +59,7 @@ describe("buildConnectionText", () => {
     )
     const head = instructions.slice(0, INSTRUCTIONS_HEAD_CHARS)
     expect(head).toContain(searchable)
-    expect(head).toContain(INSTRUCTION_RULES.split("\n").slice(0, 2).join("\n"))
+    expect(head).toContain(INSTRUCTION_RULES.split("\n").slice(0, 3).join("\n"))
     // One Workspace holds them all, and its line names the products.
     expect(instructions).toContain(
       "\n- acme: payments (Linear, GitHub, Slack, Notion)",
@@ -176,6 +176,26 @@ describe("buildConnectionText", () => {
     expect(searchable.length).toBeLessThanOrEqual(1_177)
   })
 
+  it("drops the split by org from the description only when it does not fit", () => {
+    const many = (count: number) =>
+      buildConnectionText(
+        Array.from({ length: count }, (_, n) =>
+          org(`organization-${n + 10}`, {
+            main: [n % 2 ? "linear/teams/ENG" : "notion/a"],
+          }),
+        ),
+      )
+    let count = 1
+    while (!many(count + 1).searchable.endsWith(" orgs.")) count++
+    const { searchable } = many(count)
+    expect(searchable).toContain(`organization-${count + 9} (`)
+    // One more org is longer than the room that is left.
+    expect(searchable.length).toBeGreaterThan(1_177 - 30)
+    expect(many(count + 1).instructions).toContain(
+      "\n- organization-10 (Notion)",
+    )
+  })
+
   it("uses all the room of the search_knowledge description, and not more", () => {
     let description = ""
     searchKnowledgeTool.register(
@@ -214,7 +234,7 @@ describe("buildConnectionText", () => {
       for (const text of [head, searchable])
         for (const { product } of CONTENT_KINDS) expect(text).toContain(product)
       expect(head).toContain(
-        INSTRUCTION_RULES.split("\n").slice(0, 2).join("\n"),
+        INSTRUCTION_RULES.split("\n").slice(0, 3).join("\n"),
       )
       expect(searchable.length).toBeLessThanOrEqual(1_177)
       expect(instructions.length).toBeLessThan(INSTRUCTIONS_MAX_CHARS)

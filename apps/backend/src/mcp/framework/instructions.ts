@@ -22,7 +22,7 @@ export const INSTRUCTIONS_HEAD_CHARS = 512
 
 /**
  * When to start with ctxpipe, then the model "ask, open, follow" (ADR-051
- * section 12). The first two lines are inside the first 512 characters.
+ * section 12). The first three lines are inside the first 512 characters.
  */
 export const INSTRUCTION_RULES = [
   // First, so that a client that cuts the text keeps it with the names.
@@ -148,8 +148,9 @@ type NamedOrg = {
 /**
  * The sentence that says what a search reads, at most `maxChars`: for each
  * org, its products with their scopes. A long list first loses scope names,
- * then the scopes, then the kinds of content, then the split by org, which the org list of the
- * instructions still gives. It always names each product.
+ * then the scopes, then the kinds of content. It loses the split by org only
+ * when the shortest form of that split is longer than `maxChars`; the org
+ * list of the instructions still gives it. It always names each product.
  */
 function searchableSentence(
   orgs: readonly NamedOrg[],
@@ -169,7 +170,10 @@ function searchableSentence(
     .join(", ")}.`
   if (byOrg.length <= maxChars) return byOrg
   const every = productLabels(orgs.flatMap(({ content }) => content))
-  return `Search the ${joined(every.map(({ label }) => label))} of ${orgs.length} orgs.`
+  const labels = `Search the ${joined(every.map(({ label }) => label))} of ${orgs.length} orgs.`
+  return labels.length <= maxChars
+    ? labels
+    : `Search the content of ${orgs.length} orgs (${every.map(({ product }) => product).join(", ")}).`
 }
 
 /** `slug (Linear, Slack)`, or the slug alone. */
@@ -204,8 +208,9 @@ export function buildConnectionText(
           // All the room that the rest of the `search_knowledge` description
           // (870 characters) leaves under 2,048.
           searchableSentence(held, 1_177),
-          // Room for the first two rules in the head.
-          searchableSentence(held, 270),
+          // Room for the first three rules in the head: a client that cuts
+          // the text must not keep "start here" and lose the scope rule.
+          searchableSentence(held, 217),
         )
       : valid.every(({ known }) => known)
         ? connectionText(
