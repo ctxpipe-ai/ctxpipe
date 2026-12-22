@@ -986,16 +986,15 @@ async function handOff(
   if (planted) return "start marker"
   // Just before the write: the task runs, and the claim is still this one.
   const { taskArn } = row
-  const read = await ask(async () => {
+  let task: Task | undefined
+  // Only a task that ECS shows gets the config: while a young task is absent,
+  // the broker asks again.
+  const known = await waitFor(async () => {
     const tasks = await describeTasks(target, taskArn ? [taskArn] : [])
-    const task = tasks.get(taskArn ?? "")
-    // Only a task that ECS shows gets the config, so the broker asks again.
-    if (!task && !hasEnded(row, task))
-      throw new Error("ECS does not show the claimed task yet")
-    return { task }
+    task = tasks.get(taskArn ?? "")
+    return task !== undefined || hasEnded(row, task)
   })
-  if (!read) return "handoff deadline"
-  const { task } = read
+  if (!known) return "handoff deadline"
   if (!isRunning(task)) {
     logPoolTaskEnded(row, "the task does not run at its claim", task)
     return "task not running"
