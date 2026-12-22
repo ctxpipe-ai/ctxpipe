@@ -159,6 +159,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
       proxyUrl: vault.proxyUrl,
       proxyCaPem: CA,
       channelUrl,
+      channelProxyUrl: vault.proxyUrl,
     })
     agents.push(started.agent)
     closers.push(started.close)

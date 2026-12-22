@@ -138,6 +138,7 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
             proxyUrl: vault.env.HTTPS_PROXY,
             proxyCaPem: vault.caPem,
             channelUrl,
+            channelProxyUrl: vault.env.HTTPS_PROXY,
           })
           const root = channel.handle(sessionId)
           const node = channel.handle(sessionId, { user: "node" })

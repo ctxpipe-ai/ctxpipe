@@ -458,11 +458,11 @@ export function runVaultName(runKey: string): string {
 /**
  * Add `rules` to the run's vault, or replace the rules with the same names
  * (Agent Vault keys a service by its name). With `replace`, the vault keeps
- * no other rule but its `sandbox-channel` rule: the session vault of a
- * nitro task keeps the command channel of the task, which only the process
- * that opened the channel can make again. A later step of the same run calls
- * this from any process: the session of the sandbox stays the same. Throws
- * {@link RunVaultLostError} when Agent Vault no longer has the vault.
+ * no other rule. The `sandbox-channel` rule of a nitro task is in a channel
+ * vault of its own, and never in the session vault that `replace` writes.
+ * A later step of the same run calls this from any process: the session of
+ * the sandbox stays the same. Throws {@link RunVaultLostError} when Agent
+ * Vault no longer has the vault.
  */
 export async function setRunVaultRules(
   access: AgentVaultAccess,
@@ -488,7 +488,7 @@ async function writeRunVaultRules(
   if (rules.length === 0 && !options.replace) return
   if (options.replace && rules.some((rule) => rule.name === "sandbox-channel"))
     throw new RunVaultRuleRefusedError(
-      "Only the channel of the session can set its sandbox-channel rule",
+      "Only the channel vault of a session holds its sandbox-channel rule",
     )
   const { credentials, services } = servicesFor(rules)
   try {
@@ -497,19 +497,8 @@ async function writeRunVaultRules(
       // Agent Vault refuses an empty credentials map.
       if (Object.keys(credentials).length > 0)
         await vault.credentials?.set(credentials)
-      if (!options.replace) {
-        await vault.services?.set(services)
-        return
-      }
-      // Agent Vault checked the channel rule when the channel added it.
-      const channel = ((await vault.services?.list())?.services ?? [])
-        .filter((service) => service.name === "sandbox-channel")
-        .map((service): ServiceInput => ({
-          name: "sandbox-channel",
-          host: service.host,
-          auth: service.auth,
-        }))
-      await vault.services?.replaceAll([...channel, ...services])
+      if (options.replace) await vault.services?.replaceAll(services)
+      else await vault.services?.set(services)
     })
   } catch (error) {
     if (isLostVault(error)) throw new RunVaultLostError({ cause: error })

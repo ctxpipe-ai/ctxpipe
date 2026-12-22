@@ -562,8 +562,52 @@ async function failSession(
 }
 
 /**
- * Deletes the vault of a session that ended, so that its proxy credential
- * stops working. Gives false when the delete failed or did not end in time.
+ * The run key of the channel vault of a session. Only the root session
+ * agent holds the proxy credential of that vault, and the vault holds only
+ * the `sandbox-channel` rule. The commands get the credential of the session
+ * vault, which never holds that rule: a command process cannot poll the
+ * channel, so each command of a later turn reaches the real agent.
+ */
+export const channelRunKey = (sessionId: string) => `${sessionId}:channel`
+
+/**
+ * Opens the two vaults of a session and its channel, and gives the config
+ * for its agent. When it fails, the caller revokes the vaults.
+ */
+export async function openSession(
+  services: NitroServices,
+  sessionId: string,
+): Promise<AgentConfig> {
+  const open = async (runKey: string) => {
+    const vault = await openRunVault({
+      access: services.vaultAccess,
+      runKey,
+      ttlSeconds: (AGENT_SESSION_MAX_MS + VAULT_MARGIN_MS) / 1000,
+      rules: [],
+      unmatchedHosts: "deny",
+    })
+    const proxyUrl = vault.env.HTTPS_PROXY
+    if (!proxyUrl) throw new Error("The run vault gives no proxy")
+    return { vault, proxyUrl }
+  }
+  const session = await open(sessionId)
+  const channel = await open(channelRunKey(sessionId))
+  const { channelUrl } = await services.channel.open({
+    vault: channel.vault,
+    sessionId,
+  })
+  return {
+    version: 1,
+    proxyUrl: session.proxyUrl,
+    proxyCaPem: session.vault.caPem,
+    channelUrl,
+    channelProxyUrl: channel.proxyUrl,
+  }
+}
+
+/**
+ * Deletes the session vault and the channel vault of a session that ended,
+ * so that their proxy credentials stop working. Gives false when the delete failed or did not end in time.
  */
 async function revokeVault(
   services: NitroServices,
@@ -571,7 +615,11 @@ async function revokeVault(
 ): Promise<boolean> {
   try {
     await withinLimit(
-      deleteRunVault(services.vaultAccess, runVaultName(sessionId)),
+      Promise.all(
+        [sessionId, channelRunKey(sessionId)].map((runKey) =>
+          deleteRunVault(services.vaultAccess, runVaultName(runKey)),
+        ),
+      ),
       CLEANUP_STEP_MS,
     )
     return true
@@ -1251,27 +1299,13 @@ export function nitroSandboxProvider(input: {
     }),
     async create() {
       const sessionId = randomBytes(16).toString("hex")
-      const vault = await openRunVault({
-        access: input.vaultAccess,
-        runKey: sessionId,
-        ttlSeconds: (AGENT_SESSION_MAX_MS + VAULT_MARGIN_MS) / 1000,
-        rules: [],
-        unmatchedHosts: "deny",
-      })
       try {
-        const proxyUrl = vault.env.HTTPS_PROXY
-        if (!proxyUrl) throw new Error("The run vault gives no proxy")
-        const { channelUrl } = await channel.open({ vault, sessionId })
+        const config = await openSession(services, sessionId)
         // The handle before the claim: a handle that fails keeps no task.
         const sandbox = handle(sessionId)
         await claimTask(target, services, {
           sessionId,
-          config: {
-            version: 1,
-            proxyUrl,
-            proxyCaPem: vault.caPem,
-            channelUrl,
-          },
+          config,
         })
         return sandbox
       } catch (error) {

@@ -383,7 +383,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
         { replace: true },
       ),
     ).rejects.toThrow("names port 8080")
-    // Only the channel of the session sets its rule.
+    // The session vault never gets the channel rule.
     await expect(
       setRunVaultRules(
         nitro,

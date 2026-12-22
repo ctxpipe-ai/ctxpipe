@@ -82,6 +82,14 @@ export const agentConfigSchema = z.strictObject({
    * HTTP on the callback port of the backend.
    */
   channelUrl: plainUrl({ credentials: false, protocols: ["http:"] }),
+  /**
+   * The proxy of the channel vault, with its own session credential. Only
+   * the agent uses it; no command gets it.
+   */
+  channelProxyUrl: plainUrl({
+    credentials: true,
+    protocols: ["http:", "https:"],
+  }),
 })
 
 export type AgentConfig = z.infer<typeof agentConfigSchema>
