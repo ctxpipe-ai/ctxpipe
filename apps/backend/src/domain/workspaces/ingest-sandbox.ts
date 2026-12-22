@@ -1,5 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises"
-
 import {
   defineSandbox,
   type SandboxHandle,
@@ -15,10 +13,7 @@ import {
   ingestSandboxThreadId,
   ingestShardStartedAt,
 } from "./chat-lifecycle.js"
-import {
-  IngestSandboxSlotsFull,
-  withIngestSandboxSlots,
-} from "./conversation-sandbox-lifecycle.js"
+import { withIngestSandboxSlots } from "./conversation-sandbox-lifecycle.js"
 import { postgresSandboxInstanceStore } from "./sandbox-instance-store.js"
 import { postgresSandboxLocks } from "./sandbox-lock-store.js"
 import type { SandboxProvider as SandboxProviderName } from "./sandbox-provider.js"
@@ -29,8 +24,9 @@ import type { SandboxProvider as SandboxProviderName } from "./sandbox-provider.
  * `provider` is the ingest provider (T03) for the deployment's `isolation`.
  * Docker and AgentCore sandboxes take the org's slots (at most 40 ingest of the
  * 50). An unsandboxed run, which only an operator can select, takes none.
+ * A start at capacity fails, and its workflow waits (`runSandboxStep`).
  * Waiters have no order: a start takes the first slot it sees free. The
- * 60-minute shard limit bounds each wait.
+ * 60 minutes of the shard start when it has its slot.
  *
  * The sandbox is a cache: git holds each finished step. It has no idle stop.
  * It goes at `destroy()` after the run's last sandbox step, at the org
@@ -49,8 +45,6 @@ export function ingestSandbox(input: {
   image: string
   workspace?: WorkspaceDefinition
   signal?: AbortSignal
-  /** How often a start at capacity looks for a free slot again. */
-  slotPollMs?: number
 }) {
   const threadId = ingestSandboxThreadId(input.runId, input.shard)
   const running = input.isolation === "unsandboxed" ? null : input.isolation
@@ -110,30 +104,14 @@ export function ingestSandbox(input: {
     threadId,
     key,
     /**
-     * Attach to the shard's sandbox, or create it. At capacity this waits
-     * (outside every lock) until a slot is free or `signal` aborts. An
-     * abort rejects with `signal.reason`, wherever the start was.
+     * Attach to the shard's sandbox, or create it. At capacity this rejects
+     * with `IngestSandboxSlotsFull`, and holds no slot and no row. An abort
+     * rejects with `signal.reason`, wherever the start was.
      */
     async ensure(): Promise<SandboxHandle> {
-      for (;;) {
-        try {
-          const handle = await definition.ensure(ctx)
-          await scheduleShardSweep(input.orgId, key)
-          return handle
-        } catch (error) {
-          if (!(error instanceof IngestSandboxSlotsFull)) throw error
-        }
-        try {
-          await delay(input.slotPollMs ?? 5_000, undefined, {
-            signal: abortController.signal,
-          })
-        } catch (error) {
-          // The wait ends with the signal's reason, as a start that the
-          // signal ends does (`throwIfAborted`), not with Node's AbortError.
-          abortController.signal.throwIfAborted()
-          throw error
-        }
-      }
+      const handle = await definition.ensure(ctx)
+      await scheduleShardSweep(input.orgId, key)
+      return handle
     },
     /**
      * Attach to the shard's sandbox if it exists and is younger than the

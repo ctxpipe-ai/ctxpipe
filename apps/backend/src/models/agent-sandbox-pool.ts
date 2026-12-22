@@ -18,27 +18,33 @@ export type PoolTask = typeof agentSandboxPoolTasks.$inferSelect
 
 type PoolTaskState = PoolTask["state"]
 
+/** The transaction-scope lock of each count that an insert depends on. */
+const poolLock = sql`select pg_advisory_xact_lock(hashtextextended('agent_sandbox_pool', 0))`
+
 /**
  * Writes the `starting` rows of the new pool tasks: as many as make the
  * count of `starting` and `ready` rows equal to `poolSize` plus the count
- * of the waits that started after `waitsSince`. The count and the insert
- * hold one transaction-scope advisory lock, so two brokers never start more
- * tasks than the rule allows. Gives the new rows; the caller starts their
- * tasks.
+ * of the waits that started after `waitsSince`, but never more than `limit`
+ * rows of all states: the task of a `failing` row can still run. The count
+ * and the insert hold the pool lock, so two brokers never start more tasks
+ * than the rule allows.
+ * Gives the new rows; the caller starts their tasks.
  */
 export async function insertStartingPoolTasks(input: {
   poolSize: number
+  limit: number
   waitsSince: Date
 }): Promise<PoolTask[]> {
   return getSystemDb().transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended('agent_sandbox_pool', 0))`,
-    )
+    await tx.execute(poolLock)
     const { rows } = await tx.execute<{ missing: number }>(sql`
-      select ${input.poolSize}::int
-        + (select count(*)::int from ${agentSandboxWaits} where ${agentSandboxWaits.createdAt} > ${input.waitsSince})
-        - (select count(*)::int from ${agentSandboxPoolTasks} where ${agentSandboxPoolTasks.state} in ('starting', 'ready'))
-        as missing
+      select least(
+        ${input.poolSize}::int
+          + (select count(*)::int from ${agentSandboxWaits} where ${agentSandboxWaits.createdAt} > ${input.waitsSince})
+          - count(*) filter (where ${agentSandboxPoolTasks.state} in ('starting', 'ready'))::int,
+        ${input.limit}::int - count(*)::int
+      ) as missing
+      from ${agentSandboxPoolTasks}
     `)
     const missing = rows[0]?.missing ?? 0
     if (missing <= 0) return []
@@ -125,8 +131,9 @@ export async function deletePoolTask(
  */
 export async function claimPoolTask(input: {
   sessionId: string
+  ingest: boolean
   urlsEndAfter: Date
-  waitId: string | undefined
+  waitId: string
 }): Promise<PoolTask | null> {
   const t = agentSandboxPoolTasks
   return getSystemDb().transaction(async (tx) => {
@@ -147,11 +154,12 @@ export async function claimPoolTask(input: {
       .set({
         state: "claimed",
         sessionId: input.sessionId,
+        ingest: input.ingest,
         claimedAt: sql`now()`,
       })
       .where(eq(t.id, sql`(${ready})`))
       .returning()
-    if (claimed && input.waitId)
+    if (claimed)
       await tx
         .delete(agentSandboxWaits)
         .where(eq(agentSandboxWaits.id, input.waitId))
@@ -294,11 +302,43 @@ export async function claimedPoolTask(
   return row ?? null
 }
 
-/** A session that found the pool empty: the pool loop starts a task for it. */
-export async function addPoolWait(): Promise<string> {
-  const id = generateObjectId("apw")
-  await getSystemDb().insert(agentSandboxWaits).values({ id })
-  return id
+/**
+ * Gives a session its place under the limit of agent tasks: the pool loop
+ * starts a task for it. A place is a `claimed` or `failing` task, or a wait
+ * that started after `waitsSince`. Gives null when all sessions hold `limit` places, or
+ * when an ingest session finds `ingestLimit` ingest places in use. The
+ * count and the insert hold the pool lock, so two brokers never give more
+ * places than there are.
+ */
+export async function addPoolWait(input: {
+  ingest: boolean
+  limit: number
+  ingestLimit: number
+  waitsSince: Date
+}): Promise<string | null> {
+  return getSystemDb().transaction(async (tx) => {
+    await tx.execute(poolLock)
+    const { rows } = await tx.execute<{ total: number; ingest: number }>(sql`
+      select count(*)::int as total,
+        count(*) filter (where place.ingest)::int as ingest
+      from (
+        select ${agentSandboxWaits.ingest} as ingest from ${agentSandboxWaits}
+        where ${agentSandboxWaits.createdAt} > ${input.waitsSince}
+        union all
+        select ${agentSandboxPoolTasks.ingest} from ${agentSandboxPoolTasks}
+        where ${agentSandboxPoolTasks.state} in ('claimed', 'failing')
+      ) place
+    `)
+    const used = rows[0] ?? { total: 0, ingest: 0 }
+    if (
+      used.total >= input.limit ||
+      (input.ingest && used.ingest >= input.ingestLimit)
+    )
+      return null
+    const id = generateObjectId("apw")
+    await tx.insert(agentSandboxWaits).values({ id, ingest: input.ingest })
+    return id
+  })
 }
 
 export async function deletePoolWait(id: string): Promise<void> {
