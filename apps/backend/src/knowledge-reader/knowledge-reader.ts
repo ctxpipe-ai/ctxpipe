@@ -34,6 +34,8 @@ export type SearchRequest = {
 
 /** One chunk of a unit. */
 export type Passage = {
+  /** The place of the chunk in the unit, from 0. */
+  ordinal: number
   /** Title and heading path, then the section text. */
   text: string
   /** 1-based file lines of the chunk, inclusive. */
@@ -57,10 +59,11 @@ export type KnowledgeHit = {
   createdAt: Date | null
   updatedAt: Date | null
   expiresAt: Date | null
-  /** The chunks that match best, best first: the ones that Jev read. */
+  /**
+   * The chunk that matches best, then the first chunk of the unit when the
+   * best one is short, then the other chunks that Jev read.
+   */
   passages: [Passage, ...Passage[]]
-  /** The first chunk of the unit. Null: it is a passage, or it was not read. */
-  opening: Passage | null
   /** The claims of the unit. Front matter can hold facts that no chunk states. */
   claims: Array<{ predicate: string | null; to: string }>
   /** The linked items of the unit, best first (ADR-051 section 12). */

@@ -277,8 +277,22 @@ async function search(
   }))
   // A Jev failure or the end of the time budget keeps the search order.
   let unjudged: SearchResult["partialReason"]
-  const readsEnd = new AbortController()
-  const [judged, [relations, openings]] = await Promise.all([
+  // A read for the hits that ends with the time budget: then the hits have
+  // `none` of it, and the read stops its ClickHouse queries (CTX-1909).
+  const beforeEnd = <T>(
+    read: (signal: AbortSignal) => Promise<T>,
+    none: T,
+  ): Promise<T> => {
+    const end = new AbortController()
+    return beforeDeadline(deadline, () => read(end.signal)).catch(
+      (error: unknown) => {
+        end.abort()
+        if (!isBudgetSpent(error, deadline)) throw error
+        return none
+      },
+    )
+  }
+  const [judged, relations, openings] = await Promise.all([
     judge(inputs, query, "search", deadline).catch((error: unknown) => {
       // A Jev timeout is the end of the budget: Jev gets the rest of it.
       if (isBudgetSpent(error, deadline)) unjudged = "total_timeout"
@@ -288,30 +302,34 @@ async function search(
     }),
     // The claims of the hits are their out-relations. The linked items
     // also take the `LINKS_TO` in-relations, not each in-relation of a hub
-    // (CTX-1688, CTX-1907). The opening of a unit says what the unit is
-    // about when its best chunk does not. With no time left, the hits have
-    // none of these, and the reads stop their ClickHouse queries (CTX-1909).
-    beforeDeadline(deadline, () =>
-      Promise.all([
+    // (CTX-1688, CTX-1907).
+    beforeEnd(
+      (signal) =>
         store.readFrontier(
           scope,
           inputs.map((input) => input.ref),
           "links",
-          readsEnd.signal,
+          signal,
         ),
+      [],
+    ),
+    // A short best chunk (a comment) does not say what its unit is about, so
+    // the hit also gets the first chunk of the unit.
+    beforeEnd(
+      (signal) =>
         store.readOpenings(
           scope,
           found
-            .filter((hit) => hit.chunks.every((chunk) => chunk.ordinal > 0))
+            .filter(
+              ({ chunks }) =>
+                (chunks[0]?.text.length ?? 0) < 600 &&
+                chunks.every((chunk) => chunk.ordinal > 0),
+            )
             .map(refOf),
-          readsEnd.signal,
+          signal,
         ),
-      ]),
-    ).catch((error: unknown): [FrontierRelation[], Map<string, Passage>] => {
-      readsEnd.abort()
-      if (!isBudgetSpent(error, deadline)) throw error
-      return [[], new Map()]
-    }),
+      new Map<string, Passage>(),
+    ),
   ])
   const claimsOf = claimsByDocument(relations)
   const kinds = new Map(
@@ -323,6 +341,7 @@ async function search(
       const [chunk, ...others] = hit.chunks
       const sha = heads.get(hit.workspaceId)?.sha
       if (!chunk || !sha) return []
+      const opening = openings.get(documentId(refOf(hit)))
       return [
         {
           order: index,
@@ -335,8 +354,7 @@ async function search(
           createdAt: hit.document.createdAt,
           updatedAt: hit.document.updatedAt,
           expiresAt: hit.document.expiresAt,
-          passages: [chunk, ...others],
-          opening: openings.get(documentId(refOf(hit))) ?? null,
+          passages: [chunk, ...(opening ? [opening] : []), ...others],
           claims: claimsOf.get(documentId(refOf(hit))) ?? [],
           linked: linkedOf.get(documentId(refOf(hit))) ?? [],
           score: judged ? (judged[index]?.pAnswers ?? 0) : chunk.score,
@@ -374,8 +392,8 @@ async function search(
 
 /**
  * The words of a query in lower case, each one time: letters and digits of
- * at least two characters, with no stop word. They place a snippet and rank
- * linked items.
+ * at least two characters, with no stop word. They place the cut of a long
+ * passage and rank linked items.
  */
 export function queryWords(query: string): string[] {
   // Words that a question has with no meaning of its own.

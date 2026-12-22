@@ -23,6 +23,7 @@ import { withOrgDbContext } from "../../db/client.js"
 import { knowledgeBranchHeads } from "../../db/schema/knowledge_state.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { servingIdForKnowledgePath } from "../../domain/workspaces/hydrate.js"
+import { documentChunks } from "../../domain/workspaces/knowledge-chunks.js"
 import { createKnowledgeStore } from "../../knowledge-store/knowledge-store.js"
 import { migrateKnowledgeStore } from "../../knowledge-store/migrate.js"
 import { registerMcpRoutes } from "../../routes/mcp.js"
@@ -66,8 +67,6 @@ type PlaneUnit = {
   kind?: string
   updatedAt: string
   body: string
-  /** The later sections of the unit, each one chunk with its heading path. */
-  sections?: { heading: string; text: string }[]
   claims?: Array<{
     to: string
     predicate: string
@@ -87,14 +86,6 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
       { orgId: seed.orgId, workspaceId: id },
       units.map((unit) => {
         const observedAt = new Date(unit.updatedAt)
-        const sections = [
-          { context: unit.title, text: unit.body },
-          ...(unit.sections ?? []).map(({ heading, text }) => ({
-            context: `${unit.title} > ${heading}`,
-            text: `### ${heading}\n\n${text}`,
-          })),
-        ]
-        let line = 1
         return {
           document: {
             docKey: key(unit.path),
@@ -108,18 +99,11 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
             updatedAt: observedAt,
             observedAt,
           },
-          chunks: sections.map(({ context, text }, ordinal) => {
-            const startLine = line
-            const endLine = startLine + text.split("\n").length - 1
-            line = endLine + 2
-            return {
-              ordinal,
-              text: `${context}\n\n${text}`,
-              startLine,
-              endLine,
-              embedding: embedText(`${context}\n\n${text}`),
-            }
-          }),
+          // The chunker of the projection.
+          chunks: documentChunks(unit).map((chunk) => ({
+            ...chunk,
+            embedding: embedText(chunk.text),
+          })),
           relations: (unit.claims ?? []).map((claim) => ({
             srcChunk: 0,
             predicate: claim.predicate,
@@ -465,39 +449,90 @@ describe("search_knowledge through the MCP client", () => {
     expect(hit.text).toBe(body)
   })
 
-  it("a short comment that matches also shows the start of its unit, also in structuredContent", async () => {
-    const hit = await onlyHit("ready for review zeppelin", {
-      path: "long/pull.md",
-      title: "Mooring rework",
-      kind: "PullRequest",
-      body: "# Mooring rework\n\nThis change adds a second mast lock.",
-      sections: [
-        { heading: "ana", text: "Unrelated words." },
-        { heading: "bo", text: "Other unrelated words." },
-        { heading: "cy", text: "The zeppelin is ready for review." },
-      ],
-    })
-    expect(hit.text).toContain("This change adds a second mast lock.")
-    expect(hit.text).toContain("### cy\n\nThe zeppelin is ready for review.")
-    // File order, with a mark for the sections between.
-    expect(hit.text.indexOf("mast lock")).toBeLessThan(
-      hit.text.indexOf("ready for review"),
-    )
-    expect(hit.text).toContain("\n\n[…]\n\n")
-    expect(hit.lines).toMatch(/^1-3, /)
-  })
-
-  it("gives the best hit the most room, and marks each cut at the end of a word", async () => {
-    const words = Array.from({ length: 260 }, (_, index) => `w${index}x`)
+  it("gives the best hit the full passage at the cap of a chunk", async () => {
+    // One paragraph with the heading: 2,048 characters, the cap.
+    const heading = "# Handbook 0\n\n"
+    const text = "handbook word ".repeat(200).slice(0, 2_047 - heading.length)
     await seedPlaneUnits(
       workspaceId,
       Array.from({ length: 6 }, (_, index) => ({
         path: `long/${index}.md`,
         title: `Handbook ${index}`,
         updatedAt: "2026-01-01T00:00:00Z",
-        body: `# Handbook ${index}\n\n${words.join(" ")}`,
+        body: `# Handbook ${index}\n\n${text}`,
       })),
     )
+    const hits = (await call({ pathPrefix: "long/" })).structuredContent
+      ?.hits as Array<{ text: string }>
+    expect(hits).toHaveLength(6)
+    expect(hits[0]?.text).toMatch(/^# Handbook \d\n\n/)
+    expect(hits[0]?.text.slice(heading.length)).toBe(text)
+  })
+
+  it("a short comment that matches also shows the start of its unit, also in the lowest hit of a full page", async () => {
+    const pull = (index: number) => ({
+      path: `long/pull-${index}.md`,
+      title: `Mooring rework ${index}`,
+      kind: "PullRequest",
+      updatedAt: "2026-01-01T00:00:00Z",
+      // The query words also come late in the long description.
+      body: `# Mooring rework ${index}\n\nThis change adds a second mast lock. ${"More about the lock. ".repeat(60)}It is ready.\n\n### ana\n\nUnrelated words.\n\n### bo\n\nOther words.\n\n### cy\n\nThe zeppelin is ready for review. ${"Please look at it soon. ".repeat(6)}End.`,
+    })
+    await seedPlaneUnits(
+      workspaceId,
+      Array.from({ length: 6 }, (_, index) => pull(index)),
+    )
+    const hits = (
+      await call({ query: "zeppelin ready for review", pathPrefix: "long/" })
+    ).structuredContent?.hits as Array<{ text: string; lines: string }>
+    expect(hits).toHaveLength(6)
+    for (const hit of hits) {
+      expect(hit.text).toMatch(
+        /^# Mooring rework \d\n\nThis change adds a second mast lock\./,
+      )
+      // File order, with one mark for the text between.
+      expect(hit.text).toMatch(/\n\n\[…\]\n\n### cy\n\nThe zeppelin is ready/)
+      expect(hit.text).toMatch(/End\.$/)
+      expect(hit.lines).toMatch(/^1-3, /)
+    }
+  })
+
+  it("joins two sections that follow each other with no mark", async () => {
+    const body =
+      "# Mast\n\nThe zeppelin lands here.\n\n## Limit\n\nThe zeppelin limit is 40 knots."
+    const hit = await onlyHit("zeppelin", {
+      path: "long/mast.md",
+      title: "Mast",
+      body,
+    })
+    expect(hit.text).toBe(body)
+  })
+
+  it("marks the edge of a paragraph that the chunker split", async () => {
+    // One paragraph of 3 chunks, cut in words.
+    const hit = await onlyHit("zeppelin", {
+      path: "long/split.md",
+      title: "Split",
+      body: `# Split\n\n${"abcdefghi ".repeat(300)}zeppelin ${"abcdefghi ".repeat(300)}`,
+    })
+    expect(hit.text).toContain("zeppelin")
+    expect(hit.text).toMatch(/^(?:# Split|\[…\])/)
+    expect(hit.text).toMatch(/\[…\]$/)
+  })
+
+  it("gives the best hit the most room, and marks each cut at the end of a word", async () => {
+    const words = Array.from({ length: 260 }, (_, index) => `w${index}x`)
+    const six = (folder: string, body: string) =>
+      seedPlaneUnits(
+        workspaceId,
+        Array.from({ length: 6 }, (_, index) => ({
+          path: `${folder}/${index}.md`,
+          title: `Handbook ${index}`,
+          updatedAt: "2026-01-01T00:00:00Z",
+          body,
+        })),
+      )
+    await six("long", `The handbook. ${words.join(" ")}`)
     const hits = (await call({ pathPrefix: "long/" })).structuredContent
       ?.hits as Array<{ text: string }>
     expect(hits).toHaveLength(6)
@@ -506,41 +541,22 @@ describe("search_knowledge through the MCP client", () => {
     expect(best).not.toContain("[…]")
     for (const text of lower) {
       expect(text.length).toBeLessThan(best?.length ?? 0)
-      expect(text).toMatch(/ w\d+x \[…\]$/)
+      expect(text).toMatch(/ w\d+x\n\n\[…\]$/)
     }
-    // A match after the cut: the text starts at its line.
-    await seedPlaneUnits(
-      workspaceId,
-      Array.from({ length: 6 }, (_, index) => ({
-        path: `late/${index}.md`,
-        title: `Page ${index}`,
-        updatedAt: "2026-01-01T00:00:00Z",
-        body: `${words.join(" ")}\nThe zeppelin limit is 40 knots.`,
-      })),
-    )
-    // The stop words of a question ("what", "the", "is") place no cut.
+    // A match after the cut: the text starts at a word before it and fills
+    // its room. The stop words of a question ("what", "the", "is") place no
+    // cut.
+    await six("late", `${words.join(" ")} The zeppelin limit is 40 knots.`)
     const late = (
       await call({
         query: "What is the zeppelin limit?",
         pathPrefix: "late/",
       })
     ).structuredContent?.hits as Array<{ text: string }>
-    expect(late.at(-1)?.text).toBe("[…]\nThe zeppelin limit is 40 knots.")
-    // The same in one long line: the text starts at a word before the match.
-    await seedPlaneUnits(
-      workspaceId,
-      Array.from({ length: 6 }, (_, index) => ({
-        path: `line/${index}.md`,
-        title: `Page ${index}`,
-        updatedAt: "2026-01-01T00:00:00Z",
-        body: `${words.join(" ")} zeppelin ${words.slice(0, 50).join(" ")}`,
-      })),
+    expect(late.at(-1)?.text).toMatch(
+      /^\[…\]\n\nw\d+x .* w259x The zeppelin limit is 40 knots\.$/,
     )
-    const line = (await call({ query: "zeppelin", pathPrefix: "line/" }))
-      .structuredContent?.hits as Array<{ text: string }>
-    expect(line.at(-1)?.text).toMatch(
-      /^\[…\]\nw\d+x .*w259x zeppelin w0x .*w\d+x( \[…\])?$/,
-    )
+    expect(late.at(-1)?.text.length).toBeGreaterThan(250)
   })
 
   it("applies each filter in the Workspace of the call", async () => {

@@ -19,7 +19,7 @@
  * The cap (512 tokens at about 4 characters each, no tokenizer) keeps each
  * chunk a precise search hit and well inside the input limit of the model.
  */
-const CHUNK_CHARACTER_CAP = 512 * 4
+export const CHUNK_CHARACTER_CAP = 512 * 4
 
 type Fence = { char: string; length: number }
 
