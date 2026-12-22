@@ -123,7 +123,9 @@ export class AgentTasksConstruct extends Construct {
         clusterName: cluster.clusterName,
         managedInstancesProvider,
       })
-    capacityProvider.node.addDependency(passInstanceRole)
+    // The routes too, not only the subnet: without its way to ECS, an instance
+    // does not learn at a delete of the stack that its tasks must stop.
+    capacityProvider.node.addDependency(passInstanceRole, vpc, instanceSubnet)
 
     // No right at all: the image is public, and the task has no secret and no
     // log driver.

@@ -295,6 +295,44 @@ describe("the brokers of the agent tasks", () => {
   })
 })
 
+describe("a delete of the stack", () => {
+  // Without its way to ECS, an instance does not learn that a task must stop:
+  // the task stays, and with it the interface that holds the task subnet.
+  it("keeps the way of the instances to ECS until their tasks and the capacity provider are gone", () => {
+    const capacity = one(template, "AWS::ECS::CapacityProvider", "")
+    const cleanup = one(
+      template,
+      "AWS::CloudFormation::CustomResource",
+      "CtxPipeAgentTasksStopTasksOnDelete",
+    )
+    const [subnet] =
+      capacity.properties.ManagedInstancesProvider.InstanceLaunchTemplate
+        .NetworkConfiguration.Subnets
+    const inSubnet = Object.entries(
+      template.findResources("AWS::EC2::SubnetRouteTableAssociation"),
+    ).filter(([, { Properties }]) => Properties.SubnetId.Ref === subnet.Ref)
+    expect(inSubnet).toHaveLength(1)
+    const [associationId, association] = inSubnet[0] as [string, Properties]
+    const routes = Object.entries(
+      template.findResources("AWS::EC2::Route"),
+    ).filter(
+      ([, { Properties }]) =>
+        Properties.RouteTableId.Ref ===
+          association.Properties.RouteTableId.Ref &&
+        Properties.DestinationCidrBlock === "0.0.0.0/0",
+    )
+    expect(routes).toHaveLength(1)
+    const [routeId, route] = routes[0] as [string, Properties]
+    const natId = route.Properties.NatGatewayId.Ref as string
+    const attachment = one(template, "AWS::EC2::VPCGatewayAttachment", "").id
+
+    expect(capacity.resource.DependsOn).toEqual(
+      expect.arrayContaining([associationId, routeId, natId, attachment]),
+    )
+    expect(cleanup.resource.DependsOn).toContain(capacity.id)
+  })
+})
+
 describe("the agent settings of CtxPipe", () => {
   it("takes a pool of 0", () => {
     const t = synth(() => ({ agentPoolSize: 0 }))
