@@ -767,6 +767,39 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(appConfig()).toEqual(earlier)
   })
 
+  it("finds another range when the earlier one was made larger over the subnets of the stack", async () => {
+    const vpc = userVpc()
+    world.vpcs.push(vpc)
+    const flags = {
+      ...byo,
+      vpcId: VPC_ID,
+      privateSubnetIds: "subnet-0a2,subnet-0b2",
+      certificateArn: CERT_ARN,
+    }
+    await initApp(flags, () => {}, work)
+    const config = appConfig()
+    for (const [index, cidr] of [
+      "10.20.255.192/27",
+      "10.20.255.224/27",
+    ].entries())
+      vpc.subnets.push({
+        id: `subnet-0f${index}`,
+        zone: "us-east-1a",
+        cidr,
+        free: 26,
+        stack: config.stackName,
+      })
+    writeFileSync(
+      join(work, "ctxpipe-aws/ctxpipe.aws.json"),
+      JSON.stringify({
+        ...config,
+        network: { ...config.network, agentSubnetCidr: "10.20.255.128/25" },
+      }),
+    )
+    await initApp(flags, () => {}, work)
+    expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.128/26")
+  })
+
   it.each(["10.20.255.224/27", "10.20.255.200/26", "10.20.0.0/15"])(
     "finds another range when the construct refuses the earlier one: %s",
     async (agentSubnetCidr) => {

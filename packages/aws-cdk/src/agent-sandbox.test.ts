@@ -402,6 +402,7 @@ describe("the agent settings of CtxPipe", () => {
     ["a range with no length", "10.1.80.0"],
     ["a range that is too small for two subnets", "10.1.80.0/27"],
     ["an address inside a range", "10.1.80.1/23"],
+    ["a range with two lengths", "10.1.80.0/23/24"],
     ["a public range", "203.0.113.0/24"],
     ["an IPv6 range", "2001:db8::/64"],
   ])("refuses %s as agentSubnetCidr of a VPC of the customer", (_, cidr) => {
@@ -441,6 +442,8 @@ describe("the cleanup at a delete of the stack", () => {
    */
   let failure: "InternalFailure" | "MISSING" | undefined
   const sent: Array<{ action: string; body: Properties }> = []
+  /** How many looks a task that starts has no subnet. */
+  let starting: number
   /** ECS ends a drained instance. */
   let drained: boolean
   const answerOf = (action: string, body: Properties): Properties => {
@@ -472,9 +475,12 @@ describe("the cleanup at a delete of the stack", () => {
         return [{ ...endedTask, taskArn: arn }]
       if (state === "running") return [{ ...runningTask, taskArn: arn }]
       if (state === "starting") {
-        state = "running"
-        // By hand: a task that starts has no interface yet.
-        return [{ ...runningTask, taskArn: arn, attachments: [] }]
+        if (!--starting) state = "running"
+        // By hand: a task that starts has no interface yet, or one with no
+        // subnet.
+        const details = [{ name: "subnetId" }]
+        const attachments = starting % 2 ? [] : [{ details }]
+        return [{ ...runningTask, taskArn: arn, attachments }]
       }
       if (state === "gone") {
         failures.push({ arn, reason: "MISSING" })
@@ -523,6 +529,7 @@ describe("the cleanup at a delete of the stack", () => {
     state = "running"
     failure = undefined
     drained = false
+    starting = 2
     sent.length = 0
   })
 
@@ -605,10 +612,17 @@ describe("the cleanup at a delete of the stack", () => {
   it("leaves the tasks in the new subnet and the instances when an update replaced the subnet", async () => {
     state = "starting"
     await run("Delete", "subnet-old")
-    expect(looksAtTheTask()).toBe(2)
+    expect(looksAtTheTask()).toBe(3)
     const actions = sent.map(({ action }) => action)
     expect(actions).not.toContain("StopTask")
     expect(actions).not.toContain("UpdateContainerInstancesState")
+  })
+
+  it("stops a task that never gets an interface, because no instance takes it", async () => {
+    state = "starting"
+    starting = Infinity
+    await run("Delete")
+    expect(sent.map(({ action }) => action)).toContain("StopTask")
   })
 
   // A new id makes CloudFormation delete the old one, which stops all agent

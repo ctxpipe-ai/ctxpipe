@@ -494,13 +494,14 @@ export function resolveAgentSandboxes(props: CtxPipeProps): {
 
 /** The two halves of an IPv4 CIDR: a /27 holds the 10 agent tasks and their replacements. */
 function halves(cidr: string): [string, string] {
-  const [address = "", length = ""] = cidr.split("/")
+  const [address = "", length = "", ...rest] = cidr.split("/")
   const prefix = Number(length)
   const start = address
     .split(".")
     .reduce((sum, octet) => sum * 256 + Number(octet), 0)
   if (
     isIP(address) !== 4 ||
+    rest.length > 0 ||
     !/^\d+$/.test(length) ||
     prefix < 16 ||
     prefix > 26 ||

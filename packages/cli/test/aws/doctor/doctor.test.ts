@@ -796,7 +796,7 @@ describe("ctxpipe aws doctor", () => {
       expect(result.fix?.say).toContain(`--vpc-id ${VPC_ID}`)
     })
 
-    it("after init, fails when another subnet took the range of the agent sandboxes", async () => {
+    it("after init, fails when the first private subnet has no instances for the agents, or another subnet took their range", async () => {
       const subnet = (id: string, zone: string, table: string) => ({
         id,
         availabilityZone: zone,
@@ -819,6 +819,11 @@ describe("ctxpipe aws doctor", () => {
         },
       })
       expect((await check("network.vpc")).status).toBe("pass")
+      world.agentZones = ["us-east-1b"]
+      expect((await check("network.vpc")).detail).toContain(
+        "m8g.large in us-east-1a",
+      )
+      world.agentZones = ["us-east-1a"]
       world.vpcs.at(-1)?.subnets.push({
         id: "subnet-0e1",
         zone: "us-east-1a",

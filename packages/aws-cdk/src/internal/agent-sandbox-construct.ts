@@ -301,6 +301,7 @@ exports.handler = async (event) => {
   // or no longer lists or describes it.
   const open = new Set();
   const ended = new Set();
+  const noSubnet = new Map();
   const instances = async (status) => {
     const arns = [];
     for await (const page of paginateListContainerInstances({ client: ecs }, { cluster, status }))
@@ -326,12 +327,15 @@ exports.handler = async (event) => {
       for (const task of tasks) {
         const subnet = (task.attachments || [])
           .flatMap((attachment) => attachment.details || [])
-          .find((detail) => detail.name === "subnetId");
+          .find((detail) => detail.name === "subnetId")?.value;
+        // A task that starts tells its subnet a little later, and one that finds
+        // no instance never does: after a minute, it counts as one of this subnet.
+        if (!subnet) noSubnet.set(task.taskArn, (noSubnet.get(task.taskArn) || 0) + 1);
+        const known = subnet || noSubnet.get(task.taskArn) > 12;
         // A task that stops still holds its network interface.
         if (task.lastStatus === "STOPPED") close(task.taskArn);
-        else if (subnet && subnet.value !== SubnetId) elsewhere++;
-        // The next look tells the subnet of a task that has no interface yet.
-        else if (subnet && task.desiredStatus !== "STOPPED")
+        else if (subnet && subnet !== SubnetId) elsewhere++;
+        else if (known && task.desiredStatus !== "STOPPED")
           await ecs.send(
             new StopTaskCommand({
               cluster,
