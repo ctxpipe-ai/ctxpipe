@@ -72,7 +72,11 @@ describe("workspace chat runtime", () => {
     const repo = mkdtempSync(join(tmpdir(), "ws-chat-exclude-"))
     const home = mkdtempSync(join(tmpdir(), "ws-chat-opencode-home-"))
     // Not in HOME: a Nitro session gives each command the home of its user.
-    const opencodeConfig = join(home, "conversation", "opencode.json")
+    const opencodeConfig = join(
+      mkdtempSync(join(tmpdir(), "ws-chat-opencode-config-")),
+      "conversation",
+      "opencode.json",
+    )
     execFileSync("git", ["init", "-b", "main"], { cwd: repo })
     writeFileSync(join(repo, "README.md"), "already cloned\n")
     execFileSync("git", ["add", "README.md"], { cwd: repo })
