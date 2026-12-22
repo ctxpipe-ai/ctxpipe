@@ -482,7 +482,7 @@ export function resolveAgentSandboxes(props: CtxPipeProps): {
   for (const entry of networkAllowlist)
     if (!agentVaultAllowlistEntryOk(entry))
       throw new Error(
-        `agentVaultNetworkAllowlist must hold IPv4 or IPv6 addresses or CIDRs with no cloud metadata, link-local, loopback, or unspecified address; got ${JSON.stringify(entry)}`,
+        `agentVaultNetworkAllowlist must hold IPv4 addresses or CIDRs (the subnet of Agent Vault has no IPv6) with no cloud metadata, link-local, loopback, or unspecified address; got ${JSON.stringify(entry)}`,
       )
   return {
     taskSubnetCidr,
@@ -545,41 +545,27 @@ export function resolveEmail(
 }
 
 /**
- * True when `entry` is an IPv4 or IPv6 address or CIDR that holds no cloud
+ * True when `entry` is an IPv4 address or CIDR that holds no cloud
  * metadata, link-local, loopback, or unspecified address.
  */
 function agentVaultAllowlistEntryOk(entry: string): boolean {
-  const [address = "", prefix, ...rest] = entry.split("/")
-  const family = isIP(address)
-  if (!family || rest.length) return false
-  const type = family === 4 ? "ipv4" : "ipv6"
-  const bits = prefix === undefined ? (family === 4 ? 32 : 128) : Number(prefix)
-  if (
-    (prefix !== undefined && !/^\d{1,3}$/.test(prefix)) ||
-    bits > (family === 4 ? 32 : 128)
-  )
-    return false
+  const [address = "", prefix = "32", ...rest] = entry.split("/")
+  if (isIP(address) !== 4 || rest.length) return false
+  if (!/^\d{1,2}$/.test(prefix) || Number(prefix) > 32) return false
   const range = new BlockList()
-  range.addSubnet(address, bits, type)
+  range.addSubnet(address, Number(prefix))
   const denied = new BlockList()
   const deniedSubnets = [
-    ["169.254.0.0", 16, "ipv4"],
-    ["fe80::", 10, "ipv6"],
-    ["127.0.0.0", 8, "ipv4"],
-    ["::1", 128, "ipv6"],
-    ["0.0.0.0", 32, "ipv4"],
-    ["::", 128, "ipv6"],
-    ["169.254.169.254", 32, "ipv4"],
-    ["169.254.170.2", 32, "ipv4"],
-    ["fd00:ec2::254", 128, "ipv6"],
+    // With the metadata addresses of EC2 and ECS.
+    ["169.254.0.0", 16],
+    ["127.0.0.0", 8],
+    ["0.0.0.0", 32],
   ] as const
-  for (const [network, length, networkType] of deniedSubnets)
-    denied.addSubnet(network, length, networkType)
+  for (const [network, length] of deniedSubnets)
+    denied.addSubnet(network, length)
   // Reject an entry that is inside a denied range or that covers one.
   return (
-    !denied.check(address, type) &&
-    !deniedSubnets.some(([network, , networkType]) =>
-      range.check(network, networkType),
-    )
+    !denied.check(address) &&
+    !deniedSubnets.some(([network]) => range.check(network))
   )
 }

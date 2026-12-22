@@ -322,7 +322,7 @@ new CtxPipe(stack, "CtxPipe", {
 });
 ```
 
-Each entry must be an IPv4 or IPv6 address or CIDR. Synth rejects an entry with a cloud metadata or link-local address, and an entry that overlaps the Agent Vault subnet. The first private subnet must have a route to that address (for example VPC peering or a transit gateway). The git server must accept connections from the Agent Vault subnet, which is the second half of `network.agentSubnetCidr`. Agent Vault connects to each TCP port of an entry, and to other hosts only on ports 80 and 443. A change to the list replaces the Agent Vault task.
+Each entry must be an IPv4 address or CIDR. Synth rejects an entry with a cloud metadata or link-local address, and an entry that overlaps the Agent Vault subnet. The first private subnet must have a route to that address (for example VPC peering or a transit gateway). The git server must accept connections from the Agent Vault subnet, which is the second half of `network.agentSubnetCidr`. Agent Vault connects to each TCP port of an entry, and to other hosts only on ports 80 and 443. A change to the list replaces the Agent Vault task.
 
 ## Knowledge store
 

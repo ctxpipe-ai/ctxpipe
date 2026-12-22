@@ -8,6 +8,7 @@ import {
   AGENT_INSTANCE_TYPE,
   AGENT_TASK_LIMIT,
 } from "./internal/agent-sandbox-construct"
+import { AGENT_VAULT_TASK_SIZE } from "./internal/agent-vault-construct"
 import { AURORA_POSTGRES_ENGINE_VERSION } from "./internal/data-plane-construct"
 import {
   bedrockPlaneEmbeddingModel,
@@ -200,6 +201,11 @@ export function deploymentNeeds(
     0,
   )
 
+  const agentVault = {
+    vcpus: AGENT_VAULT_TASK_SIZE.cpu / 1024,
+    giB: AGENT_VAULT_TASK_SIZE.memoryLimitMiB / 1024,
+  }
+
   // Linux x86 Fargate: $0.04048 a vCPU-hour, $0.004445 a GiB-hour.
   const fargateMonthlyUsd = (vcpus: number, giB: number) =>
     (vcpus * 0.04048 + giB * 0.004445) * 730
@@ -217,10 +223,9 @@ export function deploymentNeeds(
       profile.knowledgeStore.instanceType.toString(),
       profile.knowledgeStore.dataVolumeSizeGiB,
     ),
-    // Agent Vault has 0.25 vCPU and 2 GiB. A Managed Instance has a volume of
-    // 80 GiB.
+    // A Managed Instance has a volume of 80 GiB.
     agentSandboxes:
-      fargateMonthlyUsd(0.25, 2) +
+      fargateMonthlyUsd(agentVault.vcpus, agentVault.giB) +
       agentPoolInstances *
         (instanceType(AGENT_INSTANCE_TYPE).monthlyUsd + 80 * 0.08),
     // The load balancer ($0.0225 and about one LCU at $0.008) and its two
@@ -249,8 +254,8 @@ export function deploymentNeeds(
         // A rolling deploy runs each service at up to 200 %, but codesearch
         // at 100 %: its old task stops first. The migrate task runs too.
         need:
-          // Agent Vault has 0.25 vCPU, and a deploy stops its old task first.
-          0.25 +
+          // A deploy stops the old task of Agent Vault first.
+          agentVault.vcpus +
           2 * runningVcpus -
           (tasks.codesearch.cpu / 1024) * services.codesearchDesiredCount +
           tasks.migrate.cpu / 1024,

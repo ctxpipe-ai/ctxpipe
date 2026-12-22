@@ -159,7 +159,7 @@ describe("the capacity of the agent tasks", () => {
       })
   })
 
-  // An update in place turns Nitro off.
+  // A new name would delete the provider under live sessions.
   it("keeps the name of its provider when its settings or tags change", () => {
     const name = provider(template).Name
     expect(name).toMatch(/^ctxpipe-agents-TestStack-/)
@@ -381,11 +381,10 @@ describe("the agent settings of CtxPipe", () => {
     ["a loopback address", "127.0.0.1"],
     ["the loopback range", "127.0.0.0/8"],
     ["a range with the loopback range", "126.0.0.0/7"],
-    ["the IPv6 loopback address", "::1"],
     ["the IPv4 unspecified address", "0.0.0.0"],
-    ["the IPv6 unspecified address", "::"],
-    ["every IPv6 address", "::/0"],
-    ["the IPv6 metadata address", "fd00:ec2::254"],
+    ["an IPv6 address", "fd00:1::9"],
+    ["an IPv6 range", "2001:db8::/64"],
+    ["a range that covers part of the link-local range", "169.254.170.0/24"],
     ["a host name", "git.internal"],
     ["a shell quote", "10.0.0.1' && curl x '"],
     // The proxy must not dial the management API of Agent Vault.

@@ -227,9 +227,12 @@ export interface AgentSandboxNetworkResources {
 
 export interface AgentVaultConstructProps {
   readonly networking: NetworkingResources
-  readonly sandboxNetwork: AgentSandboxNetworkResources
+  readonly sandboxNetwork: Pick<
+    AgentSandboxNetworkResources,
+    "taskSecurityGroup" | "vaultSubnet"
+  >
   /**
-   * The private addresses that Agent Vault may dial, after the private subnets
+   * The IPv4 addresses that Agent Vault may dial, after the private subnets
    * of the stack (`agentVaultNetworkAllowlist`, checked).
    */
   readonly networkAllowlist: readonly string[]
