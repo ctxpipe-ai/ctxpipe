@@ -121,10 +121,12 @@ function isDnsRecord(record: unknown): record is DnsRecord {
 
 /** The subnets of each ECS service of the template. */
 function serviceSubnets(template: Template): unknown[] {
-  return Object.values(template.findResources("AWS::ECS::Service")).map(
-    (service) =>
-      service.Properties.NetworkConfiguration.AwsvpcConfiguration.Subnets,
-  )
+  return Object.entries(template.findResources("AWS::ECS::Service"))
+    .filter(([id]) => !id.startsWith("CtxPipeAgentVault"))
+    .map(
+      ([, service]) =>
+        service.Properties.NetworkConfiguration.AwsvpcConfiguration.Subnets,
+    )
 }
 
 describe("a new VPC with a hosted zone", () => {
@@ -291,6 +293,7 @@ describe("the other inputs", () => {
                 subnetId: "subnet-ctxpipe",
                 availabilityZone: "us-east-1a",
                 ipv4CidrBlock: "10.1.9.0/24",
+                routeTableId: "rtb-ctxpipe",
               }),
             ],
           },
@@ -301,7 +304,7 @@ describe("the other inputs", () => {
     for (const subnets of serviceSubnets(template))
       expect(subnets).toEqual(["subnet-ctxpipe"])
     expect(JSON.stringify(template.toJSON())).toContain(
-      "AGENT_VAULT_NETWORK_ALLOWLIST='10.1.9.0/24'",
+      '{"Name":"AGENT_VAULT_NETWORK_ALLOWLIST","Value":"10.1.9.0/24"}',
     )
   })
 
@@ -452,6 +455,7 @@ describe("the other inputs", () => {
                 ec2.Subnet.fromSubnetAttributes(stack, "NoCidrSubnet", {
                   subnetId: "subnet-no-cidr",
                   availabilityZone: "us-east-1a",
+                  routeTableId: "rtb-no-cidr",
                 }),
               ],
             },

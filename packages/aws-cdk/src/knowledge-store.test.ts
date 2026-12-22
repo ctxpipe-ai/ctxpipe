@@ -469,9 +469,12 @@ describe("knowledge store", () => {
 
   it("sends S3 traffic of the private subnets through a gateway endpoint, not NAT", () => {
     const t = template()
-    const endpoints = Object.values(t.findResources("AWS::EC2::VPCEndpoint"))
+    // The agent sandboxes have an S3 endpoint of their own.
+    const endpoints = Object.entries(
+      t.findResources("AWS::EC2::VPCEndpoint"),
+    ).filter(([id]) => id.startsWith("CtxPipeNetworkingVpc"))
     expect(endpoints).toHaveLength(1)
-    const endpoint = endpoints[0]?.Properties as Record<string, unknown>
+    const endpoint = endpoints[0]?.[1].Properties as Record<string, unknown>
     expect(endpoint.VpcEndpointType).toBe("Gateway")
     expect(JSON.stringify(endpoint.ServiceName)).toContain(".s3")
     const routeTables = JSON.stringify(endpoint.RouteTableIds)

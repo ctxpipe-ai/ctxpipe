@@ -103,7 +103,7 @@ export class AgentSandboxNetworkConstruct extends Construct {
       ["In", INGRESS],
     ] as const) {
       // A VPC can have a range that is not private.
-      for (const [i, cidr] of [vpc.vpcCidrBlock, ...PRIVATE_RANGES].entries())
+      for (const [i, cidr] of [vpcCidr(vpc), ...PRIVATE_RANGES].entries())
         entry(
           `Drop${name}${i}`,
           direction,
@@ -252,5 +252,16 @@ export class AgentSandboxNetworkConstruct extends Construct {
       routeTableId,
     })
     return subnet
+  }
+}
+
+function vpcCidr(vpc: ec2.IVpc): string {
+  // An imported VPC throws when it has no CIDR.
+  try {
+    return vpc.vpcCidrBlock
+  } catch {
+    throw new Error(
+      "network.vpc has no CIDR, which the agent sandboxes need. Import the VPC with Vpc.fromLookup, or give vpcCidrBlock to Vpc.fromVpcAttributes.",
+    )
   }
 }
