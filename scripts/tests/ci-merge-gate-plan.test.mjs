@@ -97,6 +97,7 @@ const selectRecord = () => ({
       { id: contract, key: key(8), mode: "traced" },
     ],
     unkeyed: [],
+    quarantined: [],
     notes: [],
   },
 })
@@ -1426,20 +1427,20 @@ test("the LLM stage decides a change to a definition of checks, but drops no tes
     describe(failed.selection.selected.find(({ id }) => id === backend).reason),
     "its key is quarantined",
   )
-  assert.ok(
-    planOf({
-      files: {
-        ...files,
-        "selection.json": {
-          ...files["selection.json"],
-          cache: {
-            ...files["selection.json"].cache,
-            quarantined: [key(6)],
+  // So does a record without the list: that lookup did not read it.
+  for (const quarantined of [[key(6)], undefined])
+    assert.ok(
+      planOf({
+        files: {
+          ...files,
+          "selection.json": {
+            ...files["selection.json"],
+            cache: { ...files["selection.json"].cache, quarantined },
           },
         },
-      },
-    }).ran.includes(backend),
-  )
+      }).ran.includes(backend),
+      JSON.stringify(quarantined),
+    )
   // A failed LLM job fails the gate, as for each other change.
   const { "llm-selection.json": _llm, ...noRecord } = files
   assert.equal(

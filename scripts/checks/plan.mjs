@@ -886,9 +886,12 @@ export function plan({ config, inputs, needs, store }) {
         `the listing of this PR drops ${dropped.length} ${dropped.length === 1 ? "check" : "checks"} that the base revision lists for the same tree: ${dropped.slice(0, 3).join(", ")}${dropped.length > 3 ? " and more" : ""}`,
       )
   }
+  // A lookup that names no quarantined key did not read the quarantine, so
+  // each of its misses counts (as in combine).
   const quarantined = new Set([
     ...store.quarantined,
-    ...(select.cache?.quarantined ?? []),
+    ...(select.cache?.quarantined ??
+      (select.cache?.misses ?? []).map((miss) => miss.key)),
   ])
   const failed = new Set(
     [...(select.cache?.hits ?? []), ...(select.cache?.misses ?? [])]
