@@ -83,8 +83,8 @@ by Auto Scaling group only with it.
 
 | `size` | Instance | vCPU / RAM | Data volume (gp3) | ~Cost/month |
 |---|---|---|---|---|
-| `small` (default) | `t4g.large` | 2 / 8 GiB | 50 GB | ~$55 |
-| `medium` | `r7g.large` | 2 / 16 GiB | 100 GB | ~$88 |
+| `small` (default) | `t4g.large` | 2 / 8 GiB | 50 GB | ~$54 |
+| `medium` | `r7g.large` | 2 / 16 GiB | 100 GB | ~$87 |
 | `large` | `r7g.xlarge` | 4 / 32 GiB | 200 GB | ~$174 |
 
 Costs are us-east-1 on-demand prices for the instance, the data volume, and a
@@ -112,11 +112,8 @@ Instances: it has its own kernel, and it shares memory with no other task. This
 keeps the commands of an agent away from the backend, your data stores and the
 other sessions.
 
-The stack has no Docker host. The sandboxes are always on, and there is no prop
-to turn them off.
-
-ctxpipe tested the sandboxes in `us-east-1` and `us-west-2`. AWS decides which other Regions have
-Nitro isolated sandboxes. The Availability Zone of the first private subnet must
+ctxpipe tested the sandboxes in `us-east-1` and `us-west-2`. AWS decides which
+other Regions have Nitro isolated sandboxes. The Availability Zone of the first private subnet must
 offer `m8g.large` (for example, `us-east-1e` does not). Check this when you give
 your own VPC:
 
@@ -135,11 +132,11 @@ The numbers are the same for each `size`:
 | Agent task | 1 vCPU, 2 GiB |
 | At rest | One instance, because one started task waits for the next session (`agentPoolSize`) |
 | At the peak | 10 agent tasks on 5 instances. Ingestion uses at most 8 of the tasks, so chat always has 2. |
-| Cost at rest | ~$73 a month for the instance, and ~$14 a month for Agent Vault |
+| Cost at rest | ~$80 a month for the instance with its 80 GiB volume, and ~$14 a month for Agent Vault |
 | Cost of an added instance | ~$0.10 an hour, while sessions use it |
 
 Costs are us-east-1 on-demand prices. The price of the instance includes the
-fee of ECS Managed Instances. The EBS volume of the instance adds to this.
+fee of ECS Managed Instances.
 
 The prop `agentPoolSize` sets the number of started tasks that wait for a
 session, from 0 to 10 (default 1). With `agentPoolSize: 0`, no instance runs at
