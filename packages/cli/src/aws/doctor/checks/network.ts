@@ -148,9 +148,9 @@ function problemsOf(
 /**
  * The network interfaces in the private subnets that are not of the stack:
  * no security group of the interface has the stack in its tag
- * `aws:cloudformation:stack-name`. Agent Vault on the sandbox host may
- * connect to each address in the private subnets, so they must hold only
- * ctxpipe (the allowed question vpc).
+ * `aws:cloudformation:stack-name`. Agent Vault may connect to
+ * the addresses in the private subnets, and only security groups limit it, so
+ * they must hold only ctxpipe (the allowed question vpc).
  */
 async function foreignInterfaces(
   aws: AwsConfig,
@@ -204,7 +204,7 @@ function notOnlyCtxpipe(
   return {
     id: "network.vpc",
     status: "fail",
-    detail: `The private subnets ${subnetIds.join(", ")} hold network interfaces that are not of the stack ${stackName}: ${shown}. Agent Vault on the sandbox host may connect to each address in these subnets, so they must hold only ctxpipe.`,
+    detail: `The private subnets ${subnetIds.join(", ")} hold network interfaces that are not of the stack ${stackName}: ${shown}. Agent Vault may connect to the addresses in these subnets, and only security groups limit it, so they must hold only ctxpipe.`,
     fix: { say },
   }
 }
@@ -215,7 +215,8 @@ const askVpcQuestion = `Ask the person the allowed question vpc: ${allowedQuesti
 /**
  * What `init` writes for `--vpc-id` and `--private-subnet-ids`, or the check
  * that tells why it cannot. The user selects the private subnets: Agent
- * Vault on the sandbox host may connect to each address in them.
+ * Vault may connect to the addresses in them, and only security groups limit
+ * it.
  */
 export async function networkOfVpc(
   aws: AwsConfig,

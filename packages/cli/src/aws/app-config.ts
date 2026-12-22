@@ -60,7 +60,7 @@ export interface AppSubnet {
   id: string
   availabilityZone: string
   routeTableId: string
-  /** The IPv4 CIDR. The sandbox host needs it for each private subnet. */
+  /** The IPv4 CIDR. Agent Vault needs it for each private subnet. */
   cidr: string
 }
 
@@ -73,8 +73,8 @@ export interface AppNetwork {
   /**
    * The subnets of the tasks, the hosts and the database, which the user
    * selects (`--private-subnet-ids`). Each has another egress route (a NAT
-   * gateway, for example). Agent Vault on the sandbox host may connect to
-   * each address in them, so only ctxpipe uses them.
+   * gateway, for example). Agent Vault may connect to the addresses
+   * in them, and only security groups limit it, so only ctxpipe uses them.
    */
   privateSubnets: AppSubnet[]
 }

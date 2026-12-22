@@ -522,7 +522,7 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
 
   it("writes nothing when a private subnet of --private-subnet-ids holds a network interface of another app, and passes for the interfaces of the stack", async () => {
     world.vpcs.push(userVpc())
-    // Agent Vault on the sandbox host may connect to each address in the
+    // Agent Vault may connect to the addresses in the
     // private subnets: the CLI tests the answer to the allowed question vpc.
     world.interfaces = [
       {
