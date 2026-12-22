@@ -152,53 +152,19 @@ its commits, and the next message starts a new session from the git branch of
 the conversation. Changes that nobody committed are deleted. A session runs for
 at most 8 hours.
 
-### What an agent can reach
+### What works on AWS
 
-An agent reaches only the hosts that ctxpipe allows: GitHub (with a connection),
-the model proxy and its tools. This is the same as on hosted ctxpipe. It cannot
-install packages or call other sites; on Docker Compose, a chat agent can.
+The rules are those of hosted ctxpipe. Docker Compose has fewer limits:
 
-Chat also works for a Workspace with no GitHub connection, for example on a
-private git server. Two limits apply to such a Workspace:
-
-- ctxpipe clones the repository when it sets up the sandbox. After that, the
-  agent cannot fetch from the git server.
-- ctxpipe stores the URL without `.git` at its end, and clones from that exact
-  URL. If the git server redirects it to the path with `.git`, the clone fails,
-  and chat does not start. On Docker Compose, it works.
-
-### Private git servers
-
-Ingestion can read a plain git repository on a git server inside your network
-(see [Plain git repositories](/docs/workspaces/linked-repositories#plain-git-repositories)).
-The sandbox fetches it through Agent Vault, which connects only to the private
-addresses in its allowlist. By default, the allowlist holds only the private
-subnets of the stack. Add the single host address of your git server with
-`agentVaultNetworkAllowlist`:
-
-```ts
-new CtxPipe(stack, "CtxPipe", {
-  // ...customDomain, modelProvider
-  agentVaultNetworkAllowlist: ["10.20.0.15/32"],
-});
-```
-
-<Callout type="warn">
-  Agent Vault has one allowlist for all sessions. Add only the single host address of the git server. Never add a whole subnet.
-</Callout>
-
-Each entry must be an IPv4 address or CIDR. Synth rejects an entry with
-a cloud metadata or link-local address, and an entry that overlaps the Agent
-Vault subnet. The first private subnet must have
-a route to that address, for example VPC peering or a transit gateway. The git
-server must accept connections from the Agent Vault subnet, which is the second
-half of `network.agentSubnetCidr` (`10.0.81.0/24` in a new VPC). Agent Vault
-connects to each TCP port of an entry, and to public git servers only on ports
-80 and 443. A change to the list replaces the Agent Vault task.
+| | AWS CDK | Docker Compose |
+|---|---|---|
+| Chat | The Workspace repository must be on GitHub, with a GitHub connection. A Workspace on a plain git host has no chat in 4.0.0. | Works also without a GitHub connection. |
+| [Plain git sources](/docs/workspaces/linked-repositories#plain-git-repositories) | Only a public host, with `https://` on the default port. | Also a private git server, `http://` and another port. |
+| Hosts that a chat agent reaches | GitHub, the model proxy and its tools. It cannot install packages or call other sites. | Also each other HTTP or HTTPS host. |
 
 In a VPC with a range that is not private, Agent Vault treats the internal hosts
-of that range as public. Then a plain git URL can name such a host on port 80 or
-443 with no entry in the allowlist, and only its security groups limit it.
+of that range as public. Then a plain git URL can name such a host on port 443,
+and only its security groups limit it.
 
 ### Sandbox resources
 
@@ -210,7 +176,7 @@ of that range as public. Then a plain git URL can name such a host on port 80 or
 | Network | The agent tasks have a subnet of their own with no route to the internet. A sandbox reaches the Agent Vault proxy (port 14322), and the config bucket through an S3 endpoint of the subnet. It accepts no connection. Postgres, ClickHouse, EFS, codesearch and the UI do not accept a connection from it or from Agent Vault. See the [sandbox network policy](/docs/self-hosting/architecture#sandbox-network-policy). |
 | Config bucket | A private S3 bucket that holds the config of each task for a short time. A sandbox opens its own object with a presigned URL, which works only from the subnet of the agent tasks. |
 | Agent Vault | One Fargate task (0.25 vCPU, 2 GiB) in a private subnet of its own, at `agent-vault.ctxpipe.local`. It runs `infisical/agent-vault`, pinned to a version and its digest. It adds the GitHub token and the backend credentials to the requests of each sandbox, so a sandbox holds none of them. Only the backend and the worker reach its API (port 14321). It keeps no data. Its owner password is a generated secret in Secrets Manager. If it does not answer, chat fails closed. |
-| Backend and worker | They start and stop the agent tasks. They get `SANDBOX_PROVIDER=nitro`, `CTXPIPE_SELF_HOST=true`, and the names of the resources above (see [Agent sandboxes](/docs/self-hosting/configuration#chat-sandboxes)). A sandbox calls back the task that runs its turn, at its VPC DNS name (`ip-….compute.internal`). The VPC must have DNS host names and DNS resolution on; a VPC that the stack makes has both. |
+| Backend and worker | They start and stop the agent tasks. They get `SANDBOX_PROVIDER=nitro` and the names of the resources above (see [Agent sandboxes](/docs/self-hosting/configuration#chat-sandboxes)). A sandbox calls back the task that runs its turn, at its VPC DNS name (`ip-….compute.internal`). The VPC must have DNS host names and DNS resolution on; a VPC that the stack makes has both. |
 
 When ECS replaces the Agent Vault task, each chat turn and ingestion step that
 runs at that moment fails; run it again.

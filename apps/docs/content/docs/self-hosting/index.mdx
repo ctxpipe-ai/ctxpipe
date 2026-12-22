@@ -26,6 +26,11 @@ Each path provides the same services in a different way:
 | Sandboxes | Docker-in-Docker (`dind`) | Nitro isolated tasks on ECS Managed Instances |
 | Public origin | Your TLS proxy in front of the backend | Route 53 and a load balancer |
 
+Choose Docker Compose if you need one of these: chat without a GitHub connection, a
+private git server, or a chat agent that reaches other sites. AWS CDK does not
+have them in 4.0.0 (see
+[What works on AWS](/docs/self-hosting/deployment/aws-operations#what-works-on-aws)).
+
 ## What you run
 
 - **Backend**: auth, the REST API, the MCP endpoint, webhooks, and the public

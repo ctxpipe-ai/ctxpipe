@@ -40,7 +40,7 @@ export const movedAwsSections: Record<string, string> = {
   "sizes-and-cost-1":
     "/docs/self-hosting/deployment/aws-operations#sandbox-capacity-and-cost",
   "private-git-servers":
-    "/docs/self-hosting/deployment/aws-operations#private-git-servers",
+    "/docs/self-hosting/deployment/aws-operations#what-works-on-aws",
   "what-it-sets-up-1":
     "/docs/self-hosting/deployment/aws-operations#sandbox-resources",
   alarms: "/docs/self-hosting/deployment/aws-operations#knowledge-store-alarms",

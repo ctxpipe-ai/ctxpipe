@@ -125,4 +125,4 @@ CTO decision, 2026-12-22: `@ctxpipe/aws-cdk` runs the agent sandboxes on Nitro i
 
 - These parts of this ADR are history: the "AWS CDK" section, and each statement about the CDK host, `DOCKER-USER` rules, the host TLS secrets, `sandboxHost` and `sandboxHostAlarms`.
 - Docker Compose keeps this ADR: stock Docker in `dind`, one network policy, and Agent Vault for the credentials.
-- On the two paths, chat works without a GitHub connection, and ingestion can read a private git server. The egress of a chat agent differs: on Docker Compose, Agent Vault forwards a host that no rule names; on AWS, it refuses it, as on hosted.
+- The product rules differ. Docker Compose keeps chat without a GitHub connection, private git servers, and a chat vault that forwards a host with no rule. AWS has the rules of hosted, which permit none of the three.
