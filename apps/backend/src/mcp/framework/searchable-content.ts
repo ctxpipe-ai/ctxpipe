@@ -191,8 +191,10 @@ const otherKind = (word: string) =>
   )
 
 /**
- * The content of one Workspace. Files with no folder, such as a README, and
- * the other files of a connector count only when there is nothing else.
+ * The content of one Workspace. A file with a kind always counts, also with
+ * no folder. A README or another file with no folder and no known kind, and
+ * the other files of a connector, count only when there is nothing else:
+ * almost each Workspace has one, and "files" does not say what is in it.
  */
 function workspaceContent(
   folders: ReadonlyArray<{ folder: string; word: string }>,
@@ -202,7 +204,7 @@ function workspaceContent(
     ({ folder, word }) => word !== "source" && !folder.startsWith("."),
   )
   const named = files.flatMap(({ folder, word }) =>
-    folder ? (contentOf(folder, word) ?? []) : [],
+    folder || word ? (contentOf(folder, word) ?? []) : [],
   )
   const general = otherKind("files")
   return named.length === 0 && files.length > 0 && general
@@ -262,7 +264,8 @@ export async function loadOrgContent(
     }))
     // A Slack folder can have only the id of its channel. The title of the
     // index file of the channel is its name (`#eng`). The limit comes before
-    // the keys: each key is a hash.
+    // the keys: each key is a hash. It is more than the 20 names of the text,
+    // which sorts the names and says how many more there are.
     const channels = found
       .flatMap(({ id, content }) =>
         content.flatMap((item) =>

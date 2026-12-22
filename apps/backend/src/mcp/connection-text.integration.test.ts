@@ -262,6 +262,14 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
     ["Linear issues", { "linear/issues/ENG-1.md": kindOf("Issue") }],
     ["other files", { "decisions.md": "Decisions" }],
     ["other files", { "linear/teams/ENG/cycles/1.md": kindOf("Cycle") }],
+    [
+      "Notion docs and other decisions",
+      {
+        "notion/pages/a/index.md": "A page",
+        "use-postgres.md": kindOf("Decision"),
+        "README.md": "Read me",
+      },
+    ],
   ])("names %s for content outside the usual folders", async (name, files) => {
     await clearOrgs()
     await seedWorkspace(seed.orgId, "main", files)
