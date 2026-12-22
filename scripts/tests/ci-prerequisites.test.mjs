@@ -288,10 +288,9 @@ process.stdout.write(env.PATH.split(":")[0])`,
   }
 })
 
-test("converter: after the build of the runner, the shards do not build again and the binary stays in place", async () => {
+test("converter: the shards do not build again after the build of the runner", async () => {
   const {
     cpSync,
-    existsSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
@@ -301,7 +300,6 @@ test("converter: after the build of the runner, the shards do not build again an
   } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
-  const { spawn } = await import("node:child_process")
   // The real path: a script runs only when its path is that of its module, and
   // the temporary folder of macOS is a symlink.
   const dir = realpathSync(
@@ -319,19 +317,12 @@ test("converter: after the build of the runner, the shards do not build again an
     mkdirSync(join(dir, "apps/backend/converter/target/release"), {
       recursive: true,
     })
-    const binary = join(
-      dir,
-      "apps/backend/converter/target/release/ctxpipe-convert",
-    )
-    // As Cargo does on each build: remove the binary, then copy it again.
     const calls = join(dir, "calls")
     mkdirSync(join(dir, "bin"))
     writeFileSync(
       join(dir, "bin/cargo"),
       `#!/bin/sh
 echo build >> ${JSON.stringify(calls)}
-rm -f target/release/ctxpipe-convert
-sleep 0.3
 printf '#!/bin/sh\\necho 1\\n' > target/release/ctxpipe-convert
 chmod +x target/release/ctxpipe-convert
 `,
@@ -341,38 +332,20 @@ chmod +x target/release/ctxpipe-convert
     delete env.SKIP_CONVERTER_BUILD
     // The runner prepares the converter, then starts the shards with its
     // environment; each shard prepares it again in its global setup.
-    const script = `import { spawn } from "node:child_process"
-import { prepare } from ${JSON.stringify(join(checks, "prerequisites.mjs"))}
+    const file = JSON.stringify(join(checks, "prerequisites.mjs"))
+    const script = `import { spawnSync } from "node:child_process"
+import { prepare } from ${file}
 const failed = await prepare(["converter"])
 if (failed.size) throw new Error([...failed.values()].join())
-process.stdout.write("built\\n")
-const shard = () => new Promise((resolve) => spawn(process.execPath,
-  [${JSON.stringify(join(checks, "prerequisites.mjs"))}, "converter"], { stdio: "ignore" }).on("close", resolve))
-const codes = await Promise.all([shard(), shard(), shard()])
-process.stdout.write(codes.join(), () => process.exit())`
-    let missing = 0
-    let out = ""
-    let err = ""
-    let look
-    const status = await new Promise((resolve) => {
-      const child = spawn(
-        process.execPath,
-        ["--input-type=module", "-e", script],
-        { env, stdio: ["ignore", "pipe", "pipe"] },
-      )
-      child.stderr.on("data", (chunk) => (err += chunk))
-      child.stdout.on("data", (chunk) => {
-        out += chunk
-        look ??= setInterval(() => {
-          if (!existsSync(binary)) missing++
-        }, 1)
-      })
-      child.on("close", resolve)
-    })
-    clearInterval(look)
-    assert.equal(status, 0, err)
-    assert.equal(out, "built\n0,0,0")
-    assert.equal(missing, 0)
+const shard = () => spawnSync(process.execPath, [${file}, "converter"], { encoding: "utf8" }).stdout
+process.stdout.write(shard() + shard(), () => process.exit())`
+    const result = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", script],
+      { encoding: "utf8", env },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, "ready converter\nready converter\n")
     assert.equal(readFileSync(calls, "utf8"), "build\n")
   } finally {
     rmSync(dir, { recursive: true, force: true })

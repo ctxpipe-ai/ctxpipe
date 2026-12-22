@@ -8,7 +8,8 @@ import { quiet, root, serve, step } from "./shared.mjs"
 // Cargo reuses an earlier build, but each `cargo build` removes the binary
 // and copies it again. Thus the runner of the checks builds it once, before
 // the shards of a lane start, and sets SKIP_CONVERTER_BUILD=1 for them: a
-// build of one shard must not remove the binary that another one starts.
+// build of one shard must not remove the binary that another one starts. A
+// second run in the same checkout can still do that.
 // CI restores or builds it in a job step and sets SKIP_CONVERTER_BUILD=1, as
 // for the Storybook build.
 await serve(import.meta.url, () => {

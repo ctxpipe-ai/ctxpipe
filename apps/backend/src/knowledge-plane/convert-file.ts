@@ -167,17 +167,21 @@ const outputSchema = z.union([
 ])
 
 /**
- * The CLI: the build of this checkout when it exists (local development and
- * tests), else the copy of the worker image (`Dockerfile.worker`). With
- * neither, it is the local path, so that the error of the start names the
- * file to build. The path is absolute, because the process gets no PATH.
+ * The CLI: the copy of the worker image (`Dockerfile.worker`) when it exists,
+ * else the build of this checkout (local development and tests). With
+ * neither, the error of the start names the file to build. The path is
+ * absolute, because the process gets no PATH.
  */
-export function converterBinary(exists = existsSync): string {
-  const local = fileURLToPath(
-    new URL("../../converter/target/release/ctxpipe-convert", import.meta.url),
-  )
+export function converterBinary(): string {
   const image = "/usr/local/bin/ctxpipe-convert"
-  return !exists(local) && exists(image) ? image : local
+  return existsSync(image)
+    ? image
+    : fileURLToPath(
+        new URL(
+          "../../converter/target/release/ctxpipe-convert",
+          import.meta.url,
+        ),
+      )
 }
 
 /**
