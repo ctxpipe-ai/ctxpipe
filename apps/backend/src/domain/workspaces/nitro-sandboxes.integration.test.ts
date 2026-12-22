@@ -663,6 +663,11 @@ async function limitOrg() {
   return { orgId, workspaceId }
 }
 
+async function deleteOrgs(orgs: readonly { orgId: string }[]) {
+  for (const { orgId } of orgs)
+    await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
+}
+
 /** Runs the pool loop in the background while `work` runs. */
 async function withPoolLoop<T>(work: () => Promise<T>): Promise<T> {
   let running = true
@@ -1394,10 +1399,7 @@ describe("nitro sandbox provider (Postgres)", () => {
         )
       })
     } finally {
-      for (const { orgId } of orgs)
-        await getSystemDb()
-          .delete(organizations)
-          .where(eq(organizations.id, orgId))
+      await deleteOrgs(orgs)
     }
   })
 
@@ -1544,10 +1546,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       await worker.stop()
       await backend.stop()
       await closeOpenWorkflowClient()
-      for (const { orgId } of orgs)
-        await getSystemDb()
-          .delete(organizations)
-          .where(eq(organizations.id, orgId))
+      await deleteOrgs(orgs)
     }
   })
 

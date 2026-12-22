@@ -86,7 +86,8 @@ export class SandboxCapacityError extends Error {
  * sandbox table under an org-wide lock. A create reserves its row before the
  * provider call, so concurrent starts in other Workspaces see it, and gives
  * the slot back at once if the create or its setup fails. At capacity the
- * start fails with `SandboxCapacityError`.
+ * start fails with `SandboxCapacityError`. On nitro, the chats of one
+ * organization also use at most 5 agent tasks (ADR-082, decision 8).
  */
 export function withConversationSandboxSlots(
   provider: TanstackSandboxProvider,
