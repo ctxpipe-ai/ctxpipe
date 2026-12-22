@@ -1668,11 +1668,14 @@ describe("nitro sandbox provider (Postgres)", () => {
           outcome: "timed out",
           reason: "wait for a task",
           waited: true,
-          waitMs: 3 * 60_000 + 1000,
+          waitMs: expect.any(Number),
           handoffMs: 0,
           attempts: 0,
         }),
       ])
+      expect(stepsOf(events, "agent-sandbox.claim")[0]?.waitMs).toBeGreaterThan(
+        3 * 60_000,
+      )
     })
 
     it("logs the step of a handoff that failed, and the stop of its task, with no URL", async () => {
@@ -1702,6 +1705,23 @@ describe("nitro sandbox provider (Postgres)", () => {
       expect(
         JSON.stringify(stepsOf(events, "agent-sandbox.claim")),
       ).not.toMatch(/https?:\/\//)
+    })
+
+    it("logs a lookup with no answer at the handoff deadline as that, not as a planted start marker", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const events = captureLogs()
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() })
+      markerHeadErrors = 1
+      onMarkerHead = async () => {
+        vi.setSystemTime(Date.now() + 3 * 60_000 + 1000)
+      }
+
+      await expect(provider(fakeChannel()).create({})).rejects.toThrow()
+
+      expect(stepsOf(events, "agent-sandbox.claim")).toEqual([
+        expect.objectContaining({ discards: ["handoff deadline"] }),
+      ])
+      expect(stepsOf(events, "agent.sandbox.start_marker_taken")).toEqual([])
     })
 
     it("logs the stop of the task of a session that ends", async () => {

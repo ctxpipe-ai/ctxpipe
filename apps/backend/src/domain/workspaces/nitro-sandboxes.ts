@@ -116,6 +116,14 @@ class SessionFailedError extends Error {
 /** The collaborators that fail a session. */
 type NitroServices = { channel: NitroChannel; vaultAccess: AgentVaultAccess }
 
+/** Why a claimed task does not get the config. */
+type DiscardReason =
+  | "start marker"
+  | "task not running"
+  | "claim closed"
+  /** A lookup had no answer at the deadline. */
+  | "handoff deadline"
+
 /** Where the agent tasks run, and how the broker starts one. */
 export type NitroTarget = {
   ecs: ECSClient
@@ -547,6 +555,7 @@ async function failSession(
   log.warn({
     step: "agent-sandbox.session-failed",
     taskKey: row.taskKey,
+    taskArn: row.taskArn,
     cause,
   })
   return failing
@@ -916,7 +925,7 @@ async function objectExists(
 }
 
 /**
- * Hands the config to a claimed task. Gives `discard` when the task must
+ * Hands the config to a claimed task. Gives the reason when the task must
  * not get the config (it does not run, its start marker is there, or the
  * handoff deadline passed): the config never held a credential for it.
  * Each failure after the config write attempt deletes the config and the
@@ -927,7 +936,7 @@ async function handOff(
   services: NitroServices,
   row: PoolTask,
   input: { sessionId: string; configBody: string },
-): Promise<"handed" | { discard: string }> {
+): Promise<"handed" | DiscardReason> {
   const keys = objectKeys(row.taskKey)
   // One deadline for the broker and the sweep (HANDOFF_MS).
   const until = (row.claimedAt?.getTime() ?? 0) + HANDOFF_MS
@@ -969,20 +978,20 @@ async function handOff(
   // A start marker before the config: another holder of the URL put it.
   const planted = await ask(() => objectExists(target, keys.startMarker))
   if (planted) logStartMarkerTaken(row.taskKey)
-  if (planted !== false) return { discard: "start marker" }
+  if (planted === undefined) return "handoff deadline"
+  if (planted) return "start marker"
   // Just before the write: the task runs, and the claim is still this one.
   const { taskArn } = row
-  const task = taskArn
-    ? await ask(async () =>
-        (await describeTasks(target, [taskArn])).get(taskArn),
-      )
-    : undefined
+  const tasks = await ask(() => describeTasks(target, taskArn ? [taskArn] : []))
+  if (!tasks) return "handoff deadline"
+  const task = tasks.get(taskArn ?? "")
   if (!isRunning(task)) {
-    if (task) logPoolTaskEnded(row, "the task does not run at its claim", task)
-    return { discard: "task not running" }
+    logPoolTaskEnded(row, "the task does not run at its claim", task)
+    return "task not running"
   }
-  if (!(await ask(() => isClaimOpen(row.id, HANDOFF_MS))))
-    return { discard: "claim closed" }
+  const open = await ask(() => isClaimOpen(row.id, HANDOFF_MS))
+  if (open === undefined) return "handoff deadline"
+  if (!open) return "claim closed"
   /** The write failed, but S3 may still store it: no answer, or a 5xx. */
   let configUnsettled = false
   /** The step that runs, for the claim event: never the text of an error. */
@@ -1099,7 +1108,9 @@ async function claimTask(
     throw new Error("The config of the agent session is too large")
   const until = Date.now() + CLAIM_WAIT_MS
   let waitId: string | undefined
-  // One event for each claim, at its end. The times are sums of all attempts.
+  const started = Date.now()
+  // One event for each claim, at its end. `handoffMs` is the sum of all
+  // attempts, with the cleanup of a failed one; `waitMs` is the rest.
   const claim = {
     outcome: "failed" as "handed" | "timed out" | "failed",
     /** The step that runs; none after a handoff that ended. */
@@ -1108,16 +1119,7 @@ async function claimTask(
     waitMs: 0,
     handoffMs: 0,
     attempts: 0,
-    discards: [] as string[],
-  }
-  let phase: "waitMs" | "handoffMs" = "waitMs"
-  let phaseFrom = Date.now()
-  const enter = (next: typeof phase, reason: string) => {
-    const now = Date.now()
-    claim[phase] += now - phaseFrom
-    phaseFrom = now
-    phase = next
-    claim.reason = reason
+    discards: [] as DiscardReason[],
   }
   try {
     for (;;) {
@@ -1139,8 +1141,9 @@ async function claimTask(
       // The claim deleted the wait.
       waitId = undefined
       claim.attempts += 1
-      enter("handoffMs", "before the config write")
-      let outcome: "handed" | { discard: string }
+      claim.reason = "before the config write"
+      const handoffStarted = Date.now()
+      let outcome: "handed" | DiscardReason
       try {
         outcome = await handOff(target, services, row, {
           sessionId: input.sessionId,
@@ -1154,23 +1157,25 @@ async function claimTask(
         // A failure before the config write: the task never got it.
         await dropClaim(target, row, "The claim of the task failed", error)
         throw error
+      } finally {
+        claim.handoffMs += Date.now() - handoffStarted
       }
       if (outcome === "handed") {
         claim.outcome = "handed"
         claim.reason = undefined
         return
       }
-      claim.discards.push(outcome.discard)
+      claim.discards.push(outcome)
       await dropClaim(
         target,
         row,
         "The pool task cannot serve a claim",
         new Error("The pool task cannot serve a claim"),
       )
-      enter("waitMs", "wait for a task")
+      claim.reason = "wait for a task"
     }
   } finally {
-    claim[phase] += Date.now() - phaseFrom
+    claim.waitMs = Date.now() - started - claim.handoffMs
     log.info({ step: "agent-sandbox.claim", ...claim })
     // Not awaited: the caller deletes the vault first. The sweep deletes a
     // wait that this delete misses.
