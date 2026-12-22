@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { modelProviderUrl } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
+import { DOCS_URL } from "../../lib/docs-url.js"
 import {
   type ModelParams,
   restrictModelParamsForProvider,
@@ -21,6 +22,7 @@ import type {
   ModelProviderKind,
   ModelTier,
 } from "../../retrieval/services/providers/providerTypes.js"
+import { isHostedProvider } from "./sandbox-callback-host.js"
 import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
 
 /**
@@ -259,6 +261,7 @@ export function writeWorkspaceChatOpenCodeConfig(input: {
       modelBase: input.modelBase,
       proxyAddsCredentials:
         input.isolation !== undefined && input.isolation !== "unsandboxed",
+      closedNetwork: isHostedProvider(input.isolation),
     }),
     null,
     2,
@@ -358,6 +361,8 @@ export function workspaceChatOpenCodeConfig(input: {
    * each host that no rule names, so a web read fails there.
    */
   proxyAddsCredentials?: boolean
+  /** The sandbox reaches only the hosts of its vault's rules, so not the docs. */
+  closedNetwork?: boolean
 }): {
   $schema: "https://opencode.ai/config.json"
   enabled_providers: readonly ["ctxpipe"]
@@ -428,7 +433,9 @@ export function workspaceChatOpenCodeConfig(input: {
     agent: {
       title: { disable: true },
       build: {
-        prompt: WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT,
+        prompt: input.closedNetwork
+          ? `${WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT} For a question about ctxpipe itself, give the user ${DOCS_URL}.`
+          : WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT,
       },
     },
     ...(input.mcp
