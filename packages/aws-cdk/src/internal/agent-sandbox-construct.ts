@@ -329,9 +329,10 @@ exports.handler = async (event) => {
           .flatMap((attachment) => attachment.details || [])
           .find((detail) => detail.name === "subnetId")?.value;
         // A task that starts tells its subnet a little later, and one that finds
-        // no instance never does: after a minute, it counts as one of this subnet.
+        // no instance never does. The brokers give up a start after 5 minutes, so
+        // after 6 it counts as one of this subnet.
         if (!subnet) noSubnet.set(task.taskArn, (noSubnet.get(task.taskArn) || 0) + 1);
-        const known = subnet || noSubnet.get(task.taskArn) > 12;
+        const known = subnet || noSubnet.get(task.taskArn) > 72;
         // A task that stops still holds its network interface.
         if (task.lastStatus === "STOPPED") close(task.taskArn);
         else if (subnet && subnet !== SubnetId) elsewhere++;

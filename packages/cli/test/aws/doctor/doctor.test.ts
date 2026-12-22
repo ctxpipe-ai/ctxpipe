@@ -768,6 +768,27 @@ describe("ctxpipe aws doctor", () => {
       expect(result.detail).toContain("private subnet subnet-0b2 (it has 4)")
     })
 
+    it("before init, does not count the subnet of Agent Vault of a deployed stack", async () => {
+      const vpc = world.vpcs.at(-1)
+      if (!vpc) throw new Error("no VPC")
+      // A /27 has 27 free addresses at most, fewer than a private subnet needs.
+      const vault = {
+        id: "subnet-0f2",
+        zone: "us-east-1a",
+        cidr: "10.20.255.224/27",
+        free: 26,
+      }
+      vpc.subnets.push(vault)
+      vpc.routeTables
+        .find((table) => table.id === "rtb-0c0c")
+        ?.subnets.push(vault.id)
+      const status = async () =>
+        (await check("network.vpc", { dir: appDir, vpcId: VPC_ID })).status
+      expect(await status()).toBe("fail")
+      Object.assign(vault, { stack: "Ctxpipe" })
+      expect(await status()).toBe("pass")
+    })
+
     it("after init, fails when a subnet of ctxpipe.aws.json is gone from the VPC", async () => {
       const subnet = (id: string, zone: string, table: string) => ({
         id,

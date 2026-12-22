@@ -58,6 +58,8 @@ export interface World {
   vpcs: FakeVpc[]
   /** The zones that offer the instances of the agent tasks. */
   agentZones: string[]
+  /** The most subnets in one answer of DescribeSubnets. */
+  subnetPage: number
   /** The network interfaces of each VPC. */
   interfaces: FakeInterface[]
   certificates: FakeCertificate[]
@@ -182,6 +184,7 @@ export function healthyWorld(): World {
     secret: { value: GOOD_KEY, readable: true },
     calls: [],
     zoneListKeys: [],
+    subnetPage: 1000,
     agentZones: [
       "us-east-1d",
       "us-east-1b",
@@ -582,10 +585,23 @@ export function awsHandlers(world: World) {
       const vpc = world.vpcs.find(
         (candidate) => candidate.id === params.get("Filter.1.Value.1"),
       )
-      if (action === "DescribeSubnets")
+      if (action === "DescribeSubnets") {
+        // As EC2: a page has `subnetPage` subnets at most.
+        const start = Number(params.get("NextToken") ?? 0)
+        const end = start + world.subnetPage
+        const more = end < (vpc?.subnets.length ?? 0)
         return ec2Xml(
-          `<subnetSet>${(vpc?.subnets ?? []).map((subnet) => `<item><subnetId>${subnet.id}</subnetId><vpcId>${vpc?.id}</vpcId><availabilityZone>${subnet.zone}</availabilityZone><cidrBlock>${subnet.cidr}</cidrBlock><availableIpAddressCount>${subnet.free}</availableIpAddressCount>${subnet.stack ? `<tagSet><item><key>aws:cloudformation:stack-name</key><value>${subnet.stack}</value></item></tagSet>` : ""}</item>`).join("")}</subnetSet>`,
+          `<subnetSet>${(vpc?.subnets ?? [])
+            .slice(start, end)
+            .map(
+              (subnet) =>
+                `<item><subnetId>${subnet.id}</subnetId><vpcId>${vpc?.id}</vpcId><availabilityZone>${subnet.zone}</availabilityZone><cidrBlock>${subnet.cidr}</cidrBlock><availableIpAddressCount>${subnet.free}</availableIpAddressCount>${subnet.stack ? `<tagSet><item><key>aws:cloudformation:stack-name</key><value>${subnet.stack}</value></item></tagSet>` : ""}</item>`,
+            )
+            .join(
+              "",
+            )}</subnetSet>${more ? `<nextToken>${end}</nextToken>` : ""}`,
         )
+      }
       return ec2Xml(
         `<routeTableSet>${(vpc?.routeTables ?? [])
           .map(

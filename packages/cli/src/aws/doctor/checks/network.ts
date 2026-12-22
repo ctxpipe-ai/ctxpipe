@@ -7,10 +7,11 @@ import {
   DescribeNetworkInterfacesCommand,
   DescribeRouteTablesCommand,
   DescribeSecurityGroupsCommand,
-  DescribeSubnetsCommand,
   DescribeVpcsCommand,
   EC2Client,
+  paginateDescribeSubnets,
   type RouteTable,
+  type Subnet,
 } from "@aws-sdk/client-ec2"
 import {
   GetHostedZoneCommand,
@@ -51,6 +52,7 @@ interface ReadNetwork {
   /** The primary IPv4 CIDR of the VPC, then its secondary ones. */
   vpcCidrs: string[]
   public: ReadSubnet[]
+  /** Without the subnets that the stack made. */
   private: ReadSubnet[]
   /** Each subnet of the VPC, with any route, and the stack that made it. */
   subnets: { cidr: string; availabilityZone: string; stack?: string }[]
@@ -163,6 +165,16 @@ function kindOf(table: RouteTable | undefined): "public" | "private" | "none" {
   return route.GatewayId?.startsWith("igw-") ? "public" : "private"
 }
 
+async function subnetsOf(ec2: EC2Client, vpcId: string): Promise<Subnet[]> {
+  const subnets: Subnet[] = []
+  for await (const page of paginateDescribeSubnets(
+    { client: ec2 },
+    { Filters: [{ Name: "vpc-id", Values: [vpcId] }] },
+  ))
+    subnets.push(...(page.Subnets ?? []))
+  return subnets
+}
+
 /**
  * Reads the VPC, its subnets and their routes. Gives undefined when the
  * region has no VPC with the id.
@@ -170,9 +182,9 @@ function kindOf(table: RouteTable | undefined): "public" | "private" | "none" {
 async function readNetwork(
   aws: AwsConfig,
   vpcId: string,
+  stackName: string,
 ): Promise<ReadNetwork | undefined> {
   const ec2 = new EC2Client(aws)
-  const filter = [{ Name: "vpc-id", Values: [vpcId] }]
   let cidr: string | undefined
   let associated: string[] = []
   try {
@@ -190,16 +202,20 @@ async function readNetwork(
     throw error
   }
   if (!cidr) return undefined
-  const [{ Subnets = [] }, { RouteTables = [] }] = await Promise.all([
-    ec2.send(new DescribeSubnetsCommand({ Filters: filter })),
-    ec2.send(new DescribeRouteTablesCommand({ Filters: filter })),
+  const [subnets, { RouteTables = [] }] = await Promise.all([
+    subnetsOf(ec2, vpcId),
+    ec2.send(
+      new DescribeRouteTablesCommand({
+        Filters: [{ Name: "vpc-id", Values: [vpcId] }],
+      }),
+    ),
   ])
   const network: ReadNetwork = {
     vpcCidr: cidr,
     vpcCidrs: [...new Set([cidr, ...associated])],
     public: [],
     private: [],
-    subnets: Subnets.flatMap(({ AvailabilityZone, CidrBlock, Tags }) =>
+    subnets: subnets.flatMap(({ AvailabilityZone, CidrBlock, Tags }) =>
       CidrBlock
         ? [
             {
@@ -213,7 +229,7 @@ async function readNetwork(
         : [],
     ),
   }
-  for (const subnet of Subnets) {
+  for (const subnet of subnets) {
     const table = routeTableOf(subnet.SubnetId ?? "", RouteTables)
     const kind = kindOf(table)
     if (kind === "none" || !subnet.SubnetId || !table?.RouteTableId) continue
@@ -226,6 +242,12 @@ async function readNetwork(
     })
   }
   const byId = (a: ReadSubnet, b: ReadSubnet) => a.id.localeCompare(b.id)
+  // After a deploy, the subnet of Agent Vault is a private subnet too. Agent
+  // Vault must not dial its own address, so nobody can select it.
+  const own = network.subnets.filter(({ stack }) => stack === stackName)
+  network.private = network.private.filter(
+    (subnet) => !own.some(({ cidr }) => cidr === subnet.cidr),
+  )
   network.public.sort(byId)
   network.private.sort(byId)
   return network
@@ -338,16 +360,13 @@ export async function networkOfVpc(
   /** The network that an earlier init wrote: the stack can be in its range now. */
   written?: AppNetwork,
 ): Promise<{ check: CheckResult; network?: AppNetwork }> {
-  const read = await readNetwork(aws, vpcId)
+  const read = await readNetwork(aws, vpcId, stackName)
   if (!read) return { check: noVpc(vpcId, aws.region) }
-  // After a deploy, the subnet of Agent Vault is a private subnet too. Agent
-  // Vault must not dial its own address, so nobody can select it.
   const own = read.subnets.filter(({ stack }) => stack === stackName)
-  // The range of ctxpipe.aws.json, else the one that a deployed stack uses: the
-  // file can be new, or changed by hand.
+  // The range that a deployed stack uses, else the one of ctxpipe.aws.json: a
+  // new range stops the agent sessions, and the file can be changed by hand.
   const ownSizes = own.map(({ cidr }) => range(cidr)[1] - range(cidr)[0])
   const ownCidr = [
-    ...(written?.vpcId === vpcId ? [written.agentSubnetCidr] : []),
     ...(own.length > 0
       ? [
           cidrOf(
@@ -356,10 +375,8 @@ export async function networkOfVpc(
           ),
         ]
       : []),
+    ...(written?.vpcId === vpcId ? [written.agentSubnetCidr] : []),
   ].find((cidr) => canHoldAgents(read, cidr, stackName))
-  read.private = read.private.filter(
-    (subnet) => !own.some(({ cidr }) => cidr === subnet.cidr),
-  )
   const candidates = read.private
     .map((s) => `${s.id} (${s.availabilityZone}, ${s.cidr})`)
     .join(", ")
@@ -485,7 +502,8 @@ export async function checkNetwork(
   vpcId: string,
 ): Promise<CheckResult> {
   const aws = context.aws()
-  const read = await readNetwork(aws, vpcId)
+  const { stackName } = context.settings
+  const read = await readNetwork(aws, vpcId, stackName)
   if (!read) return noVpc(vpcId, aws.region)
   // After init, the subnets of the config, as they are now.
   const fromConfig = context.settings.app?.config.network
@@ -520,7 +538,6 @@ export async function checkNetwork(
   const problems = problemsOf(subnets)
   if (problems.length > 0) return missing(vpcId, problems)
   if (configured) {
-    const { stackName } = context.settings
     if (!canHoldAgents(read, configured.agentSubnetCidr, stackName))
       return {
         id: "network.vpc",

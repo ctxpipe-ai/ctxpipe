@@ -563,6 +563,15 @@ describe("the cleanup at a delete of the stack", () => {
     expect(actions).not.toContain("UpdateContainerInstancesState")
   })
 
+  it("leaves a task of the new subnet that needs 5 minutes to get its interface", async () => {
+    state = "starting"
+    // The handler looks each 5 seconds.
+    starting = 60
+    await run("Delete", "subnet-old")
+    expect(looksAtTheTask()).toBe(61)
+    expect(sent.map(({ action }) => action)).not.toContain("StopTask")
+  })
+
   it("stops a task that never gets an interface, because no instance takes it", async () => {
     state = "starting"
     starting = Infinity

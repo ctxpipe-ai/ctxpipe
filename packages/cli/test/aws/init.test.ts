@@ -672,6 +672,29 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.64/26")
   })
 
+  it("sees a subnet on a later page of the answer of EC2", async () => {
+    const vpc = userVpc()
+    vpc.subnets.push({
+      id: "subnet-0e1",
+      zone: "us-east-1a",
+      cidr: "10.20.255.128/25",
+      free: 120,
+    })
+    world.vpcs.push(vpc)
+    world.subnetPage = 2
+    await initApp(
+      {
+        ...byo,
+        vpcId: VPC_ID,
+        privateSubnetIds: "subnet-0a2,subnet-0b2",
+        certificateArn: CERT_ARN,
+      },
+      () => {},
+      work,
+    )
+    expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.64/26")
+  })
+
   it("finds another range in a second run when the VPC lost the CIDR of the earlier one", async () => {
     const vpc = userVpc()
     vpc.cidr = "10.20.0.0/18"
@@ -790,15 +813,18 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
         free: 26,
         stack: config.stackName,
       })
-    writeFileSync(
-      join(work, "ctxpipe-aws/ctxpipe.aws.json"),
-      JSON.stringify({
-        ...config,
-        network: { ...config.network, agentSubnetCidr: "10.20.255.128/25" },
-      }),
-    )
-    await initApp(flags, () => {}, work)
-    expect(appConfig()).toEqual(config)
+    // The second range is free, but a move to it stops the agent sessions.
+    for (const agentSubnetCidr of ["10.20.255.128/25", "10.20.255.128/26"]) {
+      writeFileSync(
+        join(work, "ctxpipe-aws/ctxpipe.aws.json"),
+        JSON.stringify({
+          ...config,
+          network: { ...config.network, agentSubnetCidr },
+        }),
+      )
+      await initApp(flags, () => {}, work)
+      expect(appConfig()).toEqual(config)
+    }
 
     // Agent tasks could run in the other zone only, but the data is here.
     world.agentZones = ["us-east-1b"]
