@@ -159,6 +159,22 @@ export class AgentSandboxNetworkConstruct extends Construct {
         conditions: { ArnNotEquals: { "aws:PrincipalArn": brokerArns } },
       }),
     )
+    // A delete ends a session that starts. At a delete of the stack, the
+    // auto-delete resource empties the bucket while this policy is in place.
+    configBucket.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: "DeleteOnlyForTheBrokersAndTheCleanup",
+        effect: iam.Effect.DENY,
+        principals: [new iam.AnyPrincipal()],
+        actions: ["s3:DeleteObject*"],
+        resources: [configBucket.arnForObjects("*")],
+        conditions: {
+          ArnNotEquals: {
+            "aws:PrincipalArn": [...brokerArns, autoDeleteRoleArn(stack)],
+          },
+        },
+      }),
+    )
     // A presigned URL works only from the agent subnet. The calls of the
     // brokers themselves sign a header, and can come through a NAT gateway.
     configBucket.addToResourcePolicy(
@@ -274,4 +290,14 @@ function vpcCidr(vpc: ec2.IVpc): string {
       `network.vpc: VPC ${vpc.vpcId} has no IPv4 CIDR, which the network of the agent sandboxes needs. Import the VPC with Vpc.fromLookup, or give vpcCidrBlock.`,
     )
   }
+}
+
+/** The role of the one provider of `autoDeleteObjects` in the stack. */
+function autoDeleteRoleArn(stack: cdk.Stack): string {
+  const provider = stack.node.findChild(
+    "Custom::S3AutoDeleteObjectsCustomResourceProvider",
+  )
+  if (!(provider instanceof cdk.CustomResourceProviderBase))
+    throw new Error("The CDK has no provider for autoDeleteObjects")
+  return provider.roleArn
 }

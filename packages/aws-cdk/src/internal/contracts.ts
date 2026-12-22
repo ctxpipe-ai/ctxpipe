@@ -277,7 +277,7 @@ export interface AgentTasksResources {
   readonly cleanup: IDependable
 }
 
-/** What `grantAgentBroker(role, target)` needs (`agent-broker-rights.ts`). */
+/** Where a broker runs its agent tasks. */
 export interface AgentBrokerTarget {
   readonly tasks: AgentTasksResources
   readonly network: AgentSandboxNetworkResources
