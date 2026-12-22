@@ -238,7 +238,10 @@ When all sessions run on Nitro, these go:
   resumed session stops the processes of an earlier turn before it gets the rules of the next turn.
 - The sandbox provider interface (`SandboxProvider`), with a new `nitro` value of `SANDBOX_PROVIDER`.
 - The lifecycle sweep, the idle stop, the organization limits, and git as the durable state.
-- Self-host: the Docker provider of ADR-049 does not change.
+- Docker Compose: the Docker provider of ADR-049 does not change.
+- **Amendment (2026-12-22, CTO decision): self-host on AWS runs on Nitro too.** Before, this decision kept the Docker
+  provider of ADR-049 for each self-host path. The CTO: "ship Nitro to the hosted version and to the CDK". Decision 14
+  gives the details.
 
 ### 12. The migration order
 
@@ -269,6 +272,26 @@ In the release test of the hosted runtime, each with its control:
 - The internal hop of the rendezvous refuses a request from a session (through the proxy) and from the public API, with and without a session token.
 - A lookup of a test-controlled name reaches the resolver (the accepted path is recorded).
 - The channel: a command, a result, an OpenCode request, a poll held for 120 s, and 60 idle minutes, with the round-trip times recorded.
+
+### 14. Self-host on AWS (amendment, 2026-12-22)
+
+`@ctxpipe/aws-cdk` runs its chat and ingest sandboxes on Nitro from 4.0.0. The Docker sandbox host of
+[ADR-049](ADR-049-self-host-chat-sandbox-stock-docker.md) goes from the package. No version on npm had it, so there is no
+migration path and no option to choose.
+
+- **The shape is the hosted one:** the task of decision 1, the pool of decision 2, the channel of decision 3, the credentials
+  of decision 5, and a task subnet with no default route and an S3 gateway endpoint of its own (decision 4).
+- **The stack has its own cluster and capacity provider** for the agent tasks, with `m8g.large` for each `size`. Its index
+  runs stay in the codesearch task, so the agent tasks share the provider with nothing.
+- **Agent Vault is one Fargate task of the stack,** with a private DNS name. It has no load balancer, no PrivateLink and no
+  stored data. The agent tasks reach only its proxy port. When ECS replaces the task, the open turns and ingest steps fail.
+- **The stack makes the two subnets** (agent tasks, Agent Vault) in `network.agentSubnetCidr`, because the operator must not
+  build the closed subnet by hand.
+- **`agentPoolSize`** (0 to 10, default 1) is the pool of decision 2. With 0, no instance runs at rest.
+- **The product rules are those of Docker self-host.** `CTXPIPE_SELF_HOST=true`, which the package sets, permits plain git
+  URLs that are private or `http://`, chat with no GitHub connection, and public HTTP and HTTPS hosts for a chat agent.
+  Ingest stays closed. A private git server also needs its address in `agentVaultNetworkAllowlist`.
+- **Docker stays only for Docker Compose.**
 
 ## Cost
 
@@ -337,6 +360,8 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 
 ## Rejected options
 
+- **The Docker sandbox host as an option of the CDK package** (2026-12-22). Two sandbox platforms on AWS need two sets of
+  network rules, tests and documents. A Docker container shares the kernel of its host, and a Nitro task does not.
 - **ECS Exec as the command channel.** It needs a task role with the `ssmmessages` rights, so AWS credentials come back into the sandbox, which Nitro otherwise removes.
 - **A WebSocket channel.** An upgrade does not pass Agent Vault.
 - **Inbound connections from the backend to the task.** The connect-back needs no inbound rule.

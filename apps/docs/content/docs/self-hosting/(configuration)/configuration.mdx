@@ -230,22 +230,22 @@ the content from Git: see
 
 ## Chat sandboxes
 
-Workspace chat runs each conversation's agent in a sandbox. Docker Compose and
-AWS CDK set these values for you. On other platforms, set them on the backend and
-the worker.
+Workspace chat and ingestion run each agent in a sandbox: in Docker on Docker
+Compose, and in Nitro isolated tasks on AWS CDK. Both set these values for you.
+On other platforms, set them on the backend and the worker.
 
 | Variable | Description |
 |---|---|
-| `SANDBOX_PROVIDER` | `docker`, `nitro`, or `unsandboxed`. Set it to `docker` on a self-hosted deployment; Docker Compose and AWS CDK set it. Without a value, chat uses Docker, but the plain git rules then use the strict hosted rule: they use the self-host rule only when the value is exactly `docker` (see below). If the Docker daemon does not answer, chat returns 503. The backend and worker images refuse `unsandboxed`: it is only for local development. |
+| `SANDBOX_PROVIDER` | `docker`, `nitro`, or `unsandboxed`. Docker Compose sets `docker`, and AWS CDK sets `nitro`. On another platform, set it to `docker`. Without a value, chat uses Docker, but the plain git rules then use the strict hosted rule: the self-host rule needs `docker`, or `nitro` with `CTXPIPE_SELF_HOST=true` (see below). If the Docker daemon does not answer, chat returns 503. The backend and worker images refuse `unsandboxed`: it is only for local development. |
 | `DOCKER_HOST` | Docker API address, for example `tcp://dind:2376`. If you do not set it, the backend uses the local Docker socket. |
 | `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` | Mutual TLS to the Docker API. Set `DOCKER_TLS_VERIFY=1`. `DOCKER_CERT_PATH` is a directory with `ca.pem`, `cert.pem`, and `key.pem`. |
-| `SANDBOX_CHAT_IMAGE` | Chat sandbox image on that daemon. The default is `ctxpipe-chat-sandbox:opencode-<version>`, which is in no registry. On other platforms, build `scripts/chat-sandbox` on that daemon, or use `ghcr.io/ctxpipe-ai/chat-sandbox:<backend commit SHA>`, a public image. Compose builds `ctxpipe-chat-sandbox:local`. AWS CDK uses `ghcr.io/ctxpipe-ai/chat-sandbox` at the commit SHA tag that the package pins. |
+| `SANDBOX_CHAT_IMAGE` | Chat sandbox image on that daemon. The default is `ctxpipe-chat-sandbox:opencode-<version>`, which is in no registry. On other platforms, build `scripts/chat-sandbox` on that daemon, or use `ghcr.io/ctxpipe-ai/chat-sandbox:<backend commit SHA>`, a public image. Compose builds `ctxpipe-chat-sandbox:local`. AWS CDK does not set it. |
 | `SANDBOX_CALLBACK_HOST` | Optional. Host name that sandboxes use to send requests to the backend, through Agent Vault. It must be a host name with a dot (for example `backend.sandbox.ctxpipe.internal`), not an IP address: Agent Vault rules take host names. If you do not set it and `DOCKER_HOST` is remote, the backend uses its own address on the route to the Docker daemon, which works only with `SANDBOX_CALLBACK_DNS_SUFFIX`. Compose sets it. |
 | `SANDBOX_CALLBACK_DNS_SUFFIX` | Optional. With it, that derived address becomes the name `ip-<a>-<b>-<c>-<d>.<suffix>`, for example the VPC DNS name on AWS. AWS CDK sets it. |
-| `AGENT_VAULT_ADDR` | Required for Docker sandboxes. The Agent Vault API, for example `http://agent-vault:14321`. Without it, or when Agent Vault does not answer, Docker chat returns 503. Compose and AWS CDK set it. |
+| `AGENT_VAULT_ADDR` | Required for Docker and Nitro sandboxes. The Agent Vault API, for example `http://agent-vault:14321`. Without it, or when Agent Vault does not answer, chat returns 503. Compose and AWS CDK set it. |
 | `AGENT_VAULT_OWNER_PASSWORD`, `AGENT_VAULT_OWNER_PASSWORD_FILE` | The Agent Vault owner password, as a value or as a file. Compose and AWS CDK generate it; do not set it there. On other platforms, generate one and keep it: the backend registers it on its first login, and an Agent Vault with an owner refuses another password. |
-| `AGENT_VAULT_SANDBOX_PROXY_HOST` | Optional. The host name that sandboxes use to connect to the Agent Vault proxy, when sandboxes cannot use the host of `AGENT_VAULT_ADDR`. Give only a host name: no scheme, no port, and no path. The port is the proxy port that Agent Vault reports (`14322`). Hosted ctxpipe on AWS sets it to the DNS name of the Agent Vault endpoint in the sandbox network, because the sandboxes cannot connect to the private name of the API. That endpoint must forward only the proxy port, never the API port (`14321`): code in a sandbox must not get access to the Agent Vault API. If you do not set it, sandboxes use the address of the `AGENT_VAULT_ADDR` host. Docker Compose and AWS CDK do not set it. |
-| `AGENT_SANDBOX_CLUSTER`, `AGENT_SANDBOX_TASK_FAMILY`, `AGENT_SANDBOX_BUCKET` | Required when `SANDBOX_PROVIDER=nitro`. Hosted ctxpipe uses this provider; AWS CDK does not support it. Each agent session runs in an ECS task of the task family, on the cluster, from a pool of started tasks. The bucket holds the config of each task for a short time. The backend and the worker keep the pool and stop the tasks that no session uses. They also need Agent Vault, `AUTH_SECRET`, and `SANDBOX_CALLBACK_DNS_SUFFIX` or `SANDBOX_CALLBACK_HOST`, and they listen on port 14330 for the command channel of the tasks. |
+| `AGENT_VAULT_SANDBOX_PROXY_HOST` | Optional. The host name that sandboxes use to connect to the Agent Vault proxy, when sandboxes cannot use the host of `AGENT_VAULT_ADDR`. Give only a host name: no scheme, no port, and no path. The port is the proxy port that Agent Vault reports (`14322`). AWS CDK sets it to the private name of the Agent Vault task. The sandboxes must reach only the proxy port on that name, never the API port (`14321`): code in a sandbox must not get access to the Agent Vault API. If you do not set it, sandboxes use the address of the `AGENT_VAULT_ADDR` host. Docker Compose does not set it. |
+| `AGENT_SANDBOX_CLUSTER`, `AGENT_SANDBOX_TASK_FAMILY`, `AGENT_SANDBOX_BUCKET` | Required when `SANDBOX_PROVIDER=nitro`. AWS CDK sets them, and hosted ctxpipe uses the same provider. Each agent session runs in an ECS task of the task family, on the cluster, from a pool of started tasks. The bucket holds the config of each task for a short time. The backend and the worker keep the pool and stop the tasks that no session uses. They also need Agent Vault, `AUTH_SECRET`, and `SANDBOX_CALLBACK_DNS_SUFFIX` or `SANDBOX_CALLBACK_HOST`, and they listen on port 14330 for the command channel of the tasks. |
 | `AGENT_SANDBOX_POOL_SIZE` | Optional, with `SANDBOX_PROVIDER=nitro`. The number of started tasks that wait for a session. The default is 1. |
 | `AGENT_SANDBOX_CAPACITY_PROVIDER`, `AGENT_SANDBOX_SUBNET`, `AGENT_SANDBOX_SECURITY_GROUP` | Required when `SANDBOX_PROVIDER=nitro`. The backend and the worker start each task with this capacity provider, in this subnet, with this security group. |
 
@@ -261,7 +261,17 @@ customer names, for example a plain git repository, can point at a backend
 task when Agent Vault connects. This is also possible when the host
 resolved to a public address at the time when the backend wrote the rule.
 
-The backend uses the port to keep these rules away from the backend's ports:
+On a self-hosted deployment (`CTXPIPE_SELF_HOST=true`, which AWS CDK sets), one
+customer uses the backend, and the rules are those of Docker:
+
+- A callback rule must name the backend's own callback name.
+- A plain git rule can name a private host and another port. Agent Vault
+  connects to a private address only when the allowlist holds it.
+- A chat vault forwards each host that no rule names. An ingestion vault
+  refuses it.
+
+The rest of this section is for hosted ctxpipe. The backend uses the port to
+keep these rules away from the backend's ports:
 
 - Only a callback rule can use a port other than 443. A callback rule is a
   model proxy, tool bridge, or command channel rule that the backend makes,
@@ -290,19 +300,22 @@ the rules as they are.
 
 A plain git repository is a repository that ctxpipe reads with no credential
 (see [Linked repositories](/docs/workspaces/linked-repositories#plain-git-repositories)).
-With `SANDBOX_PROVIDER=docker`, its URL can use `https://` or `http://`,
-another port, an IP address, or an internal host name. ssh (`git@…` or
+On Docker Compose and AWS CDK, its URL can use `https://` or `http://`,
+another port, an IP address, or an internal host name. This is the self-host
+rule: it applies with `SANDBOX_PROVIDER=docker`, and with `nitro` when
+`CTXPIPE_SELF_HOST=true`. On AWS CDK, a public git server must use port 80 or
+443. ssh (`git@…` or
 `ssh://`), `git://`, and `file://` URLs are not supported. ctxpipe never reads a
 host that resolves to a cloud metadata or link-local address
-(`169.254.0.0/16`, `fe80::/10`, or `fd00:ec2::254`). With each other value
-of `SANDBOX_PROVIDER`, or with no value, the URL must use `https://` on the
+(`169.254.0.0/16`, `fe80::/10`, or `fd00:ec2::254`). With each other
+setting, or with no value, the URL must use `https://` on the
 default port, and each address of its host must be public. The backend and
 codesearch read the repository through the proxy of their environment
 (`HTTPS_PROXY`, `NO_PROXY`), if you set one.
 
 | Variable | Description |
 |---|---|
-| `AGENT_VAULT_NETWORK_ALLOWLIST` | Docker Compose only (`.env`). Optional. The private addresses and CIDRs that Agent Vault may connect to, separated by commas. Compose always allows `172.30.99.10`, the backend, and adds your entries after it. To ingest a plain git repository on a private git server, add only the single host address of your git server, for example `10.20.0.15`. Without it, the ingestion sandbox cannot fetch the repository. Chat-sandbox vaults forward each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server, never a whole subnet. Never add a range that covers `172.30.99.0/24`, and never add a link-local (`169.254.0.0/16`), loopback, or cloud metadata range. On AWS CDK, use `sandboxHost.agentVaultNetworkAllowlist` (see [AWS](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host)). |
+| `AGENT_VAULT_NETWORK_ALLOWLIST` | Docker Compose only (`.env`). Optional. The private addresses and CIDRs that Agent Vault may connect to, separated by commas. Compose always allows `172.30.99.10`, the backend, and adds your entries after it. To ingest a plain git repository on a private git server, add only the single host address of your git server, for example `10.20.0.15`. Without it, the ingestion sandbox cannot fetch the repository. Chat-sandbox vaults forward each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server, never a whole subnet. Never add a range that covers `172.30.99.0/24`, and never add a link-local (`169.254.0.0/16`), loopback, or cloud metadata range. On AWS CDK, use the prop `agentVaultNetworkAllowlist` (see [AWS](/docs/self-hosting/deployment/aws-operations#private-git-servers)). |
 
 ## Connector settings
 

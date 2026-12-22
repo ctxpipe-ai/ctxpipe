@@ -9,8 +9,9 @@ Where it comes from:
 
 - Docker Compose (`deploy` profile): the `chat-sandbox-image` service builds
   it inside the `dind` daemon from this checkout.
-- AWS CDK: published as `ghcr.io/ctxpipe-ai/chat-sandbox` by `deploy.yaml`;
-  the backend pulls it through the sandbox host's daemon on first use.
+- Another Docker host: `deploy.yaml` publishes it as
+  `ghcr.io/ctxpipe-ai/chat-sandbox`.
+- AWS CDK does not use it: see [Nitro target](#nitro-target).
 
 The image holds no credential, and a sandbox never gets one at runtime. All
 sandbox traffic goes through the run's Agent Vault proxy, which adds the GitHub
@@ -56,5 +57,5 @@ command as `node`. `tini` is PID 1 and reaps orphans; the shim runs as `node`.
 `docker build --target nitro scripts/chat-sandbox` builds the image of an
 agent session in a Nitro isolated task (ADR-082). `deploy.yaml` publishes it
 as `ghcr.io/ctxpipe-ai/chat-sandbox-nitro` and copies each main build to the
-production ECR, where hosted runs it. Its entry point is
+production ECR, where hosted runs it. AWS CDK runs the image from `ghcr.io`. Its entry point is
 [`session-agent.mjs`](session-agent.mjs), as root under `tini`.

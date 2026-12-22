@@ -50,6 +50,8 @@ new CtxPipe(stack, "CtxPipe", {
     vpc: ec2.Vpc.fromLookup(stack, "Vpc", { vpcId: "vpc-0123456789abcdef0" }),
     // Subnets that only ctxpipe uses. publicSubnets defaults to the public subnets.
     privateSubnets: { subnetGroupName: "ctxpipe" },
+    // A free range of the VPC, from /16 to /27. The stack makes two subnets in it.
+    agentSubnetCidr: "10.20.80.0/23",
   },
   loadBalancer: { allowedCidrs: ["203.0.113.0/24"] },
   modelProvider: { kind: "bedrock" },
@@ -60,7 +62,7 @@ new CtxPipe(stack, "CtxPipe", {
 });
 ```
 
-- `network`: the VPC and its subnets. The load balancer goes in `publicSubnets` (default: the public subnets). The services, the database, EFS, the knowledge store and the sandbox host go in `privateSubnets`. These subnets need a route to the internet (for example a NAT gateway). Each one needs an IPv4 CIDR (`Vpc.fromLookup` gives it). Agent Vault on the sandbox host may connect to each address of `privateSubnets`. Thus, give subnets that only ctxpipe uses. With `network.vpc`, `privateSubnets` is required while the sandbox host is on. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. Default: a new VPC with a NAT gateway.
+- `network`: the VPC and its subnets. The load balancer goes in `publicSubnets` (default: the public subnets). The services, the database, EFS, the knowledge store and the instances of the agent sandboxes go in `privateSubnets`. These subnets need a route to the internet (for example a NAT gateway). Each one needs an IPv4 CIDR and a route table ID (`Vpc.fromLookup` gives both). Agent Vault may connect to the addresses of `privateSubnets`, and only security groups limit it. Thus, give subnets that only ctxpipe uses. `privateSubnets` and `agentSubnetCidr` are required with `network`. `agentSubnetCidr` is a free private IPv4 range of the VPC, from /16 to /27. The stack splits it into two subnets that it makes: one for the agent sandboxes, with no route to the internet, and one for Agent Vault, with the route table of the first private subnet. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. Default: a new VPC with a NAT gateway.
 - `customDomain.hostedZone`: a public Route 53 zone that holds the domain, imported with `HostedZone.fromHostedZoneAttributes` or `HostedZone.fromLookup`. With a zone, the stack writes the certificate validation record, the alias records and the DKIM records in it.
 - `customDomain.certificate`: an issued ACM certificate in the stack Region that covers the domain. Without it, the stack makes a certificate and validates it in the zone. Synth fails when you set neither `hostedZone` nor `certificate`.
 - `email`: `domain` is the SES domain identity (default: the zone name, else the app domain), and `fromAddress` is the sender (default `ctxpipe-noreply@<domain>`).
@@ -71,6 +73,8 @@ Without a zone, the stack output `DnsRecords` is a JSON list of the records that
 The construct has the public read-only properties `vpc`, `loadBalancer` and `cluster`, so that you can add a WAF web ACL, alarms or rules.
 
 ### Upgrading from 3.x
+
+The package needs `aws-cdk-lib` 2.278.0 or later. Update it together with the package.
 
 To upgrade from 3.2.0, follow each step of [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
 
@@ -272,60 +276,53 @@ decisionModel: { provider: "openai", apiKey: decisionSecret },
 - `network`, `email`, `loadBalancer`: see [An existing setup](#an-existing-setup-vpc-certificate-external-dns).
 - `size`: deployment capacity profile (`small`, `medium`, `large`). Defaults to `small` when omitted.
 - `otel`: optional OTLP export to your collector. Omit it and the tasks get no `OTEL_*` environment. The construct does not deploy a collector or ClickStack.
-- `sandboxHost`: optional `instanceType` and `dockerVolumeSizeGiB` for the chat sandbox host, `agentVaultNetworkAllowlist` for a private git server, and `enabled`. The host is on by default. `enabled: false` creates no host and turns chat off; see [Chat sandbox host](#chat-sandbox-host).
+- `agentPoolSize`: the number of started agent tasks that wait for a session, from 0 to 10 (default 1). See [Agent sandboxes](#agent-sandboxes).
+- `agentVaultNetworkAllowlist`: the private addresses that Agent Vault may connect to, for a private git server. See [Private git servers](#private-git-servers).
 
-## Chat sandbox host
+## Agent sandboxes
 
-Workspace chat runs each conversation's agent in its own Docker container. `CtxPipe` creates one EC2 host for those containers by default. The sandbox keeps the agent's commands away from the backend and your data stores. To create no host, set `sandboxHost: { enabled: false }`. Without the host, Workspace chat is off and answers "sandbox unavailable" (503).
+Each Workspace chat conversation and each ingestion shard runs its agent in an ECS task of its own. The task is a [Nitro isolated sandbox](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-operations#agent-sandboxes) on ECS Managed Instances: it has its own kernel, and it shares memory with no other task. The stack has no Docker host. The sandboxes are always on, and there is no prop to turn them off.
 
-| `size` | Instance | vCPU / RAM | Docker volume (gp3) | ~Cost/month (us-east-1) | Running sandboxes (est.) |
-| --- | --- | --- | --- | --- | --- |
-| `small` | `t4g.medium` | 2 / 4 GiB | 30 GB | ~$28 | ~6 |
-| `medium` | `t4g.large` | 2 / 8 GiB | 50 GB | ~$54 | ~14 |
-| `large` | `t4g.xlarge` | 4 / 16 GiB | 100 GB | ~$107 | ~30 |
+| | Each `size` |
+| --- | --- |
+| Instance | `m8g.large` (2 vCPU, 8 GiB), which holds 2 agent tasks |
+| Agent task | 1 vCPU, 2 GiB |
+| At rest | One instance, because one started task waits for the next session (`agentPoolSize`) |
+| At the peak | 10 agent tasks on 5 instances; ingestion uses at most 8 of the tasks |
+| ~Cost/month at rest (us-east-1) | ~$73 for the instance and ~$14 for Agent Vault |
 
-Costs are on-demand instance hours plus the Docker volume and a 16 GB root volume. Burstable (`t4g`) instances run in unlimited mode, so sustained CPU above baseline adds a small surcharge. Memory is the limit: an active sandbox uses ~0.3–0.5 GiB. A sandbox stops after 5 minutes idle and resumes on the next message; stopped sandboxes are removed 30 days after last use; an organization runs at most 50 at once.
+An added instance costs about $0.10 an hour. ECS starts it when more sessions run, and stops it when no session uses it. The peak needs 10 vCPUs of the EC2 quota "Running On-Demand Standard instances", in addition to the ClickHouse host.
 
-```ts
-new CtxPipe(stack, "CtxPipe", {
-  // ...customDomain, modelProvider
-  sandboxHost: {
-    // Graviton (arm64) only; other architectures are rejected at synth.
-    instanceType: ec2.InstanceType.of(ec2.InstanceClass.T4G, ec2.InstanceSize.XLARGE),
-    dockerVolumeSizeGiB: 150,
-  },
-});
-```
+`agentPoolSize` sets the number of started tasks that wait for a session (default 1). With `agentPoolSize: 0`, no instance runs at rest, and each session first waits for an instance and a task (about 46 s, an estimate). A larger pool keeps more instances on: each one holds 2 tasks.
+
+ctxpipe tested the sandboxes in `us-west-2`. AWS decides which other Regions have Nitro isolated sandboxes. The Availability Zone of the first private subnet must offer `m8g.large` (for example, `us-east-1e` does not).
 
 What the construct sets up:
 
-- A single-instance Auto Scaling group in the private subnets (Amazon Linux 2023 on Graviton). EC2 health checks replace a failed host; `cdk deploy` waits until the host reports ready. New AMIs apply when the host is replaced, not on every deploy.
-- A gp3 volume for `/var/lib/docker`. The volume belongs to the instance: a replaced host starts empty. Conversations keep their work in their git branch, so they continue on the new host.
-- The Docker API on port 2376 with mutual TLS at `sandbox-host.ctxpipe.local` (Cloud Map, registered by the host). The host creates the certificates on first boot and stores them in Secrets Manager; a replacement host reuses them. The CA key is not kept.
-- Security groups: backend and worker reach the Docker API; only the backend reaches the sandboxes' agent ports, and only the backend accepts calls from sandboxes (model proxy on 3000 and per-run tool bridges). Sandboxes reach Git hosts, the internet, and the backend only through the Agent Vault proxy on the host (port 14322), and not Postgres, ClickHouse, EFS, codesearch, the UI, or the worker. Agent Vault reaches the internet through NAT.
-- Each agent port needs a per-conversation password. Agent ports are reachable inside the VPC, so the host also blocks sandboxes from each other, from the host itself, and from instance metadata.
-- All sandbox containers run under one systemd slice capped at 85% of memory, and container logs rotate at 3 × 10 MB.
-- The Workspace chat image is `ghcr.io/ctxpipe-ai/chat-sandbox`, published for arm64 and amd64 with the same release tag as the service images. The backend pulls it through the host's Docker daemon on the first chat after a release, so a new chat image never replaces the host.
-- Agent Vault runs on the host at a fixed version and digest (`infisical/agent-vault`). The pin is in the host's boot script, so a release with a new Agent Vault pin replaces the host, and the new host starts an empty Agent Vault. The backend registers again on first use.
-- CloudWatch alarms: Docker volume over 80% full, and memory over 85% for 15 minutes. They have no actions; subscribe them with `ctxPipe.sandboxHostAlarms`.
-- Backend and worker get `SANDBOX_PROVIDER=docker`, `SANDBOX_CHAT_IMAGE`, `DOCKER_HOST`, `DOCKER_TLS_VERIFY=1`, and `DOCKER_CERT_PATH`. A short init container in each task writes the client certificates there as files; the app containers run their image's own command. They also get `AGENT_VAULT_ADDR`, the `AGENT_VAULT_OWNER_PASSWORD` secret, and `SANDBOX_CALLBACK_DNS_SUFFIX`. Sandboxes call the backend back at the VPC DNS name of its task (`ip-….compute.internal`), because Agent Vault rules take host names. Thus they reach the replica that runs their turn.
+- An ECS cluster and a Managed Instances capacity provider for the agent tasks only. ECS starts, patches and replaces the instances. You cannot open a shell on them.
+- An agent task with no task role, no secret, no volume and no log group. Thus nothing in a session has AWS rights. ECS pulls the image `ghcr.io/ctxpipe-ai/chat-sandbox-nitro` at the release tag of the service images.
+- A pool of started tasks (`agentPoolSize`). A new session claims one, so most sessions do not wait for a start. No task serves a second session.
+- A subnet for the agent tasks with no route to the internet. A sandbox reaches two things: the Agent Vault proxy (port 14322), and the config bucket through an S3 endpoint. It accepts no connection. With your VPC, set its range with `network.agentSubnetCidr`. A new VPC uses `10.0.80.0/23` for this subnet and the subnet of Agent Vault.
+- A private S3 bucket that holds the config of each task for a short time. Only the presigned URLs of the backend and the worker open it.
+- Agent Vault: one Fargate task (0.25 vCPU, 2 GiB) in a private subnet of its own, at `agent-vault.ctxpipe.local`, at a fixed version and digest (`infisical/agent-vault`). It adds the GitHub token and the backend credentials to the requests of each sandbox, so a sandbox holds none of them. Only the backend and the worker reach its API (port 14321). It keeps no data, and its owner password is a generated secret in Secrets Manager.
+- Settings for the backend and the worker: `SANDBOX_PROVIDER=nitro`, `CTXPIPE_SELF_HOST=true`, the `AGENT_SANDBOX_*` names, `AGENT_VAULT_ADDR`, `AGENT_VAULT_SANDBOX_PROXY_HOST`, `SANDBOX_CALLBACK_DNS_SUFFIX`, and the `AGENT_VAULT_OWNER_PASSWORD` secret.
+
+A chat agent can reach public HTTP and HTTPS hosts through Agent Vault. An ingestion agent reaches only the hosts of its run. A session stops after 5 minutes without use, and the next message starts a new one from the git branch of the conversation. A session runs for at most 8 hours.
+
+When ECS replaces the Agent Vault task, each chat turn and ingestion step that runs at that moment fails; run it again.
 
 ### Private git servers
 
-Ingestion can read a plain git repository on a git server inside your network. The ingestion sandbox fetches it through Agent Vault on the sandbox host. Agent Vault connects only to the private addresses in its allowlist, and by default that list holds only the backend subnets. Add the single host address of your git server. Chat-sandbox vaults forward each host that no rule matches, so an address or CIDR in this list lets every chat agent reach every port and path at that address. Never add a whole subnet:
+Ingestion can read a plain git repository on a git server inside your network. The sandbox fetches it through Agent Vault, which connects only to the private addresses in its allowlist. By default, that list holds only the private subnets of the stack. Add the single host address of your git server. Never add a whole subnet, because each chat agent can reach every port at an address in this list:
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
   // ...customDomain, modelProvider
-  sandboxHost: {
-    agentVaultNetworkAllowlist: ["10.20.0.15/32"],
-  },
+  agentVaultNetworkAllowlist: ["10.20.0.15/32"],
 });
 ```
 
-The stack adds each entry after the backend subnets. Each entry must be an IPv4 or IPv6 address or CIDR. Synth rejects an entry with a cloud metadata or link-local address. The sandbox host must also have a route to that address (for example VPC peering or a transit gateway), and the git server must accept connections from the host. A change to the list replaces the host.
-
-The stack output `SandboxHostAutoScalingGroupName` names the group. Open a shell on its instance with Session Manager (no SSH key or open port) for the checks in the [operations docs](https://docs.ctxpipe.ai/docs/self-hosting/operations).
+Each entry must be an IPv4 or IPv6 address or CIDR. Synth rejects an entry with a cloud metadata or link-local address, and an entry that overlaps the Agent Vault subnet. The first private subnet must have a route to that address (for example VPC peering or a transit gateway). The git server must accept connections from the Agent Vault subnet, which is the second half of `network.agentSubnetCidr`. Agent Vault connects to each TCP port of an entry, and to other hosts only on ports 80 and 443. A change to the list replaces the Agent Vault task.
 
 ## Knowledge store
 
@@ -415,9 +412,9 @@ Networking note:
 - Secrets Manager secrets for database URL, model provider API key (openai-like only), and optional connectors.
 - SES domain identity and DKIM records. The backend sends mail through the SES API with its task role (no IAM user).
 - Public ALB routing to backend only (UI/codesearch remain internal-only).
-- One EC2 Docker host for Workspace chat sandboxes (see [Chat sandbox host](#chat-sandbox-host)).
+- ECS Managed Instances for the agent sandboxes, with a subnet and an S3 bucket of their own, and one Agent Vault task (see [Agent sandboxes](#agent-sandboxes)).
 - One EC2 ClickHouse host for the knowledge store, with an EBS volume and an S3 bucket (see [Knowledge store](#knowledge-store)).
-- Outputs for app URL, key secret ARNs, and the sandbox and knowledge store host groups.
+- Outputs for app URL, key secret ARNs, and the knowledge store host group.
 - No OpenTelemetry collector or ClickStack. Telemetry export is the optional `otel` prop.
 - Backup defaults enabled for Aurora and EFS.
 
@@ -467,7 +464,7 @@ That deploy:
 - runs Postgres migrations (including new enum values) before ECS services update
 - creates the `ctxpipe_app` LOGIN role (no `BYPASSRLS`) during the migrate task if it is missing, then rewrites the runtime `DATABASE_URL` secret to that role. Do not run `psql`, add `CtxPipe` props, or put a second connection string in your CDK app. Image-tag-only rolls without a construct bump do not create the role.
 - creates the `ctxpipe_console` LOGIN role (no password, `rds_iam`) for an operator console, its schemas `console` and `console_read`, and the row-level security on `openworkflow.workflow_runs` that limits it to `admin.*` jobs. With no console, the role is not used.
-- adds the chat sandbox host on the first upgrade that includes it (new resources only; nothing that holds data is replaced). The deploy waits for the host to report ready before it rolls backend and worker.
+- adds the agent sandboxes and Agent Vault on the first upgrade that includes them (new resources only; nothing that holds data is replaced).
 - adds the ClickHouse knowledge store on the first upgrade that includes it (new resources only). The deploy waits until ClickHouse answers; then migrate makes its tables and the two users, before the services roll.
 - runs codesearch as root on the first upgrade with the code indexer sandbox. CloudFormation replaces the codesearch EFS access point (it has no fixed POSIX user now); the file system and its data stay. From this version, each deploy stops the old codesearch task before it starts the new one, so code search and indexing are down for a short time at each deploy.
 - moves the codesearch data to the new, empty EFS root `/codesearch-v3` on the first upgrade with scope folders that a job cannot derive. CloudFormation replaces the codesearch access point. Codesearch then clones and indexes each repository again; until then, the code search of a repository is empty. The codesearch container keeps only the capabilities SETUID, SETGID, CHOWN, FOWNER, KILL and SETPCAP. After the codesearch service is stable, a task empties the old folder `/codesearch` on the same file system. The task starts after each other resource of the stack, so no rollback follows it, and a rollback that deletes it stops the task. The deploy waits up to 45 minutes for it; the task then goes on after the deploy. The codesearch task gets a new IAM role, and only that role and the removal task can mount the file system. See [Upgrades](https://docs.ctxpipe.ai/docs/self-hosting/upgrades#new-codesearch-data-location).
@@ -527,8 +524,8 @@ cluster.engineVersion = "16.15"; // the EngineVersion that `aws rds describe-db-
 - `UI_PROXY_URL` and `CODESEARCH_URL` (internal service DNS)
 - `EMAIL_TRANSPORT=ses` and `EMAIL_FROM_ADDRESS` (the SES API with the task role of the backend)
 - `CLICKHOUSE_URL` for the backend (`ctxpipe_reader`), the worker (`ctxpipe_writer`), and migrate (admin), and `CLICKHOUSE_READER_PASSWORD` and `CLICKHOUSE_WRITER_PASSWORD` for migrate
-- `SANDBOX_PROVIDER`, `SANDBOX_CHAT_IMAGE`, `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` (sandbox host; certificate files written by an init container)
-- `AGENT_VAULT_ADDR`, `AGENT_VAULT_OWNER_PASSWORD`, and `SANDBOX_CALLBACK_DNS_SUFFIX` (sandbox host)
+- `SANDBOX_PROVIDER`, `CTXPIPE_SELF_HOST`, and `AGENT_SANDBOX_*` (agent sandboxes)
+- `AGENT_VAULT_ADDR`, `AGENT_VAULT_OWNER_PASSWORD`, `AGENT_VAULT_SANDBOX_PROXY_HOST`, and `SANDBOX_CALLBACK_DNS_SUFFIX` (Agent Vault)
 - `OPENWORKFLOW_CONCURRENCY`, `CODESEARCH_INDEXER_CONCURRENCY`, and `CODESEARCH_INDEX_PIPELINE_CONCURRENCY` (from `size`)
 - `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, and `DECISION_MODEL_API_KEY` (from `decisionModel`)
 

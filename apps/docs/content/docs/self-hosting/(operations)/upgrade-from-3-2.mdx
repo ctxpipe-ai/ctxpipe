@@ -8,7 +8,7 @@ Start here only if your current version is 3.2.0. Complete the
 For other releases, use [Upgrades](/docs/self-hosting/upgrades).
 
 Version 4.0.0 is the release that follows 3.2.0 on npm. It adds Workspaces,
-the knowledge plane on ClickHouse, the chat sandbox host, the codesearch
+the knowledge plane on ClickHouse, the agent sandboxes, the codesearch
 checkout sandbox, and the MCP read tools. It removes the old graph database:
 Neptune on AWS CDK and FalkorDB on Docker Compose.
 
@@ -26,14 +26,14 @@ Do the steps in this order. A step for one deployment path names the path.
 | Area | AWS CDK | Docker Compose |
 |---|---|---|
 | Knowledge | The deploy deletes the Neptune cluster, and AWS keeps a final snapshot. The deploy adds a ClickHouse host, its EBS data volume, and an S3 bucket. | Compose has no `falkordb` service, and adds the `clickhouse` service. |
-| Sandboxes | The deploy adds an EC2 Docker host for chat and ingestion sandboxes. It is on by default. | Compose adds the `dind`, `chat-sandbox-image`, and `agent-vault` services. |
+| Sandboxes | The deploy adds the agent sandboxes: each chat conversation and ingestion shard runs in a Nitro isolated ECS task. It also adds one Agent Vault task. They are always on. | Compose adds the `dind`, `chat-sandbox-image`, and `agent-vault` services. |
 | Codesearch | codesearch moves its data to the new EFS root directory `/codesearch-v3` and indexes each repository again. The deploy removes the old `/codesearch` folder with a task. The deploy stops the old codesearch task before it starts the new one, so codesearch is down for a short time. The stack makes the Ed25519 key pair of the codesearch tokens. | codesearch moves its data to the new volume `codesearch_data_v3` and indexes each repository again. The Docker host needs Linux 5.19 or later with Landlock. codesearch needs `CODESEARCH_DATA_TOKEN`. Set the Ed25519 key pair of the codesearch tokens in `.env`. |
 | Postgres | Aurora 16.4 to 16.11 moves to 16.13 in place, with a short restart. The services use the new role `ctxpipe_app`. | The services use the new role `ctxpipe_app`. Postgres has no host port (3.2.0 published port 5433). Postgres keeps its data on the named volume `postgres_data`: copy the data of 3.2.0 to it once. |
 | Email | The deploy deletes the SES SMTP IAM user, its access key, and the SMTP secret. The backend sends mail through the SES API with its task role. | The deploy profile passes `SMTP_CONNECTION_URL` and `EMAIL_FROM_ADDRESS` from `.env` to the backend. |
 | Sign-in | With an email transport, each email and password account must verify its address. | The same, when you set SMTP. |
 | Props | `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. `orgSlug` has no effect. The construct has no `smtpSecret` and no output `SmtpSecretArn`. Each install must set `decisionModel`, except an `openai-like` provider whose `baseUrl` is on OpenRouter: else `cdk synth` fails. | — |
 | Tasks | On the sizes `small` and `medium`, the backend and the worker get more memory. Thus a peak of the knowledge plane does not stop them. `small`: backend 512 MiB to 2 GiB, worker 1 GiB to 2 GiB. `medium`: backend 1 GiB to 2 GiB, worker 2 GiB to 4 GiB. The CPU stays the same. This costs about $8 a month more on `small` and $10 on `medium`. | — |
-| Cost (size `small`, us-east-1) | About $28 a month for the sandbox host, and about $55 a month for the ClickHouse host. The Neptune cluster stops. Its final snapshot costs storage until you delete it. | — |
+| Cost (size `small`, us-east-1) | About $73 a month for the instance of the agent sandboxes, about $14 a month for Agent Vault, and about $55 a month for the ClickHouse host. The Neptune cluster stops. Its final snapshot costs storage until you delete it. | — |
 
 The migrations delete the rows that have no organization (see
 [What the SQL changes](/docs/self-hosting/upgrades#what-the-sql-changes)).
@@ -167,8 +167,10 @@ passes.
 1. Install 4.0.0 (`pnpm update` does not cross a major version):
 
    ```bash
-   pnpm add @ctxpipe/aws-cdk@^4.0.0
+   pnpm add @ctxpipe/aws-cdk@^4.0.0 aws-cdk-lib@^2.278.0
    ```
+
+   The package needs `aws-cdk-lib` 2.278.0 or later.
 
 2. Change `customDomain.hostedZoneId` to `customDomain.hostedZone`. Without
    this change, `cdk synth` fails:
@@ -206,8 +208,8 @@ passes.
 
 5. Run `cdk diff`, then `cdk deploy`. The deploy:
    - moves Aurora to 16.13, if it is on a lower version;
-   - adds the sandbox host and the ClickHouse host, and waits until each one
-     is ready;
+   - adds the agent sandboxes and Agent Vault;
+   - adds the ClickHouse host, and waits until it is ready;
    - runs the migrate task: the Postgres migrations, the roles `ctxpipe_app`
      and `ctxpipe_console`, and the ClickHouse tables and users;
    - gives the services a new runtime database secret with the `ctxpipe_app`
