@@ -1398,21 +1398,33 @@ describe("nitro sandbox provider (Postgres)", () => {
       AgentTaskLimitError,
     )
 
-    const [old] = await readyRows()
-    await startedBefore(old?.id, 11 * 60_000)
-    // The task keeps its place while its stop fails.
+    const [old, expiring] = await readyRows()
+    // The task keeps its place while its stop fails, also when its URLs end.
     stopTaskFails = true
-    await sweep()
-    expect(ecs.stopped).toEqual([])
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ urlExpiresAt: new Date(Date.now() + 9 * 60_000) })
+      .where(eq(agentSandboxPoolTasks.id, expiring?.id ?? ""))
+    await poolTick(nitroTarget())
     expect(await rows()).toHaveLength(10)
     expect(await readyRows()).toHaveLength(9)
     await expect(provider(fakeChannel()).create({})).rejects.toBeInstanceOf(
       AgentTaskLimitError,
     )
+    stopTaskFails = false
+    await sweep()
+    expect(ecs.stopped).toEqual([expiring?.taskArn])
+
+    stopTaskFails = true
+    await startedBefore(old?.id, 11 * 60_000)
+    await sweep()
+    expect(ecs.stopped).toEqual([expiring?.taskArn])
+    expect(await rows()).toHaveLength(9)
+    expect(await readyRows()).toHaveLength(8)
 
     stopTaskFails = false
     await sweep()
-    expect(ecs.stopped).toEqual([old?.taskArn])
+    expect(ecs.stopped).toEqual([expiring?.taskArn, old?.taskArn])
     const handle = await withPoolLoop(() => provider(fakeChannel()).create({}))
     expect((await claimedRow(handle.id))?.taskDefinition).toBe(revision(8))
   })

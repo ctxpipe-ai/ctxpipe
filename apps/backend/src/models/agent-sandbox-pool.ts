@@ -370,6 +370,20 @@ export async function failOtherReleaseTasks(input: {
     .returning()
 }
 
+/**
+ * Moves an unclaimed `ready` row to `failing`: nobody claims its task, and
+ * the task keeps its place until its stop. False when the row did not move.
+ */
+export async function failReadyPoolTask(id: string): Promise<boolean> {
+  const t = agentSandboxPoolTasks
+  const moved = await getSystemDb()
+    .update(t)
+    .set({ state: "failing" })
+    .where(and(eq(t.id, id), eq(t.state, "ready")))
+    .returning({ id: t.id })
+  return moved.length > 0
+}
+
 /** The row while it is `failing`, or null. */
 export async function failingPoolTask(id: string): Promise<PoolTask | null> {
   const [row] = await getSystemDb()

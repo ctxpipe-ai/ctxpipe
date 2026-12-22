@@ -1444,6 +1444,7 @@ async function buildWorkspaceChatSandbox(
           label: cloneLabel,
           revision: revision.data,
           access: nitro.vaultAccess,
+          endSession: (id) => nitro.chatProvider.destroy({ id }),
         })
       : undefined
   let vault: DockerRunVault | undefined
