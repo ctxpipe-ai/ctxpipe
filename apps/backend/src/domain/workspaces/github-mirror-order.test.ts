@@ -51,7 +51,17 @@ function repository(
     }
     writeFileSync(join(directory, "README.md"), `${Math.random()}\n`)
     git("add", "-A")
-    git("commit", "-q", "-m", "fixture")
+    // A CI runner has no Git identity: the fixture gives its own.
+    git(
+      "-c",
+      "user.name=fixture",
+      "-c",
+      "user.email=fixture@example.com",
+      "commit",
+      "-q",
+      "-m",
+      "fixture",
+    )
     return git("rev-parse", "HEAD")
   }
   const baseSha = commit(base)
