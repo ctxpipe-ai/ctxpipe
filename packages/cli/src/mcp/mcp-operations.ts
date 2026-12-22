@@ -15,6 +15,7 @@ import {
   DECISIONS_INDEX_SEED,
   GLOSSARY_SEED,
   LESSONS_SEED,
+  LESSONS_SEED_0_3,
   MEMORY_INDEX_SEED,
   MEMORY_README_SEED,
   MEMORY_RULE_PATH,
@@ -255,6 +256,7 @@ export function buildMemoryArtifactOperations({
       resolve(memoryRoot, "lessons-learned.md"),
       context.cwd,
       LESSONS_SEED,
+      [LESSONS_SEED_0_3],
     ),
     seedText(resolve(memoryRoot, "glossary.md"), context.cwd, GLOSSARY_SEED),
     seedText(
