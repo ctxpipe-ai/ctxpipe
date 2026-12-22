@@ -2,7 +2,6 @@ import * as cdk from "aws-cdk-lib"
 import { Match, Template } from "aws-cdk-lib/assertions"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
-import * as s3 from "aws-cdk-lib/aws-s3"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
@@ -10,7 +9,7 @@ import {
   AGENT_VAULT_IMAGE,
   AgentVaultConstruct,
 } from "./internal/agent-vault-construct"
-import { AGENT_VAULT_RATE_LIMIT_ENV } from "./internal/agent-vault-limits"
+import { AGENT_VAULT_NITRO_LIMIT_ENV } from "./internal/agent-vault-limits"
 import { NetworkingConstruct } from "./internal/networking-construct"
 import { existingVpc, TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 import type { CtxPipeNetworkProps } from "./types"
@@ -49,12 +48,7 @@ function synth(
   const vault = new AgentVaultConstruct(stack, "AgentVault", {
     networking,
     sandboxNetwork: {
-      taskSubnetId: "subnet-agent",
-      instanceSubnet: networking.vpc.selectSubnets(networking.privateSubnets)
-        .subnets[0] as ec2.ISubnet,
       taskSecurityGroup,
-      configBucket: new s3.Bucket(stack, "Config"),
-      s3EndpointId: "vpce-1",
       vaultSubnet: new ec2.Subnet(stack, "VaultSubnet", {
         vpcId: networking.vpc.vpcId,
         availabilityZone: "us-east-1a",
@@ -194,17 +188,20 @@ describe("Agent Vault", () => {
     expect(stack.task.Properties.Volumes).toBeUndefined()
   })
 
-  it("limits each vault, so that one run cannot fill the memory", () => {
-    expect(stack.environment).toMatchObject({
-      ...AGENT_VAULT_RATE_LIMIT_ENV,
-      AGENT_VAULT_MAX_REQUEST_BYTES: "6291456",
-    })
-    const { AGENT_VAULT_MAX_REQUEST_BYTES: bytes } = stack.environment
-    const atOnce =
-      AGENT_VAULT_RATE_LIMIT_ENV.AGENT_VAULT_RATELIMIT_PROXY_CONCURRENCY
-    expect(Number(bytes) * Number(atOnce)).toBeLessThan(
-      Number(stack.task.Properties.Memory) * 1024 ** 2,
-    )
+  it("holds the largest request bodies of all sessions at once", () => {
+    const limits = AGENT_VAULT_NITRO_LIMIT_ENV
+    expect(stack.environment).toMatchObject(limits)
+    const vaultMiB =
+      (Number(limits.AGENT_VAULT_RATELIMIT_PROXY_CONCURRENCY) *
+        Number(limits.AGENT_VAULT_MAX_REQUEST_BYTES)) /
+      1024 ** 2
+    const memoryMiB = Number(stack.task.Properties.Memory)
+    // The backend runs at most 10 sessions (AGENT_TASK_LIMIT). Agent Vault took
+    // 1,757 MiB for 960 MiB of bodies, so 1.85 MiB for each.
+    expect(10 * vaultMiB * 1.85).toBeLessThan(memoryMiB)
+    // Each session has a second vault, for the command channel. No command has
+    // its token, and it sends one batch at a time; the bodies fit all the same.
+    expect(20 * vaultMiB).toBeLessThan(memoryMiB)
   })
 
   it("may dial no private address outside the private subnets, unless the operator allows it", () => {
@@ -212,14 +209,13 @@ describe("Agent Vault", () => {
     expect(synth(network).environment.AGENT_VAULT_NETWORK_ALLOWLIST).toBe(
       "10.1.2.0/24,10.1.3.0/24",
     )
-    const open = synth(network, ["192.168.40.0/24", "172.31.5.9", "fd00:1::9"])
+    const open = synth(network, ["192.168.40.0/24", "172.31.5.9"])
     expect(open.environment.AGENT_VAULT_NETWORK_ALLOWLIST).toBe(
-      "10.1.2.0/24,10.1.3.0/24,192.168.40.0/24,172.31.5.9,fd00:1::9",
+      "10.1.2.0/24,10.1.3.0/24,192.168.40.0/24,172.31.5.9",
     )
     expect(open.ownRules("AgentVaultSecurityGroup").egress.slice(2)).toEqual([
       expect.objectContaining({ CidrIp: "192.168.40.0/24", IpProtocol: "tcp" }),
       expect.objectContaining({ CidrIp: "172.31.5.9/32", IpProtocol: "tcp" }),
-      expect.objectContaining({ CidrIpv6: "fd00:1::9/128", IpProtocol: "tcp" }),
     ])
   })
 
@@ -246,9 +242,16 @@ describe("Agent Vault", () => {
     },
   )
 
-  it("accepts an entry beside its own subnet, and an IPv6 entry", () => {
-    expect(() => synth(undefined, ["10.1.9.16/28", "fd00::/8"])).not.toThrow()
+  it("accepts an entry beside its own subnet", () => {
+    expect(() => synth(undefined, ["10.1.9.16/28"])).not.toThrow()
   })
+
+  it.each(["fd00:1::9", "2001:db8::/64"])(
+    "refuses the IPv6 entry %s: its subnet has IPv4 only",
+    (entry) => {
+      expect(() => synth(undefined, [entry])).toThrow(/is an IPv6 entry/)
+    },
+  )
 
   it("names the subnet of an existing VPC that has no CIDR", () => {
     expect(() =>

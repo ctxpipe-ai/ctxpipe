@@ -1,4 +1,4 @@
-import { BlockList, isIP } from "node:net"
+import { BlockList } from "node:net"
 
 import * as cdk from "aws-cdk-lib"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
@@ -6,7 +6,7 @@ import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import { Construct } from "constructs"
 
-import { AGENT_VAULT_RATE_LIMIT_ENV } from "./agent-vault-limits"
+import { AGENT_VAULT_NITRO_LIMIT_ENV } from "./agent-vault-limits"
 import type { AgentVaultConstructProps, AgentVaultResources } from "./contracts"
 
 /** Agent Vault's API, for the backend and the worker only. */
@@ -16,15 +16,22 @@ export const AGENT_VAULT_PROXY_PORT = 14322
 /** The port of the command channel of the agent tasks (ADR-082 decision 3). */
 const CHANNEL_PORT = 14330
 /**
- * The ports that a sandbox calls back through the proxy: the model proxy on
- * the backend's port, the command channel, and the tool bridge of a turn, which
- * listens on a port that Linux picks (`ip_local_port_range`).
+ * The private and shared IPv4 ranges: peered VPCs, Transit Gateway, VPN. Agent
+ * Vault refuses to dial them unless its allowlist has the address.
  */
-const CALLBACK_PORTS = [
-  ec2.Port.tcp(3000),
-  ec2.Port.tcp(CHANNEL_PORT),
-  ec2.Port.tcpRange(32768, 60999),
+export const PRIVATE_RANGES = [
+  "10.0.0.0/8",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "100.64.0.0/10",
 ]
+
+/**
+ * The size of the task. It holds the open vaults and the request bodies of all
+ * sessions. Measured on 2026-12-22 with 10 sessions, the most that run at once,
+ * which each held 16 bodies of 6 MiB: 1,757 MiB, and no restart.
+ */
+export const AGENT_VAULT_TASK_SIZE = { cpu: 256, memoryLimitMiB: 2048 }
 
 /**
  * The Agent Vault image: the pin of Compose and `scripts/ci/service-pins.json`
@@ -103,11 +110,18 @@ export class AgentVaultConstruct extends Construct {
     // A private git server of the operator can listen on another port.
     for (const entry of networkAllowlist)
       securityGroup.addEgressRule(
-        allowlistPeer(entry),
+        ec2.Peer.ipv4(entry.includes("/") ? entry : `${entry}/32`),
         ec2.Port.allTcp(),
         "agentVaultNetworkAllowlist",
       )
-    for (const port of CALLBACK_PORTS) {
+    // What a sandbox calls back through the proxy: the model proxy on the
+    // backend's port, the command channel, and the tool bridge of a turn, which
+    // listens on a port that Linux picks (`ip_local_port_range`).
+    for (const port of [
+      ec2.Port.tcp(3000),
+      ec2.Port.tcp(CHANNEL_PORT),
+      ec2.Port.tcpRange(32768, 60999),
+    ]) {
       securityGroup.addEgressRule(
         clientSecurityGroup,
         port,
@@ -131,11 +145,11 @@ export class AgentVaultConstruct extends Construct {
       generateSecretString: { excludePunctuation: true, passwordLength: 40 },
     })
 
-    // The memory holds the open vaults and the request bodies of all sessions.
-    const task = new ecs.FargateTaskDefinition(this, "Task", {
-      cpu: 256,
-      memoryLimitMiB: 2048,
-    })
+    const task = new ecs.FargateTaskDefinition(
+      this,
+      "Task",
+      AGENT_VAULT_TASK_SIZE,
+    )
     task.addContainer("agent-vault", {
       image: ecs.ContainerImage.fromRegistry(AGENT_VAULT_IMAGE),
       entryPoint: ["sh", "-ec"],
@@ -150,12 +164,7 @@ export class AgentVaultConstruct extends Construct {
         AGENT_VAULT_TELEMETRY: "false",
         // Not debug, which writes a line for each proxied request.
         AGENT_VAULT_LOG_LEVEL: "info",
-        ...AGENT_VAULT_RATE_LIMIT_ENV,
-        // Agent Vault holds a request body without a length in memory. With
-        // 256 requests at once, one vault holds at most 1.5 GiB of the task.
-        // The largest bodies of a run are its model calls and the batches of
-        // the command channel (below 4 MiB).
-        AGENT_VAULT_MAX_REQUEST_BYTES: "6291456",
+        ...AGENT_VAULT_NITRO_LIMIT_ENV,
         // The only private addresses that the proxy may dial: for the
         // callbacks to the backend and the worker, and those of the operator.
         AGENT_VAULT_NETWORK_ALLOWLIST: [
@@ -218,14 +227,6 @@ export class AgentVaultConstruct extends Construct {
   }
 }
 
-/** The ranges that Agent Vault refuses to dial unless its allowlist has them. */
-const PRIVATE_RANGES = [
-  "10.0.0.0/8",
-  "172.16.0.0/12",
-  "192.168.0.0/16",
-  "100.64.0.0/10",
-]
-
 /** Throws when Agent Vault could dial an address of its own subnet. */
 function checkVaultSubnet(
   cidr: string,
@@ -245,28 +246,25 @@ function checkVaultSubnet(
       throw new Error(
         `network.privateSubnets: ${range} overlaps the subnet of Agent Vault (${cidr}). Select the subnets by group name or by id, without the subnets that the stack made.`,
       )
-  for (const entry of networkAllowlist)
+  for (const entry of networkAllowlist) {
+    if (entry.includes(":"))
+      throw new Error(
+        `agentVaultNetworkAllowlist: ${entry} is an IPv6 entry. The subnet of Agent Vault has IPv4 addresses only, so give the IPv4 address.`,
+      )
     if (overlaps(entry))
       throw new Error(
         `agentVaultNetworkAllowlist: ${entry} overlaps the subnet of Agent Vault (${cidr}). Give smaller ranges, or another network.agentSubnetCidr.`,
       )
+  }
 }
 
-/** True when `range` holds the first address of `other`. */
+/** True when `range` holds the first address of `other`. Both are IPv4. */
 function contains(range: string, other: string): boolean {
-  const [network = "", prefix] = range.split("/")
+  const [network = "", prefix = "32"] = range.split("/")
   const [address = ""] = other.split("/")
-  const type = isIP(network) === 4 ? "ipv4" : "ipv6"
   const list = new BlockList()
-  list.addSubnet(network, Number(prefix ?? (type === "ipv4" ? 32 : 128)), type)
-  return list.check(address, isIP(address) === 4 ? "ipv4" : "ipv6")
-}
-
-/** An IPv4 or IPv6 address or CIDR as the peer of a rule. */
-function allowlistPeer(entry: string): ec2.IPeer {
-  const v6 = entry.includes(":")
-  const cidr = entry.includes("/") ? entry : `${entry}/${v6 ? 128 : 32}`
-  return v6 ? ec2.Peer.ipv6(cidr) : ec2.Peer.ipv4(cidr)
+  list.addSubnet(network, Number(prefix))
+  return list.check(address)
 }
 
 function subnetCidr(subnet: ec2.ISubnet): string {

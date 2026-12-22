@@ -175,7 +175,7 @@ new CtxPipe(stack, "CtxPipe", {
   Agent Vault has one allowlist for all sessions, and a chat vault forwards each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server. Never add a whole subnet.
 </Callout>
 
-Each entry must be an IPv4 or IPv6 address or CIDR. Synth rejects an entry with
+Each entry must be an IPv4 address or CIDR. Synth rejects an entry with
 a cloud metadata or link-local address, and an entry that overlaps the Agent
 Vault subnet. The first private subnet must have
 a route to that address, for example VPC peering or a transit gateway. The git

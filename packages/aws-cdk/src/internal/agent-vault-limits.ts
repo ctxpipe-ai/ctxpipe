@@ -1,10 +1,8 @@
 /**
- * The rate limits of Agent Vault wherever ctxpipe runs it: the service
- * of this package, Compose (`x-agent-vault-limits` in
- * docker-compose.yml, kept equal by a backend test), and the backend's
- * contract tests. Hosted production sets the same `AUTH` and `LOCK` values in
- * the factory repo, and lower `PROXY` values: its sandboxes reach only the
- * hosts of their rules, so they install no packages through the proxy.
+ * The rate limits of Agent Vault with Docker sandboxes: Compose
+ * (`x-agent-vault-limits` in docker-compose.yml, kept equal by a backend test)
+ * and the backend's contract tests. The stack of this package has
+ * {@link AGENT_VAULT_NITRO_LIMIT_ENV}.
  *
  * - `PROXY`: counted for each vault, because each proxy token names an agent.
  *   All sandboxes of a turn share one vault, and a package install makes many
@@ -30,4 +28,21 @@ export const AGENT_VAULT_RATE_LIMIT_ENV = {
   AGENT_VAULT_RATELIMIT_AUTH_MAX: "9223372036854775807",
   AGENT_VAULT_RATELIMIT_AUTH_WINDOW: "1s",
   AGENT_VAULT_RATELIMIT_LOCK: "true",
+} as const
+
+/**
+ * The limits with Nitro sandboxes, as on hosted: one Agent Vault task serves
+ * all sessions, so the share of one vault must leave room for the others. A
+ * request over the 16 waits for up to 2 seconds. Measured on 2026-12-22: an npm
+ * and a pnpm install of about 800 packages end as with 256 at once.
+ */
+export const AGENT_VAULT_NITRO_LIMIT_ENV = {
+  ...AGENT_VAULT_RATE_LIMIT_ENV,
+  AGENT_VAULT_RATELIMIT_PROXY_RATE: "100",
+  AGENT_VAULT_RATELIMIT_PROXY_BURST: "1000",
+  AGENT_VAULT_RATELIMIT_PROXY_CONCURRENCY: "16",
+  // Agent Vault holds a request body without a length in memory. The largest
+  // bodies of a run are its model calls and the batches of the command channel
+  // (below 4 MiB).
+  AGENT_VAULT_MAX_REQUEST_BYTES: "6291456",
 } as const
