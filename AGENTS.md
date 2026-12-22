@@ -60,7 +60,7 @@ After you complete the requested code changes, commit them. Then run `factory ch
 
 ### Sub-agent models
 
-This table is the only place that maps a role to a model and an effort. Each other text names the role. The orchestrator app (Paseo) or the harness's own sub-agent tool starts each agent: always set the model and the effort explicitly. The token total is the limit. The number of agents in parallel is not the limit.
+This table is the only place that maps a role to a model and an effort. Each other text names the role. The orchestrator app (Paseo) or the harness's own sub-agent tool starts each agent: always set the model and the effort explicitly. Keep about two or three build agents at a time.
 
 | Role | Work | Model and effort |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ This table is the only place that maps a role to a model and an effort. Each oth
 
 Codex reviews and does not build: findings of a second model family come from different blind spots. `factory check` handles a usage limit of a review login.
 
-Start most agents fresh, with a short brief that holds only the relevant context: the branch, the findings to fix or check, and the files. Do not resume a long-context builder for a list of fixes. Resume a builder only for a question that needs its context.
+Give a new agent a short brief that holds only the relevant context: the branch, the task and the files. Send a list of fixes to the builder that made the change, also when its conversation is long: do not start a fresh agent in its place.
 
 ### Issue tracker
 
