@@ -395,116 +395,140 @@ export function defineRepositoryIngestionV2Workflow(
         }
         // A crash loop ends the run `partial` with the cause and the fix. A
         // throw would make OpenWorkflow retry the step 10 times (CTX-971).
-        const scope = await runSandboxStep(
+        const sandbox = await runSandboxStep(
           step,
-          { name: "discover-roots" },
+          { name: "ensure-sandbox" },
           (name) =>
             withCrashLoopGuard(
               run.id,
               name,
-              async (): Promise<
-                | { partial: string; usage?: IngestStepUsage }
-                | {
-                    partial?: undefined
-                    usage?: IngestStepUsage
-                    bundle: string
-                    version?: string
-                    skills?: string[]
-                    roots: string
-                    /** The root cap of the shards; a run before CTX-1621 has none. */
-                    shardMaxRoots?: number
-                    repositorySkills: number
-                  }
-              > => {
-                const bundle = await deps.bundle()
-                const discovered = await deps
+              async (): Promise<{ partial?: string }> => {
+                await deps
                   .runtime({
                     orgId: input.orgId,
                     runId: run.id,
                     shard: 0,
-                    bundle,
+                    bundle: await deps.bundle(),
                     source,
                     destinations,
                   })
-                  .discoverRoots()
-                // The usage of the model step for the ambiguous roots goes
-                // into the step output, where the recorded spend reads it. Its
-                // cost is the cost that the model proxy recorded (CTX-1522).
-                const recorded = await withRecordedModelCost(
-                  discovery,
-                  discovered.usage,
-                )
-                const usage = recorded ? { usage: recorded } : {}
-                // No count limits the roots (the CTO); the size of the packed
-                // list does, below.
-                const plan = resolveDiscoveredRoots(
-                  discovered.script,
-                  discovered.model,
-                )
-                // A path that the model wrote can hold source text, so the
-                // log holds only its hash (ADR-052, CTX-1514).
-                for (const refused of plan.refused)
-                  logIngestEvent("warn", "ingestion-v2.root-refused", {
-                    ingestionRunId: run.id,
-                    reason: capIngestText(refused.reason),
-                    from: refused.from,
-                    ...(refused.path === null
-                      ? { path: null }
-                      : refused.from === "model"
-                        ? {
-                            pathSha256: createHash("sha256")
-                              .update(refused.path)
-                              .digest("hex"),
-                          }
-                        : { path: capIngestText(refused.path) }),
-                  })
-                // The script records what it did not give, also the roots
-                // that its size limit cut.
-                for (const skipped of plan.skipped)
-                  logIngestEvent("warn", "ingestion-v2.discovery-skipped", {
-                    ingestionRunId: run.id,
-                    ...skipped,
-                  })
-                for (const problem of discovered.problems ?? [])
-                  logIngestEvent("warn", "ingestion-v2.root-model-problem", {
-                    ingestionRunId: run.id,
-                    reason: capIngestText(problem),
-                  })
-                // The step output keeps the packed list, so its size is the
-                // limit: the whole output stays below 1 MiB, where the backend
-                // starts to warn about a large step output, with 64 KiB for the
-                // bundle name, version, and skill names. A root that does not
-                // fit is refused, with a record.
-                const { packed, left } = packRootsWithin(
-                  plan.roots,
-                  2 ** 20 - 64 * 1024,
-                )
-                for (const root of left)
-                  logIngestEvent("warn", "ingestion-v2.root-refused", {
-                    ingestionRunId: run.id,
-                    path: capIngestText(root.path),
-                    reason:
-                      "The packed root list of the run must be at most 1 MiB",
-                  })
-                return {
-                  ...usage,
-                  bundle: bundle.name,
-                  version: bundle.version,
-                  skills: bundle.skills,
-                  roots: packed,
-                  shardMaxRoots: INGEST_SHARD_MAX_ROOTS,
-                  repositorySkills: plannedIngestSkills(
-                    bundle.skills,
-                    "repository",
-                  ).length,
-                }
+                  .ensure()
+                return {}
               },
-              // The recorded model cost of the stopped attempts (CTX-1522).
-              async (error) => {
-                const usage = await withRecordedModelCost(discovery, undefined)
-                return { partial: error.message, ...(usage ? { usage } : {}) }
-              },
+              (error) => ({ partial: error.message }),
             ),
+        )
+        if (sandbox.partial !== undefined) {
+          await release()
+          return { status: "partial", reason: sandbox.partial }
+        }
+        const scope = await step.run({ name: "discover-roots" }, () =>
+          withCrashLoopGuard(
+            run.id,
+            "discover-roots",
+            async (): Promise<
+              | { partial: string; usage?: IngestStepUsage }
+              | {
+                  partial?: undefined
+                  usage?: IngestStepUsage
+                  bundle: string
+                  version?: string
+                  skills?: string[]
+                  roots: string
+                  /** The root cap of the shards; a run before CTX-1621 has none. */
+                  shardMaxRoots?: number
+                  repositorySkills: number
+                }
+            > => {
+              const bundle = await deps.bundle()
+              const discovered = await deps
+                .runtime({
+                  orgId: input.orgId,
+                  runId: run.id,
+                  shard: 0,
+                  bundle,
+                  source,
+                  destinations,
+                })
+                .discoverRoots()
+              // The usage of the model step for the ambiguous roots goes
+              // into the step output, where the recorded spend reads it. Its
+              // cost is the cost that the model proxy recorded (CTX-1522).
+              const recorded = await withRecordedModelCost(
+                discovery,
+                discovered.usage,
+              )
+              const usage = recorded ? { usage: recorded } : {}
+              // No count limits the roots (the CTO); the size of the packed
+              // list does, below.
+              const plan = resolveDiscoveredRoots(
+                discovered.script,
+                discovered.model,
+              )
+              // A path that the model wrote can hold source text, so the
+              // log holds only its hash (ADR-052, CTX-1514).
+              for (const refused of plan.refused)
+                logIngestEvent("warn", "ingestion-v2.root-refused", {
+                  ingestionRunId: run.id,
+                  reason: capIngestText(refused.reason),
+                  from: refused.from,
+                  ...(refused.path === null
+                    ? { path: null }
+                    : refused.from === "model"
+                      ? {
+                          pathSha256: createHash("sha256")
+                            .update(refused.path)
+                            .digest("hex"),
+                        }
+                      : { path: capIngestText(refused.path) }),
+                })
+              // The script records what it did not give, also the roots
+              // that its size limit cut.
+              for (const skipped of plan.skipped)
+                logIngestEvent("warn", "ingestion-v2.discovery-skipped", {
+                  ingestionRunId: run.id,
+                  ...skipped,
+                })
+              for (const problem of discovered.problems ?? [])
+                logIngestEvent("warn", "ingestion-v2.root-model-problem", {
+                  ingestionRunId: run.id,
+                  reason: capIngestText(problem),
+                })
+              // The step output keeps the packed list, so its size is the
+              // limit: the whole output stays below 1 MiB, where the backend
+              // starts to warn about a large step output, with 64 KiB for the
+              // bundle name, version, and skill names. A root that does not
+              // fit is refused, with a record.
+              const { packed, left } = packRootsWithin(
+                plan.roots,
+                2 ** 20 - 64 * 1024,
+              )
+              for (const root of left)
+                logIngestEvent("warn", "ingestion-v2.root-refused", {
+                  ingestionRunId: run.id,
+                  path: capIngestText(root.path),
+                  reason:
+                    "The packed root list of the run must be at most 1 MiB",
+                })
+              return {
+                ...usage,
+                bundle: bundle.name,
+                version: bundle.version,
+                skills: bundle.skills,
+                roots: packed,
+                shardMaxRoots: INGEST_SHARD_MAX_ROOTS,
+                repositorySkills: plannedIngestSkills(
+                  bundle.skills,
+                  "repository",
+                ).length,
+              }
+            },
+            // The recorded model cost of the stopped attempts (CTX-1522).
+            async (error) => {
+              const usage = await withRecordedModelCost(discovery, undefined)
+              return { partial: error.message, ...(usage ? { usage } : {}) }
+            },
+          ),
         )
         if (scope.partial !== undefined) {
           await release()

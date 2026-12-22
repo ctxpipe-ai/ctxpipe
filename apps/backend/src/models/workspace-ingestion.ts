@@ -355,8 +355,7 @@ export async function listActiveIngestion(
         left join lateral (
           select s.output from openworkflow.step_attempts s
           where s.namespace_id = ${namespaceId} and s.workflow_run_id = r.id
-            and (s.step_name = 'discover-roots' or s.step_name like 'discover-roots:wait-%')
-            and s.status = 'completed' and s.output->>'roots' is not null
+            and s.step_name = 'discover-roots' and s.status = 'completed'
           limit 1
         ) discover on true
       `)

@@ -564,7 +564,7 @@ export function workspaceSkillBroker(input: {
  * cost that the proxy recorded for the stopped attempts (CTX-1522).
  */
 export function guardedSkillStep(
-  step: SandboxStepApi<{ retryPolicy: { maximumAttempts: number } }>,
+  step: SandboxStepApi,
   workflowRunId: string,
   ingest: { orgId: string; runId: string; shard: number },
 ): SkillPages["step"] {

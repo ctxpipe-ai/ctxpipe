@@ -3,9 +3,14 @@ import { IngestSandboxSlotsFull } from "../domain/workspaces/conversation-sandbo
 /** The output of a step that found no free sandbox. */
 type SlotsFull = { sandboxSlotsFull: true }
 
+type SandboxStepConfig = {
+  name: string
+  retryPolicy?: { maximumAttempts: number }
+}
+
 /** The part of the OpenWorkflow `step` that a sandbox step uses. */
-export type SandboxStepApi<C> = {
-  run: <O>(config: C & { name: string }, fn: () => Promise<O>) => Promise<O>
+export type SandboxStepApi = {
+  run: <O>(config: SandboxStepConfig, fn: () => Promise<O>) => Promise<O>
   sleep: (name: string, duration: "2 minutes") => Promise<void>
 }
 
@@ -13,22 +18,24 @@ export type SandboxStepApi<C> = {
  * One workflow step that can start an ingest sandbox. When no sandbox is
  * free (`IngestSandboxSlotsFull`), the step ends with no error and no retry.
  * The run then sleeps and does the step again, so a run that waits for a
- * sandbox holds no worker slot. `fn` gets the name of its step.
+ * sandbox holds no worker slot. `fn` gets the name of its step: after a wait,
+ * that name and the output are not those of the first try. So do not use it
+ * for a step whose output another reader finds by its name.
  *
  * The wait is the same each time: a wait that grows lets a new shard take
  * each free sandbox before an old one (ADR-052). One wait is two step
  * attempts, and a run can have 1,000, so two minutes let a run wait for
  * more than 12 hours.
  */
-export async function runSandboxStep<T, C extends object>(
-  step: SandboxStepApi<C>,
-  { name, ...config }: C & { name: string },
+export async function runSandboxStep<T>(
+  step: SandboxStepApi,
+  config: SandboxStepConfig,
   fn: (name: string) => Promise<T>,
 ): Promise<T> {
   for (let wait = 0; ; wait++) {
-    const stepName = wait === 0 ? name : `${name}:wait-${wait}`
+    const stepName = wait === 0 ? config.name : `${config.name}:wait-${wait}`
     const result = await step.run(
-      { ...config, name: stepName } as unknown as C & { name: string },
+      { ...config, name: stepName },
       async (): Promise<T | SlotsFull> => {
         try {
           return await fn(stepName)

@@ -22,10 +22,11 @@ type NitroRuntime = {
   channel: NitroChannel
   vaultAccess: AgentVaultAccess
   /**
-   * The providers of the chat and of the ingest sessions. Each command runs as node, as on AgentCore;
-   * a root command uses the channel handle of the session.
+   * The provider of the chat sessions. Each command runs as node, as on
+   * AgentCore; a root command uses the channel handle of the session.
    */
-  provider: SandboxProvider
+  chatProvider: SandboxProvider
+  /** The same for the ingest sessions, which have a lower task limit. */
   ingestProvider: SandboxProvider
 }
 
@@ -58,7 +59,7 @@ export function nitroRuntime(): Promise<NitroRuntime> {
       target,
       channel,
       vaultAccess,
-      provider: nitroSandboxProvider({ ...sessions, ingest: false }),
+      chatProvider: nitroSandboxProvider({ ...sessions, ingest: false }),
       ingestProvider: nitroSandboxProvider({ ...sessions, ingest: true }),
     }
   })().catch((error: unknown) => {
