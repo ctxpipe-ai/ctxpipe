@@ -257,6 +257,11 @@ describe("file_history through the MCP client", () => {
         ),
         mergedAt: "2026-07-02T00:00:00Z",
       }),
+      ...pull("acme/shop", 13, {
+        title: "Change a tool that later moves out",
+        files: modified("tools/a.ts"),
+        mergedAt: "2026-06-20T00:00:00Z",
+      }),
       ...pull("acme/shop", 16, {
         title: "Move the tools",
         files: [
@@ -387,7 +392,8 @@ describe("file_history through the MCP client", () => {
     ])
     // Each file comes one time, also when both of its paths are in the folder.
     const [move, ...others] = (await history({ path: "tools" })).pullRequests
-    expect(others).toEqual([])
+    // The changes of tools/a.ts from before it left the folder.
+    expect(others.map(({ ref }) => ref)).toEqual([refOf("acme/shop", 13)])
     expect(move).not.toHaveProperty("moreFiles")
     expect(move?.files).toEqual([
       { path: "libs/a.ts", status: "renamed", previousPath: "tools/a.ts" },
