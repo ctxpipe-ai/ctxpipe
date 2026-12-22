@@ -31,15 +31,23 @@ test("compose runs the ClickHouse image that the contract tests use", () => {
 test("compose runs the DinD image that the contract tests use", () => {
   const pin = pins.contracts.dind
   const image = `${pin.image}:${pin.tag}@${pin.digest}`
-  assert.match(read("docker-compose.yml"), new RegExp(`&dind-image ${image}\\n`))
+  assert.match(
+    read("docker-compose.yml"),
+    new RegExp(`&dind-image ${image}\\n`),
+  )
 })
 
 test("compose and the AWS sandbox host run the pinned Agent Vault image", () => {
   const pin = pins.contracts.agentVault
   const image = `${pin.image}:${pin.tag}@${pin.digest}`
-  assert.match(read("docker-compose.yml"), new RegExp(`&agent-vault-image ${image}\\n`))
+  assert.match(
+    read("docker-compose.yml"),
+    new RegExp(`&agent-vault-image ${image}\\n`),
+  )
   assert.ok(
-    read("packages/aws-cdk/src/internal/sandbox-host-construct.ts").includes(`"${image}"`),
+    read("packages/aws-cdk/src/internal/sandbox-host-construct.ts").includes(
+      `"${image}"`,
+    ),
   )
 })
 
@@ -107,7 +115,7 @@ test("previous-release refuses a tree at another commit", async () => {
   )
 })
 
-test("the worker image builds the converter with the Rust of its rust-toolchain.toml", () => {
+test("the worker image and the image of the checks build the converter with the Rust of its rust-toolchain.toml", () => {
   const channel = read("apps/backend/converter/rust-toolchain.toml").match(
     /^channel = "([^"]+)"$/m,
   )?.[1]
@@ -119,4 +127,15 @@ test("the worker image builds the converter with the Rust of its rust-toolchain.
       "m",
     ),
   )
+  // Not Alpine: CI runs the converter with glibc, so the checks on a Mac do
+  // that too.
+  const checks = read("apps/backend/converter/Dockerfile.checks")
+  assert.match(
+    checks,
+    new RegExp(
+      `^FROM rust:${channel.replaceAll(".", "\\.")}-bookworm@sha256:[0-9a-f]{64} AS build$`,
+      "m",
+    ),
+  )
+  assert.match(checks, /^FROM debian:bookworm-slim@sha256:[0-9a-f]{64}$/m)
 })

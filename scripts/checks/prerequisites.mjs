@@ -75,12 +75,15 @@ export const prerequisiteInputs = (names) => [
 // a selector gives no key to a check whose import closure has a computed
 // import() (README, Merge gate). Each Vitest and Storybook check would lose
 // its key.
-const startPrerequisite = (name) =>
+const startPrerequisite = (name, env) =>
   new Promise((resolve) => {
     const child = spawn(
       process.execPath,
       [fileURLToPath(new URL(`prerequisites/${name}.mjs`, import.meta.url))],
-      { stdio: ["pipe", "pipe", "inherit"] },
+      {
+        stdio: ["pipe", "pipe", "inherit"],
+        env: { ...process.env, ...env },
+      },
     )
     let out = ""
     const end = (error) => {
@@ -112,8 +115,10 @@ const startPrerequisite = (name) =>
 
 // Makes or verifies the named prerequisites and the ones that they need,
 // each once, in order. Returns a map from each name to its error message;
-// a name whose prerequisite failed fails too, and is not tried.
-export async function prepare(names) {
+// a name whose prerequisite failed fails too, and is not tried. `env` holds
+// more environment variables for the processes of the prerequisites only: the
+// runner tells them that it stores the results (CTXPIPE_CHECK_RUN).
+export async function prepare(names, env = {}) {
   const failed = new Map()
   const done = new Set()
   const visit = async (name) => {
@@ -132,7 +137,7 @@ export async function prepare(names) {
       }
     }
     process.stderr.write(`Prerequisite ${name}\n`)
-    const error = await startPrerequisite(name)
+    const error = await startPrerequisite(name, env)
     if (error !== undefined) failed.set(name, error)
   }
   for (const name of [...new Set(names)].sort()) await visit(name)

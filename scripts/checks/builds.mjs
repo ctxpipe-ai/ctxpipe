@@ -9,11 +9,12 @@
 //
 // Add an entry for each new program that a test starts: its output path, as
 // the code that starts it names it, and the files that change it.
+export const CONVERTER = "apps/backend/converter/target/release/ctxpipe-convert"
 export const builds = [
   {
     // The file converter (CTX-1433): apps/backend/test/converter.ts builds
     // it, `converterBinary()` in convert-file.ts starts it.
-    output: "apps/backend/converter/target/release/ctxpipe-convert",
+    output: CONVERTER,
     inputs: ["apps/backend/converter/**"],
     native: true,
   },

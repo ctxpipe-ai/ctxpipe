@@ -4,6 +4,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+import { CONVERTER } from "./builds.mjs"
 import { noteTables } from "./trace-tables.mjs"
 
 // The semantic edges of a test case: the operations that it used, in the
@@ -206,6 +207,12 @@ function hookPrograms(root) {
       return
     }
     if (!file.includes("/")) return
+    // The runner on a Mac runs the converter in a container, through a script
+    // outside the repo (prerequisites/converter.mjs). It is the same program.
+    if (file === process.env.CTXPIPE_CONVERT) {
+      edges.execs.add(CONVERTER)
+      return
+    }
     const repo = repoPath(
       root,
       resolve(typeof cwd === "string" ? cwd : process.cwd(), file),

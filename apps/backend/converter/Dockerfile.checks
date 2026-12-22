@@ -1,0 +1,17 @@
+# The converter as the tests of CI run it (a glibc build for Linux arm64), for
+# the checks on a Mac (scripts/checks/prerequisites/converter.mjs).
+# The production images build it for musl (apps/backend/Dockerfile).
+FROM rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c AS build
+WORKDIR /converter
+# The dependencies in a layer of their own, as in apps/backend/Dockerfile.
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+RUN mkdir src && echo 'fn main() {}' > src/main.rs \
+  && cargo build --release --locked && rm -rf src
+COPY build.rs ./
+COPY src src
+COPY fonts fonts
+RUN touch build.rs src/*.rs && cargo build --release --locked && ldd target/release/ctxpipe-convert
+
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+COPY --from=build /converter/target/release/ctxpipe-convert /usr/local/bin/ctxpipe-convert
+RUN ctxpipe-convert --version

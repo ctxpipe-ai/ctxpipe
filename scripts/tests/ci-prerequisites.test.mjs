@@ -352,6 +352,297 @@ process.stdout.write(shard() + shard(), () => process.exit())`
   }
 })
 
+// A copy of the prerequisites in a folder of its own, with a fake docker and a
+// fake cargo on the PATH. Each fake writes its arguments to `calls`. The
+// process says that it runs on the given platform, so that the test gives the
+// same result on each host.
+async function converterFixture(platform = "darwin", arch = "arm64") {
+  const { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync } =
+    await import("node:fs")
+  const { realpathSync, rmSync, writeFileSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const dir = realpathSync(
+    mkdtempSync(join(tmpdir(), "prerequisite-converter-")),
+  )
+  const checks = join(dir, "scripts/checks")
+  cpSync(fileURLToPath(new URL("../checks", import.meta.url)), checks, {
+    recursive: true,
+  })
+  cpSync(
+    fileURLToPath(new URL("../ci/service-pins.json", import.meta.url)),
+    join(dir, "scripts/ci/service-pins.json"),
+  )
+  const folder = join(dir, "apps/backend/converter")
+  mkdirSync(join(folder, "src"), { recursive: true })
+  mkdirSync(join(folder, "target/release"), { recursive: true })
+  writeFileSync(join(folder, "Dockerfile.checks"), "FROM scratch\n")
+  writeFileSync(join(folder, "src/main.rs"), "fn main() {}\n")
+  mkdirSync(join(dir, "bin"))
+  const calls = join(dir, "calls")
+  const fake = (name, body) =>
+    writeFileSync(
+      join(dir, "bin", name),
+      `#!/bin/sh\necho "${name} $*" >> '${calls}'\n${body}\n`,
+      { mode: 0o755 },
+    )
+  fake(
+    "cargo",
+    `printf '#!/bin/sh\\necho native\\n' > target/release/ctxpipe-convert
+chmod +x target/release/ctxpipe-convert`,
+  )
+  // An image exists after its build. A container runs while its stdin is open.
+  const docker = (server = "linux/arm64") =>
+    fake(
+      "docker",
+      `case "$1" in
+  version) echo ${server} ;;
+  context) echo unix:///fake.sock ;;
+  image) for tag; do :; done; test -e "${dir}/$tag" ;;
+  build) test -e "${dir}/built" || : > "${dir}/built"
+    while [ "$1" != -t ]; do shift; done; : > "${dir}/$2" ;;
+  run) echo ready; cat; echo "ended" >> '${calls}' ;;
+  exec) echo "$DOCKER_HOST linux $3 $5" ;;
+esac`,
+    )
+  docker()
+  const host = `data:text/javascript,Object.defineProperty(process,"platform",{value:"${platform}"});Object.defineProperty(process,"arch",{value:"${arch}"})`
+  const env = {
+    ...process.env,
+    PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
+    NODE_OPTIONS: `--import=${host.replaceAll('"', "%22")}`,
+    CTXPIPE_TEST_OWNER: "test-host/7",
+  }
+  for (const name of [
+    "SKIP_CONVERTER_BUILD",
+    "CTXPIPE_CONVERT",
+    "CTXPIPE_CHECK_RUN",
+  ])
+    delete env[name]
+  return {
+    dir,
+    folder,
+    env,
+    docker,
+    calls: () =>
+      existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [],
+    // Prepares the converter as the runner does (or as a person does, without
+    // `run`), then runs `body` with `failed`, the errors.
+    prepare: (body, run = true, more = {}) =>
+      spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { spawnSync } from "node:child_process"
+import { prepare } from ${JSON.stringify(join(checks, "prerequisites.mjs"))}
+const failed = await prepare(["converter"], ${run ? '{ CTXPIPE_CHECK_RUN: "1" }' : "{}"})
+const converter = process.env.CTXPIPE_CONVERT
+${body}
+process.stdout.write("", () => process.exit())`,
+        ],
+        { encoding: "utf8", env: { ...env, ...more } },
+      ),
+    remove: () => rmSync(dir, { recursive: true, force: true }),
+  }
+}
+
+test("converter: on a Mac, the runner of the checks runs the Linux build in a container, which sees no folder of the host", async () => {
+  const { existsSync } = await import("node:fs")
+  const fixture = await converterFixture()
+  try {
+    // A variable that skips the build of the host does not skip the container.
+    const result = fixture.prepare(
+      `if (failed.size) throw new Error([...failed.values()].join())
+// The backend starts the converter with no environment.
+const start = spawnSync(converter, ["--format", "pdf"], { env: {}, encoding: "utf8" })
+console.log(JSON.stringify({ converter, start: start.stdout, skip: process.env.SKIP_CONVERTER_BUILD, flag: process.env.CTXPIPE_CHECK_RUN }))`,
+      true,
+      { SKIP_CONVERTER_BUILD: "1" },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    const { converter, start, skip, flag } = JSON.parse(result.stdout)
+    const name = converter.split("/").at(-2)
+    assert.equal(start, `unix:///fake.sock linux ${name} --format\n`)
+    assert.equal(skip, "1")
+    // Only the prerequisite sees the flag: a test that prepares a converter
+    // of its own is not the runner.
+    assert.equal(flag, undefined)
+    const calls = fixture.calls()
+    assert.ok(!calls.some((call) => call.startsWith("cargo")), calls.join("\n"))
+    const run = calls.find((call) => call.startsWith("docker run"))
+    assert.match(run, new RegExp(`--name ${name} `))
+    assert.match(run, /--label ai\.ctxpipe\.test=test-host\/7 /)
+    assert.match(run, /--network none /)
+    assert.match(run, /--user 65534:65534 /)
+    assert.doesNotMatch(run, / (-v|--volume|--mount)\b/)
+    // The container and the script end with the run, with no command for it.
+    for (let tries = 0; !fixture.calls().includes("ended"); tries++) {
+      assert.ok(tries < 100, "the container did not end")
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    assert.ok(!existsSync(converter))
+  } finally {
+    fixture.remove()
+  }
+})
+
+test("converter: two runs in one checkout at the same time have a container each", async () => {
+  const fixture = await converterFixture()
+  try {
+    const result = fixture.prepare(
+      `const first = process.env.CTXPIPE_CONVERT
+delete process.env.CTXPIPE_CONVERT
+const more = await prepare(["converter"], { CTXPIPE_CHECK_RUN: "1" })
+if (failed.size || more.size) throw new Error("not ready")
+const start = (file) => spawnSync(file, ["--version"], { env: {}, encoding: "utf8" }).stdout
+console.log(JSON.stringify([start(first), start(process.env.CTXPIPE_CONVERT)]))`,
+    )
+    assert.equal(result.status, 0, result.stderr)
+    const [first, second] = JSON.parse(result.stdout)
+    assert.match(first, /linux ctxpipe-test-converter-/)
+    assert.match(second, /linux ctxpipe-test-converter-/)
+    assert.notEqual(first, second)
+  } finally {
+    fixture.remove()
+  }
+})
+
+test("converter: a change of its source, and only that, builds a new image", async () => {
+  const { writeFileSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const fixture = await converterFixture()
+  try {
+    const tag = () => {
+      const result = fixture.prepare("if (failed.size) process.exit(1)")
+      assert.equal(result.status, 0, result.stderr)
+      const run = fixture.calls().findLast((call) => / run /.test(call))
+      return /ctxpipe-converter-checks:[0-9a-f]{16}/.exec(run)[0]
+    }
+    const builds = () =>
+      fixture.calls().filter((call) => call.startsWith("docker build")).length
+    const first = tag()
+    // The output of Cargo is not a source.
+    writeFileSync(join(fixture.folder, "target/release/other"), "x")
+    assert.equal(tag(), first)
+    assert.equal(builds(), 1)
+    writeFileSync(join(fixture.folder, "src/main.rs"), "fn main() { }\n")
+    const second = tag()
+    assert.notEqual(second, first)
+    writeFileSync(join(fixture.folder, "new-input"), "x")
+    assert.notEqual(tag(), second)
+    assert.equal(builds(), 3)
+  } finally {
+    fixture.remove()
+  }
+})
+
+test("converter: without an arm64 Docker, the runner says what to start and never uses the build of the host", async () => {
+  const { rmSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const fixture = await converterFixture()
+  try {
+    const error = () => {
+      const result = fixture.prepare("console.log(failed.get('converter'))")
+      assert.equal(result.status, 0, result.stderr)
+      return result.stdout
+    }
+    fixture.docker("linux/amd64")
+    assert.match(
+      error(),
+      /The Docker server is linux\/amd64, not linux\/arm64\. .*Start Docker \(arm64\)\./,
+    )
+    rmSync(join(fixture.dir, "bin/docker"))
+    assert.match(
+      error(),
+      /docker version .* failed\. .*Start Docker \(arm64\)\./,
+    )
+    assert.ok(!fixture.calls().some((call) => call.startsWith("cargo")))
+  } finally {
+    fixture.remove()
+  }
+})
+
+test("converter: a run by hand on a Mac, and each run on Linux arm64, uses the build of the host", async () => {
+  for (const [platform, run] of [
+    ["darwin", false],
+    ["linux", true],
+  ]) {
+    const fixture = await converterFixture(platform)
+    try {
+      const result = fixture.prepare(
+        `if (failed.size) throw new Error([...failed.values()].join())
+console.log(converter)`,
+        run,
+      )
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(result.stdout, "undefined\n")
+      assert.deepEqual(fixture.calls(), ["cargo build --release --locked"])
+    } finally {
+      fixture.remove()
+    }
+  }
+})
+
+test("converter: when something replaces its script during a run, the runner gives no pass", async () => {
+  const { chmodSync, writeFileSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const fixture = await converterFixture()
+  try {
+    // A check of the repository that runs pnpm, with the converter as its
+    // prerequisite. The fake pnpm is the check.
+    const manifest = join(fixture.dir, "manifest.json")
+    const id = "lint:knip:knip.json"
+    writeFileSync(
+      manifest,
+      JSON.stringify({
+        schemaVersion: 1,
+        checks: [
+          {
+            id,
+            family: "lint",
+            lane: "knip",
+            inputs: [],
+            prerequisites: ["converter"],
+          },
+        ],
+      }),
+    )
+    const record = (pnpm) => {
+      const file = join(fixture.dir, "bin/pnpm")
+      writeFileSync(file, `#!/bin/sh\n${pnpm}\n`)
+      chmodSync(file, 0o755)
+      const result = spawnSync(
+        process.execPath,
+        [
+          fileURLToPath(new URL("../checks/run.mjs", import.meta.url)),
+          "--manifest",
+          manifest,
+          "--logs",
+          join(fixture.dir, "logs"),
+        ],
+        { encoding: "utf8", env: fixture.env, input: `${id}\n` },
+      )
+      return JSON.parse(result.stdout.trim() || JSON.stringify(result.stderr))
+    }
+    const kept = record('test -x "$CTXPIPE_CONVERT"')
+    assert.equal(kept.status, "passed", JSON.stringify(kept))
+    for (const pnpm of [
+      'rm -f "$CTXPIPE_CONVERT"; echo native > "$CTXPIPE_CONVERT"',
+      'rm -f "$CTXPIPE_CONVERT"',
+    ]) {
+      const replaced = record(pnpm)
+      assert.equal(replaced.status, "error", pnpm)
+      assert.match(
+        replaced.message,
+        /replaced or removed the script of the file converter .* The pass does not count\./,
+      )
+    }
+  } finally {
+    fixture.remove()
+  }
+})
+
 test("postgres: with no Postgres at the address, the error names pnpm dev:infra", () => {
   const result = spawnSync(process.execPath, [prerequisites, "postgres"], {
     encoding: "utf8",

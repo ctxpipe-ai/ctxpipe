@@ -125,6 +125,29 @@ test("the manifest matches its schema and lists each check of each family", asyn
     assert.equal(files.length, JSON.parse(inventory.stdout).length, lane)
   }
   const { prerequisites } = await import("../checks/prerequisites.mjs")
+  // The lanes whose own Vitest config (the last one of the inputs) runs the
+  // global setup of the converter.
+  const startsConverter = new Set(
+    manifest.checks
+      .filter((check) => {
+        const config = (check.inputs ?? []).findLast((input) =>
+          /\/vitest\.(\w+\.)?config\.ts$/.test(input),
+        )
+        return (
+          check.family === "vitest" &&
+          config &&
+          readFileSync(join(root, config), "utf8").includes(
+            "global-setup-converter.ts",
+          )
+        )
+      })
+      .map((check) => check.lane),
+  )
+  assert.deepEqual([...startsConverter].sort(), [
+    "backend",
+    "contracts",
+    "upgrade",
+  ])
   for (const check of manifest.checks) {
     // A Storybook story and an eval case are cases of their file.
     assert.equal(
@@ -154,11 +177,10 @@ test("the manifest matches its schema and lists each check of each family", asyn
       )
     for (const name of check.prerequisites ?? [])
       assert.ok(prerequisites[name], `${check.id}: prerequisite ${name}`)
-    // Built once, before the shards (prerequisites/converter.mjs).
-    if (
-      check.family === "vitest" &&
-      ["backend", "contracts"].includes(check.lane)
-    )
+    // Made once, before the shards (prerequisites/converter.mjs). A lane whose
+    // global setup prepares the converter, but that does not name it, would
+    // run the build of the host on a Mac, and its pass would count in CI.
+    if (check.family === "vitest" && startsConverter.has(check.lane))
       assert.ok(check.prerequisites.includes("converter"), check.id)
   }
   // Each family lists itself; each project of projects.json has a typecheck.

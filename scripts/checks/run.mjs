@@ -97,8 +97,29 @@ try {
     if (known.has(id)) selected.push(known.get(id))
     else unrun(id, "Unknown check id", "runner")
   }
+  // Only the `converter` prerequisite of this run names the converter.
+  delete process.env.CTXPIPE_CONVERT
   const missing = await prepare(
     selected.flatMap((check) => check.prerequisites ?? []),
+    { CTXPIPE_CHECK_RUN: "1" },
+  )
+  // On a Mac, the converter is a script that runs the Linux build in a
+  // container (prerequisites/converter.mjs). A pass of the run counts in CI
+  // only when each test ran that script. So when something replaced it during
+  // the run, the checks that can start it get no pass.
+  const converter = process.env.CTXPIPE_CONVERT
+  const readConverter = () => {
+    try {
+      return converter ? readFileSync(converter, "utf8") : ""
+    } catch {
+      return undefined
+    }
+  }
+  const converterScript = readConverter()
+  const usesConverter = new Set(
+    selected
+      .filter((check) => check.prerequisites?.includes("converter"))
+      .map((check) => check.id),
   )
   // The groups of checks: one for each family of each phase, and one for each
   // package build.
@@ -124,7 +145,19 @@ try {
   const runGroup = async ({ family, checks }) => {
     try {
       const result = await runners[family](checks, trace)
-      for (const record of result.records) emit(record)
+      const replaced = readConverter() !== converterScript
+      for (const record of result.records)
+        if (
+          replaced &&
+          record.status === "passed" &&
+          usesConverter.has(record.id)
+        )
+          unrun(
+            record.id,
+            `Something replaced or removed the script of the file converter (${converter}) during the run, so a test can have run another converter. The pass does not count. Run the check again.`,
+            "runner",
+          )
+        else emit(record)
       results.push(result)
     } catch (error) {
       for (const { id } of checks)

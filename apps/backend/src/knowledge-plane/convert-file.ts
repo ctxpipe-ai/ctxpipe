@@ -170,18 +170,22 @@ const outputSchema = z.union([
  * The CLI: the copy of the worker image (`Dockerfile.worker`) when it exists,
  * else the build of this checkout (local development and tests). With
  * neither, the error of the start names the file to build. The path is
- * absolute, because the process gets no PATH.
+ * absolute, because the process gets no PATH. On a Mac, the runner of the
+ * checks names another converter in CTXPIPE_CONVERT: the Linux build in a
+ * container (scripts/checks/prerequisites/converter.mjs).
  */
 export function converterBinary(): string {
   const image = "/usr/local/bin/ctxpipe-convert"
-  return existsSync(image)
-    ? image
-    : fileURLToPath(
-        new URL(
-          "../../converter/target/release/ctxpipe-convert",
-          import.meta.url,
-        ),
-      )
+  if (existsSync(image)) return image
+  return (
+    process.env.CTXPIPE_CONVERT ||
+    fileURLToPath(
+      new URL(
+        "../../converter/target/release/ctxpipe-convert",
+        import.meta.url,
+      ),
+    )
+  )
 }
 
 /**
