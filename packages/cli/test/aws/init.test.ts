@@ -671,6 +671,56 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.64/26")
   })
 
+  it("finds another range in a second run when the VPC lost the CIDR of the earlier one", async () => {
+    const vpc = userVpc()
+    vpc.cidr = "10.20.0.0/18"
+    vpc.secondaryCidrs = ["10.21.0.0/24"]
+    const full = {
+      id: "subnet-0f0",
+      zone: "us-east-1a",
+      cidr: "10.20.0.0/18",
+      free: 100,
+    }
+    vpc.subnets.push(full)
+    world.vpcs.push(vpc)
+    const flags = {
+      ...byo,
+      vpcId: VPC_ID,
+      privateSubnetIds: "subnet-0a2,subnet-0b2",
+      certificateArn: CERT_ARN,
+    }
+    await initApp(flags, () => {}, work)
+    expect(appConfig().network.agentSubnetCidr).toBe("10.21.0.192/26")
+
+    vpc.secondaryCidrs = []
+    vpc.subnets = vpc.subnets.filter((subnet) => subnet !== full)
+    await initApp(flags, () => {}, work)
+    expect(appConfig().network.agentSubnetCidr).toBe("10.20.63.192/26")
+  })
+
+  it("puts first a private subnet in a zone with the instances of the agent tasks, and writes nothing when there is none", async () => {
+    world.vpcs.push(userVpc())
+    const flags = {
+      ...byo,
+      vpcId: VPC_ID,
+      privateSubnetIds: "subnet-0a2,subnet-0b2",
+      certificateArn: CERT_ARN,
+    }
+    world.agentZones = ["us-east-1c"]
+    const none = await initApp(flags, () => {}, work)
+    const network = none.checks.find((c) => c.id === "network.vpc")
+    expect(network?.status).toBe("fail")
+    expect(network?.detail).toContain("m8g.large (us-east-1c)")
+    expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
+
+    world.agentZones = ["us-east-1b"]
+    await initApp(flags, () => {}, work)
+    expect(appConfig().network.privateSubnets).toMatchObject([
+      { id: "subnet-0b2" },
+      { id: "subnet-0a2" },
+    ])
+  })
+
   it.each([
     ["is full", "10.20.0.0/18", "10.21.0.0/24", "10.21.0.192/26"],
     ["is public", "198.18.0.0/16", "100.64.0.0/24", "100.64.0.192/26"],

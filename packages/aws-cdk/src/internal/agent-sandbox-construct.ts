@@ -167,8 +167,8 @@ export class AgentTasksConstruct extends Construct {
       // interfaces hold it, and it isolates them.
       cleanup: this.stopTasksOnDelete(
         cluster,
-        capacityProvider,
-        props.sandboxNetwork.ready,
+        props.sandboxNetwork.taskSubnetId,
+        [capacityProvider, props.sandboxNetwork.ready],
       ),
     }
   }
@@ -178,10 +178,14 @@ export class AgentTasksConstruct extends Construct {
    * While one runs, the delete of the stack fails at the capacity provider,
    * the cluster and the task subnet. This resource stops them all at its
    * delete, after the services of the brokers and before `deletedAfter`.
+   * Its id is the task subnet: when an update replaces the subnet,
+   * CloudFormation deletes this resource for the old subnet too, before the
+   * isolation of that subnet and after the brokers have moved to the new one.
    */
   private stopTasksOnDelete(
     cluster: ecs.Cluster,
-    ...deletedAfter: IDependable[]
+    taskSubnetId: string,
+    deletedAfter: IDependable[],
   ): cdk.CustomResource {
     const stopTasks = new lambda.Function(this, "StopTasks", {
       runtime: lambda.Runtime.NODEJS_24_X,
@@ -210,7 +214,7 @@ export class AgentTasksConstruct extends Construct {
     })
     const resource = new cdk.CustomResource(this, "StopTasksOnDelete", {
       serviceToken: provider.serviceToken,
-      properties: { Cluster: cluster.clusterName },
+      properties: { Cluster: cluster.clusterName, SubnetId: taskSubnetId },
     })
     resource.node.addDependency(...deletedAfter)
     return resource
@@ -275,34 +279,44 @@ const {
 } = require("@aws-sdk/client-ecs");
 
 exports.handler = async (event) => {
-  const PhysicalResourceId = event.PhysicalResourceId || "ctxpipe-agent-tasks";
-  if (event.RequestType !== "Delete") return { PhysicalResourceId };
+  const { Cluster: cluster, SubnetId } = event.ResourceProperties;
+  const answer = { PhysicalResourceId: SubnetId };
+  if (event.RequestType !== "Delete") return answer;
   const ecs = new ECSClient({});
-  const cluster = event.ResourceProperties.Cluster;
   const deadline = Date.now() + 13 * 60 * 1000;
+  // Each task seen here stays in the list until ECS says that it has stopped.
+  const open = new Set();
+  const ended = new Set();
   for (;;) {
-    const list = async (desiredStatus) => {
-      const arns = [];
+    for (const desiredStatus of ["RUNNING", "STOPPED"])
       for await (const page of paginateListTasks({ client: ecs }, { cluster, desiredStatus }))
-        arns.push(...(page.taskArns || []));
-      return arns;
-    };
-    const running = await list("RUNNING");
-    for (const task of running)
-      await ecs.send(
-        new StopTaskCommand({ cluster, task, reason: "The ctxpipe stack was deleted" }),
+        for (const arn of page.taskArns || []) if (!ended.has(arn)) open.add(arn);
+    const arns = [...open];
+    const close = (arn) => open.delete(arn) && ended.add(arn);
+    // ECS describes 100 tasks at a time.
+    for (let at = 0; at < arns.length; at += 100) {
+      const { tasks = [], failures = [] } = await ecs.send(
+        new DescribeTasksCommand({ cluster, tasks: arns.slice(at, at + 100) }),
       );
-    // A task that stops still holds its network interface. ECS lists each task
-    // for about an hour after its stop, and describes 100 at a time.
-    const stopped = await list("STOPPED");
-    let ended = !running.length;
-    for (let at = 0; ended && at < stopped.length; at += 100) {
-      const { tasks = [] } = await ecs.send(
-        new DescribeTasksCommand({ cluster, tasks: stopped.slice(at, at + 100) }),
-      );
-      ended = tasks.every((task) => task.lastStatus === "STOPPED");
+      for (const { arn, reason } of failures) if (reason === "MISSING") close(arn);
+      for (const task of tasks) {
+        const subnet = (task.attachments || [])
+          .flatMap((attachment) => attachment.details || [])
+          .find((detail) => detail.name === "subnetId");
+        // A task that stops still holds its network interface.
+        if (task.lastStatus === "STOPPED" || (subnet && subnet.value !== SubnetId))
+          close(task.taskArn);
+        else if (task.desiredStatus !== "STOPPED")
+          await ecs.send(
+            new StopTaskCommand({
+              cluster,
+              task: task.taskArn,
+              reason: "The subnet of the agent tasks is deleted",
+            }),
+          );
+      }
     }
-    if (ended) return { PhysicalResourceId };
+    if (!open.size) return answer;
     if (Date.now() > deadline) throw new Error("The agent tasks did not stop");
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }

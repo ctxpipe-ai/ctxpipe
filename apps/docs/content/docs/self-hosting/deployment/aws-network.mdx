@@ -47,6 +47,11 @@ new CtxPipe(stack, "CtxPipe", {
 | `loadBalancer.allowedCidrs` | The IPv4 CIDRs that can connect on ports 80 and 443, for example the ranges of a proxy in front of the stack. The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. This prop limits who can reach the load balancer; it is not authentication. Default: all addresses. |
 | `loadBalancer.securityGroup` | The security group of the load balancer. You own its ingress rules; the stack adds none. Give a group that only this load balancer uses: each member of the group can connect to the task ports of the services. Do not set it together with `allowedCidrs`. |
 
+When you limit the load balancer, admit the public address of each NAT gateway of
+the private subnets too, also in a proxy in front of the stack. Ingestion calls
+the app domain from these addresses, and it fails without them. In the VPC, the
+domain must resolve to a public address.
+
 Without a hosted zone, the stack output `DnsRecords` is a JSON list of the
 records that your DNS admin writes after the deploy:
 

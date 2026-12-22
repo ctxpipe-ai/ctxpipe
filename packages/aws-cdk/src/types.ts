@@ -189,7 +189,11 @@ export interface CtxPipeEmailProps {
   readonly fromAddress?: string
 }
 
-/** Who can reach the public load balancer. */
+/**
+ * Who can reach the public load balancer. Ingestion calls the app domain from
+ * the NAT gateways of the private subnets, so admit the public address of each
+ * one, also in a proxy in front of the stack.
+ */
 export interface CtxPipeLoadBalancerProps {
   /**
    * The IPv4 CIDRs that may connect on ports 80 and 443, for example the

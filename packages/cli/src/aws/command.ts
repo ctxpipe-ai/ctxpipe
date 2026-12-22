@@ -81,7 +81,7 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
     )
     .option(
       "--allowed-cidrs <list>",
-      "IPv4 CIDRs that the load balancer admits, separated by commas (default: all)",
+      "IPv4 CIDRs that the load balancer admits, separated by commas (default: all). Include the public address of each NAT gateway of the VPC: ingestion needs it",
     )
     .addOption(
       new Option(
