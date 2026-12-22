@@ -2,7 +2,7 @@
 
 This guide is for a coding agent, such as Claude Code. Your user wants to know if ctxpipe helps coding agents on the code and the records of their GitHub org. You run six stages. Three of them cost money: get a yes from the user before each of these.
 
-OrgBench compares agents that differ only in their context tools. Each one is Claude Code with Claude Sonnet 5.5, and gets the same questions and the same code checkout:
+OrgBench compares agents that differ only in their context tools. Each one is Claude Code with Claude Sonnet 5.6, and gets the same questions and the same code checkout:
 
 | Arm | What the agent gets |
 | --- | --- |
