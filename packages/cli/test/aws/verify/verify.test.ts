@@ -125,7 +125,7 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     expect(exitCodeOf(output.checks)).toBe(0)
     expect(output.origin).toBe(ORIGIN)
     expect(output.checks[1]?.detail).toContain("UPDATE_COMPLETE")
-    expect(output.checks[4]?.detail).toContain(
+    expect(output.checks[3]?.detail).toContain(
       `${KNOWLEDGE.instance} is in service and healthy, and it registered its address ${KNOWLEDGE.ip}`,
     )
     expect(output.nextSteps).toEqual([
