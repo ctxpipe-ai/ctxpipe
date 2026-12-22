@@ -58,24 +58,19 @@ After you complete the requested code changes, commit them. Then run `factory ch
 
 ### Sub-agent models
 
-The orchestrator app (Paseo) or the harness's own sub-agent tool starts each agent. Always set the model and the effort explicitly. Use the harness's own name for each model and its effort setting. The token total is the limit. The number of agents in parallel is not the limit. Use Opus 5.5 for all builds, fixes and diagnoses. The only exceptions are the row for the `local` profile and the Haiku row for status checks and triage. Use a second model family (Codex GPT) only for reviews. Then the review findings come from different blind spots. When the Codex plan has no tokens left, use the Claude fallback in the same row.
+This table is the only place that maps a role to a model and an effort. Each other text names the role. The orchestrator app (Paseo) or the harness's own sub-agent tool starts each agent: always set the model and the effort explicitly. The token total is the limit. The number of agents in parallel is not the limit.
 
-The review rows are what `critics.json` runs. `factory check` starts the reviewers and unites the findings of the reviewers of a critic. Do not start them by hand as sub-agents.
-
-| Work | Model and effort | Fallback |
+| Role | Work | Model and effort |
 | --- | --- | --- |
-| Build of a ticket, or mechanical review fix | Opus 5.5; effort from the estimated complexity (low, medium, high) | — |
-| Small fix that has acceptance tests in the brief, on a host where `list_profiles` shows `local` | The local model through the `local` profile; read its notes. Review its diff before you accept it | Opus 5.5, low |
-| Review fix that needs a security design | Opus 5.5, medium | — |
-| First review round, Standards axis | Opus 5.5, high | — |
-| First review round, Spec axis | Opus, medium, **and** Codex GPT-6.3-Astra, medium | Opus, high |
-| First review round, Simplicity axis | Codex GPT-6.3-Astra, high, **and** Opus 5.5, medium | Opus, high |
-| Security-sensitive diff (auth, sandboxes, egress, tokens, org isolation) | Opus, high, **and** Codex GPT-6.3-Astra, high | Opus, high only |
-| Follow-up review round (check that the listed findings are fixed and the fix adds no new problem) | Standards: Sonnet, medium. Spec and Simplicity: Codex GPT-6-Luna, medium | Sonnet, medium |
-| Re-review of a security fix | Opus, high | — |
-| Status checks, file search, log triage | Haiku, low | — |
+| Build | A ticket, a fix, a mechanical review fix, exploration of code | Opus 5.6, medium |
+| Lead | A lead, a diagnosis, a security design, an audit of an area | Opus 5.6, high |
+| Status check | Status checks, file search, log triage | Haiku 5.5, low |
+| Local | A small fix that has acceptance tests in the brief, on a host where `list_profiles` shows `local` | The `local` profile; read its notes. Review its diff before you accept it. Fallback: Opus 5.6, low |
+| Review critic | Only `factory check` starts it | What [`critics.json`](.agents/skills/code-review/critics.json) names: Claude and Codex models, with the effort of each round |
 
-Start most agents fresh, with a short brief that holds only the relevant context: the branch, the findings to fix or check, and the files. A Codex agent shares no history, so give it the same brief file. Reviewers do not see each other's findings. Do not resume a long-context builder for a list of fixes. Resume a builder only for a question that needs its context.
+Codex reviews and does not build: findings of a second model family come from different blind spots. `factory check` handles a usage limit of a review login.
+
+Start most agents fresh, with a short brief that holds only the relevant context: the branch, the findings to fix or check, and the files. Do not resume a long-context builder for a list of fixes. Resume a builder only for a question that needs its context.
 
 ### Issue tracker
 

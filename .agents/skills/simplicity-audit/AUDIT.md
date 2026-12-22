@@ -8,7 +8,7 @@ Same classifications and justification search as [REVIEW-BRIEF.md](REVIEW-BRIEF.
 
 ## Scope
 
-A named app or area. Full monorepo only if the user said so. Explore with Opus sub-agents at medium effort.
+A named app or area. Full monorepo only if the user said so. Explore with sub-agents in the Build role.
 
 ## Steps
 
