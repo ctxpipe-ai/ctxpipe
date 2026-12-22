@@ -19,14 +19,14 @@ import {
 export const INSTRUCTIONS_MAX_CHARS = 2_048
 /** Some clients keep only the start; it names the products and the rule. */
 export const INSTRUCTIONS_HEAD_CHARS = 512
-/** Room for the sources in the head, before the first rule. */
-const SOURCES_CHARS = 320
 
 /**
  * When to start with ctxpipe, then the model "ask, open, follow" (ADR-051
- * section 12). The first line is inside the first 512 characters.
+ * section 12). The first two lines are inside the first 512 characters.
  */
 export const INSTRUCTION_RULES = [
+  // First, so that a client that cuts the text keeps it with the names.
+  NAMES_RULE,
   START_RULE,
   "You get what local files do not give: the links between an issue, its pull request and its discussion.",
   "How:",
@@ -35,7 +35,6 @@ export const INSTRUCTION_RULES = [
   "3. Each result lists its linked items. follow_links finds more.",
   "4. search_code finds code in the linked repositories.",
   "Read the code of the repository that you have open with your own tools, because ctxpipe serves the default branch. Its issues, pull requests, discussions and decisions are here.",
-  NAMES_RULE,
   "Send independent calls in parallel. Cite the refs that you used.",
   `How to use ctxpipe: ${DOCS_URL}/llms.txt`,
 ].join("\n")
@@ -147,7 +146,8 @@ function searchableSentence(
           `${joined(products.map((item) => productPhrase(item, maxNames)))} of ${slug}`,
       )
       .join("; the ")}.`
-    if (sentence.length <= SOURCES_CHARS) return sentence
+    // Room for the first two rules in the head.
+    if (sentence.length <= 290) return sentence
   }
   return `Search the ${joined(every.map((item) => item.label))} of ${orgs.length} orgs.`
 }

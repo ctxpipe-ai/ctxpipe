@@ -136,8 +136,10 @@ the default branch of each repository, or the pinned branch or tag.
 Your agent works on a local branch with newer files than ctxpipe has. The agent
 must read the code of that repository from disk, not from ctxpipe. The issues,
 pull requests, discussions, and decisions of that repository are in ctxpipe, so
-`search_knowledge` is for that repository too. `search_code` and
-`find_symbol` therefore need `excludeRepositories`: put the URL or the handle
+`search_knowledge` is for that repository too.
+
+Because the local code is newer, `search_code` and `find_symbol` need
+`excludeRepositories`: put the URL or the handle
 of your current repository in it, or send `[]` to exclude nothing. `read_file`
 and `list_files` take the same list, as an option. A ref into an excluded
 repository gives `excluded_repository`.

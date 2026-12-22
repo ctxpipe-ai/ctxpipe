@@ -549,7 +549,8 @@ export type KnowledgeStore = {
    * The folders of the searchable files of the view, with the kinds of
    * their documents, for each Workspace. A path is cut to its first folders:
    * `depths` gives how many for a top folder, else 1. A file with no folder
-   * is not in the list. The read has the server limits of a search, and it
+   * is not in the list, and neither is a file with no chunk: a search cannot
+   * return it. The read has the server limits of a search, and it
    * stops when `signal` aborts.
    */
   listContentFolders(
@@ -702,6 +703,7 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
            SELECT workspace_id, doc_kind,
              arrayPopBack(splitByChar('/', path)) AS folders
            FROM tree_view WHERE kind = 'file' AND status = 'active'
+             AND ifNull(chunks, 1) > 0
          )
          WHERE notEmpty(folders)
          ORDER BY workspaceId, folder, kind`,

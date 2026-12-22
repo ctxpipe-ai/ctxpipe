@@ -12,6 +12,7 @@ import { migrateKnowledgeStore } from "../knowledge-store/migrate.js"
 import { generateObjectId } from "../lib/id.js"
 import { startClickHouse, userUrl } from "../test/clickhouse.js"
 import { servePlaneHead, writePlaneDocuments } from "../test/knowledge-plane.js"
+import { embedText } from "../test/knowledge-search-fixture.js"
 import { connectMcpClient } from "../test/mcp-tool-client.js"
 import {
   INSTRUCTIONS_HEAD_CHARS,
@@ -88,7 +89,19 @@ async function seedWorkspace(
           mime: "",
           observedAt,
         },
-        chunks: [],
+        // The title `Empty file` stands for a file with no passage.
+        chunks:
+          file === "Empty file"
+            ? []
+            : [
+                {
+                  ordinal: 0,
+                  text: path,
+                  startLine: 1,
+                  endLine: 1,
+                  embedding: embedText(path),
+                },
+              ],
         relations: [],
       })),
     )
@@ -187,6 +200,8 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
         // Not content: a source file, a dot folder, a file with no folder.
         "sources/linear/eng.md": { title: "eng", kind: "Source" },
         ".github/notes.md": "Notes",
+        // Search has no passage of this file.
+        "notion/pages/a/index.md": "Empty file",
         "README.md": "Read me",
       },
       // OPS is in its first import, and the access to WIKI is lost: search
@@ -209,7 +224,7 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
     expect(first.instructions).toContain(
       `\n- ${seed.orgSlug}: payments (Linear, GitHub, Slack, Confluence, knowledge)`,
     )
-    expect(JSON.stringify(first)).not.toMatch(/OPS|EMPTY|SECRET|evil/)
+    expect(JSON.stringify(first)).not.toMatch(/OPS|EMPTY|SECRET|Notion|evil/)
 
     expect(await connect(seed.orgApiKey)).toEqual(first)
   })
