@@ -36,11 +36,18 @@ const tag = { key: "ctxpipe:release-test", value: "r1" }
 type Account = {
   stack?: string
   /** EC2 resources with their tag value (the run id). */
-  instances: { id: string; run?: string; profile: string; vpc: string }[]
-  volumes: { id: string; run: string }[]
+  /** `managed`: ECS manages it, and EC2 names it only when a call asks for it. */
+  instances: {
+    id: string
+    run?: string
+    profile: string
+    vpc: string
+    managed?: boolean
+  }[]
+  volumes: { id: string; run: string; managed?: boolean }[]
   snapshots: { id: string; volume: string; run: string }[]
   addresses: { id: string; run: string }[]
-  interfaces: { id: string; vpc: string }[]
+  interfaces: { id: string; vpc: string; managed?: boolean }[]
   fileSystems: { id: string; run: string }[]
   /** `run`: the tag value of the snapshot, when it has the tag. */
   clusterSnapshots: {
@@ -91,6 +98,14 @@ const filterValues = (form: URLSearchParams, name: string) => {
     .filter(([key]) => key.startsWith(prefix))
     .map(([, value]) => value)
 }
+/** As in EC2: a managed resource is hidden unless the call asks for it. */
+const visible = <T extends { managed?: boolean }>(
+  form: URLSearchParams,
+  items: T[],
+) =>
+  items.filter(
+    (item) => !item.managed || form.get("IncludeManagedResources") === "true",
+  )
 const byTagOr = <T extends { run?: string }>(
   form: URLSearchParams,
   items: T[],
@@ -132,7 +147,7 @@ const server = setupFetchMocks(
       const profiles = filterValues(form, "iam-instance-profile.arn")
       const vpcs = filterValues(form, "vpc-id")
       return wrap(
-        `<reservationSet>${account.instances
+        `<reservationSet>${visible(form, account.instances)
           .filter(
             (i) =>
               runs?.includes(i.run ?? "") ||
@@ -149,7 +164,12 @@ const server = setupFetchMocks(
     if (action === "DescribeVpcs") return wrap("<vpcSet/>")
     if (action === "DescribeVolumes")
       return wrap(
-        `<volumeSet>${byTagOr(form, account.volumes, "id", "volume-id")
+        `<volumeSet>${byTagOr(
+          form,
+          visible(form, account.volumes),
+          "id",
+          "volume-id",
+        )
           .map(
             (v) =>
               `<item><volumeId>${v.id}</volumeId><status>available</status></item>`,
@@ -177,7 +197,7 @@ const server = setupFetchMocks(
     if (action === "DescribeNetworkInterfaces") {
       const vpcs = filterValues(form, "vpc-id") ?? []
       return wrap(
-        `<networkInterfaceSet>${account.interfaces
+        `<networkInterfaceSet>${visible(form, account.interfaces)
           .filter((eni) => vpcs.includes(eni.vpc))
           .map(
             (eni) =>
@@ -395,12 +415,26 @@ describe("the leftover sweep", () => {
       ...empty(),
       instances: [
         // Found by the tag and by the profile, and named once.
-        { id: "i-host", run: "r1", profile: "agents-run", vpc: "vpc-run" },
+        {
+          id: "i-host",
+          run: "r1",
+          profile: "agents-run",
+          vpc: "vpc-run",
+          managed: true,
+        },
         // An instance of the agent tasks with no tag, in a VPC of the customer.
-        { id: "i-agents", profile: "agents-run", vpc: "vpc-other" },
+        {
+          id: "i-agents",
+          profile: "agents-run",
+          vpc: "vpc-other",
+          managed: true,
+        },
         { id: "i-other", run: "r2", profile: "agents-r2", vpc: "vpc-other" },
       ],
-      volumes: [{ id: "vol-other", run: "r2" }],
+      volumes: [
+        { id: "vol-agents", run: "r1", managed: true },
+        { id: "vol-other", run: "r2" },
+      ],
       snapshots: [
         { id: "snap-of-clickhouse", volume: "vol-clickhouse", run: "" },
         { id: "snap-other", volume: "vol-other", run: "r2" },
@@ -414,6 +448,7 @@ describe("the leftover sweep", () => {
       ],
       interfaces: [
         { id: "eni-run", vpc: "vpc-run" },
+        { id: "eni-agents", vpc: "vpc-run", managed: true },
         { id: "eni-other", vpc: "vpc-other" },
       ],
       // The file system of the run is on the second page.
@@ -467,7 +502,9 @@ describe("the leftover sweep", () => {
         "EBS snapshot: snap-of-clickhouse (completed)",
         "EBS snapshot: snap-rolled-back (completed)",
         "Elastic IP: 203.0.113.9 (eipalloc-run)",
+        "EBS volume: vol-agents (available)",
         "Network interface: eni-run (available)",
+        "Network interface: eni-agents (available)",
         "EFS: fs-run (available)",
         "Aurora manual snapshot: aurora-final",
         "Aurora automated snapshot: aurora-daily",

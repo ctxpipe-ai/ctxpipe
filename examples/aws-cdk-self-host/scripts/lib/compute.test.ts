@@ -24,7 +24,8 @@ const task = (name: string, id: string) =>
   `arn:aws:ecs:${region}:111111111111:task/${name}/${id}`
 
 const instances = [
-  { id: "i-agents", profile: "E2E-Agents", vpc: "vpc-customer" },
+  // ECS manages it: EC2 names it only when the call asks for it.
+  { id: "i-agents", profile: "E2E-Agents", vpc: "vpc-customer", managed: true },
   { id: "i-host", profile: "E2E-Host", vpc: "vpc-live" },
   { id: "i-other", profile: "E2E-Agents-Other", vpc: "vpc-customer" },
   { id: "i-gone", profile: "E2E-Agents", vpc: "vpc-live", state: "terminated" },
@@ -54,6 +55,7 @@ const server = setupFetchMocks(
     const states = values("instance-state-name")
     const found = instances.filter(
       (i) =>
+        (!i.managed || form.get("IncludeManagedResources") === "true") &&
         (!profiles || profiles.includes(`*:instance-profile/${i.profile}`)) &&
         (!vpcs || vpcs.includes(i.vpc)) &&
         (!states || states.includes(i.state ?? "running")),

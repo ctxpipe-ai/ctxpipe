@@ -30,7 +30,8 @@ export const LIVE_INSTANCE_STATES = [
 /**
  * The instances of the stack: those with an instance profile of the stack
  * (each host, and each Managed Instance of the agent tasks), and those in a
- * VPC that the stack made. An instance needs no tag for this.
+ * VPC that the stack made. An instance needs no tag for this. EC2 leaves out
+ * the Managed Instances of ECS unless a call asks for them.
  */
 export async function stackInstances(
   ec2: EC2Client,
@@ -52,6 +53,7 @@ export async function stackInstances(
       for await (const page of paginateDescribeInstances(
         { client: ec2 },
         {
+          IncludeManagedResources: true,
           Filters: [
             { Name: filter.Name, Values: filter.Values.slice(at, at + 200) },
             { Name: "instance-state-name", Values: LIVE_INSTANCE_STATES },

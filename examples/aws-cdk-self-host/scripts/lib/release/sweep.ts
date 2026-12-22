@@ -121,6 +121,7 @@ export async function sweep(
   for (const instance of [
     ...(await all(
       paginateDescribeInstances(ec2, {
+        IncludeManagedResources: true,
         Filters: [
           tagFilter,
           { Name: "instance-state-name", Values: LIVE_INSTANCE_STATES },
@@ -145,7 +146,11 @@ export async function sweep(
     if (filter.Values?.length === 0) continue
     try {
       for (const volume of await all(
-        paginateDescribeVolumes(ec2, { Filters: [filter] }),
+        paginateDescribeVolumes(ec2, {
+          // EC2 hides the volumes and interfaces of a Managed Instance too.
+          IncludeManagedResources: true,
+          Filters: [filter],
+        }),
         (page) => page.Volumes,
       ))
         volumes.add(`EBS volume: ${volume.VolumeId} (${volume.State})`)
@@ -193,6 +198,7 @@ export async function sweep(
   if (vpcIds.length > 0)
     for (const eni of await all(
       paginateDescribeNetworkInterfaces(ec2, {
+        IncludeManagedResources: true,
         Filters: [{ Name: "vpc-id", Values: vpcIds }],
       }),
       (page) => page.NetworkInterfaces,
