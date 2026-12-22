@@ -261,38 +261,49 @@ export async function loadOrgContent(
       content: workspaceContent(byWorkspace.get(id) ?? []),
     }))
     // A Slack folder can have only the id of its channel. The title of the
-    // index file of the channel is its name (`#eng`).
-    const indexKey = (workspaceId: string, channel: string) =>
-      servingIdForKnowledgePath(
-        workspaceId,
-        `slack/channels/${channel}/index.md`,
+    // index file of the channel is its name (`#eng`). The limit comes before
+    // the keys: each key is a hash.
+    const channels = found
+      .flatMap(({ id, content }) =>
+        content.flatMap((item) =>
+          item.kind.product === "Slack" && item.scope
+            ? [{ workspaceId: id, item }]
+            : [],
+        ),
       )
-    const channels = found.flatMap(({ id, content }) =>
-      content.flatMap((item) =>
-        item.kind.product === "Slack" && item.scope
-          ? [{ workspaceId: id, docKey: indexKey(id, item.scope) }]
-          : [],
-      ),
-    )
-    const names = new Map(
+      .slice(0, 500)
+      .map(({ workspaceId, item }) => ({
+        item,
+        workspaceId,
+        docKey: servingIdForKnowledgePath(
+          workspaceId,
+          `slack/channels/${item.scope}/index.md`,
+        ),
+      }))
+    const titles = new Map(
       channels.length > 0
         ? (
             await knowledgeStore().readTitles(
               scope,
-              // The texts show at most 20 names.
-              channels.slice(0, 500),
+              channels.map(({ workspaceId, docKey }) => ({
+                workspaceId,
+                docKey,
+              })),
               signal,
             )
           ).map(({ docKey, title }) => [docKey, title])
         : [],
     )
+    const names = new Map(
+      channels.map(({ item, docKey }) => [item, titles.get(docKey)]),
+    )
     return {
       slug: org.slug,
-      workspaces: found.map(({ id, slug, content }) => ({
+      workspaces: found.map(({ slug, content }) => ({
         slug,
         content: content.map((item) =>
           item.kind.product === "Slack"
-            ? { ...item, scope: names.get(indexKey(id, item.scope)) ?? "" }
+            ? { ...item, scope: names.get(item) ?? "" }
             : item,
         ),
       })),
