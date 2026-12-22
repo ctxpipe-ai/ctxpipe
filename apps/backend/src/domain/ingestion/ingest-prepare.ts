@@ -37,13 +37,13 @@ const INGEST_STEP_OUTPUT = `${INGEST_ROOT}/step-output.tar`
 type Sandbox = Pick<SandboxHandle, "fs" | "process">
 
 /**
- * Ingest runs only in a Docker, AgentCore or nitro sandbox. Unsandboxed
+ * Ingest runs only in a Docker or nitro sandbox. Unsandboxed
  * mode runs the agent on the backend host, so ingest refuses it.
  */
 export function assertIngestProvider(provider: string): void {
-  if (provider !== "docker" && provider !== "agentcore" && provider !== "nitro")
+  if (provider !== "docker" && provider !== "nitro")
     throw new Error(
-      `Ingest needs a Docker, AgentCore or nitro sandbox. The ${provider} provider runs the agent on the backend host.`,
+      `Ingest needs a Docker or nitro sandbox. The ${provider} provider runs the agent on the backend host.`,
     )
 }
 

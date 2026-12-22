@@ -12,15 +12,14 @@ import { ingestIsolation } from "./ingest-shard-sandbox.js"
  */
 
 describe("assertIngestProvider", () => {
-  it("accepts Docker, AgentCore and nitro", () => {
+  it("accepts Docker and nitro", () => {
     expect(() => assertIngestProvider("docker")).not.toThrow()
-    expect(() => assertIngestProvider("agentcore")).not.toThrow()
     expect(() => assertIngestProvider("nitro")).not.toThrow()
   })
 
   it("refuses ingest in unsandboxed mode", () => {
     expect(() => assertIngestProvider("local-process")).toThrow(
-      /needs a Docker, AgentCore or nitro sandbox/,
+      /needs a Docker or nitro sandbox/,
     )
   })
 })

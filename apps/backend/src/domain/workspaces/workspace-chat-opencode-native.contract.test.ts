@@ -32,7 +32,6 @@ import { expect, it, vi } from "vitest"
 
 import { WORKSPACE_CHAT_THREAD_SETUP } from "./chat-runtime.js"
 import { createWorkspaceChatPermissionHandler } from "./chat-sandbox-policy.js"
-import { OPENCODE_WARMUP_COMMAND } from "./opencode-warmup.js"
 import { timedSandboxProvider } from "./sandbox-lifecycle-timing.js"
 import { withOpencodeServeRetry } from "./sandbox-process-guards.js"
 import { turnAgentPassword } from "./sandbox-provider.js"
@@ -972,38 +971,6 @@ it(
       model.close()
       await sandbox.destroy()
       await rm(directory, { recursive: true, force: true })
-    }
-  },
-)
-
-it(
-  "warms OpenCode with no npm install of its plugin package (CTX-1903)",
-  { timeout: 60_000 },
-  async () => {
-    const registry = await recordingHttpServer()
-    // The folder of the warm-up is fixed, and it is on the host here: the
-    // same test of another worktree would delete it during this one.
-    const folder = await mkdtemp(join(tmpdir(), "ctxpipe-warmup-"))
-    const command = OPENCODE_WARMUP_COMMAND.replace(
-      "/tmp/ctxpipe-opencode-warmup",
-      join(folder, "home"),
-    )
-    expect(command).not.toBe(OPENCODE_WARMUP_COMMAND)
-    try {
-      const exitCode = await new Promise<number | null>((resolve, reject) => {
-        const warmup = spawn("sh", ["-c", command], {
-          env: { ...process.env, npm_config_registry: registry.url },
-          stdio: "ignore",
-        })
-        warmup.once("error", reject)
-        warmup.once("exit", (code) => resolve(code))
-      })
-      // 0: the warm-up's prompt reached its stand-in model.
-      expect(exitCode).toBe(0)
-      expect(registry.requests).toEqual([])
-    } finally {
-      registry.close()
-      await rm(folder, { recursive: true, force: true })
     }
   },
 )

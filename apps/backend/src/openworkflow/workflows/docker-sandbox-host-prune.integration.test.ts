@@ -41,11 +41,7 @@ afterEach(() => vi.unstubAllEnvs())
 afterAll(closeOpenWorkflowClient)
 
 it("on a hosted provider, deletes the agent and then the vault of a run that nothing closed, and keeps those of a session younger than 8 hours", async () => {
-  vi.stubEnv("SANDBOX_PROVIDER", "agentcore")
-  vi.stubEnv(
-    "AGENTCORE_RUNTIME_ARN",
-    "arn:aws:bedrock-agentcore:us-west-2:123456789012:runtime/test-abc1234567",
-  )
+  vi.stubEnv("SANDBOX_PROVIDER", "nitro")
   vi.stubEnv("AGENT_VAULT_ADDR", VAULT)
   vi.stubEnv("AGENT_VAULT_OWNER_PASSWORD", "owner-password")
   type Run = Parameters<typeof dockerSandboxHostPrune.fn>[0]

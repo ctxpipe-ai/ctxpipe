@@ -14,8 +14,6 @@
     "src/domain/upgrades/workspace-upgrade-native.contract.test.ts": 15,
     "src/domain/workspace-sources/service.integration.test.ts": 70,
     "src/domain/workspace-sources/write-slice.integration.test.ts": 18,
-    "src/domain/workspaces/agentcore-sandbox-native.contract.test.ts": 8,
-    "src/domain/workspaces/chat-sandbox-pool.integration.test.ts": 34,
     "src/domain/workspaces/confluence-mirror-native.contract.test.ts": 12,
     "src/domain/workspaces/connector-finalization-native.contract.test.ts": 50,
     "src/domain/workspaces/conversation-publish-native.contract.test.ts": 16,
