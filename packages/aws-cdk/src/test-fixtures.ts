@@ -40,6 +40,7 @@ export const PRIVATE_SUBNETS = ["subnet-priv-a", "subnet-priv-b"]
 export function existingVpc(scope: cdk.Stack, id = "ExistingVpc"): ec2.IVpc {
   return ec2.Vpc.fromVpcAttributes(scope, id, {
     vpcId: "vpc-0123456789abcdef0",
+    vpcCidrBlock: "10.1.0.0/16",
     availabilityZones: ["us-east-1a", "us-east-1b"],
     publicSubnetIds: PUBLIC_SUBNETS,
     privateSubnetIds: PRIVATE_SUBNETS,

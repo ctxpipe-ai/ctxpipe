@@ -274,10 +274,11 @@ describe("the network of the agent tasks", () => {
   })
 
   const customerNetwork =
-    (privateSubnetRouteTableIds?: string[]) => (scope: cdk.Stack) => ({
+    (privateSubnetRouteTableIds?: string[], vpcCidrBlock?: string) =>
+    (scope: cdk.Stack) => ({
       vpc: ec2.Vpc.fromVpcAttributes(scope, "Vpc", {
         vpcId: "vpc-1",
-        vpcCidrBlock: "11.1.0.0/16",
+        vpcCidrBlock,
         availabilityZones: ["us-east-1b"],
         publicSubnetIds: ["subnet-public"],
         privateSubnetIds: ["subnet-private"],
@@ -292,7 +293,7 @@ describe("the network of the agent tasks", () => {
     const customer = synth(
       "11.1.80.0/24",
       "11.1.81.0/24",
-      customerNetwork(["rtb-private"]),
+      customerNetwork(["rtb-private"], "11.1.0.0/16"),
     )
     for (const [prefix, CidrBlock] of [
       ["SandboxSubnet", "11.1.80.0/24"],
@@ -319,8 +320,18 @@ describe("the network of the agent tasks", () => {
 
   it("refuses a private subnet with no route table id", () => {
     expect(() =>
-      synth("11.1.80.0/24", "11.1.81.0/24", customerNetwork()),
+      synth(
+        "11.1.80.0/24",
+        "11.1.81.0/24",
+        customerNetwork(undefined, "11.1.0.0/16"),
+      ),
     ).toThrow(/subnet subnet-private has no route table id/)
+  })
+
+  it("refuses a VPC with no CIDR", () => {
+    expect(() =>
+      synth("11.1.80.0/24", "11.1.81.0/24", customerNetwork(["rtb-private"])),
+    ).toThrow(/VPC vpc-1 has no IPv4 CIDR/)
   })
 })
 
