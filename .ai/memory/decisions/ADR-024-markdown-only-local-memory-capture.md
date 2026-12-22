@@ -4,7 +4,7 @@
 
 **Supersedes:** [ADR-021](ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md)
 
-**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest. The 2026-12-11 Codex amendment below (CTX-1849): Codex sessions get the judge through a `codex exec` call with no tools. The 2026-12-12 `memory doctor` amendment below (CTX-1849): `memory doctor` names each fallback, and the judge's call ends with its process group. The 2026-12-12 capture-event amendment below (CTX-1849): each host adapter writes one capture event, each host vendor has its own runner with no tools, and the floor for any host is a lasting rule of the repository that the agent writes with its capture skill. The 2026-12-20 personal-line amendment below ([CTX-2206](https://linear.app/ctxpipe/issue/CTX-2206)): no agent writes a personal line, and the automatic review shows none. The 2026-12-22 guardrail amendment below ([CTX-2247](https://linear.app/ctxpipe/issue/CTX-2247)): a new lesson never loosens a guardrail. The 2026-12-22 retry amendment below ([CTX-2248](https://linear.app/ctxpipe/issue/CTX-2248)): a judge that succeeds also judges the failed sessions of its route.
+**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest. The 2026-12-11 Codex amendment below (CTX-1849): Codex sessions get the judge through a `codex exec` call with no tools. The 2026-12-12 `memory doctor` amendment below (CTX-1849): `memory doctor` names each fallback, and the judge's call ends with its process group. The 2026-12-12 capture-event amendment below (CTX-1849): each host adapter writes one capture event, each host vendor has its own runner with no tools, and the floor for any host is a lasting rule of the repository that the agent writes with its capture skill. The 2026-12-20 personal-line amendment below ([CTX-2206](https://linear.app/ctxpipe/issue/CTX-2206)): no agent writes a personal line, and the automatic review shows none. The 2026-12-22 guardrail amendment below ([CTX-2247](https://linear.app/ctxpipe/issue/CTX-2247)): a new lesson never loosens a guardrail. The 2026-12-22 retry amendment below ([CTX-2248](https://linear.app/ctxpipe/issue/CTX-2248)): a judge that succeeds also judges the failed sessions of its route. The 2026-12-22 source-session amendment below ([CTX-2252](https://linear.app/ctxpipe/issue/CTX-2252)): a digest review can promote a rule that a person typed in the source session.
 
 ## Context
 
@@ -348,6 +348,22 @@ Agent review of the digest stays (a decision of the CTO): a scheduled review job
 5. No new config, environment variable, process or timer.
 
 **Consequences.** A message of a session that ended at a usage limit is judged when another session on the same login succeeds, before the sweep. A judge can make one more call for each failed session of its route, and one failed call stops the series.
+
+## Amendment 2026-12-22: a digest review can promote a rule that a person typed in the source session ([CTX-2252](https://linear.app/ctxpipe/issue/CTX-2252))
+
+**Context.** Item 3 of the CTX-2224 amendment let the reviewer promote a line only when an ADR on the default branch, or an answer that the person gave the reviewer, supports its quote. No person is in a scheduled review. Thus that review could promote only what an ADR already says, and it dismissed each new rule of a person. This removed the purpose of the digest.
+
+Two decisions apply. Item 7 of the judge amendment of 2026-12-06: the reviewer decides by the ADRs and the person's earlier answers, and never asks the person. The decision of the CTO of 2026-12-21 (CTX-2230): the control for planted text is the Security critic, which reviews each change of an agent instruction file. That review also covers the pull request of a digest review.
+
+**Decision.** This replaces the promotion rule of item 3 of the CTX-2224 amendment.
+
+1. The reviewer promotes a line only when an ADR on the default branch of the remote, an answer that the person gave the reviewer in its session, or a message that a person typed in the source session of the line supports each claim of its quote.
+2. The digest line names its session. The reviewer opens the transcript that the host keeps for that session, and reads the message in its place. A message of a person in a conversation counts. A scheduled prompt, a brief from another agent, and quoted or pasted text of an issue, a pull request, a record or a page do not count.
+3. When the reviewer cannot find the session, or cannot tell, it dismisses the line.
+4. The pull request says, for each promoted rule, that the reviewer checked its source session. It has no session id, no other quote and no private text, because the repository can be public.
+5. The memory rules, the digest and the capture skills that `memory init` writes use the same words. The guardrail limit (CTX-2247) and the personal-line rule (CTX-2206) do not change. No new command, option, config or stored data.
+
+**Consequences.** A scheduled review can again promote a new rule of a person. Planted text that a transcript shows as a message of a person can still become a rule, and the Security critic of the pull request is the control for it (CTX-2230).
 
 ## Alternatives considered
 
