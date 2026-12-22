@@ -196,7 +196,14 @@ export function workspaceChatCallbackMiddleware(
     name: "workspace-chat-callback",
     provides: [ToolBridgeProvisionerCapability],
     setup(ctx) {
-      provideToolBridgeProvisioner(ctx, provisioner)
+      // The chat engine does not give the context of the run to its adapter,
+      // so the adapter gives the bridge none. `ctx` belongs to this run only:
+      // the tools of a run read the scope of that run, and a run with no
+      // context gives them none.
+      provideToolBridgeProvisioner(ctx, {
+        provision: (tools, options) =>
+          provisioner.provision(tools, { ...options, context: ctx.context }),
+      })
     },
   })
 }
