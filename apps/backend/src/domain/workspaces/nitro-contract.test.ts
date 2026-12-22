@@ -32,6 +32,7 @@ const valid: AgentConfig = {
   proxyCaPem: CA,
   channelUrl:
     "http://ip-10-0-1-7.us-west-2.compute.internal:14330/sandbox-channel/v1",
+  channelProxyUrl: "http://channel@10.0.0.5:14322",
 }
 
 describe("the session agent and the broker read one contract", () => {
@@ -73,6 +74,10 @@ describe("the session agent and the broker read one contract", () => {
       { ...valid, channelUrl: "http://backend:1/c#x" },
     ],
     ["a channel that is not http", { ...valid, channelUrl: "ftp://backend/c" }],
+    [
+      "a channel proxy with no credential",
+      { ...valid, channelProxyUrl: "http://vault:14322" },
+    ],
     [
       "a CA that is not a certificate",
       { ...valid, proxyCaPem: "-----BEGIN PRIVATE KEY-----" },

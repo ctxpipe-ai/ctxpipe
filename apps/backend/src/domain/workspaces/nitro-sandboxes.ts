@@ -570,16 +570,65 @@ async function failSession(
 }
 
 /**
- * Deletes the vault of a session that ended, so that its proxy credential
- * stops working. Gives false when the delete failed or did not end in time.
+ * The run key of the channel vault of a session. Only the root session
+ * agent holds the proxy credential of that vault, and the vault holds only
+ * the `sandbox-channel` rule. The commands get the credential of the session
+ * vault, which never holds that rule: a command process cannot poll the
+ * channel, so each command of a later turn reaches the real agent.
  */
-async function revokeVault(
+export const channelRunKey = (sessionId: string) => `${sessionId}:channel`
+
+/**
+ * Opens the two vaults of a session and its channel, and gives the config
+ * for its agent. When it fails, the caller revokes the vaults.
+ */
+export async function openSession(
+  services: NitroServices,
+  sessionId: string,
+): Promise<AgentConfig> {
+  const open = async (runKey: string) => {
+    const vault = await openRunVault({
+      access: services.vaultAccess,
+      runKey,
+      ttlSeconds: (AGENT_SESSION_MAX_MS + VAULT_MARGIN_MS) / 1000,
+      rules: [],
+      unmatchedHosts: "deny",
+    })
+    const proxyUrl = vault.env.HTTPS_PROXY
+    if (!proxyUrl) throw new Error("The run vault gives no proxy")
+    return { vault, proxyUrl }
+  }
+  const session = await open(sessionId)
+  const channel = await open(channelRunKey(sessionId))
+  const { channelUrl } = await services.channel.open({
+    vault: channel.vault,
+    sessionId,
+  })
+  return {
+    version: 1,
+    proxyUrl: session.proxyUrl,
+    proxyCaPem: session.vault.caPem,
+    channelUrl,
+    channelProxyUrl: channel.proxyUrl,
+  }
+}
+
+/**
+ * Deletes the session vault and the channel vault of a session that ended,
+ * so that their proxy credentials stop working. Gives false when a delete
+ * failed or did not end in time.
+ */
+async function revokeVaults(
   services: NitroServices,
   sessionId: string,
 ): Promise<boolean> {
   try {
     await withinLimit(
-      deleteRunVault(services.vaultAccess, runVaultName(sessionId)),
+      Promise.all(
+        [sessionId, channelRunKey(sessionId)].map((runKey) =>
+          deleteRunVault(services.vaultAccess, runVaultName(runKey)),
+        ),
+      ),
       CLEANUP_STEP_MS,
     )
     return true
@@ -608,7 +657,7 @@ async function cleanUpSession(
   row: PoolTask,
 ): Promise<void> {
   const { sessionId, taskArn } = row
-  let cleaned = sessionId ? await revokeVault(services, sessionId) : true
+  let cleaned = sessionId ? await revokeVaults(services, sessionId) : true
   const steps = {
     config: async () => {
       if (!row.handedOffAt) await deleteConfig(target, row.taskKey)
@@ -653,7 +702,7 @@ async function endSession(
     configUnsettled?: boolean
   },
 ): Promise<void> {
-  await revokeVault(services, input.sessionId)
+  await revokeVaults(services, input.sessionId)
   try {
     await withinLimit(deleteConfig(target, row.taskKey), CLEANUP_STEP_MS)
   } catch (error) {
@@ -1035,7 +1084,7 @@ async function handOff(
       throw new Error("The agent task did not take its config in time")
     // The config delete and the wait for the first poll run at the same
     // time, and both end at the deadline. The acknowledgment of this
-    // handoff is the first poll: it comes through the session vault, which
+    // handoff is the first poll: it comes through the channel vault, which
     // only the holder of the config reaches, so a start marker with no poll
     // after it came from another holder of its URL. A delete that did not
     // end goes to the failure path, which deletes the vault first and tries
@@ -1222,11 +1271,11 @@ async function answers(sandbox: SandboxHandle): Promise<boolean> {
 }
 
 /**
- * Sandboxes on pool tasks. `create` opens the run vault of a new session
- * (named by its random session id, with no rule and with each other host
- * refused), opens its channel, and claims a task for it. The id of a
- * sandbox is its session id. `destroy` ends the session: it stops the
- * task, and deletes the config, the channel and the vault.
+ * Sandboxes on pool tasks. `create` opens the session vault and the channel
+ * vault of a new session (each named by its random session id, and each
+ * other host refused), opens its channel, and claims a task for it. The id
+ * of a sandbox is its session id. `destroy` ends the session: it stops the
+ * task, and deletes the config, the channel and the two vaults.
  */
 export function nitroSandboxProvider(input: {
   target: NitroTarget
@@ -1241,7 +1290,7 @@ export function nitroSandboxProvider(input: {
   const services = { channel, vaultAccess: input.vaultAccess }
   /** Ends the session. Its vault goes first, before Postgres. */
   const destroy = async (sessionId: string) => {
-    await revokeVault(services, sessionId)
+    await revokeVaults(services, sessionId)
     const row = await claimedPoolTask(sessionId)
     const failing = row && (await failSession(row, "the session ended"))
     if (failing) await cleanUpSession(target, services, failing)
@@ -1272,35 +1321,21 @@ export function nitroSandboxProvider(input: {
     }),
     async create() {
       const sessionId = randomBytes(16).toString("hex")
-      const vault = await openRunVault({
-        access: input.vaultAccess,
-        runKey: sessionId,
-        ttlSeconds: (AGENT_SESSION_MAX_MS + VAULT_MARGIN_MS) / 1000,
-        rules: [],
-        unmatchedHosts: "deny",
-      })
       try {
-        const proxyUrl = vault.env.HTTPS_PROXY
-        if (!proxyUrl) throw new Error("The run vault gives no proxy")
-        const { channelUrl } = await channel.open({ vault, sessionId })
+        const config = await openSession(services, sessionId)
         // The handle before the claim: a handle that fails keeps no task.
         const sandbox = handle(sessionId)
         await claimTask(target, services, {
           sessionId,
           ingest: input.ingest,
-          config: {
-            version: 1,
-            proxyUrl,
-            proxyCaPem: vault.caPem,
-            channelUrl,
-          },
+          config,
         })
         return sandbox
       } catch (error) {
         // The broker that failed the session cleans up its channel and vault.
         if (error instanceof SessionFailedError) throw error
         // The vault first: a channel close that stalls keeps no credential.
-        await revokeVault(services, sessionId)
+        await revokeVaults(services, sessionId)
         await withinLimit(channel.close(sessionId), CLEANUP_STEP_MS).catch(
           (closeError: unknown) =>
             log.error({

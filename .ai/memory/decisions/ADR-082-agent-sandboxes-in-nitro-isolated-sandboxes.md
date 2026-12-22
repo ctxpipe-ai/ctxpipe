@@ -120,9 +120,9 @@ A session starts on a task that is already up, so that it does not wait for the 
 
 ECS has no API that runs a command in an isolated task, except ECS Exec, which needs a task role (rejected below). So the session agent in the task opens the channel:
 
-- The session agent replaces the AgentCore shim. After its claim, it polls a channel route of the backend through its own vault session, with an HTTP long-poll. It runs the commands that it gets, and it sends each result with a POST. It forwards each OpenCode request to OpenCode on loopback.
+- The session agent replaces the AgentCore shim. After its claim, it polls a channel route of the backend through the channel vault of the session (decision 11), with an HTTP long-poll. It runs the commands that it gets, and it sends each result with a POST. It forwards each OpenCode request to OpenCode on loopback.
 - **HTTP long-poll, not a WebSocket.** In the probe, Agent Vault took a WebSocket upgrade request and gave no answer. A long-poll held for 120 s passed Agent Vault and the load balancer.
-- The channel route is a callback rule of the run vault, the same kind of rule as the tool bridge today: a bearer rule on the exact channel path. Agent Vault adds a bearer token of that session to each request, and the sandbox never sees the token. Agent Vault keeps its port rule: only a callback rule can name a port other than 443.
+- The channel route is a callback rule of the channel vault, the same kind of rule as the tool bridge today: a bearer rule on the exact channel path. Agent Vault adds a bearer token of that session to each request, and the sandbox never sees the token. Agent Vault keeps its port rule: only a callback rule can name a port other than 443.
 - **The backend binds a poll to its session only by that bearer token,** never by a session id or another value that the sandbox sends. A request with no valid token gets nothing.
 - Only the session opens connections. Nothing opens a connection into the task: the task security group has no inbound rule.
 - **The rendezvous.** The poll arrives at one backend task, but a turn or a shard can run on another backend or worker task. Postgres names the task that holds the channel of a session, and a command goes there with one internal hop. The hop is live, not a queue in Postgres, because an OpenCode request streams its answer back. The worker gets the callback rules of the backend.
@@ -146,8 +146,8 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 ### 5. Credentials and the config handoff
 
 - **No task role.** Nothing in a session needs AWS: git and the model go through Agent Vault, and the config comes through a presigned URL. The execution role only pulls the sandbox image. The task has no log driver.
-- **The config object** holds three things: the proxy URL with the session credential, the CA of the proxy, and the address of the channel route. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned URLs (the GET of the config and the PUT of the start marker), never a proxy credential.
-- **The secrets in a session** stay as today: the vault session credential (one vault, with a TTL) and the OpenCode password of each turn. These are not AWS credentials.
+- **The config object** holds four things: the proxy URL with the session credential, the CA of the proxy, the address of the channel route, and the proxy URL with the channel credential. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned URLs (the GET of the config and the PUT of the start marker), never a proxy credential.
+- **The secrets in a session** stay as today: the vault session credential (with a TTL) and the OpenCode password of each turn. The session agent also holds the channel credential (decision 11), in its memory only. These are not AWS credentials.
 - **The broker rights:** the backend and the worker may run only the agent task family, on the shared cluster and capacity provider (a preview: its own, decision 10a), in the agent task subnet, with no public address. They always pass the security group of the agent sessions, and no other group. They never set a `taskRoleArn` or `executionRoleArn` override (the conditions of ADR-081 decision 3). A test of the run-task call of the broker checks the security group and the overrides (decision 13).
 
 ### 6. Security of the pool
@@ -224,10 +224,15 @@ When all sessions run on Nitro, these go:
 ### 11. What stays
 
 - Agent Vault and the run vault model: one vault for each run, `unmatchedHosts: deny`, the port rule, and the callback rules.
-- **Amendment (2026-12-22, lead ruling for CTX-2089):** a nitro session has one vault for the session, not one for each
-  run. The vault lives as long as its task, and it closes when the task stops and when the session ends. At each turn
-  (and each ingest step), the broker replaces the rules of the vault with exactly the rules of that turn; the
-  `sandbox-channel` rule of the session stays. The turn removes its rules before it releases the conversation. A
+- **Amendment (2026-12-22, lead ruling for CTX-2089 and CTX-2090):** a nitro session has two vaults for the session, not
+  one for each run. Both live as long as the task, and both close when the task stops and when the session ends.
+  - The session vault gives the commands their credential. At each turn (and each ingest step), the broker replaces the
+    rules of this vault with exactly the rules of that turn. It never holds the `sandbox-channel` rule.
+  - The channel vault holds only the `sandbox-channel` rule. Only the session agent, which runs as root, has its
+    credential, so each command of the channel reaches the session agent. This needs one rule: no command that runs as
+    root runs code of a repository, because root can read the memory of the session agent.
+
+  The turn removes its rules before it releases the conversation. A
   resumed session stops the processes of an earlier turn before it gets the rules of the next turn.
 - The sandbox provider interface (`SandboxProvider`), with a new `nitro` value of `SANDBOX_PROVIDER`.
 - The lifecycle sweep, the idle stop, the organization limits, and git as the durable state.

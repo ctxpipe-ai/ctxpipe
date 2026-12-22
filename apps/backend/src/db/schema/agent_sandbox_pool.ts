@@ -4,8 +4,8 @@ import { boolean, pgTable, text, timestamp } from "drizzle-orm/pg-core"
  * The pool tasks of the nitro sandbox provider (ADR-082, decision 2): one
  * row for each agent task that the broker started. A row holds no
  * organization, repository or credential: a pool task is blank until its
- * claim, and a claimed row names only its random session. The run vault of
- * the session is named by the session id.
+ * claim, and a claimed row names only its random session. The names of the
+ * two vaults of the session come from the session id.
  *
  * - `starting`: the broker wrote the row at its `RunTask` call.
  * - `ready`: ECS shows the task `RUNNING`, and its container has no exit
