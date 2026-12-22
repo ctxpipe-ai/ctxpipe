@@ -102,6 +102,7 @@ Customer-facing documentation lives in [`apps/docs/content/docs/`](apps/docs/con
 - `workbench`: checks, evals, proofs and live contracts that call outside services; spend-capped or test-scoped keys. `workbench-main`: the same, only from `main`.
 - `Production`: the production deploy.
 - Each environment holds its own value of each credential. `Production` and `Preview` never share a token, key, or secret. When you add or rotate a secret, make one value for each environment that needs it. `OBSERVABILITY_OTLP_HEADERS` too: `Production` holds the `telemetry` Access token, and it is never a repository secret.
+- A secret keeps its plain name (`MODEL_PROVIDER_API_KEY`), with no prefix such as `PREVIEW_`: the environment decides the value (CTO, 2026-10-18).
 - A new check that needs a paid or outside service uses `workbench`. Do not add another environment without a stated need. `scripts/ci/check-secret-jobs.mjs` enforces this.
 
 ### Adversarial review

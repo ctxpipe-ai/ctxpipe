@@ -15,7 +15,7 @@ Rules for Postgres: transactions, row-level security, query plans, migrations an
 - **Source:** migrated from patterns.md (DB access, Query, Repository SQL safety); user correction (RLS is a hard requirement; lock pool caused DELETE 500; ADR-042 enablement); production Railway incident diagnosis (GitHub quota exhaustion, idle transaction termination, pg-pool acquisition timeouts); PR-304 preview black-box `ctx_advisor` tools/call on a newly created empty org
 
 ## Ingestion Postgres pool hygiene
-- **Rule:** do not wrap a whole ingestion phase in one `withOrgDbContext`. Use short transactions per chunk or per phase. `setIngestionIndexingStep` must reuse `tryGetOrgDb()` when already in org context (parallel identify fan-out otherwise stamps out N pool checkouts). Treat Node `AggregateError` with nested `ETIMEDOUT` and pg `timeout exceeded when trying to connect` as transient in `isTransientDbConnectionError` (walk `AggregateError.errors`, not only `.cause`).
+- **Rule:** do not wrap a whole ingestion phase in one `withOrgDbContext`. Use short transactions per chunk or per phase. Code that can already be in an org context reuses `tryGetOrgDb()`: a parallel fan-out otherwise takes one pool connection for each branch. Treat Node `AggregateError` with nested `ETIMEDOUT` and pg `timeout exceeded when trying to connect` as transient in `isTransientDbConnectionError` (walk `AggregateError.errors`, not only `.cause`).
 - **Category:** convention
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md
@@ -26,8 +26,8 @@ Rules for Postgres: transactions, row-level security, query plans, migrations an
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md
 
-## Do not squash migrations already applied to PR Neon
-- **Rule:** PR preview DBs are reused (`preview/pr-N` from production, not reset each deploy). Deleting applied Drizzle folders and regenerating the same DDL under a new tag re-runs `CREATE UNIQUE INDEX` and fails with `42P07`. Keep the original folders, or make the replacement DDL idempotent (`IF NOT EXISTS`) like `clean_lyja` / `smart_nextwave`. Never squash unreleased history that a long-lived PR branch may already have applied. To fix a wrong data step in a migration that never reached `main`, you may edit that migration in place, because production never ran it. A preview database that already ran it keeps its old result; treat that as test data, not as a reason for a second migration.
+## Do not squash migrations that a preview database already ran
+- **Rule:** The database of a preview stays between the deploys of its PR. Deleting applied Drizzle folders and regenerating the same DDL under a new tag re-runs `CREATE UNIQUE INDEX` and fails with `42P07`. Keep the original folders, or make the replacement DDL idempotent (`IF NOT EXISTS`) like `clean_lyja` / `smart_nextwave`. Never squash unreleased history that a long-lived PR branch may already have applied. To fix a wrong data step in a migration that never reached `main`, you may edit that migration in place, because production never ran it. A preview database that already ran it keeps its old result; treat that as test data, not as a reason for a second migration.
 - **Category:** convention
 - **Date:** 2026-08-19 (in-place edit rule added 2026-10-12)
 - **Source:** slack-connector PR deploy (`connections_slack_team_id_uq` already exists); team lead decision on the PR 280 Workspace-link migration fix
@@ -56,3 +56,9 @@ Rules for Postgres: transactions, row-level security, query plans, migrations an
 - **Category:** database
 - **Date:** 2026-11-19
 - **Source:** CTX-1380: a cold knowledge search took 43 s in production after the full-text fix; team lead request
+
+## The shared `ctxpipe_app` role on the host Postgres
+- **Rule:** Do not change the password or the attributes of `ctxpipe_app` on the shared host Postgres (port 5433). The role belongs to the whole server, not to one database, and each worktree and each agent logs in with `ctxpipe_app:ctxpipe`. When migrate runs with a new `DATABASE_APP_PASSWORD`, it changes that password. Do not run it against this server. A rehearsal or a test that needs its own app role uses its own containers, its own role, or its own server.
+- **Category:** testing
+- **Date:** 2026-11-11
+- **Source:** team lead correction, after a cutover rehearsal (CTX-1217) reset the password and stopped the checks of other agents for one minute

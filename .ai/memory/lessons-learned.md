@@ -1,28 +1,10 @@
 # Lessons learned
 
-Highest-priority confirmed rules for agents. Migrated from former `patterns.md` (ADR-024).
+Confirmed rules for the whole repository. A rule that `AGENTS.md`, a skill, an ADR or a check already holds is not here.
 
-## Rules kept in agent instructions or ADRs
+## Rules of one component
 
-These lessons moved to the instructions that agents always read. Do not add them here again.
-
-| Rule | Where it is now |
-| --- | --- |
-| Do not pull one-off values to globals; environment variables only for deployment or operator values | Root [AGENTS.md](../../AGENTS.md) Code style (details: Environment variables below) |
-| US English and ASD-STE100; UI copy at about 80% strength | Root [AGENTS.md](../../AGENTS.md) Language |
-| Stay on the current feature branch; sub-agent models; plans and tickets go to Linear and durable knowledge to `.ai/memory/`, not root `docs/` | Root [AGENTS.md](../../AGENTS.md) Git branches, Sub-agent models, Public docs |
-| `pnpm dev`, `pnpm dev:infra`, `pnpm start`, portless | Root [AGENTS.md](../../AGENTS.md) Local development |
-| Tests fake the environment, not our modules; proof uses a real collaborator | Root [AGENTS.md](../../AGENTS.md) Testing and the [tdd skill](../../.agents/skills/tdd/SKILL.md) |
-| Markdown-only memory with capture skills | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) and [`.agents/rules/ai-memory.md`](../../.agents/rules/ai-memory.md) |
-| Memory capture hooks observe a person's prompt, a reply hook after the agent's reply only records that reply, and no hook runs at the start of a session; no capture hook continues a turn, and `finalize` is a retired no-op that prints `{}` | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) Consequences, the two 2026-12-01 amendments, the capture-event amendment of 2026-12-12 and the CTX-2224 amendment of 2026-12-21 |
-| `@hono/zod-openapi` routes, `/:orgSlug/api/v1`, `/.docs/openapi`, `@hono/mcp`, collocated Zod schemas, transactions, `db:generate` migrations | [apps/backend/AGENTS.md](../../apps/backend/AGENTS.md) |
-| Codesearch Kubernetes memory gate | [apps/codesearch/AGENTS.md](../../apps/codesearch/AGENTS.md) |
-| `rounded-md`, React Aria first, CSS-first responsive layout, selected chrome on the click, no shell remount | [apps/ui/AGENTS.md](../../apps/ui/AGENTS.md) |
-| Pierre for the Files pane | [ADR-040](decisions/ADR-040-pierre-files-pane-chrome.md) |
-| RLS with the `ctxpipe_app` role | [ADR-042](decisions/ADR-042-postgres-rls-app-role.md) |
-| Harness-agnostic agent setup: shared content in `.agents/` and `AGENTS.md`, thin per-harness adapters; an orchestrator app starts Claude and Codex agents; Cursor stays dormant | [ADR-055](decisions/ADR-055-harness-agnostic-agent-setup.md) and root [AGENTS.md](../../AGENTS.md) |
-
-The rules of one component are in a doc of that component:
+They are in a doc of that component:
 
 | Component | Doc |
 | --- | --- |
@@ -38,12 +20,12 @@ The rules of one component are in a doc of that component:
 
 ### Infrastructure networking (any provider)
 
-Read this when you set up or change a deployment: Railway production or previews, AWS through `@ctxpipe-ai/aws-cdk`, Docker Compose, or a new host.
+Read this when you set up or change a deployment: hosted ctxpipe (factory `machines/hosted`), a preview, AWS through `@ctxpipe/aws-cdk`, Docker Compose, or a new host.
 
-- **Internal calls use internal routes.** When one of our services calls another of our services, it uses the provider's private network address (for example `http://${{ui.RAILWAY_PRIVATE_DOMAIN}}:3002` on Railway, a VPC-internal address on AWS, the Compose service name in Docker). It never uses a public domain. A call through a public domain leaves the provider network and comes back through the edge: the provider bills it as egress, and it adds latency and a failure point. In October 2026 the PR 280 preview UI sent about 620 GB of public egress in one week for this reason.
+- **Internal calls use internal routes.** When one of our services calls another of our services, it uses the provider's private network address (a VPC-internal address on AWS, the Compose service name in Docker). It never uses a public domain. A call through a public domain leaves the provider network and comes back through the edge: the provider bills it as egress, and it adds latency and a failure point. In October 2026 the PR 280 preview UI sent about 620 GB of public egress in one week for this reason.
 - **Internal services have no public exposure.** Give a public domain, port or load balancer only to a service that users or outside systems must reach (today: the backend). Every other service (UI server, worker, codesearch, databases, Agent Vault) stays on the private network.
-- **Previews match production.** A preview environment uses the same internal routes and the same public exposure as production. Do not add a public domain to a preview service as a workaround. Each Railway environment has its own private network, so a private domain in a preview reaches that preview's service.
-- **Check after the first deploy.** Confirm that the private network is isolated per environment, and look at the egress metrics (`railway.network.tx` in HyperDX) after the first deploy.
+- **Previews match production.** A preview environment uses the same internal routes and the same public exposure as production. Do not add a public domain to a preview service as a workaround.
+- **Check after the first deploy.** Confirm that the private network is isolated per environment, and look at the egress metrics in HyperDX.
 
 ### No environment variable for a feature toggle or internal logic; only for values that differ by deployment or that operators must set
 - **Rule:** Use an environment variable only for a value that **differs by deployment** (dev, staging, production) or that **operators or customers must supply** (secrets, base URLs, resource limits for their infrastructure). Do **not** use one to toggle a **product feature** or **internal logic or defaults**; keep those in code or committed config. A public value that is not a secret (for example a JWKS endpoint) is a constant in code, unless an operator or tenant must supply it.
@@ -69,53 +51,17 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md
 
-### Architecture and tooling decisions are ADRs in .ai/memory/decisions, not repo adr folders
-- **Rule:** in `.ai/memory/decisions/` for major tooling and architecture decisions (single source of truth; no repo `adr/` directories)
-- **Category:** convention
-- **Date:** 2026-08-11
-- **Source:** migrated from patterns.md
-
 ### Fix a dependency's types with pnpm patch under patches/, never by editing node_modules
 - **Rule:** via `pnpm patch` under `patches/` (not editing node_modules directly)
 - **Category:** convention
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md
 
-### Every PR needs a changeset; changeset status fails when a package changed without one
-- **Rule:** PRs run `changeset status --since=origin/main` (release-bot PRs are skipped); it fails when a versionable workspace package changed without a changeset ([ADR-020](decisions/ADR-020-changeset-ci-guard-policy.md)). Authors and reviewers pick the package: `@ctxpipe/aws-cdk` for app or deploy work, otherwise the changed publishable package under `packages/*`. CI does not verify package names. Keep private runnable examples (for example `@ctxpipe/aws-cdk-self-host`) in `.changeset/config.json` `ignore`, so release PRs do not change their versions. Do not rely on release-bot commits to `main`: the `@ctxpipe/aws-cdk` build writes the image tag into `lib/pinned-service-image-tag.js` at build and publish time, and no commit holds the tag.
-- **Category:** convention
-- **Date:** 2026-08-11
-- **Source:** migrated from patterns.md (three entries)
-
-### The CLI is the unscoped ctxpipe package (npx ctxpipe) with explicit flags for agents and CI
-- **Rule:** publish the unscoped `ctxpipe` package from `packages/cli`; primary entry is **`npx ctxpipe`**; human path `npx ctxpipe init`; agent/CI uses explicit flags (`--org`, `--agents`/`--client`, `--scope`, `--non-interactive`, `--json`, `--base-url`, …). Setup auth prefers **OS keychain** via `@napi-rs/keyring`, with file fallback under `~/.config/ctxpipe/` when keyring is unavailable. Full flag list per command: `npx ctxpipe <cmd> --help` (commander.js).
-- **Category:** convention
-- **Date:** 2026-08-11
-- **Source:** migrated from patterns.md
-
-### Memory hook candidates that are file-read telemetry
-- **Rule:** Dismiss observe candidates whose excerpt is only `{file_path, content_length}` (or a glob/plan dump) of files already under `.ai/memory/` or `/opt/cursor/artifacts/plans/`. Those are Read-tool telemetry, not lessons. Do not copy them into `lessons-learned.md` or auto-write ADRs from hooks ([ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md)). Promote only user-confirmed facts via capture skills.
-- **Category:** convention
-- **Date:** 2026-08-19
-- **Source:** PR #267 audit session (25 false-positive lesson candidates)
-
 ### Put tests and stories next to the code they test under src/, no top-level test folders
 - **Rule:** Tests and stories are next to the code they test, under `src/`; there is no top-level `src/stories` or generic `src/test`. In `apps/ui`, use Vitest and Testing Library for logic and component tests, and Storybook for visual checks and exploration.
 - **Category:** convention
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md (three entries)
-
-### Railway PR preview UI is not production’s UI
-- **Rule:** `https://backend-pr-N.up.railway.app` can serve main even when Railway reports the PR UI image SUCCESS, because a production roll can overwrite the PR UI image (see below). The private domain is not the cause: each Railway environment has its own private network, so backend `UI_PROXY_URL=http://${{ui.RAILWAY_PRIVATE_DOMAIN}}:3002` reaches this PR's UI, as in production. Do not give the preview UI a public domain. A public `UI_PROXY_URL` sends each proxied page load out through the edge and back, which Railway bills as UI egress. Smoke-test by comparing the proxied `/assets/main-*.js` hash to `app.ctxpipe.ai` (identical hash = production leak) and grepping the **JS bundle** for a branch-only route (`ws/$workspaceSlug` / `_orgSlug.ws._workspaceSlug`, fixed-string `grep -Fq` in single quotes under `set -u`). Do **not** grep `/` HTML — TanStack SSR of `/` only serializes matched routes, so a correct PR UI fails that canary too. Separately: production Terraform `railway_service.source_image` is service-global; provider `Update()` runs `serviceConnect` + `redeployAllInstances` and overwrites every `pr-*` instance. Ignore `source_image` after create; roll images with environment-scoped GraphQL (`serviceInstanceUpdate` on production or `pr-N` only), then assert each `pr-*` ui/backend `source.image` is still `pr-N-*` (fail if it equals this production SHA or `latest`). Cursor Agent pushes often skip `pull_request` `synchronize`; PR Deploy and CI also run on `push` to the PR branch. **Do not `cancel-in-progress` PR Deploy** — cancelling the GH job leaves Railway still DEPLOYING; the next run times out on leftover rolls and never reaches the UI canary. Cancelled Actions ≠ cancelled Railway. Do not wrap the whole GraphQL deploy script in `nick-fields/retry` (that stacks a second `serviceInstanceDeployV2` on a still-DEPLOYING instance); retry GraphQL HTTP only; stop in-flight deployments before a new roll; treat serverless `SLEEPING` as success. Railway canvas image tags and Terraform plans for production `source_image` are not the preview. UI Nitro SSR must use runtime `AUTH_BASE_URL` (the preview backend origin), not Docker-baked `VITE_PUBLIC_API_URL=http://localhost:3000`.
-- **Category:** workflow
-- **Date:** 2026-08-22
-- **Source:** PR-280 served `main-D0MgC9_q.js` (same as app.ctxpipe.ai) after a streak of cancelled PR Deploys + production Deploy; HTML `ws/$workspaceSlug` canary cannot see the JS route tree
-
-### PR preview services sleep; check that first
-- **Rule:** On Railway `pr-N`, codesearch often sleeps minutes after boot, and GitHub ingest then fails (connection refused, job killed). The worker idle-exits after `OPENWORKFLOW_IDLE_EXIT_SECONDS` (180 on previews) with a clean shutdown, so `environment_status` still shows SUCCESS; proof of a restart is a **new deploy timestamp**. The backend wakes the worker with `serviceInstanceDeployV2` after an enqueue (`railway-wake.ts`); no new worker deploy means the job did not run. A sleeping backend can take about 12 s to accept a Slack event, which is past Slack's deadline, so wake the backend and the worker **before** you mention the bot. `worker-supervisor.ts` decides idle from `workflow_runs` / `step_attempts` in the worker's own OpenWorkflow namespace (`preview-pr-N`, through `openWorkflowNamespaceId`); a query pinned to `default` sees an idle system during ingests, and nothing wakes the worker again. When a preview looks paused, look for runs with `available_at` in the past and `worker_id` null before you suspect codesearch or FalkorDB. Do not call a failed status a connector bug before you check sleep.
-- **Category:** workflow
-- **Date:** 2026-09-17
-- **Source:** slack-connector PR-267 (codesearch stopped; worker idle-exit with no wake deploy); preview idle-exit while `repository-ingestion` runs sat unclaimed in a non-default namespace
 
 ### Telemetry attribution must come from auth, never from inbound headers
 - **Rule:** On public HTTP services, never copy user/org/actor/request attribution from inbound W3C `baggage` (or any client header) onto spans, logs, or jobs — derive it from the authenticated context only. Only private, internal-only services may read attribution from baggage set by our own callers. Span URLs must never include query strings, fragments, or credentials (tokens, device codes, OAuth `state` ride in query strings), and outgoing-fetch instrumentation should only create child spans under an existing server/job span.
@@ -147,29 +93,11 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Date:** 2026-10-07
 - **Source:** repository owner, after PR 280 CI took 45 minutes (ticket 18)
 
-### New test files cannot spy on owned code
-- **Rule:** CI (`scripts/ci/check-test-policy.mjs`, in the lint job) treats each new test file as proof. A proof must not call `vi.mock`, `vi.doMock` or `vi.spyOn` on code of this repository, and that includes a spy on a request logger. `vi.spyOn` is permitted only on `Date`, `Math`, `globalThis` and `console`. Under the backend Vitest setup, the context of an evlog `createLogger()` stays empty, so a log event is not a usable end point either. Assert a real result: a database row, a git commit, or an HTTP call that msw records. Before you push a new test, run `git fetch origin 7dfa6b93a5baedc3eb2c86dd1056662e89cace00 --no-tags && node scripts/ci/check-test-policy.mjs`.
-- **Category:** testing
-- **Date:** 2026-10-13
-- **Source:** PR 280 Slack webhook fix (#415): a log spy in a new integration test made the PR 280 CI fail
-
 ### Do not use git stash in parallel worktrees
 - **Rule:** All linked worktrees of this repository share one git stash stack. When several agents or people work in parallel worktrees, do not use `git stash` or `git stash pop`. A pop can apply the work of another worktree, and the result is a conflict on the wrong branch. Use a temporary WIP commit. If a stash entry is necessary, apply it by its commit hash (`git stash apply <sha>`), never by its position.
 - **Category:** tooling
 - **Date:** 2026-10-15
 - **Source:** PR 280 parallel agent work: a stash pop applied the work of one agent to the branch of another agent
-
-### CI secrets use plain names in GitHub environments
-- **Rule:** A CI secret keeps its plain name (for example `MODEL_PROVIDER_API_KEY`). Never add a prefix such as `PREVIEW_`. The GitHub environment decides which value a job reads. `workbench` is for checks, evals, proofs and live contracts that call outside services; it holds only spend-capped or test-scoped keys. `workbench-main` holds such keys for jobs that run only from main, and only `main` reaches it. `Production` is the production deploy. Do not add a new environment without a stated need. `scripts/ci/check-secret-jobs.mjs` enforces the rules.
-- **Category:** tooling
-- **Date:** 2026-10-18
-- **Source:** CTO decision for the PR preview secrets work; `workbench-main`: CTO decision of 2026-11-23 for CTX-1540
-
-### Linear has five statuses; "Waiting for human" means that a person must act, with a "Needs:" line
-- **Rule:** Team CTX uses five statuses: `Backlog`, `Todo`, `In Progress`, `Waiting for human` and `Done`. An agent moves a ticket to `Waiting for human` only when a person must act before the work can continue, with a last comment that starts with the line `Needs: <the action>` and a link. `.ai/agents/issue-tracker.md` (Status) says when to use each status. A ticket with no agent and no open PR that waits for an event outside the work (for example a date) goes to `Todo`, with a comment that says when to pick it up.
-- **Category:** workflow
-- **Date:** 2026-10-18
-- **Source:** CTO decision that changed the Linear workflow; the `Needs:` line and `Backlog` for a blocked ticket: CTO, 2026-12-10 (CTX-2055)
 
 ### Product descriptions follow the marketing positioning
 - **Rule:** Public text that describes the product (the README, docs introductions, launch text) uses the positioning of the marketing site. The source is `lib/positioning.ts` in the marketing site repository: the category, the problem, the steps, and the shipped and coming lists. Do not describe a coming item as shipped (for example, agents that record what they learn). Keep US English in this repository, although the marketing copy uses Australian English.
@@ -182,12 +110,6 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** workflow
 - **Date:** 2026-11-10
 - **Source:** CTO correction during the ADR-061 review rounds
-
-### The shared `ctxpipe_app` role on the host Postgres
-- **Rule:** Do not change the password or the attributes of `ctxpipe_app` on the shared host Postgres (port 5433). The role belongs to the whole server, not to one database, and each worktree and each agent logs in with `ctxpipe_app:ctxpipe`. When migrate runs with a new `DATABASE_APP_PASSWORD`, it changes that password. Do not run it against this server. A rehearsal or a test that needs its own app role uses its own containers, its own role, or its own server.
-- **Category:** testing
-- **Date:** 2026-11-11
-- **Source:** team lead correction, after a cutover rehearsal (CTX-1217) reset the password and stopped the checks of other agents for one minute
 
 ### Model calls go through TanStack AI's provider-neutral activities
 - **Rule:** Model calls go through TanStack AI's provider-neutral activities (chat, embed, decide) with a provider adapter; do not write a client for one provider's endpoint. Then an operator can change the provider with a setting, and our logic around a call (a hedge, a time limit, spans, cost) stays in one place. When an adapter cannot send a field that we need (for example the OpenRouter ZDR block), patch the adapter with a pnpm patch. Do not write a client of our own around it. Examples: `decideNoul` (decide), and the plane's text embeddings and image reading (`apps/backend/src/retrieval/services/planeModels.ts`: embed and chat, CTX-1733). When an adapter has an option that does not fit a call (for example a streamed answer), a small subclass of the adapter sets it, with a why-comment. The one exception is the visual critic: it keeps its own Jev client, because `decide()` has no Box question ([ADR-063](decisions/ADR-063-visual-critic-decides-with-jev.md), amendment 2026-11-26). Do not propose the Vercel AI SDK (`@ai-sdk/*`). OpenCode stays on v1 until `@tanstack/ai-opencode` supports v2.

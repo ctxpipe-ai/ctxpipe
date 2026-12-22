@@ -44,12 +44,6 @@ Rules for `apps/ui` that its [AGENTS.md](../AGENTS.md) does not hold.
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md
 
-## In host dev the UI runs under Turbo; read warnings in the Vite terminal, no Compose UI service
-- **Rule:** during host dev, UI runs under Turbo; rely on the Vite terminal for warnings (no separate Compose UI service)
-- **Category:** convention
-- **Date:** 2026-08-11
-- **Source:** migrated from patterns.md
-
 ## React data fetching (apps/ui):
 - **Rule:** Do **not** use `useEffect` for **data loading**. In general prefer **`useQuery`** from **TanStack Query** — especially when fetching from an **API or server**. In **rare** cases (e.g. configuration read directly from the **UI server runtime**), a **TanStack Router route loader** (optionally with **`createServerFn`**) is acceptable. `useEffect` is still for **non–data-loading** browser work (e.g. third-party SDK `init`, DOM subscriptions).
 - **Category:** convention
@@ -109,12 +103,6 @@ Rules for `apps/ui` that its [AGENTS.md](../AGENTS.md) does not hold.
 - **Category:** convention
 - **Date:** 2026-08-22
 - **Source:** workspace document-path 502 (files/tree 409 retried on SSR; connectors status 500 polled)
-
-## Prefer named Tailwind utilities over arbitrary values
-- **Rule:** Use the Tailwind scale (`tracking-tighter`, `p-2`, `text-sm`, `gap-3`). Write `tracking-[-0.5px]`, `text-[15px]`, or `p-[13px]` only when no named token is close.
-- **Category:** convention
-- **Date:** 2026-08-21
-- **Source:** user correction (Workspaces nav label tracking)
 
 ## The required story tag is not live GitHub or sandbox proof
 - **Rule:** Tagged Storybook `required` plays are the required deterministic UI journey ([ADR-045](../../../.ai/memory/decisions/ADR-045-required-recovery-ci.md)). They are not live GitHub App publish proof and not sandbox provider proof ([ADR-048](../../../.ai/memory/decisions/ADR-048-native-postgres-sandbox-ownership.md)).
