@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 Implement the work described by the user in the spec or tickets.
 
-Use Opus at medium effort for implementation sub-agents.
+Start implementation sub-agents in the Build role (root `AGENTS.md`, "Sub-agent models").
 
 Use /tdd where possible, at pre-agreed seams.
 

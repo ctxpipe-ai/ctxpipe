@@ -17,4 +17,4 @@ Hono + OpenAPI + MCP, Drizzle, TanStack + React Aria, Better Auth, Zoekt, git-na
 
 ## Models
 
-Simplicity review runs on Opus at high effort. Implementation and explore run on Opus at medium effort.
+An audit runs in the Lead role. Implementation and exploration run in the Build role (root `AGENTS.md`, "Sub-agent models").
