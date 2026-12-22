@@ -57,7 +57,7 @@ entries.
 ## Format
 
 \`\`\`md
-### <short title>
+### <the rule itself, in the words of the task where it applies>
 - **Rule:** …
 - **Category:** convention | correction | workflow
 - **Date:** YYYY-MM-DD
@@ -173,7 +173,7 @@ rg -i "keyword" .ai/memory --glob '*.md' --glob '!events/**'
 
 After closing candidates, reply with one short sentence naming only what was learned (for example: Learned to keep UI copy in US English).
 If nothing was promoted, say nothing about what was learned.
-When the digest counts personal lines, also tell the person in one sentence how many wait, and that \`memory capture digest\` names their file.
+When the digest counts personal lines, also tell the person in one sentence how many wait, and that \`npx -y ctxpipe memory capture digest\` names their file.
 Omit dismissals, candidate ids, and unchanged files or stores.
 `
 
@@ -259,7 +259,7 @@ Include the \`.ai/memory/\` change in the commit for the work it came from.
 
 After closing candidates, reply with one short sentence naming only what was learned (for example: Learned to keep UI copy in US English).
 If nothing was promoted, say nothing about what was learned.
-When the digest counts personal lines, also tell the person in one sentence how many wait, and that \`memory capture digest\` names their file.
+When the digest counts personal lines, also tell the person in one sentence how many wait, and that \`npx -y ctxpipe memory capture digest\` names their file.
 Omit dismissals, candidate ids, and unchanged files or stores.
 `
 
@@ -306,6 +306,11 @@ Write only the supported text.
    without an exception what the new rule allows, change that source so that the
    sources agree. The narrower rule wins: add the exception to the broader rule, or
    correct the older rule. Do not add a second rule that contradicts it.
+   A new rule never loosens a guardrail. When the older rule limits what an agent
+   may do without a person (merges, pushes, credentials, secrets, customer data,
+   outside calls, or the rules of review and of the critics), do not change that
+   rule and do not write the new one. Name the conflict in your report. In a digest
+   review, leave that candidate open. Do not ask the person.
 3. **Write the entry.** Append it to \`.ai/memory/lessons-learned.md\` (Rule /
    Category / Date / Source), or to the component doc of step 1. Write the heading as
    the rule itself, with the words of the task where it applies (for example "No
@@ -464,4 +469,23 @@ Episodic session summaries. Naming: \`YYYY-MM-DD-topic.md\`.
 
 | Date | Topic | File |
 |------|-------|------|
+`
+
+/** The lessons seed of CLI 0.3.0 to 0.5.x, whose heading was a short title, not the rule. */
+export const LESSONS_SEED_0_3 = `# Lessons learned
+
+Highest-priority, user-confirmed rules for agents. Prefer short, enforceable
+entries.
+
+## Format
+
+\`\`\`md
+### <short title>
+- **Rule:** …
+- **Category:** convention | correction | workflow
+- **Date:** YYYY-MM-DD
+- **Source:** session / user / PR
+\`\`\`
+
+## Entries
 `

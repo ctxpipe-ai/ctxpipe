@@ -47,5 +47,5 @@ rg -i "keyword" .ai/memory --glob '*.md' --glob '!events/**'
 
 After closing candidates, reply with one short sentence naming only what was learned (for example: Learned to keep UI copy in US English).
 If nothing was promoted, say nothing about what was learned.
-When the digest counts personal lines, also tell the person in one sentence how many wait, and that `memory capture digest` names their file.
+When the digest counts personal lines, also tell the person in one sentence how many wait, and that `bash .agents/hooks/memory-capture.sh memory capture digest` names their file.
 Omit dismissals, candidate ids, and unchanged files or stores.

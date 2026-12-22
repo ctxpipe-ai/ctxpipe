@@ -154,3 +154,21 @@ test("Security runs on a diff that touches only agent instruction text", () => {
     ".agents/skills/code-review/critics.json",
   ])
 })
+
+test("Security runs on a diff that touches only the doc of a component, but not on a changeset alone", () => {
+  // The capture-lesson skill writes the rule of one component to its
+  // README.md or to a doc that its AGENTS.md links (CTX-2230, CTX-2247).
+  assertSecurityRunsOn([
+    "README.md",
+    "packages/cli/README.md",
+    "apps/ui/DESIGN.md",
+    "packages/orgbench/RUNNER.md",
+    ...files.filter(
+      (file) => file.endsWith(".md") && !file.startsWith(".changeset/"),
+    ),
+  ])
+  const { triggers } = critic("security")
+  assert.ok(
+    !triggers.some((trigger) => matchesGlob(".changeset/a-fix.md", trigger)),
+  )
+})

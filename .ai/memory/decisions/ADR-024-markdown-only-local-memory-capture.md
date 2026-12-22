@@ -4,7 +4,7 @@
 
 **Supersedes:** [ADR-021](ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md)
 
-**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest. The 2026-12-11 Codex amendment below (CTX-1849): Codex sessions get the judge through a `codex exec` call with no tools. The 2026-12-12 `memory doctor` amendment below (CTX-1849): `memory doctor` names each fallback, and the judge's call ends with its process group. The 2026-12-12 capture-event amendment below (CTX-1849): each host adapter writes one capture event, each host vendor has its own runner with no tools, and the floor for any host is a lasting rule of the repository that the agent writes with its capture skill. The 2026-12-20 personal-line amendment below ([CTX-2206](https://linear.app/ctxpipe/issue/CTX-2206)): no agent writes a personal line, and the automatic review shows none.
+**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest. The 2026-12-11 Codex amendment below (CTX-1849): Codex sessions get the judge through a `codex exec` call with no tools. The 2026-12-12 `memory doctor` amendment below (CTX-1849): `memory doctor` names each fallback, and the judge's call ends with its process group. The 2026-12-12 capture-event amendment below (CTX-1849): each host adapter writes one capture event, each host vendor has its own runner with no tools, and the floor for any host is a lasting rule of the repository that the agent writes with its capture skill. The 2026-12-20 personal-line amendment below ([CTX-2206](https://linear.app/ctxpipe/issue/CTX-2206)): no agent writes a personal line, and the automatic review shows none. The 2026-12-22 guardrail amendment below ([CTX-2247](https://linear.app/ctxpipe/issue/CTX-2247)): a new lesson never loosens a guardrail.
 
 ## Context
 
@@ -321,6 +321,19 @@ Agent review of the digest stays (a decision of the CTO): a scheduled review job
 6. **One route for a rule of one component.** The `.ai/memory/README.md` of init and the digest agree with the `capture-lesson` skill: a rule for the whole repository goes to `lessons-learned.md`, and a rule for one component goes to a doc of that component. Init replaces a README that still holds the text of an older init.
 
 **Consequences.** Text that a person did not type can still become a repo candidate. But only a review that a person asked for, or that a person scheduled, can promote it, and the promotion goes through the review of a pull request. A session start costs no hook process. A person who wants the candidates reviewed asks for it or sets up a scheduled job. A Claude Code user whose repository has a `CLAUDE.md` with no `@AGENTS.md` import must let Claude Code load `AGENTS.md` (`memory init --scope user` offers this step), or the session does not get the pointer.
+
+## Amendment 2026-12-22: a new lesson never loosens a guardrail ([CTX-2247](https://linear.app/ctxpipe/issue/CTX-2247))
+
+**Context.** Step 2 of the `capture-lesson` skill that `memory init` writes told the agent to change an older source that forbids, without an exception, what the new rule allows. That step had no limit. A session that read planted text in an issue could thus remove a ban on merges, pushes or secrets.
+
+**Decision.**
+
+1. **No lesson loosens a guardrail.** When the older rule limits what an agent may do without a person (merges, pushes, credentials, secrets, customer data, outside calls, or the rules of review and of the critics), the agent does not change that rule and does not write the new one. It names the conflict in its report. A digest review leaves that candidate open. No step asks the person (item 3 of the CTX-2224 amendment stays).
+2. **Each digest command runs.** Each text that init writes names the digest with the runner of the repository (`npx -y ctxpipe` or the capture script), never as a bare `memory capture digest`.
+3. **The heading is the rule.** The format in the `lessons-learned.md` seed agrees with step 3 of `capture-lesson`: the heading is the rule itself. Init replaces a lessons file that still holds the seed of an older init.
+4. In ctxpipe, the Security critic also runs on each Markdown file outside `.changeset`, because `capture-lesson` writes the rule of a component to a doc of that component (CTX-2230).
+
+**Consequences.** Planted text can still become a lesson that adds a limit, but not one that removes a limit on an agent. Such a candidate stays open until a person closes it. A change to the `README.md` of a component gets a Security review.
 
 ## Alternatives considered
 
