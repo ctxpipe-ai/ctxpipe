@@ -22,8 +22,9 @@
  * - The lifecycle sweep (`sweepAgentTasks`, each minute) stops each agent
  *   task with no row, each `starting` row after 5 minutes, and each claimed
  *   task that stopped, whose handoff has no record after its deadline, or
- *   whose session reached 8 hours. It fails the session of each such
- *   claimed row.
+ *   whose session reached 8 hours. It also stops a claimed task whose
+ *   session no sandbox row names after 5 minutes and whose channel does not
+ *   answer. It fails the session of each such claimed row.
  *
  * A `failing` row stays until its four cleanup steps (the vault, the
  * config, the channel and the task) succeeded. Each sweep runs them again
@@ -849,6 +850,8 @@ async function sweepStep(name: string, work: () => Promise<void>) {
  *    stopped after its move.
  * 2. Stop the `starting` tasks after their time limit and the tasks with no
  *    row.
+ * 3. Delete the old waits, and the old channel rows whose session has no
+ *    task.
  *
  * Each step, each row and each batch of `DescribeTasks` runs also when
  * another one fails.

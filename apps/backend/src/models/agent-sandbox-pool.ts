@@ -24,7 +24,8 @@ import { generateObjectId } from "../lib/id.js"
 /**
  * The rows of the pool of the nitro sandbox provider (ADR-082, decision 2).
  * The rows hold no organization, so each statement is a short statement on
- * the system database, outside each org transaction.
+ * the system database, outside each org transaction. Only
+ * `markPoolSessionRecorded` runs in one: the transaction of the sandbox row.
  */
 export type PoolTask = typeof agentSandboxPoolTasks.$inferSelect
 

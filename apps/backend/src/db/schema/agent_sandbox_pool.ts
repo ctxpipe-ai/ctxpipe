@@ -49,7 +49,9 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
   }),
   /**
    * When a sandbox row of an organization first named the session, written
-   * in the transaction of that row. Null while the sandbox is created.
+   * in the transaction of that row. Null while the sandbox is created. The
+   * sweep asks only the channels of sessions with no record: a short fault of
+   * a channel must not end a session in use.
    */
   recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "date" }),
   /**
