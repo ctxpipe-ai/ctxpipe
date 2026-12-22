@@ -592,6 +592,20 @@ const busyIngestion = workspaceIngestionHandlers({
 })
 
 /**
+ * Stops the clock at the time that `busyIngestion` counts from. Each run shows
+ * its seconds, so with a clock that runs, the screenshot shows the time that
+ * the play took. Returns the function that starts the clock again.
+ */
+const busyIngestionNow = Date.now()
+function stopClockOfBusyIngestion() {
+  const realDateNow = Date.now
+  Date.now = () => busyIngestionNow
+  return () => {
+    Date.now = realDateNow
+  }
+}
+
+/**
  * Settings pane of a Workspace. Each source shows its live work in its own row:
  * the word of the run that is the furthest, and its time. The "3 runs" list of
  * one source is open, with the stage, the count, and the wait reason of each
@@ -634,6 +648,7 @@ export const LiveWorkInSources = meta.story({
         { id: "con_li", type: "linear", displayName: "Acme Linear" },
       ]),
     )
+    return stopClockOfBusyIngestion()
   },
 })
 
@@ -672,6 +687,7 @@ export const SourceProblemsNeedYou = meta.story({
         { id: "con_li", type: "linear", displayName: "Acme Linear" },
       ]),
     )
+    return stopClockOfBusyIngestion()
   },
 })
 

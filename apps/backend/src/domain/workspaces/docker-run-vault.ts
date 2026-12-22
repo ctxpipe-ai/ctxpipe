@@ -14,7 +14,9 @@ import {
   openRunVault,
   type RunVault,
   type RunVaultRule,
+  runVaultName,
   setRunVaultRules,
+  setUnmatchedHostPolicy,
 } from "./agent-vault.js"
 import { GITHUB_PENDING_GUARD } from "./chat-runtime.js"
 import type { WorkspaceRevision } from "./revision.js"
@@ -225,6 +227,10 @@ export async function openDockerRunVault(input: {
  * `endRules` replaces them with none. The session vault never holds the
  * channel rule. Before `bind`, the rules wait in this object. The GitHub rules come on first use, as in a lazy
  * {@link openDockerRunVault}.
+ *
+ * On self-host, the vault also forwards the hosts that no rule names, as
+ * with Docker, but only from `bind` to `endRules`: between two turns, a
+ * process that a turn left reaches nothing.
  */
 export function nitroTurnVault(input: {
   orgId: string
@@ -243,9 +249,23 @@ export function nitroTurnVault(input: {
   const write = () => {
     const session = sessionId
     if (!session) return Promise.resolve()
-    const next = writes.then(() =>
-      setRunVaultRules(access, session, [...rules.values()], { replace: true }),
-    )
+    const next = writes.then(async () => {
+      // Each write runs also when the other one fails.
+      const results = await Promise.allSettled([
+        setRunVaultRules(access, session, [...rules.values()], {
+          replace: true,
+        }),
+        access.hosted?.selfHost
+          ? setUnmatchedHostPolicy(
+              access,
+              runVaultName(session),
+              ended ? "deny" : "passthrough",
+            )
+          : undefined,
+      ])
+      for (const result of results)
+        if (result.status === "rejected") throw result.reason
+    })
     writes = next.catch(() => undefined)
     return next
   }
@@ -263,7 +283,7 @@ export function nitroTurnVault(input: {
       await write().catch((error: unknown) =>
         log.warn({
           step: "agent-vault-turn-close",
-          message: `Removing the rules of a turn from its session vault failed: ${String(error)}`,
+          message: `Closing the session vault of a turn failed: ${String(error)}`,
         }),
       )
     })()

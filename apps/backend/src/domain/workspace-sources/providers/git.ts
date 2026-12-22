@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { isSelfHost } from "../../../config/self-host.js"
 import { normalizeWorkspaceRepositoryUrl } from "../../workspaces/slug.js"
 import { githubRepositoryUrls } from "./github.js"
 import type { SourceScopeDefinition } from "./scope.js"
@@ -11,7 +12,7 @@ import type { SourceScopeDefinition } from "./scope.js"
  * cloned it with no token. A source file `sources/git/<host>/<name>.md`
  * links it to a Workspace.
  *
- * This module imports only `zod` and the URL normalizer, so the UI can
+ * This module imports only `zod` and pure functions, so the UI can
  * import it too. The DNS check of the host is in the backend
  * (`services/git/plain-git-remote.ts`).
  */
@@ -62,9 +63,8 @@ const PRIVATE_NAME_SUFFIXES = [
 type PlainGitDeployment = "hosted" | "self-host"
 
 /**
- * The deployment mode of the plain git URL policy. Only
- * `SANDBOX_PROVIDER=docker` is self-host. Spaces around the value are
- * removed, as `lockedSandboxProvider` does. Each other value
+ * The deployment mode of the plain git URL policy (`isSelfHost`): Docker, or
+ * nitro in the stack of a customer. Each other value of `SANDBOX_PROVIDER`
  * (`agentcore`, `unsandboxed`, or no value) gets the strict rule of hosted.
  * The UI has no `process`, so this function gives the strict rule there.
  * The UI does not use it to judge a plain git URL: the UI has no editor
@@ -74,7 +74,7 @@ type PlainGitDeployment = "hosted" | "self-host"
 export function plainGitDeployment(
   env: Record<string, string | undefined> = globalThis.process?.env ?? {},
 ): PlainGitDeployment {
-  return env.SANDBOX_PROVIDER?.trim() === "docker" ? "self-host" : "hosted"
+  return isSelfHost(env) ? "self-host" : "hosted"
 }
 
 /** What a plain git URL may use. */
@@ -94,7 +94,7 @@ export type PlainGitUrlPolicy = {
  * - Hosted: HTTPS, the default port, and a public host only. The host must
  *   not be an IP address or a private name, and each of its addresses must
  *   be public.
- * - Self-host (Docker): the customer runs ctxpipe inside its own network, as
+ * - Self-host: the customer runs ctxpipe inside its own network, as
  *   on main. A URL may use `http://`, another port, an IP address, a
  *   private name, and a host with private addresses. The host must not
  *   resolve to a cloud metadata or link-local address (169.254.0.0/16,

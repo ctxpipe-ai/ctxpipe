@@ -117,6 +117,58 @@ it(
   },
 )
 
+it.each([
+  {
+    selfHost: undefined,
+    error: "Hosted sandboxes need a GitHub Workspace repository",
+  },
+  // The turn passes the GitHub rule, and stops when it opens its sandbox.
+  { selfHost: "true", error: "workspace chat prepare failed" },
+])(
+  "needs a GitHub connection on nitro, but not with CTXPIPE_SELF_HOST=$selfHost",
+  { timeout: 30_000 },
+  async ({ selfHost, error }) => {
+    await withNativeChatFixture(async (f) => {
+      for (const [name, value] of Object.entries({
+        SANDBOX_PROVIDER: "nitro",
+        CTXPIPE_SELF_HOST: selfHost,
+        AGENT_SANDBOX_CLUSTER: "agent",
+        AGENT_SANDBOX_TASK_DEFINITION:
+          "arn:aws:ecs:us-west-2:123456789012:task-definition/agent:1",
+        AGENT_SANDBOX_BUCKET: "agent-config",
+        AGENT_SANDBOX_CAPACITY_PROVIDER: "agent",
+        AGENT_SANDBOX_SUBNET: "subnet-1",
+        AGENT_SANDBOX_SECURITY_GROUP: "sg-1",
+        // No Agent Vault answers here.
+        AGENT_VAULT_ADDR: "http://127.0.0.1:1",
+        AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+        SANDBOX_CALLBACK_HOST: "backend.ctxpipe.test",
+      }))
+        vi.stubEnv(name, value)
+      try {
+        const result = await warmTanstackWorkspaceChat({
+          conversationId: f.conversationId,
+          orgId: f.orgId,
+          orgSlug: f.orgSlug,
+          workspaceId: f.workspaceId,
+          desiredUrl: f.directory,
+          desiredSha: f.sha,
+          defaultBranch: "main",
+          writeStatus: "read_only",
+          prompt: "prepare",
+        })
+        expect(result).toEqual({
+          ok: false,
+          status: 503,
+          error: expect.stringContaining(error),
+        })
+      } finally {
+        vi.unstubAllEnvs()
+      }
+    })
+  },
+)
+
 it.each(["agentcore", "docker"] as const)(
   "fails closed for unavailable locked %s without sandbox allocation",
   { timeout: 30_000 },

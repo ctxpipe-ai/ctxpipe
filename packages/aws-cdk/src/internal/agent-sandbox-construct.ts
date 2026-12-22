@@ -262,7 +262,6 @@ export function addAgentBrokerSettings(
     AGENT_SANDBOX_CLUSTER: target.tasks.cluster.clusterName,
     AGENT_SANDBOX_CAPACITY_PROVIDER: target.tasks.capacityProviderName,
     AGENT_SANDBOX_TASK_DEFINITION: target.tasks.taskDefinitionArn,
-    AGENT_SANDBOX_TASK_FAMILY: target.tasks.taskFamily,
     AGENT_SANDBOX_SUBNET: target.network.taskSubnetId,
     AGENT_SANDBOX_SECURITY_GROUP:
       target.network.taskSecurityGroup.securityGroupId,

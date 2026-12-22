@@ -216,7 +216,6 @@ describe("the brokers of the agent tasks", () => {
         },
         // The Ref of a task definition is its ARN with the revision.
         AGENT_SANDBOX_TASK_DEFINITION: { Ref: id },
-        AGENT_SANDBOX_TASK_FAMILY: properties.Family,
         AGENT_SANDBOX_SUBNET: {
           Ref: ref("CtxPipeAgentSandboxNetworkSubnet", "AWS::EC2::Subnet"),
         },

@@ -19,7 +19,7 @@ import {
   insertGithubConnection,
   stubGithubApp,
 } from "../../test/ingest-github.js"
-import { runVaultName } from "./agent-vault.js"
+import { agentVaultAccess, runVaultName } from "./agent-vault.js"
 import { nitroTurnVault } from "./docker-run-vault.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
 import { attachProviderSandbox } from "./sandbox-provider.js"
@@ -107,9 +107,20 @@ const root = (id: string) => ({
   },
 })
 
-const turnVault = () =>
-  nitroTurnVault({
-    access: { address, ownerPassword: async () => "owner-password" },
+const turnVault = (selfHost?: string) => {
+  const access = agentVaultAccess({
+    AGENT_VAULT_ADDR: address,
+    AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+    SANDBOX_PROVIDER: "nitro",
+    SANDBOX_CALLBACK_HOST: "backend.test",
+    CTXPIPE_SELF_HOST: selfHost,
+  })
+  if (!access?.hosted) throw new Error("No access")
+  return nitroTurnVault({
+    access: {
+      ...access,
+      hosted: { ...access.hosted, lookup: async () => ["93.184.215.14"] },
+    },
     orgId,
     conversationId: crypto.randomUUID(),
     label: `clone:${crypto.randomUUID()}`,
@@ -122,6 +133,7 @@ const turnVault = () =>
       access: "read",
     },
   })
+}
 
 const lastWrite = () => vault.writes.at(-1)
 
@@ -194,6 +206,24 @@ describe("the rules of a nitro turn in the session vault", () => {
     await next.close()
   })
 
+  it("forwards the hosts that no rule names only on self-host, and only while the turn runs", async () => {
+    const run = async (selfHost?: string) => {
+      vault.policies.length = 0
+      const turn = turnVault(selfHost)
+      await turn.bind("session-policy")
+      const during = vault.policies.at(-1)
+      await turn.close()
+      return { during, after: vault.policies.at(-1) }
+    }
+    const name = runVaultName("session-policy")
+    expect(await run("true")).toEqual({
+      during: { vault: name, policy: "passthrough" },
+      after: { vault: name, policy: "deny" },
+    })
+    // Hosted: the session vault keeps the `deny` that it opened with.
+    expect(await run()).toEqual({ during: undefined, after: undefined })
+  })
+
   it("ends a new session whose rules cannot be written: no task stays claimed with no owner", async () => {
     const turn = turnVault()
     events.length = 0
@@ -218,7 +248,10 @@ describe("a detached nitro session", () => {
   it("gives no handle for a session with no claimed pool task", async () => {
     vi.stubEnv("SANDBOX_PROVIDER", "nitro")
     vi.stubEnv("AGENT_SANDBOX_CLUSTER", "agent")
-    vi.stubEnv("AGENT_SANDBOX_TASK_FAMILY", "agent")
+    vi.stubEnv(
+      "AGENT_SANDBOX_TASK_DEFINITION",
+      "arn:aws:ecs:us-west-2:123456789012:task-definition/agent:1",
+    )
     vi.stubEnv("AGENT_SANDBOX_BUCKET", "agent-config")
     vi.stubEnv("AGENT_SANDBOX_CAPACITY_PROVIDER", "agent")
     vi.stubEnv("AGENT_SANDBOX_SUBNET", "subnet-agent")
