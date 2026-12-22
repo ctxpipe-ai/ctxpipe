@@ -107,6 +107,18 @@ function notionIdKey(id: string): string {
   return id.replaceAll("-", "").toLowerCase()
 }
 
+/**
+ * The repository URL that the path of a GitHub pull request or issue of the
+ * mirror names, else null. The name goes into the URL as it is: a
+ * normalization makes the URL of `acme/shop` from `acme/shop#notes`.
+ */
+export function githubMirrorRepository(path: string): string | null {
+  const name = /^github\/(?:issues|pulls)\/([^/]+\/[^/]+)\/[^/]+$/.exec(
+    path,
+  )?.[1]
+  return name ? `https://github.com/${name.toLowerCase()}` : null
+}
+
 /** `notion:<id>` for a Notion page URL, else null. */
 export function parseNotionPageUrl(rawUrl: string): string | null {
   let url: URL

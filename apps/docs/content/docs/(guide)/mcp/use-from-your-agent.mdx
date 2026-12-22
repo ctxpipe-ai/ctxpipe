@@ -1,9 +1,9 @@
 ---
 title: Use ctxpipe from your agent
-description: The seven read-only ctxpipe MCP tools, the loop "ask, open, follow" that an agent uses, and how organizations and Workspaces work.
+description: The eight read-only ctxpipe MCP tools, the loop "ask, open, follow" that an agent uses, and how organizations and Workspaces work.
 ---
 
-The ctxpipe MCP gives a coding agent seven read-only tools. The agent does the
+The ctxpipe MCP gives a coding agent eight read-only tools. The agent does the
 reasoning and drives the search. ctxpipe returns facts with stable refs. It
 does not write an answer. `search_knowledge` and `follow_links` use an embedding
 model to find matches, and a model also ranks the results. See [How ctxpipe uses models](/docs/resources/data-processing#how-ctxpipe-uses-models).
@@ -48,8 +48,28 @@ time that it connects.
 Code in the linked repositories is a second entry to the same loop: call
 `search_code`, then `read_file`.
 
-`search_knowledge`, `read_file`, and `search_code` load when the session
-starts. A client loads the other tools when the agent needs them.
+`search_knowledge`, `read_file`, `search_code`, and `file_history` load when
+the session starts. A client loads the other tools when the agent needs them.
+
+## Before you change a file
+
+Call `file_history` with the path of the file. It gives the pull requests that
+changed the file, newest first, also the ones that were closed without a merge.
+Each one has the start of its description, and the issues, chat threads, and
+docs that it links to. `git blame` gives the commit. This gives the reason, and
+the attempts that the team dropped. It also works for the repository that you
+have open.
+
+- A path is relative to the repository root. A folder gives the pull requests
+  that changed a file in it.
+- Name the `repository` when more than one repository of the Workspace has the
+  path.
+- When a merged pull request renamed the file, the list continues with the old
+  path.
+- ctxpipe mirrors closed pull requests: the newest 200 of a repository when you
+  link it, and each one that closes later. It keeps at most 2,000 changed files
+  of each. A file that no mirrored pull request changed gives a `noHistory`
+  line. An `incomplete` line says when the list can miss a change.
 
 ## Verify a source and correct it
 
@@ -73,6 +93,7 @@ check the cited revision.
 | `read_file` | Opens up to 8 knowledge files or repository files by ref. Each knowledge file also lists up to 8 linked items. | `refs` (or `ref`), `startLine`, `endLine` (only with one ref) |
 | `list_files` | Lists the folders and files of a Workspace repository or a linked repository. | `repository`, `path`, `depth`, `glob` |
 | `follow_links` | From an issue, a pull request, a thread, or a doc, finds what it links to and what links to it, ranked by a question. | `seeds`, `query`, `intent`, `excludePredicates`, `excludeKinds` |
+| `file_history` | Finds the pull requests that changed a file or a folder, merged or closed without a merge, each with its reason and its linked items. | `path`, `repository`, `workspace` |
 
 Each tool has the read-only hint. The tools never change your data. The
 `structural` mode of `search_code` needs `language`. For `follow_links`,

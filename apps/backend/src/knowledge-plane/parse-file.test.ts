@@ -243,4 +243,75 @@ describe("parseKnowledgeFile", () => {
     expect(parse("AGENTS.md", "# Agents\n")).toEqual({ kind: "none" })
     expect(parse("img/d.png", "")).toEqual({ kind: "none" })
   })
+
+  it("bounds the file changes of a pull request file that a person wrote", () => {
+    const changesOf = (repository: string, files: unknown[]) => {
+      const parsed = parse(
+        "github/pulls/acme/shop/1--1.md",
+        `---\n${stringify({
+          source: "github",
+          type: "pull_request",
+          repository,
+          merged: true,
+          createdAt: "2026-01-01T00:00:00Z",
+          mergedAt: "2026-01-02T00:00:00Z",
+          files,
+        })}---\n# A\n`,
+      )
+      return parsed.kind === "unit" ? parsed.fileChanges : null
+    }
+    const file = { path: "a.ts", status: "modified" }
+    expect(changesOf("acme/shop", [file])).toHaveLength(1)
+    expect(changesOf(`acme/${"x".repeat(5_000)}`, [file])).toEqual([])
+    expect(
+      changesOf("acme/shop", [
+        { path: "x".repeat(5_000), status: "modified" },
+        { path: "b.ts", status: "x".repeat(5_000) },
+      ]),
+    ).toEqual([])
+    // The files up to the limit of the mirror, and the mark of the limit.
+    const paths = changesOf(
+      "acme/shop",
+      Array.from({ length: 3_000 }, () => ({ ...file })),
+    )?.map(({ path }) => path)
+    expect(paths).toHaveLength(2_001)
+    expect(paths?.at(-1)).toBe("")
+  })
+
+  it("takes file changes only from the mirror file of a pull request of the same repository", () => {
+    const changesAt = (path: string, repository = "acme/shop") => {
+      const parsed = parse(
+        path,
+        `---\n${stringify({
+          kind: "PullRequest",
+          type: "pull_request",
+          repository,
+          merged: true,
+          mergedAt: "2026-01-02T00:00:00Z",
+          files: [{ path: "a.ts", status: "modified" }],
+        })}---\n# A\n`,
+      )
+      return parsed.kind === "unit" ? parsed.fileChanges.length : null
+    }
+    expect(changesAt("github/pulls/acme/shop/1--1.md")).toBe(1)
+    // An old mirror folder has the mixed case of GitHub.
+    expect(changesAt("github/pulls/Acme/Shop/1--1.md")).toBe(1)
+    for (const path of [
+      "notes/pull.md",
+      "github/pulls/acme/web/1--1.md",
+      "github/pulls/acme/shop/notes/1--1.md",
+      "github/issues/acme/shop/1.md",
+      "github/pulls/acme/shop/notes.md",
+      // The normalization of a URL drops these parts of a name.
+      "github/pulls/acme/shop#notes/1--1.md",
+      "github/pulls/acme/shop?notes/1--1.md",
+      "github/pulls/acme/shop.git/1--1.md",
+    ])
+      expect(changesAt(path), path).toBe(0)
+    for (const folder of ["acme/shop", "acme/shop.git"])
+      expect(
+        changesAt(`github/pulls/${folder}/1--1.md`, "acme/shop.git"),
+        folder,
+      ).toBe(0)
+  })
 })

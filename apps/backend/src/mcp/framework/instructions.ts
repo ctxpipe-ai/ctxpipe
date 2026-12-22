@@ -36,6 +36,7 @@ export const INSTRUCTION_RULES = [
   "2. read_file opens the rest of a long unit, or a linked item (several refs in one call).",
   "3. Each result lists its linked items. follow_links finds more.",
   "4. search_code finds code in the linked repositories.",
+  "5. file_history gives the pull requests and the discussion behind a file. Use it before you change the file.",
   "Read the code of the repository that you have open with your own tools, because ctxpipe serves the default branch. Its issues, pull requests, discussions and decisions are here.",
   "Send independent calls in parallel. Cite the refs that you used.",
   `How to use ctxpipe: ${DOCS_URL}/llms.txt`,

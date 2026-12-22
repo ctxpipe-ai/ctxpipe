@@ -76,10 +76,10 @@ Workspace chat is stock TanStack (`useChat` + persistence + sandbox) against git
 ## MCP and product interfaces
 
 - REST routes are organization-scoped under `/:orgSlug/api/v1`.
-- The product MCP is a Streamable HTTP endpoint at `/mcp`. It has seven
+- The product MCP is a Streamable HTTP endpoint at `/mcp`. It has eight
   read-only tools (`list_workspaces`, `search_knowledge`, `search_code`,
-  `find_symbol`, `read_file`, `list_files`, `follow_links`); `ctx_advisor` is
-  removed. Humans default to OAuth: a grant holds a set of organizations that
+  `find_symbol`, `read_file`, `list_files`, `follow_links`, `file_history`);
+  `ctx_advisor` is removed. Humans default to OAuth: a grant holds a set of organizations that
   the user ticks at consent and edits on Connected apps. Each call reads one
   organization: it names it with the `org` argument, or leaves `org` out
   when the connection has one organization; the `?orgSlug=` URL parameter is

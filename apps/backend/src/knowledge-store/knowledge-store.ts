@@ -43,6 +43,7 @@ export const KNOWLEDGE_TABLES = [
   "relations",
   "relations_in",
   "doc_refs",
+  "file_changes",
   "image_texts",
   "trees",
 ] as const
@@ -70,6 +71,7 @@ export const NO_KNOWLEDGE_ROWS: Readonly<PurgeCounts> = {
   relations: 0,
   relations_in: 0,
   doc_refs: 0,
+  file_changes: 0,
   image_texts: 0,
   trees: 0,
 }
@@ -193,6 +195,36 @@ export type DocumentRows = {
   relations: FileRelation[]
   /** The reference keys that the document states for itself. Absent: none. */
   refKeys?: string[]
+  /** The files that a pull request changed. Absent: none. */
+  fileChanges?: FileChange[]
+}
+
+/** One file that a mirrored pull request changed. */
+export type FileChange = {
+  /** The normalized URL of the repository. */
+  repository: string
+  /** Empty: the file list of the pull request stops at the limit of the mirror. */
+  path: string
+  /** `added`, `modified`, `removed`, `renamed`, … (GitHub). */
+  status: string
+  /** The old path of a renamed or copied file, else empty. */
+  previousPath: string
+  /** The state of the pull request. `closed`: closed without a merge. */
+  state: "merged" | "open" | "closed"
+  openedAt: Date
+  /** The merge time, else the last update of the pull request. */
+  changedAt: Date
+}
+
+/** A pull request that changed a path, with the files of the path. */
+export type PathChange = Pick<FileChange, "state" | "changedAt"> & {
+  docKey: string
+  /** The changed files at or below the path, by path: at most 5. */
+  files: Pick<FileChange, "path" | "status" | "previousPath">[]
+  /** The count of all changed files at or below the path. */
+  fileCount: number
+  /** True when it renamed a file from another place to or below the path. */
+  movedIn: boolean
 }
 
 /**
@@ -306,8 +338,11 @@ type SearchHit = {
   chunks: (ChunkLines & { score: number })[]
 }
 
-/** The relations that `readFrontier` reads (see there). */
-type FrontierDirection = "out" | "both" | "links"
+/**
+ * The relations that `readFrontier` reads (see there). `page_links`: only the
+ * `LINKS_TO` relations, with a limit for each document (`readHistoryPage`).
+ */
+type FrontierDirection = "out" | "both" | "links" | "page_links"
 
 /**
  * A relation of a frontier document, and the document at its other end. A
@@ -602,6 +637,40 @@ export type KnowledgeStore = {
    * key as `dstDoc`.
    */
   readGraph(scope: KnowledgeReadScope, limit: number): Promise<KnowledgeGraph>
+  /**
+   * The pull requests of the view that changed `path` (a file, or a folder
+   * with the files below it) in `repository`, newest first: the newest
+   * `PATH_CHANGES_MAX`. A renamed file is at its old path and at its new
+   * path. With `until`, only those that merged, or that opened and did not
+   * merge, up to that time.
+   */
+  readPathChanges(
+    scope: KnowledgeReadScope,
+    input: { repository: string; path: string; until: Date | null },
+  ): Promise<PathChange[]>
+  /**
+   * For each of `repositories` with a row, by URL: true when a pull request
+   * of the view changed `path`, and the count of the pull requests whose file
+   * list stops at the limit of the mirror.
+   */
+  readPathRepositories(
+    scope: KnowledgeReadScope,
+    input: { repositories: string[]; path: string },
+  ): Promise<{ repository: string; hasPath: boolean; cutFileLists: number }[]>
+  /**
+   * A page of a file history: the documents `refs`, the text of the first 3
+   * chunks of each, in order, and their `LINKS_TO` relations: at most 50 in
+   * each direction for each document, those with a start time (a closed
+   * issue) first.
+   */
+  readHistoryPage(
+    scope: KnowledgeReadScope,
+    refs: DocumentRef[],
+  ): Promise<{
+    documents: { workspaceId: string; document: KnowledgeDocument }[]
+    openings: { docKey: string; texts: string[] }[]
+    relations: FrontierRelation[]
+  }>
   close(): Promise<void>
 }
 
@@ -697,7 +766,7 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
             client,
             scope,
             "titles",
-            `WITH tree_view AS (${treeView})
+            `WITH tree_view AS (${treeView(scope)})
              SELECT v.doc_key AS docKey, substringUTF8(d.title, 1, 64) AS title
              FROM ${viewDocumentsFrom(
                "kind = 'file' AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))}",
@@ -713,7 +782,7 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
         client,
         scope,
         "view_files",
-        `WITH tree_view AS (${treeView})
+        `WITH tree_view AS (${treeView(scope)})
          SELECT workspace_id AS workspaceId, path, branch FROM tree_view
          WHERE kind = 'file' AND startsWith(path, {prefix:String})
          ORDER BY workspaceId, path`,
@@ -724,7 +793,7 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
         client,
         scope,
         "content_folders",
-        `WITH tree_view AS (${treeView})
+        `WITH tree_view AS (${treeView(scope)})
          SELECT DISTINCT workspace_id AS workspaceId,
            arrayStringConcat(arrayMap(name -> concat(name, '/'),
              arraySlice(folders, 1, transform(folders[1],
@@ -758,6 +827,17 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),
+    readPathChanges: (scope, input) => readPathChanges(client, scope, input),
+    readPathRepositories: (scope, input) =>
+      readPathRepositories(client, scope, input),
+    readHistoryPage: async (scope, refs) => {
+      const [documents, openings, relations] = await Promise.all([
+        readDocuments(client, scope, refs, undefined, HISTORY_LIMITS),
+        readHistoryTexts(client, scope, refs),
+        readFrontier(client, scope, refs, "page_links", HISTORY_LIMITS),
+      ])
+      return { documents, openings, relations }
+    },
     close: () => client.close(),
   }
 }
@@ -916,6 +996,15 @@ async function deleteVersions(
         `ref_key IN {refKeys:Array(String)} AND ${inKeys}`,
         { ...params, refKeys: keySlice },
       )
+    // Only a pull request has file changes, so most slices need no DELETE.
+    const [changed] = await select<{ found: number }>(
+      client,
+      scope,
+      `SELECT 1 AS found FROM file_changes
+       WHERE ${scoped} AND ${inKeys} LIMIT 1`,
+      params,
+    )
+    if (changed) await remove("file_changes", inKeys, params)
     await remove("chunks", inKeys, params)
   }
 }
@@ -1046,6 +1135,18 @@ type TableRows = {
   relations: RelationColumns
   relations_in: RelationColumns
   doc_refs: ScopeColumns & { ref_key: string; doc_key: string; version: string }
+  file_changes: ScopeColumns & {
+    repository: string
+    path: string
+    doc_key: string
+    version: string
+    file_path: string
+    status: string
+    previous_path: string
+    state: string
+    opened_at: string
+    changed_at: string
+  }
   trees: ScopeColumns & {
     branch: string
     doc_key: string
@@ -1152,6 +1253,35 @@ async function insertRows(
       })),
     ),
   )
+  const fileChanges = versions.flatMap(
+    ({ document, version, fileChanges = [] }) =>
+      fileChanges.flatMap((change) => {
+        const row = {
+          ...owner,
+          repository: change.repository,
+          path: change.path,
+          doc_key: document.docKey,
+          version,
+          file_path: change.path,
+          status: change.status,
+          previous_path: change.previousPath,
+          state: change.state,
+          opened_at: change.openedAt.toISOString(),
+          changed_at: change.changedAt.toISOString(),
+        }
+        return change.status === "renamed" && change.previousPath
+          ? [row, { ...row, path: change.previousPath }]
+          : [row]
+      }),
+  )
+  // One pull request has up to 4,000 rows, so the inserts have a limit.
+  for (let start = 0; start < fileChanges.length; start += 5_000)
+    await insert(
+      client,
+      scope,
+      "file_changes",
+      fileChanges.slice(start, start + 5_000),
+    )
   // The document row last: it says that the file version is stored.
   await insert(
     client,
@@ -1689,7 +1819,6 @@ async function runSelectIn<T>(
         hiddenKeys: [],
         shownKeys: [],
         ...params,
-        foldCase: foldsCase(scope),
         orgId: scope.orgId,
         workspaceIds: scope.heads.map((head) => head.workspaceId),
         // The full tree of each Workspace: the base of an overlay, else the
@@ -1837,19 +1966,23 @@ const caseOrder = `kind != 'file', updated_at DESC NULLS LAST,
 /**
  * The tree view of the heads of a read (ADR-071 decision 5): the rows of
  * {@link treePaths}, with one row for each path that is equal after case
- * folding when the parameter `foldCase` is true (CTX-1697). Git can hold
- * two such paths, and they are one file on a checkout that ignores case.
- * With `foldCase` false, each path keeps its row. The fold sorts the whole
- * view (25 ms on 100k paths), so a read folds only when a head can show a
- * case duplicate ({@link foldsCase}).
+ * folding (CTX-1697). Git can hold two such paths, and they are one file on
+ * a checkout that ignores case. The fold sorts the whole view (25 ms on 100k
+ * paths), and a query can read the view a dozen times. Thus a read whose
+ * heads have no overlay and no case duplicate ({@link foldsCase}) takes the
+ * rows of the default branches as they are.
  *
  * This is the one place of the tree rule. Each read of the view starts with
- * `WITH tree_view AS (${treeView})`.
+ * `WITH tree_view AS (${treeView(scope)})`.
  */
-const treeView = `SELECT ${treeColumns} FROM (${treePaths})
-  ORDER BY workspace_id, if({foldCase:Bool}, ${foldedPath}, doc_key),
-    ${caseOrder}
-  LIMIT 1 BY workspace_id, if({foldCase:Bool}, ${foldedPath}, doc_key)`
+const treeView = (scope: KnowledgeReadScope) =>
+  foldsCase(scope)
+    ? `SELECT ${treeColumns} FROM (${treePaths})
+  ORDER BY workspace_id, ${foldedPath}, ${caseOrder}
+  LIMIT 1 BY workspace_id, ${foldedPath}`
+    : `SELECT ${treeColumns} FROM (
+    ${newestRows("treeBranches", "treeVersions")}
+  ) WHERE kind != 'inherit'`
 
 /**
  * True when the view of a head can hold two rows whose paths are equal
@@ -2261,7 +2394,7 @@ async function search(
       // 34 ms on 1 million chunks. Many chunks can have the same Hamming
       // distance, so the key decides between them at the cut: the same query
       // always takes the same 500 (CTX-1547).
-      `WITH tree_view AS (${treeView})
+      `WITH tree_view AS (${treeView(scope)})
        SELECT workspace_id AS workspaceId, doc_key AS docKey, version, ordinal
        FROM (
          SELECT workspace_id, doc_key, version, ordinal, embedding FROM chunks
@@ -2291,7 +2424,7 @@ async function search(
       // chunks.
       // A parallel sum adds the weights in another order on each run, so
       // the score is rounded: equal scores then sort by the key.
-      `WITH tree_view AS (${treeView}),
+      `WITH tree_view AS (${treeView(scope)}),
        ${workspaceCounts(searchTerms.length)}
        SELECT matches.workspace_id AS workspaceId,
          matches.doc_key AS docKey, matches.version AS version,
@@ -2421,7 +2554,7 @@ async function search(
       client,
       scope,
       "search.documents",
-      `WITH tree_view AS (${treeView})
+      `WITH tree_view AS (${treeView(scope)})
        SELECT v.workspace_id AS workspaceId, v.version AS version,
          v.chunks AS chunkCount,
          ${viewDocumentColumns}
@@ -2618,7 +2751,7 @@ async function searchNeighbors(
     client,
     scope,
     "search.neighbors",
-    `WITH tree_view AS (${treeView}),
+    `WITH tree_view AS (${treeView(scope)}),
      candidates AS (
        SELECT o.workspace_id AS workspace_id,
          if(empty(keys.doc_key), o.dst_doc, keys.doc_key) AS doc_key,
@@ -2828,7 +2961,7 @@ async function readFrontier(
      ),
      in_edges AS (
        ${relationsOf("relations_in", viewFiles)}
-         ${direction === "links" ? "AND r.predicate = 'LINKS_TO'" : ""}
+         ${direction === "links" || direction === "page_links" ? "AND r.predicate = 'LINKS_TO'" : ""}
          AND (${inRefs("r.workspace_id, r.dst_doc")}
            OR (r.workspace_id, r.dst_doc) IN (
              SELECT workspace_id, target FROM own_keys))
@@ -2854,13 +2987,14 @@ async function readFrontier(
     client,
     scope,
     "frontier.relations",
-    `WITH tree_view AS (${treeView}),
+    `WITH tree_view AS (${treeView(scope)}),
      frontier AS (
        ${viewFiles} AND ${inRefs("workspace_id, doc_key")}
      ),
      out_edges AS (
        ${relationsOf("relations", "SELECT * FROM frontier")}
          AND ${inRefs("r.workspace_id, r.src_doc")}
+         ${direction === "page_links" ? "AND r.predicate = 'LINKS_TO'" : ""}
      ),
 ${direction === "out" ? "" : inCtes}     edges AS (
        SELECT 'out' AS direction, dst_doc AS neighbor_doc, '' AS via_key,
@@ -2889,7 +3023,12 @@ ${direction === "out" ? "" : inBranches}
        valid_to AS validTo, source, alt_text AS altText,
        observed_at AS observedAt
      FROM edges
-     ORDER BY direction DESC, workspaceId, srcDoc, srcChunk, predicate, dstDoc`,
+     ORDER BY ${
+       direction === "page_links"
+         ? `validFrom IS NULL, confidence DESC, neighborDoc
+     LIMIT 50 BY direction, if(direction = 'out', srcDoc, dstDoc)`
+         : "direction DESC, workspaceId, srcDoc, srcChunk, predicate, dstDoc"
+     }`,
     {
       refs: refTuples(shownRefsAndCopies(refs, copies)),
       prefix: REFERENCE_TARGET_PREFIX,
@@ -3024,7 +3163,7 @@ async function readMentionStats(
     client,
     scope,
     "frontier.mention_stats",
-    `WITH tree_view AS (${treeView})
+    `WITH tree_view AS (${treeView(scope)})
      SELECT w.workspace_id AS workspaceId, w.target AS target,
        s.sources AS sources, d.documents AS documents, f.files AS files
      FROM (
@@ -3171,7 +3310,7 @@ async function readDocuments(
       client,
       scope,
       "documents",
-      `WITH tree_view AS (${treeView})
+      `WITH tree_view AS (${treeView(scope)})
          SELECT v.workspace_id AS workspaceId, ${viewDocumentColumns}
          FROM ${viewDocumentsFrom(
            "(workspace_id, doc_key) IN {refs:Array(Tuple(String, String))}",
@@ -3207,7 +3346,7 @@ async function readOpenings(
     client,
     scope,
     "openings",
-    `WITH tree_view AS (${treeView})
+    `WITH tree_view AS (${treeView(scope)})
      SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal, text,
        start_line AS startLine, end_line AS endLine
      FROM chunks WHERE ${inWorkspaces} AND ordinal = 0
@@ -3252,7 +3391,7 @@ async function readEvidence(
       client,
       scope,
       "evidence.documents",
-      `WITH tree_view AS (${treeView})
+      `WITH tree_view AS (${treeView(scope)})
        SELECT v.workspace_id AS workspaceId, ${viewDocumentColumns}
        FROM ${viewDocumentsFrom(inRefs)}`,
       params,
@@ -3261,7 +3400,7 @@ async function readEvidence(
       client,
       scope,
       "evidence.chunks",
-      `WITH tree_view AS (${treeView})
+      `WITH tree_view AS (${treeView(scope)})
        SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal, text,
          start_line AS startLine, end_line AS endLine,
          cosineDistance(embedding, {queryVector:Array(Float32)}) AS distance
@@ -3305,7 +3444,7 @@ async function readGraph(
       client,
       scope,
       "graph.documents",
-      `WITH tree_view AS (${treeView})
+      `WITH tree_view AS (${treeView(scope)})
        SELECT ${viewDocumentColumns} FROM ${viewDocumentsFrom("1")}
        ORDER BY docKey LIMIT {limit:UInt32}`,
       params,
@@ -3320,7 +3459,7 @@ async function readGraph(
       client,
       scope,
       "graph.relations",
-      `WITH tree_view AS (${treeView})
+      `WITH tree_view AS (${treeView(scope)})
        SELECT DISTINCT rel.src_doc AS srcDoc, rel.src_chunk AS srcChunk,
          rel.predicate AS predicate, ${resolvedTarget("rel")} AS dstDoc,
          rel.confidence AS confidence, rel.valid_from AS validFrom,
@@ -3343,6 +3482,141 @@ async function readGraph(
   }
 }
 
+/**
+ * The limits of each query of a file history. A query reads few rows, so
+ * more threads do not help it: on 10,000 pull requests and a busy host with
+ * 32 cores, the p95 of a call was 190 to 290 ms with 4 threads, and 268 to
+ * 560 ms with one thread for each core.
+ */
+const HISTORY_LIMITS: QueryLimits = {
+  settings: { ...SEARCH_SETTINGS, max_threads: 4 },
+}
+
+/** `column` is the path `{path}`, or a file below it (`{folder}`). */
+const atPath = (column: string) =>
+  `(${column} = {path:String} OR startsWith(${column}, {folder:String}))`
+
+async function readPathRepositories(
+  client: ClickHouseClient,
+  scope: KnowledgeReadScope,
+  input: { repositories: string[]; path: string },
+): Promise<{ repository: string; hasPath: boolean; cutFileLists: number }[]> {
+  const rows = await selectIn<{
+    repository: string
+    hasPath: number
+    cutFileLists: string
+  }>(
+    client,
+    scope,
+    "path_repositories",
+    `WITH tree_view AS (${treeView(scope)})
+     SELECT repository, max(path != '') AS hasPath,
+       countIf(path = '') AS cutFileLists
+     FROM file_changes
+     WHERE ${inWorkspaces} AND repository IN {repositories:Array(String)}
+       AND (path = '' OR ${atPath("path")})
+       AND (workspace_id, doc_key, version) IN (
+         SELECT workspace_id, doc_key, version FROM tree_view
+         WHERE kind = 'file')
+     GROUP BY repository
+     ORDER BY repository`,
+    { ...input, folder: `${input.path}/` },
+    HISTORY_LIMITS,
+  )
+  return rows.map(({ repository, hasPath, cutFileLists }) => ({
+    repository,
+    hasPath: Boolean(hasPath),
+    cutFileLists: Number(cutFileLists),
+  }))
+}
+
+/**
+ * The most pull requests of one repository in the history of a path. It
+ * bounds the rows that a read of a large folder brings to the backend.
+ */
+export const PATH_CHANGES_MAX = 1_000
+
+async function readPathChanges(
+  client: ClickHouseClient,
+  scope: KnowledgeReadScope,
+  input: { repository: string; path: string; until: Date | null },
+): Promise<PathChange[]> {
+  // A file that a folder has at both paths comes one time, at its new path.
+  const rows = await selectIn<
+    Omit<PathChange, "changedAt" | "fileCount" | "files" | "movedIn"> & {
+      movedIn: number
+      changedAt: string
+      fileCount: string
+      files: { file_path: string; status: string; previous_path: string }[]
+    }
+  >(
+    client,
+    scope,
+    "path_changes",
+    `WITH tree_view AS (${treeView(scope)})
+     SELECT doc_key AS docKey, state, changed_at AS changedAt, count() AS fileCount,
+       groupArraySorted(5)((file_path, status, previous_path)) AS files,
+       max(status = 'renamed' AND NOT ${atPath("previous_path")}) AS movedIn
+     FROM file_changes
+     WHERE ${inWorkspaces} AND repository = {repository:String}
+       AND ${atPath("path")}
+       AND ({until:Nullable(DateTime64(3, 'UTC'))} IS NULL
+         OR if(state = 'merged', changed_at, opened_at)
+           <= {until:Nullable(DateTime64(3, 'UTC'))})
+       AND (path = file_path OR NOT ${atPath("file_path")})
+       AND (workspace_id, doc_key, version) IN (
+         SELECT workspace_id, doc_key, version FROM tree_view
+         WHERE kind = 'file')
+     GROUP BY doc_key, state, changed_at
+     ORDER BY changed_at DESC, doc_key
+     LIMIT {limit:UInt32}`,
+    {
+      ...input,
+      until: input.until && clickHouseTime(input.until),
+      folder: `${input.path}/`,
+      limit: PATH_CHANGES_MAX,
+    },
+    HISTORY_LIMITS,
+  )
+  return rows.map((row) => ({
+    ...row,
+    changedAt: new Date(row.changedAt),
+    fileCount: Number(row.fileCount),
+    movedIn: Boolean(row.movedIn),
+    files: row.files.map((file) => ({
+      path: file.file_path,
+      status: file.status,
+      previousPath: file.previous_path,
+    })),
+  }))
+}
+
+async function readHistoryTexts(
+  client: ClickHouseClient,
+  scope: KnowledgeReadScope,
+  refs: DocumentRef[],
+): Promise<{ docKey: string; texts: string[] }[]> {
+  if (refs.length === 0) return []
+  return selectIn(
+    client,
+    scope,
+    "history.texts",
+    `WITH tree_view AS (${treeView(scope)})
+     SELECT doc_key AS docKey,
+       arrayMap(chunk -> chunk.2,
+         arraySort(groupArray(tuple(ordinal, text)))) AS texts
+     FROM chunks
+     WHERE ${inWorkspaces} AND ordinal < 3
+       AND (workspace_id, doc_key, version) IN (
+         SELECT workspace_id, doc_key, version FROM tree_view
+         WHERE kind = 'file'
+           AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))})
+     GROUP BY doc_key`,
+    { refs: refTuples(refs) },
+    HISTORY_LIMITS,
+  )
+}
+
 const listDocumentStatuses = async (
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
@@ -3353,7 +3627,7 @@ const listDocumentStatuses = async (
     "document_statuses",
     // An ORDER BY after a UNION ALL sorts only its last SELECT, so the
     // union is a subquery.
-    `WITH tree_view AS (${treeView})
+    `WITH tree_view AS (${treeView(scope)})
      SELECT docKey, status FROM (
        SELECT doc_key AS docKey,
          if(kind = 'deleted', 'deleted', toString(status)) AS status
@@ -3381,7 +3655,7 @@ const listUnresolvedReferences = (
     client,
     scope,
     "unresolved_references",
-    `WITH tree_view AS (${treeView})
+    `WITH tree_view AS (${treeView(scope)})
      SELECT DISTINCT rel.src_doc AS srcDoc, rel.dst_doc AS dstDoc
      FROM (${relationsOf("relations", viewFiles)}) AS rel
      WHERE startsWith(rel.dst_doc, {prefix:String})

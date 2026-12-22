@@ -34,7 +34,10 @@ import {
   nextPersistedWriteProbe,
   probeWorkspaceWriteAccess,
 } from "../../domain/workspaces/write-status.js"
-import { otherVectorSpace } from "../../knowledge-plane/change-set.js"
+import {
+  olderProjectionCode,
+  otherVectorSpace,
+} from "../../knowledge-plane/change-set.js"
 import { orgHasRecentIngestionRun } from "../../models/ingestion-runs.js"
 import { defaultCaseDuplicates } from "../../models/knowledge-state.js"
 import { getWorkspaceCommitProjection } from "../../models/workspace-commits.js"
@@ -362,19 +365,23 @@ export const workspaceTipCheck = defineWorkflow(
         }
         // A head at the tip with the vectors of another embedding model,
         // for example after an upgrade from Titan Text Embeddings V2
-        // (CTX-1785). The search questions get vectors of the current
-        // model, and no new commit may come, so queue the projection, at
-        // most once an hour: its run rebuilds the Workspace in full.
+        // (CTX-1785), or with the rows of an earlier projection code, which
+        // do not have what the new code adds (the files of `file_history`).
+        // The search questions get vectors of the current model, and no new
+        // commit may come, so queue the projection, at most once an hour:
+        // its run rebuilds the Workspace in full, and it embeds only new
+        // content.
         if (
           desired &&
           plane?.sha === desired.sha &&
-          otherVectorSpace(plane.projectionVersion, embedding)
+          (otherVectorSpace(plane.projectionVersion, embedding) ||
+            olderProjectionCode(plane.projectionVersion))
         )
           await enqueueWorkflow(
             knowledgeProjection.spec,
             { orgId: input.orgId, workspaceId: workspace.id },
             {
-              idempotencyKey: `knowledge-tip-vector-space:${workspace.id}:${desired.sha}:${hour}`,
+              idempotencyKey: `knowledge-tip-rebuild:${workspace.id}:${desired.sha}:${hour}`,
             },
           )
         // A run can also fail after it stores the tip and before it queues
