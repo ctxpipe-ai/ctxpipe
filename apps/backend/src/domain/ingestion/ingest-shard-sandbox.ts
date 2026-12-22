@@ -10,11 +10,9 @@ import { withOrgDbContext } from "../../db/client.js"
 import { listWorkspaceUnitsAtRevision } from "../../models/workspaces.js"
 import { gitRemoteEnvironment } from "../../services/git/clone-tree.js"
 import { resolvePlainGitRemote } from "../../services/git/plain-git-remote.js"
-import { agentCoreRuntime } from "../workspaces/agentcore-sandbox-provider.js"
 import { ingestSandboxThreadId } from "../workspaces/chat-lifecycle.js"
 import { workspaceChatDockerImage } from "../workspaces/chat-runtime.js"
 import {
-  agentCoreIngestSandboxProvider,
   dockerIngestSandboxProvider,
   type IngestEgress,
   nitroIngestSandboxProvider,
@@ -25,13 +23,9 @@ import {
 import { ingestSandbox } from "../workspaces/ingest-sandbox.js"
 import { nitroRuntime } from "../workspaces/nitro-runtime.js"
 import { resolveRepositoryReadCredential } from "../workspaces/resolve-revision.js"
-import { isHostedProvider } from "../workspaces/sandbox-callback-host.js"
 import { sandboxFetchUrl } from "../workspaces/sandbox-credential-rules.js"
 import { postgresSandboxLocks } from "../workspaces/sandbox-lock-store.js"
-import {
-  configuredAgentCoreProvider,
-  lockedSandboxProvider,
-} from "../workspaces/sandbox-provider.js"
+import { lockedSandboxProvider } from "../workspaces/sandbox-provider.js"
 import { workspaceChatCompletionsPath } from "../workspaces/workspace-chat-model-proxy.js"
 import {
   mintWorkspaceIngestRunCapability,
@@ -49,12 +43,7 @@ import {
   collectIngestStep,
   stopIngestAgentProcesses,
 } from "./ingest-prepare.js"
-import {
-  agentCoreRootExec,
-  dockerRootExec,
-  nitroRootExec,
-  type RootExec,
-} from "./ingest-root.js"
+import { dockerRootExec, nitroRootExec, type RootExec } from "./ingest-root.js"
 import {
   discoverIngestRoots,
   ingestStepCheckpoint,
@@ -88,8 +77,8 @@ import { runGit } from "./run-git.js"
  * step's model and tool-bridge capabilities with the lock owner, gives the
  * sandbox's egress those credentials, and then runs the shard commands.
  *
- * Docker and AgentCore: the shard's Agent Vault adds each credential, and
- * the provider refuses a host where traffic is not forced through the vault.
+ * Agent Vault adds each credential, and the provider refuses a host where
+ * traffic is not forced through the vault.
  */
 
 /**
@@ -292,11 +281,11 @@ function withShardLock<T>(
   )
 }
 
-/** The deployment's ingest provider: Docker (the default), AgentCore or nitro. */
-export function ingestIsolation(): "docker" | "agentcore" | "nitro" {
+/** The deployment's ingest provider: Docker (the default) or nitro. */
+export function ingestIsolation(): "docker" | "nitro" {
   const isolation = lockedSandboxProvider(process.env) ?? "docker"
   assertIngestProvider(isolation)
-  return isHostedProvider(isolation) ? isolation : "docker"
+  return isolation === "nitro" ? "nitro" : "docker"
 }
 
 type ShardBox = {
@@ -330,9 +319,6 @@ async function shardSandbox(
       image,
       ...(signal ? { signal } : {}),
     })
-  // The shard's own vault (Docker, AgentCore) has the shard thread id as
-  // its run key.
-  const shardVault = () => ingestSandboxThreadId(target.runId, target.shard)
   if (isolation === "nitro") {
     // The session vault of the task adds each credential: its run key is
     // the session id, which is the id of the sandbox.
@@ -352,27 +338,6 @@ async function shardSandbox(
       vaultKey: (id) => id,
     }
   }
-  if (isolation === "agentcore") {
-    // The same path as Docker: the shard's vault adds each credential.
-    const runtime = agentCoreRuntime()
-    if (!runtime)
-      throw new Error("AgentCore ingest sandboxes need AGENTCORE_RUNTIME_ARN")
-    return {
-      // One fixed value, as for chat.
-      sandbox: sandboxFor(
-        agentCoreIngestSandboxProvider({
-          orgId: target.orgId,
-          runId: target.runId,
-          shard: target.shard,
-          sessions: configuredAgentCoreProvider(),
-          ...(egress ? { egress } : {}),
-        }),
-        "agentcore-agent",
-      ),
-      root: async (id) => agentCoreRootExec(runtime, id),
-      vaultKey: shardVault,
-    }
-  }
   const image = workspaceChatDockerImage()
   return {
     sandbox: sandboxFor(
@@ -386,7 +351,8 @@ async function shardSandbox(
       image,
     ),
     root: async (id) => dockerRootExec(id),
-    vaultKey: shardVault,
+    // The shard's own vault has the shard thread id as its run key.
+    vaultKey: () => ingestSandboxThreadId(target.runId, target.shard),
   }
 }
 
@@ -445,7 +411,6 @@ function shardRuntime(spec: IngestShardSpec): IngestShardRuntime {
           modelBase: defaultTier,
           models: ["fast" satisfies IngestModelTier],
           skills: spec.bundle.skills,
-          proxyAddsCredentials: true,
           toolBridgeUrl: egress.bridge.url,
         })
         const existing = await box.sandbox.ensureExisting()

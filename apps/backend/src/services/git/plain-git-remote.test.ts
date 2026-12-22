@@ -269,7 +269,7 @@ describe("the plain git policy of the deployment mode (SANDBOX_PROVIDER)", () =>
   })
 
   it.each([
-    ["agentcore", "agentcore"],
+    ["nitro", "nitro"],
     ["unset", undefined],
   ])(
     "%s: refuses a private host and http, and never allows http in git",
@@ -343,7 +343,7 @@ describe("a self-host plain git read over http with real git", () => {
   })
 
   it("does not connect in hosted mode", async () => {
-    vi.stubEnv("SANDBOX_PROVIDER", "agentcore")
+    vi.stubEnv("SANDBOX_PROVIDER", "nitro")
     const before = requests.length
     await expect(
       resolvePlainGitTip(`http://127.0.0.1:${port}/team/app.git`),
