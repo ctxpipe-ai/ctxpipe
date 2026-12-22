@@ -17,6 +17,7 @@ import { expect, it, vi } from "vitest"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { conversations } from "../../db/schema/conversations.js"
+import { workspaces } from "../../db/schema/workspaces.js"
 import { conversationIdFromIdempotencyKey } from "../../lib/id.js"
 import { sandboxGitTokenStore } from "../../models/sandbox-git-tokens.js"
 import { listSandboxInstances } from "../../models/workspaces.js"
@@ -533,6 +534,66 @@ it(
                 }),
               }
         },
+      },
+    )
+  },
+)
+
+it(
+  "gives OpenCode the result of a ctxpipe tool in the scope of the run",
+  { timeout: 90_000 },
+  async () => {
+    await withNativeChatFixture(
+      async (f) => {
+        const revision = {
+          workspaceId: f.workspaceId,
+          generation: 1,
+          remote: { url: f.directory, connectionId: null },
+          defaultBranch: "main",
+          sha: f.sha,
+          access: "read" as const,
+        }
+        await withOrgDbContext(f.orgId, (db) =>
+          db
+            .update(workspaces)
+            .set({
+              activeProjectionSha: f.sha,
+              activeRevision: revision,
+              hydratePhases: {
+                url: f.directory,
+                sha: f.sha,
+                revision,
+                index: { revision, result: { kind: "ready" } },
+              },
+            })
+            .where(eq(workspaces.id, f.workspaceId)),
+        )
+        const results: string[] = []
+        for await (const chunk of streamTanstackWorkspaceChat({
+          conversationId: f.conversationId,
+          orgId: f.orgId,
+          orgSlug: f.orgSlug,
+          workspaceId: f.workspaceId,
+          desiredUrl: f.directory,
+          desiredSha: f.sha,
+          defaultBranch: "main",
+          writeStatus: "read_only",
+          prompt: "Which repositories does this Workspace have?",
+        }))
+          if (chunk.type === "TOOL_CALL_RESULT")
+            results.push(String(chunk.content))
+        // The Workspace links no repository. A tool with no scope gives an
+        // error here.
+        expect(results).toEqual(["repositories: []"])
+      },
+      undefined,
+      {
+        toolCall: (request) =>
+          (request.messages as Array<{ role: string }>).some(
+            (message) => message.role === "tool",
+          )
+            ? undefined
+            : { name: "tanstack_list_repositories", arguments: "{}" },
       },
     )
   },
