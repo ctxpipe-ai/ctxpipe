@@ -300,6 +300,7 @@ const projectImports = [
   "scripts/checks/projects.mjs",
   "scripts/checks/ui-bundled-imports.mjs",
   "scripts/ci/check-pins.mjs",
+  "scripts/ci/deploy-images.mjs",
 ]
 export const importedDefinitions = {
   "scripts/checks/projects.mjs": projectImports,
