@@ -56,6 +56,8 @@ When you edit a file, write each new sentence to the standard. Change an old sen
 
 After you complete the requested code changes, commit them. Then run `factory check --input <ticket or brief file>`. Fix what it reports, commit, and run it again until it passes. Then push and open or update a PR against `main`. Merge it when the merge gate passes. Analysis-only work needs no commit. Proving a fix uses the [tdd](.agents/skills/tdd/SKILL.md) skill; _proof_ is a real collaborator ([mocking.md](.agents/skills/tdd/mocking.md)).
 
+**Waiting** (for `factory check`, CI, a deploy, or a child agent): run the command in the background and wait for its completion notification, or use Monitor. For a pull request, a Paseo agent can use `subscribe_change_request`. Keep each wait in a Bash call under 5 minutes: no foreground `sleep` and no polling loop that runs longer. Say this in the brief of each agent that you start ([builder brief](.ai/agents/builder-brief.md)).
+
 ### Sub-agent models
 
 This table is the only place that maps a role to a model and an effort. Each other text names the role. The orchestrator app (Paseo) or the harness's own sub-agent tool starts each agent: always set the model and the effort explicitly. The token total is the limit. The number of agents in parallel is not the limit.
