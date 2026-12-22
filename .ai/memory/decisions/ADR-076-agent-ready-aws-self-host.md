@@ -93,7 +93,7 @@ Each check result has the same shape:
    A person can still run `npx cdk deploy` in the folder. `aws deploy` adds the gate, the secret, the SES identity and the failure report.
 4. **`ctxpipe aws verify`** proves the deploy. It checks:
    - the stack is `CREATE_COMPLETE` or `UPDATE_COMPLETE`;
-   - each ECS service runs its desired count, and the sandbox host and the knowledge store report ready;
+   - each ECS service runs its desired count, and the knowledge store reports ready;
    - `target`, the target checks (decision 3): `/.status`, the UI, the OAuth metadata, the MCP challenge and the OpenAPI spec; with `--api-key-env`, also an MCP read;
    - `ses.admin`: the SES identity of the admin address is verified, when SES is in the sandbox.
 
@@ -127,9 +127,9 @@ The agent may ask only these questions. Each other setting has a default.
 | 5 | Which size? | The agent may state the default and its monthly cost instead | `small` |
 | 6 | Set the decision-model key (OpenRouter) in your shell or in Secrets Manager | When `decision.key` does not pass. The agent tells the user how; it never asks for the key in the chat | — |
 | 7 | Do you approve the deploy, at about $N a month? | Always, before `aws deploy` | — |
-| 8 | Do you want ctxpipe in a VPC that you have, or in a new VPC? For a VPC that you have: which VPC, and which of its private subnets, in two Availability Zones or more, does only ctxpipe use? The sandbox host of ctxpipe may connect to each address in those subnets, so do not give subnets that other workloads use. | Only when the region of the account has a VPC other than the default VPC. The answer gives `--vpc-id` and `--private-subnet-ids` | A new VPC |
+| 8 | Do you want ctxpipe in a VPC that you have, or in a new VPC? For a VPC that you have: which VPC, and which of its private subnets, in two Availability Zones or more, does only ctxpipe use? Agent Vault, the proxy of the ctxpipe agent sandboxes, may connect to the addresses in those subnets, and only security groups limit it. So do not give subnets that other workloads use. | Only when the region of the account has a VPC other than the default VPC. The answer gives `--vpc-id` and `--private-subnet-ids` | A new VPC |
 
-Defaults of the other settings: the stack name `Ctxpipe`; the DNS path that `init` finds (a Route 53 zone of the account, else external DNS); an issued ACM certificate that covers the domain, else a new one; the Bedrock models that a new account can call (the chat tiers `openai.gpt-oss-120b-1:0`, the embedding model `cohere.embed-v4:0` through the inference profile of the geography, the image model `us.amazon.nova-2-lite-v1:0`, which the release test proved); the decision provider `openrouter` with its default model (Jev); the sandbox host on; no OTLP export; no connector secrets (the product wizard takes them). The construct defaults change to these models in 4.0.0, so that `init` writes no model id.
+Defaults of the other settings: the stack name `Ctxpipe`; the DNS path that `init` finds (a Route 53 zone of the account, else external DNS); an issued ACM certificate that covers the domain, else a new one; the Bedrock models that a new account can call (the chat tiers `openai.gpt-oss-120b-1:0`, the embedding model `cohere.embed-v4:0` through the inference profile of the geography, the image model `us.amazon.nova-2-lite-v1:0`, which the release test proved); the decision provider `openrouter` with its default model (Jev); no OTLP export; no connector secrets (the product wizard takes them). The construct defaults change to these models in 4.0.0, so that `init` writes no model id.
 
 ### 5. The steps that need a person
 
@@ -165,7 +165,7 @@ The CTO, on 2026-12-01: "this cdk will plug into existing customer setup not go 
 
    | Today | Why it is a gap | 4.0.0 |
    | --- | --- | --- |
-   | Always a new VPC | Most accounts have a network team, a VPC and its peering | `network?: { vpc: ec2.IVpc; publicSubnets?; privateSubnets?: ec2.SubnetSelection }`; default a new VPC. The private subnets need an egress route. Agent Vault on the sandbox host may connect to each address in the private subnets, so they must be subnets that only ctxpipe uses, or the sandbox host is off ([CTX-1854](https://linear.app/ctxpipe/issue/CTX-1854)) |
+   | Always a new VPC | Most accounts have a network team, a VPC and its peering | `network?: { vpc: ec2.IVpc; publicSubnets?; privateSubnets?: ec2.SubnetSelection }`; default a new VPC. The private subnets need an egress route. Agent Vault may connect to the addresses in the private subnets, so they must be subnets that only ctxpipe uses ([CTX-1854](https://linear.app/ctxpipe/issue/CTX-1854)) |
    | `customDomain.hostedZoneId` is required; a custom resource and a Lambda find the zone name | DNS is often not in Route 53 of the account; a lookup at deploy time is not needed when the caller has the zone | `customDomain.hostedZone?: route53.IHostedZone`, optional. With a zone, the stack makes the certificate, the alias records and the DKIM records, as today. `hostedZoneId`, the lookup and its Lambda go away. A 3.x app changes one line (`HostedZone.fromHostedZoneAttributes`), which the release notes give; the logical ids stay, so the upgrade replaces nothing. The live 3.2.0 leg of the 4.0.0 release test proves it (item 3) |
    | Always a new certificate, validated in Route 53 | Without a zone, CloudFormation waits for a validation record that nobody writes | `customDomain.certificate?: acm.ICertificate`; required without a zone |
    | The SES identity is the zone apex, made through the zone | Needs Route 53 | The identity is the zone name with a zone, else the app domain (`email?: { domain?; fromAddress? }`). Without a zone, the DKIM records go to the output `DnsRecords` |

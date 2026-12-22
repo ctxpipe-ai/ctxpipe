@@ -267,7 +267,7 @@ Docker-in-Docker daemon. It needs no settings.
 - The Docker API listens on port `2376` inside Compose, with mutual TLS. It is
   not published on the host.
 - Sandboxes hold no credential. They can reach only Agent Vault. See the
-  [sandbox network policy](/docs/self-hosting/architecture#chat-sandbox-network-policy).
+  [sandbox network policy](/docs/self-hosting/architecture#sandbox-network-policy).
 - `dind`, `agent-vault`, `backend`, and `worker` share the `sandbox` network,
   `172.30.99.0/24`. If it overlaps a network of your host, change each
   `172.30.99.x` address in `docker-compose.yml`.

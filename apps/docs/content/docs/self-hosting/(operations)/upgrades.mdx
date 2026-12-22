@@ -277,20 +277,22 @@ When a Workspace still has such files, MCP tells the agent. `search_knowledge`, 
 `notices` entry with the count and the action. `read_file`, `list_files`, and `follow_links` add the same text to an
 `unknown_ref` error.
 
-### AWS CDK sandbox host
+### AWS CDK agent sandboxes
 
-The chat sandbox host is **on by default**. A deploy of this release adds one
-EC2 host. The default instance for `size: "small"` is `t4g.medium`
-(2 vCPU, 4 GiB, 30 GB Docker volume). It costs about **$28 a month** in
-us-east-1. That is the bottom of the $28 to $107 range of the three `size`
-profiles. It runs about 6 active sandboxes at once, which is the smallest
-instance that meets the sandbox needs. See
-[the sandbox host](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host) for
-the larger sizes.
+The first deploy of 4.0.0 adds the agent sandboxes and Agent Vault. They are
+always on. At rest, they cost about **$73 a month** for one `m8g.large`
+instance and about **$14 a month** for the Agent Vault task, in us-east-1. The
+cost is the same for each `size`. With `agentPoolSize: 0`, no instance runs at
+rest. See
+[Agent sandboxes](/docs/self-hosting/deployment/aws-operations#agent-sandboxes)
+for the capacity and the Regions.
 
-To turn the host off, set `sandboxHost: { enabled: false }` on `CtxPipe`. The
-deploy then adds no EC2 host and gives the services no sandbox host settings.
-Without the host, chat is off. It answers "sandbox unavailable" (503).
+- The package needs `aws-cdk-lib` 2.278.0 or later.
+- If you set `network`, also set `network.agentSubnetCidr`.
+- Remove `sandboxHost` and `sandboxHostAlarms` if your app used a canary build:
+  the Docker sandbox host is gone, with no replacement prop. For a private git
+  server, move `sandboxHost.agentVaultNetworkAllowlist` to
+  `agentVaultNetworkAllowlist`.
 
 ### New codesearch data location
 
@@ -505,7 +507,7 @@ After deployment:
 | Codesearch | Search and file retrieval work for an indexed repository |
 | Knowledge plane | After the first projection, `search_knowledge` returns results, and the graph of the Workspace loads |
 | MCP | MCP client connects using OAuth |
-| Workspace chat | A conversation answers, and its sandbox shows on the Docker daemon (see [Operations](/docs/self-hosting/operations)) |
+| Workspace chat | A conversation answers, and its sandbox shows on the Docker daemon, or as an ECS task on AWS (see [Operations](/docs/self-hosting/operations)) |
 | Connectors | GitHub webhooks, scoped mirrors, and Slack thread capture still work |
 | Observability | Logs and traces continue to reach your configured sinks |
 
@@ -592,7 +594,7 @@ Before you upgrade again, also give codesearch a new, empty data location:
 | Worker | Workflow compatibility, connector job changes, Forge provisioning changes |
 | UI | Build-time public URL values, connector wizard behavior |
 | Codesearch | Index format or clone/cache behavior |
-| Chat sandboxes | Chat image changes, Docker daemon and TLS settings, sandbox host size (AWS) |
+| Agent sandboxes | Image changes; Docker daemon and TLS settings (Docker Compose); the EC2 quota and the subnet of the agent tasks (AWS) |
 | Knowledge store | ClickHouse migrations, and full rebuilds of the knowledge store after an index format change |
 | Model provider | Default model names, embedding dimensions, provider-specific auth |
 

@@ -43,54 +43,56 @@ the services in this flow. For persistent data, check the
 | `clickhouse` | `8123` HTTP, internal | Yes | The knowledge store: knowledge search, related items, and the graph |
 | `dind` (Docker Compose) | `2376` internal | No | Docker daemon for Workspace chat sandboxes |
 
-### Chat sandbox network policy
+### Sandbox network policy
 
-The same policy holds on Docker Compose and AWS:
+These rules hold on Docker Compose and on AWS:
 
-- A chat sandbox holds no credential. It has no GitHub token, no model proxy
+- A sandbox holds no credential. It has no GitHub token, no model proxy
   credential, and no tool bridge token in its environment, files, or Git
   configuration. [Agent Vault](https://github.com/Infisical/agent-vault)
-  (open source) runs next to the sandboxes and adds each credential to the
+  (open source) runs outside the sandboxes and adds each credential to the
   requests that need it.
-- Sandboxes reach the network only through the Agent Vault proxy. On Compose,
-  rules in the `dind` service enforce this. On AWS, `DOCKER-USER` rules on the
-  sandbox host enforce it. HTTP and HTTPS stay open. Agents can clone, fetch,
-  push, call the GitHub CLI, install packages, and read documentation on the
-  internet. The proxy forwards hosts that have no credential rule without
-  change.
-- The proxy blocks all other traffic from a sandbox. This includes a direct connection
-  that does not use the proxy, any non-HTTP protocol (SSH, raw TCP, UDP), and
-  DNS. Sandboxes do not resolve names. The proxy resolves them.
-- The proxy allows private addresses as follows. On Compose, it allows only the
-  fixed address of the backend on the `sandbox` network. On AWS, it allows only
-  the subnets of the backend. The host also rejects traffic from Agent Vault to
-  the host itself. Agent Vault never reaches its own management API. Sandboxes
-  never reach data stores. Compose never publishes Postgres or ClickHouse. AWS
-  admits only the security group of the app to them.
-- Sandboxes cannot reach cloud instance metadata (`169.254.169.254`).
-- Each agent port needs a password, and sandboxes cannot reach each other over
-  the Docker bridge.
+- Sandboxes reach the network only through the Agent Vault proxy. A chat agent
+  can reach public hosts over HTTP and HTTPS: it can clone, fetch, call the
+  GitHub CLI, install packages, and read documentation on the internet. The
+  proxy forwards hosts that have no credential rule without change. An
+  ingestion agent reaches only the hosts of its run.
+- All other traffic from a sandbox is blocked. This includes a direct
+  connection that does not use the proxy, and any non-HTTP protocol (SSH, raw
+  TCP, UDP).
+- Sandboxes never reach data stores or the management API of Agent Vault, and
+  they cannot reach each other or the cloud instance metadata
+  (`169.254.169.254`).
 - Each chat turn gets its own Agent Vault vault and proxy session. The backend
   deletes the vault when the turn ends, and the session stops with it. The
   backend also revokes the turn's GitHub token.
-- If Agent Vault does not answer, Docker chat fails closed with a clear error.
+- If Agent Vault does not answer, chat fails closed with a clear error.
   The backend never gives a sandbox a credential instead.
+
+The two paths enforce the rules in different ways:
+
+| | Docker Compose | AWS CDK |
+|---|---|---|
+| Sandbox | A container in `dind`. It shares the kernel of the Docker host. | An ECS task in a Nitro isolated sandbox, with its own kernel. |
+| Only way out | Rules in the `dind` service admit only the Agent Vault proxy. | The subnet of the agent tasks has no route to the internet. The security group admits only the Agent Vault proxy and the config bucket on S3. |
+| DNS | Blocked. The proxy resolves names. | The DNS resolver of the VPC answers. The proxy resolves the names of the requests. |
+| Private addresses that the proxy may dial | The address of the backend on the `sandbox` network, and your entries. | The private subnets of the stack, and your entries. The security groups admit Agent Vault only to the backend and the worker. |
 
 The deployment generates the Agent Vault passwords. You do not set them. On
 Compose, the master password is on a volume that only Agent Vault mounts, and
 the owner password is on a volume that only the backend and the worker mount.
-On AWS, the stack keeps both in Secrets Manager. Only the host reads the
-master password.
+On AWS, the owner password is in Secrets Manager, and Agent Vault makes a new
+master password at each start, because it keeps no data.
 
 #### Agent Vault owner password
 
 The backend registers the owner password on its first login to an Agent Vault
-with no owner. After that, Agent Vault refuses another password. Docker
-chat then fails closed with an error that names this section. To change the
+with no owner. After that, Agent Vault refuses another password. Chat
+then fails closed with an error that names this section. To change the
 password, first change it in Agent Vault (`agent-vault account change-password`,
 or its web UI on port 14321 inside the deployment). Then give the backend the
 new value. To start over, remove Agent Vault's data (Compose: the
-`agent_vault_data` volume; AWS: replace the sandbox host). Run vaults are
+`agent_vault_data` volume; AWS: force a new deployment of the Agent Vault service). Run vaults are
 temporary, so no data is lost.
 
 Tools in a sandbox must use the standard proxy variables (`HTTPS_PROXY`,
@@ -114,25 +116,22 @@ Compose runs each Workspace conversation's agent in its own container inside
 
 See [Docker: Chat sandboxes](/docs/self-hosting/deployment/docker#chat-sandboxes).
 
-### Chat sandbox host on AWS
+### Agent sandboxes on AWS
 
-On AWS, `@ctxpipe/aws-cdk` adds one EC2 Docker host next to the Fargate
-services. Each Workspace conversation's agent runs in its own container there.
+On AWS, `@ctxpipe/aws-cdk` runs each chat conversation and each ingestion shard
+in an ECS task of its own, in a Nitro isolated sandbox. There is no Docker host.
 
 | Component | Port | Reached by | Purpose |
 |---|---:|---|---|
-| Docker API (mutual TLS) | `2376` | `backend`, `worker` | Create, stop, resume, and remove sandboxes |
-| Sandbox agent ports (password per conversation) | `32768`–`60999` | `backend` | The backend talks to the agent in each sandbox |
+| Agent task | none | nothing | Runs the agent of one session. It accepts no connection. |
 | Agent Vault API | `14321` | `backend`, `worker` | One vault per chat turn |
-| Agent Vault proxy | `14322` (on the host) | Sandboxes (the only address they reach) | Adds credentials and forwards HTTP(S) |
-| Backend model proxy and tool bridges | `3000`, `32768`–`60999` | Agent Vault, for sandboxes | Model calls and tool calls go back to the backend task that runs the turn, at its VPC DNS name |
+| Agent Vault proxy | `14322` | Agent tasks | Adds credentials and forwards HTTP(S) |
+| Backend model proxy and tool bridges | `3000`, `32768`–`60999` | Agent Vault, for sandboxes | Model calls and tool calls go back to the task that runs the turn, at its VPC DNS name |
+| Command channel | `14330` | Agent Vault, for sandboxes; `backend` and `worker` between themselves | The agent task asks for its commands, so no connection goes into the sandbox |
 
-`DOCKER-USER` rules on the host let sandboxes reach only the Agent Vault proxy.
-Agent Vault reaches the internet through NAT and may dial private addresses
-only in the VPC. Security groups keep Postgres, ClickHouse, EFS, codesearch, the
-UI, and the worker away from the host. The host also blocks sandboxes from the
-host itself. See
-[AWS: Chat sandbox host](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host).
+The backend and the worker start and stop the agent tasks. By default, one
+started task waits for the next session. See
+[AWS: Agent sandboxes](/docs/self-hosting/deployment/aws-operations#agent-sandboxes).
 
 ## Public surface
 
@@ -161,7 +160,7 @@ Back up anything you cannot rebuild quickly.
 | Knowledge content and graph | ClickHouse. On Compose, the `clickhouse_data` volume. | Back up for fast recovery. ClickHouse holds only data that ctxpipe makes from the Workspace repositories, so a full rebuild of each Workspace can make it again. |
 | Repository cache | `codesearch_data_v3` volume in Compose, EFS `/data` on AWS CDK | Rebuildable by recloning, but useful to retain. |
 | Zoekt index | `codesearch_data_v3` volume in Compose, EFS `/data` on AWS CDK | Rebuildable by reindexing, but can be expensive for large repositories. |
-| Chat sandboxes | `sandbox_docker` volume in Compose, Docker volume on the AWS sandbox host | No backup needed. Conversations keep their work in their git branch, and a lost sandbox is created again from it. |
+| Agent sandboxes | `sandbox_docker` volume in Compose, the disk of each agent task on AWS | No backup needed. Conversations keep their work in their git branch, and a lost sandbox is created again from it. |
 | Secrets | Deployment secret store or `.env` files | Required to decrypt sessions and connector credentials. Protect and version changes carefully. |
 
 ## Related pages
