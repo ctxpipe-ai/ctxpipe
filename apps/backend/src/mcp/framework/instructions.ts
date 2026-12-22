@@ -109,8 +109,21 @@ type Product = {
 }
 
 function productsOf(content: readonly SearchableContent[]): Product[] {
-  return productLabels(content).map(({ product, label }) => {
+  return productLabels(content).flatMap(({ product, label }) => {
     const own = content.filter(({ kind }) => kind.product === product)
+    // Each folder name stays with its kind: `other issues (jira)`.
+    if (product === "other")
+      return CONTENT_KINDS.flatMap((kind) => {
+        const items = own.filter((item) => item.kind === kind)
+        return items.length > 0
+          ? {
+              label: `other ${kind.content}`,
+              word: "",
+              names: safeNames(items.map(({ scope }) => scope)),
+              count: "",
+            }
+          : []
+      })
     const named = own.filter(({ kind }) => kind.names !== undefined)
     // The pull requests and the issues of a repository count one time.
     const counted = own.filter(({ kind, scope }) => kind.count && scope)

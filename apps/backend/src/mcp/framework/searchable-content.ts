@@ -11,6 +11,7 @@ import { readyKnowledgeHeads } from "../../models/knowledge-state.js"
 import { getLogger } from "../../observability/logger.js"
 import { GITHUB_ISSUES_PREFIX } from "../../services/github/issue-mirror/converter.js"
 import { GITHUB_PR_PULLS_PREFIX } from "../../services/github/pull-request-mirror/converter.js"
+import { servedColumns, servedRevision } from "./call-workspace.js"
 import type { CallOrg } from "./tool-org.js"
 
 type ContentKind = {
@@ -31,7 +32,11 @@ type ContentKind = {
   count?: readonly [one: string, many: string]
 }
 
-/** The content of a folder that is not in this list has the product `other`. */
+/**
+ * The content of each connector, and of two folders with no connector. A new
+ * connector needs an entry, or the text leaves it out. Another folder that is
+ * not in this list has the product `other`.
+ */
 const FOLDER_KINDS: readonly ContentKind[] = [
   {
     prefix: "linear/teams/",
@@ -225,14 +230,15 @@ export async function loadOrgContent(
 ): Promise<OrgContent> {
   const rows = await withOrgDbContext(org.id, (db) =>
     db
-      .select({ id: workspaces.id, slug: workspaces.slug })
+      .select({ id: workspaces.id, slug: workspaces.slug, ...servedColumns })
       .from(workspaces)
       .where(eq(workspaces.orgId, org.id))
       .orderBy(asc(workspaces.slug)),
   )
+  // A search refuses a Workspace with no published revision.
   const heads = await readyKnowledgeHeads(
     org.id,
-    rows.map((row) => row.id),
+    rows.flatMap((row) => (servedRevision(row) ? [row.id] : [])),
   )
   const slugsOnly = (known: boolean) => ({
     slug: org.slug,

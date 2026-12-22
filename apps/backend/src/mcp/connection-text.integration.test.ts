@@ -253,7 +253,7 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
       })),
     )
     const { instructions, description } = await connect(seed.orgApiKey)
-    const sentence = `Search the GitHub pull requests and issues (1 repository), chat threads (zulip) and other issues, threads, decisions and files (gerrit, jira, log, runbooks) of ${seed.orgSlug}.`
+    const sentence = `Search the GitHub pull requests and issues (1 repository), chat threads (zulip), other issues (jira), other threads (gerrit), other decisions (log) and other files (runbooks) of ${seed.orgSlug}.`
     expect(instructions).toContain(sentence)
     expect(description).toContain(sentence)
   })
@@ -263,7 +263,7 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
     ["other files", { "decisions.md": "Decisions" }],
     ["other files", { "linear/teams/ENG/cycles/1.md": kindOf("Cycle") }],
     [
-      "Notion docs and other decisions and files",
+      "Notion docs, other decisions and other files",
       {
         "notion/pages/a/index.md": "A page",
         "use-postgres.md": kindOf("Decision"),
@@ -363,6 +363,23 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
     expect(instructions).toContain(
       `\n- ${seed.orgSlug} (sources not known now): main`,
     )
+  })
+
+  it("does not name the content of a Workspace with no published revision", async () => {
+    await clearOrgs()
+    await seedWorkspace(seed.orgId, "main", { "notion/pages/a/index.md": "A" })
+    await seedWorkspace(seed.orgId, "new", {
+      "linear/teams/ENG/issues/eng-1.md": "ENG-1",
+    })
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(workspaces)
+        .set({ activeProjectionSha: null, activeRevision: null })
+        .where(eq(workspaces.slug, "new")),
+    )
+    const { instructions, description } = await connect(seed.orgApiKey)
+    expect(description).toContain(`Search the Notion docs of ${seed.orgSlug}.`)
+    expect(instructions).toContain(`\n- ${seed.orgSlug}: main (Notion), new`)
   })
 
   it("promises nothing while no Workspace has content", async () => {

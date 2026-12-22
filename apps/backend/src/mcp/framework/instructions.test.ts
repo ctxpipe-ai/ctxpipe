@@ -216,8 +216,9 @@ describe("buildConnectionText", () => {
           }),
         ),
       )
-    let count = 1
-    while (!many(count + 1).searchable.endsWith(" orgs.")) count++
+    // The most orgs that fit.
+    const count = 66
+    expect(many(count + 1).searchable).toContain(" of 67 orgs.")
     const { searchable } = many(count)
     for (let n = 0; n < count; n++)
       expect(searchable).toContain(`organization-${n + 10}`)

@@ -25,6 +25,25 @@ export type CallWorkspace = {
   legacyKnowledgeFiles: number
 }
 
+/** The columns of a Workspace that tell its served revision. */
+export const servedColumns = {
+  activeRevision: workspaces.activeRevision,
+  activeProjectionSha: workspaces.activeProjectionSha,
+  desiredDefaultBranch: workspaces.desiredDefaultBranch,
+}
+
+/** The served revision of a Workspace, or null before the first one. */
+export function servedRevision(
+  row: Pick<typeof workspaces.$inferSelect, keyof typeof servedColumns>,
+): Served | null {
+  const revision = workspaceRevisionSchema.safeParse(row.activeRevision)
+  if (revision.success)
+    return { branch: revision.data.defaultBranch, sha: revision.data.sha }
+  return row.activeProjectionSha && row.desiredDefaultBranch
+    ? { branch: row.desiredDefaultBranch, sha: row.activeProjectionSha }
+    : null
+}
+
 /**
  * The Workspace that the `workspace` argument names, in the org of the call.
  * The query runs under the RLS context of that org, so a Workspace of
@@ -42,9 +61,7 @@ export async function resolveCallWorkspace(
         id: workspaces.id,
         slug: workspaces.slug,
         displayName: workspaces.displayName,
-        activeRevision: workspaces.activeRevision,
-        activeProjectionSha: workspaces.activeProjectionSha,
-        desiredDefaultBranch: workspaces.desiredDefaultBranch,
+        ...servedColumns,
         legacyKnowledgeFiles: workspaces.legacyKnowledgeFiles,
       })
       .from(workspaces)
@@ -57,17 +74,11 @@ export async function resolveCallWorkspace(
       .limit(1),
   )
   if (!row) throw await workspaceNotFoundIn(org, slug)
-  const revision = workspaceRevisionSchema.safeParse(row.activeRevision)
-  const served: Served | null = revision.success
-    ? { branch: revision.data.defaultBranch, sha: revision.data.sha }
-    : row.activeProjectionSha && row.desiredDefaultBranch
-      ? { branch: row.desiredDefaultBranch, sha: row.activeProjectionSha }
-      : null
   return {
     id: row.id,
     slug: row.slug,
     title: row.displayName,
-    served,
+    served: servedRevision(row),
     legacyKnowledgeFiles: row.legacyKnowledgeFiles ?? 0,
   }
 }
