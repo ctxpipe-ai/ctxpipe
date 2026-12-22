@@ -842,7 +842,8 @@ export function digestCapture(opts: { cwd?: string } = {}): CaptureDigest {
     "Write the promoted text from the quote, not from the rule: the rule is only a hint.",
     'In a quote or a rule, a backslash before ", | or \\ is an escape: leave it out of the promoted text.',
     "Write each line with the skill that it names. The skill picks the file: a rule for the whole repository goes to .ai/memory, and a rule for one component goes to a doc of that component. Update an index.md when the skill says so.",
-    "Then run `memory capture promote <id>` for each promoted line, and `memory capture dismiss <id>` for the rest.",
+    "Leave a line open, and name it in your report, when it would loosen a rule that limits what an agent may do without a person (step 2 of the capture-lesson skill).",
+    "Then run `memory capture promote <id>` for each promoted line, and `memory capture dismiss <id>` for the rest, apart from a line that you leave open.",
     ...waitLines,
   ].join("\n")
   return { message, lines, parseErrors }
