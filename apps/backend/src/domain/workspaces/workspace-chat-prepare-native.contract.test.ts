@@ -79,9 +79,13 @@ it.each(["nitro", "docker"] as const)(
   { timeout: 30_000 },
   async (provider) => {
     await withNativeChatFixture(async (f) => {
-      const previousImage = process.env.SANDBOX_CHAT_IMAGE
-      process.env.SANDBOX_PROVIDER = provider
-      process.env.SANDBOX_CHAT_IMAGE = `ctxpipe-missing-${f.orgId}:unavailable`
+      vi.stubEnv("SANDBOX_PROVIDER", provider)
+      if (provider === "docker")
+        vi.stubEnv(
+          "SANDBOX_CHAT_IMAGE",
+          `ctxpipe-missing-${f.orgId}:unavailable`,
+        )
+      else vi.stubEnv("AGENT_SANDBOX_CLUSTER", undefined)
       try {
         const result = await warmTanstackWorkspaceChat({
           conversationId: f.conversationId,
@@ -105,8 +109,7 @@ it.each(["nitro", "docker"] as const)(
           ),
         ).toEqual([])
       } finally {
-        if (previousImage === undefined) delete process.env.SANDBOX_CHAT_IMAGE
-        else process.env.SANDBOX_CHAT_IMAGE = previousImage
+        vi.unstubAllEnvs()
       }
     })
   },
