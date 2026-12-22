@@ -14,7 +14,7 @@ import { getSystemDb, initDb } from "../../db/client.js"
 import { apikeys, members, organizations, users } from "../../db/schema/auth.js"
 import { oauthGrantOrganizations } from "../../db/schema/oauth_grant_organizations.js"
 import { generateObjectId } from "../../lib/id.js"
-import { loadServerInstructions } from "../../mcp/framework/instructions.js"
+import { loadConnectionText } from "../../mcp/framework/instructions.js"
 import { registerMcpReadTools } from "../../mcp/framework/tool-registry.js"
 import { TOOL_ERROR_META_KEY } from "../../mcp/framework/tool-result.js"
 import { listWorkspaces } from "../../mcp/tools/list-workspaces.js"
@@ -112,7 +112,7 @@ describe("personal API key org set (Postgres)", () => {
     registerMcpRoutes(app, {
       registerTools: (server: McpServer) =>
         registerMcpReadTools(server, [listWorkspaces]),
-      instructions: loadServerInstructions,
+      connectionText: loadConnectionText,
     })
     return app
   }

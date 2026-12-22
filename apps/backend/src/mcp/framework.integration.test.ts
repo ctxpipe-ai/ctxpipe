@@ -43,7 +43,7 @@ import { decodeCursor, encodeCursor } from "./framework/cursor.js"
 import {
   INSTRUCTIONS_HEAD_CHARS,
   INSTRUCTIONS_MAX_CHARS,
-  loadServerInstructions,
+  loadConnectionText,
 } from "./framework/instructions.js"
 import {
   defineMcpReadTool,
@@ -213,7 +213,7 @@ function createApp({ shippedTools = false } = {}) {
   else
     registerMcpRoutes(app, {
       registerTools: (server: McpServer) => registerMcpReadTools(server, TOOLS),
-      instructions: loadServerInstructions,
+      connectionText: loadConnectionText,
     })
   return app
 }
@@ -402,7 +402,7 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     const instructions = client.getInstructions() ?? ""
     expect(instructions.length).toBeLessThan(INSTRUCTIONS_MAX_CHARS)
     expect(instructions.slice(0, INSTRUCTIONS_HEAD_CHARS)).toContain(
-      "ctxpipe holds this organization's context",
+      "Start here for a question about this codebase",
     )
     expect(instructions).toContain(`\n- ${seed.orgSlug}: payments, platform`)
     expect(instructions).not.toContain(otherOrgs[0]?.slug)

@@ -545,6 +545,14 @@ export type KnowledgeStore = {
     scope: KnowledgeReadScope,
     prefix: string,
   ): Promise<{ workspaceId: string; path: string; branch: string }[]>
+  /**
+   * The folders of `folders` (each ends with "/") that hold a searchable
+   * file of the view, at any depth, for each Workspace.
+   */
+  listFoldersWithFiles(
+    scope: KnowledgeReadScope,
+    folders: string[],
+  ): Promise<{ workspaceId: string; folder: string }[]>
   /** The document rows of `refs`, with no chunks. */
   readDocuments(
     scope: KnowledgeReadScope,
@@ -663,6 +671,25 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
          WHERE kind = 'file' AND startsWith(path, {prefix:String})
          ORDER BY workspaceId, path`,
         { prefix },
+      ),
+    listFoldersWithFiles: (scope, folders) =>
+      selectIn<{ workspaceId: string; folder: string }>(
+        client,
+        scope,
+        "folders_with_files",
+        // Each folder above a file, then only the wanted ones. This stays
+        // one hash lookup for each folder, also with many wanted folders.
+        `WITH tree_view AS (${treeView})
+         SELECT DISTINCT workspaceId, folder FROM (
+           SELECT workspace_id AS workspaceId, splitByChar('/', path) AS parts,
+             arrayJoin(arrayMap(
+               depth -> concat(
+                 arrayStringConcat(arraySlice(parts, 1, depth), '/'), '/'),
+               range(1, length(parts)))) AS folder
+           FROM tree_view WHERE kind = 'file' AND status = 'active'
+         ) WHERE folder IN {folders:Array(String)}
+         ORDER BY workspaceId, folder`,
+        { folders },
       ),
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),

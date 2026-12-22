@@ -9,7 +9,7 @@ import {
   withMcpBearerAuth,
   withOrgApiKeyAuth,
 } from "../auth/withAuth.js"
-import { loadServerInstructions } from "../mcp/framework/instructions.js"
+import { loadConnectionText } from "../mcp/framework/instructions.js"
 import { registerMcpTools } from "../mcp/tools.js"
 import {
   handleMcpTransportRequest,
@@ -19,17 +19,17 @@ import {
 
 /**
  * `/mcp` with the production auth chain. Read tools name their org in the
- * `org` argument (ADR-051 §3); a `?orgSlug=` query is accepted and ignored. The tool set and the instructions
+ * `org` argument (ADR-051 §3); a `?orgSlug=` query is accepted and ignored. The tool set and the connection text
  * are parameters so that a test can mount the framework tools; the defaults
- * are the tools, the resource template, and the instructions that ship.
+ * are the tools, the resource template, and the text that ship.
  */
 export function registerMcpRoutes(
   app: Hono<AppEnv>,
   {
     registerTools = registerMcpTools,
-    instructions = loadServerInstructions,
+    connectionText = loadConnectionText,
   }: McpTransportOptions & {
-    registerTools?: (server: McpServer) => void
+    registerTools?: (server: McpServer, searchable?: string) => void
   } = {},
 ) {
   app.all(
@@ -47,6 +47,6 @@ export function registerMcpRoutes(
     withCookieAuth,
     withOrgApiKeyAuth,
     requireAuth,
-    (c) => handleMcpTransportRequest(c, registerTools, { instructions }),
+    (c) => handleMcpTransportRequest(c, registerTools, { connectionText }),
   )
 }

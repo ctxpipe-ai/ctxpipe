@@ -1,6 +1,6 @@
 ---
 name: ctxpipe-context
-description: Use the ctxpipe MCP read tools to find the organization's issues, pull requests, chat threads, docs, decisions, and code in its other repositories. Use it when a task touches how or why the organization built something - a decision, an owner, an earlier attempt, the discussion behind an issue, or a related change in another repository - also when the task does not name ctxpipe.
+description: Search the organization's issues, pull requests, chat threads, docs, and decisions, and the code of its linked repositories, with the ctxpipe MCP read tools. Start here for a question about this codebase or this organization - a change to make, a bug, a decision, an owner, an earlier attempt - then check the code. Also when the task does not name ctxpipe.
 ---
 
 # ctxpipe context
@@ -9,7 +9,8 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: t
 
 ## Rules
 
-- ctxpipe serves the default branch of each linked repository. Do not use it to read the repository that you work in. Use your own file tools for that repository.
+- Read the code of the repository that you work in with your own file tools, because ctxpipe serves the default branch. The issues, pull requests, discussions, and decisions of that repository are in ctxpipe.
+- ctxpipe gives what local files do not: the links between an issue, its pull request, and its discussion.
 - One call reads one organization. When the connection reads only one organization, leave out `org`. Else name it in `org` on each call.
 - Send independent calls in parallel.
 - Cite the `ref` of each fact that you use. Say "unverified" for a claim that has no ref.
@@ -18,8 +19,8 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: t
 
 ## Start
 
-1. Call `list_workspaces`. Without `org`, it lists each organization that this connection can read, with the Workspace slugs. Use the slugs in the next calls.
-2. To see the repositories, sources, and readiness of one Workspace, call `list_workspaces` with `org` and `workspace`.
+1. The server instructions name the connected sources, the organizations, and the Workspace slugs of this connection. Start with `search_knowledge`.
+2. When you do not see the slugs, call `list_workspaces`. Without `org`, it lists each organization that this connection can read. To see the repositories, sources, and readiness of one Workspace, call `list_workspaces` with `org` and `workspace`.
 3. If a call returns `org_not_found`, the connection cannot read that organization. Do not guess another slug. Tell the user to add the organization in ctxpipe under **Connected apps**.
 
 ## The seven tools
@@ -27,7 +28,7 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: t
 | Tool | Use it to |
 | -- | -- |
 | `list_workspaces` | Find the organizations and Workspaces you can read, and the state of one Workspace. |
-| `search_knowledge` | Search issues, pull requests, chat threads, docs, and decisions with a short question or the key terms in `query` (under 25 words, not the full task). Each hit is a preview with a ref and up to 3 linked items. Filter with `kinds`, `pathPrefix`, `sources`, `updatedAfter` (the units that changed in their source since a time). One search reads one Workspace: name it in `workspace`, or leave it out when the organization has one Workspace. |
+| `search_knowledge` | Search issues, pull requests, chat threads, docs, and decisions with a short question or the key terms in `query` (under 25 words, not the full task). Each hit is a passage to answer from, with a ref and up to 3 linked items. Filter with `kinds`, `pathPrefix`, `sources`, `updatedAfter` (the units that changed in their source since a time). One search reads one Workspace: name it in `workspace`, or leave it out when the organization has one Workspace. |
 | `follow_links` | From an issue, a pull request, a thread, or a doc, find what it links to and what links to it. Pass the refs in `seeds`, and a `query` or an `intent` (`why`, `ownership`, `change`, `dependencies`, `structure`, `provenance`, `general`) to rank the items. Use it when the linked items of a result do not hold the full story. |
 | `search_code` | Search linked repositories. `mode` is `literal`, `regex` (RE2), or `structural` (ast-grep, needs `language`). Narrow it with `pathGlob` (a gitignore-style glob, such as `*.ts`) and `caseSensitive`. |
 | `find_symbol` | Find the `definition`, `references`, `callers`, or `callees` of a symbol. |
@@ -36,12 +37,12 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: t
 
 ## Work loop: ask, open, follow
 
-Use this loop each time the task needs to know how or why the organization built something.
+Use this loop at the start of a question or a change, before you search the code.
 
 1. **Ask.** Call `search_knowledge` with a short question or the key terms. A question that spans sources needs several searches. Send them in parallel.
-2. **Open.** A hit is a preview, not the source. Open each hit that you rely on with `read_file`, several refs in one call.
+2. **Open.** A hit gives a passage. When you need the rest of the unit, or a linked item, open it with `read_file`, several refs in one call.
 3. **Follow.** Each hit and each opened unit lists its linked items: the pull request that closed an issue, the links in both directions, and the other relations. Open the ones that matter, or call `follow_links` to walk further.
-4. For code in other repositories, call `search_code` or `find_symbol`. Then call `read_file` with the returned refs.
+4. For code in the linked repositories, call `search_code` or `find_symbol`. Then call `read_file` with the returned refs.
 5. Compare the facts with the local repository. Say what the facts support and what you could not verify. Stop when the opened sources answer the question.
 
 ## Refs

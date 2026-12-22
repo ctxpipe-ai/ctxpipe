@@ -134,7 +134,7 @@ export function requireServed(workspace: CallWorkspace): Served {
 }
 
 /** Workspace slugs of one org, in slug order. */
-export async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
+async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
   const rows = await withOrgDbContext(org.id, (db) =>
     db
       .select({ slug: workspaces.slug })

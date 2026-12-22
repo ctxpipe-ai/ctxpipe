@@ -10,17 +10,39 @@ model to find matches, and a model also ranks the results. See [How ctxpipe uses
 To connect a client, see
 [Connect your agent](/docs/mcp/mcp-docs).
 
+## What the agent knows at the start
+
+When a client connects, ctxpipe sends a short text that names your connected
+sources. The description of `search_knowledge` starts with the same text. For
+example:
+
+> Search the Linear issues (teams ENG, OPS), GitHub pull requests and issues
+> (12 repositories), Slack threads (#eng, #incidents) and Notion docs of acme.
+
+- The text names a source only when a search can return its content. A source
+  that is in its first import, or whose connection does not work, is not in it.
+- With several organizations or Workspaces, the text shows which one has which
+  sources.
+- A long list is cut: the text always names each product, and shows fewer
+  teams, channels, or spaces.
+- The text shows a team, channel, space, or pipeline name only when the name
+  has only letters, digits, `-`, and `_`, and at most 40 characters. A source
+  with another name is still searched.
+
+The text changes when your sources change. An agent gets the new text the next
+time that it connects.
+
 ## The loop: ask, open, follow
 
 1. **Ask.** Call `search_knowledge` with a short question or the key terms.
    A question that spans sources needs several searches.
-2. **Open.** A hit is a preview. Open each hit that the answer relies on
-   with `read_file`. One call opens up to 8 refs.
+2. **Open.** A hit gives a passage to answer from. `read_file` opens the
+   rest of the unit, or a linked item. One call opens up to 8 refs.
 3. **Follow.** Each hit and each opened unit lists its linked items: the
    pull request that closed an issue, the links in both directions, and the
    other relations. Open them, or call `follow_links` to walk further.
 
-Code in the other repositories is a second entry to the same loop: call
+Code in the linked repositories is a second entry to the same loop: call
 `search_code`, then `read_file`.
 
 `search_knowledge`, `read_file`, and `search_code` load when the session
@@ -42,7 +64,7 @@ check the cited revision.
 | Tool | What it does | Main arguments |
 | --- | --- | --- |
 | `list_workspaces` | Lists the organizations and Workspaces that the connection can read. With one Workspace, it also gives its repositories, sources, and readiness. | `org`, `workspace` |
-| `search_knowledge` | Searches the issues, pull requests, chat threads, docs, and decisions. Each hit is a preview with a ref and up to 3 linked items. The last line names the refs to open. | `query` (a short question or the key terms), `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
+| `search_knowledge` | Searches the issues, pull requests, chat threads, docs, and decisions. Each hit is a passage with a ref and up to 3 linked items. | `query` (a short question or the key terms), `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
 | `search_code` | Searches the linked repositories in one call. | `query`, `mode` (`literal`, `regex`, or `structural`), `repositories`, `language`, `pathGlob`, `caseSensitive` |
 | `find_symbol` | Finds the definition, references, callers, or callees of a symbol. | `symbol`, `relation`, `filePath`, `language` |
 | `read_file` | Opens up to 8 knowledge files or repository files by ref. Each knowledge file also lists up to 8 linked items. | `refs` (or `ref`), `startLine`, `endLine` (only with one ref) |
@@ -90,7 +112,7 @@ A client that supports resources lets you @-mention a file in your prompt.
   argument. When the organization has only one Workspace, a call can leave out
   `workspace`.
 - When a session starts, the server sends instructions that list your
-  organizations and their Workspaces. In most cases, the agent can call a tool
+  organizations, their Workspaces, and the sources of each one. In most cases, the agent can call a tool
   at once.
 - An organization outside the connection gives `org_not_found`. See
   [Connected apps](/docs/mcp/connected-apps#when-a-tool-says-org_not_found).
@@ -107,10 +129,12 @@ A ref is a short, stable name for a result. Use a ref from one tool in another.
 Each result shows the branch and the commit that ctxpipe served. ctxpipe serves
 the default branch of each repository, or the pinned branch or tag.
 
-## Exclude the repository that you work in
+## The repository that you work in
 
 Your agent works on a local branch with newer files than ctxpipe has. The agent
-must read that repository from disk, not from ctxpipe. `search_code` and
+must read the code of that repository from disk, not from ctxpipe. The issues,
+pull requests, discussions, and decisions of that repository are in ctxpipe, so
+`search_knowledge` is for that repository too. `search_code` and
 `find_symbol` therefore need `excludeRepositories`: put the URL or the handle
 of your current repository in it, or send `[]` to exclude nothing. `read_file`
 and `list_files` take the same list, as an option. A ref into an excluded
@@ -118,11 +142,11 @@ repository gives `excluded_repository`.
 
 ## Good habits for an agent
 
-- Use ctxpipe each time a task touches how or why the organization built
-  something: a decision, an owner, an earlier attempt, the discussion behind
-  an issue.
+- Start with `search_knowledge` for a question about the codebase or the
+  organization: a change to make, a bug, a decision, an owner, an earlier
+  attempt. Then check the code.
 - Search with a short question or the key terms, not the full task.
-- Open the hits that you rely on. A snippet is not the source.
+- Open a hit when you need more than its passage.
 - Open the linked items, or call `follow_links`, when one item does not hold
   the full story.
 - Send calls that do not depend on each other in parallel.

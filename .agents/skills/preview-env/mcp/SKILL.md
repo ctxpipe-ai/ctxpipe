@@ -48,7 +48,7 @@ disable-model-invocation: true
 1. `initialize` and then `tools/list` on `POST {BASE_URL}/mcp` with `x-api-key` and `accept: application/json, text/event-stream`. Keep the `instructions` text of the `initialize` result.
 
 **Expect (UI)** none.
-**Expect (backend)** `tools/list` contains exactly the seven read tools and no `ctx_advisor`; each tool has a `title` and `readOnlyHint: true`; `search_knowledge`, `search_code` and `read_file` carry `_meta["anthropic/alwaysLoad"]: true`, and the other tools do not; the `initialize` `instructions` say what ctxpipe holds and when to use it in the first 512 characters, then give the loop "ask, open, follow", then name `{orgSlug}` with its Workspace slugs, and are under 2,048 characters in total; actor type in the trace is `org_api_key`.
+**Expect (backend)** `tools/list` contains exactly the seven read tools and no `ctx_advisor`; each tool has a `title` and `readOnlyHint: true`; `search_knowledge`, `search_code` and `read_file` carry `_meta["anthropic/alwaysLoad"]: true`, and the other tools do not; the `initialize` `instructions` name the connected sources that search can return and say when to start with ctxpipe in the first 512 characters, then give the loop "ask, open, follow", then name `{orgSlug}` with its Workspace slugs and the products of each one; the `search_knowledge` description starts with the same sources; the `instructions` are under 2,048 characters in total; actor type in the trace is `org_api_key`.
 **Budget** 2 s / 5 s.
 **Evidence** the JSON-RPC result; trace.
 

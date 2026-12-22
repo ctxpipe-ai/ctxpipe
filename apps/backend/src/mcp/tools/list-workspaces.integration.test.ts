@@ -29,7 +29,7 @@ import {
   insertProjectedSourceRows,
 } from "../../test/workspace-links-fixture.js"
 import { estimateTokens } from "../framework/budget.js"
-import { loadServerInstructions } from "../framework/instructions.js"
+import { loadConnectionText } from "../framework/instructions.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
 import { listWorkspaces } from "./list-workspaces.js"
 
@@ -58,7 +58,7 @@ function createApp() {
   registerMcpRoutes(app, {
     registerTools: (server: McpServer) =>
       registerMcpReadTools(server, [listWorkspaces]),
-    instructions: loadServerInstructions,
+    connectionText: loadConnectionText,
   })
   return app
 }

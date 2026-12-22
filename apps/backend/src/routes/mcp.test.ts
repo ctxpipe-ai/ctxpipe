@@ -15,7 +15,7 @@ describe("POST /mcp body size", () => {
     })
     registerMcpRoutes(app, {
       registerTools: () => {},
-      instructions: async () => "",
+      connectionText: async () => ({ instructions: "", searchable: "" }),
     })
 
     const response = await app.request("http://localhost:3000/mcp", {
