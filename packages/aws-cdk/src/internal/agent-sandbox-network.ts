@@ -261,7 +261,7 @@ function vpcCidr(vpc: ec2.IVpc): string {
     return vpc.vpcCidrBlock
   } catch {
     throw new Error(
-      "network.vpc has no CIDR, which the agent sandboxes need. Import the VPC with Vpc.fromLookup, or give vpcCidrBlock to Vpc.fromVpcAttributes.",
+      `network.vpc: VPC ${vpc.vpcId} has no IPv4 CIDR, which the network of the agent sandboxes needs. Import the VPC with Vpc.fromLookup, or give vpcCidrBlock.`,
     )
   }
 }
