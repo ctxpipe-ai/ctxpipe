@@ -4,7 +4,7 @@
 
 **Supersedes:** [ADR-021](ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md)
 
-**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest. The 2026-12-11 Codex amendment below (CTX-1849): Codex sessions get the judge through a `codex exec` call with no tools. The 2026-12-12 `memory doctor` amendment below (CTX-1849): `memory doctor` names each fallback, and the judge's call ends with its process group. The 2026-12-12 capture-event amendment below (CTX-1849): each host adapter writes one capture event, each host vendor has its own runner with no tools, and the floor for any host is a lasting rule of the repository that the agent writes with its capture skill. The 2026-12-20 personal-line amendment below ([CTX-2206](https://linear.app/ctxpipe/issue/CTX-2206)): no agent writes a personal line, and the automatic review shows none. The 2026-12-22 guardrail amendment below ([CTX-2247](https://linear.app/ctxpipe/issue/CTX-2247)): a new lesson never loosens a guardrail.
+**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendments below (CTX-1853): the Stop hook does not continue a turn, and the inbox is reviewed on request; capture records only a person's prompt that states a rule or a correction. The 2026-12-06 judge amendment below (CTX-1849): a small model judges the person's messages after the turn, the inbox is in the main checkout, and an agent reviews a digest. The 2026-12-11 Codex amendment below (CTX-1849): Codex sessions get the judge through a `codex exec` call with no tools. The 2026-12-12 `memory doctor` amendment below (CTX-1849): `memory doctor` names each fallback, and the judge's call ends with its process group. The 2026-12-12 capture-event amendment below (CTX-1849): each host adapter writes one capture event, each host vendor has its own runner with no tools, and the floor for any host is a lasting rule of the repository that the agent writes with its capture skill. The 2026-12-20 personal-line amendment below ([CTX-2206](https://linear.app/ctxpipe/issue/CTX-2206)): no agent writes a personal line, and the automatic review shows none. The 2026-12-22 guardrail amendment below ([CTX-2247](https://linear.app/ctxpipe/issue/CTX-2247)): a new lesson never loosens a guardrail. The 2026-12-22 retry amendment below ([CTX-2248](https://linear.app/ctxpipe/issue/CTX-2248)): a judge that succeeds also judges the failed sessions of its route.
 
 ## Context
 
@@ -334,6 +334,20 @@ Agent review of the digest stays (a decision of the CTO): a scheduled review job
 4. In ctxpipe, the Security critic also runs on each Markdown file outside `.changeset`, because `capture-lesson` writes the rule of a component to a doc of that component (CTX-2230).
 
 **Consequences.** Planted text can still become a lesson that adds a limit, but not one that removes a limit on an agent. Such a candidate stays open until a person closes it. A change to the `README.md` of a component gets a Security review.
+
+## Amendment 2026-12-22: messages of a failed judge call are judged later ([CTX-2248](https://linear.app/ctxpipe/issue/CTX-2248))
+
+**Context.** When a judge call failed, the messages of its session waited in the private inbox. Only a later prompt of the same session started the judge for them again. A session that ended first lost them to the 30-day sweep. A person at a usage limit thus lost each message of that time: in one repository, four sessions lost a message in one day (three at a usage limit, one at an account switch).
+
+**Decision.**
+
+1. After a judge judges its own session with success, it also judges the waiting events of each other session of the same private inbox folder that has a failure record and the same route id. This changes "The judge serves only the session that started it" in item 3 of the judge amendment of 2026-12-06.
+2. The route rule stays: text goes only to the login that the session used. A session on another route (each host and login has its own route id) waits until a judge on its own route runs, or until the sweep. The prompt hook writes the judged count of a session before its new route, so a judge of the new route never sends the events of the older route.
+3. The judge takes the lock of each such session, so that two judges never take the same session. A session whose lock another judge holds is not touched. The judge takes the oldest failure first, and stops at the first failure, so that a login at its limit gets no series of calls. A failed retry writes its record again, so a session that fails each time does not block the others.
+4. A success clears the failure record of that session, so `memory doctor` no longer reports it.
+5. No new config, environment variable, process or timer.
+
+**Consequences.** A message of a session that ended at a usage limit is judged when another session on the same login succeeds, before the sweep. A judge can make one more call for each failed session of its route, and one failed call stops the series.
 
 ## Alternatives considered
 

@@ -1182,7 +1182,8 @@ describe("memory/judge run", () => {
     const failures = judgeFailures(t.repo)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.error).toContain("claude -p failed")
-    // A success of another session does not clear this session's failure.
+    // A success of a session on another route does not clear this session's
+    // failure: this session has no route file.
     writeFileSync(t.exit, "0")
     writeFileSync(
       t.answer,
@@ -1257,6 +1258,166 @@ async function endsSoon(pid: number): Promise<boolean> {
   }
   return false
 }
+
+describe("memory/judge retry of a failed session (CTX-2248)", () => {
+  beforeEach(() => {
+    vi.unstubAllEnvs()
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  /** A session whose prompt went through the hook, and whose judge call failed. */
+  async function failedSession(
+    t: ReturnType<typeof setup>,
+    sessionId: string,
+    prompt: string,
+  ) {
+    expect(
+      observeUnderHost(t, { session_id: sessionId, cwd: t.repo, prompt }).judge,
+    ).toBe(true)
+    const files = sessionFiles({ sessionId, cwd: t.repo })
+    idle(files.events)
+    writeFileSync(t.exit, "1")
+    await runJudge({ host: "claude", sessionId, cwd: t.repo })
+    writeFileSync(t.exit, "0")
+    return files
+  }
+
+  const doctor = (t: ReturnType<typeof setup>) =>
+    spawnSync(process.execPath, [BIN, "memory", "doctor", "--json"], {
+      cwd: t.repo,
+      encoding: "utf8",
+      env: process.env,
+    }).stdout
+
+  const calls = (t: ReturnType<typeof setup>) =>
+    readFileSync(t.calls, "utf8").match(/^--- /gm)?.length ?? 0
+
+  it("judges a failed session on the same route after another session's judge succeeds, and memory doctor no longer reports it", async () => {
+    const t = setup()
+    writeFileSync(
+      t.answer,
+      line({
+        id: "m1",
+        class: "repo",
+        quote: "We never use sleep retries in this repo",
+        rule: "Never use sleep-based retries.",
+      }),
+    )
+    await failedSession(t, "s-a", "We never use sleep retries in this repo.")
+    expect(judgeFailures(t.repo)).toHaveLength(1)
+    expect(candidates(t.repo)).toEqual([])
+    await failedSession(t, "s-b", "Fix the build.")
+    expect(doctor(t)).toContain("claude -p failed")
+    // Another session of the same login succeeds.
+    expect(
+      observeUnderHost(t, {
+        session_id: "s-c",
+        cwd: t.repo,
+        prompt: "Fix the release notes.",
+      }).judge,
+    ).toBe(true)
+    idle(sessionFiles({ sessionId: "s-c", cwd: t.repo }).events)
+    await runJudge({ host: "claude", sessionId: "s-c", cwd: t.repo })
+    // s-c, then s-a and s-b: each failed session gets its own call, and only
+    // the message of s-a holds the quote.
+    expect(calls(t)).toBe(5)
+    expect(candidates(t.repo).map((c) => [c.sessionId, c.rule])).toEqual([
+      ["s-a", "Never use sleep-based retries."],
+    ])
+    expect(judgeFailures(t.repo)).toEqual([])
+    expect(doctor(t)).not.toContain("claude -p failed")
+  }, 30_000)
+
+  it("does not touch a failed session on another route or under a lock, and stops at the first failure", async () => {
+    const t = setup()
+    writeFileSync(
+      t.answer,
+      line({ id: "m1", class: "none", quote: "", rule: "" }),
+    )
+    const other = await failedSession(t, "s-route", "Fix the docs.")
+    // A later prompt of this session went to another login.
+    writeFileSync(other.route, "another-route")
+    const locked = await failedSession(t, "s-lock", "Fix the tests.")
+    // A live judge holds the lock of this session.
+    writeFileSync(locked.lock, String(process.pid))
+    await failedSession(t, "s-x", "Fix the lint.")
+    await failedSession(t, "s-y", "Fix the types.")
+    expect(judgeFailures(t.repo)).toHaveLength(4)
+    // The fake CLI answers the first call and fails each later one.
+    const host = join(t.root, "bin", "claude")
+    const good = readFileSync(host, "utf8")
+    writeFileSync(
+      host,
+      good.replace(
+        `code=$(cat "${t.exit}")`,
+        `code=$(cat "${t.exit}"); [ -e "${t.root}/answered" ] && code=1; touch "${t.root}/answered"`,
+      ),
+    )
+    expect(
+      observeUnderHost(t, {
+        session_id: "s-ok",
+        cwd: t.repo,
+        prompt: "Fix the release notes.",
+      }).judge,
+    ).toBe(true)
+    idle(sessionFiles({ sessionId: "s-ok", cwd: t.repo }).events)
+    const before = readFileSync(t.calls, "utf8")
+    await runJudge({ host: "claude", sessionId: "s-ok", cwd: t.repo })
+    // One call for s-ok, one failed retry of s-x or s-y, and no more.
+    const added = readFileSync(t.calls, "utf8").slice(before.length)
+    expect(added.match(/^--- /gm)).toHaveLength(2)
+    expect(added).toContain("Fix the release notes.")
+    expect(
+      ["Fix the lint.", "Fix the types."].filter((p) => added.includes(p)),
+    ).toHaveLength(1)
+    expect(judgeFailures(t.repo)).toHaveLength(4)
+    // The session on another route and the locked one got no call.
+    expect(added).not.toContain("Fix the docs.")
+    expect(added).not.toContain("Fix the tests.")
+    expect(readFileSync(locked.lock, "utf8")).toBe(String(process.pid))
+  }, 30_000)
+
+  it("retries the oldest failure first, so a session that fails each time does not block the others", async () => {
+    const t = setup()
+    writeFileSync(
+      t.answer,
+      line({
+        id: "m1",
+        class: "repo",
+        quote: "We never use sleep retries in this repo",
+        rule: "Never use sleep-based retries.",
+      }),
+    )
+    // The fake CLI fails each call for the message of s-bad.
+    const host = join(t.root, "bin", "claude")
+    writeFileSync(
+      host,
+      readFileSync(host, "utf8")
+        .replace(`cat >> "${t.calls}"`, `tee "${t.root}/input" >> "${t.calls}"`)
+        .replace(
+          `code=$(cat "${t.exit}")`,
+          `code=$(cat "${t.exit}"); grep -q "Fix the lint" "${t.root}/input" && code=1`,
+        ),
+    )
+    await failedSession(t, "s-bad", "Fix the lint.")
+    await failedSession(t, "s-good", "We never use sleep retries in this repo.")
+    const judgeNew = async (sessionId: string, prompt: string) => {
+      observeUnderHost(t, { session_id: sessionId, cwd: t.repo, prompt })
+      idle(sessionFiles({ sessionId, cwd: t.repo }).events)
+      await runJudge({ host: "claude", sessionId, cwd: t.repo })
+    }
+    // The first judge retries s-bad (the oldest failure), which fails again
+    // and stops the retries.
+    await judgeNew("s-1", "Fix the release notes.")
+    expect(candidates(t.repo)).toEqual([])
+    // The next judge starts with s-good.
+    await judgeNew("s-2", "Fix the changelog.")
+    expect(candidates(t.repo).map((c) => c.sessionId)).toEqual(["s-good"])
+    expect(judgeFailures(t.repo)).toHaveLength(1)
+  }, 30_000)
+})
 
 describe("memory/judge Codex", () => {
   beforeEach(() => {
