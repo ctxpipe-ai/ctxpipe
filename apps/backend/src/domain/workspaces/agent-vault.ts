@@ -388,7 +388,8 @@ function isLostVault(error: unknown): boolean {
 }
 
 /**
- * The rules as the run vault of a hosted (nitro) sandbox may hold them (CTX-1287). Other deployments get `rules` as they are.
+ * The rules as the run vault of a hosted (nitro) sandbox may hold them
+ * (CTX-1287). Other deployments get `rules` as they are.
  *
  * On AWS, Agent Vault's network allowlist (`AGENT_VAULT_NETWORK_ALLOWLIST`)
  * holds the backend's own subnets, so that a sandbox can call back the

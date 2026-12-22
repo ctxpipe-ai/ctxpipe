@@ -1072,9 +1072,6 @@ async function startWorkspaceChat(
                 })
               // A turn starts with no agent process of an earlier turn: such a
               // process would get this turn's capability, rules or session.
-              // On a new session this also ends an OpenCode warm-up that still
-              // runs: the turn's OpenCode starts with the files that the
-              // warm-up already read, and does not wait for the rest.
               if (built.isolation !== "unsandboxed")
                 await Promise.all([
                   built.stopEarlierProcesses(activeSandbox),

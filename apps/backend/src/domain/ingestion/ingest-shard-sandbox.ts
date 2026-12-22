@@ -23,7 +23,6 @@ import {
 import { ingestSandbox } from "../workspaces/ingest-sandbox.js"
 import { nitroRuntime } from "../workspaces/nitro-runtime.js"
 import { resolveRepositoryReadCredential } from "../workspaces/resolve-revision.js"
-import { isHostedProvider } from "../workspaces/sandbox-callback-host.js"
 import { sandboxFetchUrl } from "../workspaces/sandbox-credential-rules.js"
 import { postgresSandboxLocks } from "../workspaces/sandbox-lock-store.js"
 import { lockedSandboxProvider } from "../workspaces/sandbox-provider.js"
@@ -286,7 +285,7 @@ function withShardLock<T>(
 export function ingestIsolation(): "docker" | "nitro" {
   const isolation = lockedSandboxProvider(process.env) ?? "docker"
   assertIngestProvider(isolation)
-  return isHostedProvider(isolation) ? isolation : "docker"
+  return isolation === "nitro" ? "nitro" : "docker"
 }
 
 type ShardBox = {
@@ -412,7 +411,6 @@ function shardRuntime(spec: IngestShardSpec): IngestShardRuntime {
           modelBase: defaultTier,
           models: ["fast" satisfies IngestModelTier],
           skills: spec.bundle.skills,
-          proxyAddsCredentials: true,
           toolBridgeUrl: egress.bridge.url,
         })
         const existing = await box.sandbox.ensureExisting()

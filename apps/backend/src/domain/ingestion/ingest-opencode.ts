@@ -62,15 +62,17 @@ export function ingestOpenCodeConfig(input: {
   models: readonly string[]
   /** Skill names from the bundle. Each other skill is denied. */
   skills: readonly string[]
-  /** True in each sandbox: Agent Vault adds the key. */
-  proxyAddsCredentials: boolean
   /**
    * The step's tool bridge (T04), as the `tanstack` MCP server. Agent Vault
    * replaces the placeholder token with the step's token.
    */
   toolBridgeUrl: string
 }) {
-  const provider = workspaceChatOpenCodeProvider(input)
+  const provider = workspaceChatOpenCodeProvider({
+    ...input,
+    // Each ingest sandbox has a run vault: Agent Vault adds the key.
+    proxyAddsCredentials: true,
+  })
   return {
     $schema: "https://opencode.ai/config.json",
     ...provider,

@@ -301,28 +301,33 @@ type IngestShardVaultInput = {
 }
 
 /**
- * An ingest shard's provider around `inner`. `create` opens the shard's
- * vault with `unmatchedHosts: "deny"`: the proxy forwards only the rules of
+ * The Docker provider of one ingest shard. `create` opens the shard's vault
+ * with `unmatchedHosts: "deny"`: the proxy forwards only the rules of
  * {@link ingestCredentialRules} and refuses each other request. The sandbox
  * gets the vault's proxy session in its create environment, and the proxy
  * CA. Then `create` refuses a host where a direct connection is not
  * refused. `destroy` deletes the sandbox and the vault, and always revokes
  * the shard's GitHub tokens.
  */
-function vaultedIngestSandboxProvider(
-  inner: SandboxProvider,
-  input: IngestShardVaultInput,
-  hooks: {
-    /** The error of a failed create, with an action for the operator. */
-    createError?: (error: unknown) => unknown
-    /** Runs after create, before the CA and the egress check. */
-    afterCreate?: (handle: SandboxHandle) => Promise<void>
-  } = {},
+export function dockerIngestSandboxProvider(
+  input: IngestShardVaultInput & {
+    image: string
+    /**
+     * An internal Docker network: the container moves there from the
+     * default bridge after create. Without it, the sandbox host must drop
+     * direct connections (DinD, AWS).
+     */
+    network?: string
+  },
 ): SandboxProvider {
+  const docker = dockerSandbox({
+    image: input.image,
+    dockerodeOptions: { timeout: 120_000 },
+  })
   const runKey = ingestSandboxThreadId(input.runId, input.shard)
   return {
-    name: inner.name,
-    capabilities: () => inner.capabilities(),
+    name: docker.name,
+    capabilities: () => docker.capabilities(),
     async create(createInput) {
       const access = requireAccess(input.access)
       const egress = input.egress
@@ -344,27 +349,33 @@ function vaultedIngestSandboxProvider(
           rules: ingestCredentialRules(egress, git, { fetchSource: true }),
           unmatchedHosts: "deny",
         })
-        handle = await inner
+        handle = await docker
           .create({ ...createInput, env: { ...createInput.env, ...vault.env } })
           .catch((error: unknown) => {
-            throw hooks.createError ? hooks.createError(error) : error
+            throw dockerHostError(error)
           })
-        await hooks.afterCreate?.(handle)
+        if (input.network) {
+          const daemon = new Docker({ timeout: 30_000 })
+          await daemon
+            .getNetwork(input.network)
+            .connect({ Container: handle.id })
+          await daemon.getNetwork("bridge").disconnect({ Container: handle.id })
+        }
         await writeProxyCa(handle, vault.caPem)
         await assertEgressForcedThroughProxy(handle)
         return handle
       } catch (error) {
         if (handle)
-          await inner.destroy({ id: handle.id }).catch(() => undefined)
+          await docker.destroy({ id: handle.id }).catch(() => undefined)
         await vault?.close()
         await revokeIngestGitTokens(input)
         throw error
       }
     },
-    resume: (resumeInput) => inner.resume(resumeInput),
+    resume: (resumeInput) => docker.resume(resumeInput),
     async destroy(destroyInput) {
       try {
-        await inner.destroy(destroyInput)
+        await docker.destroy(destroyInput)
       } finally {
         try {
           await deleteRunVault(
@@ -378,42 +389,6 @@ function vaultedIngestSandboxProvider(
       }
     },
   }
-}
-
-/** The Docker provider of one ingest shard; see {@link vaultedIngestSandboxProvider}. */
-export function dockerIngestSandboxProvider(
-  input: IngestShardVaultInput & {
-    image: string
-    /**
-     * An internal Docker network: the container moves there from the
-     * default bridge after create. Without it, the sandbox host must drop
-     * direct connections (DinD, AWS).
-     */
-    network?: string
-  },
-): SandboxProvider {
-  const { network } = input
-  return vaultedIngestSandboxProvider(
-    dockerSandbox({
-      image: input.image,
-      dockerodeOptions: { timeout: 120_000 },
-    }),
-    input,
-    {
-      createError: dockerHostError,
-      ...(network
-        ? {
-            afterCreate: async (handle: SandboxHandle) => {
-              const daemon = new Docker({ timeout: 30_000 })
-              await daemon.getNetwork(network).connect({ Container: handle.id })
-              await daemon
-                .getNetwork("bridge")
-                .disconnect({ Container: handle.id })
-            },
-          }
-        : {}),
-    },
-  )
 }
 
 /**

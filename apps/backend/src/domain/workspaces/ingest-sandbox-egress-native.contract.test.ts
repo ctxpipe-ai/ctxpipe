@@ -5,7 +5,6 @@ import type { AddressInfo } from "node:net"
 import { promisify } from "node:util"
 
 import { OpenAPIHono } from "@hono/zod-openapi"
-import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
 import { and, eq } from "drizzle-orm"
 import { HttpResponse, http } from "msw"
 import { setupServer } from "msw/node"
@@ -56,7 +55,7 @@ import {
   ingestOpenCodeConfig,
 } from "../ingestion/ingest-opencode.js"
 import { prepareIngestSandbox } from "../ingestion/ingest-prepare.js"
-import { dockerRootExec, type RootExec } from "../ingestion/ingest-root.js"
+import { dockerRootExec } from "../ingestion/ingest-root.js"
 import {
   ingestAgentEnv,
   probeIngestModelProxy,
@@ -69,11 +68,7 @@ import {
   INGESTION_V2_WORKFLOW_NAME,
   type IngestionV2RunInput,
 } from "../ingestion/ingestion-run.js"
-import {
-  type AgentVaultAccess,
-  RunVaultLostError,
-  setRunVaultRules,
-} from "./agent-vault.js"
+import { RunVaultLostError, setRunVaultRules } from "./agent-vault.js"
 import { ingestSandboxThreadId } from "./chat-lifecycle.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import {
@@ -265,33 +260,13 @@ function streamedAnswer(): Response {
 /** The Agent Vault fixture that a scenario runs in. */
 type VaultFixture = Parameters<Parameters<typeof withAgentVault>[1]>[0]
 
-/** The shard of a scenario sandbox. */
-type ShardInput = {
-  orgId: string
-  runId: string
-  shard: number
-  access: AgentVaultAccess
-}
-
-/** How a closed-egress scenario makes, uses and checks one sandbox. */
-type ScenarioSandbox = {
-  provider: (shard: ShardInput, egress: IngestEgress) => SandboxProvider
-  /** Runs a script in the sandbox; the stdout. */
-  exec: (handle: SandboxHandle, script: string) => Promise<string>
-  /** Whether the sandbox still exists after a destroy. */
-  exists: (handle: SandboxHandle) => Promise<boolean>
-}
-
 /**
- * The closed-egress contract of an ingest sandbox, the same for each
- * provider: it reaches only the model proxy, the tool bridge and Git fetch
- * through Agent Vault; a refresh rotates the step's credentials; destroy
- * deletes the vault and always revokes the token.
+ * The closed-egress contract of a Docker ingest sandbox: it reaches only the
+ * model proxy, the tool bridge and Git fetch through Agent Vault; a refresh
+ * rotates the step's credentials; destroy deletes the vault and always revokes
+ * the token.
  */
-async function closedEgressScenario(
-  fixture: VaultFixture,
-  sandbox: ScenarioSandbox,
-): Promise<void> {
+async function closedEgressScenario(fixture: VaultFixture): Promise<void> {
   log.minted.length = 0
   log.revoked.length = 0
   gitToken = fixture.gitToken
@@ -318,12 +293,17 @@ async function closedEgressScenario(
     bridge: { url: `${base}/echo/bridge`, token: `bridge-${step}` },
   })
   const shard = { orgId, runId, shard: 0, access: fixture.access }
-  const provider = sandbox.provider(shard, egress(1))
+  const docker = { image, network: fixture.sandboxNetwork }
+  const provider = dockerIngestSandboxProvider({
+    ...shard,
+    ...docker,
+    egress: egress(1),
+  })
   const handle = await provider.create({})
   let destroyed = false
   try {
-    const output = await sandbox.exec(
-      handle,
+    const output = await run(
+      handle.id,
       `echo "== model"
 curl -sS -m 20 -X POST ${base}/echo/model/v1/chat/completions
 echo
@@ -417,7 +397,7 @@ echo
       { installationId: 333, repositories: ["repo"] },
     ])
     // No credential is in the sandbox's environment.
-    const environ = await sandbox.exec(handle, "env")
+    const environ = await run(handle.id, "env")
     expect(environ).not.toContain(fixture.gitToken)
     expect(environ).not.toContain("ingest-capability-1")
     expect(environ).not.toContain("bridge-1")
@@ -428,8 +408,8 @@ echo
       runKey: ingestSandboxThreadId(shard.runId, shard.shard),
       egress: egress(2),
     })
-    const next = await sandbox.exec(
-      handle,
+    const next = await run(
+      handle.id,
       `curl -sS -m 20 -X POST ${base}/echo/model/v1/chat/completions`,
     )
     expect(JSON.parse(next).headers?.authorization).toBe(
@@ -440,8 +420,8 @@ echo
     // A step after prepare cannot reach the plain git host: no GET,
     // and no POST that could carry Workspace content out.
     const stepPlain = sections(
-      await sandbox.exec(
-        handle,
+      await run(
+        handle.id,
         `echo "== get"
 ${code(`${plain}/public/repo.git/info/refs?service=git-upload-pack`)}
 echo
@@ -459,15 +439,15 @@ echo`,
       runKey: ingestSandboxThreadId(shard.runId, shard.shard),
       egress: egress(3, []),
     })
-    const fetchAfter = await sandbox.exec(
-      handle,
+    const fetchAfter = await run(
+      handle.id,
       `git -C /tmp/clone fetch -q origin 2>&1 && echo FETCHED || echo REFUSED`,
     )
     expect(fetchAfter).toContain("REFUSED")
 
     await provider.destroy({ id: handle.id })
     destroyed = true
-    expect(await sandbox.exists(handle)).toBe(false)
+    expect(await containerExists(handle.id)).toBe(false)
     expect(log.revoked).toEqual([fixture.gitToken])
     const store = sandboxGitTokenStore(orgId, parseEnv(process.env))
     expect(await store.list(`${ingestSandboxThreadId(runId, 0)}:`)).toEqual([])
@@ -486,19 +466,17 @@ echo`,
 
   // Destroy revokes the token also when the vault delete fails.
   log.revoked.length = 0
-  const second = sandbox.provider({ ...shard, shard: 1 }, egress(1))
+  const second = dockerIngestSandboxProvider({
+    ...shard,
+    ...docker,
+    shard: 1,
+    egress: egress(1),
+  })
   const kept = await second.create({})
   await fixture.stopAgentVault()
   await expect(second.destroy({ id: kept.id })).rejects.toBeTruthy()
-  expect(await sandbox.exists(kept)).toBe(false)
+  expect(await containerExists(kept.id)).toBe(false)
   expect(log.revoked).toEqual([fixture.gitToken])
-}
-
-/** A sandbox of one provider for {@link modelStepScenario}. */
-type ModelStepSandbox = {
-  provider: SandboxProvider
-  root: (id: string) => RootExec
-  close?: () => void
 }
 
 /**
@@ -506,12 +484,7 @@ type ModelStepSandbox = {
  * probe, then the model command as the agent with the step's environment
  * (`runIngestShardStep`), with the real OpenCode of the sandbox image.
  */
-async function modelStepScenario(
-  makeSandbox: (
-    fixture: VaultFixture,
-    shard: ShardInput & { egress: IngestEgress },
-  ) => Promise<ModelStepSandbox>,
-): Promise<void> {
+async function modelStepScenario(): Promise<void> {
   const upstreamCalls: string[] = []
   github.use(
     http.post(`${MODEL_PROVIDER_URL}/chat/completions`, ({ request }) => {
@@ -556,7 +529,9 @@ async function modelStepScenario(
         // `http://backend.sandbox.ctxpipe.internal:3000`).
         const origin = `http://${fixture.upstream}:3000`
         const modelProxyUrl = `${origin}${workspaceChatCompletionsPath(orgId)}`
-        const sandbox = await makeSandbox(fixture, {
+        const provider = dockerIngestSandboxProvider({
+          image,
+          network: fixture.sandboxNetwork,
           orgId,
           runId: run.id,
           shard: 0,
@@ -579,73 +554,67 @@ async function modelStepScenario(
             },
           },
         })
-        const { provider } = sandbox
+        const handle = await provider.create({})
         try {
-          const handle = await provider.create({})
-          try {
-            const root = sandbox.root(handle.id)
-            const agentEnv = await ingestAgentEnv(root, { modelProxyUrl })
-            // The agent's Git sends the session in its first CONNECT too.
-            expect(agentEnv.GIT_HTTP_PROXY_AUTHMETHOD).toBe("basic")
-            await prepareIngestSandbox(handle, root, {
-              bundle: {
-                name: "ingest-test",
-                version: "ingest-test",
-                skills: [],
-                files: [],
-              },
-              opencodeConfig: ingestOpenCodeConfig({
-                modelBase: "test/model-medium",
-                models: ["test/model-fast"],
-                skills: [],
-                proxyAddsCredentials: true,
-                toolBridgeUrl: `${origin}${INGEST_TOOL_BRIDGE_PATH}`,
+          const root = dockerRootExec(handle.id)
+          const agentEnv = await ingestAgentEnv(root, { modelProxyUrl })
+          // The agent's Git sends the session in its first CONNECT too.
+          expect(agentEnv.GIT_HTTP_PROXY_AUTHMETHOD).toBe("basic")
+          await prepareIngestSandbox(handle, root, {
+            bundle: {
+              name: "ingest-test",
+              version: "ingest-test",
+              skills: [],
+              files: [],
+            },
+            opencodeConfig: ingestOpenCodeConfig({
+              modelBase: "test/model-medium",
+              models: ["test/model-fast"],
+              skills: [],
+              toolBridgeUrl: `${origin}${INGEST_TOOL_BRIDGE_PATH}`,
+            }),
+          })
+          // The probe that prepare logs before the first model step.
+          const probe = await probeIngestModelProxy(root, agentEnv)
+          // The model command of a step, as the agent, with the step's
+          // environment (`runIngestShardStep`). A model path that does
+          // not answer ends here, not at the 10-minute step limit.
+          const result = await root(
+            ingestAgentCommand({
+              env: agentEnv,
+              command: ingestModelRunCommand({
+                prompt: "Say done.",
+                model: "ctxpipe/test/model-fast",
               }),
-            })
-            // The probe that prepare logs before the first model step.
-            const probe = await probeIngestModelProxy(root, agentEnv)
-            // The model command of a step, as the agent, with the step's
-            // environment (`runIngestShardStep`). A model path that does
-            // not answer ends here, not at the 10-minute step limit.
-            const result = await root(
-              ingestAgentCommand({
-                env: agentEnv,
-                command: ingestModelRunCommand({
-                  prompt: "Say done.",
-                  model: "ctxpipe/test/model-fast",
-                }),
-              }),
-              { signal: AbortSignal.timeout(240_000) },
-            ).catch((error: unknown) => ({
-              exitCode: -2,
-              stdout: "",
-              stderr: String(error),
-            }))
-            const diagnosis =
-              result.exitCode === 0
-                ? ""
-                : (
-                    await root(
-                      `echo "probe ${probe}; exit ${result.exitCode}: ${result.stderr.slice(-400).replace(/["$`\\]/g, "")}"
+            }),
+            { signal: AbortSignal.timeout(240_000) },
+          ).catch((error: unknown) => ({
+            exitCode: -2,
+            stdout: "",
+            stderr: String(error),
+          }))
+          const diagnosis =
+            result.exitCode === 0
+              ? ""
+              : (
+                  await root(
+                    `echo "probe ${probe}; exit ${result.exitCode}: ${result.stderr.slice(-400).replace(/["$`\\]/g, "")}"
 echo "== curl models as the agent"
 ${ingestAgentCommand({ env: agentEnv, command: `curl -sS -m 20 -w " %{http_code}" "$CTXPIPE_MODEL_PROXY_URL/models" 2>&1` })}
 echo "== opencode log"
 tail -c 6000 /ctxpipe/home/data/opencode/log/*.log 2>&1`,
-                    )
-                  ).stdout
-            expect(probe, diagnosis).toBe("200")
-            expect(result.exitCode, diagnosis).toBe(0)
-            expect(parseOpenCodeUsage(result.stdout), diagnosis).toEqual({
-              inputTokens: 100,
-              outputTokens: 10,
-            })
-            // The backend added the provider key; the sandbox never had it.
-            expect(upstreamCalls, diagnosis).toEqual(["Bearer sk-upstream"])
-          } finally {
-            await provider.destroy({ id: handle.id }).catch(() => undefined)
-          }
+                  )
+                ).stdout
+          expect(probe, diagnosis).toBe("200")
+          expect(result.exitCode, diagnosis).toBe(0)
+          expect(parseOpenCodeUsage(result.stdout), diagnosis).toEqual({
+            inputTokens: 100,
+            outputTokens: 10,
+          })
+          // The backend added the provider key; the sandbox never had it.
+          expect(upstreamCalls, diagnosis).toEqual(["Bearer sk-upstream"])
         } finally {
-          sandbox.close?.()
+          await provider.destroy({ id: handle.id }).catch(() => undefined)
         }
       },
     )
@@ -673,17 +642,7 @@ describe("the Docker ingest sandbox has closed egress", () => {
       // Here the provider moves the sandbox to an internal network that
       // reaches only the proxy port, which has the same effect.
       await withAgentVault({ image, closed: true }, (fixture) =>
-        closedEgressScenario(fixture, {
-          provider: (shard, egress) =>
-            dockerIngestSandboxProvider({
-              ...shard,
-              image,
-              egress,
-              network: fixture.sandboxNetwork,
-            }),
-          exec: (handle, script) => run(handle.id, script),
-          exists: (handle) => containerExists(handle.id),
-        }),
+        closedEgressScenario(fixture),
       )
     },
   )
@@ -691,15 +650,7 @@ describe("the Docker ingest sandbox has closed egress", () => {
   it(
     "an ingest model step reaches the model through Agent Vault and the backend model proxy",
     { timeout: 480_000 },
-    () =>
-      modelStepScenario(async (fixture, shard) => ({
-        provider: dockerIngestSandboxProvider({
-          ...shard,
-          image,
-          network: fixture.sandboxNetwork,
-        }),
-        root: (id) => dockerRootExec(id),
-      })),
+    modelStepScenario,
   )
 
   it(

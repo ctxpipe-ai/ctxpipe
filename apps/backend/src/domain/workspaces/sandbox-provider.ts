@@ -142,8 +142,9 @@ export function withSessionOnlyEnv(
 
 /**
  * The CA that a create in this process wrote to each sandbox, and when. A
- * turn resumes the sandbox that its prepare gave the same CA a second earlier, and each write is one more command on
- * the path to the answer (CTX-1322).
+ * turn resumes the sandbox that its prepare gave the same CA a second
+ * earlier, and each write is one more command on the path to the answer
+ * (CTX-1322).
  */
 const createdWithProxyCa = new Map<string, { caPem: string; at: number }>()
 
