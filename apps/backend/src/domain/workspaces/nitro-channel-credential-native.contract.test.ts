@@ -133,7 +133,6 @@ describe("the channel credential of a Nitro session, in the chat sandbox image",
         const turn = (name: string) => {
           const vault = nitroTurnVault({
             access,
-            endSession: () => Promise.reject(new Error("not used")),
             orgId: "org_test",
             conversationId: sessionId,
             label: `clone:${crypto.randomUUID()}`,

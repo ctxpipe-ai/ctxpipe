@@ -1365,7 +1365,8 @@ async function buildWorkspaceChatSandbox(
   }
   // On hosted, a sandbox reaches only the hosts of its vault's rules (ADR-049
   // amendment): GitHub needs a connection that mints the token. On
-  // self-host, a chat also reaches the hosts that no rule names.
+  // self-host, the vault gets a rule for the repository of a Workspace with
+  // no connection (`nitroTurnVault`).
   const hosted = isHostedProvider(selectedProvider)
   if (
     hosted &&
@@ -1444,7 +1445,6 @@ async function buildWorkspaceChatSandbox(
           label: cloneLabel,
           revision: revision.data,
           access: nitro.vaultAccess,
-          endSession: (id) => nitro.chatProvider.destroy({ id }),
         })
       : undefined
   let vault: DockerRunVault | undefined

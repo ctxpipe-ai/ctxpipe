@@ -36,7 +36,6 @@ import {
 } from "./chat-lifecycle.js"
 import { POOL_SESSION_TTL_MS, poolRowDueAt } from "./chat-sandbox-pool.js"
 import { pushBeforeSandboxDelete } from "./conversation-branch-push.js"
-import { closeIdleSessionVault } from "./docker-run-vault.js"
 import type { WorkspaceRevision } from "./revision.js"
 import {
   revokeFinishedIngestGitTokens,
@@ -494,9 +493,6 @@ export async function sweepConversationSandboxes(
         orgId,
         `chat-thread:${conversationId}`,
         async () => {
-          // First: commits that cannot be pushed keep the sandbox.
-          if (row.provider === "nitro" && row.providerSandboxId)
-            await closeIdleSessionVault(row.providerSandboxId)
           // Committed work reaches GitHub before the sandbox is deleted (also
           // when an earlier delete failed). An idle stop keeps the files, so
           // it needs nothing. Commits that no remote has keep the sandbox for

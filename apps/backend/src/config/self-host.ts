@@ -1,8 +1,8 @@
 /**
  * Who runs this ctxpipe: true when a customer runs it, and false on hosted.
- * It decides the product rules (plain git URLs, chat without a GitHub
- * connection, the hosts that a chat reaches), and not where the sandboxes
- * run: `isHostedProvider` answers that.
+ * It decides the product rules (plain git URLs, and chat without a GitHub
+ * connection), and not where the sandboxes run: `isHostedProvider` answers
+ * that.
  *
  * Docker sandboxes are always self-host. Nitro sandboxes run on hosted and in
  * the stack of a customer, so there the deployment sets `CTXPIPE_SELF_HOST`

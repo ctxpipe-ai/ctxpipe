@@ -1,6 +1,5 @@
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
 import { eq } from "drizzle-orm"
-import { HttpResponse, http } from "msw"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
@@ -13,6 +12,7 @@ import {
 import { organizations } from "../../db/schema/auth.js"
 import { connections } from "../../db/schema/connections.js"
 import { generateObjectId } from "../../lib/id.js"
+import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
 import { agentVaultServices } from "../../test/agent-vault-services.js"
 import {
   type GithubTokenLog,
@@ -31,7 +31,7 @@ const orgId = generateObjectId("org")
 const connectionId = generateObjectId("con")
 const log: GithubTokenLog = { minted: [], revoked: [], mintedPermissions: [] }
 const vault = agentVaultServices(address)
-const server = useMswServer(
+useMswServer(
   ...vault.handlers,
   ...githubTokenHandlers(log, (installationId) => `ghs_${installationId}`),
 )
@@ -108,23 +108,11 @@ const root = (id: string) => ({
   },
 })
 
-const turnVault = (selfHost?: string) => {
-  const access = agentVaultAccess({
-    AGENT_VAULT_ADDR: address,
-    AGENT_VAULT_OWNER_PASSWORD: "owner-password",
-    SANDBOX_PROVIDER: "nitro",
-    SANDBOX_CALLBACK_HOST: "backend.test",
-    CTXPIPE_SELF_HOST: selfHost,
-  })
-  if (!access?.hosted) throw new Error("No access")
-  return nitroTurnVault({
-    access: {
-      ...access,
-      hosted: { ...access.hosted, lookup: async () => ["93.184.215.14"] },
-    },
+const turnVault = () =>
+  nitroTurnVault({
+    access: { address, ownerPassword: async () => "owner-password" },
     orgId,
     conversationId: crypto.randomUUID(),
-    endSession: (id) => sessions.destroy({ id }),
     label: `clone:${crypto.randomUUID()}`,
     revision: {
       workspaceId: "wks_nitro_wiring",
@@ -135,7 +123,6 @@ const turnVault = (selfHost?: string) => {
       access: "read",
     },
   })
-}
 
 const lastWrite = () => vault.writes.at(-1)
 
@@ -208,43 +195,59 @@ describe("the rules of a nitro turn in the session vault", () => {
     await next.close()
   })
 
-  it("forwards the hosts that no rule names only on self-host, and only while the turn runs", async () => {
-    const run = async (selfHost?: string) => {
-      vault.policies.length = 0
-      const turn = turnVault(selfHost)
-      await turn.bind("session-policy")
-      await turn.addRules([
-        bearerUrlRule("tool-bridge", "http://backend.test:41234/two", "two"),
-      ])
-      const during = [...vault.policies]
-      await turn.close()
-      return { during, after: vault.policies.slice(during.length) }
-    }
-    const name = runVaultName("session-policy")
-    expect(await run("true")).toEqual({
-      during: [{ vault: name, policy: "passthrough" }],
-      after: [{ vault: name, policy: "deny" }],
+  it("fetches the repository of a Workspace with no connection on self-host, and only that one", async () => {
+    const restore = usePlainGitNetwork({
+      lookup: async () => [{ address: "10.20.64.5" }],
     })
-    // Hosted: the session vault keeps the `deny` that it opened with.
-    expect(await run()).toEqual({ during: [], after: [] })
-  })
-
-  it("ends the session on self-host when its vault does not confirm that it is closed", async () => {
-    for (const [selfHost, ends] of [
-      ["true", ["destroy session-policy"]],
-      [undefined, []],
-    ] as const) {
-      const turn = turnVault(selfHost)
-      await turn.bind("session-policy")
-      events.length = 0
-      server.use(
-        http.patch(`${address}/v1/vaults/:name/settings`, () =>
-          HttpResponse.json({ error: "internal" }, { status: 500 }),
-        ),
-      )
+    const hosts = async (url: string, selfHost?: string) => {
+      vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+      vi.stubEnv("CTXPIPE_SELF_HOST", selfHost)
+      const access = agentVaultAccess({
+        ...process.env,
+        AGENT_VAULT_ADDR: address,
+        AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+      })
+      if (!access) throw new Error("No access")
+      const turn = nitroTurnVault({
+        access,
+        orgId,
+        conversationId: crypto.randomUUID(),
+        label: `clone:${crypto.randomUUID()}`,
+        revision: {
+          workspaceId: "wks_nitro_wiring",
+          generation: 1,
+          remote: { url, connectionId: null },
+          defaultBranch: "main",
+          sha: "0".repeat(40),
+          access: "read",
+        },
+      })
+      await turn.bind("session-plain")
+      const written = lastWrite()?.hosts
       await turn.close()
-      server.resetHandlers()
-      expect(events, selfHost).toEqual(ends)
+      expect(lastWrite()?.hosts).toEqual([])
+      return written
+    }
+    try {
+      expect(await hosts("http://git.internal:8080/team/repo", "true")).toEqual(
+        [
+          "git.internal:8080/team/repo/info/refs",
+          "git.internal:8080/team/repo/git-upload-pack",
+          "git.internal:8080/team/repo.git/info/refs",
+          "git.internal:8080/team/repo.git/git-upload-pack",
+        ],
+      )
+      expect(await hosts("https://git.internal/team/repo.git", "true")).toEqual(
+        [
+          "git.internal:443/team/repo.git/info/refs",
+          "git.internal:443/team/repo.git/git-upload-pack",
+        ],
+      )
+      expect(await hosts("https://git.internal/team/repo.git")).toEqual([])
+    } finally {
+      restore()
+      vi.stubEnv("SANDBOX_PROVIDER", undefined)
+      vi.stubEnv("CTXPIPE_SELF_HOST", undefined)
     }
   })
 

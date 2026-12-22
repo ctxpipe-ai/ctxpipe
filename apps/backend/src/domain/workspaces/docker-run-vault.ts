@@ -7,6 +7,7 @@ import { repositories } from "../../db/schema/repositories.js"
 import { getWorkspaceGithubReadToken } from "../../models/github-installation.js"
 import { listServedRepositoryPins } from "../../models/workspace-source-state.js"
 import { log } from "../../observability/logger.js"
+import { resolvePlainGitRemote } from "../../services/git/plain-git-remote.js"
 import {
   type AgentVaultAccess,
   AgentVaultUnavailableError,
@@ -14,14 +15,16 @@ import {
   openRunVault,
   type RunVault,
   type RunVaultRule,
-  runVaultName,
   setRunVaultRules,
-  setUnmatchedHostPolicy,
 } from "./agent-vault.js"
 import { GITHUB_PENDING_GUARD } from "./chat-runtime.js"
+import { originUrlWithoutCredentials } from "./clone-credentials.js"
 import type { WorkspaceRevision } from "./revision.js"
 import { recordedRunGitToken, revokeRunGitTokens } from "./run-git-tokens.js"
-import { githubCredentialRules } from "./sandbox-credential-rules.js"
+import {
+  githubCredentialRules,
+  plainGitFetchRules,
+} from "./sandbox-credential-rules.js"
 import { wrapSandboxHandles } from "./sandbox-process-guards.js"
 
 /** The `owner/name` of an exact HTTPS GitHub repository URL. */
@@ -228,10 +231,9 @@ export async function openDockerRunVault(input: {
  * channel rule. Before `bind`, the rules wait in this object. The GitHub rules come on first use, as in a lazy
  * {@link openDockerRunVault}.
  *
- * On self-host, the vault also forwards the hosts that no rule names, as
- * with Docker, but only from `bind` to `endRules`: between two turns, a
- * process that a turn left reaches nothing. When the vault cannot confirm
- * that it is closed, `endSession` ends the session with its credentials.
+ * On self-host, a Workspace can be a plain git repository, or a public
+ * GitHub repository with no connection. `bind` then adds the rules that
+ * fetch this one repository, with no credential.
  */
 export function nitroTurnVault(input: {
   orgId: string
@@ -239,8 +241,6 @@ export function nitroTurnVault(input: {
   label: string
   revision: WorkspaceRevision
   access: AgentVaultAccess
-  /** Ends the session: its vaults go first, and the sweep retries. */
-  endSession: (sessionId: string) => Promise<void>
 }): NitroTurnVault {
   const { access } = input
   const githubRules = runGithubRules(input)
@@ -249,26 +249,12 @@ export function nitroTurnVault(input: {
   let ended: Promise<void> | undefined
   // One write at a time, in order, so that the last write holds each rule.
   let writes: Promise<void> = Promise.resolve()
-  const write = (unmatchedHosts?: "passthrough" | "deny") => {
+  const write = () => {
     const session = sessionId
     if (!session) return Promise.resolve()
-    const next = writes.then(async () => {
-      // Each write runs also when the other one fails.
-      const results = await Promise.allSettled([
-        setRunVaultRules(access, session, [...rules.values()], {
-          replace: true,
-        }),
-        unmatchedHosts && access.hosted?.selfHost
-          ? setUnmatchedHostPolicy(
-              access,
-              runVaultName(session),
-              unmatchedHosts,
-            )
-          : undefined,
-      ])
-      for (const result of results)
-        if (result.status === "rejected") throw result.reason
-    })
+    const next = writes.then(() =>
+      setRunVaultRules(access, session, [...rules.values()], { replace: true }),
+    )
     writes = next.catch(() => undefined)
     return next
   }
@@ -283,21 +269,12 @@ export function nitroTurnVault(input: {
   const endRules = () => {
     ended ??= (async () => {
       rules.clear()
-      try {
-        await write("deny")
-      } catch (error) {
+      await write().catch((error: unknown) =>
         log.warn({
           step: "agent-vault-turn-close",
-          message: `Closing the session vault of a turn failed: ${String(error)}`,
-        })
-        if (sessionId && access.hosted?.selfHost)
-          await input.endSession(sessionId).catch((endError: unknown) =>
-            log.error({
-              step: "agent-vault-turn-end-session-failed",
-              error: endError,
-            }),
-          )
-      }
+          message: `Removing the rules of a turn from its session vault failed: ${String(error)}`,
+        }),
+      )
     })()
     return ended
   }
@@ -312,8 +289,11 @@ export function nitroTurnVault(input: {
     bind: async (id) => {
       // A turn that ended gives no rules to a session.
       if (ended) throw new Error("The turn ended before it had its sandbox")
+      if (access.hosted?.selfHost && !input.revision.remote.connectionId)
+        for (const rule of await workspaceFetchRules(input.revision))
+          rules.set(rule.name, rule)
       sessionId = id
-      await write("passthrough")
+      await write()
     },
     endRules,
     close: async () => {
@@ -329,19 +309,24 @@ export function nitroTurnVault(input: {
 }
 
 /**
- * Closes the session vault of an idle chat on self-host: a backend that
- * stopped during a turn left it open. The caller holds the conversation.
- * Never throws: the caller runs again for a session that stays.
+ * The rules that fetch the repository of a Workspace with no connection. The
+ * URL and its addresses pass the plain git policy of the deployment first. A
+ * Workspace URL can have lost its `.git`, and a git server redirects to the
+ * path with it, so both paths get rules.
  */
-export async function closeIdleSessionVault(sessionId: string): Promise<void> {
-  const access = agentVaultAccess()
-  if (!access?.hosted?.selfHost) return
-  await setUnmatchedHostPolicy(access, runVaultName(sessionId), "deny").catch(
-    (error: unknown) =>
-      log.warn({
-        step: "agent-vault-idle-close",
-        message: `Closing the vault of an idle session failed: ${String(error)}`,
-      }),
+async function workspaceFetchRules(
+  revision: WorkspaceRevision,
+): Promise<RunVaultRule[]> {
+  const { host, port, path } = await resolvePlainGitRemote(
+    originUrlWithoutCredentials(revision.remote.url),
+  )
+  return [...new Set([path, `${path.replace(/\.git$/, "")}.git`])].flatMap(
+    (repositoryPath) =>
+      plainGitFetchRules({ host, path: repositoryPath }).map((rule) => ({
+        ...rule,
+        host: `${host}:${port}`,
+        authorization: null,
+      })),
   )
 }
 

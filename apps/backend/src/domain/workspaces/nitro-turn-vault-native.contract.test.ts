@@ -9,13 +9,10 @@ import { bearerUrlRule } from "./sandbox-credential-rules.js"
 const image = workspaceChatDockerImage()
 
 describe("the session vault of a nitro task across turns", () => {
-  it.each([
-    { selfHost: false, unnamed: "403" },
-    { selfHost: true, unnamed: "200" },
-  ])(
-    "holds no rule and forwards no host after a turn; during a turn, a path that no rule names gives $unnamed with selfHost=$selfHost",
+  it(
+    "refuses in turn 2 a host that turn 1 allowed, and holds no rule after a turn",
     { timeout: 240_000 },
-    async ({ selfHost, unnamed }) => {
+    async () => {
       await withAgentVault({ image, closed: true }, async (fixture) => {
         const base = `http://${fixture.upstream}:8080`
         const sessionId = crypto.randomUUID()
@@ -29,15 +26,7 @@ describe("the session vault of a nitro task across turns", () => {
         })
         const turn = () =>
           nitroTurnVault({
-            access: {
-              ...fixture.access,
-              hosted: {
-                selfHost,
-                isCallbackHost: (host) => host === fixture.upstream,
-                lookup: async () => ["93.184.215.14"],
-              },
-            },
-            endSession: () => Promise.reject(new Error("not used")),
+            access: fixture.access,
             orgId: "org_test",
             conversationId: sessionId,
             label: `clone:${crypto.randomUUID()}`,
@@ -84,10 +73,8 @@ ${code("/echo/second")}`,
           ])
           const during = sections((await probe()).stdout)
           expect(during.first).toBe("200")
-          expect(during.second).toBe(unnamed)
+          expect(during.second).toBe("403")
           await first.close()
-          const between = sections((await probe()).stdout)
-          expect(between).toMatchObject({ first: "403", second: "403" })
 
           const second = turn()
           await second.bind(sessionId)
@@ -96,7 +83,7 @@ ${code("/echo/second")}`,
           ])
           const after = sections((await probe()).stdout)
           // The rule of turn 1 is gone; the rule of turn 2 works.
-          expect(after.first).toBe(unnamed)
+          expect(after.first).toBe("403")
           expect(after.second).toBe("200")
           await second.close()
           const ended = sections((await probe()).stdout)

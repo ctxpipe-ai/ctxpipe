@@ -585,8 +585,7 @@ async function proxyInfo(
  * `deny` refuses it with a 403. A rule with a path matches that exact path
  * only, so `deny` also refuses the other paths of a rule's host. On a hosted
  * sandbox, a vault must use `deny` (see {@link hostedRules}), and a
- * rule that it refuses stops the open before a vault exists. A chat turn of
- * nitro on self-host opens its session vault later (`nitroTurnVault`).
+ * rule that it refuses stops the open before a vault exists.
  */
 export async function openRunVault(input: {
   access: AgentVaultAccess
@@ -673,7 +672,7 @@ export async function openRunVault(input: {
  * read the result back: an answer that does not confirm the policy fails
  * closed.
  */
-export async function setUnmatchedHostPolicy(
+async function setUnmatchedHostPolicy(
   access: AgentVaultAccess,
   name: string,
   policy: "passthrough" | "deny",
