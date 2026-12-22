@@ -7,7 +7,8 @@
 The CTO decided on 2026-12-22 that OrgBench uses Sonnet 5.6 and Opus 5.6 in place of the 5.5 models: "do not over engineer it or overcomplicate. Just use 5.6". This holds for the agents, for the Claude judge of the panel and for the steps that make a task set.
 
 - **An accepted risk (decision 6).** The training data of the 5.6 models goes to October 2026, which is after the T of the Zulip and Flink twins. A 5.6 model can know an answer with no source, so an arm with no context tool can score higher.
-- **Old and new scores.** OrgBench measures with the current model, and which one it is does not matter. Scores before and after a model change stay comparable: the report names the change. The published results stay as they are, on Sonnet 5.5.
+- **Old and new scores.** OrgBench measures with the current model. The CTO: "we can still compare them. We just have to understand that that change has happened." So the report names the exact model, and a comparison across the change says that the model and the Claude judge changed. In one run, each arm still has the same model (decision 3). The published results stay as they are, on Sonnet 5.5.
+- **The judge (decision 8).** The panel gets Sonnet 5.6 with no new calibration against the human labels. This is an exception to decision 8 for this change.
 
 ## Revision (2026-12-12): OrgBench is a public package of this repository, with its data and its receipts
 
