@@ -121,7 +121,7 @@ async function projectedWorkspace(
       linked.map((name) => ({
         orgId: org.orgId,
         workspaceId,
-        gitUrl: `https://github.com/${name}`,
+        gitUrl: name.includes("://") ? name : `https://github.com/${name}`,
       })),
     ),
   )
@@ -519,6 +519,47 @@ describe("file_history through the MCP client", () => {
       expect(errorOf(await call({ path: LIMITS, repository })).code).toBe(
         "repository_not_found",
       )
+  })
+
+  it("shows nothing of a repository whose handle is equal to the handle of a linked one", async () => {
+    // Two hosts have acme/shop, so the handle of the one on GitHub has its
+    // host, and it is also the path of the nested repository.
+    await projectedWorkspace(
+      other,
+      "plain",
+      ["https://git.example.test/acme/shop"],
+      {},
+    )
+    await projectedWorkspace(
+      other,
+      "nested",
+      ["https://git.example.test/github.com/acme/shop"],
+      pull("acme/shop", 98, {
+        title: "A pull request of a repository that the Workspace left",
+        files: modified(LIMITS),
+        mergedAt: "2026-08-03T00:00:00Z",
+      }),
+    )
+    const otherClient = await connectToolClient(other, fileHistoryTool)
+    try {
+      const callNested = (args: Record<string, unknown>) =>
+        callTool(otherClient, "file_history", {
+          org: other.orgSlug,
+          workspace: "nested",
+          path: LIMITS,
+          ...args,
+        })
+      const all = await callNested({})
+      expect(all.isError, JSON.stringify(all.content)).toBeFalsy()
+      expect((all.structuredContent as History).pullRequests).toEqual([])
+      expect(
+        errorOf(
+          await callNested({ repository: "https://github.com/acme/shop" }),
+        ).code,
+      ).toBe("repository_not_found")
+    } finally {
+      await otherClient.close()
+    }
   })
 
   it("shows nothing of another org", async () => {

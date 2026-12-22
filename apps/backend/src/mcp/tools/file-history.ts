@@ -115,7 +115,7 @@ export const fileHistoryTool = defineMcpReadTool({
   async run(input, { org }) {
     const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
     requireServed(workspace)
-    const [head, { handles, linked }] = await Promise.all([
+    const [head, { handles, linked, linkedUrls }] = await Promise.all([
       servedKnowledgeHead(org.id, workspace.id),
       loadWorkspaceHandles(org, workspace.id),
     ])
@@ -129,20 +129,20 @@ export const fileHistoryTool = defineMcpReadTool({
     const named =
       input.repository ?? (asked.kind === "file" ? asked.handle : undefined)
     const only = named && handles.resolve(named, linked)
-    if (only && !linked.has(only.handle))
+    if (only && !linkedUrls.has(only.url))
       throw new McpToolError(
         "repository_not_found",
         `The Workspace does not link "${named}". Call list_workspaces with the workspace to see its repositories.`,
       )
     const linkedRepositories = handles
       .list()
-      .filter(({ handle }) => linked.has(handle))
+      .filter(({ url }) => linkedUrls.has(url))
     const repositories = only ? [only] : linkedRepositories
     const history = fileHistoryReader({
       orgId: org.id,
       workspaceId: workspace.id,
       head,
-      linkedRepositories: linkedRepositories.map(({ url }) => url),
+      linkedRepositories: linkedUrls,
     })
     const [one, ...more] = repositories
     const [withPath, early] = await Promise.all([

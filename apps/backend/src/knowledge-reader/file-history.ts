@@ -40,9 +40,9 @@ export function fileHistoryReader(input: {
   orgId: string
   workspaceId: string
   head: KnowledgeHead
-  linkedRepositories: string[]
+  linkedRepositories: ReadonlySet<string>
 }) {
-  const { orgId, workspaceId, head } = input
+  const { orgId, workspaceId, head, linkedRepositories } = input
   // Projection code 18 writes `file_changes`. A head of an earlier code has
   // no row, which is not "no history": the hourly tip check rebuilds it.
   if (olderProjectionCode(head.projectionVersion, 18))
@@ -50,7 +50,6 @@ export function fileHistoryReader(input: {
       "workspace_not_ready",
       "The file history of the Workspace is still building. Try again later, or use search_knowledge with the path of the file.",
     )
-  const linkedRepositories = new Set(input.linkedRepositories)
   const scope = { orgId, heads: [{ workspaceId, ...head }] }
   return {
     /**
