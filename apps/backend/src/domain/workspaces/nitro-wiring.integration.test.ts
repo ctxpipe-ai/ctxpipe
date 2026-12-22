@@ -96,6 +96,17 @@ function handle(id: string): SandboxHandle {
   } as unknown as SandboxHandle
 }
 
+/** The commands of root in a session. */
+const root = (id: string) => ({
+  process: {
+    ...handle(id).process,
+    exec: async () => {
+      events.push(`root exec ${id}`)
+      return { stdout: "", stderr: "", exitCode: 0 }
+    },
+  },
+})
+
 const turnVault = () =>
   nitroTurnVault({
     access: { address, ownerPassword: async () => "owner-password" },
@@ -124,6 +135,7 @@ describe("the rules of a nitro turn in the session vault", () => {
     expect(vault.writes).toEqual([])
     const created = await nitroConversationProvider({
       sessions,
+      root,
       agentPassword: "agent-password",
       vault: first,
     }).create({})
@@ -160,6 +172,7 @@ describe("the rules of a nitro turn in the session vault", () => {
     const writes = vault.writes.length
     const resumed = await nitroConversationProvider({
       sessions,
+      root,
       agentPassword: "agent-password",
       vault: {
         ...next,
@@ -170,7 +183,7 @@ describe("the rules of a nitro turn in the session vault", () => {
       },
     }).resume({ id: "session-old" })
     expect(resumed?.id).toBe("session-old")
-    expect(events[0]).toMatch(/^exec /)
+    expect(events[0]).toBe("root exec session-old")
     expect(events[1]).toBe("bind")
     expect(vault.writes.slice(writes)).toEqual([
       {
@@ -187,6 +200,7 @@ describe("the rules of a nitro turn in the session vault", () => {
     await expect(
       nitroConversationProvider({
         sessions,
+        root,
         agentPassword: "agent-password",
         vault: {
           ...turn,

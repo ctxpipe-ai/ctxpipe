@@ -5,6 +5,7 @@ import {
   type RootExec,
   runAsRoot,
   STOP_AGENT_PROCESSES,
+  STOP_AGENT_PROCESSES_IF_USER,
 } from "./ingest-root.js"
 import { MAX_TAR_BYTES } from "./ingest-step-output.js"
 import {
@@ -68,13 +69,7 @@ async function run(handle: Sandbox, command: string): Promise<string> {
  * the sandbox. A sandbox with no agent user yet has no agent process.
  */
 export async function stopIngestAgentProcesses(root: RootExec): Promise<void> {
-  await runAsRoot(
-    root,
-    [
-      `id -u ${INGEST_AGENT_USER} >/dev/null 2>&1 || exit 0`,
-      STOP_AGENT_PROCESSES,
-    ].join("\n"),
-  )
+  await runAsRoot(root, STOP_AGENT_PROCESSES_IF_USER)
 }
 
 /**

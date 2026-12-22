@@ -227,7 +227,7 @@ test("the agent waits for its claim, puts the start marker, runs commands and HT
     while (s3.bucket.configGets < 2)
       await new Promise((r) => setTimeout(r, 100))
     assert.equal(channel.channel.polls, 0)
-    // The commands get the proxy of the run vault; only the agent has the
+    // The commands get the proxy of the session vault; only the agent has the
     // proxy of the channel vault.
     const turnProxy = "http://turn@127.0.0.1:9"
     s3.bucket.config = JSON.stringify({

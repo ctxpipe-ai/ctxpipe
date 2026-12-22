@@ -5,19 +5,26 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { closeDb, initDb } from "../../db/client.js"
 import { withAgentVault } from "../../test/agent-vault-fixture.js"
+import { expectStopEndsBusyProcesses } from "../../test/ingest-step-reset.js"
 import {
   freePort,
   startNitroSessionAgent,
 } from "../../test/nitro-session-agent.js"
 import { ingestAgentCommand } from "../ingestion/ingest-opencode.js"
-import { stopIngestAgentProcesses } from "../ingestion/ingest-prepare.js"
+import {
+  prepareIngestSandbox,
+  stopIngestAgentProcesses,
+} from "../ingestion/ingest-prepare.js"
 import {
   INGEST_AGENT_USER,
   nitroRootExec,
   runAsRoot,
 } from "../ingestion/ingest-root.js"
 import { ingestAgentEnv } from "../ingestion/ingest-shard-ops.js"
-import { INGEST_OUT_ROOT } from "../ingestion/skill-bundle.js"
+import {
+  INGEST_OUT_ROOT,
+  readIngestSkillBundle,
+} from "../ingestion/skill-bundle.js"
 import { deleteRunVault, runVaultName } from "./agent-vault.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import { nitroTurnVault } from "./docker-run-vault.js"
@@ -25,6 +32,7 @@ import { refreshIngestSandboxEgress } from "./ingest-sandbox-egress.js"
 import { nitroChannel } from "./nitro-channel.js"
 import { channelRunKey, openSession } from "./nitro-sandboxes.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
+import { stopNodeProcessesAsRoot } from "./sandbox-process-guards.js"
 import { nitroConversationProvider } from "./tanstack-workspace-chat.js"
 
 /*
@@ -154,6 +162,7 @@ describe("the channel credential of a Nitro session, in the chat sandbox image",
                 resume: async () => node,
                 destroy: async () => undefined,
               } satisfies SandboxProvider,
+              root: () => root,
               agentPassword: "agent-password",
               vault,
             }),
@@ -286,6 +295,25 @@ describe("the channel credential of a Nitro session, in the chat sandbox image",
           stdout: "",
           stderr: "",
         })
+      }),
+  )
+
+  it(
+    "ends each process of an earlier chat turn and of an earlier ingest step",
+    { timeout: 300_000 },
+    () =>
+      withSession(async ({ root, node }) => {
+        const rootExec = nitroRootExec(root)
+        await expectStopEndsBusyProcesses(rootExec, "node", () =>
+          stopNodeProcessesAsRoot(root),
+        )
+        await prepareIngestSandbox(node, rootExec, {
+          bundle: await readIngestSkillBundle(),
+          opencodeConfig: {},
+        })
+        await expectStopEndsBusyProcesses(rootExec, INGEST_AGENT_USER, () =>
+          stopIngestAgentProcesses(rootExec),
+        )
       }),
   )
 })
