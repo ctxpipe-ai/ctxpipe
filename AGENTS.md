@@ -38,7 +38,7 @@ For Storybook conventions and tools, read [.agents/skills/storybook/SKILL.md](.a
 
 ## Language
 
-Write each explanation in ASD-STE100 Simplified Technical English (Issue 9). You already know that standard. Follow it. Do not copy the licensed dictionary into this repo.
+Write retained text in ASD-STE100 Simplified Technical English (Issue 9). You already know that standard. Follow it. Do not copy the licensed dictionary into this repo.
 
 Use US English spelling in every text you write. Write `organization`, not `organisation`.
 
@@ -46,11 +46,13 @@ In text, write the product name as "ctxpipe". Use "ctx|" only in the logo.
 
 Retained text uses the full standard. This includes markdown, a code comment, a commit message, pull request text, a changeset, docs, and other kept text. User-facing UI copy is the exception: it follows ASD-STE100 at about 80% strength.
 
-A reply to the user uses that same 80% level. Keep sentence length, one topic, the active voice, and a command verb for a step. You may relax at most one sentence in five. A relaxed sentence may use a common word, a contraction, a phrasal verb, an "-ing" form, or a warmer tone. A procedure step stays at full strength.
+The standard does not apply to a reply to a person. Write a reply in short, plain sentences, and explain a term the first time that you use it.
 
 When you edit a file, write each new sentence to the standard. Change an old sentence only when you edit it for another reason. Keep code, an identifier, a command, and a type as they are. Keep a quote as it is. Keep text that must match a screen, a specification, or an error string.
 
 ## Agent skills
+
+**The agent host runs the checks; CI only verifies.** The CTO, 2026-12-22: "the CI role is solely to verify this has happened and should be 100% cache hit". Do not move a check or a critic to CI, and do not push before `factory check` passes. When CI runs a check again that passed on the host, find the cause and fix it, unless [ADR-062](.ai/memory/decisions/ADR-062-checks-run-before-merge-not-on-main.md) or [ADR-064](.ai/memory/decisions/ADR-064-base-revision-decides-the-merge-gate.md) makes CI run it on purpose (for example a canary, a full run, or the nightly audit).
 
 After you complete the requested code changes, commit them. Then run `factory check --input <ticket or brief file>`. Fix what it reports, commit, and run it again until it passes. Then push and open or update a PR against `main`. Merge it when the merge gate passes. Analysis-only work needs no commit. Proving a fix uses the [tdd](.agents/skills/tdd/SKILL.md) skill; _proof_ is a real collaborator ([mocking.md](.agents/skills/tdd/mocking.md)).
 
@@ -145,9 +147,8 @@ Use one shared Postgres on the host (port 5433) and one database per linked work
 
 ### Git branches (agents)
 
-- **Stay on the current branch** for follow-up planning/implementation sessions. Do **not** create a new branch (or worktree branch) unless `HEAD` is already on **`main`** (or the user explicitly asks for a new branch).
-- Multiple plans/features in one PR branch are normal.
-- If you are on `main` and need isolated work, then create a feature branch from `main`.
+- **Stay on the current branch** for follow-up work on its topic.
+- One PR has one topic. Start a new topic on a branch of its own from `main`.
 - **GitHub identity**: Paseo agents on the Mac Studio push as `ctxpipe-factory[bot]`, `.github/workflows` changes included; agents use no other login.
 
 ## Customer privacy
