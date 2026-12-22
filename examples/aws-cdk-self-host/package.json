@@ -33,7 +33,7 @@
     "@aws-sdk/client-sts": "^3.1175.0",
     "@ctxpipe/aws-cdk": "workspace:*",
     "@smithy/fetch-http-handler": "^5.8.1",
-    "aws-cdk-lib": "^2.260.0",
+    "aws-cdk-lib": "^2.278.0",
     "constructs": "^10.6.0",
     "ctxpipe": "workspace:*"
   },

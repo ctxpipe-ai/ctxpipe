@@ -213,7 +213,11 @@ export interface AgentSandboxNetworkConstructProps {
 }
 
 export interface AgentSandboxNetworkResources {
-  /** The agent task subnet: no default route. In the zone of `instanceSubnet`. */
+  /**
+   * The agent task subnet: no default route. In the zone of `instanceSubnet`.
+   * Its network ACL drops each private range, except the proxy port of Agent
+   * Vault (14322) in the private subnets of the stack.
+   */
   readonly taskSubnetId: string
   /**
    * The first private subnet of the stack, for the Managed Instances. ECS
@@ -221,8 +225,8 @@ export interface AgentSandboxNetworkResources {
    */
   readonly instanceSubnet: ec2.ISubnet
   /**
-   * The group of the agent tasks: nothing in; out only 443 to S3. Agent Vault
-   * adds the rule to its endpoint.
+   * The group of the agent tasks: nothing in; out only 443 to S3. The Agent
+   * Vault construct adds the one rule to its proxy port.
    */
   readonly taskSecurityGroup: ec2.SecurityGroup
   /** The config objects and the start markers of the agent tasks. */
@@ -240,7 +244,7 @@ export interface AgentVaultResources {
   readonly service: ecs.FargateService
   /** `AGENT_VAULT_ADDR`: the API, for the backend and the worker. */
   readonly apiUrl: string
-  /** `AGENT_VAULT_SANDBOX_PROXY_HOST`: the endpoint in the agent task subnet. */
+  /** `AGENT_VAULT_SANDBOX_PROXY_HOST`: the Cloud Map name of the service. */
   readonly proxyHost: string
   /**
    * The backend and the worker join it: the clients of the API, and the only
