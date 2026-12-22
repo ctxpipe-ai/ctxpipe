@@ -198,17 +198,28 @@ export function agentCoreRootExec(
 
 /**
  * Root commands in a nitro session, through its channel: `handle` is the
- * channel handle of the session as the root of the image.
+ * channel handle of the session as the root of the image. Each chunk of the
+ * output goes into the caps of `boundedRootOutput` when it arrives, as on
+ * Docker and AgentCore, and the worker keeps no other copy of it.
  */
 export function nitroRootExec(
   handle: Pick<SandboxHandle, "process">,
 ): RootExec {
   return signalledRootExec(async (cmd) => {
-    const result = await handle.process.exec(cmd.map(shellQuote).join(" "))
+    const job = await handle.process.spawn(cmd.map(shellQuote).join(" "))
     const output = boundedRootOutput()
-    output.add("stdout", result.stdout)
-    output.add("stderr", result.stderr)
-    return { ...output.result(), exitCode: result.exitCode }
+    const read = async (
+      stream: "stdout" | "stderr",
+      chunks: AsyncIterable<string>,
+    ) => {
+      for await (const chunk of chunks) output.add(stream, chunk)
+    }
+    const [exitCode] = await Promise.all([
+      job.wait(),
+      read("stdout", job.stdout),
+      read("stderr", job.stderr),
+    ])
+    return { ...output.result(), exitCode }
   })
 }
 

@@ -215,8 +215,8 @@ function eventQueue() {
       drained.add(resume)
     },
     /**
-     * The next events: at least one, at most 1 MiB and at most 10,000 (the
-     * limits of the channel route).
+     * The next events: at least one, up to the one that brings them to
+     * 1 MiB, and at most 1,000. The channel route takes 2 MiB and 1,000.
      */
     async take() {
       while (events.length === 0)
@@ -225,7 +225,7 @@ function eventQueue() {
       let size = 0
       while (
         events.length > 0 &&
-        batch.length < 10_000 &&
+        batch.length < 1_000 &&
         (batch.length === 0 || size < 1024 * 1024)
       ) {
         const next = events.shift()

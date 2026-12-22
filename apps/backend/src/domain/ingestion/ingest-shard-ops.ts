@@ -19,6 +19,7 @@ import {
   ingestOpenCodeEnv,
 } from "./ingest-opencode.js"
 import {
+  DELETE_AGENT_FOLDERS,
   prepareIngestSandbox,
   resetIngestAgentFolders,
   sealIngestCheckout,
@@ -35,7 +36,6 @@ import type {
 import { logIngestEvent } from "./ingest-telemetry.js"
 import {
   INGEST_CONTEXT_ROOT,
-  INGEST_HOME,
   INGEST_OUT_ROOT,
   INGEST_ROOT,
   INGEST_SKILLS_ROOT,
@@ -247,7 +247,7 @@ export async function refreshIngestShardBundle(
 ): Promise<void> {
   // An empty name: the bundle is not known until the copy is complete.
   await writePreparedMarker(root, "")
-  await runAsRoot(root, `rm -rf ${INGEST_OUT_ROOT} ${INGEST_HOME}`)
+  await runAsRoot(root, DELETE_AGENT_FOLDERS)
   await prepareIngestSandbox(handle, root, input)
   await writePreparedMarker(root, input.bundle.name)
 }
