@@ -1418,10 +1418,32 @@ test("the LLM stage decides a change to a definition of checks, but drops no tes
   })
   assert.ok(passed.ran.includes(contract))
   assert.ok(passed.rerun.includes(contract))
-  // A failed LLM job fails the gate, as for each other change.
-  const { "llm-selection.json": _llm, ...failed } = files
+  // The LLM stage dropped the backend check, whose key failed twice in an
+  // earlier run of the PR, or in the store of main. It runs.
+  const failed = planOf({ files, store: store([], [key(6)]) })
+  assert.ok(failed.ran.includes(backend))
   assert.equal(
-    planOf({ files: { ...failed, "llm-selection.json": "" } }).selection
+    describe(failed.selection.selected.find(({ id }) => id === backend).reason),
+    "its key is quarantined",
+  )
+  assert.ok(
+    planOf({
+      files: {
+        ...files,
+        "selection.json": {
+          ...files["selection.json"],
+          cache: {
+            ...files["selection.json"].cache,
+            quarantined: [key(6)],
+          },
+        },
+      },
+    }).ran.includes(backend),
+  )
+  // A failed LLM job fails the gate, as for each other change.
+  const { "llm-selection.json": _llm, ...noRecord } = files
+  assert.equal(
+    planOf({ files: { ...noRecord, "llm-selection.json": "" } }).selection
       .llmFailure,
     "no valid selection record",
   )

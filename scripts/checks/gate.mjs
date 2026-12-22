@@ -846,6 +846,8 @@ export function describe(reason) {
       return `added by the LLM: ${reason.why}`
     case "contract":
       return `contract test that executes ${reason.path}`
+    case "quarantined":
+      return "its key is quarantined"
     case "failedWith":
       return `failed ${reason.times} times when ${reason.path} changed`
     case "package":

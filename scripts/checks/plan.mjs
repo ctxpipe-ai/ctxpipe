@@ -359,11 +359,17 @@ function withDefinitionChecks(selection, changed, inputs) {
 }
 
 // The checks that the LLM stage cannot drop when the PR changed a definition
-// of checks: every test of the CI scripts, and each check whose definition
-// changed. The canaries of the changed families come after the hits.
-const withDefinitionFloor = (selection, changed, inputs) =>
+// of checks: every test of the CI scripts, each check whose definition
+// changed, and each check that the select job looked up with a quarantined
+// key (`failed`): a confirmed failure. The canaries of the changed families
+// come after the hits.
+const withDefinitionFloor = (selection, { changed, failed, inputs }) =>
   withDefinitionChecks(
-    withScriptTests(selection, { kind: "definition", inputs }),
+    withChecks(
+      withScriptTests(selection, { kind: "definition", inputs }),
+      (check) => failed.has(check.id),
+      { kind: "quarantined" },
+    ),
     changed,
     inputs,
   )
@@ -840,7 +846,8 @@ export function plan({ config, inputs, needs, store }) {
   if (fallback) return full(fallback)
   // A change to a definition of checks (decideMode): the code of the base
   // revision listed the same tree, and the plan compares that listing with
-  // the manifest of the PR. The LLM stage does not decide such a run.
+  // the manifest of the PR. The LLM stage decides such a run, but it cannot
+  // drop a check of the floor (withDefinitionFloor, withCanaries).
   const definitions = mode.definitions ?? []
   let changes
   if (definitions.length) {
@@ -879,6 +886,15 @@ export function plan({ config, inputs, needs, store }) {
         `the listing of this PR drops ${dropped.length} ${dropped.length === 1 ? "check" : "checks"} that the base revision lists for the same tree: ${dropped.slice(0, 3).join(", ")}${dropped.length > 3 ? " and more" : ""}`,
       )
   }
+  const quarantined = new Set([
+    ...store.quarantined,
+    ...(select.cache?.quarantined ?? []),
+  ])
+  const failed = new Set(
+    [...(select.cache?.hits ?? []), ...(select.cache?.misses ?? [])]
+      .filter(({ key }) => quarantined.has(key))
+      .map(({ id }) => id),
+  )
   let selection = combine(
     select,
     readJson(join(inputs, "llm-selection.json")),
@@ -888,7 +904,11 @@ export function plan({ config, inputs, needs, store }) {
       addedCause: readText(join(inputs, "added-lookup-cause.txt")),
       ...(changes && {
         floor: (record) =>
-          withDefinitionFloor(record, changes.changed, definitions),
+          withDefinitionFloor(record, {
+            changed: changes.changed,
+            failed,
+            inputs: definitions,
+          }),
       }),
     },
   )
