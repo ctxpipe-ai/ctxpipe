@@ -63,14 +63,16 @@ export function fileHistoryReader(input: {
      * Each pull request that changed `path` (a file or a folder) in
      * `repository`, newest first. A merged rename of the file adds the pull
      * requests of its old path from before the rename. `limited`: there can
-     * be older ones, which the limits of the read leave out.
+     * be older ones, which the limits of the read leave out. `movedIn`: a
+     * file moved into the folder, and its earlier changes are not there.
      */
     async changes(
       repository: string,
       path: string,
-    ): Promise<{ changes: PathChange[]; limited: boolean }> {
+    ): Promise<{ changes: PathChange[]; limited: boolean; movedIn: boolean }> {
       const found = new Map<string, PathChange>()
       let limited = false
+      let movedIn = false
       let name = path
       let until: Date | null = null
       // Five renames are enough for a real file, and they bound the reads.
@@ -90,6 +92,11 @@ export function fileHistoryReader(input: {
               .filter((file) => file.path === name && file.status === "renamed")
               .map(({ previousPath }) => ({ previousPath, changedAt })),
           )[0]
+        // The files of a folder have too many old paths to follow.
+        if (!previous)
+          movedIn = added.some(
+            (change) => change.state === "merged" && change.movedIn,
+          )
         if (previous && renames === 5) {
           limited = true
           break
@@ -102,7 +109,7 @@ export function fileHistoryReader(input: {
           b.changedAt.getTime() - a.changedAt.getTime() ||
           a.docKey.localeCompare(b.docKey),
       )
-      return { changes, limited }
+      return { changes, limited, movedIn }
     },
 
     /** `changes` with the title, the passage and the linked items of each. */

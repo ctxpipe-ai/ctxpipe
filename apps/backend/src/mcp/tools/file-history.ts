@@ -164,11 +164,11 @@ export const fileHistoryTool = defineMcpReadTool({
           "call list_workspaces",
         )}.`,
       )
-    const { changes, limited } =
+    const { changes, limited, movedIn } =
       early ??
       (found
         ? await history.changes(found.url, path)
-        : { changes: [], limited: false })
+        : { changes: [], limited: false, movedIn: false })
     const { cursor, ...parameters } = input
     const binding = {
       orgId: org.id,
@@ -205,6 +205,9 @@ export const fileHistoryTool = defineMcpReadTool({
     const incomplete = [
       limited
         ? `The path can have older pull requests: ctxpipe reads the newest ${PATH_CHANGES_MAX.toLocaleString("en-US")} for each name of a file, and it follows 5 renames.`
+        : "",
+      movedIn
+        ? "A file moved into the folder: its changes from before that are not here. Ask for the path of the file to see them."
         : "",
       cut
         ? `ctxpipe has only the first ${files} files of ${cut} large pull request${cut === 1 ? "" : "s"}, so a change of this path in ${cut === 1 ? "it" : "them"} can be missing.`

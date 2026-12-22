@@ -223,6 +223,8 @@ export type PathChange = Pick<FileChange, "state" | "changedAt"> & {
   files: Pick<FileChange, "path" | "status" | "previousPath">[]
   /** The count of all changed files at or below the path. */
   fileCount: number
+  /** True when it renamed a file from another place to or below the path. */
+  movedIn: boolean
 }
 
 /**
@@ -3465,7 +3467,8 @@ async function readPathChanges(
 ): Promise<PathChange[]> {
   // A file that a folder has at both paths comes one time, at its new path.
   const rows = await selectIn<
-    Omit<PathChange, "changedAt" | "fileCount" | "files"> & {
+    Omit<PathChange, "changedAt" | "fileCount" | "files" | "movedIn"> & {
+      movedIn: number
       changedAt: string
       fileCount: string
       files: { file_path: string; status: string; previous_path: string }[]
@@ -3476,7 +3479,8 @@ async function readPathChanges(
     "path_changes",
     `WITH tree_view AS (${treeView(scope)})
      SELECT doc_key AS docKey, state, changed_at AS changedAt, count() AS fileCount,
-       groupArraySorted(5)((file_path, status, previous_path)) AS files
+       groupArraySorted(5)((file_path, status, previous_path)) AS files,
+       max(status = 'renamed' AND NOT ${atPath("previous_path")}) AS movedIn
      FROM file_changes
      WHERE ${inWorkspaces} AND repository = {repository:String}
        AND ${atPath("path")}
@@ -3502,6 +3506,7 @@ async function readPathChanges(
     ...row,
     changedAt: new Date(row.changedAt),
     fileCount: Number(row.fileCount),
+    movedIn: Boolean(row.movedIn),
     files: row.files.map((file) => ({
       path: file.file_path,
       status: file.status,

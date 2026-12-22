@@ -188,8 +188,8 @@ export async function loadOrgRepositoryHandles(
 
 /**
  * The handles of the links of one Workspace, from the org-level `handles`,
- * and their URLs as `handles` gives them (`linkedUrls`). Two repositories of
- * different hosts can have the same handle, and never the same URL.
+ * and their stored URLs (`linkedUrls`). Two repositories of different hosts
+ * can have the same handle, and never the same URL.
  * `invalid` is true when a stored URL has no handle, because it does not
  * parse as a git address; the URL is left out and never echoed.
  */
@@ -202,9 +202,8 @@ export function workspaceLinkHandles(
   let invalid = false
   for (const link of links) {
     try {
-      const { handle, url } = handles.resolve(link.gitUrl)
-      linked.add(handle)
-      linkedUrls.add(url)
+      linked.add(handles.resolve(link.gitUrl).handle)
+      linkedUrls.add(link.gitUrl)
     } catch (error) {
       if (!(error instanceof McpToolError)) throw error
       invalid = true

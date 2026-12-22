@@ -395,6 +395,16 @@ describe("file_history through the MCP client", () => {
     ])
   })
 
+  it("says that a folder does not show the changes of a file from before it moved in", async () => {
+    const into = await history({ path: "libs" })
+    expect(into.pullRequests.map(({ ref }) => ref)).toEqual([
+      refOf("acme/shop", 16),
+    ])
+    expect(into.incomplete).toContain("moved into the folder")
+    // A move out of a folder, or inside it, hides nothing.
+    expect(await history({ path: "tools" })).not.toHaveProperty("incomplete")
+  })
+
   it("says when a file list of the repository stops at the limit of the mirror", async () => {
     const web = await history({ path: "acme/web:src/index.ts" })
     expect(web.pullRequests.map(({ ref }) => ref)).toEqual([
@@ -530,33 +540,46 @@ describe("file_history through the MCP client", () => {
       ["https://git.example.test/acme/shop"],
       {},
     )
+    const retained = pull("acme/shop", 98, {
+      title: "A pull request of a repository that the Workspace left",
+      files: modified(LIMITS),
+      mergedAt: "2026-08-03T00:00:00Z",
+    })
     await projectedWorkspace(
       other,
       "nested",
       ["https://git.example.test/github.com/acme/shop"],
-      pull("acme/shop", 98, {
-        title: "A pull request of a repository that the Workspace left",
-        files: modified(LIMITS),
-        mergedAt: "2026-08-03T00:00:00Z",
-      }),
+      retained,
+    )
+    // The stored address of a source whose URL ends in `.git.git`.
+    await projectedWorkspace(
+      other,
+      "suffix",
+      ["https://github.com/acme/shop.git"],
+      retained,
     )
     const otherClient = await connectToolClient(other, fileHistoryTool)
     try {
-      const callNested = (args: Record<string, unknown>) =>
-        callTool(otherClient, "file_history", {
-          org: other.orgSlug,
-          workspace: "nested",
-          path: LIMITS,
-          ...args,
-        })
-      const all = await callNested({})
-      expect(all.isError, JSON.stringify(all.content)).toBeFalsy()
-      expect((all.structuredContent as History).pullRequests).toEqual([])
-      expect(
-        errorOf(
-          await callNested({ repository: "https://github.com/acme/shop" }),
-        ).code,
-      ).toBe("repository_not_found")
+      for (const workspace of ["nested", "suffix"]) {
+        const callOther = (args: Record<string, unknown>) =>
+          callTool(otherClient, "file_history", {
+            org: other.orgSlug,
+            workspace,
+            path: LIMITS,
+            ...args,
+          })
+        const all = await callOther({})
+        expect(all.isError, JSON.stringify(all.content)).toBeFalsy()
+        expect(
+          (all.structuredContent as History).pullRequests,
+          workspace,
+        ).toEqual([])
+        expect(
+          errorOf(
+            await callOther({ repository: "https://github.com/acme/shop" }),
+          ).code,
+        ).toBe("repository_not_found")
+      }
     } finally {
       await otherClient.close()
     }
