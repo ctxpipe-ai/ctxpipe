@@ -232,6 +232,13 @@ describe("Agent Vault", () => {
     },
   )
 
+  it("refuses private subnets that hold its own subnet, as a later lookup of the VPC can give", () => {
+    const network = (scope: cdk.Stack) => ({ vpc: existingVpc(scope) })
+    expect(() => synth(network, [], "10.1.3.0/28")).toThrow(
+      /network\.privateSubnets: 10\.1\.3\.0\/24 overlaps the subnet of Agent Vault/,
+    )
+  })
+
   it.each(["172.32.0.0/28", "100.128.0.0/28", "198.51.100.0/28"])(
     "refuses a subnet that is not private: %s",
     (cidr) => {
@@ -303,6 +310,12 @@ describe("Agent Vault in the complete stack", () => {
       { "Fn::GetAtt": [vault, "GroupId"] },
     ])
     expect(network.Subnets).toHaveLength(1)
+    // It waits for the way out of its subnet, to pull its image.
+    expect(service?.DependsOn).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/VaultSubnetRouteTableAssociation/),
+      ]),
+    )
     const subnet =
       template.findResources("AWS::EC2::Subnet")[network.Subnets[0].Ref]
     const cidr = subnet?.Properties.CidrBlock

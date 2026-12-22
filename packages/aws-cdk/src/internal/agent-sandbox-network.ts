@@ -5,13 +5,11 @@ import * as s3 from "aws-cdk-lib/aws-s3"
 import * as cr from "aws-cdk-lib/custom-resources"
 import { Construct } from "constructs"
 
+import { AGENT_VAULT_PROXY_PORT } from "./agent-vault-construct"
 import type {
   AgentSandboxNetworkConstructProps,
   AgentSandboxNetworkResources,
 } from "./contracts"
-
-/** The proxy of Agent Vault. Its API port has no way in from a session. */
-const AGENT_VAULT_PROXY_PORT = 14322
 
 /** The private and shared IPv4 ranges: peered VPCs, Transit Gateway, VPN. */
 const PRIVATE_RANGES = [

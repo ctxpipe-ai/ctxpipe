@@ -54,7 +54,10 @@ export class AgentVaultConstruct extends Construct {
     const { vpc, cluster, privateSubnets } = props.networking
     const { taskSecurityGroup, vaultSubnet } = props.sandboxNetwork
     const { networkAllowlist } = props
-    checkVaultSubnet(vaultSubnet.ipv4CidrBlock, networkAllowlist)
+    const privateCidrs = vpc
+      .selectSubnets(privateSubnets)
+      .subnets.map(subnetCidr)
+    checkVaultSubnet(vaultSubnet.ipv4CidrBlock, privateCidrs, networkAllowlist)
 
     // The private subnets also hold the database, ClickHouse, EFS and the other
     // services, and the network allowlist below admits these subnets. So the
@@ -156,7 +159,7 @@ export class AgentVaultConstruct extends Construct {
         // The only private addresses that the proxy may dial: for the
         // callbacks to the backend and the worker, and those of the operator.
         AGENT_VAULT_NETWORK_ALLOWLIST: [
-          ...vpc.selectSubnets(privateSubnets).subnets.map(subnetCidr),
+          ...privateCidrs,
           ...networkAllowlist,
         ].join(","),
       },
@@ -199,6 +202,9 @@ export class AgentVaultConstruct extends Construct {
       },
     })
 
+    // The route to the internet: the task pulls its image through it.
+    service.node.addDependency(vaultSubnet)
+
     const namespace = cluster.defaultCloudMapNamespace
     if (!namespace) throw new Error("The cluster has no Cloud Map namespace")
     const host = `agent-vault.${namespace.namespaceName}`
@@ -221,13 +227,26 @@ const PRIVATE_RANGES = [
 ]
 
 /** Throws when Agent Vault could dial an address of its own subnet. */
-function checkVaultSubnet(cidr: string, networkAllowlist: readonly string[]) {
+function checkVaultSubnet(
+  cidr: string,
+  privateCidrs: readonly string[],
+  networkAllowlist: readonly string[],
+) {
   if (!PRIVATE_RANGES.some((range) => contains(range, cidr)))
     throw new Error(
       `network.agentSubnetCidr must be in a private range (${PRIVATE_RANGES.join(", ")}): Agent Vault refuses its own address only there; its subnet is ${cidr}`,
     )
+  const overlaps = (range: string) =>
+    contains(range, cidr) || contains(cidr, range)
+  // A later lookup of the VPC can sort the vault subnet, which has a way out,
+  // with the private subnets of the customer.
+  for (const range of privateCidrs)
+    if (!cdk.Token.isUnresolved(range) && overlaps(range))
+      throw new Error(
+        `network.privateSubnets: ${range} overlaps the subnet of Agent Vault (${cidr}). Select the subnets by group name or by id, without the subnets that the stack made.`,
+      )
   for (const entry of networkAllowlist)
-    if (contains(entry, cidr) || contains(cidr, entry))
+    if (overlaps(entry))
       throw new Error(
         `agentVaultNetworkAllowlist: ${entry} overlaps the subnet of Agent Vault (${cidr}). Give smaller ranges, or another network.agentSubnetCidr.`,
       )
