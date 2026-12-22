@@ -12,6 +12,8 @@ CI runs `changeset status` on pull requests and fails when a versionable workspa
 | Publishable package code (`packages/*`) | The package you changed (`ctxpipe` CLI or `@ctxpipe/aws-cdk`) |
 | Both | One changeset can list multiple packages |
 
+A private runnable example (for example `@ctxpipe/aws-cdk-self-host`) is in `ignore` of `config.json`, so a release PR does not change its version.
+
 Use an **empty** changeset (only the two `---` lines, no text) for a change that an operator does not see or act on: CI, workflows, scripts, tests, types, telemetry, internal refactors, agent instructions, and docs. Do not use an empty changeset for an operator-visible change.
 
 App packages (`@ctxpipe/backend`, `@ctxpipe/ui`, etc.) may appear in the changeset picker — **do not select them**. Apps are not published to npm; for app-only work, include only **`@ctxpipe/aws-cdk`** in the changeset.

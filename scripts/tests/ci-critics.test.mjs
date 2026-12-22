@@ -172,3 +172,21 @@ test("Security runs on a diff that touches only the doc of a component, but not 
     !triggers.some((trigger) => matchesGlob(".changeset/a-fix.md", trigger)),
   )
 })
+
+test("The Standards version holds each doc of the rules of one component", () => {
+  // lessons-learned.md lists these docs, so a rule keeps its Standards review
+  // when it moves from there to a component.
+  const lessons = readFileSync(`${root}.ai/memory/lessons-learned.md`, "utf8")
+  const docs = [
+    ...lessons.matchAll(/\]\(\.\.\/\.\.\/((?:apps|packages)\/[^)#]+\.md)\)/g),
+  ]
+    .map(([, path]) => path)
+    .filter((path) => !path.endsWith("AGENTS.md"))
+  assert.ok(new Set(docs).size >= 7)
+  const { inputs } = critic("standards")
+  for (const doc of docs)
+    assert.ok(
+      inputs.some((input) => matchesGlob(doc, input)),
+      `${doc} is not an input of the Standards critic`,
+    )
+})

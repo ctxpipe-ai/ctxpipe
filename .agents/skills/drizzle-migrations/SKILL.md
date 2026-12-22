@@ -27,7 +27,7 @@ A backfill changes rows, not the schema, so Drizzle Kit cannot generate it. This
 1. Generate the schema change first, as above. Keep it in its own migration.
 2. Make an empty migration: `pnpm --filter @ctxpipe/backend exec drizzle-kit generate --custom --name <name>`.
 3. Write the backfill SQL (`UPDATE` or `INSERT … SELECT`) in its `migration.sql`. Start with a comment that says why the rows need it. Make a second run change no row.
-4. Do not start a workflow or a job from a migration to fill product rows (see the lesson "Product row backfills are SQL, not OpenWorkflow enqueue"). Examples: `migrations/20261121030838_knowledge_branch_heads_backfill`, `migrations/20261126233844_cancel_unbound_chat_interrupts`.
+4. Do not start a workflow or a job from a migration to fill product rows (see "Product row backfills are SQL, not OpenWorkflow enqueue" in [database.md](../../../apps/backend/docs/database.md)). Examples: `migrations/20261121030838_knowledge_branch_heads_backfill`, `migrations/20261126233844_cancel_unbound_chat_interrupts`.
 
 ## Command Reference
 

@@ -8,6 +8,7 @@ This file holds repo-wide rules. In an app or package, also read that folder's `
 - **apps/ui**: [apps/ui/AGENTS.md](apps/ui/AGENTS.md) — TanStack Start frontend, React Aria, Tailwind, Storybook, Vitest; **[React skill](.agents/skills/react/)** when building or editing components; **[product-ui skill](.agents/skills/product-ui/)** and [DESIGN.md](apps/ui/DESIGN.md) when building or restyling product screens.
 - **apps/docs**: [apps/docs/AGENTS.md](apps/docs/AGENTS.md) — Fumadocs documentation site (Next.js 15, Shiki, forced-dark, deploys to docs.ctxpipe.ai).
 - **packages/orgbench**: OrgBench, the public benchmark (Python runner, TypeScript judge); it imports no `apps/backend` source. Read [RUNNER.md](packages/orgbench/RUNNER.md). Its backend parts are in `apps/backend/evals/bench/`.
+- **packages/aws-cdk**, **examples/aws-cdk-self-host**: before you change the construct, read [MAINTAINING.md](packages/aws-cdk/MAINTAINING.md).
 - **packages/scip-tsrs**, **packages/scip-diff**, **packages/checkout-sandbox**: each has an `AGENTS.md`.
 - **examples/**: runnable consumer examples for ctxpipe packages (manual e2e tests against real infra). See [examples/README.md](examples/README.md).
 - **ops/observability**: [USING.md](ops/observability/USING.md) and `cost-telemetry`. The stack runs on AWS (factory `machines/observability`).
@@ -100,6 +101,7 @@ Customer-facing documentation lives in [`apps/docs/content/docs/`](apps/docs/con
 - `workbench`: checks, evals, proofs and live contracts that call outside services; spend-capped or test-scoped keys. `workbench-main`: the same, only from `main`.
 - `Production`: the production deploy.
 - Each environment holds its own value of each credential. `Production` and `Preview` never share a token, key, or secret. When you add or rotate a secret, make one value for each environment that needs it. `OBSERVABILITY_OTLP_HEADERS` too: `Production` holds the `telemetry` Access token, and it is never a repository secret.
+- A secret keeps its plain name (`MODEL_PROVIDER_API_KEY`), with no prefix such as `PREVIEW_`: the environment decides the value (CTO, 2026-10-18).
 - A new check that needs a paid or outside service uses `workbench`. Do not add another environment without a stated need. `scripts/ci/check-secret-jobs.mjs` enforces this.
 
 ### Adversarial review

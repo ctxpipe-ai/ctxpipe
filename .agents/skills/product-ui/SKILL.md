@@ -7,7 +7,7 @@ description: Product UI craft for apps/ui—translate intent to house patterns, 
 
 Designer-quality Operate UI from intent. Identity lives in [`apps/ui/DESIGN.md`](../../../apps/ui/DESIGN.md). Implementation stays in the [react](../react/SKILL.md) and [storybook](../storybook/SKILL.md) skills. Radical / landing-page exploration stays in [prototype](../prototype/SKILL.md).
 
-Do not install marketing `frontend-design` on this surface. Do not invent a palette, typeface, or shell.
+Do not install marketing `frontend-design` on this surface. Do not paste copyrighted book text or figures into a skill or the repo: write the tactic as a house rule in our own words. Do not invent a palette, typeface, or shell.
 
 ## 1. Read identity
 
@@ -70,6 +70,8 @@ Loading: pick the **kind** first. Do not mix them.
 | Process | Long job or unknown structure (hydrate, OAuth wait, discovery) | [`InlineLoader`](../../../apps/ui/src/components/ui/InlineLoader.tsx) |
 | Control | Mutation on a button | `Button isPending` |
 | Status | Known entity, in-progress (health, indexing, streaming) | Pulse-dot **plus** the word. A static state has a still dot |
+
+Each surface that fetches has a `Loading` (or `Checking` / `Hydrating`) story with `delay("infinite")`.
 
 **Interaction responsiveness:** selected chrome (tabs, pane switchers, SideNav rows, org switcher) updates **on the click**; the skeleton stays inside the region that needs data. The **page body** stays too — sibling columns, `AppShell`, and in-page state must not remount while one region fetches. Home / Connectors / Workspace share the org `AppShell`; a client page click must not remount the nav or wait on a loader before the main column swaps. A click that leaves chrome or the rest of the page unchanged until the next route paints is not done. SSR still includes the landing region in the first HTML (see [react](../react/SKILL.md) **Feel fast**).
 

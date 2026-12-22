@@ -32,7 +32,7 @@ If there is **no external system**—for example, you only need to update local 
 
 **You do** use Effects to **synchronize** with external systems (non-React UI, the browser DOM, third-party widgets, etc.).
 
-**Data fetching in this repo:** use **TanStack Query** (`useQuery`, `useMutation`, `useInfiniteQuery`, etc.) for all server/API data. **Do not** use `useEffect` to load, refetch, or keep server data in sync—Query handles caching, loading and error state, and invalidation.
+**Data fetching in this repo:** use **TanStack Query** (`useQuery`, `useMutation`, `useInfiniteQuery`, etc.) for all server/API data. **Do not** use `useEffect` to load, refetch, or keep server data in sync—Query handles caching, loading and error state, and invalidation. One exception: a route loader (optionally with `createServerFn`) can read configuration directly from the UI server runtime.
 
 **SSR product screens (e.g. Workspace):** warm the cache in route loaders with `queryClient.ensureQueryData(…queryOptions)` and read with **`useSuspenseQuery`** (same `queryOptions` factories). Create the **`QueryClient` per request** in `getRouter()` — never a module-level singleton. Keep streaming, polling, infinite “load more”, and mutations client-only. Loaders warm **entry** (first SSR / workspace change). They must not gate **in-page chrome** — see **Feel fast**.
 
@@ -82,7 +82,7 @@ Wrong: each org leaf wraps its own `AppShell`, and the workspace client loader `
 Right: `/$orgSlug` owns `AppShell`. Workspace layout owns `WorkspaceSurface`; children return `null`. Client workspace loader only `prefetchQuery`. Conversation `useSuspenseQuery` lives under the chat column’s `Suspense`.
 
 - **Loader:** identity queries on **SSR**. Warm the **landing** region on SSR enter (workspace default is files when `?pane=` is empty) **only when that region can succeed** (e.g. `workspaceProjectionReady`). Client enter prefetches the same queries and does not `await`. Do not list in-page search in `loaderDeps`. `shouldReload: ({ cause }) => cause === "enter"` so search-only / sibling stays do not re-await. Never pass `paneParam: undefined` on enter.
-- **HTTP:** every product call goes through `apiFetch` / `readApiJson`. Bare `fetch` + `if (!res.ok) throw` is a bug. Expected 409/404 (not ready / not installed) are data via `emptyOn`, not thrown errors. Query retries never run on 4xx (`retryQuery`). `refetchInterval` always uses `pollWhileOk` (or equivalent: return `false` on error).
+- **HTTP:** every product call goes through `apiFetch` / `readApiJson`. Bare `fetch` + `if (!res.ok) throw` is a bug. Expected 409/404 (not ready / not installed) are data via `emptyOn`, not thrown errors. A query retries at most one time, only on status 0 or 5xx, never on 4xx (`retryQuery`). The backend UI proxy aborts at 15 s with a 504; no environment variable changes these limits. `refetchInterval` always uses `pollWhileOk` (or equivalent: return `false` on error).
 - **Loaders / `beforeLoad`:** `await` only queries required to **choose the route** on the server (session, org membership, workspace identity). Parallelize independent identity fetches (`Promise.all`). Keep the workspace SSR skip (`warmLandingPane` only in the browser). Do **not** flip the app to `ssr: false`.
 
 A blocked tab or nav click is a bug, even if the data eventually arrives. Holding the HTML document on a retried 4xx or hung fetch until the edge 502s is also a bug.
