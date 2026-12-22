@@ -158,7 +158,7 @@ import { deploymentNeeds } from "@ctxpipe/aws-cdk";
 
 const needs = deploymentNeeds(props, { region: "us-east-1" });
 needs.models.bedrockModelIds; // ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"]
-needs.monthlyCostUsd.total; // 285 for `small`
+needs.monthlyCostUsd.total; // 359 for `small`
 ```
 
 `bedrockModelIds` holds the model ids of the knowledge plane too: its embedding model and its image model.
@@ -281,7 +281,7 @@ decisionModel: { provider: "openai", apiKey: decisionSecret },
 
 ## Agent sandboxes
 
-Each Workspace chat conversation and each ingestion shard runs its agent in an ECS task of its own. The task is a [Nitro isolated sandbox](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-operations#agent-sandboxes) on ECS Managed Instances: it has its own kernel, and it shares memory with no other task. The stack has no Docker host. The sandboxes are always on, and there is no prop to turn them off.
+Each Workspace chat conversation and each ingestion shard runs its agent in an ECS task of its own. The task is a [Nitro isolated sandbox](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-operations#agent-sandboxes) on ECS Managed Instances: it has its own kernel, and it shares memory with no other task.
 
 | | Each `size` |
 | --- | --- |
@@ -289,7 +289,7 @@ Each Workspace chat conversation and each ingestion shard runs its agent in an E
 | Agent task | 1 vCPU, 2 GiB |
 | At rest | One instance, because one started task waits for the next session (`agentPoolSize`) |
 | At the peak | 10 agent tasks on 5 instances; ingestion uses at most 8 of the tasks |
-| ~Cost/month at rest (us-east-1) | ~$73 for the instance and ~$14 for Agent Vault |
+| ~Cost/month at rest (us-east-1) | ~$80 for the instance with its 80 GiB volume, and ~$14 for Agent Vault |
 
 An added instance costs about $0.10 an hour. ECS starts it when more sessions run, and stops it when no session uses it. The peak needs 10 vCPUs of the EC2 quota "Running On-Demand Standard instances", in addition to the ClickHouse host.
 

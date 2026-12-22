@@ -200,7 +200,7 @@ pnpm --filter @ctxpipe/aws-cdk-self-host cdk deploy -c decisionProvider=<your pr
 
 ## Cost note
 
-While the stack runs, these resources cost money all the time: the NAT gateway, Aurora, the ALB, the Fargate tasks (Agent Vault is one of them), one instance for the agent sandboxes (ECS Managed Instances, `m8g.large`), and the ClickHouse knowledge store host (EC2, `t4g.large` at size `small`, with its EBS data volume). In `us-east-1`, the total is usually a few dollars per hour. Delete the stack when you are done.
+While the stack runs, these resources cost money all the time: the NAT gateway, Aurora, the ALB, the Fargate tasks (Agent Vault is one of them), one instance for the agent sandboxes (ECS Managed Instances, `m8g.large`), and the ClickHouse knowledge store host (EC2, `t4g.large` at size `small`, with its EBS data volume). In `us-east-1`, the total is about $0.50 an hour at size `small`, without the model calls. Delete the stack when you are done.
 
 After a delete, these leftovers continue to cost storage: the EFS file system, the final Aurora snapshot, the ClickHouse volume snapshot, and the cold-parts S3 bucket. Use `pnpm teardown`, not `cdk destroy` or the console, so that none of them stays.
 

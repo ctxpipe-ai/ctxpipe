@@ -11,7 +11,7 @@ release: **ctxpipe 4.0.0.** With 4.0, the knowledge of a team is a set of git re
 - **A security overhaul.** The agents and the code indexers run in sandboxes with no GitHub token and no model key. Agent Vault adds the credentials to the requests of the agents.
 - **An easier install.** The stack can use your VPC, DNS zone, certificate and email domain. It runs on Bedrock with models that a new AWS account can call.
 
-This is the first release on npm after 3.2.0. Version 3.3.0 was not published, so its changes are in this release too, with one exception: the Docker sandbox host on EC2 (`sandboxHost`, `sandboxHostAlarms`) is in no release. On AWS CDK, the Nitro agent sandboxes replace it, and `sandboxHost.agentVaultNetworkAllowlist` is now `agentVaultNetworkAllowlist`.
+This is the first release on npm after 3.2.0. Version 3.3.0 was not published, so its changes are in this release too, with one exception: the Docker sandbox host on EC2 (`sandboxHost`, `sandboxHostAlarms`) is in no release. On AWS CDK, the Nitro agent sandboxes replace it.
 
 Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
 
