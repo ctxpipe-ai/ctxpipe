@@ -295,7 +295,7 @@ An added instance costs about $0.10 an hour. ECS starts it when more sessions ru
 
 `agentPoolSize` sets the number of started tasks that wait for a session (default 1). With `agentPoolSize: 0`, no instance runs at rest, and each session first waits for an instance and a task (about 46 s, an estimate). A larger pool keeps more instances on: each one holds 2 tasks.
 
-ctxpipe tested the sandboxes in `us-west-2`. AWS decides which other Regions have Nitro isolated sandboxes. The Availability Zone of the first private subnet must offer `m8g.large` (for example, `us-east-1e` does not).
+ctxpipe tested the sandboxes in `us-east-1` and `us-west-2`. AWS decides which other Regions have Nitro isolated sandboxes. The Availability Zone of the first private subnet must offer `m8g.large` (for example, `us-east-1e` does not).
 
 What the construct sets up:
 
