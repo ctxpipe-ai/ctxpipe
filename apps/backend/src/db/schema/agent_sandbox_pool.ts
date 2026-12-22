@@ -48,6 +48,13 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
     mode: "date",
   }),
   /**
+   * When a sandbox row of an organization first named the session, written
+   * in the transaction of that row. Null while the sandbox is created. The
+   * sweep asks only the channels of sessions with no record: a short fault of
+   * a channel must not end a session in use.
+   */
+  recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "date" }),
+  /**
    * A config write whose result is not known (an abort, a network error, a
    * 5xx) can still land until this time. A `failing` row stays until then,
    * so each sweep deletes such a late config.
