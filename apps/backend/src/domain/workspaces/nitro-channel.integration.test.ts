@@ -296,9 +296,12 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   it("keeps the first 8 MiB and the usage line of an ingest root command that writes more than 64 MiB, and does not fail it", async () => {
     const { sessionId } = await session()
     const { process } = driver.handle(sessionId)
-    // This host has no `/workspace`, the default folder of a command.
+    // This host has no `/workspace`, the default folder of a command. `exec`
+    // gets the folder too: a root command that goes back to `exec` must fail
+    // here at the output limit, not at its `cd`.
     const inWorkdir = {
       ...process,
+      exec: (command: string) => process.exec(command, { cwd: workdir }),
       spawn: (command: string) => process.spawn(command, { cwd: workdir }),
     }
     // 9,000,000 numbered lines (about 67.6 MiB), then a usage line.
