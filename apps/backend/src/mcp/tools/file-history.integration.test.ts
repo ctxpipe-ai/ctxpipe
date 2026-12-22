@@ -125,19 +125,23 @@ async function projectedWorkspace(
       })),
     ),
   )
-  await withLogger(createLogger({}), () =>
-    projectKnowledgePlane({
-      orgId: org.orgId,
-      workspaceId,
-      remote: { url: remote.url, token: async () => undefined },
-      root: "",
-      branch: "main",
-      defaultTip: null,
-      tip,
-      store,
-      observedAt: new Date(),
-    }),
-  )
+  try {
+    await withLogger(createLogger({}), () =>
+      projectKnowledgePlane({
+        orgId: org.orgId,
+        workspaceId,
+        remote: { url: remote.url, token: async () => undefined },
+        root: "",
+        branch: "main",
+        defaultTip: null,
+        tip,
+        store,
+        observedAt: new Date(),
+      }),
+    )
+  } finally {
+    await remote.remove()
+  }
   return workspaceId
 }
 
@@ -184,6 +188,9 @@ describe("file_history through the MCP client", () => {
         by: ["https://github.com/acme/shop/pull/10"],
       },
     })
+    // A quote takes several characters of a result, so five files with such
+    // paths are over the budget.
+    const quotes = '"'.repeat(900)
     await projectedWorkspace(seed, "shop", ["acme/shop", "acme/web"], {
       ...pull("acme/shop", 3, {
         title: "Add the first limits",
@@ -257,6 +264,21 @@ describe("file_history through the MCP client", () => {
           { path: "tools/c.ts", status: "renamed", previousPath: "tools/b.ts" },
         ],
         mergedAt: "2026-07-03T00:00:00Z",
+      }),
+      ...pull("acme/shop", 17, {
+        title: "Move the long paths",
+        body: "Long words. ".repeat(100),
+        files: Array.from({ length: 5 }, (_, i) => ({
+          path: `long/${i}/${quotes}/a.ts`,
+          status: "renamed" as const,
+          previousPath: `long/${i}/${quotes}/b.ts`,
+        })),
+        mergedAt: "2026-07-04T00:00:00Z",
+      }),
+      ...pull("acme/shop", 18, {
+        title: "An open pull request, which the sync does not write",
+        state: "open",
+        files: modified(LIMITS),
       }),
       ...pull("acme/web", 6, {
         title: "Generate the clients",
@@ -407,6 +429,19 @@ describe("file_history through the MCP client", () => {
     expect(pullRequests[0]?.moreFiles).toBe(3)
     // A path is not a prefix of a name.
     expect((await history({ path: "packages/p" })).pullRequests).toEqual([])
+  })
+
+  it("keeps the ref and the date of a pull request with long paths, and counts the files that it leaves out", async () => {
+    const [move, ...others] = (await history({ path: "long" })).pullRequests
+    expect(others).toEqual([])
+    expect(move).toMatchObject({
+      ref: refOf("acme/shop", 17),
+      title: "Move the long paths",
+      date: "2026-07-04T00:00:00.000Z",
+    })
+    expect(move?.files.length).toBeGreaterThan(0)
+    expect(move?.files.length).toBeLessThan(5)
+    expect((move?.files.length ?? 0) + (move?.moreFiles ?? 0)).toBe(5)
   })
 
   it("says in plain words that a file has no history", async () => {

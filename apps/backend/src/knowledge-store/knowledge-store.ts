@@ -217,10 +217,7 @@ export type FileChange = {
 }
 
 /** A pull request that changed a path, with the files of the path. */
-export type PathChange = Pick<
-  FileChange,
-  "repository" | "state" | "openedAt" | "changedAt"
-> & {
+export type PathChange = Pick<FileChange, "state" | "changedAt"> & {
   docKey: string
   /** The changed files at or below the path, by path: at most 5. */
   files: Pick<FileChange, "path" | "status" | "previousPath">[]
@@ -599,15 +596,24 @@ export type KnowledgeStore = {
   readGraph(scope: KnowledgeReadScope, limit: number): Promise<KnowledgeGraph>
   /**
    * The pull requests of the view that changed `path` (a file, or a folder
-   * with the files below it) in one of `repositories`, newest first: at most
-   * `PATH_CHANGES_MAX` of each repository. A renamed file is at its old path
-   * and at its new path. The empty path gives the pull requests whose file
-   * list stops at the limit of the mirror.
+   * with the files below it) in `repository`, newest first: the newest
+   * `PATH_CHANGES_MAX`. A renamed file is at its old path and at its new
+   * path. With `until`, only those that merged, or that opened and did not
+   * merge, up to that time.
    */
   readPathChanges(
     scope: KnowledgeReadScope,
-    input: { repositories: string[]; path: string },
+    input: { repository: string; path: string; until: Date | null },
   ): Promise<PathChange[]>
+  /**
+   * For each of `repositories` with a row, by URL: true when a pull request
+   * of the view changed `path`, and the count of the pull requests whose file
+   * list stops at the limit of the mirror.
+   */
+  readPathRepositories(
+    scope: KnowledgeReadScope,
+    input: { repositories: string[]; path: string },
+  ): Promise<{ repository: string; hasPath: boolean; cutFileLists: number }[]>
   /**
    * A page of a file history: the documents `refs`, the text of the first 3
    * chunks of each, in order, and their relations as `readFrontier` gives
@@ -725,6 +731,8 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),
     readPathChanges: (scope, input) => readPathChanges(client, scope, input),
+    readPathRepositories: (scope, input) =>
+      readPathRepositories(client, scope, input),
     readHistoryPage: async (scope, refs) => {
       const [documents, openings, relations] = await Promise.all([
         readDocuments(client, scope, refs, undefined, HISTORY_LIMITS),
@@ -3335,11 +3343,49 @@ async function readGraph(
 /**
  * The limits of each query of a file history. A query reads few rows, so
  * more threads do not help it: on 10,000 pull requests and a busy host with
- * 32 cores, the p95 of a call was 190 to 240 ms with 4 threads, and 268 to
+ * 32 cores, the p95 of a call was 190 to 290 ms with 4 threads, and 268 to
  * 560 ms with one thread for each core.
  */
 const HISTORY_LIMITS: QueryLimits = {
   settings: { ...SEARCH_SETTINGS, max_threads: 4 },
+}
+
+/** `column` is the path `{path}`, or a file below it (`{folder}`). */
+const atPath = (column: string) =>
+  `(${column} = {path:String} OR startsWith(${column}, {folder:String}))`
+
+async function readPathRepositories(
+  client: ClickHouseClient,
+  scope: KnowledgeReadScope,
+  input: { repositories: string[]; path: string },
+): Promise<{ repository: string; hasPath: boolean; cutFileLists: number }[]> {
+  const rows = await selectIn<{
+    repository: string
+    hasPath: number
+    cutFileLists: string
+  }>(
+    client,
+    scope,
+    "path_repositories",
+    `WITH tree_view AS (${treeView(scope)})
+     SELECT repository, max(path != '') AS hasPath,
+       countIf(path = '') AS cutFileLists
+     FROM file_changes
+     WHERE ${inWorkspaces} AND repository IN {repositories:Array(String)}
+       AND (path = '' OR ${atPath("path")})
+       AND (workspace_id, doc_key, version) IN (
+         SELECT workspace_id, doc_key, version FROM tree_view
+         WHERE kind = 'file')
+     GROUP BY repository
+     ORDER BY repository`,
+    { ...input, folder: `${input.path}/` },
+    HISTORY_LIMITS,
+  )
+  return rows.map(({ repository, hasPath, cutFileLists }) => ({
+    repository,
+    hasPath: Boolean(hasPath),
+    cutFileLists: Number(cutFileLists),
+  }))
 }
 
 /**
@@ -3351,14 +3397,11 @@ export const PATH_CHANGES_MAX = 1_000
 async function readPathChanges(
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
-  input: { repositories: string[]; path: string },
+  input: { repository: string; path: string; until: Date | null },
 ): Promise<PathChange[]> {
-  const atPath = (column: string) =>
-    `(${column} = {path:String} OR startsWith(${column}, {folder:String}))`
   // A file that a folder has at both paths comes one time, at its new path.
   const rows = await selectIn<
-    Omit<PathChange, "openedAt" | "changedAt" | "fileCount" | "files"> & {
-      openedAt: string
+    Omit<PathChange, "changedAt" | "fileCount" | "files"> & {
       changedAt: string
       fileCount: string
       files: { file_path: string; status: string; previous_path: string }[]
@@ -3368,25 +3411,31 @@ async function readPathChanges(
     scope,
     "path_changes",
     `WITH tree_view AS (${treeView(scope)})
-     SELECT repository, doc_key AS docKey, state, opened_at AS openedAt,
-       changed_at AS changedAt, count() AS fileCount,
+     SELECT doc_key AS docKey, state, changed_at AS changedAt, count() AS fileCount,
        groupArraySorted(5)((file_path, status, previous_path)) AS files
      FROM file_changes
-     WHERE ${inWorkspaces} AND repository IN {repositories:Array(String)}
+     WHERE ${inWorkspaces} AND repository = {repository:String}
        AND ${atPath("path")}
+       AND ({until:Nullable(DateTime64(3, 'UTC'))} IS NULL
+         OR if(state = 'merged', changed_at, opened_at)
+           <= {until:Nullable(DateTime64(3, 'UTC'))})
        AND (path = file_path OR NOT ${atPath("file_path")})
        AND (workspace_id, doc_key, version) IN (
          SELECT workspace_id, doc_key, version FROM tree_view
          WHERE kind = 'file')
-     GROUP BY repository, doc_key, state, opened_at, changed_at
+     GROUP BY doc_key, state, changed_at
      ORDER BY changed_at DESC, doc_key
-     LIMIT {limit:UInt32} BY repository`,
-    { ...input, folder: `${input.path}/`, limit: PATH_CHANGES_MAX },
+     LIMIT {limit:UInt32}`,
+    {
+      ...input,
+      until: input.until && clickHouseTime(input.until),
+      folder: `${input.path}/`,
+      limit: PATH_CHANGES_MAX,
+    },
     HISTORY_LIMITS,
   )
   return rows.map((row) => ({
     ...row,
-    openedAt: new Date(row.openedAt),
     changedAt: new Date(row.changedAt),
     fileCount: Number(row.fileCount),
     files: row.files.map((file) => ({

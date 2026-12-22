@@ -1505,12 +1505,16 @@ describe("reference keys", () => {
 })
 
 describe("path changes", () => {
-  it("gives the newest 1,000 pull requests of each repository that changed a path", async () => {
+  it("gives the newest 1,000 pull requests of a path up to a time, and the repositories that have the path", async () => {
     const store = createKnowledgeStore(await freshDatabase())
     try {
       const shop = "https://github.com/acme/shop"
       const web = "https://github.com/acme/web"
-      const pull = (repository: string, day: number): DocumentRows => ({
+      const pull = (
+        repository: string,
+        day: number,
+        path = "src/limits.ts",
+      ): DocumentRows => ({
         ...rowsOf("Pull", `${repository}/${day}.md`),
         chunks: [],
         relations: [],
@@ -1518,7 +1522,7 @@ describe("path changes", () => {
         fileChanges: [
           {
             repository,
-            path: "src/limits.ts",
+            path,
             status: "modified",
             previousPath: "",
             state: "merged",
@@ -1528,19 +1532,35 @@ describe("path changes", () => {
         ],
       })
       await put(store, orgA, [
-        // The oldest pull request of all.
-        pull(web, 1),
-        ...Array.from({ length: 1_001 }, (_, index) => pull(shop, index + 2)),
+        pull(web, 1, "docs/a.md"),
+        pull(web, 2, ""),
+        ...Array.from({ length: 1_002 }, (_, index) => pull(shop, index + 1)),
       ])
-      const changes = await store.readPathChanges(at(orgA), {
-        repositories: [shop, web],
-        path: "src",
-      })
-      const of = (repository: string) =>
-        changes.filter((change) => change.repository === repository)
-      expect(of(web)).toHaveLength(1)
-      expect(of(shop)).toHaveLength(1_000)
-      expect(of(shop).at(-1)?.docKey).toBe(`${shop}/3.md`)
+      const read = async (until: Date | null) =>
+        (
+          await store.readPathChanges(at(orgA), {
+            repository: shop,
+            path: "src",
+            until,
+          })
+        ).map(({ docKey }) => docKey)
+      const newest = await read(null)
+      expect(newest).toHaveLength(1_000)
+      expect(newest.at(-1)).toBe(`${shop}/3.md`)
+      // The time comes before the limit.
+      expect(await read(new Date(2 * 86_400_000))).toEqual([
+        `${shop}/2.md`,
+        `${shop}/1.md`,
+      ])
+      expect(
+        await store.readPathRepositories(at(orgA), {
+          repositories: [shop, web],
+          path: "src",
+        }),
+      ).toEqual([
+        { repository: shop, hasPath: true, cutFileLists: 0 },
+        { repository: web, hasPath: false, cutFileLists: 1 },
+      ])
     } finally {
       await store.close()
     }

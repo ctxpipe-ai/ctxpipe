@@ -3,6 +3,7 @@ import { olderProjectionCode } from "../knowledge-plane/change-set.js"
 import {
   documentId,
   type KnowledgeDocument,
+  PATH_CHANGES_MAX,
   type PathChange,
 } from "../knowledge-store/knowledge-store.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
@@ -53,54 +54,57 @@ export function fileHistoryReader(input: {
   const scope = { orgId, heads: [{ workspaceId, ...head }] }
   return {
     /**
-     * Each pull request that changed `path` (a file or a folder) in one of
-     * `repositories`, newest first. A merged rename of the file adds the
-     * pull requests that changed its old path and that merged, or opened
-     * when they did not merge, before the rename.
+     * The repositories of the Workspace that have a history of `path`, and
+     * the count of their pull requests whose file list the mirror cut.
      */
-    async changes(repositories: string[], path: string): Promise<PathChange[]> {
+    repositories: (repositories: string[], path: string) =>
+      knowledgeStore().readPathRepositories(scope, { repositories, path }),
+
+    /**
+     * Each pull request that changed `path` (a file or a folder) in
+     * `repository`, newest first. A merged rename of the file adds the pull
+     * requests of its old path from before the rename. `limited`: there can
+     * be older ones, which the limits of the read leave out.
+     */
+    async changes(
+      repository: string,
+      path: string,
+    ): Promise<{ changes: PathChange[]; limited: boolean }> {
       const found = new Map<string, PathChange>()
-      const renamedFrom = async (
-        repositories: string[],
-        path: string,
-        until: Date | null,
-        hops: number,
-      ): Promise<void> => {
-        const changes = (
-          await knowledgeStore().readPathChanges(scope, { repositories, path })
-        ).filter(
-          ({ state, openedAt, changedAt }) =>
-            !until || (state === "merged" ? changedAt : openedAt) <= until,
+      let limited = false
+      let name = path
+      let until: Date | null = null
+      // Five renames are enough for a real file, and they bound the reads.
+      for (let renames = 0; name; renames += 1) {
+        const read: PathChange[] = await knowledgeStore().readPathChanges(
+          scope,
+          { repository, path: name, until },
         )
-        for (const change of changes)
-          if (!found.has(change.docKey)) found.set(change.docKey, change)
-        // Five renames are enough for a real file, and they bound the reads.
-        if (hops === 5) return
-        for (const { repository, state, changedAt, files } of changes) {
-          const rename = files.find(
-            (file) => file.path === path && file.status === "renamed",
-          )
-          // A rename that did not merge did not move the file.
-          if (state !== "merged" || !rename?.previousPath) continue
-          return renamedFrom(
-            [repository],
-            rename.previousPath,
-            changedAt,
-            hops + 1,
-          )
+        if (read.length === PATH_CHANGES_MAX) limited = true
+        const added = read.filter(({ docKey }) => !found.has(docKey))
+        for (const change of added) found.set(change.docKey, change)
+        // A rename that did not merge did not move the file.
+        const previous = added
+          .filter(({ state }) => state === "merged")
+          .flatMap(({ changedAt, files }) =>
+            files
+              .filter((file) => file.path === name && file.status === "renamed")
+              .map(({ previousPath }) => ({ previousPath, changedAt })),
+          )[0]
+        if (previous && renames === 5) {
+          limited = true
+          break
         }
+        name = previous?.previousPath ?? ""
+        until = previous?.changedAt ?? null
       }
-      await renamedFrom(repositories, path, null, 0)
-      return [...found.values()].sort(
+      const changes = [...found.values()].sort(
         (a, b) =>
           b.changedAt.getTime() - a.changedAt.getTime() ||
           a.docKey.localeCompare(b.docKey),
       )
+      return { changes, limited }
     },
-
-    /** The pull requests whose file list stops at the limit of the mirror. */
-    cutFileLists: (repositories: string[]): Promise<PathChange[]> =>
-      knowledgeStore().readPathChanges(scope, { repositories, path: "" }),
 
     /** `changes` with the title, the passage and the linked items of each. */
     async pullRequests(

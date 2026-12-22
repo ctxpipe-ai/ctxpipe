@@ -5,6 +5,7 @@ import { log } from "../../observability/logger.js"
 import { parseGithubPrFiles } from "../../services/github/pull-request-mirror/converter.js"
 import { GITHUB_PR_LIST_MAX } from "../../services/github/pull-request-mirror/types.js"
 import { githubRepositoryNameSchema } from "../workspace-sources/providers/github.js"
+import { normalizeValidityBound } from "./hydrate-phases.js"
 import { type HydrateClaim, sourcePathOf } from "./hydrate.js"
 import { WORKSPACE_LINK_SCHEME } from "./mirror-units.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
@@ -224,20 +225,21 @@ export function pullRequestFileChanges(
   attributes: Record<string, unknown>,
 ): FileChange[] {
   const pull = mirroredPullRequest(attributes)
-  if (!pull) return []
-  const time = (value: unknown) =>
-    new Date(
-      value instanceof Date || typeof value === "string" ? value : Number.NaN,
-    )
+  // The sync writes no open pull request (`shouldMirrorGithubPullRequest`).
+  if (!pull || attributes.state === "open") return []
+  const time = (value: unknown) => {
+    const text = value instanceof Date ? value.toISOString() : value
+    const bound = typeof text === "string" ? normalizeValidityBound(text) : null
+    return bound === null ? null : new Date(bound)
+  }
   const changedAt = time(
     (pull.merged && attributes.mergedAt) || attributes.updatedAt,
   )
-  if (Number.isNaN(changedAt.getTime())) return []
-  const createdAt = time(attributes.createdAt)
+  if (!changedAt) return []
   const change = {
     repository: pull.repositoryUrl,
     state: pull.merged ? "merged" : "closed",
-    openedAt: Number.isNaN(createdAt.getTime()) ? changedAt : createdAt,
+    openedAt: time(attributes.createdAt) ?? changedAt,
     changedAt,
     status: "",
     previousPath: "",

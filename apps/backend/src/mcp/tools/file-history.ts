@@ -144,13 +144,17 @@ export const fileHistoryTool = defineMcpReadTool({
       head,
       linkedRepositories: linkedRepositories.map(({ url }) => url),
     })
-    const urls = repositories.map(({ url }) => url)
-    const [changes, cutFileLists] = await Promise.all([
-      history.changes(urls, path),
-      history.cutFileLists(urls),
+    const [one, ...more] = repositories
+    const [withPath, early] = await Promise.all([
+      history.repositories(
+        repositories.map(({ url }) => url),
+        path,
+      ),
+      // One repository needs no choice, so its two reads go together.
+      one && !more.length ? history.changes(one.url, path) : null,
     ])
     const [found, ...others] = repositories.filter(({ url }) =>
-      changes.some((change) => change.repository === url),
+      withPath.some((row) => row.repository === url && row.hasPath),
     )
     if (found && others.length)
       throw new McpToolError(
@@ -160,6 +164,11 @@ export const fileHistoryTool = defineMcpReadTool({
           "call list_workspaces",
         )}.`,
       )
+    const { changes, limited } =
+      early ??
+      (found
+        ? await history.changes(found.url, path)
+        : { changes: [], limited: false })
     const { cursor, ...parameters } = input
     const binding = {
       orgId: org.id,
@@ -189,14 +198,13 @@ export const fileHistoryTool = defineMcpReadTool({
       ...(linkedItems.length ? { linked: linkedOutput(linkedItems, 5) } : {}),
     }))
     const repository = found ?? only
-    const cut = cutFileLists.filter(
-      ({ repository: url }) => !repository || url === repository.url,
-    ).length
-    const limit = PATH_CHANGES_MAX.toLocaleString("en-US")
+    const cut = withPath
+      .filter((row) => !repository || row.repository === repository.url)
+      .reduce((sum, row) => sum + row.cutFileLists, 0)
     const files = GITHUB_PR_LIST_MAX.toLocaleString("en-US")
     const incomplete = [
-      changes.length >= PATH_CHANGES_MAX
-        ? `These are the newest ${limit} pull requests of the path. There can be older ones.`
+      limited
+        ? `The path can have older pull requests: ctxpipe reads the newest ${PATH_CHANGES_MAX.toLocaleString("en-US")} for each name of a file, and it follows 5 renames.`
         : "",
       cut
         ? `ctxpipe has only the first ${files} files of ${cut} large pull request${cut === 1 ? "" : "s"}, so a change of this path in ${cut === 1 ? "it" : "them"} can be missing.`
@@ -222,6 +230,17 @@ export const fileHistoryTool = defineMcpReadTool({
       limit: input.limit,
       maxTokens: 4_000,
       result: build,
+      // The ref, the title, the state and the date always stay.
+      shrink: ({ linked: links = [], ...item }) => {
+        if (item.files.length > 1)
+          return {
+            ...item,
+            files: item.files.slice(0, -1),
+            moreFiles: (item.moreFiles ?? 0) + 1,
+            linked: links,
+          }
+        return links.length ? { ...item, linked: links.slice(0, -1) } : null
+      },
     })
     const next = offset + (nextOffset ?? items.length)
     return {
