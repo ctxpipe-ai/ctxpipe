@@ -121,6 +121,7 @@
     "src/config/deploy-env.contract.test.ts",
     "src/test/test-containers.contract.test.ts",
     "src/domain/workspaces/hosted-size-cap-native.contract.test.ts",
+    "src/domain/workspaces/nitro-channel-credential-native.contract.test.ts",
     "src/domain/workspaces/nitro-channel-native.contract.test.ts"
   ]
 }
