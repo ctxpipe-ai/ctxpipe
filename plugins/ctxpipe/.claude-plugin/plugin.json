@@ -1,7 +1,7 @@
 {
   "name": "ctxpipe",
   "displayName": "ctxpipe",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Knowledge management for your software factory. ctxpipe pulls your organization's knowledge from every tool into one git repository that you own, distills your code into knowledge files, links it all, and serves the exact lines to Claude over MCP. This plugin connects the hosted ctxpipe MCP and teaches Claude when to search it, open the hits, and follow their links.",
   "author": {
     "name": "ctxpipe",
