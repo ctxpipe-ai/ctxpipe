@@ -262,8 +262,10 @@ function emptyAgentFolders(): string[] {
   return [
     `rm -rf ${INGEST_OUT_ROOT} ${INGEST_HOME} ${INGEST_STEP_OUTPUT} || { echo "Cannot empty ${INGEST_OUT_ROOT} and ${INGEST_HOME}" >&2; exit 1; }`,
     `mkdir -p ${INGEST_OUT_ROOT}/files ${INGEST_HOME}`,
-    `chown -R ${agent}:${agent} ${INGEST_OUT_ROOT} ${INGEST_HOME}`,
+    // The mode first: root may not change the mode of a file of another
+    // user, as the Nitro task has no FOWNER capability.
     `chmod 755 ${INGEST_OUT_ROOT} ${INGEST_HOME}`,
+    `chown -R ${agent}:${agent} ${INGEST_OUT_ROOT} ${INGEST_HOME}`,
   ]
 }
 
