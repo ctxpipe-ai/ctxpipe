@@ -299,7 +299,6 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     // This host has no `/workspace`, the default folder of a command.
     const inWorkdir = {
       ...process,
-      exec: (command: string) => process.exec(command, { cwd: workdir }),
       spawn: (command: string) => process.spawn(command, { cwd: workdir }),
     }
     // 9,000,000 numbered lines (about 67.6 MiB), then a usage line.
