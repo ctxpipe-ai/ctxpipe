@@ -45,7 +45,6 @@ import {
   StopTaskCommand,
   type Task,
 } from "@aws-sdk/client-ecs"
-import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda"
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -61,7 +60,6 @@ import type {
   SandboxHandle,
   SandboxProvider,
 } from "@tanstack/ai-sandbox"
-import { z } from "zod"
 
 import {
   addPoolWait,
@@ -132,7 +130,7 @@ type DiscardReason =
   /** A lookup had no answer at the deadline. */
   | "handoff deadline"
 
-/** Where the agent tasks run, and how the broker starts one. */
+/** Where the agent tasks run. */
 export type NitroTarget = {
   ecs: ECSClient
   s3: S3Client
@@ -140,20 +138,15 @@ export type NitroTarget = {
   cluster: string
   /** The family of the agent task definition. */
   taskFamily: string
+  capacityProvider: string
+  /** The agent task subnet. */
+  subnet: string
+  /** The security group of the agent sessions. */
+  securityGroup: string
   /** The count of `ready` and `starting` tasks with no waiting session. */
   poolSize: number
   /**
-   * Starts one agent task with these URLs. Gives the task ARN. `taskKey` is
-   * the idempotency token of a `RunTask` call.
-   */
-  startTask: (input: {
-    configUrl: string
-    startMarkerUrl: string
-    taskKey: string
-  }) => Promise<string>
-  /**
-   * After a failed start (a refusal of the preview start function at its
-   * cap of tasks, its throttle, a RunTask failure), this broker starts no
+   * After a failed start (a RunTask failure), this broker starts no
    * pool task until this time, so it does not try again in a tight loop.
    */
   startsPausedUntil: number
@@ -161,10 +154,8 @@ export type NitroTarget = {
 
 /**
  * The agent tasks of this deploy, from its settings. Throws when a setting
- * is missing, so a nitro deploy without them fails closed. A preview sets
- * `AGENT_SANDBOX_RUN_FUNCTION` (its start Lambda); hosted sets the capacity
- * provider, the subnet and the security group of its `RunTask` call. The
- * pool size is 1 when it is not set.
+ * is missing, so a nitro deploy without them fails closed. The pool size is
+ * 1 when it is not set.
  */
 export function nitroTarget(): NitroTarget {
   const env = process.env
@@ -176,8 +167,6 @@ export function nitroTarget(): NitroTarget {
       )
     return value
   }
-  const cluster = setting("AGENT_SANDBOX_CLUSTER")
-  const taskFamily = setting("AGENT_SANDBOX_TASK_FAMILY")
   const poolSize = Number(env.AGENT_SANDBOX_POOL_SIZE?.trim() || "1")
   if (!Number.isInteger(poolSize) || poolSize < 0)
     throw new Error("AGENT_SANDBOX_POOL_SIZE must be a whole number, 0 or more")
@@ -188,10 +177,8 @@ export function nitroTarget(): NitroTarget {
     requestTimeout: 10_000,
     throwOnRequestTimeout: true,
   }
-  const ecs = new ECSClient({ requestHandler })
-  const functionName = env.AGENT_SANDBOX_RUN_FUNCTION?.trim()
   return {
-    ecs,
+    ecs: new ECSClient({ requestHandler }),
     // No SDK retry: a retried config write whose first answer was lost can
     // write the config again after the sweep deleted it. Each caller tries
     // again by itself (the HEAD polls, the sweep).
@@ -200,26 +187,14 @@ export function nitroTarget(): NitroTarget {
       requestChecksumCalculation: "WHEN_REQUIRED",
       requestHandler,
     }),
+    cluster: setting("AGENT_SANDBOX_CLUSTER"),
+    taskFamily: setting("AGENT_SANDBOX_TASK_FAMILY"),
     bucket: setting("AGENT_SANDBOX_BUCKET"),
-    cluster,
-    taskFamily,
+    capacityProvider: setting("AGENT_SANDBOX_CAPACITY_PROVIDER"),
+    subnet: setting("AGENT_SANDBOX_SUBNET"),
+    securityGroup: setting("AGENT_SANDBOX_SECURITY_GROUP"),
     poolSize,
     startsPausedUntil: 0,
-    startTask: functionName
-      ? lambdaStarter({
-          // A retry after a lost answer would start a second task with the
-          // same URLs.
-          lambda: new LambdaClient({ maxAttempts: 1 }),
-          functionName,
-        })
-      : runTaskStarter({
-          ecs,
-          cluster,
-          taskFamily,
-          capacityProvider: setting("AGENT_SANDBOX_CAPACITY_PROVIDER"),
-          subnet: setting("AGENT_SANDBOX_SUBNET"),
-          securityGroup: setting("AGENT_SANDBOX_SECURITY_GROUP"),
-        }),
   }
 }
 
@@ -245,100 +220,59 @@ const HANDOFF_MS = 30_000
 const callLimit = () => ({ abortSignal: AbortSignal.timeout(10_000) })
 
 /**
- * The run-task call of the hosted broker. The only overrides are the two
- * URLs in the env of the agent container: never a task role, an execution
- * role or a command. The task gets the security group of the agent
- * sessions and no other group, in the agent task subnet, with no public
- * address (ADR-082, decision 5).
+ * Starts one agent task with these URLs, and gives its ARN. `taskKey` is the
+ * idempotency token of the call. The only overrides are the two URLs in the
+ * env of the agent container: never a task role, an execution role or a
+ * command. The task gets the security group of the agent sessions and no
+ * other group, in the agent task subnet, with no public address (ADR-082,
+ * decision 5).
  */
-function runTaskStarter(input: {
-  ecs: ECSClient
-  cluster: string
-  taskFamily: string
-  capacityProvider: string
-  subnet: string
-  securityGroup: string
-}): NitroTarget["startTask"] {
-  return async ({ configUrl, startMarkerUrl, taskKey }) => {
-    const response = await input.ecs.send(
-      new RunTaskCommand({
-        cluster: input.cluster,
-        taskDefinition: input.taskFamily,
-        count: 1,
-        capacityProviderStrategy: [
-          { capacityProvider: input.capacityProvider },
-        ],
-        networkConfiguration: {
-          awsvpcConfiguration: {
-            subnets: [input.subnet],
-            securityGroups: [input.securityGroup],
-            assignPublicIp: "DISABLED",
+async function startTask(
+  target: NitroTarget,
+  urls: { configUrl: string; startMarkerUrl: string; taskKey: string },
+): Promise<string> {
+  const response = await target.ecs.send(
+    new RunTaskCommand({
+      cluster: target.cluster,
+      taskDefinition: target.taskFamily,
+      count: 1,
+      capacityProviderStrategy: [{ capacityProvider: target.capacityProvider }],
+      networkConfiguration: {
+        awsvpcConfiguration: {
+          subnets: [target.subnet],
+          securityGroups: [target.securityGroup],
+          assignPublicIp: "DISABLED",
+        },
+      },
+      overrides: {
+        containerOverrides: [
+          {
+            name: AGENT_SANDBOX_CONTAINER_NAME,
+            environment: [
+              { name: AGENT_CONFIG_URL_ENV, value: urls.configUrl },
+              { name: AGENT_START_MARKER_URL_ENV, value: urls.startMarkerUrl },
+            ],
           },
-        },
-        overrides: {
-          containerOverrides: [
-            {
-              name: AGENT_SANDBOX_CONTAINER_NAME,
-              environment: [
-                { name: AGENT_CONFIG_URL_ENV, value: configUrl },
-                { name: AGENT_START_MARKER_URL_ENV, value: startMarkerUrl },
-              ],
-            },
-          ],
-        },
-        enableExecuteCommand: false,
-        // The index runs share the cluster, and ECS takes no condition on the
-        // family of a task at DescribeTasks and StopTask, only its tags: the
-        // hosted role of the broker runs, reads and stops only tasks with
-        // this tag (factory `machines/hosted`, `agent-sandbox.ts`).
-        tags: [{ key: "ctxpipe:sandbox", value: "agent" }],
-        clientToken: taskKey,
-      }),
-      callLimit(),
+        ],
+      },
+      enableExecuteCommand: false,
+      // On hosted, the index runs share the cluster, and ECS takes no
+      // condition on the family of a task at DescribeTasks and StopTask, only
+      // its tags: the role of the broker runs, reads and stops only tasks with
+      // this tag (factory, `agentBrokerStatements`).
+      tags: [{ key: "ctxpipe:sandbox", value: "agent" }],
+      clientToken: urls.taskKey,
+    }),
+    callLimit(),
+  )
+  const taskArn = response.tasks?.[0]?.taskArn
+  if (!taskArn)
+    throw new Error(
+      `ECS started no agent task: ${(response.failures ?? [])
+        .map((failure) => failure.reason ?? "no reason")
+        .join(", ")}`,
     )
-    const taskArn = response.tasks?.[0]?.taskArn
-    if (!taskArn)
-      throw new Error(
-        `ECS started no agent task: ${(response.failures ?? [])
-          .map((failure) => failure.reason ?? "no reason")
-          .join(", ")}`,
-      )
-    return taskArn
-  }
-}
-
-/**
- * The start of a task on a preview: the broker runs unmerged code, so it
- * has no `ecs:RunTask` right. A fixed Lambda of the preview runs the task
- * with the fixed network settings, and its only input is the two URLs
- * (CTX-2087).
- */
-function lambdaStarter(input: {
-  lambda: LambdaClient
-  functionName: string
-}): NitroTarget["startTask"] {
-  return async ({ configUrl, startMarkerUrl }) => {
-    const response = await input.lambda.send(
-      new InvokeCommand({
-        FunctionName: input.functionName,
-        InvocationType: "RequestResponse",
-        Payload: JSON.stringify({ configUrl, startMarkerUrl }),
-      }),
-      // Long enough for a cold start and a RunTask; a stalled call must not
-      // stop the pool loop.
-      { abortSignal: AbortSignal.timeout(60_000) },
-    )
-    if (response.FunctionError)
-      throw new Error(
-        `The start function of the agent task failed: ${response.FunctionError}`,
-      )
-    const answer = z
-      .object({ taskArn: z.string().startsWith("arn:") })
-      .safeParse(JSON.parse(new TextDecoder().decode(response.Payload)))
-    if (!answer.success)
-      throw new Error("The start function of the agent task gave no task ARN")
-    return answer.data.taskArn
-  }
+  return taskArn
 }
 
 /** The S3 keys of the objects of a task. */
@@ -442,9 +376,8 @@ function logCleanupFailed(taskKey: string, cleanup: string, error: unknown) {
 
 /**
  * The tasks by ARN. A task that ECS does not know is not in the map, and
- * neither is a task that the role may not read. On hosted, the role reads
- * only tasks with the agent tag (factory `machines/hosted`), and a task that
- * ECS no longer knows can have no tag to match: IAM then refuses the whole
+ * neither is a task that the role may not read. The role reads only tasks
+ * with the agent tag (factory, `agentBrokerStatements`), and a task that ECS no longer knows can have no tag to match: IAM then refuses the whole
  * call. So a refused call of several tasks is asked again task by task, and
  * a refused task counts as gone: its session fails and its vault closes.
  */
@@ -726,7 +659,7 @@ async function refill(target: NitroTarget): Promise<void> {
     rows.map(async (row) => {
       try {
         const urls = await signTaskUrls(target, row.taskKey)
-        const taskArn = await target.startTask({
+        const taskArn = await startTask(target, {
           ...urls,
           taskKey: row.taskKey,
         })
