@@ -13,7 +13,6 @@ import { pathToFileURL } from "node:url"
 import {
   accepted,
   fallbackOf,
-  inJobs,
   nightlyPlan,
   placeOf,
   plan,
@@ -841,7 +840,7 @@ export function describe(reason) {
         : `runner ${reason.inputs?.join(", ")} changed: a test of the CI scripts`
     case "definition":
       return reason.job
-        ? `${reason.inputs?.join(", ")} changed: one check of its family in job ${reason.job}`
+        ? `${reason.inputs?.join(", ")} changed: the canary of job ${reason.job}`
         : `its definition changed with ${reason.inputs?.join(", ")}`
     case "added":
       return `added by the LLM: ${reason.why}`
@@ -1070,15 +1069,7 @@ export function gateDecision({
       rerun: item.rerun ?? "none",
       confirmed: ["failed", "error"].includes(item.rerun),
     }))
-  const next = nextStore({
-    store,
-    selection,
-    ran,
-    contradictions,
-    changedJobs: planned.changedJobs,
-    run,
-    now,
-  })
+  const next = nextStore({ store, selection, ran, contradictions, run, now })
   // The selected checks with a key and no stored pass in any store, by
   // family (the first part of the id).
   const noStoredPass = {}
@@ -1185,19 +1176,8 @@ export function gateDecision({
 // under a key removes the stored pass of that key, so a later gated run runs
 // it again. A confirmed contradiction quarantines its
 // key: no gated run of this PR accepts a stored pass for it. The store keeps
-// the newest 5000 passes. A pass of a job whose steps in ci.yaml the PR
-// changed (`changedJobs`) does not go to the store: no key holds ci.yaml, so
-// a later run with other steps would accept it.
-export function nextStore({
-  store,
-  selection,
-  ran,
-  contradictions,
-  changedJobs = [],
-  run,
-  now,
-}) {
-  const unproven = inJobs(changedJobs)
+// the newest 5000 passes.
+export function nextStore({ store, selection, ran, contradictions, run, now }) {
   const keys = new Map(
     [...(selection.cache?.hits ?? []), ...(selection.cache?.misses ?? [])].map(
       (item) => [item.id, item.key],
@@ -1221,7 +1201,7 @@ export function nextStore({
   )
   for (const item of ran) {
     const key = keys.get(item.id)
-    if (!key || (item.result === "passed" && unproven(item))) continue
+    if (!key) continue
     entries.delete(`${item.id}\0${key}`)
     if (item.result !== "passed") continue
     entries.set(`${item.id}\0${key}`, {
@@ -1311,9 +1291,9 @@ export function gateText(decision, runUrl) {
   if (decision.definitions)
     lines.push(
       "",
-      `**Definitions of checks changed:** ${decision.definitions.inputs.map((path) => code(path)).join(", ")}. The base revision listed the same tree. The definition of ${decision.definitions.changed.length} checks changed, and ${decision.definitions.fresh.length} of them could not reuse a stored pass. Checks that the plan kept for a job of a changed family: ${
-        decision.definitions.kept.length
-          ? decision.definitions.kept.map((id) => code(id)).join(", ")
+      `**Definitions of checks changed:** ${decision.definitions.inputs.map((path) => code(path)).join(", ")}. The base revision listed the same tree; ${decision.definitions.changed.length} checks whose definition changed ran without a stored pass. Canaries that the plan added: ${
+        decision.definitions.canaries.length
+          ? decision.definitions.canaries.map((id) => code(id)).join(", ")
           : "none"
       }.`,
     )

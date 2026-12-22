@@ -52,7 +52,7 @@
       }
     },
     "changed": {
-      "description": "Each changed file of the PR. `kind` says what the PR does with it (for example added, modified, deleted). For a change to a definition of checks, the gate gives a full run without it.",
+      "description": "Each changed file of the PR. `kind` says what the PR does with it (for example added, modified, deleted). The gate reads from it which test files a PR adds.",
       "type": "array",
       "items": {
         "type": "object",
