@@ -447,10 +447,7 @@ test("a committed node_modules folder gives a full run only in a folder that a g
   // the checkout is in them: the listing (a test above keeps its files gate
   // inputs), toolchain.mjs and the local actions. The gate code of the base
   // revision runs from $RUNNER_TEMP, outside the checkout.
-  const tracked = spawnSync("git", ["ls-files"], {
-    cwd: root,
-    encoding: "utf8",
-  })
+  const tracked = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
     .stdout.split("\n")
     .filter((file) => file && !/(?:^|\/)node_modules(?:\/|$)/.test(file))
   // `read` gives the base revision a folder at each path (`git show` of a
@@ -460,13 +457,7 @@ test("a committed node_modules folder gives a full run only in a folder that a g
     throw new Error("fatal: path does not exist in HEAD^1")
   }
   const mode = (path, read = folderInBase) =>
-    decideMode({
-      config: pinned,
-      event: "pull_request",
-      fork: false,
-      changed: [path],
-      read,
-    })
+    decideMode({ config: pinned, event: "pull_request", fork: false, changed: [path], read })
   const gateInput = (path) => {
     if (path === ciYaml) return true
     const decided = mode(path)
@@ -478,17 +469,13 @@ test("a committed node_modules folder gives a full run only in a folder that a g
     )
   }
   const inputs = tracked.filter(gateInput)
-  assert.ok(
-    inputs.includes("scripts/checks/list.mjs"),
-    "the walk finds the gate inputs",
-  )
+  assert.ok(inputs.includes("scripts/checks/list.mjs"), "the walk finds the gate inputs")
   // The folders of these files and their parents.
   const folders = (files) => {
     const out = new Set()
     for (const file of files) {
       const parts = file.split("/").slice(0, -1)
-      for (let i = parts.length; i >= 0; i--)
-        out.add(parts.slice(0, i).join("/"))
+      for (let i = parts.length; i >= 0; i--) out.add(parts.slice(0, i).join("/"))
     }
     return out
   }
@@ -510,11 +497,7 @@ test("a committed node_modules folder gives a full run only in a folder that a g
   // PR cannot add a file below one.
   for (const folder of folders(tracked)) {
     const at = folder ? `${folder}/node_modules` : "node_modules"
-    for (const path of [
-      at,
-      `${at}/x/index.js`,
-      `${at}/x/node_modules/y/index.js`,
-    ]) {
+    for (const path of [at, `${at}/x/index.js`, `${at}/x/node_modules/y/index.js`]) {
       const full = { mode: "full", reason: `gate inputs changed: ${path}` }
       assert.deepEqual(
         mode(path),
@@ -523,18 +506,12 @@ test("a committed node_modules folder gives a full run only in a folder that a g
       )
       assert.deepEqual(mode(path, noPathInBase), full, path)
       // A link or a file at that path in the base revision is no folder.
-      assert.deepEqual(
-        mode(path, () => "../elsewhere"),
-        full,
-        path,
-      )
+      assert.deepEqual(mode(path, () => "../elsewhere"), full, path)
     }
     // A new package folder in a known one gives the full run too.
     const nested = `${at}/x/node_modules/y/index.js`
     assert.deepEqual(
-      mode(nested, (folder) =>
-        folder === at ? folderInBase() : noPathInBase(),
-      ),
+      mode(nested, (folder) => (folder === at ? folderInBase() : noPathInBase())),
       { mode: "full", reason: `gate inputs changed: ${nested}` },
       nested,
     )
@@ -549,13 +526,9 @@ test("a committed node_modules folder gives a full run only in a folder that a g
   const { checks } = await listChecks()
   const holds = (check, folder) =>
     check.inputs.some(
-      (input) =>
-        input.endsWith("/**") && `${folder}/`.startsWith(input.slice(0, -2)),
+      (input) => input.endsWith("/**") && `${folder}/`.startsWith(input.slice(0, -2)),
     )
-  const committed = spawnSync("git", ["ls-files"], {
-    cwd: root,
-    encoding: "utf8",
-  })
+  const committed = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
     .stdout.split("\n")
     .filter((file) => /(?:^|\/)node_modules\//.test(file))
   const packageFolders = new Set(
@@ -2592,14 +2565,11 @@ test("the critics cause and the log of factory review gate hold no URL or creden
   const fn = /^ {10}redact\(\) \{\n[\s\S]*?^ {10}\}$/m.exec(ci)?.[0]
   assert.ok(fn, "the redact function of the critics job")
   // The LLM job redacts the stderr of the selector with the same function.
-  const copies = [
-    ...ci.matchAll(/^ {10}redact\(\) \{\n[\s\S]*?^ {10}\}$/gm),
-  ].map((match) => match[0])
-  assert.equal(copies.length, 2, "the critics job and the LLM job")
-  assert.ok(
-    copies.every((copy) => copy === fn),
-    "both copies are equal",
+  const copies = [...ci.matchAll(/^ {10}redact\(\) \{\n[\s\S]*?^ {10}\}$/gm)].map(
+    (match) => match[0],
   )
+  assert.equal(copies.length, 2, "the critics job and the LLM job")
+  assert.ok(copies.every((copy) => copy === fn), "both copies are equal")
   const redact = (text) => {
     const run = spawnSync("bash", ["-c", `${fn}\nredact`], {
       input: `${text}\n`,
