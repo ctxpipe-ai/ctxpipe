@@ -822,8 +822,8 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     const remote = driver
       .handle(sessionId)
       .process.spawn("yes", { cwd: workdir })
-    const polled = await post({ wait: true, ack: 2, seq: 0, events: [] })
-    const id = polled.commands[0]?.command.id
+    const [yes] = await nextCommands(post, 2)
+    const id = yes?.command.id
     // The holder writes the whole batch before the caller can read it.
     const data = Buffer.alloc(64 * 1024, "x").toString("base64")
     const output = Array.from({ length: 20 }, () => ({
