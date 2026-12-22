@@ -656,7 +656,15 @@ async function cleanUpSession(
       if (!taskArn) return
       // A task that ECS no longer knows, or that stopped, needs no stop.
       const task = (await describeTasks(target, [taskArn])).get(taskArn)
-      if (task ? task.lastStatus === "STOPPED" : hasEnded(row, task)) return
+      if (task?.lastStatus === "STOPPED") return
+      // IAM can refuse the read of a task that ECS no longer knows. Only a
+      // task that ECS does not list has ended for certain.
+      if (
+        !task &&
+        hasEnded(row, task) &&
+        !(await listAgentTasks(target)).includes(taskArn)
+      )
+        return
       await sendStop(
         target,
         taskArn,
@@ -742,6 +750,26 @@ async function refill(target: NitroTarget): Promise<void> {
 }
 
 /**
+ * Takes over the tasks of this release that a broker of the version that
+ * recorded no task definition started: that broker starts the latest
+ * revision of the family, also for the waits of this release. This goes
+ * after the first deploy with task definitions (CTX-2094).
+ */
+async function adoptOwnTasks(
+  target: NitroTarget,
+  rows: PoolTask[],
+  tasks: Map<string, Task>,
+): Promise<void> {
+  for (const row of rows)
+    if (
+      row.taskDefinition === null &&
+      row.taskArn &&
+      tasks.get(row.taskArn)?.taskDefinitionArn === target.taskDefinition
+    )
+      await adoptPoolTask(row.id, target.taskDefinition)
+}
+
+/**
  * One pass of the pool loop. Only the unclaimed rows: the sweep checks the
  * claimed ones. Each change of a row names the state that the pass read, so
  * a row that a session claimed in the meantime stays as it is. An unclaimed
@@ -750,18 +778,11 @@ async function refill(target: NitroTarget): Promise<void> {
 export async function poolTick(target: NitroTarget): Promise<void> {
   const rows = await listPoolTasks(["starting", "ready"])
   const tasks = await describeTasks(target, taskArnsOf(rows))
+  await adoptOwnTasks(target, rows, tasks)
   const dueAt = Date.now() + URL_MARGIN_MS
   for (const row of rows) {
     if (!row.taskArn) continue
     const task = tasks.get(row.taskArn)
-    // A broker of the version that recorded no task definition starts the
-    // latest revision of the family, also for the waits of this release.
-    // This goes after the first deploy with task definitions (CTX-2094).
-    if (
-      row.taskDefinition === null &&
-      task?.taskDefinitionArn === target.taskDefinition
-    )
-      await adoptPoolTask(row.id, target.taskDefinition)
     if (row.state === "starting") {
       // ECS can answer MISSING just after the start: the sweep stops a
       // `starting` row after its time limit.
@@ -872,6 +893,16 @@ export async function sweepAgentTasks(
   ])
 
   await sweepStep("other-release", async () => {
+    // The pool loop can have failed until now. When ECS does not answer,
+    // the step fails, and no task stops.
+    const unnamed = (await listPoolTasks(["ready"])).filter(
+      (row) => row.taskDefinition === null,
+    )
+    await adoptOwnTasks(
+      target,
+      unnamed,
+      await describeTasks(target, taskArnsOf(unnamed)),
+    )
     const old = await failOtherReleaseTasks({
       taskDefinition: target.taskDefinition,
       startedBefore: new Date(now - OTHER_RELEASE_LIMIT_MS),
