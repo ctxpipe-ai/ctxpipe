@@ -216,12 +216,11 @@ export interface AgentSandboxNetworkResources {
   readonly taskSecurityGroup: ec2.SecurityGroup
   /** The config objects and the start markers of the agent tasks. */
   readonly configBucket: s3.Bucket
-  /** The S3 gateway endpoint of the agent task subnet. */
-  readonly s3EndpointId: string
   /**
-   * The routes, the network ACL, the S3 endpoint and the group of the agent
-   * tasks. A broker starts agent tasks, so its service depends on it: the ids
-   * above do not wait for them.
+   * All that isolates an agent task: the routes, the network ACL, the S3
+   * endpoint, the security group and the config bucket with its policy. A
+   * broker starts agent tasks, so its service depends on it: the ids above do
+   * not wait for them.
    */
   readonly ready: IDependable
 }
