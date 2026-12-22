@@ -4,7 +4,7 @@ import { McpToolError } from "./tool-errors.js"
 export type HandledRepository = {
   /**
    * `owner/name`, or `host/owner/name` when `owner/name` collides in the org.
-   * No other repository of the org has the same handle.
+   * No repository of the org with another host or path has the same handle.
    */
   handle: string
   /** `normalizeWorkspaceRepositoryUrl` form of the first linked URL. */
