@@ -43,7 +43,6 @@ import { decodeCursor, encodeCursor } from "./framework/cursor.js"
 import {
   INSTRUCTIONS_HEAD_CHARS,
   INSTRUCTIONS_MAX_CHARS,
-  loadServerInstructions,
 } from "./framework/instructions.js"
 import {
   defineMcpReadTool,
@@ -213,7 +212,6 @@ function createApp({ shippedTools = false } = {}) {
   else
     registerMcpRoutes(app, {
       registerTools: (server: McpServer) => registerMcpReadTools(server, TOOLS),
-      instructions: loadServerInstructions,
     })
   return app
 }
@@ -402,7 +400,7 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     const instructions = client.getInstructions() ?? ""
     expect(instructions.length).toBeLessThan(INSTRUCTIONS_MAX_CHARS)
     expect(instructions.slice(0, INSTRUCTIONS_HEAD_CHARS)).toContain(
-      "ctxpipe holds this organization's context",
+      "Start here for a question about this codebase",
     )
     expect(instructions).toContain(`\n- ${seed.orgSlug}: payments, platform`)
     expect(instructions).not.toContain(otherOrgs[0]?.slug)
@@ -503,7 +501,7 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
       expect(shown + more).toBe(53)
       // Each org shows Workspaces, so a large org hides no other org.
       for (const index of [0, 1, 2]) {
-        expect(instructions).toContain(`-service-team-${index}-0`)
+        expect(instructions).toMatch(new RegExp(`-service-team-${index}-\\d`))
       }
     } finally {
       for (const org of orgs) {

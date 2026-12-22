@@ -29,10 +29,10 @@ facts with refs that Claude can cite.
 | Tool | Job |
 | -- | -- |
 | `list_workspaces` | List the organizations and Workspaces you can read. |
-| `search_knowledge` | Search issues, pull requests, chat threads, docs and decisions. Each hit is a preview with a ref and its linked items. |
+| `search_knowledge` | Search issues, pull requests, chat threads, docs and decisions. Each hit has a ref, the full passages that match, and its linked items. |
 | `follow_links` | From an issue, a pull request, a thread or a doc, find what it links to and what links to it. |
 | `file_history` | Find why a file is the way it is: the pull requests that changed it, merged or dropped, with their reasons and linked items. |
-| `search_code` | Search the code of your other repositories (literal, regex, or structural). |
+| `search_code` | Search the code of your linked repositories (literal, regex, or structural). |
 | `find_symbol` | Find definitions, references, callers, and callees. |
 | `list_files` | List a folder of a Workspace repository or a linked repository. |
 | `read_file` | Open up to 8 knowledge units or repository files by ref, each with its linked items. |

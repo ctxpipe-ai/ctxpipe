@@ -15,16 +15,20 @@ import { searchKnowledgeTool } from "./tools/search-knowledge.js"
  * The public MCP surface of `/mcp` (ADR-051): the eight read tools in the
  * `tools/list` order of the ADR, and the workspace-file resource template.
  */
-export function registerMcpTools(server: McpServer): void {
-  registerMcpReadTools(server, [
-    listWorkspaces,
-    searchKnowledgeTool,
-    searchCodeTool,
-    findSymbolTool,
-    readFileTool,
-    listFilesTool,
-    followLinksTool,
-    fileHistoryTool,
-  ])
+export function registerMcpTools(server: McpServer, searchable?: string): void {
+  registerMcpReadTools(
+    server,
+    [
+      listWorkspaces,
+      searchKnowledgeTool,
+      searchCodeTool,
+      findSymbolTool,
+      readFileTool,
+      listFilesTool,
+      followLinksTool,
+      fileHistoryTool,
+    ],
+    searchable,
+  )
   registerWorkspaceFileResource(server)
 }
