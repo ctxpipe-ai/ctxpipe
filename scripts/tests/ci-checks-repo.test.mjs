@@ -150,6 +150,12 @@ test("the manifest matches its schema and lists each check of each family", asyn
       )
     for (const name of check.prerequisites ?? [])
       assert.ok(prerequisites[name], `${check.id}: prerequisite ${name}`)
+    // Built once, before the shards (prerequisites/converter.mjs).
+    if (
+      check.family === "vitest" &&
+      ["backend", "contracts"].includes(check.lane)
+    )
+      assert.ok(check.prerequisites.includes("converter"), check.id)
   }
   // Each family lists itself; each project of projects.json has a typecheck.
   const count = (family, lane) =>
