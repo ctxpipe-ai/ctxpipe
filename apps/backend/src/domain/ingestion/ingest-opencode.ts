@@ -62,7 +62,7 @@ export function ingestOpenCodeConfig(input: {
   models: readonly string[]
   /** Skill names from the bundle. Each other skill is denied. */
   skills: readonly string[]
-  /** Docker and AgentCore sandboxes: Agent Vault adds the key. */
+  /** True in each sandbox: Agent Vault adds the key. */
   proxyAddsCredentials: boolean
   /**
    * The step's tool bridge (T04), as the `tanstack` MCP server. Agent Vault

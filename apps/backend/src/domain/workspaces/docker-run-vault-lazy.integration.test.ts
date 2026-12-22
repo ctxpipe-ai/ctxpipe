@@ -143,8 +143,6 @@ describeWithDatabase("a lazy chat vault (Postgres)", () => {
         proxyHost: "10.0.0.1",
         ownerPassword: async () => "owner-password",
       },
-      unmatchedHosts: "deny",
-      workspaceRepositoryOnly: true,
       github: "lazy",
     })
 

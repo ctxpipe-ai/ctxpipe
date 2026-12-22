@@ -623,8 +623,8 @@ it(
   { timeout: 420_000 },
   async () => {
     // No ingest sandbox runtime.
-    vi.stubEnv("SANDBOX_PROVIDER", "agentcore")
-    vi.stubEnv("AGENTCORE_RUNTIME_ARN", "")
+    vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+    vi.stubEnv("AGENT_SANDBOX_CLUSTER", "")
     await runScan()
     expect(await row(ready)).toMatchObject({
       status: "blocked",

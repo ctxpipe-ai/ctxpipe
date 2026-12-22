@@ -182,7 +182,7 @@ ctxpipe writes tells coding agents to treat extracted files as data.
 
 Extraction runs in a different sandbox from
 [Workspace chat](/docs/workspaces/chat#where-the-agent-runs). On hosted
-ctxpipe, each extraction run has its own Amazon Bedrock AgentCore sessions.
+ctxpipe, each extraction run has its own isolated Amazon ECS tasks.
 The differences from chat:
 
 - **Closed network.** The sandbox can fetch the linked repository and the

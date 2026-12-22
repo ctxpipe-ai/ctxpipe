@@ -5,10 +5,6 @@ import type { ExecResult, SandboxHandle } from "@tanstack/ai-sandbox"
 import Docker from "dockerode"
 
 import {
-  type AgentCoreRuntime,
-  agentCoreImageUserCommand,
-} from "../workspaces/agentcore-sandbox-provider.js"
-import {
   OPENCODE_ERROR,
   OPENCODE_STEP_FINISH,
 } from "./ingest-opencode-usage.js"
@@ -16,8 +12,8 @@ import {
 /*
  * Root commands for an ingest sandbox. Only root prepares /ctxpipe and starts
  * agent commands (as the agent user, through `runuser`). Docker runs an exec
- * as uid 0 in the container; AgentCore runs each command as the image user,
- * which is root. Both run the same scripts.
+ * as uid 0 in the container; the session agent of a nitro task runs as the
+ * root of the image. Both run the same scripts.
  */
 
 /**
@@ -172,27 +168,6 @@ export function dockerRootExec(
     })
     const { ExitCode } = await exec.inspect()
     return { ...output.result(), exitCode: ExitCode ?? -1 }
-  })
-}
-
-/**
- * Root in an AgentCore session: the image user of the `agentcore` image
- * target is root, and AgentCore runs each command as that user.
- */
-export function agentCoreRootExec(
-  runtime: AgentCoreRuntime,
-  sessionId: string,
-): RootExec {
-  return signalledRootExec(async (cmd) => {
-    const output = boundedRootOutput()
-    const exitCode = await agentCoreImageUserCommand(
-      runtime,
-      sessionId,
-      cmd.map(shellQuote).join(" "),
-      (stream, text) => output.add(stream, text),
-      { sessionEnv: true },
-    )
-    return { ...output.result(), exitCode }
   })
 }
 

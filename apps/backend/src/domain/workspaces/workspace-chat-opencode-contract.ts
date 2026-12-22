@@ -177,7 +177,7 @@ export const WORKSPACE_CHAT_OPENCODE_PROXY_URL_ENV =
   "{env:CTXPIPE_MODEL_PROXY_URL}" as const
 
 /**
- * What a Docker or AgentCore sandbox sends where a credential goes (the
+ * What a Docker or nitro sandbox sends where a credential goes (the
  * model key, the tool-bridge token, the GitHub CLI token). Agent Vault
  * replaces the Authorization header outside the sandbox.
  */
@@ -252,7 +252,7 @@ export function workspaceChatOpenCodeHomeEnv(
 export function writeWorkspaceChatOpenCodeConfig(input: {
   conversationId: string
   modelBase: string
-  isolation?: "docker" | "unsandboxed" | "agentcore" | "nitro"
+  isolation?: "docker" | "unsandboxed" | "nitro"
 }): { homeEnv: Record<string, string>; configJson: string } {
   const configJson = `${JSON.stringify(
     workspaceChatOpenCodeConfig({
@@ -351,10 +351,10 @@ export function workspaceChatOpenCodeConfig(input: {
   modelBase: string
   mcp?: { name: string; url: string; token: string }
   /**
-   * Docker and AgentCore sandboxes: Agent Vault adds the key outside the
+   * Docker and nitro sandboxes: Agent Vault adds the key outside the
    * sandbox, and their network holds no credential. A Docker sandbox
    * reaches no private address but the backend, so its agent may read web
-   * pages. An AgentCore sandbox has a closed network: its vault refuses
+   * pages. A nitro sandbox has a closed network: its vault refuses
    * each host that no rule names, so a web read fails there.
    */
   proxyAddsCredentials?: boolean
@@ -406,7 +406,7 @@ export function workspaceChatOpenCodeConfig(input: {
     snapshot: false,
     // Subagents burn TTFT. Web search uses OpenCode's own search service,
     // not ours, so it stays off. A Docker agent may read web pages: its
-    // network holds no credential. On AgentCore the tool is on too, but the
+    // network holds no credential. On nitro the tool is on too, but the
     // closed network refuses each other host. An unsandboxed agent shares
     // the backend's network, so web reads stay off.
     //

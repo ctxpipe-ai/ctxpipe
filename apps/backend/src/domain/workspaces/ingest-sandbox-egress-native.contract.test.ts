@@ -36,7 +36,6 @@ import { sandboxGitTokenStore } from "../../models/sandbox-git-tokens.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { workspaceChatOpenaiRoutes } from "../../routes/v1/workspace-chat-openai.js"
 import { withAgentVault } from "../../test/agent-vault-fixture.js"
-import { startContainerAgentCore } from "../../test/agentcore-fake.js"
 import { listenWithDockerOutsideMsw } from "../../test/docker-outside-msw.js"
 import {
   contextStorage,
@@ -57,11 +56,7 @@ import {
   ingestOpenCodeConfig,
 } from "../ingestion/ingest-opencode.js"
 import { prepareIngestSandbox } from "../ingestion/ingest-prepare.js"
-import {
-  agentCoreRootExec,
-  dockerRootExec,
-  type RootExec,
-} from "../ingestion/ingest-root.js"
+import { dockerRootExec, type RootExec } from "../ingestion/ingest-root.js"
 import {
   ingestAgentEnv,
   probeIngestModelProxy,
@@ -79,11 +74,9 @@ import {
   RunVaultLostError,
   setRunVaultRules,
 } from "./agent-vault.js"
-import { agentCoreSandboxProvider } from "./agentcore-sandbox-provider.js"
 import { ingestSandboxThreadId } from "./chat-lifecycle.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import {
-  agentCoreIngestSandboxProvider,
   dockerIngestSandboxProvider,
   type IngestEgress,
   ingestCredentialRules,
@@ -932,71 +925,6 @@ echo`,
           expect(result["other-path"]).toBe("403")
         } finally {
           await provider(2).destroy({ id: second.id })
-        }
-      })
-    },
-  )
-})
-
-describe("the AgentCore ingest sandbox has closed egress", () => {
-  it(
-    "an ingest model step reaches the model through Agent Vault and the backend model proxy",
-    { timeout: 480_000 },
-    () =>
-      modelStepScenario(async (fixture, shard) => {
-        const microVm = await startContainerAgentCore(image, {
-          network: fixture.sandboxNetwork,
-        })
-        return {
-          provider: agentCoreIngestSandboxProvider({
-            ...shard,
-            sessions: agentCoreSandboxProvider({
-              runtime: microVm.runtime,
-              user: "node",
-            }),
-          }),
-          root: (id) => agentCoreRootExec(microVm.runtime, id),
-          close: () => microVm.close(),
-        }
-      }),
-  )
-
-  it(
-    "reaches only the model proxy, the tool bridge and Git fetch; destroy deletes the vault and always revokes the token",
-    { timeout: 300_000 },
-    async () => {
-      // The microVM is a container of the chat image on the closed network,
-      // as AgentCore sandbox subnets have no internet route; the backend
-      // reaches it only through the fake AgentCore API.
-      await withAgentVault({ image, closed: true }, async (fixture) => {
-        const microVm = await startContainerAgentCore(image, {
-          network: fixture.sandboxNetwork,
-        })
-        try {
-          await closedEgressScenario(fixture, {
-            provider: (shard, egress) =>
-              agentCoreIngestSandboxProvider({
-                ...shard,
-                egress,
-                sessions: agentCoreSandboxProvider({
-                  runtime: microVm.runtime,
-                  user: "node",
-                }),
-              }),
-            exec: async (handle, script) =>
-              (await handle.process.exec(script)).stdout,
-            exists: async (handle) => microVm.running.has(handle.id),
-          })
-          // AgentCore writes each command's text to CloudWatch: none holds
-          // a credential (the scenario puts the git token and each
-          // capability in the vault; the proxy session is staged).
-          const logged = microVm.commandTexts.join("\n")
-          expect(logged).not.toContain(fixture.gitToken)
-          expect(logged).not.toContain("ingest-capability-")
-          expect(logged).not.toContain("bridge-")
-          expect(logged).not.toContain("HTTPS_PROXY")
-        } finally {
-          microVm.close()
         }
       })
     },

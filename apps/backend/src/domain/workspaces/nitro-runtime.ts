@@ -22,7 +22,7 @@ type NitroRuntime = {
   channel: NitroChannel
   vaultAccess: AgentVaultAccess
   /**
-   * The provider of the sessions. Each command runs as node, as on AgentCore;
+   * The provider of the sessions. Each command runs as node;
    * a root command uses the channel handle of the session.
    */
   provider: SandboxProvider

@@ -94,14 +94,7 @@ describe("the plain git URL policy of each deployment mode", () => {
       expect(plainGitDeployment({ SANDBOX_PROVIDER: value }), value).toBe(
         "self-host",
       )
-    for (const value of [
-      undefined,
-      "",
-      " ",
-      "agentcore",
-      "unsandboxed",
-      "Docker",
-    ])
+    for (const value of [undefined, "", " ", "nitro", "unsandboxed", "Docker"])
       expect(plainGitDeployment({ SANDBOX_PROVIDER: value }), value).toBe(
         "hosted",
       )
@@ -198,7 +191,7 @@ describe("the plain git URL policy of each deployment mode", () => {
   })
 
   for (const [mode, value] of [
-    ["agentcore (hosted)", "agentcore"],
+    ["nitro (hosted)", "nitro"],
     ["no SANDBOX_PROVIDER", undefined],
   ] as const)
     describe(mode, () => {

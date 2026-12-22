@@ -11,7 +11,13 @@ import {
 } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
 import { connections } from "../../db/schema/connections.js"
+import { conversations } from "../../db/schema/conversations.js"
+import {
+  workspaceSandboxInstances,
+  workspaces,
+} from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
+import { getSandboxInstance } from "../../models/workspaces.js"
 import { agentVaultServices } from "../../test/agent-vault-services.js"
 import {
   type GithubTokenLog,
@@ -19,7 +25,10 @@ import {
   insertGithubConnection,
   stubGithubApp,
 } from "../../test/ingest-github.js"
+import { stubNitroEnv } from "../../test/nitro-env.js"
 import { runVaultName } from "./agent-vault.js"
+import { CHAT_SANDBOX_IDLE_STOP_MS } from "./chat-lifecycle.js"
+import { sweepConversationSandboxes } from "./conversation-sandbox-lifecycle.js"
 import { nitroTurnVault } from "./docker-run-vault.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
 import { attachProviderSandbox } from "./sandbox-provider.js"
@@ -206,22 +215,103 @@ describe("the rules of a nitro turn in the session vault", () => {
   })
 })
 
+/** An organization with a conversation whose nitro session was last used `idleMs` ago. */
+async function withNitroRow(
+  idleMs: number,
+  check: (row: { orgId: string; id: string; session: string }) => Promise<void>,
+): Promise<void> {
+  const owner = generateObjectId("org")
+  const workspaceId = generateObjectId("ws")
+  const conversationId = generateObjectId("conv")
+  const id = generateObjectId("sbx")
+  const session = crypto.randomUUID()
+  const url = "https://example.test/context.git"
+  await getSystemDb().insert(organizations).values({
+    id: owner,
+    slug: owner,
+    name: "Nitro sweep",
+    createdAt: new Date(),
+  })
+  try {
+    await withOrgDbContext(owner, async (db) => {
+      await db.insert(workspaces).values({
+        id: workspaceId,
+        orgId: owner,
+        slug: "context",
+        displayName: "Context",
+        workspaceRepositoryUrl: url,
+      })
+      await db
+        .insert(conversations)
+        .values({ id: conversationId, orgId: owner, name: "Chat", workspaceId })
+      await db.insert(workspaceSandboxInstances).values({
+        id,
+        kind: "chat",
+        orgId: owner,
+        workspaceId,
+        conversationId,
+        provider: "nitro",
+        providerSandboxId: session,
+        image: "nitro-agent",
+        revision: {
+          workspaceId,
+          remote: { url, connectionId: null },
+          sha: "a".repeat(40),
+          generation: 1,
+          defaultBranch: "main",
+          access: "read",
+        },
+        state: "live",
+        lastHeartbeatAt: new Date(Date.now() - idleMs),
+      })
+    })
+    await check({ orgId: owner, id, session })
+  } finally {
+    await withOrgDbContext(owner, async (db) => {
+      await db
+        .delete(workspaceSandboxInstances)
+        .where(eq(workspaceSandboxInstances.orgId, owner))
+      await db.delete(conversations).where(eq(conversations.orgId, owner))
+      await db.delete(workspaces).where(eq(workspaces.orgId, owner))
+    })
+    await getSystemDb().delete(organizations).where(eq(organizations.id, owner))
+  }
+}
+
 describe("a detached nitro session", () => {
+  beforeAll(() => stubNitroEnv(address))
+
   it("gives no handle for a session with no claimed pool task", async () => {
-    vi.stubEnv("SANDBOX_PROVIDER", "nitro")
-    vi.stubEnv("AGENT_SANDBOX_CLUSTER", "agent")
-    vi.stubEnv("AGENT_SANDBOX_TASK_FAMILY", "agent")
-    vi.stubEnv("AGENT_SANDBOX_BUCKET", "agent-config")
-    vi.stubEnv("AGENT_SANDBOX_RUN_FUNCTION", "agent-run")
-    vi.stubEnv("AGENT_VAULT_ADDR", address)
-    vi.stubEnv("AGENT_VAULT_OWNER_PASSWORD", "owner-password")
-    vi.stubEnv("AUTH_SECRET", "a".repeat(40))
-    vi.stubEnv("SANDBOX_CALLBACK_HOST", "backend.test")
     await expect(
       attachProviderSandbox({
         provider: "nitro",
         providerSandboxId: crypto.randomUUID(),
       }),
     ).resolves.toBeNull()
+  })
+
+  it("is ended by the sweep after 5 idle minutes, not stopped: a stopped task keeps no files", async () => {
+    await withNitroRow(
+      CHAT_SANDBOX_IDLE_STOP_MS + 60_000,
+      async ({ orgId: owner, id, session }) => {
+        expect(await sweepConversationSandboxes(owner)).toMatchObject({
+          stopped: 0,
+          deleted: 1,
+        })
+        expect(await getSandboxInstance(id, owner)).toBeNull()
+        expect(vault.deleted).toContain(runVaultName(session))
+      },
+    )
+  })
+
+  it("is kept by the sweep when a turn used it in the last 5 minutes", async () => {
+    await withNitroRow(60_000, async ({ orgId: owner, id, session }) => {
+      expect(await sweepConversationSandboxes(owner)).toMatchObject({
+        stopped: 0,
+        deleted: 0,
+      })
+      expect((await getSandboxInstance(id, owner))?.state).toBe("live")
+      expect(vault.deleted).not.toContain(runVaultName(session))
+    })
   })
 })
