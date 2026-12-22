@@ -202,7 +202,10 @@ export function nitroTarget(): NitroTarget {
 const URL_LIFETIME_S = 5 * 3600
 /** A pool task is replaced this long before the end of its URLs. */
 const URL_MARGIN_MS = 10 * 60_000
-/** The sweep stops a `starting` task after this time. */
+/**
+ * The sweep stops a `starting` task after this time, and a task that ECS does
+ * not show counts as ended after it (`hasEnded`).
+ */
 const START_LIMIT_MS = 5 * 60_000
 /** A session waits this long for a pool task. */
 const CLAIM_WAIT_MS = 3 * 60_000
@@ -342,6 +345,18 @@ function isRunning(task: Task | undefined): boolean {
   )
 }
 
+/**
+ * The task of a row has ended: ECS shows it and it does not run, or ECS does
+ * not show it and the row is older than `START_LIMIT_MS`. ECS can leave out a
+ * task that started just before, and it shows a stopped task for about an
+ * hour, so an answer without a young task says nothing about it.
+ */
+function hasEnded(row: PoolTask, task: Task | undefined): boolean {
+  return task
+    ? !isRunning(task)
+    : row.startedAt.getTime() < Date.now() - START_LIMIT_MS
+}
+
 /** The task ARNs of the rows that have one. */
 function taskArnsOf(rows: PoolTask[]): string[] {
   return rows.flatMap((row) => (row.taskArn ? [row.taskArn] : []))
@@ -377,9 +392,10 @@ function logCleanupFailed(taskKey: string, cleanup: string, error: unknown) {
 /**
  * The tasks by ARN. A task that ECS does not know is not in the map, and
  * neither is a task that the role may not read. The role reads only tasks
- * with the agent tag (factory, `agentBrokerStatements`), and a task that ECS no longer knows can have no tag to match: IAM then refuses the whole
- * call. So a refused call of several tasks is asked again task by task, and
- * a refused task counts as gone: its session fails and its vault closes.
+ * with the agent tag (factory, `agentBrokerStatements`), and a task that ECS
+ * does not know can have no tag to match: IAM then refuses the whole call.
+ * So a refused call of several tasks is asked again task by task.
+ * `hasEnded` decides what an absent task means.
  */
 async function describeTasks(
   target: NitroTarget,
@@ -599,7 +615,7 @@ async function cleanUpSession(
       if (!taskArn) return
       // A task that ECS no longer knows, or that stopped, needs no stop.
       const task = (await describeTasks(target, [taskArn])).get(taskArn)
-      if (!task || task.lastStatus === "STOPPED") return
+      if (task ? task.lastStatus === "STOPPED" : hasEnded(row, task)) return
       await sendStop(target, taskArn, "The agent session ended")
     },
   }
@@ -702,7 +718,7 @@ export async function poolTick(target: NitroTarget): Promise<void> {
           taskKey: row.taskKey,
           startMs: Date.now() - row.startedAt.getTime(),
         })
-    } else if (!isRunning(task)) {
+    } else if (hasEnded(row, task)) {
       // A stop of a pool task deletes its row.
       if (await deletePoolTask(row.id, "ready")) {
         logPoolTaskEnded(row, "the task does not run", task)
@@ -878,7 +894,7 @@ async function sweepClaimed(
               ? {}
               : { configSettlesMs: CONFIG_SETTLE_MS }
             const failing =
-              tasks && !isRunning(task)
+              tasks && hasEnded(row, task)
                 ? await failSession(row, "the task does not run", settle)
                 : !row.handedOffAt
                   ? await failSession(row, "the handoff did not end", {
@@ -970,9 +986,15 @@ async function handOff(
   if (planted) return "start marker"
   // Just before the write: the task runs, and the claim is still this one.
   const { taskArn } = row
-  const tasks = await ask(() => describeTasks(target, taskArn ? [taskArn] : []))
-  if (!tasks) return "handoff deadline"
-  const task = tasks.get(taskArn ?? "")
+  let task: Task | undefined
+  // Only a task that ECS shows gets the config: while a young task is absent,
+  // the broker asks again.
+  const known = await waitFor(async () => {
+    const tasks = await describeTasks(target, taskArn ? [taskArn] : [])
+    task = tasks.get(taskArn ?? "")
+    return task !== undefined || hasEnded(row, task)
+  })
+  if (!known) return "handoff deadline"
   if (!isRunning(task)) {
     logPoolTaskEnded(row, "the task does not run at its claim", task)
     return "task not running"
