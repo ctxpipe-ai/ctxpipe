@@ -74,9 +74,12 @@ function synth(
       ...resource.Properties,
     })) as Array<{ id: string } & Record<string, any>>
   const named = (type: string, prefix: string) => {
-    const found = all(type).filter(({ id }) => id.startsWith(prefix))
-    expect(found, `${type} ${prefix}`).toHaveLength(1)
-    return found[0]!
+    const [found, ...others] = all(type).filter(({ id }) =>
+      id.startsWith(prefix),
+    )
+    if (!found || others.length)
+      throw new Error(`Expected one ${type} ${prefix}`)
+    return found
   }
   return { all, named, sandbox, stack }
 }
@@ -131,7 +134,9 @@ describe("the network of the agent tasks", () => {
     expect(
       all("AWS::EC2::VPCEndpoint")
         .filter(({ RouteTableIds }) =>
-          RouteTableIds?.some((table: any) => table.Ref === routeTable.id),
+          RouteTableIds?.some(
+            (table: { Ref: string }) => table.Ref === routeTable.id,
+          ),
         )
         .map(({ id, RouteTableIds }) => [id, RouteTableIds]),
     ).toEqual([[endpoint.id, [{ Ref: routeTable.id }]]])
@@ -168,7 +173,9 @@ describe("the network of the agent tasks", () => {
         association.NetworkAclId,
       ]),
     ).toEqual([[{ Ref: subnet.id }, { Ref: acl.id }]])
-    const vpc = { "Fn::GetAtt": [all("AWS::EC2::VPC")[0]!.id, "CidrBlock"] }
+    const vpc = {
+      "Fn::GetAtt": [named("AWS::EC2::VPC", "Networking").id, "CidrBlock"],
+    }
     const drops = [
       [100, "deny", -1, vpc],
       [110, "deny", -1, "10.0.0.0/8"],
@@ -244,7 +251,9 @@ describe("the network of the agent tasks", () => {
     const denies = named(
       "AWS::S3::BucketPolicy",
       "SandboxConfigBucket",
-    ).PolicyDocument.Statement.filter((s: any) => s.Effect === "Deny")
+    ).PolicyDocument.Statement.filter(
+      (s: { Effect: string }) => s.Effect === "Deny",
+    )
     const deny = {
       Effect: "Deny",
       Principal: { AWS: "*" },
