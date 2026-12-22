@@ -79,8 +79,9 @@ const sourceName = `acme/checkout-api-${suffix}`
 const contexts = [`acme/context-a-${suffix}`, `acme/context-b-${suffix}`]
 /** A source whose stand-in agent always says `more` and writes a rejected file. */
 const stallName = `acme/stall-api-${suffix}`
-/** A source with 21 roots: five shards of 5 roots. */
+/** A source with 6 roots: two shards. */
 const crowdName = `acme/crowd-${suffix}`
+/** A source with 21 roots: five shards of 5 roots. */
 const wideName = `acme/wide-monorepo-${suffix}`
 /**
  * A public plain git source with no connection (CTX-815). The DNS of the
@@ -862,6 +863,8 @@ describe("ingestion v2 with a failed shard", () => {
     "waits for a sibling shard that still runs before the run fails, and keeps the run unfailed until then",
     { timeout: 420_000 },
     async () => {
+      // An earlier test leaves it set.
+      wide.waiting = false
       wide.gate = new Promise<void>((resolve) => {
         wide.release = resolve
       })

@@ -21,7 +21,7 @@ const listen = (server: Server) =>
     ),
   )
 
-/** A host port for the channel of a test. */
+/** A free host port for a test. */
 export async function freePort(): Promise<number> {
   const server = createServer()
   const port = await listen(server)
