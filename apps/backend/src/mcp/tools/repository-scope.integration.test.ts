@@ -37,8 +37,17 @@ const GITHUB = "https://github.com/acme/shop"
 const OTHER_HOST = "https://git.example.test/acme/shop"
 /** Its path is the handle of the repository on GitHub. */
 const NESTED = "https://git.example.test/github.com/acme/shop"
-/** No Workspace links it. A handle ignores the port, and its checkout is older. */
-const OTHER_PORT = "https://git.example.test:8443/github.com/acme/shop"
+/** No Workspace links these. Each looks like a linked one, and is older. */
+const UNLINKED = [
+  // A handle ignores the port and the scheme.
+  "https://git.example.test:8443/github.com/acme/shop",
+  "http://git.example.test/github.com/acme/shop",
+  // The host and the path of `ONE_LABEL` are its owner and name.
+  "https://github.com/git/shop",
+]
+const ONE_LABEL = "http://git/shop"
+/** Its path starts with the owner and the name of `GITHUB`. */
+const LONGER = "https://github.com/acme/shop/extra"
 /** The stored URL of a source whose URL ends in `.git.git`. */
 const SUFFIX = "https://github.com/acme/shop.git"
 
@@ -78,6 +87,8 @@ beforeAll(async () => {
     all: [GITHUB, OTHER_HOST],
     nested: [NESTED],
     suffix: [SUFFIX],
+    longer: [LONGER],
+    "one-label": [ONE_LABEL],
   }
   for (const [slug, urls] of Object.entries(links)) {
     const { workspaceId } = await seedServedWorkspace({
@@ -95,7 +106,7 @@ beforeAll(async () => {
   }
   for (const [index, gitUrl] of [
     GITHUB,
-    OTHER_PORT,
+    ...UNLINKED,
     OTHER_HOST,
     NESTED,
   ].entries()) {
@@ -186,6 +197,8 @@ describe.each([
     ["suffix", "ok"],
     // The checkout of the other repository stays when its access ends.
     ["suffix", "out_of_access"],
+    ["longer", "ok"],
+    ["one-label", "ok"],
   ] as const)(
     "reads no repository that the Workspace %s does not link, when the source of that repository is %s",
     async (workspace, status) => {
@@ -198,8 +211,10 @@ describe.each([
           "shop",
           "acme/shop",
           "github.com/acme/shop",
+          "acme/shop/extra",
+          "git/shop",
           // A ref takes no URL.
-          ...(tool === readFileTool ? [] : [GITHUB]),
+          ...(tool === readFileTool ? [] : [GITHUB, LONGER, ONE_LABEL]),
         ]) {
           await callTool(client, tool.name, {
             org: seed.orgSlug,

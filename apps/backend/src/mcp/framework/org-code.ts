@@ -3,7 +3,7 @@ import { and, asc, eq } from "drizzle-orm"
 import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { repositoryCheckouts } from "../../db/schema/repository_checkouts.js"
-import { repositoryKeyFromGitUrl } from "../../domain/workspaces/slug.js"
+import { normalizeWorkspaceRepositoryUrl } from "../../domain/workspaces/slug.js"
 import {
   CodesearchHttpError,
   type CodesearchHttpOptions,
@@ -123,13 +123,12 @@ export async function resolveCodeScope(
     linked: inWorkspace,
     linkedUrls,
   } = await loadWorkspaceHandles(org, input.workspaceId)
-  // The key of a repository has its port, which a handle ignores. So a
-  // checkout of a repository on another port is not in the scope.
-  const handleOfKey = new Map(
-    [...linkedUrls].map((url) => [
-      repositoryKeyFromGitUrl(url),
-      handles.resolve(url).handle,
-    ]),
+  // A handle ignores the scheme and the port, so a checkout is in the scope
+  // only when its complete URL is the URL of a link.
+  const urlOf = (gitUrl: string) =>
+    normalizeWorkspaceRepositoryUrl(gitUrl).toLowerCase()
+  const handleOfUrl = new Map(
+    [...linkedUrls].map((url) => [urlOf(url), handles.resolve(url).handle]),
   )
   const exclusion = handles.exclusion(input.excludeRepositories, inWorkspace)
   const wanted = input.repositories?.length
@@ -172,7 +171,7 @@ export async function resolveCodeScope(
   )
   const indexed = new Map<string, CodeRepository>()
   for (const row of rows) {
-    const handle = handleOfKey.get(repositoryKeyFromGitUrl(row.gitUrl))
+    const handle = handleOfUrl.get(urlOf(row.gitUrl))
     if (!handle || indexed.has(handle) || !row.sha) continue
     indexed.set(handle, {
       handle,
