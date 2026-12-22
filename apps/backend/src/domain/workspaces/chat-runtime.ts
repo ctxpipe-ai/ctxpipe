@@ -54,7 +54,8 @@ export const WORKSPACE_CHAT_DOCKER_SETUP = [
  * The check runs as the last setup step, after the clone, the fetch of the
  * desired commit and the session branch: a checkout that uses more than
  * 6 GB, or that leaves less than 512 MB free, fails the setup with a clear
- * message, before the agent fills the disk.
+ * message, before the agent fills the disk. It does not cover a clone that
+ * fills the disk first: that clone fails with the error of git.
  */
 export function hostedSizeCapCommand(capGb = 6, minFreeMb = 512): string {
   return `used_kb=$(du -sk . 2>/dev/null | cut -f1)

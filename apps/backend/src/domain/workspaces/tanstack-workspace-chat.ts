@@ -1614,7 +1614,7 @@ async function buildWorkspaceChatSandbox(
   }
 }
 
-/** Exported for the AgentCore contract test, which runs this setup in the chat image. */
+/** Exported for the contract tests of the hosted providers, which run this setup in the chat image. */
 export function conversationSandboxWorkspace(input: {
   isolation: SandboxProviderName
   input: TanstackWorkspaceChatInput
