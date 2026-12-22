@@ -6,13 +6,13 @@
  * - The pool loop (`poolTick`, each second) admits the `starting` tasks
  *   that run, drops the unclaimed tasks that stopped, replaces a pool task
  *   10 minutes before the end of its URLs, and starts new pool tasks.
- * - A session claims a `ready` row in one statement (`claimPoolTask`). Just
- *   before the config holds a credential, the broker checks again that the
- *   start marker is not there, that the task runs, and that the claim is
- *   still its own; else it discards the task and takes another. It writes
- *   the config object with `If-None-Match: *`, waits for the start marker,
- *   deletes the config, and waits for the first channel poll of the
- *   session. All of this ends 30 s after the claim (the handoff deadline),
+ * - A session claims a `ready` row of the task definition of its broker in
+ *   one statement (`claimPoolTask`). Just before the config holds a
+ *   credential, the broker checks again that the start marker is not there,
+ *   that the task runs, and that the claim is still its own; else it
+ *   discards the task and takes another. It writes the config object with
+ *   `If-None-Match: *`, waits for the start marker, deletes the config, and
+ *   waits for the first channel poll of the session. All of this ends 30 s after the claim (the handoff deadline),
  *   and the broker records the handoff. Each failure after the write fails
  *   the session. A session that finds the pool empty waits for the next
  *   admission (one start path).
@@ -20,11 +20,12 @@
  *   place under that limit before its claim, and a session with no place
  *   fails at once with `AgentTaskLimitError`.
  * - The lifecycle sweep (`sweepAgentTasks`, each minute) stops each agent
- *   task with no row, each `starting` row after 5 minutes, and each claimed
- *   task that stopped, whose handoff has no record after its deadline, or
- *   whose session reached 8 hours. It also stops a claimed task whose
- *   session no sandbox row names after 5 minutes and whose channel does not
- *   answer. It fails the session of each such claimed row.
+ *   task with no row, each `starting` row after 5 minutes, each `ready` task
+ *   of another release after 10 minutes, and each claimed task that stopped,
+ *   whose handoff has no record after its deadline, or whose session reached
+ *   8 hours. It also stops a claimed task whose session no sandbox row names
+ *   after 5 minutes and whose channel does not answer. It fails the session
+ *   of each such claimed row.
  *
  * A `failing` row stays until its four cleanup steps (the vault, the
  * config, the channel and the task) succeeded. Each sweep runs them again
@@ -69,6 +70,8 @@ import {
   claimPoolTask,
   deleteCleanedPoolTask,
   failingPoolTask,
+  failOtherReleaseTasks,
+  failReadyPoolTask,
   isClaimOpen,
   deletePoolTask,
   deletePoolWait,
@@ -80,6 +83,7 @@ import {
   markPoolTaskHandedOff,
   type PoolTask,
   recordPoolTaskStart,
+  recordTaskDefinition,
 } from "../../models/agent-sandbox-pool.js"
 import { log } from "../../observability/logger.js"
 import {
@@ -138,7 +142,14 @@ export type NitroTarget = {
   s3: S3Client
   bucket: string
   cluster: string
-  /** The family of the agent task definition. */
+  /**
+   * The ARN, with its revision, of the agent task definition of this deploy.
+   * The broker starts and claims only tasks of this revision: during a
+   * deploy, the old and the new processes each keep their own pool, so a
+   * session never gets an agent image of the other release.
+   */
+  taskDefinition: string
+  /** The family in that ARN. */
   taskFamily: string
   capacityProvider: string
   /** The agent task subnet. */
@@ -169,6 +180,13 @@ export function nitroTarget(): NitroTarget {
       )
     return value
   }
+  const cluster = setting("AGENT_SANDBOX_CLUSTER")
+  const taskDefinition = setting("AGENT_SANDBOX_TASK_DEFINITION")
+  const taskFamily = /:task-definition\/([^:/]+):\d+$/.exec(taskDefinition)?.[1]
+  if (!taskFamily)
+    throw new Error(
+      "AGENT_SANDBOX_TASK_DEFINITION must be the ARN of a task definition with its revision",
+    )
   const poolSize = Number(env.AGENT_SANDBOX_POOL_SIZE?.trim() || "1")
   if (!Number.isInteger(poolSize) || poolSize < 0)
     throw new Error("AGENT_SANDBOX_POOL_SIZE must be a whole number, 0 or more")
@@ -189,8 +207,9 @@ export function nitroTarget(): NitroTarget {
       requestChecksumCalculation: "WHEN_REQUIRED",
       requestHandler,
     }),
-    cluster: setting("AGENT_SANDBOX_CLUSTER"),
-    taskFamily: setting("AGENT_SANDBOX_TASK_FAMILY"),
+    cluster,
+    taskDefinition,
+    taskFamily,
     bucket: setting("AGENT_SANDBOX_BUCKET"),
     capacityProvider: setting("AGENT_SANDBOX_CAPACITY_PROVIDER"),
     subnet: setting("AGENT_SANDBOX_SUBNET"),
@@ -209,6 +228,13 @@ const URL_MARGIN_MS = 10 * 60_000
  * not show counts as ended after it (`hasEnded`).
  */
 const START_LIMIT_MS = 5 * 60_000
+/**
+ * The sweep stops a `ready` task of another task definition after this
+ * time: no process of this release claims it, and it holds a place under
+ * `AGENT_TASK_LIMIT`. A process of the other release that still runs starts
+ * a new one.
+ */
+const OTHER_RELEASE_LIMIT_MS = 10 * 60_000
 /** A session waits this long for a pool task. */
 const CLAIM_WAIT_MS = 3 * 60_000
 /**
@@ -247,7 +273,7 @@ async function startTask(
   const response = await target.ecs.send(
     new RunTaskCommand({
       cluster: target.cluster,
-      taskDefinition: target.taskFamily,
+      taskDefinition: target.taskDefinition,
       count: 1,
       capacityProviderStrategy: [{ capacityProvider: target.capacityProvider }],
       networkConfiguration: {
@@ -620,7 +646,8 @@ async function cleanUpSession(
   let cleaned = sessionId ? await revokeVaults(services, sessionId) : true
   const steps = {
     config: async () => {
-      if (!row.handedOffAt) await deleteConfig(target, row.taskKey)
+      // Only a claimed task can have a config.
+      if (sessionId && !row.handedOffAt) await deleteConfig(target, row.taskKey)
     },
     channel: async () => {
       if (sessionId) await services.channel.close(sessionId)
@@ -629,8 +656,22 @@ async function cleanUpSession(
       if (!taskArn) return
       // A task that ECS no longer knows, or that stopped, needs no stop.
       const task = (await describeTasks(target, [taskArn])).get(taskArn)
-      if (task ? task.lastStatus === "STOPPED" : hasEnded(row, task)) return
-      await sendStop(target, taskArn, "The agent session ended")
+      if (task?.lastStatus === "STOPPED") return
+      // IAM can refuse the read of a task that ECS no longer knows. Only a
+      // task that ECS does not list has ended for certain.
+      if (
+        !task &&
+        hasEnded(row, task) &&
+        !(await listAgentTasks(target)).includes(taskArn)
+      )
+        return
+      await sendStop(
+        target,
+        taskArn,
+        sessionId
+          ? "The agent session ended"
+          : "The pool task ended before a claim",
+      )
     },
   }
   for (const step of ["config", "channel", "task"] as const)
@@ -681,6 +722,7 @@ async function endSession(
 async function refill(target: NitroTarget): Promise<void> {
   if (Date.now() < target.startsPausedUntil) return
   const rows = await insertStartingPoolTasks({
+    taskDefinition: target.taskDefinition,
     poolSize: target.poolSize,
     limit: AGENT_TASK_LIMIT,
     waitsSince: new Date(Date.now() - CLAIM_WAIT_MS),
@@ -708,6 +750,24 @@ async function refill(target: NitroTarget): Promise<void> {
 }
 
 /**
+ * Records the task definition that ECS shows for each row that has none. A
+ * broker of the version that recorded none starts the latest revision of
+ * the family, also for the waits of this release: such a task is then in
+ * the pool of its release. This goes after the first deploy with task
+ * definitions (CTX-2094).
+ */
+async function recordTaskDefinitions(
+  rows: PoolTask[],
+  tasks: Map<string, Task>,
+): Promise<void> {
+  for (const row of rows) {
+    const shown = row.taskArn && tasks.get(row.taskArn)?.taskDefinitionArn
+    if (row.taskDefinition === null && shown)
+      await recordTaskDefinition(row.id, shown)
+  }
+}
+
+/**
  * One pass of the pool loop. Only the unclaimed rows: the sweep checks the
  * claimed ones. Each change of a row names the state that the pass read, so
  * a row that a session claimed in the meantime stays as it is. An unclaimed
@@ -716,6 +776,7 @@ async function refill(target: NitroTarget): Promise<void> {
 export async function poolTick(target: NitroTarget): Promise<void> {
   const rows = await listPoolTasks(["starting", "ready"])
   const tasks = await describeTasks(target, taskArnsOf(rows))
+  await recordTaskDefinitions(rows, tasks)
   const dueAt = Date.now() + URL_MARGIN_MS
   for (const row of rows) {
     if (!row.taskArn) continue
@@ -739,12 +800,19 @@ export async function poolTick(target: NitroTarget): Promise<void> {
         await stopTask(target, row.taskArn, "The pool task does not run")
       }
     } else if (row.urlExpiresAt && row.urlExpiresAt.getTime() <= dueAt) {
-      if (await deletePoolTask(row.id, "ready"))
-        await stopTask(
-          target,
-          row.taskArn,
-          "The URLs of the pool task end soon",
-        )
+      // The task keeps its place until ECS accepts its stop. When the stop
+      // fails, the sweep tries again.
+      if (await failReadyPoolTask(row.id))
+        try {
+          await sendStop(
+            target,
+            row.taskArn,
+            "The URLs of the pool task end soon",
+          )
+          await deleteCleanedPoolTask(row.id)
+        } catch (error) {
+          logCleanupFailed(row.taskKey, "task", error)
+        }
     }
   }
   await refill(target)
@@ -794,8 +862,8 @@ async function sweepStep(name: string, work: () => Promise<void>) {
  *    same time, so that no stalled step or statement of one session holds
  *    back the vault delete of another. This also covers a broker that
  *    stopped after its move.
- * 2. Stop the `starting` tasks after their time limit and the tasks with no
- *    row.
+ * 2. Stop the old `ready` tasks of another release, the `starting` tasks
+ *    after their time limit, and the tasks with no row.
  * 3. Delete the old waits, and the old channel rows whose session has no
  *    task.
  *
@@ -821,6 +889,28 @@ export async function sweepAgentTasks(
       sweepClaimed(target, services, await listPoolTasks(["claimed"]), now),
     ),
   ])
+
+  await sweepStep("other-release", async () => {
+    // The pool loop can have failed until now. A task that ECS does not show
+    // has no known release, so it stays.
+    const unnamed = (await listPoolTasks(["ready"])).filter(
+      (row) => row.taskDefinition === null,
+    )
+    await recordTaskDefinitions(
+      unnamed,
+      await describeTasks(target, taskArnsOf(unnamed)),
+    )
+    const old = await failOtherReleaseTasks({
+      taskDefinition: target.taskDefinition,
+      startedBefore: new Date(now - OTHER_RELEASE_LIMIT_MS),
+    })
+    await Promise.all(
+      old.map((row) => {
+        logPoolTaskEnded(row, "the task is of another release")
+        return cleanUpSession(target, services, row)
+      }),
+    )
+  })
 
   // The tasks before the rows: a row exists before its task starts, so each
   // task that a row owns is in the rows that come after.
@@ -1170,6 +1260,7 @@ async function claimTask(
         throw new Error("No agent task became ready in time")
       }
       waitId ??= await addPoolWait({
+        taskDefinition: target.taskDefinition,
         ingest: input.ingest,
         limit: AGENT_TASK_LIMIT,
         ingestLimit: INGEST_AGENT_TASK_LIMIT,
@@ -1180,6 +1271,7 @@ async function claimTask(
         throw new AgentTaskLimitError()
       }
       const row = await claimPoolTask({
+        taskDefinition: target.taskDefinition,
         sessionId: input.sessionId,
         ingest: input.ingest,
         urlsEndAfter: new Date(Date.now() + URL_MARGIN_MS),
