@@ -288,6 +288,97 @@ process.stdout.write(env.PATH.split(":")[0])`,
   }
 })
 
+test("converter: after the build of the runner, the shards do not build again and the binary stays in place", async () => {
+  const {
+    cpSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    writeFileSync,
+  } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const { spawn } = await import("node:child_process")
+  // The real path: a script runs only when its path is that of its module, and
+  // the temporary folder of macOS is a symlink.
+  const dir = realpathSync(
+    mkdtempSync(join(tmpdir(), "prerequisite-converter-")),
+  )
+  try {
+    const checks = join(dir, "scripts/checks")
+    cpSync(fileURLToPath(new URL("../checks", import.meta.url)), checks, {
+      recursive: true,
+    })
+    cpSync(
+      fileURLToPath(new URL("../ci/service-pins.json", import.meta.url)),
+      join(dir, "scripts/ci/service-pins.json"),
+    )
+    mkdirSync(join(dir, "apps/backend/converter/target/release"), {
+      recursive: true,
+    })
+    const binary = join(
+      dir,
+      "apps/backend/converter/target/release/ctxpipe-convert",
+    )
+    // As Cargo does on each build: remove the binary, then copy it again.
+    const calls = join(dir, "calls")
+    mkdirSync(join(dir, "bin"))
+    writeFileSync(
+      join(dir, "bin/cargo"),
+      `#!/bin/sh
+echo build >> ${JSON.stringify(calls)}
+rm -f target/release/ctxpipe-convert
+sleep 0.3
+printf '#!/bin/sh\\necho 1\\n' > target/release/ctxpipe-convert
+chmod +x target/release/ctxpipe-convert
+`,
+      { mode: 0o755 },
+    )
+    const env = { ...process.env, PATH: `${join(dir, "bin")}:/usr/bin:/bin` }
+    delete env.SKIP_CONVERTER_BUILD
+    // The runner prepares the converter, then starts the shards with its
+    // environment; each shard prepares it again in its global setup.
+    const script = `import { spawn } from "node:child_process"
+import { prepare } from ${JSON.stringify(join(checks, "prerequisites.mjs"))}
+const failed = await prepare(["converter"])
+if (failed.size) throw new Error([...failed.values()].join())
+process.stdout.write("built\\n")
+const shard = () => new Promise((resolve) => spawn(process.execPath,
+  [${JSON.stringify(join(checks, "prerequisites.mjs"))}, "converter"], { stdio: "ignore" }).on("close", resolve))
+const codes = await Promise.all([shard(), shard(), shard()])
+process.stdout.write(codes.join(), () => process.exit())`
+    let missing = 0
+    let out = ""
+    let err = ""
+    let look
+    const status = await new Promise((resolve) => {
+      const child = spawn(
+        process.execPath,
+        ["--input-type=module", "-e", script],
+        { env, stdio: ["ignore", "pipe", "pipe"] },
+      )
+      child.stderr.on("data", (chunk) => (err += chunk))
+      child.stdout.on("data", (chunk) => {
+        out += chunk
+        look ??= setInterval(() => {
+          if (!existsSync(binary)) missing++
+        }, 1)
+      })
+      child.on("close", resolve)
+    })
+    clearInterval(look)
+    assert.equal(status, 0, err)
+    assert.equal(out, "built\n0,0,0")
+    assert.equal(missing, 0)
+    assert.equal(readFileSync(calls, "utf8"), "build\n")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("postgres: with no Postgres at the address, the error names pnpm dev:infra", () => {
   const result = spawnSync(process.execPath, [prerequisites, "postgres"], {
     encoding: "utf8",

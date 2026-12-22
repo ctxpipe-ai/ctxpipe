@@ -54,6 +54,14 @@ describe("fileType", () => {
 })
 
 describe("convertFile", () => {
+  it("takes the local build, else the copy of the image, and names the local path with neither", () => {
+    const local = /\/converter\/target\/release\/ctxpipe-convert$/
+    const image = "/usr/local/bin/ctxpipe-convert"
+    expect(converterBinary(() => true)).toMatch(local)
+    expect(converterBinary((path) => path === image)).toBe(image)
+    expect(converterBinary(() => false)).toMatch(local)
+  })
+
   it("gives the version of the CLI: the package version and the hash of its build", async () => {
     const version = await converterVersion()
     expect(version).toMatch(/^ctxpipe-convert \d+\.\d+\.\d+ [0-9a-f]{16}$/)
