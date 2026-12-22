@@ -123,12 +123,10 @@ export async function resolveCodeScope(
     linked: inWorkspace,
     linkedUrls,
   } = await loadWorkspaceHandles(org, input.workspaceId)
-  // A handle ignores the scheme and the port, so a checkout is in the scope
-  // only when its complete URL is the URL of a link.
-  const urlOf = (gitUrl: string) =>
-    normalizeWorkspaceRepositoryUrl(gitUrl).toLowerCase()
+  // A handle ignores the scheme, the port and the letter case, so a checkout
+  // is in the scope only when its complete URL is the URL of a link.
   const handleOfUrl = new Map(
-    [...linkedUrls].map((url) => [urlOf(url), handles.resolve(url).handle]),
+    [...linkedUrls].map((url) => [url, handles.resolve(url).handle]),
   )
   const exclusion = handles.exclusion(input.excludeRepositories, inWorkspace)
   const wanted = input.repositories?.length
@@ -171,7 +169,7 @@ export async function resolveCodeScope(
   )
   const indexed = new Map<string, CodeRepository>()
   for (const row of rows) {
-    const handle = handleOfUrl.get(urlOf(row.gitUrl))
+    const handle = handleOfUrl.get(normalizeWorkspaceRepositoryUrl(row.gitUrl))
     if (!handle || indexed.has(handle) || !row.sha) continue
     indexed.set(handle, {
       handle,

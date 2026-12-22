@@ -196,7 +196,7 @@ export async function loadOrgRepositoryHandles(
 /**
  * The handles of the links of one Workspace, from the org-level `handles`,
  * and their stored URLs (`linkedUrls`). The tools compare the URLs too,
- * because a handle ignores the scheme and the port.
+ * because a handle ignores the scheme, the port and the letter case.
  * `invalid` is true when a stored URL has no handle, because it does not
  * parse as a git address; the URL is left out and never echoed.
  */

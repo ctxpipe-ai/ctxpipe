@@ -39,9 +39,10 @@ const OTHER_HOST = "https://git.example.test/acme/shop"
 const NESTED = "https://git.example.test/github.com/acme/shop"
 /** No Workspace links these. Each looks like a linked one, and is older. */
 const UNLINKED = [
-  // A handle ignores the port and the scheme.
+  // A handle ignores the port, the scheme and the letter case.
   "https://git.example.test:8443/github.com/acme/shop",
   "http://git.example.test/github.com/acme/shop",
+  "https://git.example.test/github.com/acme/Shop",
   // The host and the path of `ONE_LABEL` are its owner and name.
   "https://github.com/git/shop",
 ]
@@ -222,7 +223,9 @@ describe.each([
             ...argsOf(name),
           })
           expect(
-            readUrls().filter((url) => url !== NESTED),
+            readUrls().filter(
+              (url) => workspace !== "nested" || url !== NESTED,
+            ),
             `repository "${name}"`,
           ).toEqual([])
         }
