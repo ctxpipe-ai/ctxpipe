@@ -712,9 +712,9 @@ jobs:
     # In gate mode it builds only the selected images. A person asks for
     # every build with Run workflow (workflow_dispatch) on the PR branch.
     # A full nightly run (by hand, or each 7 days) builds every image: it is
-    # the safety net of the gate. An image build has no cache key, so an
-    # incremental nightly run does not build it (scripts/checks/README.md,
-    # Traces).
+    # the safety net of the gate. This job writes no result record, so the
+    # Nightly plan job leaves the image lanes out of an incremental nightly
+    # run (scripts/checks/README.md, Traces).
     needs: [merge-gate-plan, nightly-change]
     if: |
       !cancelled() && needs.nightly-change.outputs.run != 'false' &&
@@ -2543,6 +2543,11 @@ jobs:
           if [ -f "$RUNNER_TEMP/nightly/previous.json.gz" ]; then
             args+=(--trace "$RUNNER_TEMP/nightly/previous.json.gz")
           fi
+          # The Production build job writes no result record, so the run can
+          # neither trace nor audit an image build.
+          for lane in $(jq -r '[.checks[].lane | select(startswith("image-"))] | unique[]' "$RUNNER_TEMP/inputs/manifest.json"); do
+            args+=(--exclude-lane "$lane")
+          done
           # A run by hand is full.
           if [ "$EVENT" = workflow_dispatch ]; then args+=(--full); fi
           "$RUNNER_TEMP/bin/factory" nightly plan "${args[@]}" | tee "$RUNNER_TEMP/nightly/plan.txt"

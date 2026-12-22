@@ -25,6 +25,7 @@ import { listProjects, projectCommands } from "../checks/projects.mjs"
 import { laneRunnerInputs, runnerFiles } from "../checks/runner-inputs.mjs"
 import { runsInOf } from "../checks/shard.mjs"
 import { uiBundledImports } from "../checks/ui-bundled-imports.mjs"
+import { images, uncoveredSources } from "../ci/deploy-images.mjs"
 import { vitestCommand } from "../ci/vitest-launch.mjs"
 
 // The tests of the check manifest and runner that read the whole repository:
@@ -204,7 +205,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     )
   // An expensive check states its intent in under about 40 words. A check
   // that calls a model or a wall clock is stochastic; a check that reads
-  // remote state or base images by tag is not cacheable.
+  // remote state is not cacheable.
   for (const check of manifest.checks) {
     const expensive =
       check.lane === "required" ||
@@ -227,7 +228,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     // release-assets-age reads the current release assets of GitHub.
     assert.equal(
       check.cacheable ?? true,
-      !check.lane.startsWith("image-") && check.lane !== "release-assets-age",
+      check.lane !== "release-assets-age",
       check.id,
     )
   }
@@ -778,7 +779,6 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     [
       // The Codex judge canary runs the codex of the host.
       "build:codex",
-      "build:image",
       // The pyrefly accuracy harness measures memory and time in a container
       // of the host.
       "build:pyrefly",
@@ -1723,9 +1723,15 @@ test("the manifest lists a build check for each production image and package of 
       assert.ok(check.inputs.includes(input), `${id} lacks input ${input}`)
     assert.ok(check.intent, id)
     const image = check.lane.startsWith("image-")
-    // An image pulls base images by tag, so a result cache never reuses it;
-    // a package build is a function of its inputs.
-    assert.equal(check.cacheable ?? true, !image, id)
+    // A pass of an agent host counts in CI: a key holds the platform that the
+    // image builds for, not the OS of the host.
+    assert.equal(check.cacheable ?? true, true, id)
+    assert.equal(check.portable, true, id)
+    assert.deepEqual(
+      check.programs ?? [],
+      image ? ["container-platform"] : [],
+      id,
+    )
     assert.deepEqual(runsInOf(id), {
       job: image ? "production-builds" : "packages",
     })
@@ -1745,6 +1751,45 @@ test("the manifest lists a build check for each production image and package of 
     builds.get("build:package-cli:packages/cli/package.json").runtime,
     "node",
   )
+})
+
+test("the key of an image build holds each file that its Dockerfile copies and the digest of each base image", () => {
+  const result = node([script("list.mjs")])
+  assert.equal(result.status, 0, result.stderr)
+  const builds = JSON.parse(result.stdout).checks.filter((check) =>
+    check.lane.startsWith("image-"),
+  )
+  assert.equal(builds.length, 7)
+  for (const check of builds) {
+    const name = check.lane.slice("image-".length)
+    const { context } = images.find(({ image }) => image === name)
+    // The stage `ui-imports` copies the whole of these two directories, and
+    // gives the build only the files of uiBundledImports(), which are inputs.
+    // An import that adds a file to that list is in a file that is an input.
+    const picked = name === "ui" ? ["apps/backend/src", "shared"] : []
+    assert.deepEqual(
+      uncoveredSources(root, {
+        dockerfile: check.file,
+        context,
+        inputs: check.inputs.map((input) => input.replace(/\/\*\*$/, "")),
+      }).sort(),
+      picked,
+      check.id,
+    )
+    assert.ok(check.inputs.includes(check.file), check.id)
+    // Without a digest, a tag can give another base image for the same key.
+    const text = readFileSync(join(root, check.file), "utf8")
+    const stages = [...text.matchAll(/^FROM\s+\S+(?:\s+AS\s+(\S+))?/gim)].map(
+      ([, stage]) => stage,
+    )
+    for (const [, base] of text.matchAll(/^FROM\s+(?:--\S+\s+)*(\S+)/gim))
+      assert.ok(
+        base === "scratch" ||
+          stages.includes(base) ||
+          /@sha256:[0-9a-f]{64}$/.test(base),
+        `${check.file}: ${base} has no digest`,
+      )
+  }
 })
 
 test("the UI image selects on the backend files that the UI build bundles, not on the whole backend", () => {

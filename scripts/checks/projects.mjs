@@ -72,6 +72,20 @@ const cargoAncestorInputs = (directory) =>
       ),
     )
 
+// The install of an image needs the manifest of each workspace package that
+// the backend links.
+const linkedPackages = [
+  "packages/visual-review/package.json",
+  "packages/cli/package.json",
+]
+// What the backend and the worker images copy.
+const backendImage = [
+  "apps/backend/**",
+  "shared/**",
+  "packages/aws-cdk/src/internal/knowledge-plane-settings.ts",
+  ...linkedPackages,
+]
+
 // The Dockerfiles and the .dockerignore of the deploy and preview images:
 // the tests ci-deploy-images and ci-preview-images check them against their
 // inputs (scripts/ci/deploy-images.mjs).
@@ -433,17 +447,20 @@ const definitions = () => [
     ]
   }),
   // The production images of the Production build job: one check for each
-  // image. A build pulls base images by tag and packages from the network
-  // without a lock, so the same inputs can give another result: a result
-  // cache never reuses it, but the selector selects it by its inputs. The release and deploy images come only from the
-  // deploy workflows, never from this check.
+  // image. The key holds each file that the Dockerfile copies, the digest of
+  // each base image (in the Dockerfile) and the platform of the Docker server;
+  // a test (ci-checks-repo) compares the inputs with the COPY steps. The
+  // system packages (`apk`, `apt-get`) have no lock, so they are not in the
+  // key: the deploy workflow builds each changed image again on `main`. The
+  // release and deploy images come only from the deploy workflows, never from
+  // this check.
   ...[
     // The layer cache of the Rust converter stage (Kingfisher and vectorscan,
     // ADR-072), as for codesearch below.
     [
       "backend",
       "apps/backend/Dockerfile",
-      ["apps/backend/**", "shared/**"],
+      backendImage,
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-backend",
@@ -452,7 +469,7 @@ const definitions = () => [
     [
       "worker",
       "apps/backend/Dockerfile.worker",
-      ["apps/backend/**", "shared/**"],
+      backendImage,
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-worker",
@@ -465,6 +482,7 @@ const definitions = () => [
         "apps/ui/**",
         ...uiBundledImports(),
         "apps/backend/package.json",
+        ...linkedPackages,
         "scripts/checks/ui-bundled-imports.mjs",
         "apps/docs/content/changelog/**",
       ],
@@ -477,7 +495,12 @@ const definitions = () => [
     [
       "codesearch",
       "apps/codesearch/Dockerfile",
-      ["apps/codesearch/**", "shared/**", "packages/checkout-sandbox/**"],
+      [
+        "apps/codesearch/**",
+        "shared/**",
+        "packages/checkout-sandbox/**",
+        "apps/backend/certs/rds-global-bundle.pem",
+      ],
       // The layer cache of the codesearch toolchain stages (linux/arm64):
       // the Layer cache job of ci.yaml writes it on main; a reader needs no
       // login.
@@ -527,8 +550,7 @@ const definitions = () => [
           : []),
         ...reads,
       ],
-      uncached:
-        "a build pulls base images by tag, and packages from the network without a lock",
+      programs: ["container-platform"],
       prerequisites: ["docker"],
       intent: `Catches a ${name} production image that does not build. Run it when its Dockerfile, the lockfile or the source that it copies changes; never for a change only to tests or docs of another app.`,
       // `type=cacheonly`: the check only proves that the image builds. The
@@ -758,15 +780,18 @@ const definitions = () => [
 ]
 
 export function listProjects() {
-  // An image build depends on the platform that builds the image;
-  // the result of each other check does not depend on the OS or the CPU.
+  // An image build depends on the platform of the Docker server, which its key
+  // holds (container-platform), and not on the OS of the host. The result of
+  // each other portable check does not depend on the OS or the CPU.
   // A shell test runs fixed fixtures through POSIX options of the host tools
   // (bash, grep, sed, jq, python3) only, so it gives the same result on macOS
   // and Linux.
   const portable = ({ family, lane }) =>
     ["typecheck", "lint", "policy"].includes(family) ||
     (family === "build" &&
-      (lane.startsWith("package-") || lane === "selfhost-release"))
+      (lane.startsWith("package-") ||
+        lane.startsWith("image-") ||
+        lane === "selfhost-release"))
   // A check has no cache only with its reason (`uncached`): a definition
   // cannot set `cacheable` itself.
   return definitions().map(
