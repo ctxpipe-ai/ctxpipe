@@ -10,6 +10,30 @@ model to find matches, and a model also ranks the results. See [How ctxpipe uses
 To connect a client, see
 [Connect your agent](/docs/mcp/mcp-docs).
 
+## What the agent knows at the start
+
+When a client connects, ctxpipe sends a short text that names the content that
+a search can return. The description of `search_knowledge` starts with the same text. For
+example:
+
+> Search the Linear issues (teams ENG, OPS), GitHub pull requests and issues
+> (12 repositories), Slack threads (#eng, #incidents) and Notion docs of acme.
+
+- The text comes from the files that ctxpipe serves. A source that is in its
+  first import is not in it. Content that you add to the Workspace repository
+  with your own job is in it, for example `chat threads (zulip)` for files in
+  `chat/zulip/`.
+- With several organizations or Workspaces, the text shows which one has which
+  sources.
+- A long list is cut: the text always names each product, and shows fewer
+  teams, channels, or spaces.
+- The text shows a team, channel, space, or pipeline name only when the name
+  has only letters, digits, `-`, and `_`, and at most 40 characters. A source
+  with another name is still searched.
+
+The text changes when the served content gets a new source or loses one. An agent gets the new text the next
+time that it connects.
+
 ## The loop: ask, open, follow
 
 1. **Ask.** Call `search_knowledge` with a short question or the key terms.
@@ -21,7 +45,7 @@ To connect a client, see
    pull request that closed an issue, the links in both directions, and the
    other relations. Open them, or call `follow_links` to walk further.
 
-Code in the other repositories is a second entry to the same loop: call
+Code in the linked repositories is a second entry to the same loop: call
 `search_code`, then `read_file`.
 
 `search_knowledge`, `read_file`, `search_code`, and `file_history` load when
@@ -113,7 +137,7 @@ A client that supports resources lets you @-mention a file in your prompt.
   argument. When the organization has only one Workspace, a call can leave out
   `workspace`.
 - When a session starts, the server sends instructions that list your
-  organizations and their Workspaces. In most cases, the agent can call a tool
+  organizations, their Workspaces, and the sources of each one. In most cases, the agent can call a tool
   at once.
 - An organization outside the connection gives `org_not_found`. See
   [Connected apps](/docs/mcp/connected-apps#when-a-tool-says-org_not_found).
@@ -130,20 +154,24 @@ A ref is a short, stable name for a result. Use a ref from one tool in another.
 Each result shows the branch and the commit that ctxpipe served. ctxpipe serves
 the default branch of each repository, or the pinned branch or tag.
 
-## Exclude the repository that you work in
+## The repository that you work in [#exclude-the-repository-that-you-work-in]
 
 Your agent works on a local branch with newer files than ctxpipe has. The agent
-must read that repository from disk, not from ctxpipe. `search_code` and
-`find_symbol` therefore need `excludeRepositories`: put the URL or the handle
+must read the code of that repository from disk, not from ctxpipe. The issues,
+pull requests, discussions, and decisions of that repository are in ctxpipe, so
+`search_knowledge` is for that repository too.
+
+Because the local code is newer, `search_code` and `find_symbol` need
+`excludeRepositories`: put the URL or the handle
 of your current repository in it, or send `[]` to exclude nothing. `read_file`
 and `list_files` take the same list, as an option. A ref into an excluded
 repository gives `excluded_repository`.
 
 ## Good habits for an agent
 
-- Use ctxpipe each time a task touches how or why the organization built
-  something: a decision, an owner, an earlier attempt, the discussion behind
-  an issue.
+- Start with `search_knowledge` for a question about the codebase or the
+  organization: a change to make, a bug, a decision, an owner, an earlier
+  attempt. Then check the code.
 - Search with a short question or the key terms, not the full task.
 - Open a hit when you need the rest of a long unit.
 - Open the linked items, or call `follow_links`, when one item does not hold

@@ -40,7 +40,13 @@ import {
   servedSchema,
   workspaceArgument,
 } from "../framework/schemas.js"
-import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
+import {
+  defineMcpReadTool,
+  NAMES_RULE,
+  SCOPE_RULE,
+  scoredResult,
+  START_RULE,
+} from "../framework/tool-registry.js"
 
 const hitSchema = z.object({
   ref: z.string(),
@@ -329,8 +335,8 @@ function noRelevantMatch(input: {
 export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
-  description:
-    "Search the issues, pull requests, chat threads, docs and decisions of one Workspace. Use it when you need to know why something is the way it is, what was decided or tried before, who owns it, or what a change affects. Write a short question or the key terms in query, under 25 words, with exact identifiers (an error text, a function name, an issue number) as they are. Do not paste the full task. It returns ranked previews, each with a ref and its linked items. A preview is not the source: open the hits that you rely on with read_file before you answer. When the hits do not answer, search again with other words, or open the linked items. A noRelevantMatch line says when no hit is likely to answer.",
+  description: (searchable) =>
+    `${searchable} ${START_RULE} ${SCOPE_RULE} It returns ranked hits, each with a ref, the full passages that match, and its linked items. Use read_file for the rest of a long unit. The linked items join an issue, its pull request and its discussion, which local files do not do. Write a short question or the key terms in query, under 25 words, with exact identifiers (an error text, a function name, an issue number) as they are, not the full task. One search reads one Workspace. When the hits do not answer, search again with other words, or open the linked items. A noRelevantMatch line says when no hit is likely to answer. ${NAMES_RULE}`,
   alwaysLoad: true,
   workspaceContent: true,
   org: "one",

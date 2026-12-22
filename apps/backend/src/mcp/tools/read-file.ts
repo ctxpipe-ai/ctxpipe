@@ -677,11 +677,11 @@ export const readFileTool = defineMcpReadTool({
   name: "read_file",
   title: "Read file",
   description: [
-    "Open issues, pull requests, chat threads, docs or code files by ref. It returns the full text and, for each knowledge unit, the items that it links to.",
+    "Open issues, pull requests, chat threads, docs or code files by ref: the rest of a unit that a search found, or a linked item. It returns the full text and, for each knowledge unit, the items that it links to.",
     "Pass up to 8 refs in refs, in one call: refs from search_knowledge, search_code, follow_links, list_files, or the linked items of a result. A unit ref is its path; a repository file ref is <handle>:<path> of a repository that the Workspace links.",
     "A unit gives its front matter (kind, state, claims) in frontMatter: a pull request is open, merged, or closed (closed without a merge).",
     "A long file comes in pages. startLine and endLine apply only to a call with one ref: send nextStartLine as startLine, with that ref, for the next page.",
-    "Each read needs workspace when the org has more than one Workspace. Do not use it for the repository that you have open: pass it in excludeRepositories.",
+    "Each read needs workspace when the org has more than one Workspace. Read the code of the repository that you have open with your own tools.",
   ].join(" "),
   alwaysLoad: true,
   workspaceContent: true,
