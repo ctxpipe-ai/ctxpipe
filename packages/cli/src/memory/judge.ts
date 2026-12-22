@@ -697,6 +697,11 @@ function recordEvent(
     : existsSync(files.events)
       ? readText(files.events).split("\n").filter(Boolean).length
       : 0
+  // The judged count before the route: a judge of the new route that reads
+  // the route file never sends the events of the older route.
+  writeFileSync(files.state, JSON.stringify({ ...state, judged, task }), {
+    mode: 0o600,
+  })
   // The route of the session's latest prompt, before its event: a judge of
   // an older route stops before it sends this message.
   writeFileSync(files.route, route, { mode: 0o600 })
@@ -708,9 +713,6 @@ function recordEvent(
     task,
   }
   appendFileSync(files.events, `${JSON.stringify(event)}\n`, { mode: 0o600 })
-  writeFileSync(files.state, JSON.stringify({ ...state, judged, task }), {
-    mode: 0o600,
-  })
   return files
 }
 
@@ -1321,27 +1323,22 @@ export async function runJudge(session: JudgeSession): Promise<void> {
   const route = await judgeLocked(session, files)
   if (!route) return
   const dir = privateInbox(session.cwd)
-  let names: string[] = []
-  try {
-    names = readdirSync(dir).filter((name) => name.endsWith(".failure"))
-  } catch {
-    return
-  }
-  for (const name of names) {
+  // The oldest failure first: a failed retry writes its record again, so a
+  // session that fails each time does not block the others.
+  for (const { name } of judgeRecords(session.cwd, "failure")) {
     const other = sessionPaths(dir, name.slice(0, -".failure".length))
-    // A session on another route waits for a judge on its own route.
-    if (readText(other.route) !== route.id) continue
-    const first = readText(other.events).split("\n").map(eventOf).find(Boolean)
-    if (first?.host !== session.host || !takeLock(other.lock)) continue
-    const next = { ...session, sessionId: first.session }
-    if (!(await judgeLocked(next, other))) return
+    // A session on another route (each host and login has its own route id)
+    // waits for a judge on its own route.
+    if (readText(other.route) !== route.id || !takeLock(other.lock)) continue
+    if (!(await judgeLocked(session, other))) return
   }
 }
 
 /**
  * Judge the new capture events of a session whose lock this process holds,
- * then free the lock. Returns the route of the judge after a success, or
- * null after a failure (recorded) or with no route.
+ * then free the lock. Returns the route of the judge when no call failed,
+ * also when there was nothing to judge; null after a failure (recorded) or
+ * with no route. Each candidate takes the session id of its event.
  */
 async function judgeLocked(
   session: JudgeSession,
@@ -1390,7 +1387,7 @@ async function judgeLocked(
           if (!row || (row.class !== "repo" && row.class !== "personal")) return
           if (!quoteIsOwn(row.quote, event.text)) return
           appendCandidate(session.cwd, {
-            sessionId: session.sessionId,
+            sessionId: event.session,
             kind: row.class,
             destination:
               row.class === "personal"
@@ -1440,7 +1437,7 @@ async function judgeLocked(
 function judgeRecords(
   cwd: string,
   kind: RecordKind,
-): Array<{ at: string; text: string }> {
+): Array<{ name: string; at: string; text: string }> {
   const dir = privateInbox(cwd)
   let names: string[] = []
   try {
@@ -1449,8 +1446,9 @@ function judgeRecords(
     return []
   }
   return names
-    .map((name) => readJson(join(dir, name)))
-    .map((row) => ({
+    .map((name) => ({ name, row: readJson(join(dir, name)) }))
+    .map(({ name, row }) => ({
+      name,
       at: String(row.at ?? ""),
       text: String(row[RECORD_KEY[kind]] ?? ""),
     }))

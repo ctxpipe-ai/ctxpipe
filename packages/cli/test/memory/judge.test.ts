@@ -1378,6 +1378,45 @@ describe("memory/judge retry of a failed session (CTX-2248)", () => {
     expect(added).not.toContain("Fix the tests.")
     expect(readFileSync(locked.lock, "utf8")).toBe(String(process.pid))
   }, 30_000)
+
+  it("retries the oldest failure first, so a session that fails each time does not block the others", async () => {
+    const t = setup()
+    writeFileSync(
+      t.answer,
+      line({
+        id: "m1",
+        class: "repo",
+        quote: "We never use sleep retries in this repo",
+        rule: "Never use sleep-based retries.",
+      }),
+    )
+    // The fake CLI fails each call for the message of s-bad.
+    const host = join(t.root, "bin", "claude")
+    writeFileSync(
+      host,
+      readFileSync(host, "utf8")
+        .replace(`cat >> "${t.calls}"`, `tee "${t.root}/input" >> "${t.calls}"`)
+        .replace(
+          `code=$(cat "${t.exit}")`,
+          `code=$(cat "${t.exit}"); grep -q "Fix the lint" "${t.root}/input" && code=1`,
+        ),
+    )
+    await failedSession(t, "s-bad", "Fix the lint.")
+    await failedSession(t, "s-good", "We never use sleep retries in this repo.")
+    const judgeNew = async (sessionId: string, prompt: string) => {
+      observeUnderHost(t, { session_id: sessionId, cwd: t.repo, prompt })
+      idle(sessionFiles({ sessionId, cwd: t.repo }).events)
+      await runJudge({ host: "claude", sessionId, cwd: t.repo })
+    }
+    // The first judge retries s-bad (the oldest failure), which fails again
+    // and stops the retries.
+    await judgeNew("s-1", "Fix the release notes.")
+    expect(candidates(t.repo)).toEqual([])
+    // The next judge starts with s-good.
+    await judgeNew("s-2", "Fix the changelog.")
+    expect(candidates(t.repo).map((c) => c.sessionId)).toEqual(["s-good"])
+    expect(judgeFailures(t.repo)).toHaveLength(1)
+  }, 30_000)
 })
 
 describe("memory/judge Codex", () => {

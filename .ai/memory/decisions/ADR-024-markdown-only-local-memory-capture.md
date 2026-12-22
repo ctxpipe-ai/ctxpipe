@@ -342,8 +342,8 @@ Agent review of the digest stays (a decision of the CTO): a scheduled review job
 **Decision.**
 
 1. After a judge judges its own session with success, it also judges the waiting events of each other session of the same private inbox folder that has a failure record and the same route id. This changes "The judge serves only the session that started it" in item 3 of the judge amendment of 2026-12-06.
-2. The route rule stays: text goes only to the login that the session used. A session on another route, or on another host, waits until a judge on its own route runs, or until the sweep.
-3. The judge takes the lock of each such session, so that two judges never take the same session. A session whose lock another judge holds is not touched. The judge stops at the first failure, so that a login at its limit gets no series of calls.
+2. The route rule stays: text goes only to the login that the session used. A session on another route (each host and login has its own route id) waits until a judge on its own route runs, or until the sweep. The prompt hook writes the judged count of a session before its new route, so a judge of the new route never sends the events of the older route.
+3. The judge takes the lock of each such session, so that two judges never take the same session. A session whose lock another judge holds is not touched. The judge takes the oldest failure first, and stops at the first failure, so that a login at its limit gets no series of calls. A failed retry writes its record again, so a session that fails each time does not block the others.
 4. A success clears the failure record of that session, so `memory doctor` no longer reports it.
 5. No new config, environment variable, process or timer.
 
