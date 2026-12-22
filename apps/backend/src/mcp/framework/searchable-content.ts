@@ -1,3 +1,4 @@
+import { ClickHouseError } from "@clickhouse/client"
 import { asc, eq } from "drizzle-orm"
 
 import { withOrgDbContext } from "../../db/client.js"
@@ -191,10 +192,8 @@ const otherKind = (word: string) =>
   )
 
 /**
- * The content of one Workspace. A file with a kind always counts, also with
- * no folder. A README or another file with no folder and no known kind, and
- * the other files of a connector, count only when there is nothing else:
- * almost each Workspace has one, and "files" does not say what is in it.
+ * The content of one Workspace. The other files of a connector, for example
+ * its teams, count only when there is nothing else.
  */
 function workspaceContent(
   folders: ReadonlyArray<{ folder: string; word: string }>,
@@ -203,8 +202,8 @@ function workspaceContent(
     // A dot folder is for tools.
     ({ folder, word }) => word !== "source" && !folder.startsWith("."),
   )
-  const named = files.flatMap(({ folder, word }) =>
-    folder || word ? (contentOf(folder, word) ?? []) : [],
+  const named = files.flatMap(
+    ({ folder, word }) => contentOf(folder, word) ?? [],
   )
   const general = otherKind("files")
   return named.length === 0 && files.length > 0 && general
@@ -316,6 +315,8 @@ export async function loadOrgContent(
     getLogger().warn("Could not read the content folders", {
       step: "mcp.searchable_content",
       errorType: readErrorType(error),
+      // For example `SYNTAX_ERROR`. The message can quote a folder name.
+      errorName: error instanceof ClickHouseError ? error.type : undefined,
     })
     return slugsOnly(false)
   }

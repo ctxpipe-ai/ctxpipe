@@ -199,7 +199,7 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
         "slack/channels/C0EVIL/threads/2026/01/1.1/thread.md": "Thread",
         "confluence/WIKI/parent/home--1.md": "Home",
         "knowledge/services/api.md": { title: "API", kind: "Service" },
-        // Not content: a source file, a dot folder, a file with no folder.
+        // Not content: a source file and a dot folder.
         "sources/linear/eng.md": { title: "eng", kind: "Source" },
         ".github/notes.md": "Notes",
         // Search has no passage of this file.
@@ -218,13 +218,13 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
     })
 
     const first = await connect(seed.orgApiKey)
-    const sentence = `Search the Linear issues (teams ENG), GitHub pull requests and issues (2 repositories), Slack threads (#eng), Confluence pages (spaces WIKI) and knowledge files of ${seed.orgSlug}.`
+    const sentence = `Search the Linear issues (teams ENG), GitHub pull requests and issues (2 repositories), Slack threads (#eng), Confluence pages (spaces WIKI), knowledge files and other files of ${seed.orgSlug}.`
     expect(first.instructions.slice(0, INSTRUCTIONS_HEAD_CHARS)).toContain(
       sentence,
     )
     expect(first.description.startsWith(sentence)).toBe(true)
     expect(first.instructions).toContain(
-      `\n- ${seed.orgSlug}: payments (Linear, GitHub, Slack, Confluence, knowledge)`,
+      `\n- ${seed.orgSlug}: payments (Linear, GitHub, Slack, Confluence, knowledge, other)`,
     )
     expect(JSON.stringify(first)).not.toMatch(/OPS|EMPTY|SECRET|Notion|evil/)
 
@@ -263,7 +263,7 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
     ["other files", { "decisions.md": "Decisions" }],
     ["other files", { "linear/teams/ENG/cycles/1.md": kindOf("Cycle") }],
     [
-      "Notion docs and other decisions",
+      "Notion docs and other decisions and files",
       {
         "notion/pages/a/index.md": "A page",
         "use-postgres.md": kindOf("Decision"),
