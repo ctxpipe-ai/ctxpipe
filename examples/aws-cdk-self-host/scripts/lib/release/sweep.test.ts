@@ -20,6 +20,7 @@ import { SESv2Client } from "@aws-sdk/client-sesv2"
 import { HttpResponse, http } from "msw"
 
 import { clientConfig } from "../aws"
+import recorded from "../recorded-compute.json"
 import type { StackInventory } from "../stack"
 import { setupFetchMocks } from "../test-msw"
 import { deleteRecordsUnder, sweep } from "./sweep"
@@ -28,6 +29,12 @@ import { deleteRecordsUnder, sweep } from "./sweep"
  * A fake account at the HTTP level. Each API answers from `account` below;
  * an empty account answers empty lists. The sweep must name each resource
  * of the run that is left, and no resource of another run.
+ *
+ * Hand-written: the resources in `account`. They are what a failed teardown
+ * leaves, and a healthy stack does not show that state. An instance is a
+ * changed copy (its id) of an instance that EC2 returned for a live stack
+ * (recorded-compute.json, see compute.test.ts): a Managed Instance of ECS, or
+ * the host of the knowledge store.
  */
 
 const region = "us-east-1"
@@ -98,6 +105,21 @@ const filterValues = (form: URLSearchParams, name: string) => {
     .filter(([key]) => key.startsWith(prefix))
     .map(([, value]) => value)
 }
+/** The recorded reservations of the live stack, each with one instance. */
+const reservations = (
+  recorded.calls.find((call) => call.request.includes("Name=vpc-id"))?.body ??
+  ""
+)
+  .replace(/<\/reservationSet>[\s\S]*$/, "")
+  .split(/(?=<item>\s*<reservationId>)/)
+  .slice(1)
+const instanceXml = (id: string, managed = false) => {
+  const copy = reservations.find(
+    (r) => r.includes("<managed>true</managed>") === managed,
+  )
+  if (!copy) throw new Error("no recorded instance")
+  return copy.replace(/<instanceId>[^<]*</, `<instanceId>${id}<`)
+}
 /** As in EC2: a managed resource is hidden unless the call asks for it. */
 const visible = <T extends { managed?: boolean }>(
   form: URLSearchParams,
@@ -154,10 +176,7 @@ const server = setupFetchMocks(
               profiles?.includes(`*:instance-profile/${i.profile}`) ||
               vpcs?.includes(i.vpc),
           )
-          .map(
-            (i) =>
-              `<item><instancesSet><item><instanceId>${i.id}</instanceId><instanceState><name>running</name></instanceState></item></instancesSet></item>`,
-          )
+          .map((i) => instanceXml(i.id, i.managed))
           .join("")}</reservationSet>`,
       )
     }

@@ -13,101 +13,61 @@ import { HttpResponse, http } from "msw"
 
 import { clientConfig } from "./aws"
 import { runningInClusters, stackInstances } from "./compute"
+import recorded from "./recorded-compute.json"
 import { setupFetchMocks } from "./test-msw"
 
-/* A fake EC2 and ECS at the HTTP level, which answer from the state below. */
+/*
+ * MSW replays the answers of EC2 and ECS from recorded-compute.json. They are
+ * the answers that compute.ts got from a live stack with a running agent task
+ * (2026-12-22, `@ctxpipe/aws-cdk` before 4.0.0), and the answer for a cluster
+ * name that does not exist. The account, the ids, the addresses, the stack
+ * name and the tag of the run are replaced; the rest is as AWS sent it. Each
+ * request gets the answer of the same request, so a call with another filter,
+ * or without the Managed Instances, has no answer and fails. A test changes
+ * an answer only for a state that the live stack did not show, and says so.
+ */
+
+type Answer = {
+  request: string
+  status: number
+  contentType: string
+  body: string
+}
 
 const region = "us-east-1"
-const cluster = (name: string) =>
-  `arn:aws:ecs:${region}:111111111111:cluster/${name}`
-const task = (name: string, id: string) =>
-  `arn:aws:ecs:${region}:111111111111:task/${name}/${id}`
+const [agentCluster = "", serviceCluster = ""] = recorded.clusters
+/** The changed answers of a test; they win over the recorded ones. */
+let changed: Answer[] = []
 
-const instances = [
-  // ECS manages it: EC2 names it only when the call asks for it.
-  { id: "i-agents", profile: "E2E-Agents", vpc: "vpc-customer", managed: true },
-  { id: "i-host", profile: "E2E-Host", vpc: "vpc-live" },
-  { id: "i-other", profile: "E2E-Agents-Other", vpc: "vpc-customer" },
-  { id: "i-gone", profile: "E2E-Agents", vpc: "vpc-live", state: "terminated" },
-]
-/** The clusters that exist; each other one is gone. */
-let clusters: Record<
-  string,
-  { services: { name: string; desired: number }[]; tasks: string[] }
-> = {}
-let denied = false
+const answerOf = (request: string): Answer => {
+  const answer = [...changed, ...recorded.calls].find(
+    (a) => a.request === request,
+  )
+  if (!answer) throw new Error(`no recorded answer of ${request}`)
+  return answer
+}
+/** The recorded answer of the one ECS request that starts with `start`. */
+const recordedEcs = (start: string): Answer => {
+  const answer = recorded.calls.find((a) => a.request.startsWith(start))
+  if (!answer) throw new Error(`no recorded answer of ${start}`)
+  return answer
+}
+const listTasks = (cluster: string) =>
+  recordedEcs(`ListTasks ${JSON.stringify({ cluster }).slice(0, -1)}`)
 
 const server = setupFetchMocks(
-  http.post(`https://ec2.${region}.amazonaws.com/`, async ({ request }) => {
-    const form = new URLSearchParams(await request.text())
-    expect(form.get("Action")).toBe("DescribeInstances")
-    const values = (name: string) => {
-      const key = [...form.entries()].find(([, value]) => value === name)?.[0]
-      return key
-        ? [...form.entries()]
-            .filter(([k]) => k.startsWith(key.replace(/Name$/, "Value.")))
-            .map(([, value]) => value)
-        : undefined
-    }
-    // As in AWS: an instance must match each filter.
-    const profiles = values("iam-instance-profile.arn")
-    const vpcs = values("vpc-id")
-    const states = values("instance-state-name")
-    const found = instances.filter(
-      (i) =>
-        (!i.managed || form.get("IncludeManagedResources") === "true") &&
-        (!profiles || profiles.includes(`*:instance-profile/${i.profile}`)) &&
-        (!vpcs || vpcs.includes(i.vpc)) &&
-        (!states || states.includes(i.state ?? "running")),
-    )
-    return new HttpResponse(
-      `<?xml version="1.0" encoding="UTF-8"?><DescribeInstancesResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><reservationSet>${found
-        .map(
-          (i) =>
-            `<item><instancesSet><item><instanceId>${i.id}</instanceId></item></instancesSet></item>`,
-        )
-        .join("")}</reservationSet></DescribeInstancesResponse>`,
-      { headers: { "content-type": "text/xml" } },
-    )
-  }),
-  http.post(`https://ecs.${region}.amazonaws.com/`, async ({ request }) => {
-    const action = request.headers.get("x-amz-target")?.split(".")[1]
-    const body = (await request.json()) as {
-      cluster: string
-      nextToken?: string
-      desiredStatus?: string
-    }
-    const error = (type: string) =>
-      HttpResponse.json(
-        { __type: type, message: type },
-        { status: 400, headers: { "x-amzn-errortype": type } },
-      )
-    if (denied) return error("AccessDeniedException")
-    const state = clusters[body.cluster]
-    if (!state) return error("ClusterNotFoundException")
-    if (action === "ListServices")
-      return HttpResponse.json({
-        serviceArns: state.services.map((s) => s.name),
+  http.post(
+    new RegExp(`^https://(ec2|ecs)\\.${region}\\.amazonaws\\.com/$`),
+    async ({ request }) => {
+      const action = request.headers.get("x-amz-target")?.split(".")[1]
+      const body = await request.text()
+      const answer = answerOf(action ? `${action} ${body}` : body)
+      return new HttpResponse(answer.body, {
+        status: answer.status,
+        headers: { "content-type": answer.contentType },
       })
-    if (action === "DescribeServices")
-      return HttpResponse.json({
-        services: state.services.map((s) => ({
-          serviceName: s.name,
-          desiredCount: s.desired,
-          runningCount: s.desired,
-        })),
-      })
-    if (action === "ListTasks") {
-      expect(body.desiredStatus).toBe("RUNNING")
-      // One task on each page.
-      const at = Number(body.nextToken ?? 0)
-      return HttpResponse.json({
-        taskArns: state.tasks.slice(at, at + 1),
-        ...(at + 1 < state.tasks.length && { nextToken: String(at + 1) }),
-      })
-    }
-    throw new Error(`unexpected ECS action ${action}`)
-  }),
+    },
+  ),
 )
 
 const previous = { ...process.env }
@@ -119,8 +79,7 @@ beforeAll(() => {
   server.enable()
 })
 beforeEach(() => {
-  clusters = {}
-  denied = false
+  changed = []
 })
 afterAll(() => {
   server.disable()
@@ -135,52 +94,97 @@ describe("the compute that a stack delete left", () => {
       .map((instance) => instance.InstanceId)
       .sort()
 
-  test("finds an instance of the agent tasks by its profile, also in a VPC of the customer", async () => {
-    expect(await ids(["E2E-Agents"], [])).toEqual(["i-agents"])
+  test("finds the Managed Instances of the agent tasks by their profile, also when the VPC is not of the stack", async () => {
+    expect(await ids([recorded.agentTasksProfile], [])).toEqual([
+      "i-00000000000000001",
+      "i-00000000000000002",
+    ])
   })
 
-  test("finds each instance in a VPC of the stack, once, and no instance that is gone", async () => {
-    expect(await ids(["E2E-Agents", "E2E-Host"], ["vpc-live"])).toEqual([
-      "i-agents",
-      "i-host",
-    ])
+  test("finds each instance of the stack once, by its profile and by the VPC", async () => {
+    const each = [
+      "i-00000000000000001",
+      "i-00000000000000002",
+      "i-00000000000000003",
+    ]
+    const { instanceProfileNames, vpcIds } = recorded
+    expect(await ids(instanceProfileNames, vpcIds)).toEqual(each)
+    expect(await ids(instanceProfileNames, [])).toEqual(each)
+    expect(await ids([], vpcIds)).toEqual(each)
   })
 
   test("asks for nothing when the stack had neither", async () => {
     expect(await ids([], [])).toEqual([])
   })
 
-  test("names each service and each agent task that still runs, and accepts a cluster that is gone", async () => {
-    clusters = {
-      [cluster("services")]: {
-        services: [
-          { name: "backend", desired: 1 },
-          { name: "drained", desired: 0 },
-        ],
-        tasks: [],
-      },
-      [cluster("agents")]: {
-        services: [],
-        tasks: [task("agents", "1"), task("agents", "2")],
-      },
-    }
-    expect(
-      await runningInClusters(ecs, [
-        cluster("gone"),
-        cluster("services"),
-        cluster("agents"),
-      ]),
-    ).toEqual([
-      "ECS service: backend (desired=1, running=1)",
-      `ECS task: ${task("agents", "1")}`,
-      `ECS task: ${task("agents", "2")}`,
+  test("names each service and each task that still runs, and accepts a cluster that is gone", async () => {
+    const left = await runningInClusters(ecs, [
+      "no-such-cluster",
+      ...recorded.clusters,
     ])
+    expect(
+      left.filter((line) => line.includes(`task/${agentCluster}/`)),
+    ).toEqual([expect.stringMatching(/^ECS task: arn:aws:ecs:/)])
+    expect(left.filter((line) => line.startsWith("ECS service: "))).toEqual(
+      ["Ui", "AgentVault", "Backend", "Codesearch", "Worker"].map((name) =>
+        expect.stringMatching(
+          new RegExp(`${name}Service\\S* \\(desired=1, running=1\\)$`),
+        ),
+      ),
+    )
+    expect(
+      left.filter((line) => line.includes(`task/${serviceCluster}/`)),
+    ).toHaveLength(5)
+    expect(left).toHaveLength(11)
+  })
+
+  test("does not name a service that is at zero", async () => {
+    // Hand-written: each live service ran one task.
+    const live = recordedEcs("DescribeServices")
+    const body = JSON.parse(live.body) as {
+      services: { desiredCount: number; runningCount: number }[]
+    }
+    Object.assign(body.services[0] ?? {}, { desiredCount: 0, runningCount: 0 })
+    changed = [{ ...live, body: JSON.stringify(body) }]
+    const left = await runningInClusters(ecs, [serviceCluster])
+    expect(
+      left.filter((line) => line.startsWith("ECS service: ")),
+    ).toHaveLength(4)
+    expect(left.join()).not.toContain("UiService")
+  })
+
+  test("reads each page of the tasks", async () => {
+    // Hand-written: the live answer had one page. The second page is the
+    // recorded answer of the other cluster.
+    const first = listTasks(agentCluster)
+    const nextToken = "page-2"
+    changed = [
+      {
+        ...first,
+        body: JSON.stringify({ ...JSON.parse(first.body), nextToken }),
+      },
+      {
+        ...listTasks(serviceCluster),
+        request: `ListTasks ${JSON.stringify({ cluster: agentCluster, nextToken, desiredStatus: "RUNNING" })}`,
+      },
+    ]
+    expect(await runningInClusters(ecs, [agentCluster])).toHaveLength(6)
   })
 
   test("fails for each other error, in place of a clean result", async () => {
-    denied = true
-    await expect(runningInClusters(ecs, [cluster("agents")])).rejects.toThrow(
-      "AccessDeniedException",
+    // Hand-written: the live session could read.
+    changed = [
+      {
+        ...recordedEcs(`ListServices {"cluster":"${agentCluster}"`),
+        status: 400,
+        body: JSON.stringify({
+          __type: "AccessDeniedException",
+          message: "not authorized: ecs:ListServices",
+        }),
+      },
+    ]
+    await expect(runningInClusters(ecs, [agentCluster])).rejects.toThrow(
+      "not authorized",
     )
   })
 })
