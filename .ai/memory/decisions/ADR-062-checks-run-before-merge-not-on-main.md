@@ -36,6 +36,10 @@ The product owner decided this on 2026-11-10 ([CTX-1246](https://linear.app/ctxp
 - **Only keyed checks.** A check with `cacheable: false` or a stochastic check has no key; an incremental nightly run does not run it, and the selection picks it by its static layers. Thus an incremental run builds no image; a full run (by hand, or each 7 days) builds every image.
 - The `ci` class stores only what the nightly run ran.
 
+### Revision 2026-12-22: an image build has a key
+
+The CTO on 2026-12-22 ([CTX-2246](https://linear.app/ctxpipe/issue/CTX-2246)): "the CI role is solely to verify this has happened and should be 100% cache hit". Each base image has a digest now, so an image check has a cache key with each file that its Dockerfile copies, and the pass of an agent host counts in CI. An incremental nightly run still builds no image: the Production build job writes no result record, so the Nightly plan job leaves its lanes out.
+
 ### Revision 2026-11-16: a pull request job outside the gate states its reason
 
 The product owner decided this on 2026-11-16. A workflow (PR #679) built the preview images on each push of each pull request, outside the merge gate, for about $7 a day. No rule stopped it. Thus [`scripts/ci/check-ci-jobs.mjs`](../../../scripts/ci/check-ci-jobs.mjs), a cacheable check that the Merge gate job also runs on each pull request ([`scripts/checks/README.md`](../../../scripts/checks/README.md), Jobs outside the merge gate), enforces these rules:
