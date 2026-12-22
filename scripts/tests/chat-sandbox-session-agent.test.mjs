@@ -194,6 +194,7 @@ test("parseConfig is strict", () => {
     proxyUrl: "http://session@vault:14322",
     proxyCaPem: CA,
     channelUrl: "http://backend:14330/sandbox-channel/v1",
+    channelProxyUrl: "http://channel@vault:14322",
   }
   assert.deepEqual(parseConfig(JSON.stringify(config)), config)
   for (const bad of [
@@ -203,6 +204,8 @@ test("parseConfig is strict", () => {
     { ...config, channelUrl: "http://user@backend:14330/x" },
     { ...config, channelUrl: "http://backend:14330/x?q=1" },
     { ...config, proxyCaPem: "not a certificate" },
+    { ...config, channelProxyUrl: "http://vault:14322" },
+    { ...config, channelProxyUrl: undefined },
   ])
     assert.equal(parseConfig(JSON.stringify(bad)), undefined)
   assert.equal(parseConfig("x".repeat(17 * 1024)), undefined)
@@ -224,18 +227,21 @@ test("the agent waits for its claim, puts the start marker, runs commands and HT
     while (s3.bucket.configGets < 2)
       await new Promise((r) => setTimeout(r, 100))
     assert.equal(channel.channel.polls, 0)
+    // The commands get the proxy of the run vault; only the agent has the
+    // proxy of the channel vault.
+    const turnProxy = "http://turn@127.0.0.1:9"
     s3.bucket.config = JSON.stringify({
       version: 1,
-      proxyUrl: proxy.url,
+      proxyUrl: turnProxy,
       proxyCaPem: CA,
       channelUrl: channel.url,
+      channelProxyUrl: proxy.url,
     })
     channel.channel.queued.push([
       {
         id: id(1),
         type: "exec",
-        script:
-          'echo "out $HTTPS_PROXY $SSL_CERT_FILE"; echo err >&2; cat; test -z "$AGENT_CONFIG_URL" && exit 7',
+        script: `echo "out $HTTPS_PROXY $SSL_CERT_FILE"; echo err >&2; cat; env | grep -c '${new URL(proxy.url).username}@' ; test -z "$AGENT_CONFIG_URL" && exit 7`,
         stdin: Buffer.from("from stdin\n").toString("base64"),
       },
       {
@@ -252,7 +258,7 @@ test("the agent waits for its claim, puts the start marker, runs commands and HT
     assert.equal(exec[0].type, "started")
     assert.equal(
       decoded(exec, "stdout"),
-      `out ${proxy.url} /tmp/ctxpipe-proxy-ca.pem\nfrom stdin\n`,
+      `out ${turnProxy} /tmp/ctxpipe-proxy-ca.pem\nfrom stdin\n0\n`,
     )
     assert.equal(decoded(exec, "stderr"), "err\n")
     assert.deepEqual(exec.at(-1), { id: id(1), type: "exit", code: 7 })
@@ -308,6 +314,7 @@ test("a signal reaches the process group of a command, and a cancel stops an HTT
       proxyUrl: proxy.url,
       proxyCaPem: CA,
       channelUrl: channel.url,
+      channelProxyUrl: proxy.url,
     })
     const exited = sessionAgent(s3.env())
     channel.channel.queued.push([
@@ -357,6 +364,7 @@ test("the agent sends at most 1,000 events in one POST, and ends when the channe
       proxyUrl: proxy.url,
       proxyCaPem: CA,
       channelUrl: channel.url,
+      channelProxyUrl: proxy.url,
     })
     const exited = sessionAgent(s3.env())
     // Each unknown command gives one error event at once.
@@ -391,6 +399,7 @@ test("a start marker that is already there gives exit code 3, and no channel req
       proxyUrl: "http://s@127.0.0.1:9",
       proxyCaPem: CA,
       channelUrl: channel.url,
+      channelProxyUrl: "http://s@127.0.0.1:9",
     })
     assert.equal(await sessionAgent(s3.env()), EXIT.startMarkerTaken)
     assert.equal(channel.channel.polls, 0)
@@ -421,6 +430,7 @@ test("a config that fails the strict parse gives exit code 4 and puts no start m
       proxyUrl: "http://s@vault:1",
       proxyCaPem: CA,
       channelUrl: "http://backend:1/c",
+      channelProxyUrl: "http://c@vault:1",
       repository: "acme/repo",
     })
     assert.equal(await sessionAgent(s3.env()), EXIT.configMissing)
@@ -439,6 +449,7 @@ test("a start marker PUT whose answer is lost gives exit code 4, not 3, and the 
       proxyUrl: "http://s@127.0.0.1:9",
       proxyCaPem: CA,
       channelUrl: "http://127.0.0.1:9/c",
+      channelProxyUrl: "http://s@127.0.0.1:9",
     })
     assert.equal(await sessionAgent(s3.env()), EXIT.configMissing)
     assert.deepEqual(s3.bucket.markerPuts, ["*"])

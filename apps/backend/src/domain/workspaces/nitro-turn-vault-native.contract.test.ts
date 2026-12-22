@@ -10,25 +10,19 @@ const image = workspaceChatDockerImage()
 
 describe("the session vault of a nitro task across turns", () => {
   it(
-    "refuses in turn 2 a host that turn 1 allowed, and keeps the channel rule",
+    "refuses in turn 2 a host that turn 1 allowed, and holds no rule after a turn",
     { timeout: 240_000 },
     async () => {
       await withAgentVault({ image, closed: true }, async (fixture) => {
         const base = `http://${fixture.upstream}:8080`
         const sessionId = crypto.randomUUID()
-        // As `nitroChannel.open` makes it: the session vault, with no rule
-        // but the channel, and deny for each other host.
+        // As `openSession` makes it: the session vault, with no rule, and
+        // deny for each host.
         const session = await openRunVault({
           access: fixture.access,
           runKey: sessionId,
           ttlSeconds: 600,
-          rules: [
-            bearerUrlRule(
-              "sandbox-channel",
-              `${base}/echo/channel`,
-              "channel-token",
-            ),
-          ],
+          rules: [],
           unmatchedHosts: "deny",
         })
         const turn = () =>
@@ -60,10 +54,7 @@ echo "== first"
 ${code("/echo/first")}
 echo
 echo "== second"
-${code("/echo/second")}
-echo
-echo "== channel"
-curl -sS -m 20 ${base}/echo/channel`,
+${code("/echo/second")}`,
           )
         const sections = (stdout: string) =>
           Object.fromEntries(
@@ -95,16 +86,9 @@ curl -sS -m 20 ${base}/echo/channel`,
           // The rule of turn 1 is gone; the rule of turn 2 works.
           expect(after.first).toBe("403")
           expect(after.second).toBe("200")
-          // The channel rule stayed, with its credential.
-          expect(JSON.parse(after.channel ?? "{}").headers?.authorization).toBe(
-            "Bearer channel-token",
-          )
           await second.close()
           const ended = sections((await probe()).stdout)
           expect(ended.second).toBe("403")
-          expect(JSON.parse(ended.channel ?? "{}").headers?.authorization).toBe(
-            "Bearer channel-token",
-          )
         } finally {
           await session.close()
         }
