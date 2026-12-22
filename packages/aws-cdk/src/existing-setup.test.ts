@@ -331,6 +331,27 @@ describe("the other inputs", () => {
     ])
   })
 
+  it("admits the NAT gateway of a new VPC with allowedCidrs, because ingestion calls the app domain through it", () => {
+    const { template } = synth((stack) => ({
+      ...external(stack, {
+        loadBalancer: { allowedCidrs: ["203.0.113.0/24"] },
+      }),
+      network: undefined,
+    }))
+    const nat = Object.keys(template.findResources("AWS::EC2::EIP"))
+    expect(nat).toHaveLength(1)
+    template.hasResourceProperties("AWS::EC2::SecurityGroup", {
+      GroupDescription: Match.stringLikeRegexp("Alb"),
+      SecurityGroupIngress: Match.arrayWith([
+        Match.objectLike({
+          CidrIp: { "Fn::Join": ["", [{ Ref: nat[0] }, "/32"]] },
+          FromPort: 443,
+          ToPort: 443,
+        }),
+      ]),
+    })
+  })
+
   it("adds no ingress rule to a load balancer security group of the customer", () => {
     const { template } = synth((stack) =>
       external(stack, {

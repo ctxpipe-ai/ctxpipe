@@ -132,6 +132,19 @@ export class NetworkingConstruct extends Construct {
           `Allow ${port} from ${peer.uniqueId}`,
         )
 
+    // Ingestion calls the app domain through the NAT gateway. In a VPC of the
+    // customer, the customer admits its address.
+    if (peers && !props.network)
+      for (const subnet of vpc.publicSubnets) {
+        const address = subnet.node.tryFindChild("EIP")
+        if (address instanceof ec2.CfnEIP)
+          alb.connections.allowFrom(
+            ec2.Peer.ipv4(`${address.ref}/32`),
+            ec2.Port.tcp(443),
+            "Ingestion through the NAT gateway",
+          )
+      }
+
     const httpListener = alb.addListener("HttpListener", {
       port: 80,
       open: listenersOpen,

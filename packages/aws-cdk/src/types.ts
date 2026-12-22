@@ -191,8 +191,9 @@ export interface CtxPipeEmailProps {
 
 /**
  * Who can reach the public load balancer. Ingestion calls the app domain from
- * the NAT gateways of the private subnets, so admit the public address of each
- * one, also in a proxy in front of the stack.
+ * the NAT gateways of the private subnets. With `allowedCidrs` and a new VPC,
+ * the stack admits them. Else admit the public address of each one, also in a
+ * proxy in front of the stack.
  */
 export interface CtxPipeLoadBalancerProps {
   /**
