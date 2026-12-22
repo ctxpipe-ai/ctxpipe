@@ -2302,11 +2302,12 @@ jobs:
   # results). It runs only the selector release of the
   # select job, after it checks the pinned SHA-256 again, on a checkout
   # without credentials. It runs no package manager and no repository script.
-  # It makes no cache lookup of passes (the select job did that), so a check
-  # that only it selects runs. When it fails, the job fails, the plan keeps
+  # The select job looked up the passes of its own selection, so this job looks
+  # up only the passes of the checks that it adds. Such a check runs when it
+  # has no pass or when that lookup fails. When the stage fails, the job fails, the plan keeps
   # the deterministic selection, and the gate fails with the cause (ADR-064).
   merge-gate-llm:
-    timeout-minutes: 5
+    timeout-minutes: 8
     name: Merge gate LLM selection
     needs: [merge-gate-manifest, merge-gate-select]
     # !cancelled(): the Nightly change job is skipped on a PR (see the select job).
@@ -2452,6 +2453,43 @@ jobs:
           # agent host stored for the same prompt. Each writer is the first 16 hex characters of
           # the SHA-256 of its `aws:userid` (factory store.rs `writer_hash`), never the raw name.
           jq -c '.llm | {provider, fallback, cached, latencyMs, usage, kept: (.kept | length), dropped: (.dropped | length), added: (.added | length)}' "$out/llm-selection.json"
+      # The select job made its lookup before this job, so a check that only
+      # the LLM stage selected has none. The same release keys these checks
+      # with the same rules, manifest, trace and toolchain record, and looks
+      # up their passes: a pass that the author's `factory check` stored
+      # counts here too (scripts/checks/README.md, Merge gate). When this step
+      # fails, these checks run.
+      - name: Look up the passes of the checks that the LLM stage added
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/cache
+        run: |
+          out="$RUNNER_TEMP/out"
+          echo "the lookup of the added checks did not finish in 2 minutes" > "$out/added-lookup-cause.txt"
+          jq -r --slurpfile select "$RUNNER_TEMP/selection/selection.json" \
+            '([.selected[].id] - [$select[0].selected[].id])[]' "$out/llm-selection.json" > "$RUNNER_TEMP/added.txt"
+          if [ ! -s "$RUNNER_TEMP/added.txt" ]; then
+            rm "$out/added-lookup-cause.txt"
+            exit 0
+          fi
+          trace=()
+          [ ! -f "$RUNNER_TEMP/selection/trace.json.gz" ] || trace=(--trace "$RUNNER_TEMP/selection/trace.json.gz")
+          code=0
+          "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
+            --manifest "$RUNNER_TEMP/inputs/manifest.json" \
+            --toolchain "$RUNNER_TEMP/inputs/toolchain.json" "${trace[@]}" \
+            --added "$RUNNER_TEMP/added.txt" \
+            --include-stochastic --cache-only --llm-provider none --json > "$RUNNER_TEMP/added-raw.json" || code=$?
+          if [ "$code" -gt 1 ]; then
+            echo "the lookup of the added checks failed with exit code $code" > "$out/added-lookup-cause.txt"
+            exit 1
+          fi
+          echo "the lookup of the added checks did not parse" > "$out/added-lookup-cause.txt"
+          # The record is public: it keeps no self-reported writer of a hit.
+          head -n 1 "$RUNNER_TEMP/added-raw.json" | jq -c 'del(.cache.hits[]?.provenance.who)' > "$RUNNER_TEMP/added-lookup.json"
+          mv "$RUNNER_TEMP/added-lookup.json" "$out/added-lookup.json"
+          rm "$out/added-lookup-cause.txt"
       - name: Preserve the LLM selection
         id: preserve
         if: always()
