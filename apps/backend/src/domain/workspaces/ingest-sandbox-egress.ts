@@ -197,9 +197,10 @@ export function revokeIngestGitTokens(input: {
  * the host name again when it connects. The backend checks the host before it makes the rule (`shardRepositories`):
  * on self-host too, it refuses a host that resolves to a cloud metadata or
  * link-local address. A DNS answer that changes after that check is not
- * covered here. On a hosted sandbox, the vault writer gives each rule
- * except the callback rules port 443, so a changed answer cannot reach the
- * backend's callback ports (`hostedRules` in `agent-vault.ts`).
+ * covered here. When ctxpipe runs the sandboxes (not on self-host), the
+ * vault writer gives each rule except the callback rules port 443, so a
+ * changed answer cannot reach the backend's callback ports (`hostedRules`
+ * in `agent-vault.ts`).
  */
 export function ingestCredentialRules(
   egress: IngestEgress,

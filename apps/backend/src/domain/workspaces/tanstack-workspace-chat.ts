@@ -29,6 +29,7 @@ import { localProcessSandbox } from "@tanstack/ai-sandbox-local-process"
 import { eq } from "drizzle-orm"
 
 import { parseEnv } from "../../config/env.js"
+import { isSelfHost } from "../../config/self-host.js"
 import { getSystemDb } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
 import { DOCS_URL } from "../../lib/docs-url.js"
@@ -1362,12 +1363,14 @@ async function buildWorkspaceChatSandbox(
       error: error instanceof Error ? error.message : String(error),
     }
   }
-  // A hosted sandbox (AgentCore, nitro) reaches only the hosts of its
-  // vault's rules (ADR-049 amendment): GitHub needs a connection that mints
-  // the token.
+  // On hosted, a sandbox reaches only the hosts of its vault's rules (ADR-049
+  // amendment): GitHub needs a connection that mints the token. On
+  // self-host, the vault gets a rule for the repository of a Workspace with
+  // no connection (`nitroTurnVault`).
   const hosted = isHostedProvider(selectedProvider)
   if (
     hosted &&
+    !isSelfHost(process.env) &&
     (!githubRepoFullNameFromWorkspaceUrl(desiredUrl) ||
       !input.githubConnectionId)
   )
@@ -1377,7 +1380,8 @@ async function buildWorkspaceChatSandbox(
       error:
         "Hosted sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
     }
-  // A hosted session reaches the backend only by its private name.
+  // An AgentCore or nitro session reaches the backend only by its private
+  // name.
   if (hosted && !callbackHost)
     return {
       ok: false as const,

@@ -7,6 +7,7 @@ import { repositories } from "../../db/schema/repositories.js"
 import { getWorkspaceGithubReadToken } from "../../models/github-installation.js"
 import { listServedRepositoryPins } from "../../models/workspace-source-state.js"
 import { log } from "../../observability/logger.js"
+import { resolvePlainGitRemote } from "../../services/git/plain-git-remote.js"
 import {
   type AgentVaultAccess,
   AgentVaultUnavailableError,
@@ -17,9 +18,13 @@ import {
   setRunVaultRules,
 } from "./agent-vault.js"
 import { GITHUB_PENDING_GUARD } from "./chat-runtime.js"
+import { originUrlWithoutCredentials } from "./clone-credentials.js"
 import type { WorkspaceRevision } from "./revision.js"
 import { recordedRunGitToken, revokeRunGitTokens } from "./run-git-tokens.js"
-import { githubCredentialRules } from "./sandbox-credential-rules.js"
+import {
+  githubCredentialRules,
+  plainGitFetchRules,
+} from "./sandbox-credential-rules.js"
 import { wrapSandboxHandles } from "./sandbox-process-guards.js"
 
 /** The `owner/name` of an exact HTTPS GitHub repository URL. */
@@ -225,6 +230,10 @@ export async function openDockerRunVault(input: {
  * `endRules` replaces them with none. The session vault never holds the
  * channel rule. Before `bind`, the rules wait in this object. The GitHub rules come on first use, as in a lazy
  * {@link openDockerRunVault}.
+ *
+ * On self-host, a Workspace can be a plain git repository, or a public
+ * GitHub repository with no connection. `bind` then adds the rules that
+ * fetch this one repository, with no credential.
  */
 export function nitroTurnVault(input: {
   orgId: string
@@ -280,6 +289,9 @@ export function nitroTurnVault(input: {
     bind: async (id) => {
       // A turn that ended gives no rules to a session.
       if (ended) throw new Error("The turn ended before it had its sandbox")
+      if (access.hosted?.selfHost && !input.revision.remote.connectionId)
+        for (const rule of await workspaceFetchRules(input.revision))
+          rules.set(rule.name, rule)
       sessionId = id
       await write()
     },
@@ -294,6 +306,28 @@ export function nitroTurnVault(input: {
       await githubRules.revoke()
     },
   }
+}
+
+/**
+ * The rules that fetch the repository of a Workspace with no connection. The
+ * URL and its addresses pass the plain git policy of the deployment first. A
+ * Workspace URL can have lost its `.git`, and a git server redirects to the
+ * path with it, so both paths get rules.
+ */
+async function workspaceFetchRules(
+  revision: WorkspaceRevision,
+): Promise<RunVaultRule[]> {
+  const { host, port, path } = await resolvePlainGitRemote(
+    originUrlWithoutCredentials(revision.remote.url),
+  )
+  return [...new Set([path, `${path.replace(/\.git$/, "")}.git`])].flatMap(
+    (repositoryPath) =>
+      plainGitFetchRules({ host, path: repositoryPath }).map((rule) => ({
+        ...rule,
+        host: `${host}:${port}`,
+        authorization: null,
+      })),
+  )
 }
 
 /** See {@link nitroTurnVault}. */

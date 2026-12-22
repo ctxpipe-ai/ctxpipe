@@ -12,6 +12,7 @@ import {
 import { organizations } from "../../db/schema/auth.js"
 import { connections } from "../../db/schema/connections.js"
 import { generateObjectId } from "../../lib/id.js"
+import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
 import { agentVaultServices } from "../../test/agent-vault-services.js"
 import {
   type GithubTokenLog,
@@ -19,7 +20,7 @@ import {
   insertGithubConnection,
   stubGithubApp,
 } from "../../test/ingest-github.js"
-import { runVaultName } from "./agent-vault.js"
+import { agentVaultAccess, runVaultName } from "./agent-vault.js"
 import { nitroTurnVault } from "./docker-run-vault.js"
 import { bearerUrlRule } from "./sandbox-credential-rules.js"
 import { attachProviderSandbox } from "./sandbox-provider.js"
@@ -192,6 +193,62 @@ describe("the rules of a nitro turn in the session vault", () => {
       },
     ])
     await next.close()
+  })
+
+  it("fetches the repository of a Workspace with no connection on self-host, and only that one", async () => {
+    const restore = usePlainGitNetwork({
+      lookup: async () => [{ address: "10.20.64.5" }],
+    })
+    const hosts = async (url: string, selfHost?: string) => {
+      vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+      vi.stubEnv("CTXPIPE_SELF_HOST", selfHost)
+      const access = agentVaultAccess({
+        ...process.env,
+        AGENT_VAULT_ADDR: address,
+        AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+      })
+      if (!access) throw new Error("No access")
+      const turn = nitroTurnVault({
+        access,
+        orgId,
+        conversationId: crypto.randomUUID(),
+        label: `clone:${crypto.randomUUID()}`,
+        revision: {
+          workspaceId: "wks_nitro_wiring",
+          generation: 1,
+          remote: { url, connectionId: null },
+          defaultBranch: "main",
+          sha: "0".repeat(40),
+          access: "read",
+        },
+      })
+      await turn.bind("session-plain")
+      const written = lastWrite()?.hosts
+      await turn.close()
+      expect(lastWrite()?.hosts).toEqual([])
+      return written
+    }
+    try {
+      expect(await hosts("http://git.internal:8080/team/repo", "true")).toEqual(
+        [
+          "git.internal:8080/team/repo/info/refs",
+          "git.internal:8080/team/repo/git-upload-pack",
+          "git.internal:8080/team/repo.git/info/refs",
+          "git.internal:8080/team/repo.git/git-upload-pack",
+        ],
+      )
+      expect(await hosts("https://git.internal/team/repo.git", "true")).toEqual(
+        [
+          "git.internal:443/team/repo.git/info/refs",
+          "git.internal:443/team/repo.git/git-upload-pack",
+        ],
+      )
+      expect(await hosts("https://git.internal/team/repo.git")).toEqual([])
+    } finally {
+      restore()
+      vi.stubEnv("SANDBOX_PROVIDER", undefined)
+      vi.stubEnv("CTXPIPE_SELF_HOST", undefined)
+    }
   })
 
   it("ends a new session whose rules cannot be written: no task stays claimed with no owner", async () => {

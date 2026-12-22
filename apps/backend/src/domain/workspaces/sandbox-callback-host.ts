@@ -72,10 +72,10 @@ export function isOwnCallbackHost(
 }
 
 /**
- * True for a provider whose sandboxes run in a hosted VPC (AgentCore or
- * nitro): their run vaults must refuse each host that no rule names, they
- * reach the backend only through Agent Vault, and they need a GitHub
- * connection.
+ * True for a provider whose sandboxes run on AWS outside this host (AgentCore
+ * or nitro): their network is closed, and they reach the backend only through
+ * Agent Vault. It says where the sandboxes run, and not who runs ctxpipe:
+ * nitro also runs in the stack of a customer (`isSelfHost`).
  */
 export function isHostedProvider(
   provider: string | undefined,
