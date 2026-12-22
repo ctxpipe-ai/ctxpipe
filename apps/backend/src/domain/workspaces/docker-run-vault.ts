@@ -230,7 +230,8 @@ export async function openDockerRunVault(input: {
  *
  * On self-host, the vault also forwards the hosts that no rule names, as
  * with Docker, but only from `bind` to `endRules`: between two turns, a
- * process that a turn left reaches nothing.
+ * process that a turn left reaches nothing. When the vault cannot confirm
+ * that it is closed, `endSession` ends the session with its credentials.
  */
 export function nitroTurnVault(input: {
   orgId: string
@@ -238,6 +239,8 @@ export function nitroTurnVault(input: {
   label: string
   revision: WorkspaceRevision
   access: AgentVaultAccess
+  /** Ends the session: its vaults go first, and the sweep retries. */
+  endSession: (sessionId: string) => Promise<void>
 }): NitroTurnVault {
   const { access } = input
   const githubRules = runGithubRules(input)
@@ -246,7 +249,7 @@ export function nitroTurnVault(input: {
   let ended: Promise<void> | undefined
   // One write at a time, in order, so that the last write holds each rule.
   let writes: Promise<void> = Promise.resolve()
-  const write = () => {
+  const write = (unmatchedHosts?: "passthrough" | "deny") => {
     const session = sessionId
     if (!session) return Promise.resolve()
     const next = writes.then(async () => {
@@ -255,11 +258,11 @@ export function nitroTurnVault(input: {
         setRunVaultRules(access, session, [...rules.values()], {
           replace: true,
         }),
-        access.hosted?.selfHost
+        unmatchedHosts && access.hosted?.selfHost
           ? setUnmatchedHostPolicy(
               access,
               runVaultName(session),
-              ended ? "deny" : "passthrough",
+              unmatchedHosts,
             )
           : undefined,
       ])
@@ -280,12 +283,21 @@ export function nitroTurnVault(input: {
   const endRules = () => {
     ended ??= (async () => {
       rules.clear()
-      await write().catch((error: unknown) =>
+      try {
+        await write("deny")
+      } catch (error) {
         log.warn({
           step: "agent-vault-turn-close",
           message: `Closing the session vault of a turn failed: ${String(error)}`,
-        }),
-      )
+        })
+        if (sessionId && access.hosted?.selfHost)
+          await input.endSession(sessionId).catch((endError: unknown) =>
+            log.error({
+              step: "agent-vault-turn-end-session-failed",
+              error: endError,
+            }),
+          )
+      }
     })()
     return ended
   }
@@ -301,7 +313,7 @@ export function nitroTurnVault(input: {
       // A turn that ended gives no rules to a session.
       if (ended) throw new Error("The turn ended before it had its sandbox")
       sessionId = id
-      await write()
+      await write("passthrough")
     },
     endRules,
     close: async () => {

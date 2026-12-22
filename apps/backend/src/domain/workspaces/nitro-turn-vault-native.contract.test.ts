@@ -37,6 +37,7 @@ describe("the session vault of a nitro task across turns", () => {
                 lookup: async () => ["93.184.215.14"],
               },
             },
+            endSession: () => Promise.reject(new Error("not used")),
             orgId: "org_test",
             conversationId: sessionId,
             label: `clone:${crypto.randomUUID()}`,

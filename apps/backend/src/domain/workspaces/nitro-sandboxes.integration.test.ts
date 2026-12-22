@@ -1399,9 +1399,15 @@ describe("nitro sandbox provider (Postgres)", () => {
     )
 
     const [old] = await readyRows()
-    await startedBefore(old?.id, 11 * 60_000)
-    // The task keeps its place while its stop fails.
+    // The task keeps its place while its stop fails, also when its URLs end.
     stopTaskFails = true
+    await getSystemDb()
+      .update(agentSandboxPoolTasks)
+      .set({ urlExpiresAt: new Date(Date.now() + 9 * 60_000) })
+      .where(eq(agentSandboxPoolTasks.id, old?.id ?? ""))
+    await poolTick(nitroTarget())
+    expect(await readyRows()).toHaveLength(10)
+    await startedBefore(old?.id, 11 * 60_000)
     await sweep()
     expect(ecs.stopped).toEqual([])
     expect(await rows()).toHaveLength(10)

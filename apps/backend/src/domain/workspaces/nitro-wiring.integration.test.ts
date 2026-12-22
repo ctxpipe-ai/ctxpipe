@@ -1,5 +1,6 @@
 import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
 import { eq } from "drizzle-orm"
+import { HttpResponse, http } from "msw"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
@@ -30,7 +31,7 @@ const orgId = generateObjectId("org")
 const connectionId = generateObjectId("con")
 const log: GithubTokenLog = { minted: [], revoked: [], mintedPermissions: [] }
 const vault = agentVaultServices(address)
-useMswServer(
+const server = useMswServer(
   ...vault.handlers,
   ...githubTokenHandlers(log, (installationId) => `ghs_${installationId}`),
 )
@@ -123,6 +124,7 @@ const turnVault = (selfHost?: string) => {
     },
     orgId,
     conversationId: crypto.randomUUID(),
+    endSession: (id) => sessions.destroy({ id }),
     label: `clone:${crypto.randomUUID()}`,
     revision: {
       workspaceId: "wks_nitro_wiring",
@@ -211,17 +213,39 @@ describe("the rules of a nitro turn in the session vault", () => {
       vault.policies.length = 0
       const turn = turnVault(selfHost)
       await turn.bind("session-policy")
-      const during = vault.policies.at(-1)
+      await turn.addRules([
+        bearerUrlRule("tool-bridge", "http://backend.test:41234/two", "two"),
+      ])
+      const during = [...vault.policies]
       await turn.close()
-      return { during, after: vault.policies.at(-1) }
+      return { during, after: vault.policies.slice(during.length) }
     }
     const name = runVaultName("session-policy")
     expect(await run("true")).toEqual({
-      during: { vault: name, policy: "passthrough" },
-      after: { vault: name, policy: "deny" },
+      during: [{ vault: name, policy: "passthrough" }],
+      after: [{ vault: name, policy: "deny" }],
     })
     // Hosted: the session vault keeps the `deny` that it opened with.
-    expect(await run()).toEqual({ during: undefined, after: undefined })
+    expect(await run()).toEqual({ during: [], after: [] })
+  })
+
+  it("ends the session on self-host when its vault does not confirm that it is closed", async () => {
+    for (const [selfHost, ends] of [
+      ["true", ["destroy session-policy"]],
+      [undefined, []],
+    ] as const) {
+      const turn = turnVault(selfHost)
+      await turn.bind("session-policy")
+      events.length = 0
+      server.use(
+        http.patch(`${address}/v1/vaults/:name/settings`, () =>
+          HttpResponse.json({ error: "internal" }, { status: 500 }),
+        ),
+      )
+      await turn.close()
+      server.resetHandlers()
+      expect(events, selfHost).toEqual(ends)
+    }
   })
 
   it("ends a new session whose rules cannot be written: no task stays claimed with no owner", async () => {

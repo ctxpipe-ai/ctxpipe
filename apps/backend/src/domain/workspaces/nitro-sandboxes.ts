@@ -755,6 +755,7 @@ export async function poolTick(target: NitroTarget): Promise<void> {
     const task = tasks.get(row.taskArn)
     // A broker of the version that recorded no task definition starts the
     // latest revision of the family, also for the waits of this release.
+    // This goes after the first deploy with task definitions (CTX-2094).
     if (
       row.taskDefinition === null &&
       task?.taskDefinitionArn === target.taskDefinition
@@ -778,7 +779,13 @@ export async function poolTick(target: NitroTarget): Promise<void> {
         logPoolTaskEnded(row, "the task does not run", task)
         await stopTask(target, row.taskArn, "The pool task does not run")
       }
-    } else if (row.urlExpiresAt && row.urlExpiresAt.getTime() <= dueAt) {
+    } else if (
+      // The sweep stops a task of another release: it keeps the place of the
+      // task until ECS accepts the stop.
+      row.taskDefinition === target.taskDefinition &&
+      row.urlExpiresAt &&
+      row.urlExpiresAt.getTime() <= dueAt
+    ) {
       if (await deletePoolTask(row.id, "ready"))
         await stopTask(
           target,
