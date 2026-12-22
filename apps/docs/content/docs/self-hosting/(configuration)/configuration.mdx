@@ -264,9 +264,8 @@ resolved to a public address at the time when the backend wrote the rule.
 The backend uses the port to keep these rules away from the backend's ports:
 
 - Only a callback rule can use a port other than 443. A callback rule is a
-  model proxy, tool bridge, or command channel (nitro) rule that the
-  backend makes, and its host is
-  the backend's own callback name: `SANDBOX_CALLBACK_HOST`, or
+  model proxy, tool bridge, or command channel rule that the backend makes,
+  and its host is the backend's own callback name: `SANDBOX_CALLBACK_HOST`, or
   `ip-<a>-<b>-<c>-<d>.<SANDBOX_CALLBACK_DNS_SUFFIX>` for an address of the
   backend. Each other rule gets port 443.
 - The backend refuses each other rule that names another port, for example
