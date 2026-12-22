@@ -1,10 +1,11 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { parse as parseYaml } from "yaml"
 
 import { manifests } from "../ci/check-pins.mjs"
+import { images } from "../ci/deploy-images.mjs"
 import { logFile, loggedAsync, withSlot } from "./log.mjs"
 import { uiBundledImports } from "./ui-bundled-imports.mjs"
 
@@ -70,6 +71,20 @@ const cargoAncestorInputs = (directory) =>
       [".cargo/**", "Cargo.toml", "Cargo.lock"].map((name) =>
         [...parts.slice(0, index), name].join("/"),
       ),
+    )
+
+// What the image `name` copies, from the table of the deploy workflow
+// (scripts/ci/deploy-images.mjs): the test ci-deploy-images compares it with
+// the Dockerfile.
+const imageInputs = (name) =>
+  images
+    .find(({ image }) => image === name)
+    .inputs.map((path) =>
+      // The base code lists the tree of a PR (Merge gate base listing), in
+      // which a path of this table can be gone.
+      statSync(join(root, path), { throwIfNoEntry: false })?.isDirectory()
+        ? `${path}/**`
+        : path,
     )
 
 // The Dockerfiles and the .dockerignore of the deploy and preview images:
@@ -433,17 +448,21 @@ const definitions = () => [
     ]
   }),
   // The production images of the Production build job: one check for each
-  // image. A build pulls base images by tag and packages from the network
-  // without a lock, so the same inputs can give another result: a result
-  // cache never reuses it, but the selector selects it by its inputs. The release and deploy images come only from the
-  // deploy workflows, never from this check.
+  // image. The key holds each file that the Dockerfile copies, the digest of
+  // each base image (in the Dockerfile) and the platform of the Docker server;
+  // the test ci-deploy-images checks both. The system packages (`apk`,
+  // `apt-get`) and the dependencies of a global install (`npm install -g`,
+  // `composer global require`, `dart pub global activate`) have no lock, so
+  // they are not in the key: the deploy workflow builds each changed image
+  // again on `main`. The release and deploy images come only from the deploy
+  // workflows, never from this check.
   ...[
     // The layer cache of the Rust converter stage (Kingfisher and vectorscan,
     // ADR-072), as for codesearch below.
     [
       "backend",
       "apps/backend/Dockerfile",
-      ["apps/backend/**", "shared/**"],
+      imageInputs("backend"),
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-backend",
@@ -452,7 +471,7 @@ const definitions = () => [
     [
       "worker",
       "apps/backend/Dockerfile.worker",
-      ["apps/backend/**", "shared/**"],
+      imageInputs("worker"),
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-worker",
@@ -461,12 +480,14 @@ const definitions = () => [
     [
       "ui",
       "apps/ui/Dockerfile",
+      // The stage `ui-imports` copies these two directories whole, and gives
+      // the build only the files of uiBundledImports(). An import that adds a
+      // file to that list is in a file that is an input.
       [
-        "apps/ui/**",
+        ...imageInputs("ui").filter(
+          (input) => !["apps/backend/src/**", "shared/**"].includes(input),
+        ),
         ...uiBundledImports(),
-        "apps/backend/package.json",
-        "scripts/checks/ui-bundled-imports.mjs",
-        "apps/docs/content/changelog/**",
       ],
       // The layer caches of main (the Layer cache job of ci.yaml).
       [
@@ -477,7 +498,7 @@ const definitions = () => [
     [
       "codesearch",
       "apps/codesearch/Dockerfile",
-      ["apps/codesearch/**", "shared/**", "packages/checkout-sandbox/**"],
+      imageInputs("codesearch"),
       // The layer cache of the codesearch toolchain stages (linux/arm64):
       // the Layer cache job of ci.yaml writes it on main; a reader needs no
       // login.
@@ -489,7 +510,7 @@ const definitions = () => [
     [
       "docs",
       "apps/docs/Dockerfile",
-      ["apps/docs/**"],
+      imageInputs("docs"),
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-docs",
@@ -522,13 +543,13 @@ const definitions = () => [
       inputs: [
         ...shared,
         file,
-        ...(context === "."
-          ? [".dockerignore", "tsconfig.json", "patches/**"]
-          : []),
+        // BuildKit reads this file in place of the .dockerignore of the
+        // context when it exists.
+        `${file}.dockerignore`,
+        ...(context === "." ? [".dockerignore"] : []),
         ...reads,
       ],
-      uncached:
-        "a build pulls base images by tag, and packages from the network without a lock",
+      programs: ["container-platform"],
       prerequisites: ["docker"],
       intent: `Catches a ${name} production image that does not build. Run it when its Dockerfile, the lockfile or the source that it copies changes; never for a change only to tests or docs of another app.`,
       // `type=cacheonly`: the check only proves that the image builds. The
@@ -758,15 +779,18 @@ const definitions = () => [
 ]
 
 export function listProjects() {
-  // An image build depends on the platform that builds the image;
-  // the result of each other check does not depend on the OS or the CPU.
+  // An image build depends on the platform of the Docker server, which its key
+  // holds (container-platform), and not on the OS of the host. The result of
+  // each other portable check does not depend on the OS or the CPU.
   // A shell test runs fixed fixtures through POSIX options of the host tools
   // (bash, grep, sed, jq, python3) only, so it gives the same result on macOS
   // and Linux.
   const portable = ({ family, lane }) =>
     ["typecheck", "lint", "policy"].includes(family) ||
     (family === "build" &&
-      (lane.startsWith("package-") || lane === "selfhost-release"))
+      (lane.startsWith("package-") ||
+        lane.startsWith("image-") ||
+        lane === "selfhost-release"))
   // A check has no cache only with its reason (`uncached`): a definition
   // cannot set `cacheable` itself.
   return definitions().map(
