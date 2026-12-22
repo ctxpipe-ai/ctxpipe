@@ -470,7 +470,7 @@ for name in json.loads(sys.argv[2]):
     arm = config["arms"][name]
     job = run.job_config(args, config, twin, name, arm, model, task, "r1", Path("/corpus/view"))
     env = run.harbor_env(args, config, twin, arm, model, "r1", endpoint if arm["mcp"] else None, Path("/corpus/view"), "bench-key")
-    out[name] = {"job": job, "env": {k: v for k, v in env.items() if k.startswith(("RECORDS", "SOURCE_TWIN", "PYTHONPATH", "MCP_PROXY_TOOLS", "GITHUB"))}, "tools": run.expected_tools(config, arm), "servers": run.checked_servers(arm, job)}
+    out[name] = {"job": job, "env": {k: v for k, v in env.items() if k.startswith(("RECORDS", "SOURCE_TWIN", "PYTHONPATH", "MCP_PROXY_TOOLS", "GITHUB"))}, "tools": run.expected_tools(config, arm), "optional": run.optional_tools(config, arm), "servers": run.checked_servers(arm, job)}
 print(json.dumps(out))`,
       JSON.stringify(ARMS),
     ),
@@ -480,6 +480,7 @@ print(json.dumps(out))`,
       job: Job
       env: Record<string, string>
       tools: string[]
+      optional: string[]
       servers: string[]
     }
   >
@@ -513,7 +514,9 @@ describe("the runner of the records arms", () => {
       "search_code",
       "find_symbol",
     ].map((t) => `mcp__ctxpipe__${t}`)
-    for (const [name, { job, env, tools, servers }] of Object.entries(result)) {
+    for (const [name, { job, env, tools, optional, servers }] of Object.entries(
+      result,
+    )) {
       const agent = job.agents[0]
       const withCtx = name.endsWith("+ctx")
       expect(agent?.import_path).toBe("records_claude_code:RecordsClaudeCode")
@@ -566,9 +569,11 @@ describe("the runner of the records arms", () => {
       })
       expect(env.GITHUB_SNAPSHOT_TOKEN).toBeUndefined()
       if (withCtx)
+        // The proxy also lets a newer build serve file_history.
         expect(env.MCP_PROXY_TOOLS).toBe(
-          ctxpipe.map((t) => t.split("__")[2]).join(","),
+          [...ctxpipe.map((t) => t.split("__")[2]), "file_history"].join(","),
         )
+      expect(optional).toEqual(withCtx ? ["mcp__ctxpipe__file_history"] : [])
       expect(tools).toEqual([
         ...records,
         ...tracker,
@@ -669,7 +674,11 @@ function recordsTrial(
 }
 
 /** Records the trial of `out` as a run of the arm `records`; a stand-in `node` (the judge) keeps the answer that it gets. */
-function recordRecordsRun(out: string, tools: string[]) {
+function recordRecordsRun(
+  out: string,
+  tools: string[],
+  optional: string[] = [],
+) {
   const bin = join(out, "bin")
   write(
     join(bin, "node"),
@@ -690,13 +699,14 @@ done
 from pathlib import Path
 os.environ.update(PATH=sys.argv[4] + os.pathsep + os.environ["PATH"], ANTHROPIC_AUTH_TOKEN="model-key")
 os.environ.pop("ANTHROPIC_API_KEY", None)
-run = record.record_run(out=Path(sys.argv[2]), run_id="r1", model="opus", arm="records", task="${TASK}", trial=1, attempt=1, repos=8, cap_usd=2, mcp=False, started=0, ended=1, telemetry_env="production", task_dir=Path(sys.argv[3]), snapshot={}, sources=True, servers=["records", "tracker"], session_tools=json.loads(sys.argv[5]), records_owner="zulip")
+run = record.record_run(out=Path(sys.argv[2]), run_id="r1", model="opus", arm="records", task="${TASK}", trial=1, attempt=1, repos=8, cap_usd=2, mcp=False, started=0, ended=1, telemetry_env="production", task_dir=Path(sys.argv[3]), snapshot={}, sources=True, servers=["records", "tracker"], session_tools=json.loads(sys.argv[5]), optional_tools=json.loads(sys.argv[6]), records_owner="zulip")
 judged = Path(sys.argv[2]) / "judged.md"
 print(json.dumps({"run": run, "judged": judged.read_text() if judged.is_file() else None}))`,
       out,
       join(BENCH, "../tasks", "zulip-v2", TASK),
       bin,
       JSON.stringify(tools),
+      JSON.stringify(optional),
     ),
   ) as { run: Record<string, unknown>; judged: string | null }
 }
@@ -799,6 +809,16 @@ print(json.dumps([sorted(grade.citation_items(record.records_citations(f, "zulip
       ),
     )
     expect(cited).toEqual(Array(4).fill(["gh:zulip-terminal#1663"]))
+  })
+
+  it("accepts a session of a newer build with file_history and of an older build without it", () => {
+    const fileHistory = "mcp__ctxpipe__file_history"
+    for (const tools of [TOOLS, [...TOOLS, fileHistory]]) {
+      const out = mkdtempSync(join(tmpdir(), "orgbench-records-record-"))
+      recordsTrial(out, calls, { tools, answer: "An answer." })
+      const { run } = recordRecordsRun(out, TOOLS, [fileHistory])
+      expect(run).toMatchObject({ valid: true, errorClass: null })
+    }
   })
 
   it("refuses an attempt whose session did not have the tools of the arm, and a run with a failed tracker read", () => {

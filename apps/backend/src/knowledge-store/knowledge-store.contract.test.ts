@@ -51,6 +51,7 @@ const tables = [
   "relations",
   "relations_in",
   "doc_refs",
+  "file_changes",
   "trees",
 ] as const
 const orgA: KnowledgeScope = { orgId: "org_wall_a", workspaceId: "ws_same" }
@@ -136,6 +137,16 @@ function rowsOf(
       },
     ],
     refKeys: [`key:${docKey}`],
+    fileChanges: [
+      {
+        repository: "https://github.com/acme/shop",
+        path: "src/limits.ts",
+        status: "modified",
+        previousPath: "",
+        state: "merged",
+        changedAt: observedAt,
+      },
+    ],
   }
 }
 
@@ -295,6 +306,7 @@ describe("KnowledgeStore", () => {
       "0012_document_source_time.sql",
       "0013_document_times.sql",
       "0014_chunk_counts.sql",
+      "0015_file_changes.sql",
     ])
   })
 
@@ -641,6 +653,15 @@ describe("org isolation of inserts", () => {
       relations: relationRow,
       relations_in: relationRow,
       doc_refs: { ref_key: "key:x.md", doc_key: "x.md", version: "v1" },
+      file_changes: {
+        repository: "https://github.com/acme/shop",
+        path: "x.ts",
+        doc_key: "x.md",
+        version: "v1",
+        status: "modified",
+        state: "merged",
+        changed_at: "2026-11-19 10:11:12.345",
+      },
       trees: {
         branch: "main",
         doc_key: "x.md",
@@ -1242,7 +1263,7 @@ describe("users and mutations", () => {
       const counter = { mutations: 0 }
       await writer.writeFileVersions(target, [next], counter)
       // One DELETE for each table of the rest.
-      expect(counter.mutations).toBe(5)
+      expect(counter.mutations).toBe(6)
       const rows = await snapshot(target)
       const ofV3 = (table: string) =>
         (rows[table] as { version?: string; src_version?: string }[]).filter(
@@ -1250,12 +1271,17 @@ describe("users and mutations", () => {
         ).length
       expect(
         Object.fromEntries(
-          ["documents", "chunks", "relations", "doc_refs"].map((table) => [
-            table,
-            ofV3(table),
-          ]),
+          ["documents", "chunks", "relations", "doc_refs", "file_changes"].map(
+            (table) => [table, ofV3(table)],
+          ),
         ),
-      ).toEqual({ documents: 1, chunks: 2, relations: 1, doc_refs: 1 })
+      ).toEqual({
+        documents: 1,
+        chunks: 2,
+        relations: 1,
+        doc_refs: 1,
+        file_changes: 1,
+      })
     })
 
     it("refuses a write with the same file version two times", async () => {
@@ -1391,11 +1417,12 @@ describe("users and mutations", () => {
         relations: 2,
         relations_in: 2,
         doc_refs: 2,
+        file_changes: 2,
         trees: 2,
       })
       // Two DELETEs of trees, then one for each table of the file version
-      // (doc_refs too, because doc.md states a key).
-      expect(counter.mutations).toBe(2 + 5)
+      // (doc_refs and file_changes too, because doc.md has a row in each).
+      expect(counter.mutations).toBe(2 + 6)
     })
 
     it("a key cannot change the predicates of a statement", async () => {

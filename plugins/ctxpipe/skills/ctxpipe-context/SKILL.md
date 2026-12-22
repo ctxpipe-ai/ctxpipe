@@ -22,13 +22,14 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: t
 2. To see the repositories, sources, and readiness of one Workspace, call `list_workspaces` with `org` and `workspace`.
 3. If a call returns `org_not_found`, the connection cannot read that organization. Do not guess another slug. Tell the user to add the organization in ctxpipe under **Connected apps**.
 
-## The seven tools
+## The eight tools
 
 | Tool | Use it to |
 | -- | -- |
 | `list_workspaces` | Find the organizations and Workspaces you can read, and the state of one Workspace. |
 | `search_knowledge` | Search issues, pull requests, chat threads, docs, and decisions with a short question or the key terms in `query` (under 25 words, not the full task). Each hit is a preview with a ref and up to 3 linked items. Filter with `kinds`, `pathPrefix`, `sources`, `updatedAfter` (the units that changed in their source since a time). One search reads one Workspace: name it in `workspace`, or leave it out when the organization has one Workspace. |
 | `follow_links` | From an issue, a pull request, a thread, or a doc, find what it links to and what links to it. Pass the refs in `seeds`, and a `query` or an `intent` (`why`, `ownership`, `change`, `dependencies`, `structure`, `provenance`, `general`) to rank the items. Use it when the linked items of a result do not hold the full story. |
+| `file_history` | Find why a file is the way it is, before you change it: the pull requests that changed the `path` (a file or a folder), newest first, also the ones closed without a merge. Each has its reason and its linked issues, chat threads, and docs. It also works for the repository that you have open. Name the `repository` when more than one has the path. |
 | `search_code` | Search linked repositories. `mode` is `literal`, `regex` (RE2), or `structural` (ast-grep, needs `language`). Narrow it with `pathGlob` (a gitignore-style glob, such as `*.ts`) and `caseSensitive`. |
 | `find_symbol` | Find the `definition`, `references`, `callers`, or `callees` of a symbol. |
 | `list_files` | List one folder of the Workspace repository or of a linked repository. Set `depth` (1 to 5) for more levels, or `glob` to list only matching files. |

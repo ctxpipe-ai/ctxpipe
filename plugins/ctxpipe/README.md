@@ -23,7 +23,7 @@ access, disconnect ctxpipe in Claude or on the Connected apps page.
 
 ## Tools
 
-The seven tools are read-only. Claude does the reasoning, and ctxpipe returns
+The eight tools are read-only. Claude does the reasoning, and ctxpipe returns
 facts with refs that Claude can cite.
 
 | Tool | Job |
@@ -31,6 +31,7 @@ facts with refs that Claude can cite.
 | `list_workspaces` | List the organizations and Workspaces you can read. |
 | `search_knowledge` | Search issues, pull requests, chat threads, docs and decisions. Each hit is a preview with a ref and its linked items. |
 | `follow_links` | From an issue, a pull request, a thread or a doc, find what it links to and what links to it. |
+| `file_history` | Find why a file is the way it is: the pull requests that changed it, merged or dropped, with their reasons and linked items. |
 | `search_code` | Search the code of your other repositories (literal, regex, or structural). |
 | `find_symbol` | Find definitions, references, callers, and callees. |
 | `list_files` | List a folder of a Workspace repository or a linked repository. |

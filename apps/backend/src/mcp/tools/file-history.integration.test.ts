@@ -1,0 +1,430 @@
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
+import { eq } from "drizzle-orm"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+
+import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
+import { initDb, withOrgDbContext } from "../../db/client.js"
+import { knowledgeBranchHeads } from "../../db/schema/knowledge_state.js"
+import { workspaceSources } from "../../db/schema/workspace_sources.js"
+import { workspaces } from "../../db/schema/workspaces.js"
+import { projectKnowledgePlane } from "../../knowledge-plane/writer.js"
+import {
+  createKnowledgeStore,
+  type KnowledgeStore,
+} from "../../knowledge-store/knowledge-store.js"
+import { migrateKnowledgeStore } from "../../knowledge-store/migrate.js"
+import { createLogger, withLogger } from "../../observability/logger.js"
+import { renderGithubPullRequest } from "../../services/github/pull-request-mirror/converter.js"
+import type { GithubPullRequestSnapshot } from "../../services/github/pull-request-mirror/types.js"
+import { startClickHouse, userUrl } from "../../test/clickhouse.js"
+import { shopIssue } from "../../test/github-issue.js"
+import { Remote } from "../../test/knowledge-remote.js"
+import {
+  embeddingModelServer,
+  seedServedWorkspace,
+} from "../../test/knowledge-search-fixture.js"
+import { callTool, connectToolClient } from "../../test/mcp-tool-client.js"
+import { insertLinkedRepositoryRows } from "../../test/workspace-links-fixture.js"
+import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
+import { fileHistoryTool } from "./file-history.js"
+
+/*
+ * `file_history` through the MCP client. The mirror files go through the
+ * real projection writer: a real Git remote, Postgres and ClickHouse. msw
+ * answers the embedding API.
+ */
+
+const LIMITS = "src/limits.ts"
+
+/** The mirror file of a pull request, as the sync writes it. */
+function pull(
+  repository: string,
+  number: number,
+  input: Pick<GithubPullRequestSnapshot, "title" | "files"> &
+    Partial<GithubPullRequestSnapshot> & { mergedAt?: string },
+): Record<string, string> {
+  const file = renderGithubPullRequest({
+    id: number,
+    number,
+    repository,
+    url: `https://github.com/${repository}/pull/${number}`,
+    body: "",
+    state: "closed",
+    merged: input.mergedAt !== undefined,
+    draft: false,
+    author: { login: "dev", type: "human" },
+    base: { ref: "main", sha: "a".repeat(40) },
+    head: { ref: "change", sha: "b".repeat(40) },
+    reviewDecision: null,
+    labels: [],
+    requestedReviewers: [],
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-09-01T00:00:00Z",
+    mergedAt: null,
+    reviews: [],
+    comments: [],
+    requiredChecks: [],
+    ...input,
+  })
+  return { [file.path]: file.content }
+}
+const modified = (...paths: string[]) =>
+  paths.map((path) => ({ path, status: "modified" as const }))
+const refOf = (repository: string, number: number) =>
+  `github/pulls/${repository}/${number}--${number}.md`
+
+type PullRequest = {
+  ref: string
+  title: string
+  state: string
+  date: string
+  files: { path: string; status: string; previousPath?: string }[]
+  moreFiles?: number
+  passage?: string
+  linked?: { ref: string; title: string; relation: string }[]
+}
+type History = {
+  repository?: string
+  noHistory?: string
+  pullRequests: PullRequest[]
+  cursor?: string
+}
+
+const seeds: SeededOrg[] = []
+let seed: SeededOrg
+let other: SeededOrg
+let client: Client
+let store: KnowledgeStore
+let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
+const model = embeddingModelServer()
+
+/** A Workspace whose repository holds `files`, projected by the real writer. */
+async function projectedWorkspace(
+  org: SeededOrg,
+  slug: string,
+  linked: string[],
+  files: Record<string, string>,
+): Promise<string> {
+  const remote = await Remote.create()
+  const tip = await remote.commit({ "README.md": "# Workspace\n", ...files })
+  const { workspaceId } = await seedServedWorkspace({
+    seed: org,
+    slug,
+    sha: tip,
+  })
+  await withOrgDbContext(org.orgId, (db) =>
+    insertLinkedRepositoryRows(
+      db,
+      linked.map((name) => ({
+        orgId: org.orgId,
+        workspaceId,
+        gitUrl: `https://github.com/${name}`,
+      })),
+    ),
+  )
+  await withLogger(createLogger({}), () =>
+    projectKnowledgePlane({
+      orgId: org.orgId,
+      workspaceId,
+      remote: { url: remote.url, token: async () => undefined },
+      root: "",
+      branch: "main",
+      defaultTip: null,
+      tip,
+      store,
+      observedAt: new Date(),
+    }),
+  )
+  return workspaceId
+}
+
+const call = (args: Record<string, unknown>) =>
+  callTool(client, "file_history", {
+    org: seed.orgSlug,
+    workspace: "shop",
+    ...args,
+  })
+async function history(args: Record<string, unknown>): Promise<History> {
+  const result = await call(args)
+  expect(result.isError, JSON.stringify(result.content)).toBeFalsy()
+  return result.structuredContent as History
+}
+const errorOf = (result: CallToolResult) =>
+  result._meta?.[TOOL_ERROR_META_KEY] as { code: string; message: string }
+
+describe("file_history through the MCP client", () => {
+  beforeAll(async () => {
+    if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
+    vi.stubEnv("MODEL_PROVIDER_URL", "https://search-model.test/v1")
+    model.listen({ onUnhandledFrame: "bypass" })
+    clickHouse = await startClickHouse()
+    const url = await clickHouse.freshDatabase()
+    await migrateKnowledgeStore(url, {
+      reader: "reader-test",
+      writer: "writer-test",
+    })
+    store = createKnowledgeStore(userUrl(url, "ctxpipe_writer", "writer-test"))
+    vi.stubEnv("CLICKHOUSE_URL", userUrl(url, "ctxpipe_reader", "reader-test"))
+    seed = await seedOrg()
+    seeds.push(seed)
+    other = await seedOrg()
+    seeds.push(other)
+
+    const issue = shopIssue({
+      number: 7,
+      title: "Large customers hit the request limit",
+      body: "The limit is too low.",
+      closed: {
+        at: "2026-05-02T00:00:00Z",
+        by: ["https://github.com/acme/shop/pull/10"],
+      },
+    })
+    await projectedWorkspace(seed, "shop", ["acme/shop", "acme/web"], {
+      ...pull("acme/shop", 3, {
+        title: "Add the first limits",
+        files: [{ path: "src/old-limits.ts", status: "added" }],
+        mergedAt: "2026-02-01T00:00:00Z",
+      }),
+      ...pull("acme/shop", 5, {
+        title: "Rename the limits",
+        files: [
+          {
+            path: LIMITS,
+            status: "renamed",
+            previousPath: "src/old-limits.ts",
+          },
+        ],
+        mergedAt: "2026-03-01T00:00:00Z",
+      }),
+      // Another file took the old path after the rename.
+      ...pull("acme/shop", 8, {
+        title: "A new file with the old name",
+        files: [{ path: "src/old-limits.ts", status: "added" }],
+        mergedAt: "2026-04-01T00:00:00Z",
+      }),
+      ...pull("acme/shop", 10, {
+        title: "Raise the request limit",
+        // GitHub gives the line ends, the template and the images as they are.
+        body: '<!-- Describe your\r\nchange. -->\r\n\r\n## Why\r\n\r\nLarge customers send more than 100 requests, so the limit is 500 now.\r\n\r\n<img width="9" src="https://example.test/a.png" />',
+        files: modified(LIMITS, "src/index.ts"),
+        mergedAt: "2026-05-01T00:00:00Z",
+        reviews: [
+          {
+            id: 1,
+            author: { login: "lead", type: "human" },
+            state: "APPROVED",
+            body: "A review text.",
+            url: "https://github.com/acme/shop/pull/10#review-1",
+            submittedAt: "2026-04-30T00:00:00Z",
+          },
+        ],
+      }),
+      ...pull("acme/shop", 12, {
+        title: "Remove the limit",
+        body: "One tenant can then stop the service, so we drop this.",
+        files: modified(LIMITS),
+        updatedAt: "2026-06-01T00:00:00Z",
+      }),
+      ...pull("acme/shop", 14, {
+        title: "Read the limit from the plan",
+        state: "open",
+        files: modified(LIMITS),
+        updatedAt: "2026-07-01T00:00:00Z",
+      }),
+      ...pull("acme/shop", 15, {
+        title: "Move all packages",
+        files: modified(
+          ...Array.from({ length: 8 }, (_, i) => `packages/p${i}/index.ts`),
+        ),
+        mergedAt: "2026-07-02T00:00:00Z",
+      }),
+      ...pull("acme/web", 2, {
+        title: "Start the web app",
+        files: [{ path: "src/index.ts", status: "added" }],
+        mergedAt: "2026-02-02T00:00:00Z",
+      }),
+      // The Workspace does not link this repository.
+      ...pull("acme/private", 1, {
+        title: "A pull request that no one may see",
+        files: modified(LIMITS, "src/private.ts"),
+        mergedAt: "2026-08-01T00:00:00Z",
+      }),
+      [issue.path]: issue.content,
+      "slack/C0LIMITS/1767225600-000100.md":
+        "---\nsource: slack\ntype: thread\nchannelId: C0LIMITS\nthreadTs: '1767225600.000100'\ntitle: The limit for large customers\n---\n# The limit for large customers\n\nWe agreed on 500: https://github.com/acme/shop/pull/10\n",
+    })
+    // Another org links a repository with the same name.
+    await projectedWorkspace(other, "shop", ["acme/shop"], {
+      ...pull("acme/shop", 99, {
+        title: "The pull request of another org",
+        files: modified(LIMITS, "src/other-org.ts"),
+        mergedAt: "2026-08-02T00:00:00Z",
+      }),
+    })
+    client = await connectToolClient(seed, fileHistoryTool)
+  }, 240_000)
+
+  afterAll(async () => {
+    await client?.close()
+    model.close()
+    await store?.close()
+    for (const org of seeds) {
+      // The cleanup of an org closes the database.
+      if (process.env.DATABASE_URL) initDb(process.env.DATABASE_URL)
+      await withOrgDbContext(org.orgId, async (db) => {
+        await db
+          .delete(workspaceSources)
+          .where(eq(workspaceSources.orgId, org.orgId))
+        await db.delete(workspaces).where(eq(workspaces.orgId, org.orgId))
+      })
+      await cleanupSeededOrg(org)
+    }
+    await clickHouse?.stop()
+    vi.unstubAllEnvs()
+  })
+
+  it("gives the merged, open and dropped pull requests of a file, newest first, and follows its rename", async () => {
+    const result = await history({ path: LIMITS })
+    expect(result.repository).toBe("acme/shop")
+    expect(
+      result.pullRequests.map(({ ref, state, date }) => [ref, state, date]),
+    ).toEqual([
+      [refOf("acme/shop", 14), "open", "2026-07-01T00:00:00.000Z"],
+      [
+        refOf("acme/shop", 12),
+        "closed without a merge",
+        "2026-06-01T00:00:00.000Z",
+      ],
+      [refOf("acme/shop", 10), "merged", "2026-05-01T00:00:00.000Z"],
+      [refOf("acme/shop", 5), "merged", "2026-03-01T00:00:00.000Z"],
+      [refOf("acme/shop", 3), "merged", "2026-02-01T00:00:00.000Z"],
+    ])
+    expect(result.pullRequests[3]?.files).toEqual([
+      { path: LIMITS, status: "renamed", previousPath: "src/old-limits.ts" },
+    ])
+    expect(result.pullRequests[4]?.files).toEqual([
+      { path: "src/old-limits.ts", status: "added" },
+    ])
+    expect(result.noHistory).toBeUndefined()
+  })
+
+  it("gives the reason of a change from its description, and its linked issue and chat", async () => {
+    const { pullRequests } = await history({ path: LIMITS })
+    const raise = pullRequests.find(({ ref }) => ref.includes("/10--"))
+    expect(raise?.title).toBe("Raise the request limit")
+    expect(raise?.passage).toBe(
+      "## Why\n\nLarge customers send more than 100 requests, so the limit is 500 now.",
+    )
+    expect(raise?.linked).toEqual([
+      {
+        ref: "github/issues/acme/shop/7.md",
+        title: "Large customers hit the request limit",
+        relation: "closes",
+      },
+      {
+        ref: "slack/C0LIMITS/1767225600-000100.md",
+        title: "The limit for large customers",
+        relation: "linked from",
+      },
+    ])
+    // A pull request with no description has no passage.
+    const rename = pullRequests.find(({ ref }) => ref.includes("/5--"))
+    expect(rename).not.toHaveProperty("passage")
+  })
+
+  it("gives the pull requests of a folder, with at most 5 files of each", async () => {
+    const { pullRequests } = await history({ path: "./packages/" })
+    expect(pullRequests).toHaveLength(1)
+    expect(pullRequests[0]?.files.map(({ path }) => path)).toEqual(
+      [0, 1, 2, 3, 4].map((i) => `packages/p${i}/index.ts`),
+    )
+    expect(pullRequests[0]?.moreFiles).toBe(3)
+    // A path is not a prefix of a name.
+    expect((await history({ path: "packages/p" })).pullRequests).toEqual([])
+  })
+
+  it("says in plain words that a file has no history", async () => {
+    const result = await history({ path: "src/none.ts" })
+    expect(result.pullRequests).toEqual([])
+    expect(result.noHistory).toContain(
+      'No pull request in ctxpipe changed "src/none.ts"',
+    )
+  })
+
+  it("asks for the repository when two of them have the path", async () => {
+    const unclear = errorOf(await call({ path: "src/index.ts" }))
+    expect(unclear.code).toBe("ambiguous_repository")
+    expect(unclear.message).toContain("acme/shop, acme/web")
+    for (const args of [
+      { path: "src/index.ts", repository: "acme/web" },
+      { path: "src/index.ts", repository: "https://github.com/acme/web.git" },
+      { path: "src/index.ts", repository: "web" },
+      { path: "acme/web:src/index.ts" },
+    ]) {
+      const result = await history(args)
+      expect(result.repository).toBe("acme/web")
+      expect(result.pullRequests.map(({ ref }) => ref)).toEqual([
+        refOf("acme/web", 2),
+      ])
+    }
+  })
+
+  it("gives each pull request one time over the pages of a cursor", async () => {
+    const refs: string[] = []
+    let cursor: string | undefined
+    do {
+      const page = await history({
+        path: LIMITS,
+        limit: 2,
+        ...(cursor ? { cursor } : {}),
+      })
+      expect(page.pullRequests.length).toBeLessThanOrEqual(2)
+      refs.push(...page.pullRequests.map(({ ref }) => ref))
+      cursor = page.cursor
+    } while (cursor)
+    expect(refs).toEqual(
+      [14, 12, 10, 5, 3].map((number) => refOf("acme/shop", number)),
+    )
+  })
+
+  it("shows nothing of a repository that the Workspace does not link", async () => {
+    const hidden = await history({ path: "src/private.ts" })
+    expect(hidden.pullRequests).toEqual([])
+    for (const repository of ["acme/private", "acme/unknown"])
+      expect(errorOf(await call({ path: LIMITS, repository })).code).toBe(
+        "repository_not_found",
+      )
+  })
+
+  it("shows nothing of another org", async () => {
+    expect((await history({ path: "src/other-org.ts" })).pullRequests).toEqual(
+      [],
+    )
+    expect(errorOf(await call({ org: other.orgSlug, path: LIMITS })).code).toBe(
+      "org_not_found",
+    )
+  })
+
+  it("says that the history is still building on a plane of an earlier projection code", async () => {
+    const workspaceId = await projectedWorkspace(
+      seed,
+      "old-plane",
+      ["acme/shop"],
+      {},
+    )
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(knowledgeBranchHeads)
+        .set({ projectionVersion: JSON.stringify([17, "model", 1024, ""]) })
+        .where(eq(knowledgeBranchHeads.workspaceId, workspaceId)),
+    )
+    const error = errorOf(await call({ workspace: "old-plane", path: LIMITS }))
+    expect(error).toMatchObject({
+      code: "workspace_not_ready",
+      message: expect.stringContaining("still building"),
+    })
+  })
+})

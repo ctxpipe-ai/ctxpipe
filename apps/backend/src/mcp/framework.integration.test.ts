@@ -937,7 +937,7 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     await client.close()
   })
 
-  it("ships the seven read tools, the workspace-file template, and instructions, and no ctx_advisor", async () => {
+  it("ships the eight read tools, the workspace-file template, and instructions, and no ctx_advisor", async () => {
     const client = await connect(seed.orgApiKey, "/mcp", true)
     const { tools } = await client.listTools()
     expect(tools.map((tool) => tool.name)).toEqual([
@@ -948,6 +948,7 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
       "read_file",
       "list_files",
       "follow_links",
+      "file_history",
     ])
     for (const tool of tools) {
       expect(tool.annotations).toEqual({
@@ -956,13 +957,13 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
       })
       expect(tool.title).toBeTruthy()
     }
-    // The three core tools load upfront; the others load on demand
-    // (ADR-051 section 12).
+    // The four core tools load upfront; the others load on demand
+    // (ADR-051 sections 12 and 13).
     expect(
       tools
         .filter((tool) => tool._meta?.["anthropic/alwaysLoad"] === true)
         .map((tool) => tool.name),
-    ).toEqual(["search_knowledge", "search_code", "read_file"])
+    ).toEqual(["search_knowledge", "search_code", "read_file", "file_history"])
     const { resourceTemplates } = await client.listResourceTemplates()
     expect(resourceTemplates.map((template) => template.uriTemplate)).toEqual([
       "ctxpipe://{org}/{workspace}/{+ref}",

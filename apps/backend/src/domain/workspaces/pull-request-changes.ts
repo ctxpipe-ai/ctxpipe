@@ -1,5 +1,6 @@
 import { posix, win32 } from "node:path"
 
+import type { FileChange } from "../../knowledge-store/knowledge-store.js"
 import { log } from "../../observability/logger.js"
 import { type HydrateClaim, sourcePathOf } from "./hydrate.js"
 import { WORKSPACE_LINK_SCHEME } from "./mirror-units.js"
@@ -199,4 +200,46 @@ export function mergedPullRequest(attributes: Record<string, unknown>): {
     mergedAt,
     paths,
   }
+}
+
+/**
+ * The files that a pull request mirror file says it changed, for
+ * `file_history` (ADR-051 section 13): merged, open, or closed without a
+ * merge. Empty for any other file.
+ */
+export function pullRequestFileChanges(
+  attributes: Record<string, unknown>,
+): FileChange[] {
+  const { type, merged, state, repository, files } = attributes
+  if (
+    type !== "pull_request" ||
+    typeof repository !== "string" ||
+    !Array.isArray(files)
+  )
+    return []
+  const time = (merged === true && attributes.mergedAt) || attributes.updatedAt
+  const changedAt = new Date(
+    time instanceof Date || typeof time === "string" ? time : Number.NaN,
+  )
+  if (Number.isNaN(changedAt.getTime())) return []
+  const pull = {
+    repository: normalizeWorkspaceRepositoryUrl(
+      `https://github.com/${repository}`,
+    ),
+    state: merged === true ? "merged" : state === "open" ? "open" : "closed",
+    changedAt,
+  } as const
+  return files.flatMap((row: unknown) => {
+    if (!row || typeof row !== "object") return []
+    const { path, status, previousPath } = row as Record<string, unknown>
+    if (typeof path !== "string" || !path) return []
+    return [
+      {
+        ...pull,
+        path,
+        status: typeof status === "string" ? status : "modified",
+        previousPath: typeof previousPath === "string" ? previousPath : "",
+      },
+    ]
+  })
 }

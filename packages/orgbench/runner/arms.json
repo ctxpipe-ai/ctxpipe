@@ -621,6 +621,7 @@
       "serverReserveUsd": 0.12
     }
   },
+  "optionalMcpTools": ["file_history"],
   "records": {
     "maxTurns": 10,
     "effort": "medium",

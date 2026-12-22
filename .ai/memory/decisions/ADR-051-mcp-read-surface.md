@@ -1,6 +1,6 @@
 # ADR-051: MCP read surface: small read tools, slugs, scopes, and an org set per grant
 
-**Status:** Accepted (amended 2026-11-26 by [CTX-1713](https://linear.app/ctxpipe/issue/CTX-1713): the knowledge plane of [ADR-066](ADR-066-knowledge-content-in-clickhouse.md) and [ADR-068](ADR-068-knowledge-retrieval-jev-layers.md) answers `search_knowledge` and `get_related`; the Postgres search, the FalkorDB walk, the PageRank ranking, its tuning parameters of `get_related` (`predicateWeights`, `recencyHalfLifeDays`, `restart`, `queryWeight`, `hubPenalty`, `diversity`, `maxPerKind`), the result field `queryMatch`, and the `test:latency` check of `get_related` in section 6 are removed; amended 2026-12-01 by [CTX-1907](https://linear.app/ctxpipe/issue/CTX-1907), section 12: the model "ask, open, follow", linked items in the search and read results, `read_file` with `refs`, upfront loading of three tools, new server instructions, `get_related` renamed to `follow_links`, and `org` optional for a connection with one org; amended 2026-12-02, section 12: one search reads one Workspace, and the `workspaces` list, the default search over all Workspaces and `skipped` are removed) | **Date:** 2026-10-13 | **Tags:** mcp, oauth, multi-tenant, graph, search, observability
+**Status:** Accepted (amended 2026-11-26 by [CTX-1713](https://linear.app/ctxpipe/issue/CTX-1713): the knowledge plane of [ADR-066](ADR-066-knowledge-content-in-clickhouse.md) and [ADR-068](ADR-068-knowledge-retrieval-jev-layers.md) answers `search_knowledge` and `get_related`; the Postgres search, the FalkorDB walk, the PageRank ranking, its tuning parameters of `get_related` (`predicateWeights`, `recencyHalfLifeDays`, `restart`, `queryWeight`, `hubPenalty`, `diversity`, `maxPerKind`), the result field `queryMatch`, and the `test:latency` check of `get_related` in section 6 are removed; amended 2026-12-01 by [CTX-1907](https://linear.app/ctxpipe/issue/CTX-1907), section 12: the model "ask, open, follow", linked items in the search and read results, `read_file` with `refs`, upfront loading of three tools, new server instructions, `get_related` renamed to `follow_links`, and `org` optional for a connection with one org; amended 2026-12-02, section 12: one search reads one Workspace, and the `workspaces` list, the default search over all Workspaces and `skipped` are removed; amended 2026-12-22, section 13: an eighth tool, `file_history`) | **Date:** 2026-10-13 | **Tags:** mcp, oauth, multi-tenant, graph, search, observability
 
 ## Context
 
@@ -19,7 +19,7 @@ The design is the Linear document [CTX-586 design v2](https://linear.app/ctxpipe
 
 ## Decision
 
-### 1. Seven small read-only tools; `ctx_advisor` goes at once
+### 1. Seven small read-only tools (eight since section 13); `ctx_advisor` goes at once
 
 The client agent is the reasoner. ctxpipe returns facts with stable refs. It runs no LLM for each call.
 
@@ -32,6 +32,7 @@ The client agent is the reasoner. ctxpipe returns facts with stable refs. It run
 | `read_file` | Read a knowledge unit or a repository file by ref, with line ranges. |
 | `list_files` | Folder tree of a Workspace repository or a linked repository. |
 | `get_related` | Units near one or more seeds in the graph **and** relevant to a query: ranked, explained, bounded (section 6). Renamed to `follow_links` (section 12). |
+| `file_history` | The pull requests that changed a file or a folder, with their reasons and linked items (section 13). |
 
 - The release that adds these tools removes `ctx_advisor`: its tool code, `mcp/advisorThread.ts`, its tests, its Langfuse session, its progress notifications, and the plugin skill `ctx-advisor`. No release has both, and no release has neither. Workspace chat in the product stays.
 - The plugin goes to 0.2.0. A `ctxpipe-context` skill replaces the `ctx-advisor` skill. The plugin URL stays `https://app.ctxpipe.ai/mcp`, with no `?orgSlug=` ([ADR-026](ADR-026-claude-plugin-mcp-distribution.md) Decision item 2).
@@ -235,6 +236,21 @@ Code in the other repositories is a second entry to the same loop (`search_code`
 **`org`.** A call can omit `org` when the connection has exactly one org. With more than one org, a call without `org` fails with `org_required`, which names the orgs. The Workspace rule stays: each read names a Workspace or defaults to the only one (section 4, CTX-1848).
 
 **`question` and `keywords`: not shipped** (the lead, 2026-12-02, on the offline check of the bench index). `search_knowledge` keeps one `query`. Over 27 tasks, a short question of one sentence ranks the same as the keyword phrases that the agents wrote (Δ recall@6 −0.07, 95% interval [−0.18, +0.03]). The full question text ranks worse (Δ recall@6 −0.25, [−0.40, −0.10]), and a query of more than about 130 words gives no hits. Thus the instructions and the description ask for "a short question or the key terms, under 25 words", and not for the full task. An "ask" tool that writes an answer stays out (section 1).
+
+### 13. Amendment 2026-12-22: `file_history`, the discussion behind a file
+
+**Why an eighth tool.** An agent that changes a file cannot see why the file is the way it is. `git blame` gives a commit. It does not give the issue, the review, the chat thread, or an earlier attempt that was closed without a merge. ctxpipe has these, but no tool found them by the path of a file: a search ranks text, and `follow_links` needs a ref to start from. In a benchmark with a fast local search beside ctxpipe, the agents called ctxpipe first in 0 of 45 attempts. This tool answers a question that a local search cannot answer, also for the repository that is open.
+
+- **Input:** `path` (from the repository root), `repository` (a handle or a git URL), `workspace`, `org`, `limit` (10 by default, at most 20) and `cursor`. A folder is a valid path. `path` also accepts the ref of a repository file. When more than one linked repository has a history of the path and the call names none, the call gives `ambiguous_repository` with the handles.
+- **Output:** the pull requests, newest first by the merge time, else by the last update. Each one has its ref, its title, its state (`merged`, `open`, `closed without a merge`), its date, what it did to the path, a passage (the start of its description, at most 700 characters), and at most 5 linked items: the closing links and the `LINKS_TO` in both directions of section 12. The packages that it changed are not in the list.
+- **A rename:** when a merged pull request renamed the file, the list continues with the pull requests that changed the old path up to that time, for at most 5 renames. For the old path itself, the tool does not name the rename.
+- **No history** is not an error: the result has a `noHistory` line, which says what the mirror holds.
+- **Scope:** only the repositories that the Workspace links, on the default branch of the Workspace. The mirror can hold a pull request of a repository that the Workspace no longer links, and the tool does not show it.
+- **Where the data comes from:** the table `file_changes` of the knowledge plane ([ADR-066](ADR-066-knowledge-content-in-clickhouse.md) decision 3), which the projection fills from the front matter of the mirror files. No GitHub request and no model call. A Workspace whose plane is from an earlier projection code gives `workspace_not_ready`, not an empty history.
+- **What the mirror does not hold** ([ADR-031](ADR-031-github-pr-scoped-mirror.md)): the pull requests that are still open, the closed ones before the newest 200 at the time of the link, and more than 2,000 files of one pull request. The tool does not change the mirror.
+- **Not in the result:** the decisions and docs that only name the file in their text. The plane has no link from them to a file. A doc that links to a pull request of the file is a linked item of it.
+- **Upfront loading:** `file_history` has `_meta["anthropic/alwaysLoad"]: true`, as the three tools of section 12, because an agent does not look for a tool that it does not know. Four tools are in the range of 3 to 5 that Anthropic advises.
+- **Target:** p95 under 300 ms on a Workspace with 10,000 pull requests. The check is `pnpm --filter @ctxpipe/backend test:latency`, outside the PR suite.
 
 ## Consequences
 

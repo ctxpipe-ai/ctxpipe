@@ -1,0 +1,1 @@
+file_history stays fast on a Workspace with 10,000 pull requests: the p95 of a call through the MCP client stays under 300 ms, for a usual file and for a file that each pull request changed. Catches a lookup that reads the whole table and a page that reads each pull request. Not for the content of a result.
