@@ -43,7 +43,6 @@ import { decodeCursor, encodeCursor } from "./framework/cursor.js"
 import {
   INSTRUCTIONS_HEAD_CHARS,
   INSTRUCTIONS_MAX_CHARS,
-  loadConnectionText,
 } from "./framework/instructions.js"
 import {
   defineMcpReadTool,
@@ -213,7 +212,6 @@ function createApp({ shippedTools = false } = {}) {
   else
     registerMcpRoutes(app, {
       registerTools: (server: McpServer) => registerMcpReadTools(server, TOOLS),
-      connectionText: loadConnectionText,
     })
   return app
 }

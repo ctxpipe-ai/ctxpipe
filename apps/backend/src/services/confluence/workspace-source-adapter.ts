@@ -60,7 +60,7 @@ const failureKey = (error: { spaceKey: string; pageId?: string }) =>
 const failureSpace = (key: string) => key.split(":")[1] ?? ""
 
 /** The failures that a scope covers and that reached the try limit. */
-function blockingFailures(
+export function blockingFailures(
   sourceSync: ForgeSourceSync,
   scope: ConfluenceSourceScope,
 ): string[] {

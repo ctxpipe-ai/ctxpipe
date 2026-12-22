@@ -32,7 +32,12 @@ import {
   servedSchema,
   workspaceArgument,
 } from "../framework/schemas.js"
-import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
+import {
+  defineMcpReadTool,
+  NAMES_RULE,
+  scoredResult,
+  START_RULE,
+} from "../framework/tool-registry.js"
 import { MAX_READ_REFS } from "./read-file.js"
 
 const hitSchema = z.object({
@@ -263,7 +268,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
   description: (searchable) =>
-    `${searchable} Start here for a question about this codebase or this organization: a change to make, a bug, a decision, an owner, an earlier attempt. Then check the code. One search gives ranked passages to answer from, each with a ref and its linked items: the links between an issue, its pull request and its discussion, which local files do not give. read_file opens the rest of a unit or a linked item. Write a short question or the key terms in query, under 25 words, with exact identifiers (an error text, a function name, an issue number) as they are, not the full task. One search reads one Workspace. When the passages do not answer, search again with other words, or open the linked items. A noRelevantMatch line says when no passage is likely to answer.`,
+    `${searchable} ${START_RULE} One search gives ranked passages to answer from, each with a ref and its linked items: the links between an issue, its pull request and its discussion, which local files do not give. read_file opens the rest of a unit or a linked item. Write a short question or the key terms in query, under 25 words, with exact identifiers (an error text, a function name, an issue number) as they are, not the full task. One search reads one Workspace. When the passages do not answer, search again with other words, or open the linked items. A noRelevantMatch line says when no passage is likely to answer. ${NAMES_RULE}`,
   alwaysLoad: true,
   workspaceContent: true,
   org: "one",

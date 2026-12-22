@@ -13,9 +13,19 @@ import { registerMcpRoutes } from "../routes/mcp.js"
 import { withTestRequestLogger } from "./hono-test-logger.js"
 
 /** An MCP client over the real `/mcp` route with one tool registered. */
-export async function connectToolClient(
+export function connectToolClient(
   seed: Pick<SeededOrg, "orgApiKey">,
   tool: McpReadTool,
+): Promise<Client> {
+  return connectMcpClient(seed.orgApiKey, {
+    registerTools: (server) => tool.register(server),
+  })
+}
+
+/** An MCP client over the real `/mcp` route, by default as it ships. */
+export async function connectMcpClient(
+  apiKey: string,
+  options?: Parameters<typeof registerMcpRoutes>[1],
 ): Promise<Client> {
   const app = new Hono<AppEnv>()
   app.use(contextStorage())
@@ -33,12 +43,12 @@ export async function connectToolClient(
     c.set("orgId", null)
     await next()
   })
-  registerMcpRoutes(app, { registerTools: (server) => tool.register(server) })
+  registerMcpRoutes(app, options)
   const client = new Client({ name: "mcp-tool-client", version: "1.0.0" })
   await client.connect(
     new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
       fetch: async (url, init) => app.request(String(url), init),
-      requestInit: { headers: { "x-api-key": seed.orgApiKey } },
+      requestInit: { headers: { "x-api-key": apiKey } },
     }),
   )
   await client.listTools()

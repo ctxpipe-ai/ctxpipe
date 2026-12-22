@@ -6,24 +6,28 @@ import {
   type SearchableSource,
   SOURCE_KINDS,
 } from "./connected-sources.js"
+import { withInFlightLimit } from "./in-flight.js"
 import { listToolOrgs } from "./tool-org.js"
-import { GENERAL_SEARCHABLE } from "./tool-registry.js"
+import {
+  GENERAL_SEARCHABLE,
+  NAMES_RULE,
+  principalKey,
+  START_RULE,
+} from "./tool-registry.js"
 
 /** Total limit for the server instructions (ADR-051 §5). */
 export const INSTRUCTIONS_MAX_CHARS = 2_048
 /** Some clients keep only the start; it names the products and the rule. */
 export const INSTRUCTIONS_HEAD_CHARS = 512
 /** Room for the sources in the head, before the first rule. */
-const HEAD_SOURCES_CHARS = 320
-/** Room for the sources in a tool description (under 2,048 in total). */
-const DESCRIPTION_SOURCES_CHARS = 800
+const SOURCES_CHARS = 320
 
 /**
  * When to start with ctxpipe, then the model "ask, open, follow" (ADR-051
  * section 12). The first line is inside the first 512 characters.
  */
 export const INSTRUCTION_RULES = [
-  "Start here for a question about this codebase or this organization: a change to make, a bug, a decision, an owner, an earlier attempt. Then check the code.",
+  START_RULE,
   "You get what local files do not give: the links between an issue, its pull request and its discussion.",
   "How:",
   "1. search_knowledge with a short question or the key terms gives passages to answer from. A question that spans sources needs several searches.",
@@ -31,6 +35,7 @@ export const INSTRUCTION_RULES = [
   "3. Each result lists its linked items. follow_links finds more.",
   "4. search_code finds code in the linked repositories.",
   "Read the code of the repository that you have open with your own tools, because ctxpipe serves the default branch. Its issues, pull requests, discussions and decisions are here.",
+  NAMES_RULE,
   "Send independent calls in parallel. Cite the refs that you used.",
   `How to use ctxpipe: ${DOCS_URL}/llms.txt`,
 ].join("\n")
@@ -46,9 +51,9 @@ export type ConnectionText = {
 export const GENERAL_CONNECTION_TEXT: ConnectionText =
   connectionText(GENERAL_SEARCHABLE)
 
-function connectionText(searchable: string, head = searchable): ConnectionText {
+function connectionText(searchable: string): ConnectionText {
   return {
-    instructions: `ctxpipe: ${head}\n${INSTRUCTION_RULES}`,
+    instructions: `ctxpipe: ${searchable}\n${INSTRUCTION_RULES}`,
     searchable,
   }
 }
@@ -75,87 +80,83 @@ function safeNames(scopes: readonly string[]): string[] {
   ].sort()
 }
 
-/**
- * One phrase for each product, for example `Linear issues (teams ENG, OPS)`,
- * with at most `maxNames` names for each scope. With 0, the products only.
- */
-function sourcePhrases(
-  sources: readonly SearchableSource[],
-  maxNames: number,
-): string[] {
-  return products(sources).map((product) => {
-    const own = sources.filter(({ kind }) => kind.product === product)
-    const kinds = SOURCE_KINDS.filter((kind) =>
-      own.some((source) => source.kind === kind),
-    )
-    const scopes = kinds.map((kind) => {
+/** The sources of one product, ready for the text. */
+type Product = {
+  name: string
+  /** For example `GitHub pull requests and issues`. */
+  label: string
+  /** Names with the word before them, or a count. */
+  scopes: Array<{ word: string; names: string[] } | string>
+}
+
+/** The products of `sources`, in the order of `SOURCE_KINDS`. */
+function productsOf(sources: readonly SearchableSource[]): Product[] {
+  const kinds = SOURCE_KINDS.filter((kind) =>
+    sources.some((source) => source.kind === kind),
+  )
+  return [...new Set(kinds.map((kind) => kind.product))].map((name) => {
+    const own = kinds.filter((kind) => kind.product === name)
+    const counts = new Map<readonly [string, string], Set<string>>()
+    const scopes: Product["scopes"] = []
+    for (const kind of own) {
+      const values = sources.flatMap((source) =>
+        source.kind === kind ? [source.scope] : [],
+      )
       if ("names" in kind) {
-        const names = safeNames(
-          own.flatMap((source) => (source.kind === kind ? [source.scope] : [])),
-        )
-        const more = names.length - maxNames
-        return names.length === 0
-          ? ""
-          : `${kind.names}${names.slice(0, maxNames).join(", ")}${more > 0 ? ` and ${more} more` : ""}`
+        const names = safeNames(values)
+        if (names.length > 0) scopes.push({ word: kind.names, names })
+      } else if ("count" in kind) {
+        // The pull requests and the issues of a repository count one time.
+        const count = counts.get(kind.count) ?? new Set()
+        for (const value of values) count.add(value)
+        counts.set(kind.count, count)
       }
-      if (!("count" in kind)) return ""
-      // The pull requests and the issues of one repository count one time.
-      const count = new Set(
-        own.flatMap((source) =>
-          "count" in source.kind && source.kind.count[0] === kind.count[0]
-            ? [source.scope]
-            : [],
-        ),
-      ).size
-      return `${count} ${kind.count[count === 1 ? 0 : 1]}`
-    })
-    const shown = maxNames > 0 ? [...new Set(scopes.filter(Boolean))] : []
-    const contents = [...new Set(kinds.map((kind) => kind.content))]
-    return `${product} ${joined(contents)}${shown.length ? ` (${shown.join("; ")})` : ""}`
+    }
+    for (const [[one, many], { size }] of counts)
+      scopes.push(`${size} ${size === 1 ? one : many}`)
+    const contents = [...new Set(own.map((kind) => kind.content))]
+    return { name, label: `${name} ${joined(contents)}`, scopes }
   })
 }
 
-/** The product names of `sources`, in the order of `SOURCE_KINDS`. */
-function products(sources: readonly SearchableSource[]): string[] {
-  return [
-    ...new Set(
-      SOURCE_KINDS.filter((kind) =>
-        sources.some((source) => source.kind === kind),
-      ).map((kind) => kind.product),
-    ),
-  ]
+/** For example `Linear issues (teams ENG, OPS and 3 more)`. */
+function productPhrase({ label, scopes }: Product, maxNames: number): string {
+  if (maxNames === 0 || scopes.length === 0) return label
+  const shown = scopes.map((scope) => {
+    if (typeof scope === "string") return scope
+    const more = scope.names.length - maxNames
+    return `${scope.word}${scope.names.slice(0, maxNames).join(", ")}${more > 0 ? ` and ${more} more` : ""}`
+  })
+  return `${label} (${shown.join("; ")})`
 }
 
 /**
- * The sentence that says what a search reads, at most `maxChars`: for each
- * org, its products with their scopes. A long list first loses scope names,
- * then the scopes, then the split by org. It always names each product.
+ * The sentence that says what a search reads: for each org, its products
+ * with their scopes. A long list first loses scope names, then the scopes,
+ * then the split by org, which the org list still gives. It always names
+ * each product.
  */
 function searchableSentence(
-  orgs: readonly OrgSources[],
-  maxChars: number,
+  orgs: ReadonlyArray<{ slug: string; products: Product[] }>,
+  every: Product[],
 ): string {
-  const held = orgs.flatMap(({ slug, workspaces }) => {
-    const sources = workspaces.flatMap((workspace) => workspace.sources)
-    return sources.length > 0 ? [{ slug, sources }] : []
-  })
-  if (held.length === 0)
-    return "No connected source has content to search yet. list_workspaces shows the state of each source."
   for (const maxNames of [20, 8, 4, 2, 1, 0]) {
-    const sentence = `Search the ${held
+    const sentence = `Search the ${orgs
       .map(
-        ({ slug, sources }) =>
-          `${joined(sourcePhrases(sources, maxNames))} of ${slug}`,
+        ({ slug, products }) =>
+          `${joined(products.map((item) => productPhrase(item, maxNames)))} of ${slug}`,
       )
       .join("; the ")}.`
-    if (sentence.length <= maxChars) return sentence
+    if (sentence.length <= SOURCES_CHARS) return sentence
   }
-  return `Search the ${joined(
-    sourcePhrases(
-      held.flatMap(({ sources }) => sources),
-      0,
-    ),
-  )} of ${held.length} orgs.`
+  return `Search the ${joined(every.map((item) => item.label))} of ${orgs.length} orgs.`
+}
+
+/** `slug (Linear, Slack)`, or the slug alone. */
+function withProducts(slug: string, products: readonly Product[]): string {
+  return products.length > 0
+    ? `${slug} (${products.map(({ name }) => name).join(", ")})`
+    : slug
 }
 
 /**
@@ -168,38 +169,54 @@ export function buildConnectionText(
 ): ConnectionText {
   const valid = orgs
     .filter((org) => isValidSlug(org.slug))
-    .map((org) => ({
-      ...org,
-      workspaces: org.workspaces.filter(({ slug }) => isValidSlug(slug)),
-    }))
+    .map((org) => {
+      const workspaces = org.workspaces.filter(({ slug }) => isValidSlug(slug))
+      return {
+        slug: org.slug,
+        known: org.known,
+        workspaces,
+        products: productsOf(workspaces.flatMap(({ sources }) => sources)),
+      }
+    })
   if (valid.length === 0) return GENERAL_CONNECTION_TEXT
-  const text = valid.every((org) => org.known)
-    ? connectionText(
-        searchableSentence(valid, DESCRIPTION_SOURCES_CHARS),
-        searchableSentence(valid, HEAD_SOURCES_CHARS),
-      )
-    : GENERAL_CONNECTION_TEXT
+  const held = valid.filter(({ products }) => products.length > 0)
+  const text =
+    held.length > 0
+      ? connectionText(
+          searchableSentence(
+            held,
+            productsOf(
+              held.flatMap(({ workspaces }) =>
+                workspaces.flatMap(({ sources }) => sources),
+              ),
+            ),
+          ),
+        )
+      : valid.every(({ known }) => known)
+        ? connectionText(
+            "No connected source has content to search yet. list_workspaces shows the state of each source.",
+          )
+        : GENERAL_CONNECTION_TEXT
   const room = INSTRUCTIONS_MAX_CHARS - 1 - text.instructions.length
+  const name = (org: { slug: string; known: boolean }) =>
+    org.known ? org.slug : `${org.slug} (sources not known now)`
   // The products of each Workspace help to choose one. A list that does not
-  // fit loses the products before it loses a slug.
-  const withProducts = orgList(
-    valid.map(({ slug, workspaces }) => ({
-      slug,
-      workspaces: workspaces.map((workspace) => {
-        const names = products(workspace.sources)
-        return names.length > 0
-          ? `${workspace.slug} (${names.join(", ")})`
-          : workspace.slug
-      }),
+  // fit gives the products of each org instead, so that more slugs stay.
+  const full = orgList(
+    valid.map((org) => ({
+      name: name(org),
+      workspaces: org.workspaces.map(({ slug, sources }) =>
+        withProducts(slug, productsOf(sources)),
+      ),
     })),
     room,
   )
-  const list = withProducts.complete
-    ? withProducts
+  const list = full.complete
+    ? full
     : orgList(
-        valid.map(({ slug, workspaces }) => ({
-          slug,
-          workspaces: workspaces.map((workspace) => workspace.slug),
+        valid.map((org) => ({
+          name: withProducts(name(org), org.products),
+          workspaces: org.workspaces.map(({ slug }) => slug),
         })),
         room,
       )
@@ -213,7 +230,7 @@ export function buildConnectionText(
  * fit, it stops at a whole entry and tells the agent to call list_workspaces.
  */
 function orgList(
-  orgs: ReadonlyArray<{ slug: string; workspaces: readonly string[] }>,
+  orgs: ReadonlyArray<{ name: string; workspaces: readonly string[] }>,
   room: number,
 ): { text: string; complete: boolean } {
   const header =
@@ -234,7 +251,7 @@ function orgList(
 
   const lines: Array<{ prefix: string; shown: string[]; all: string[] }> = []
   for (const org of orgs) {
-    const prefix = `\n- ${org.slug}:`
+    const prefix = `\n- ${org.name}:`
     const empty = org.workspaces.length === 0 ? " (no Workspaces)" : ""
     if (used + prefix.length + empty.length > limit) break
     used += prefix.length + empty.length
@@ -270,8 +287,13 @@ function orgList(
   }
 }
 
-/** The texts for the principal of the current request. */
-export async function loadConnectionText(): Promise<ConnectionText> {
-  const orgs = await listToolOrgs()
-  return buildConnectionText(await Promise.all(orgs.map(loadOrgSources)))
+/**
+ * The texts for the principal of the current request. The load counts as one
+ * call in the limit of the principal, because it reads the knowledge store.
+ */
+export function loadConnectionText(): Promise<ConnectionText> {
+  return withInFlightLimit(principalKey(), async () => {
+    const orgs = await listToolOrgs()
+    return buildConnectionText(await Promise.all(orgs.map(loadOrgSources)))
+  })
 }

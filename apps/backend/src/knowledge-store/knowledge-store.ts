@@ -547,16 +547,22 @@ export type KnowledgeStore = {
   ): Promise<{ workspaceId: string; path: string; branch: string }[]>
   /**
    * The folders of `folders` (each ends with "/") that hold a searchable
-   * file of the view, at any depth, for each Workspace.
+   * file of the view, at any depth, for each Workspace. The read has the
+   * server limits of a search, and it stops when `signal` aborts.
    */
   listFoldersWithFiles(
     scope: KnowledgeReadScope,
     folders: string[],
+    signal: AbortSignal,
   ): Promise<{ workspaceId: string; folder: string }[]>
-  /** The document rows of `refs`, with no chunks. */
+  /**
+   * The document rows of `refs`, with no chunks. With `signal`, the read has
+   * the server limits of a search, and it stops when `signal` aborts.
+   */
   readDocuments(
     scope: KnowledgeReadScope,
     refs: DocumentRef[],
+    signal?: AbortSignal,
   ): Promise<{ workspaceId: string; document: KnowledgeDocument }[]>
   /** The documents `refs` with their chunks closest to `vector`. */
   readEvidence(
@@ -660,7 +666,14 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
         direction,
         signal && { settings: SEARCH_SETTINGS, signal },
       ),
-    readDocuments: (scope, refs) => readDocuments(client, scope, refs),
+    readDocuments: (scope, refs, signal) =>
+      readDocuments(
+        client,
+        scope,
+        refs,
+        undefined,
+        signal && { settings: SEARCH_SETTINGS, signal },
+      ),
     listViewFiles: (scope, prefix) =>
       selectIn<{ workspaceId: string; path: string; branch: string }>(
         client,
@@ -672,25 +685,34 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
          ORDER BY workspaceId, path`,
         { prefix },
       ),
-    listFoldersWithFiles: (scope, folders) =>
-      selectIn<{ workspaceId: string; folder: string }>(
-        client,
-        scope,
-        "folders_with_files",
-        // Each folder above a file, then only the wanted ones. This stays
-        // one hash lookup for each folder, also with many wanted folders.
-        `WITH tree_view AS (${treeView})
-         SELECT DISTINCT workspaceId, folder FROM (
-           SELECT workspace_id AS workspaceId, splitByChar('/', path) AS parts,
-             arrayJoin(arrayMap(
-               depth -> concat(
-                 arrayStringConcat(arraySlice(parts, 1, depth), '/'), '/'),
-               range(1, length(parts)))) AS folder
-           FROM tree_view WHERE kind = 'file' AND status = 'active'
-         ) WHERE folder IN {folders:Array(String)}
-         ORDER BY workspaceId, folder`,
-        { folders },
-      ),
+    listFoldersWithFiles: async (scope, folders, signal) =>
+      (
+        await readInBatches(
+          folders.map((folder) => new TupleParam([folder])),
+          1,
+          (batch) =>
+            selectIn<{ workspaceId: string; folder: string }>(
+              client,
+              scope,
+              "folders_with_files",
+              // Each folder above a file, then only the wanted ones: one
+              // hash lookup for each folder, also with many wanted folders.
+              `WITH tree_view AS (${treeView})
+               SELECT DISTINCT workspaceId, folder FROM (
+                 SELECT workspace_id AS workspaceId,
+                   splitByChar('/', path) AS parts,
+                   arrayJoin(arrayMap(
+                     depth -> concat(
+                       arrayStringConcat(arraySlice(parts, 1, depth), '/'),
+                       '/'),
+                     range(1, length(parts)))) AS folder
+                 FROM tree_view WHERE kind = 'file' AND status = 'active'
+               ) WHERE folder IN {folders:Array(String)}`,
+              { folders: batch.map((tuple) => tuple.values[0]) },
+              { settings: SEARCH_SETTINGS, signal },
+            ),
+        )
+      ).flat(),
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),
