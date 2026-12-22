@@ -64,10 +64,12 @@ const OUTPUT_MAX_BYTES = 64 * 1024 * 1024
  */
 const PROCESS_OUTPUT_MAX_BYTES = 256 * 1024 * 1024
 
-/** One open command, port answer or hop answer, and the bytes it holds. */
-type HeldOutput = { bytes: number; stop: (error: Error) => void }
-/** The output that this process holds, for each session. */
-const sessionOutputs = new Map<string, Set<HeldOutput>>()
+/** The open commands, port answers and hop answers, with their held bytes. */
+const heldOutputs = new Set<{
+  sessionId: string
+  bytes: number
+  stop: (error: Error) => void
+}>()
 
 /**
  * Counts the output that this process holds for one command or answer, until
@@ -77,61 +79,63 @@ const sessionOutputs = new Map<string, Set<HeldOutput>>()
  * a stopped command leave the count at once, so one overflow stops one
  * session.
  */
-export function heldOutput(
+export function trackOutput(
   sessionId: string,
   onStop: (error: Error) => void,
   maxBytes = 2 * OUTPUT_MAX_BYTES,
 ) {
-  const outputs = sessionOutputs.get(sessionId) ?? new Set()
-  sessionOutputs.set(sessionId, outputs)
-  const end = () => {
-    outputs.delete(output)
-    if (outputs.size === 0 && sessionOutputs.get(sessionId) === outputs)
-      sessionOutputs.delete(sessionId)
-  }
-  const output: HeldOutput = {
+  const output = {
+    sessionId,
     bytes: 0,
-    stop: (error) => {
-      end()
+    stop: (error: Error) => {
+      heldOutputs.delete(output)
       onStop(error)
     },
   }
-  outputs.add(output)
+  heldOutputs.add(output)
   return {
     /** Sets the bytes that are held now. */
     set(bytes: number) {
       const grows = bytes > output.bytes
       output.bytes = bytes
-      if (!grows || !outputs.has(output)) return
+      if (!grows || !heldOutputs.has(output)) return
       let total = 0
-      let session = 0
-      let most = 0
-      let largest = outputs
-      for (const each of sessionOutputs.values()) {
-        let sum = 0
-        for (const one of each) sum += one.bytes
-        total += sum
-        if (each === outputs) session = sum
-        if (sum > most) {
-          most = sum
-          largest = each
-        }
+      const sessions = new Map<string, number>()
+      for (const each of heldOutputs) {
+        total += each.bytes
+        sessions.set(
+          each.sessionId,
+          (sessions.get(each.sessionId) ?? 0) + each.bytes,
+        )
       }
-      if (bytes > maxBytes || session > 2 * OUTPUT_MAX_BYTES)
+      if (
+        bytes > maxBytes ||
+        (sessions.get(sessionId) ?? 0) > 2 * OUTPUT_MAX_BYTES
+      )
         output.stop(
           new Error(
             "The sandbox wrote more output than the backend keeps for its caller (64 MiB for a command or an answer, 128 MiB for a session), so it was stopped",
           ),
         )
-      else if (total > PROCESS_OUTPUT_MAX_BYTES)
-        for (const one of [...largest])
-          one.stop(
-            new Error(
-              "The sandbox sessions of this process wrote more output than it keeps for their callers (256 MiB). This session held the most, so its commands were stopped",
-            ),
-          )
+      else if (total > PROCESS_OUTPUT_MAX_BYTES) {
+        let largest = sessionId
+        for (const [id, held] of sessions)
+          if (held > (sessions.get(largest) ?? 0)) largest = id
+        const error = new Error(
+          "The sandbox sessions of this process wrote more output than it keeps for their callers (256 MiB). This session held the most, so its commands were stopped",
+        )
+        log.warn({
+          step: "sandbox-output-total",
+          sessionId: largest,
+          message: error.message,
+        })
+        for (const each of [...heldOutputs])
+          if (each.sessionId === largest) each.stop(error)
+      }
     },
-    end,
+    end() {
+      heldOutputs.delete(output)
+    },
   }
 }
 
@@ -217,7 +221,7 @@ export function nitroSessionHandle(input: {
     }
     const stdout = textChannel(read)
     const stderr = textChannel(read)
-    const output = heldOutput(
+    const output = trackOutput(
       sessionId,
       (error) => {
         stdout.drop()
@@ -496,7 +500,7 @@ async function forward(
   )
   let failure: string | undefined
   let answered = 0
-  let output: ReturnType<typeof heldOutput> | undefined
+  let output: ReturnType<typeof trackOutput> | undefined
   const stopWith = (reason: string) => {
     if (ended) return
     failure = reason
@@ -539,7 +543,7 @@ async function forward(
     const subscription =
       request.method === "GET" &&
       ["/event", "/global/event", "/api/event"].includes(`/${rest.join("/")}`)
-    output = heldOutput(
+    output = trackOutput(
       route.sessionId,
       (error) => stopWith(error.message),
       subscription ? undefined : OUTPUT_MAX_BYTES,

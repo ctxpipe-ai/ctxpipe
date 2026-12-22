@@ -699,27 +699,12 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   }
 
   it("stops a command whose caller does not read 64 MiB of its output, when the sandbox ignores the kill", async () => {
-    const { sessionId, post } = await bareSession()
-    const spawned = holder.handle(sessionId).process.spawn("yes", {
-      cwd: workdir,
-    })
-    const first = await post({ wait: true, ack: 0, seq: 0, events: [] })
-    const id = first.commands[0]?.command.id ?? ""
-    await post({
-      wait: false,
-      ack: 1,
-      seq: 1,
-      events: [{ id, type: "started", pid: 7 }],
-    })
-    const job = await spawned
+    const { post, ids, waits } = await startedCommands(1)
+    const id = ids[0] ?? ""
     // No reader takes the output; the sandbox sends 72 MiB and no exit
     // event: the limit is on the output that the caller did not read.
-    const waited = job.wait().then(
-      () => "exited",
-      (error: unknown) => String(error),
-    )
     await flood(post, { id, type: "stdout", mib: 72, seq: 2, ack: 1 })
-    expect(await waited).toContain("more output than the backend keeps")
+    expect(await waits[0]).toContain("more output than the backend keeps")
     const kill = await post({ wait: true, ack: 1, seq: 0, events: [] })
     expect(
       kill.commands.map(({ command }) => [command.type, command.target]),
@@ -792,19 +777,39 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(completed).toBe(2)
   }, 60_000)
 
-  it("counts the output that waits for callers in another process in the 256 MiB of all sessions", async () => {
-    // Two sessions hold 110 MiB each, and the callers of three hops do not
-    // read: about 27 MiB for each, below the 32 MiB of a session.
-    const local = await Promise.all([startedCommands(2), startedCommands(2)])
-    await Promise.all(
-      local.map(async ({ post, ids }) => {
-        let seq = 2
-        for (const id of ids)
-          seq = await flood(post, { id, type: "stdout", mib: 55, seq, ack: 2 })
-      }),
-    )
+  it("counts the output that waits for callers in another process in the 256 MiB, and gives a caller there the reason of a stop", async () => {
+    // One session holds 116 MiB and one 100 MiB. The first also runs a
+    // command of another process.
+    const [largest, second] = await Promise.all([
+      startedCommands(2),
+      startedCommands(2),
+    ])
+    const fill = async ({ post, ids }: typeof largest, mib: number) => {
+      let seq = 2
+      for (const id of ids)
+        seq = await flood(post, { id, type: "stdout", mib, seq, ack: 2 })
+      return seq
+    }
+    const [seq] = await Promise.all([fill(largest, 58), fill(second, 50)])
+    const remote = driver
+      .handle(largest.sessionId)
+      .process.spawn("sleep 60", { cwd: workdir })
+    const polled = await largest.post({
+      wait: true,
+      ack: 2,
+      seq: 0,
+      events: [],
+    })
+    await largest.post({
+      wait: false,
+      ack: 3,
+      seq,
+      events: [{ id: polled.commands[0]?.command.id, type: "started", pid: 9 }],
+    })
+    const remoteEnd = (await remote).wait().catch(String)
+    // The callers of two hops do not read: about 27 MiB for each.
     const hops: { sessionId: string; request: ClientRequest }[] = []
-    for (let n = 0; n < 3; n += 1) {
+    for (let n = 0; n < 2; n += 1) {
       const { sessionId, channelUrl, post } = await bareSession()
       const id = randomBytes(16).toString("hex")
       hops.push({ sessionId, request: stalledHop(sessionId, channelUrl, id) })
@@ -817,11 +822,11 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
       })
       await flood(post, { id, type: "stdout", mib: 20, seq: 2, ack: 1 })
     }
-    for (const { sessionId } of local) await holder.close(sessionId)
-    const ends = await Promise.all(local.map(({ waits }) => waits[0]))
-    expect(
-      ends.filter((end) => String(end).includes("held the most")),
-    ).toHaveLength(1)
+    for (const end of [...largest.waits, remoteEnd])
+      expect(await end).toContain("This session held the most")
+    await holder.close(second.sessionId)
+    for (const end of second.waits)
+      expect(await end).toContain("channel closed")
     for (const { sessionId, request } of hops) {
       request.destroy()
       await holder.close(sessionId)
@@ -841,33 +846,24 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect((await post({ ...poll, events: events(1_000) })).status).toBe(200)
   })
 
-  it("kills a command when the callers on the internal hop of a session do not read, also when each is below the limit alone", async () => {
+  it("kills a command when its caller on the internal hop does not read 32 MiB", async () => {
     const { sessionId, channelUrl, post } = await bareSession()
-    const ids = [
-      randomBytes(16).toString("hex"),
-      randomBytes(16).toString("hex"),
-    ]
-    const stalled = ids.map((id) => stalledHop(sessionId, channelUrl, id))
-    let polled: string[] = []
-    while (polled.length < 2)
-      polled = (
-        await post({ wait: true, ack: 0, seq: 0, events: [] })
-      ).commands.map(({ command }) => command.id)
-    expect(polled.sort()).toEqual([...ids].sort())
+    const id = randomBytes(16).toString("hex")
+    const stalled = stalledHop(sessionId, channelUrl, id)
+    await post({ wait: true, ack: 0, seq: 0, events: [] })
     await post({
       wait: false,
-      ack: 2,
+      ack: 1,
       seq: 1,
-      events: ids.map((id, n) => ({ id, type: "started", pid: n + 7 })),
+      events: [{ id, type: "started", pid: 7 }],
     })
-    // 20 MiB of output (about 27 MiB of events) for each: below the 32 MiB
-    // of the holder alone, but not together.
-    let seq = 2
-    for (const id of ids)
-      seq = await flood(post, { id, type: "stdout", mib: 20, seq, ack: 2 })
-    const kill = await post({ wait: true, ack: 2, seq: 0, events: [] })
-    expect(kill.commands.map(({ command }) => command.type)).toContain("signal")
-    for (const request of stalled) request.destroy()
+    // 30 MiB of output is about 40 MiB of events.
+    await flood(post, { id, type: "stdout", mib: 30, seq: 2, ack: 1 })
+    const kill = await post({ wait: true, ack: 1, seq: 0, events: [] })
+    expect(
+      kill.commands.map(({ command }) => [command.type, command.target]),
+    ).toEqual([["signal", id]])
+    stalled.destroy()
   }, 60_000)
 
   it("refuses a poll that acknowledges a command that it did not get, or that skips a batch", async () => {
