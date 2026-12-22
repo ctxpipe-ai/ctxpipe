@@ -295,7 +295,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
 
   it("keeps the first 8 MiB and the usage line of an ingest root command that writes more than 64 MiB, and does not fail it", async () => {
     const { sessionId } = await session()
-    const { process } = driver.handle(sessionId)
+    const { process } = holder.handle(sessionId)
     // This host has no `/workspace`, the default folder of a command. `exec`
     // gets the folder too: a root command that goes back to `exec` must fail
     // here at the output limit, not at its `cd`.
@@ -933,15 +933,17 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   it("kills an exec above 64 MiB of output and a spawn whose caller does not read 64 MiB of it, ends an aborted command at once, and passes no redirect of a sandbox port", async () => {
     const { sessionId } = await session()
     const handle = driver.handle(sessionId)
+    // The holder runs the two commands above the limit: from another process,
+    // the 32 MiB limit of a slow hop could stop them first.
+    const { process: held } = holder.handle(sessionId)
     await expect(
-      handle.process.exec("head -c 70000000 /dev/zero | tr '\\0' x", {
+      held.exec("head -c 70000000 /dev/zero | tr '\\0' x", {
         cwd: workdir,
       }),
     ).rejects.toThrow("more output than the backend keeps")
-    const unread = await handle.process.spawn(
-      "head -c 70000000 /dev/zero | tr '\\0' x",
-      { cwd: workdir },
-    )
+    const unread = await held.spawn("head -c 70000000 /dev/zero | tr '\\0' x", {
+      cwd: workdir,
+    })
     await expect(unread.wait()).rejects.toThrow(
       "more output than the backend keeps",
     )
