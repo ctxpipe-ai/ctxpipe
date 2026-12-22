@@ -617,6 +617,44 @@ describe("ingest shard commands in a Docker sandbox", () => {
         expect(await modelStep(false)).toEqual({
           error: "The ingest step reached its time limit",
         })
+
+        // What root reads after the checkpoint: a regular file of a limited
+        // size, when no agent process is left.
+        const finishWith = async (...lines: string[]) => {
+          await handle.fs.write(
+            "/tmp/fake-bin/ctxpipe-finish",
+            ["#!/bin/sh", "cd /ctxpipe/out", ...lines].join("\n"),
+          )
+          await handle.process.exec("chmod 755 /tmp/fake-bin/ctxpipe-finish")
+          return modelStep(true)
+        }
+        const ops = `{"ops":[{"note":"in the file"}]}`
+        const refused = {
+          error: expect.stringMatching(/^(?!.*in the file).*regular file/s),
+        }
+        expect(
+          await finishWith(
+            `echo '${ops}' > patch.json`,
+            "setsid sleep 86406 >/dev/null 2>&1 &",
+          ),
+        ).toHaveProperty("result")
+        expect(
+          (await root("pgrep -f 'sleep 8640[6]' || true")).stdout.trim(),
+        ).toBe("")
+        expect(
+          await finishWith(
+            `echo '${ops}' > other.json`,
+            "ln -sf other.json patch.json",
+          ),
+        ).toEqual(refused)
+        expect(
+          await finishWith(
+            `{ echo '${ops}'; head -c 1048576 /dev/zero | tr '\\0' ' '; } > patch.json`,
+          ),
+        ).toEqual(refused)
+        expect(await finishWith("echo 'in the file' > patch.json")).toEqual(
+          refused,
+        )
       } finally {
         await provider.destroy({ id: handle.id })
       }

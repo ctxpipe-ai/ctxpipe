@@ -95,9 +95,9 @@ A session starts on a task that is already up, so that it does not wait for the 
 
 - A pool task holds no tenant data and no vault credential until its claim. It polls its config URL once a second.
 - **The row of a pool task** has three states. The broker writes the row as `starting` when it calls `RunTask`. The row goes to `ready` at the admission, and to `claimed` at the claim.
-- **The pool loop** of the broker runs each second. For each `starting` row, it reads `DescribeTasks` and does the admission check. It also starts a new pool task while the number of `starting` and `ready` rows is less than the pool size plus the number of waiting sessions. The count and the insert of the `starting` row happen under one Postgres advisory lock, so two brokers never start more tasks than the rule allows. So each claim starts a refill, and a burst of sessions starts its tasks at the same time, not one after the other. The cost replay models this: each claim starts its own refill when it arrives.
+- **The pool loop** of the broker runs each second. For each `starting` row, it reads `DescribeTasks` and does the admission check. It also starts a new pool task while the number of `starting` and `ready` rows is less than the pool size plus the number of waiting sessions, inside the limit of decision 8. The count and the insert of the `starting` row happen under one Postgres advisory lock, so two brokers never start more tasks than the rule allows. So each claim starts a refill, and a burst of sessions starts its tasks at the same time, not one after the other. The cost replay models this: each claim starts its own refill when it arrives.
 - **One start path.** When the pool is empty, a session waits for the next pool task, and it claims that task at its admission. There is no other start path.
-- **The admission.** The broker sets a row to `ready` when `DescribeTasks` shows the task `RUNNING` and its container has no `exitCode`. The claim statement takes only a `ready` row. Just before it writes the config, the broker does the same check again. If it fails, the broker deletes the row and takes another pool task.
+- **The admission.** The broker sets a row to `ready` when `DescribeTasks` shows the task `RUNNING` and its container has no `exitCode`. The claim statement takes only a `ready` row. Just before it writes the config, the broker does the same check again. While an answer leaves out a young task, the broker asks again until the handoff deadline: only a task that ECS shows as running gets the config. If the check fails, the broker deletes the row and takes another pool task.
 - **A stop removes the row.** Each stop event of a pool task deletes its row. If the row was `claimed`, the broker fails that session and closes its vault.
 - One session claims a pool task once, through the presigned config URL of the task, as in ADR-081. The broker writes the config object. The task reads it, and it puts a single-use start marker. The broker then deletes the config.
 - **The claim is atomic.** A pool task is a row in Postgres. A broker is a backend or worker task. It claims a pool task in one statement that only one broker can win: `update … where id = (select … for update skip locked)`. The Workspace pool claims a session in this way today.
@@ -108,8 +108,10 @@ A session starts on a task that is already up, so that it does not wait for the 
 - **No task stays without an owner.** The lifecycle sweep runs each minute.
   - It stops each agent task that has no pool row and no session.
   - It skips a `starting` row until 5 minutes after the `RunTask` call. After that time, it stops the task and deletes the row.
-  - It runs `DescribeTasks` for each `claimed` row. If the task is not `RUNNING`, it fails the session and closes its vault. So a stop event that is lost or late keeps a vault open for 1 minute at most.
+  - It runs `DescribeTasks` for each `claimed` row. If the task is not `RUNNING`, it fails the session and closes its vault. An answer without the task (`MISSING`, or a refusal of IAM) counts as a stop only when the row is older than 5 minutes: ECS can leave out a task that started just before, and it shows a stopped task for about an hour. The pool loop and the handoff use the same rule. So a stop event that is lost or late keeps a vault open for 1 minute at most when ECS shows the stopped task. When each answer leaves the task out, the vault closes at the first sweep that is more than 5 minutes after the start of the task.
   - It stops each claimed task whose first channel poll did not come within 60 s of the claim. It fails that session and closes its vault. So a broker that stops between the claim and the config write leaves no task behind.
+  - It fails a session that no sandbox row names 5 minutes after its claim, when its channel does not answer. So a broker that stops while it creates the sandbox leaves no session behind. A long clone keeps its session, because its broker answers.
+  - It deletes a channel row that has no pool row after 10 minutes.
 - **A pool task has a deadline of its own.** It reads the expiry from its config URL (`X-Amz-Date` and `X-Amz-Expires`), and it exits at that time if no claim came.
 - **The pool size** is a deploy setting. The default is 1 (the ruling). The floor (one m8g.large) holds 2 tasks of this size, so a pool of 2 fits the floor too; its cost is in the cost section.
 - A pool task whose config URL nears its end is stopped and replaced, 10 minutes before the expiry (decision 6).
@@ -120,9 +122,9 @@ A session starts on a task that is already up, so that it does not wait for the 
 
 ECS has no API that runs a command in an isolated task, except ECS Exec, which needs a task role (rejected below). So the session agent in the task opens the channel:
 
-- The session agent replaces the AgentCore shim. After its claim, it polls a channel route of the backend through its own vault session, with an HTTP long-poll. It runs the commands that it gets, and it sends each result with a POST. It forwards each OpenCode request to OpenCode on loopback.
+- The session agent replaces the AgentCore shim. After its claim, it polls a channel route of the backend through the channel vault of the session (decision 11), with an HTTP long-poll. It runs the commands that it gets, and it sends each result with a POST. It forwards each OpenCode request to OpenCode on loopback.
 - **HTTP long-poll, not a WebSocket.** In the probe, Agent Vault took a WebSocket upgrade request and gave no answer. A long-poll held for 120 s passed Agent Vault and the load balancer.
-- The channel route is a callback rule of the run vault, the same kind of rule as the tool bridge today: a bearer rule on the exact channel path. Agent Vault adds a bearer token of that session to each request, and the sandbox never sees the token. Agent Vault keeps its port rule: only a callback rule can name a port other than 443.
+- The channel route is a callback rule of the channel vault, the same kind of rule as the tool bridge today: a bearer rule on the exact channel path. Agent Vault adds a bearer token of that session to each request, and the sandbox never sees the token. Agent Vault keeps its port rule: only a callback rule can name a port other than 443.
 - **The backend binds a poll to its session only by that bearer token,** never by a session id or another value that the sandbox sends. A request with no valid token gets nothing.
 - Only the session opens connections. Nothing opens a connection into the task: the task security group has no inbound rule.
 - **The rendezvous.** The poll arrives at one backend task, but a turn or a shard can run on another backend or worker task. Postgres names the task that holds the channel of a session, and a command goes there with one internal hop. The hop is live, not a queue in Postgres, because an OpenCode request streams its answer back. The worker gets the callback rules of the backend.
@@ -146,8 +148,8 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 ### 5. Credentials and the config handoff
 
 - **No task role.** Nothing in a session needs AWS: git and the model go through Agent Vault, and the config comes through a presigned URL. The execution role only pulls the sandbox image. The task has no log driver.
-- **The config object** holds three things: the proxy URL with the session credential, the CA of the proxy, and the address of the channel route. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned URLs (the GET of the config and the PUT of the start marker), never a proxy credential.
-- **The secrets in a session** stay as today: the vault session credential (one vault, with a TTL) and the OpenCode password of each turn. These are not AWS credentials.
+- **The config object** holds four things: the proxy URL with the session credential, the CA of the proxy, the address of the channel route, and the proxy URL with the channel credential. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned URLs (the GET of the config and the PUT of the start marker), never a proxy credential.
+- **The secrets in a session** stay as today: the proxy token of the turn vault (it ends with the vault, ADR-049) and the OpenCode password of each turn. The session agent also holds the channel credential (decision 11), in its memory only. These are not AWS credentials.
 - **The broker rights:** the backend and the worker may run only the agent task family, on the shared cluster and capacity provider (a preview: its own, decision 10a), in the agent task subnet, with no public address. They always pass the security group of the agent sessions, and no other group. They never set a `taskRoleArn` or `executionRoleArn` override (the conditions of ADR-081 decision 3). A test of the run-task call of the broker checks the security group and the overrides (decision 13).
 
 ### 6. Security of the pool
@@ -184,6 +186,9 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 - The agent tasks run on the Managed Instances capacity provider of ADR-081 decision 6, with CTO decision 5: one provider with `allowedInstanceTypes` m8g.large and m8g.xlarge. One m8g.large is always on (the floor), and m8g.xlarge instances start when needed. The floor holds 2 agent tasks and no index run. The pool tasks hold slots of the floor. The index runs (2 vCPU, 6 GiB) and the agent sessions above the floor use m8g.xlarge (4 agent tasks, or 1 index run and 2 agent tasks). The placement on this provider is proven in the build of the floor. The types and the count stay settings of the deploy.
 - The isolation is the same as between two index runs: a VM for each task. Each kind of task keeps its own subnet, NACL and security group.
+- **A limit for the whole deploy.** At most 10 agent tasks run at a time. Each row of the pool counts, also a `failing` one, because its task can still run. Ingest gets at most 8 of them, so chat always has room. The account has 16 on-demand vCPUs, so the limit leaves one m8g.xlarge for the index runs. The limits are constants in the code, and they apply only to nitro.
+  - A session takes its place before its claim, as a row of `agent_sandbox_waits`. The count of the places and the insert hold the advisory lock of decision 2. The rows of the pool hold no organization, so this count sees the sessions of each organization.
+  - A session with no place fails at once, as at the limit of its organization. A chat gets the same error code (`sandbox_capacity`), with a text that does not name the organization. An ingest shard waits and holds no worker slot ([ADR-052](ADR-052-ingestion-sandbox-skills-patches.md), "The wait for a sandbox").
 - One provider has no priority. An ingest burst can start new m8g.xlarge instances, which the index runs use too. The wait of the index runs on this floor comes from the floor work of ADR-081 (above). This ADR did not measure it.
 
 ### 9. The image of the agent tasks
@@ -221,10 +226,15 @@ When all sessions run on Nitro, these go:
 ### 11. What stays
 
 - Agent Vault and the run vault model: one vault for each run, `unmatchedHosts: deny`, the port rule, and the callback rules.
-- **Amendment (2026-12-22, lead ruling for CTX-2089):** a nitro session has one vault for the session, not one for each
-  run. The vault lives as long as its task, and it closes when the task stops and when the session ends. At each turn
-  (and each ingest step), the broker replaces the rules of the vault with exactly the rules of that turn; the
-  `sandbox-channel` rule of the session stays. The turn removes its rules before it releases the conversation. A
+- **Amendment (2026-12-22, lead ruling for CTX-2089 and CTX-2090):** a nitro session has two vaults for the session, not
+  one for each run. Both live as long as the task, and both close when the task stops and when the session ends.
+  - The session vault gives the commands their credential. At each turn (and each ingest step), the broker replaces the
+    rules of this vault with exactly the rules of that turn. It never holds the `sandbox-channel` rule.
+  - The channel vault holds only the `sandbox-channel` rule. Only the session agent, which runs as root, has its
+    credential, so each command of the channel reaches the session agent. This needs one rule: no command that runs as
+    root runs code of a repository, because root can read the memory of the session agent.
+
+  The turn removes its rules before it releases the conversation. A
   resumed session stops the processes of an earlier turn before it gets the rules of the next turn.
 - The sandbox provider interface (`SandboxProvider`), with a new `nitro` value of `SANDBOX_PROVIDER`.
 - The lifecycle sweep, the idle stop, the organization limits, and git as the durable state.

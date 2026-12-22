@@ -981,9 +981,17 @@ it(
   { timeout: 60_000 },
   async () => {
     const registry = await recordingHttpServer()
+    // The folder of the warm-up is fixed, and it is on the host here: the
+    // same test of another worktree would delete it during this one.
+    const folder = await mkdtemp(join(tmpdir(), "ctxpipe-warmup-"))
+    const command = OPENCODE_WARMUP_COMMAND.replace(
+      "/tmp/ctxpipe-opencode-warmup",
+      join(folder, "home"),
+    )
+    expect(command).not.toBe(OPENCODE_WARMUP_COMMAND)
     try {
       const exitCode = await new Promise<number | null>((resolve, reject) => {
-        const warmup = spawn("sh", ["-c", OPENCODE_WARMUP_COMMAND], {
+        const warmup = spawn("sh", ["-c", command], {
           env: { ...process.env, npm_config_registry: registry.url },
           stdio: "ignore",
         })
@@ -995,6 +1003,7 @@ it(
       expect(registry.requests).toEqual([])
     } finally {
       registry.close()
+      await rm(folder, { recursive: true, force: true })
     }
   },
 )

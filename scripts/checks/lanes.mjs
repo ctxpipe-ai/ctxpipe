@@ -120,6 +120,7 @@ const nativePrerequisites = [
   "ast-grep",
   "chat-sandbox-image",
   "contract-images",
+  "converter",
 ]
 // `portable`: the result does not depend on the OS or the CPU architecture,
 // so a result cache leaves them out of the key and a pass on a laptop counts

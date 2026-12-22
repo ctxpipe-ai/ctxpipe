@@ -1,15 +1,25 @@
-import { execFile } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { createServer, type Server } from "node:http"
-import type { AddressInfo } from "node:net"
-import { fileURLToPath } from "node:url"
-import { promisify } from "node:util"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { testLabelArgs } from "../../../../../scripts/ci/test-containers.mjs"
 import { closeDb, initDb } from "../../db/client.js"
 import { withAgentVault } from "../../test/agent-vault-fixture.js"
+import {
+  freePort,
+  startNitroSessionAgent,
+} from "../../test/nitro-session-agent.js"
+import {
+  INGEST_AGENT_USER,
+  prepareIngestSandbox,
+  resetIngestAgentFolders,
+} from "../ingestion/ingest-prepare.js"
+import { nitroRootExec } from "../ingestion/ingest-root.js"
+import {
+  INGEST_HOME,
+  INGEST_OUT_ROOT,
+  INGEST_SKILLS_ROOT,
+  readIngestSkillBundle,
+} from "../ingestion/skill-bundle.js"
 import { openRunVault } from "./agent-vault.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import { nitroChannel } from "./nitro-channel.js"
@@ -18,35 +28,12 @@ import { nitroChannel } from "./nitro-channel.js"
  * The channel of a Nitro session through a real Agent Vault, with the
  * session agent of this checkout as the entry point of the chat sandbox
  * image (as its `nitro` target): Linux, root for the agent, the image's
- * `sh` (dash) and the image user `node`. The holder of the channel is this
- * test process; the vault reaches it through the test upstream, as a
- * backend task on its callback host.
+ * `sh` (dash), the image user `node` and the capabilities of the agent
+ * task. The holder of the channel is this test process; the vault reaches
+ * it through the test upstream, as a backend task on its callback host.
  */
 
-const exec = promisify(execFile)
-const docker = async (...args: string[]) =>
-  (await exec("docker", args, { timeout: 180_000 })).stdout.trim()
-const AGENT = fileURLToPath(
-  new URL(
-    "../../../../../scripts/chat-sandbox/session-agent.mjs",
-    import.meta.url,
-  ),
-)
 const image = workspaceChatDockerImage()
-
-const listen = (server: Server, host: string, port = 0) =>
-  new Promise<number>((resolve) =>
-    server.listen(port, host, () =>
-      resolve((server.address() as AddressInfo).port),
-    ),
-  )
-
-async function freePort(): Promise<number> {
-  const server = createServer()
-  const port = await listen(server, "0.0.0.0")
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
 
 describe("the Nitro session channel through a real Agent Vault, in the chat sandbox image", () => {
   beforeAll(() => {
@@ -57,7 +44,7 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
   afterAll(() => closeDb())
 
   it(
-    "runs commands as root and as node, kills a process group, reaches a loopback port, refuses the internal hop through the proxy, and passes a poll held for 120 s",
+    "runs commands as root and as node with the task's capabilities, kills a process group, runs the ingest prepare step, reaches a loopback port, refuses the internal hop through the proxy, and passes a poll held for 120 s",
     { timeout: 420_000 },
     async () => {
       const port = await freePort()
@@ -68,76 +55,23 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
           port,
           bindAddress: "0.0.0.0",
         })
-        // The config bucket of the pool task, on the Docker host. As a
-        // presigned URL, only the unpredictable key reaches the config, and
-        // the config goes when the start marker is there.
-        const key = randomBytes(16).toString("hex")
-        let config: string | undefined
-        const markers: (string | undefined)[] = []
-        const s3 = createServer((request, response) => {
-          const path = new URL(request.url ?? "/", "http://s3").pathname
-          if (request.method === "PUT" && path === `/${key}/start`) {
-            markers.push(request.headers["if-none-match"] as string | undefined)
-            config = undefined
-            request.resume()
-            request.on("end", () => response.writeHead(200).end())
-            return
-          }
-          if (
-            request.method !== "GET" ||
-            path !== `/${key}/config.json` ||
-            config === undefined
-          )
-            response.writeHead(404).end()
-          else response.writeHead(200).end(config)
-        })
-        const s3Port = await listen(s3, "0.0.0.0")
-        const container = `ctxpipe-nitro-agent-${randomBytes(4).toString("hex")}`
+        const agent = await startNitroSessionAgent(fixture.sandboxNetwork)
         try {
           const vault = await openRunVault({
             access: fixture.access,
             runKey: `nitro-native-${randomBytes(8).toString("hex")}`,
-            ttlSeconds: 900,
             rules: [],
             unmatchedHosts: "deny",
           })
           const sessionId = randomBytes(16).toString("hex")
           const { channelUrl } = await channel.open({ vault, sessionId })
-          const date = new Date()
-            .toISOString()
-            .replace(/[-:]/g, "")
-            .replace(/\.\d{3}/, "")
-          const query = `X-Amz-Date=${date}&X-Amz-Expires=900`
-          await docker(
-            "run",
-            "-d",
-            "--name",
-            container,
-            ...testLabelArgs(),
-            "--network",
-            fixture.sandboxNetwork,
-            "--add-host",
-            "host.docker.internal:host-gateway",
-            // `--init` stands for tini, the PID 1 of the `nitro` target.
-            "--init",
-            "--user",
-            "0:0",
-            "-v",
-            `${AGENT}:/usr/local/lib/ctxpipe/session-agent.mjs:ro`,
-            "-e",
-            `AGENT_CONFIG_URL=http://host.docker.internal:${s3Port}/${key}/config.json?${query}`,
-            "-e",
-            `AGENT_START_MARKER_URL=http://host.docker.internal:${s3Port}/${key}/start?${query}`,
-            "--entrypoint",
-            "node",
-            image,
-            "/usr/local/lib/ctxpipe/session-agent.mjs",
-          )
-          config = JSON.stringify({
+          const { HTTPS_PROXY: proxyUrl = "" } = vault.env
+          agent.claim({
             version: 1,
-            proxyUrl: vault.env.HTTPS_PROXY,
+            proxyUrl,
             proxyCaPem: vault.caPem,
             channelUrl,
+            channelProxyUrl: proxyUrl,
           })
           const root = channel.handle(sessionId)
           const node = channel.handle(sessionId, { user: "node" })
@@ -161,7 +95,21 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
             stderr: "",
             exitCode: 0,
           })
-          expect(markers).toEqual(["*"])
+          expect(agent.markers).toEqual(["*"])
+
+          // A command of `node` has no capability, and it cannot signal or
+          // read the root agent.
+          const agentPid = (await root.process.exec("echo $PPID")).stdout.trim()
+          expect(
+            await node.process.exec(
+              `grep -E '^Cap(Prm|Eff|Amb):' /proc/self/status; kill -0 ${agentPid} 2>/dev/null || echo no-signal; cat /proc/${agentPid}/environ >/dev/null 2>&1 || echo no-read`,
+            ),
+          ).toEqual({
+            stdout:
+              "CapPrm:\t0000000000000000\nCapEff:\t0000000000000000\nCapAmb:\t0000000000000000\nno-signal\nno-read\n",
+            stderr: "",
+            exitCode: 0,
+          })
 
           // A signal reaches the whole process group.
           const job = await node.process.spawn(
@@ -176,6 +124,31 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
             `for s in /proc/[0-9]*/stat; do r=$(sed 's/.*) //' "$s" 2>/dev/null) || continue; set -- $r; [ "$3" = ${job.pid} ] && [ "$1" != Z ] && echo alive; done; echo checked`,
           )
           expect(left.stdout).toBe("checked\n")
+
+          // The ingest prepare step: node writes the staging copy, root
+          // makes the agent user and the layout, and the reset of a step
+          // stops the agent's processes and empties its folders, also a
+          // private and a sticky folder of the agent.
+          const rootExec = nitroRootExec(root)
+          await prepareIngestSandbox(node, rootExec, {
+            bundle: await readIngestSkillBundle(),
+            opencodeConfig: {},
+          })
+          const agentJob = await root.process.spawn(
+            `runuser -u ${INGEST_AGENT_USER} -- sh -c 'mkdir -m 700 ${INGEST_OUT_ROOT}/private && touch ${INGEST_OUT_ROOT}/private/f && mkdir -m 1777 ${INGEST_HOME}/sticky && touch ${INGEST_HOME}/sticky/f && echo started && exec sleep 300'`,
+          )
+          expect(
+            (await agentJob.stdout[Symbol.asyncIterator]().next()).value,
+          ).toBe("started\n")
+          await resetIngestAgentFolders(rootExec)
+          expect(await agentJob.wait()).not.toBe(0)
+          expect(
+            (
+              await root.process.exec(
+                `stat -c '%U %a' ${INGEST_SKILLS_ROOT} ${INGEST_OUT_ROOT}; ls -A ${INGEST_OUT_ROOT}; ls -A ${INGEST_HOME}`,
+              )
+            ).stdout,
+          ).toBe(`root 755\n${INGEST_AGENT_USER} 755\nfiles\n`)
 
           // An OpenCode request: a port on loopback in the task.
           const server = await node.process.spawn(
@@ -207,7 +180,6 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
           const idleVault = await openRunVault({
             access: fixture.access,
             runKey: `nitro-native-idle-${randomBytes(8).toString("hex")}`,
-            ttlSeconds: 900,
             rules: [],
             unmatchedHosts: "deny",
           })
@@ -245,11 +217,10 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
             `nitro channel through Agent Vault (ms): ${JSON.stringify(timings)}\n`,
           )
           await channel.close(sessionId)
-          expect(await docker("wait", container)).toBe("0")
+          expect(await agent.exitCode()).toBe("0")
           await vault.close()
         } finally {
-          await docker("rm", "-f", container).catch(() => "")
-          s3.close()
+          await agent.stop()
           await channel.stop()
         }
       })

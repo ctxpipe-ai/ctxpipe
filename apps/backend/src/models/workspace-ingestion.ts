@@ -8,7 +8,10 @@ import {
   plannedShardMaxRoots,
   unpackRoots,
 } from "../domain/ingestion/ingestion-plan.js"
-import { INGESTION_V2_WORKFLOW_NAME } from "../domain/ingestion/ingestion-run.js"
+import {
+  holdsDiscoveredRoots,
+  INGESTION_V2_WORKFLOW_NAME,
+} from "../domain/ingestion/ingestion-run.js"
 import { reingestRunKeyPrefix } from "../domain/upgrades/reingest.js"
 import { repositorySourcePaths } from "../domain/workspace-sources/github-sources.js"
 import { SOURCE_SCOPES } from "../domain/workspace-sources/sources-file.js"
@@ -355,7 +358,7 @@ export async function listActiveIngestion(
         left join lateral (
           select s.output from openworkflow.step_attempts s
           where s.namespace_id = ${namespaceId} and s.workflow_run_id = r.id
-            and s.step_name = 'discover-roots' and s.status = 'completed'
+            and ${holdsDiscoveredRoots(sql`s`)}
           limit 1
         ) discover on true
       `)

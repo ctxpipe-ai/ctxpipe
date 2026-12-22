@@ -23,6 +23,7 @@ import { organizations } from "../db/schema/auth.js"
 import { workspaceSandboxInstances } from "../db/schema/workspaces.js"
 import type { WorkspaceRevision } from "../domain/workspaces/revision.js"
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
+import { markPoolSessionRecorded } from "./agent-sandbox-pool.js"
 import { orgSql } from "./workspace-sql.js"
 
 /**
@@ -258,6 +259,8 @@ export async function persistSandboxInstance(
       .returning({ id: workspaceSandboxInstances.id })
     if (expected && persisted.length !== 1)
       throw new SandboxInstanceOwnershipConflict(input.id)
+    if (input.provider === "nitro" && input.providerSandboxId)
+      await markPoolSessionRecorded(db, input.providerSandboxId)
   })
 }
 

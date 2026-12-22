@@ -5,7 +5,6 @@ import {
   orgsWithSandboxes,
   sweepConversationSandboxes,
 } from "../../domain/workspaces/conversation-sandbox-lifecycle.js"
-import { discoverSandboxProvider } from "../../domain/workspaces/sandbox-provider.js"
 import { getLogger, log } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
@@ -16,9 +15,9 @@ import { requestDockerSandboxHostPrune } from "./docker-sandbox-host-prune.js"
  * deletion, unused Workspace bases). Each run schedules the next for when a
  * running sandbox is next due, so the chain lasts while the org runs
  * sandboxes. The schedule step is separate, so a retried run reuses the
- * swept result instead of computing a second next time. On Docker hosts each
- * run asks for the host prune, which runs once per 5-minute window however
- * many orgs sweep (the host's disk only grows while sandboxes run).
+ * swept result instead of computing a second next time. Each run
+ * asks for the host prune and the run vault sweep, which run once per
+ * 5-minute window however many orgs sweep.
  */
 export const conversationSandboxSweep = defineWorkflow(
   {
@@ -41,8 +40,7 @@ export const conversationSandboxSweep = defineWorkflow(
       )
     await step.run({ name: "request-host-prune" }, async () => {
       try {
-        if ((await discoverSandboxProvider()) === "docker")
-          await requestDockerSandboxHostPrune()
+        await requestDockerSandboxHostPrune()
       } catch (error) {
         // The next sweep asks again; the org's own sweep is done.
         getLogger().error(

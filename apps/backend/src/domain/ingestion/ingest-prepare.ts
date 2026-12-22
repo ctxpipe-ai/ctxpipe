@@ -5,6 +5,7 @@ import {
   type RootExec,
   runAsRoot,
   STOP_AGENT_PROCESSES,
+  STOP_AGENT_PROCESSES_IF_USER,
 } from "./ingest-root.js"
 import { MAX_TAR_BYTES } from "./ingest-step-output.js"
 import {
@@ -68,13 +69,7 @@ async function run(handle: Sandbox, command: string): Promise<string> {
  * the sandbox. A sandbox with no agent user yet has no agent process.
  */
 export async function stopIngestAgentProcesses(root: RootExec): Promise<void> {
-  await runAsRoot(
-    root,
-    [
-      `id -u ${INGEST_AGENT_USER} >/dev/null 2>&1 || exit 0`,
-      STOP_AGENT_PROCESSES,
-    ].join("\n"),
-  )
+  await runAsRoot(root, STOP_AGENT_PROCESSES_IF_USER)
 }
 
 /**
@@ -256,14 +251,24 @@ export async function sealIngestCheckout(
 const INGEST_REF =
   /^refs\/ctxpipe\/ingest\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+){0,3}$/
 
+/**
+ * A shell line that deletes /ctxpipe/out and /ctxpipe/home. Root takes each
+ * folder first: with no FOWNER capability (the Nitro task), it may not delete
+ * a file of another user from a sticky folder of another user.
+ */
+export const DELETE_AGENT_FOLDERS = `find ${INGEST_OUT_ROOT} ${INGEST_HOME} -type d -exec chown root:root {} + 2>/dev/null; rm -rf ${INGEST_OUT_ROOT} ${INGEST_HOME}`
+
 /** Shell lines that empty /ctxpipe/out and /ctxpipe/home and give them to the agent user. */
 function emptyAgentFolders(): string[] {
   const agent = INGEST_AGENT_USER
   return [
-    `rm -rf ${INGEST_OUT_ROOT} ${INGEST_HOME} ${INGEST_STEP_OUTPUT} || { echo "Cannot empty ${INGEST_OUT_ROOT} and ${INGEST_HOME}" >&2; exit 1; }`,
+    `rm -rf ${INGEST_STEP_OUTPUT}`,
+    `{ ${DELETE_AGENT_FOLDERS}; } || { echo "Cannot empty ${INGEST_OUT_ROOT} and ${INGEST_HOME}" >&2; exit 1; }`,
     `mkdir -p ${INGEST_OUT_ROOT}/files ${INGEST_HOME}`,
-    `chown -R ${agent}:${agent} ${INGEST_OUT_ROOT} ${INGEST_HOME}`,
+    // The mode first: root may not change the mode of a file of another
+    // user, as the Nitro task has no FOWNER capability.
     `chmod 755 ${INGEST_OUT_ROOT} ${INGEST_HOME}`,
+    `chown -R ${agent}:${agent} ${INGEST_OUT_ROOT} ${INGEST_HOME}`,
   ]
 }
 

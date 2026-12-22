@@ -3,10 +3,12 @@
  * host (this package), Compose (`x-agent-vault-limits` in
  * docker-compose.yml, kept equal by a backend test), and the backend's
  * contract tests. Hosted production sets the same `AUTH` and `LOCK` values in
- * the factory repo.
+ * the factory repo, and lower `PROXY` values: its sandboxes reach only the
+ * hosts of their rules, so they install no packages through the proxy.
  *
- * - `PROXY`: all sandboxes of a turn share one vault, so the proxy tier is
- *   raised.
+ * - `PROXY`: counted for each vault, because each proxy token names an agent.
+ *   All sandboxes of a turn share one vault, and a package install makes many
+ *   requests at once, so the proxy tier is raised.
  * - `AUTH`: the pre-auth gate is off (CTO decision, CTX-1472). With the
  *   stock gate, 50 proxy-auth failures in 5 minutes from one peer address
  *   refuse each CONNECT from that address with 429. Many sandboxes share one
