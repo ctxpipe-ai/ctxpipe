@@ -241,7 +241,10 @@ export const fileHistoryTool = defineMcpReadTool({
           }
         if (links.length) return { ...item, linked: links.slice(0, -1) }
         const { passage, ...identity } = item
-        return passage === undefined ? null : identity
+        if (passage !== undefined) return identity
+        return item.files.length
+          ? { ...item, files: [], moreFiles: (item.moreFiles ?? 0) + 1 }
+          : null
       },
     })
     const next = offset + (nextOffset ?? items.length)

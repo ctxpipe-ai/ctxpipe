@@ -275,6 +275,18 @@ describe("file_history through the MCP client", () => {
         })),
         mergedAt: "2026-07-04T00:00:00Z",
       }),
+      ...pull("acme/shop", 19, {
+        title: "Rename a file with a path that no page can show",
+        body: "A reason.",
+        files: [
+          {
+            path: `control/${"\u0001".repeat(1_000)}`,
+            status: "renamed",
+            previousPath: `control/${"\u0002".repeat(1_000)}`,
+          },
+        ],
+        mergedAt: "2026-07-05T00:00:00Z",
+      }),
       ...pull("acme/shop", 18, {
         title: "Read the limit from the plan",
         state: "open",
@@ -444,6 +456,15 @@ describe("file_history through the MCP client", () => {
     expect(move?.files.length).toBeGreaterThan(0)
     expect(move?.files.length).toBeLessThan(5)
     expect((move?.files.length ?? 0) + (move?.moreFiles ?? 0)).toBe(5)
+    // One path alone can be over the budget.
+    const [control] = (await history({ path: "control" })).pullRequests
+    expect(control).toMatchObject({
+      ref: refOf("acme/shop", 19),
+      state: "merged",
+      date: "2026-07-05T00:00:00.000Z",
+      files: [],
+      moreFiles: 1,
+    })
   })
 
   it("says in plain words that a file has no history", async () => {
