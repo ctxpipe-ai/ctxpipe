@@ -377,9 +377,12 @@ def read_tsv(path):
 
 
 def digest(entries):
-    """A short digest of the differences of one class and cause."""
+    """A short digest of the differences of one class and cause. It leaves out
+    the version of svelte in a symbol: the pinned tanstack-query has no fixed
+    svelte version, so each svelte release would give other digests."""
     lines = sorted(json.dumps([e["path"], e["range"], e["role"], e["typescript"], e["tsrs"]]) for e in entries)
-    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12]
+    text = re.sub(r"\bnpm svelte \S+", "npm svelte *", "\n".join(lines))
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
 def baseline_changes(current, baseline):
