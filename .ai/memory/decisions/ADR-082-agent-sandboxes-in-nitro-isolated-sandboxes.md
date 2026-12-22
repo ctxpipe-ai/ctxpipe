@@ -108,7 +108,7 @@ A session starts on a task that is already up, so that it does not wait for the 
 - **No task stays without an owner.** The lifecycle sweep runs each minute.
   - It stops each agent task that has no pool row and no session.
   - It skips a `starting` row until 5 minutes after the `RunTask` call. After that time, it stops the task and deletes the row.
-  - It runs `DescribeTasks` for each `claimed` row. If the task is not `RUNNING`, it fails the session and closes its vault. So a stop event that is lost or late keeps a vault open for 1 minute at most.
+  - It runs `DescribeTasks` for each `claimed` row. If the task is not `RUNNING`, it fails the session and closes its vault. An answer without the task (`MISSING`, or a refusal of IAM) counts as a stop only when the row is older than 5 minutes: ECS can leave out a task that started just before, and it shows a stopped task for about an hour. The pool loop and the handoff use the same rule. So a stop event that is lost or late keeps a vault open for 1 minute at most.
   - It stops each claimed task whose first channel poll did not come within 60 s of the claim. It fails that session and closes its vault. So a broker that stops between the claim and the config write leaves no task behind.
 - **A pool task has a deadline of its own.** It reads the expiry from its config URL (`X-Amz-Date` and `X-Amz-Expires`), and it exits at that time if no claim came.
 - **The pool size** is a deploy setting. The default is 1 (the ruling). The floor (one m8g.large) holds 2 tasks of this size, so a pool of 2 fits the floor too; its cost is in the cost section.

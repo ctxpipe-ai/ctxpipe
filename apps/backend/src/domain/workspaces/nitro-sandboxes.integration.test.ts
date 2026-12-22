@@ -574,6 +574,14 @@ async function claimedBefore(sessionId: string, ms: number) {
     .where(eq(agentSandboxPoolTasks.sessionId, sessionId))
 }
 
+/** Moves the start of a row to `ms` ago. */
+async function startedBefore(id: string | undefined, ms: number) {
+  await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ startedAt: new Date(Date.now() - ms) })
+    .where(eq(agentSandboxPoolTasks.id, id ?? ""))
+}
+
 /** Runs the pool loop until `done` holds, at most 10 s. */
 async function tickUntil(
   done: () => Promise<boolean> | boolean,
@@ -1720,6 +1728,84 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect((await rows()).map((row) => row.state)).toEqual(["ready"])
   })
 
+  describe.each([
+    { answer: "MISSING", absent: "hidden" },
+    { answer: "AccessDenied", absent: "denied" },
+  ] as const)("a task that ECS answers with $answer", ({ absent }) => {
+    it("stays in the pool while it is young, and leaves the pool after 5 minutes", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const [ready] = await readyRows()
+      const task = ecs.tasks.get(ready?.taskArn ?? "")
+      if (!task) throw new Error("The pool task has no fake task")
+
+      task[absent] = true
+      await poolTick(nitroTarget())
+      task[absent] = false
+      await poolTick(nitroTarget())
+      expect(await readyRows()).toEqual([ready])
+      expect(ecs.stopped).toEqual([])
+
+      task[absent] = true
+      await startedBefore(ready?.id, 5 * 60_000 + 1000)
+      await poolTick(nitroTarget())
+      expect((await rows()).map((row) => row.id)).not.toContain(ready?.id)
+    })
+
+    it("keeps its session while it is young", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      const row = await claimedRow(handle.id)
+      const task = ecs.tasks.get(row?.taskArn ?? "")
+      if (!task) throw new Error("The session has no fake task")
+
+      task[absent] = true
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      task[absent] = false
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      expect(await claimedRow(handle.id)).toEqual(row)
+      expect(vaultsDeleted).toEqual([])
+      expect(ecs.stopped).toEqual([])
+
+      // A stop that ECS shows ends the young session at once.
+      task.status = "STOPPED"
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      expect(await claimedRow(handle.id)).toBeUndefined()
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
+    })
+
+    it("gets the config of its claim when ECS shows it again", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const [ready] = await readyRows()
+      const task = ecs.tasks.get(ready?.taskArn ?? "")
+      if (!task) throw new Error("The pool task has no fake task")
+      onDescribe = async () => {
+        task[absent] = true
+        // The second read of the handoff finds the task.
+        onDescribe = async () => {
+          task[absent] = false
+        }
+      }
+
+      const handle = await provider(fakeChannel()).create({})
+      expect((await claimedRow(handle.id))?.id).toBe(ready?.id)
+      expect(ecs.stopped).toEqual([])
+    })
+
+    it("is stopped when its session ends while it is young", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const broker = provider(fakeChannel())
+      const handle = await broker.create({})
+      const row = await claimedRow(handle.id)
+      const task = ecs.tasks.get(row?.taskArn ?? "")
+      if (task) task[absent] = true
+
+      await broker.destroy({ id: handle.id })
+      expect(ecs.stopped).toEqual([row?.taskArn])
+      expect(await claimedRow(handle.id)).toBeUndefined()
+    })
+  })
+
   it("never admits a running task that has no agent container", async () => {
     ecs.autoRun = false
     await poolTick(nitroTarget())
@@ -2091,8 +2177,9 @@ describe("nitro sandbox provider (Postgres)", () => {
       const handle = await provider(channel).create({})
       const row = await claimedRow(handle.id)
       const task = ecs.tasks.get(row?.taskArn ?? "")
-      // ECS answers MISSING for the task.
+      // ECS answers MISSING for the task, long after its start.
       if (task) task.hidden = true
+      await startedBefore(row?.id, 5 * 60_000 + 1000)
       ecs.autoRun = false
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
@@ -2112,6 +2199,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       const task = ecs.tasks.get(goneRow?.taskArn ?? "")
       // The task with no tag to match: hosted's role may not read it.
       if (task) task.denied = true
+      await startedBefore(goneRow?.id, 5 * 60_000 + 1000)
       ecs.autoRun = false
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
