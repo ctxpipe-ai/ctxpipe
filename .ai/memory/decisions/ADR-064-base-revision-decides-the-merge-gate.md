@@ -43,7 +43,7 @@ The threat is the threat of this ADR: a fault, or an agent that wants its PR to 
   - The own inputs of a check changed.
   - A check whose definition changed is in no selection, for example because the PR made it stochastic.
 - **A check whose definition changed runs without a stored pass.** This is a check whose entry differs in a field other than `intent` and `inputs`, a check with fewer inputs, or a check that only the PR listing gives. More inputs only widen a key, so they keep the hit. A check also counts as changed when a program loses its `native` mark and the inputs of the check name the source of that program.
-- **The LLM stage decides such a run, as for a runner file.** It cannot drop a test of the CI scripts or a check whose definition changed. In each job that runs checks of a changed family, CI runs at least one of them.
+- **The LLM stage decides such a run, as for a runner file.** It cannot drop a test of the CI scripts, a check whose definition changed, or a check whose key is quarantined after a confirmed failure. In each job that runs checks of a changed family, CI runs at least one of them.
 - **A data file of one check is a lane input.** Examples are `module-scope-values-baseline.json` and `page-story-exemptions.json`. Only the script of its own check reads it, and the key of that check holds it. `gate.mjs` names these files, so a new data file is a gate input until a person adds it.
 - **Some `ci.yaml` steps of jobs without checks keep the selector.** No pull_request runs the nightly, trace, Results writer and layer cache jobs, so no PR run proves their steps. Each PR run runs the steps of Migrations in the same way. A change to another key of these jobs, such as `if:`, gives the full run.
 - **These inputs keep the full run.**
@@ -170,10 +170,10 @@ This revision is [CTX-2100](https://linear.app/ctxpipe/issue/CTX-2100). On 5 PRs
 
 The CTO approved this on 2026-12-22 (part of [CTX-2246](https://linear.app/ctxpipe/issue/CTX-2246)). Checks run on the agent host, and CI only verifies: the target is a hit for each check. A definition change broke that. The host left out the checks that its LLM stage dropped, and the gate ran them all: for PR #1567, 2,674 checks. The rules of the revision of 2026-11-16 above hold the new text. Two rules changed:
 
-- The LLM stage decides such a run. The floor that it cannot drop is each test of the CI scripts, each check whose definition changed, and one check for each job that runs checks of a changed family. CI runs that one check without a stored pass: it is a check that runs already, else the check with the fewest seconds.
+- The LLM stage decides such a run. The floor that it cannot drop is each test of the CI scripts, each check whose definition changed, each check whose key is quarantined after a confirmed failure, and one check for each job that runs checks of a changed family. CI runs that one check without a stored pass: it is a check that runs already, else the check with the fewest seconds.
 - A Vitest test file that the PR adds and lists in another lane gives no full run, when each listing gives one check for it and the lane has a CI job. The base code only puts the new file in its default lane.
 
-A check whose definition changed still runs in CI without a stored pass. A rule that takes a pass when its key proves the new definition was built and left out: the review found ten ways in which a key does not prove it, and in five replayed runs the simple rule cost at most one more run each.
+A check whose definition changed still runs in CI without a stored pass. A rule that takes a pass when its key proves the new definition was built and left out: the review found ten ways in which a key does not prove it, and in five replayed runs the simple rule cost at most one more run each, and the floor at most two.
 
 A failed LLM stage now fails the gate of such a run too, as for each other gated run.
 
