@@ -1289,7 +1289,7 @@ export function gateText(decision, runUrl) {
   if (decision.definitions)
     lines.push(
       "",
-      `**Definitions of checks changed:** ${decision.definitions.inputs.map((path) => code(path)).join(", ")}. The base revision listed the same tree. The definition of ${decision.definitions.changed.length} checks changed, and ${decision.definitions.fresh.length} of them ran without a stored pass.`,
+      `**Definitions of checks changed:** ${decision.definitions.inputs.map((path) => code(path)).join(", ")}. The base revision listed the same tree. The definition of ${decision.definitions.changed.length} checks changed, and ${decision.definitions.fresh.length} of them could not reuse a stored pass.`,
     )
   const shards = Object.entries(decision.shards ?? {})
   if (shards.length)

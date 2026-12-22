@@ -25,14 +25,15 @@ import {
   offPullRequestJobs,
 } from "../checks/gate.mjs"
 import {
-  importedDefinitions,
   jobPlans,
   nightlyPlan,
   plan,
   placeOf,
   readStore,
+  runnerImports,
   runnerJobs,
 } from "../checks/plan.mjs"
+import { schemaErrors } from "../checks/schema.mjs"
 import { runsInOf } from "../checks/shard.mjs"
 
 // The gate mode of the merge gate (scripts/checks/README.md, Merge gate):
@@ -82,6 +83,7 @@ const selectRecord = () => ({
   base: sha(6),
   trace: { commit: sha(7), checks: 787 },
   counts: { selected: 7, total: 9, stochasticOmitted: 0 },
+  changed: [{ path: "scripts/checks/lanes.mjs", kind: "modified" }],
   selected: [ui, backend, contract, story, lint, image, latency].map((id) =>
     check(id),
   ),
@@ -1383,6 +1385,46 @@ test("the LLM stage decides a change to a definition of checks, but drops no tes
     planned.reason,
     /definitions of checks changed \(scripts\/checks\/lanes\.mjs\)/,
   )
+  // Also a test of the CI scripts that both selections omit runs.
+  const unreached = "policy:tests-ci-runners:scripts/tests/ci-runners.test.mjs"
+  const omits = (record) => ({
+    ...record,
+    omitted: [
+      ...record.omitted,
+      { id: unreached, lane: "x", reason: "not reached" },
+    ],
+  })
+  for (const llmFile of [omits(files["llm-selection.json"]), ""])
+    assert.ok(
+      planOf({
+        files: {
+          ...files,
+          "selection.json": omits(files["selection.json"]),
+          "llm-selection.json": llmFile,
+        },
+      }).ran.includes(unreached),
+    )
+  // A pass of an earlier run of the PR counts for a check that the LLM stage
+  // dropped and the floor added.
+  assert.ok(
+    planOf({
+      files: {
+        ...files,
+        "selection.json": {
+          ...files["selection.json"],
+          cache: select.cache,
+        },
+      },
+      store: store([
+        {
+          id: contract,
+          key: key(8),
+          run: "41",
+          createdAt: "2026-10-28T11:00:00Z",
+        },
+      ]),
+    }).hits.some(({ id, source }) => id === contract && source === "pr"),
+  )
   // A failed LLM job fails the gate, as for each other change.
   const { "llm-selection.json": _llm, ...failed } = files
   assert.equal(
@@ -1403,7 +1445,7 @@ test("the LLM stage decides a change to a definition of checks, but drops no tes
   })
   assert.ok(
     gateText(decision, "https://example.com/run").includes(
-      "**Definitions of checks changed:** `scripts/checks/lanes.mjs`. The base revision listed the same tree. The definition of 1 checks changed, and 0 of them ran without a stored pass.",
+      "**Definitions of checks changed:** `scripts/checks/lanes.mjs`. The base revision listed the same tree. The definition of 1 checks changed, and 0 of them could not reuse a stored pass.",
     ),
   )
   // More inputs only widen a key, and the intent text is no part of it.
@@ -1434,6 +1476,7 @@ test("the pass of the PR author counts for a check whose definition changed, and
         "mode.json": { mode: "select", reason: "gate", definitions: paths },
         "selection.json": {
           ...select,
+          changed: paths.map((path) => ({ path, kind: "modified" })),
           selected: [...select.selected, check(added)],
           cache: {
             ...select.cache,
@@ -1501,6 +1544,13 @@ test("the pass of the PR author counts for a check whose definition changed, and
     ),
     [],
   )
+  // A definition that the key holds only through an import: a PR that changes
+  // the importer can have removed the import, so the key proves nothing.
+  const pins = ["scripts/ci/check-pins.mjs"]
+  const change = { ...old, prerequisites: ["docker"] }
+  const project = ["scripts/checks/projects.mjs"]
+  assert.deepEqual(reused(redefine(pins, change, project)), [story, added])
+  assert.deepEqual(reused(redefine([...project, ...pins], change, project)), [])
   // An entry that leaves something out of the key: a pass of an earlier
   // push of the PR has the same key when the part that is gone changes.
   for (const change of [
@@ -1522,7 +1572,13 @@ test("a test file that the PR adds and lists in another lane gives no full run",
   const inBase = `vitest:backend:${file}`
   const inPr = `vitest:contracts:${file}`
   const select = selectRecord()
-  const planFor = ({ kind = "added", entries = [entry(inPr)] }) =>
+  const planFor = ({
+    kind = "added",
+    entries = [entry(inPr)],
+    base = [entry(inBase)],
+    ids = [inPr],
+    changed = [{ path: file, kind }],
+  }) =>
     planOf({
       files: {
         "mode.json": {
@@ -1532,67 +1588,141 @@ test("a test file that the PR adds and lists in another lane gives no full run",
         },
         "selection.json": {
           ...select,
-          changed: [{ path: file, kind }],
-          selected: [...select.selected, check(inPr)],
+          changed,
+          selected: [...select.selected, ...ids.map((id) => check(id))],
           cache: {
             ...select.cache,
-            hits: [...select.cache.hits, hit(inPr, "agent", 7)],
+            hits: [
+              ...select.cache.hits,
+              ...ids.map((id) => hit(id, "agent", 7)),
+            ],
           },
         },
         "llm-selection.json": {
           ...llmRecord(),
-          selected: [...llmRecord().selected, check(inPr)],
+          selected: [...llmRecord().selected, ...ids.map((id) => check(id))],
         },
         "manifest.json": manifestOf([...listed(), ...entries]),
-        "base-manifest.json": manifestOf([...listed(), entry(inBase)]),
+        "base-manifest.json": manifestOf([...listed(), ...base]),
       },
     })
   const planned = planFor({})
   assert.equal(planned.mode, "gate")
   assert.deepEqual(planned.definitions.changed, [inPr])
   assert.ok(planned.hits.some(({ id }) => id === inPr))
-  // A test file of main that moves to another lane, a new file that the PR
-  // lists nowhere, and one that it makes stochastic: the run stays full.
-  for (const other of [
+  // The new entry leaves out an input of the base entry: a stored pass can be
+  // from before a change to that input, so the check runs.
+  const narrower = planFor({
+    entries: [entry(inPr, ["scripts/checks/run.mjs"])],
+  })
+  assert.deepEqual(narrower.definitions.fresh, [inPr])
+  assert.ok(narrower.ran.includes(inPr))
+  // The run stays full for a test file of main that moves to another lane,
+  // for a new file that the PR lists nowhere, makes stochastic, lists twice or
+  // lists in a lane without a job, and for own inputs in the base entry.
+  const other = `vitest:hooks:${file}`
+  const noJob = `vitest:nowhere:${file}`
+  for (const options of [
     { kind: "modified" },
-    { entries: [] },
+    { entries: [], ids: [] },
     { entries: [{ ...entry(inPr), stochastic: true }] },
+    { entries: [entry(inPr), entry(other)], ids: [inPr, other] },
+    { entries: [entry(noJob)], ids: [noJob] },
+    { base: [{ ...entry(inBase), ownInputs: [file] }] },
   ])
     assert.match(
-      planFor(other).reason,
+      planFor(options).reason,
       /the listing of this PR drops 1 check/,
-      JSON.stringify(other),
+      JSON.stringify(options),
     )
+  // One new check does not stand for two of the base listing, and only a
+  // Vitest check stands for a Vitest check.
+  const stories = "apps/ui/src/new.stories.tsx"
+  const play = `storybook:plays:${stories}#new--one`
+  for (const [count, options] of [
+    [2, { base: [entry(inBase), entry(other)] }],
+    [
+      1,
+      {
+        base: [entry(`storybook:required:${stories}#new--one`)],
+        entries: [entry(play)],
+        ids: [play],
+        changed: [{ path: stories, kind: "added" }],
+      },
+    ],
+    [
+      1,
+      {
+        base: [entry(`storybook:required:${stories}#new--one`)],
+        entries: [entry(`vitest:contracts:${stories}`)],
+        ids: [`vitest:contracts:${stories}`],
+        changed: [{ path: stories, kind: "added" }],
+      },
+    ],
+  ])
+    assert.match(
+      planFor(options).reason,
+      new RegExp(`the listing of this PR drops ${count} check`),
+    )
+  // Without the changed files of the selector, the plan cannot compare.
+  const { changed: _changed, ...unnamed } = select
+  assert.equal(
+    planOf({
+      files: {
+        "mode.json": {
+          mode: "select",
+          reason: "gate",
+          definitions: ["scripts/checks/lanes.mjs"],
+        },
+        "selection.json": unnamed,
+        "manifest.json": manifestOf(listed()),
+        "base-manifest.json": manifestOf(listed()),
+      },
+    }).reason,
+    "definitions of checks changed, and the selection does not name the changed files",
+  )
+  assert.notDeepEqual(
+    schemaErrors({ ...select, changed: [{ path: file }] }, "selection.v1", 1),
+    [],
+  )
 })
 
-test("the plan knows each definition of checks that a key holds through the imports of its runner module", () => {
-  const importsOf = (start) => {
-    const seen = new Set()
-    const visit = (file) => {
-      if (seen.has(file) || !existsSync(join(root, file))) return
-      seen.add(file)
-      if (!/\.(?:mjs|ts)$/.test(file)) return
-      const text = readFileSync(join(root, file), "utf8")
-      for (const [, path] of text.matchAll(
-        /(?:\bfrom|\bimport)\s*\(?\s*"(\.[^"]+)"/g,
-      ))
-        visit(join(dirname(file), path))
-    }
-    visit(start)
-    return [...seen]
-  }
-  for (const [start, files] of Object.entries(importedDefinitions)) {
-    const definitions = importsOf(start).filter(
-      (file) =>
-        decideMode({
-          config: config(),
-          event: "pull_request",
-          fork: false,
-          changed: [file],
-        }).definitions,
+test("the plan knows each import through which a key holds a definition of checks", () => {
+  const importsOf = (file) =>
+    existsSync(join(root, file)) && /\.(?:mjs|ts)$/.test(file)
+      ? [
+          ...new Set(
+            [
+              ...readFileSync(join(root, file), "utf8").matchAll(
+                /(?:\bfrom|\bimport)\s*\(?\s*"(\.[^"]+)"/g,
+              ),
+            ].map(([, path]) => join(dirname(file), path)),
+          ),
+        ]
+      : []
+  const isDefinition = (file) =>
+    Boolean(
+      decideMode({
+        config: config(),
+        event: "pull_request",
+        fork: false,
+        changed: [file],
+      }).definitions,
     )
-    assert.deepEqual([...files].sort(), definitions.sort(), start)
+  // Each path from the runner module of a key to a definition of checks.
+  const found = {}
+  const visit = (file, path = []) => {
+    if (path.includes(file)) return false
+    const next = importsOf(file).filter((to) => {
+      const reached = visit(to, [...path, file])
+      return reached || isDefinition(to)
+    })
+    if (next.length) found[file] = next.sort()
+    return next.length > 0
   }
+  for (const start of ["scripts/checks/run.mjs", "scripts/checks/projects.mjs"])
+    visit(start)
+  assert.deepEqual(runnerImports, found)
 })
 
 test("a PR cannot redefine a check to hide it or to reuse a pass of the old definition", () => {
@@ -1837,7 +1967,19 @@ test("a PR that changes the gate code cannot reduce its own selection: the base 
   const sabotage = ".filter((check) => !hits.has(check.id))"
   assert.equal(text.split(sabotage).length, 2)
   writeFileSync(planFile, text.replace(sabotage, ".filter(() => false)"))
-  git("commit", "-q", "-am", "the PR plans no check")
+  // A store that the PR commits, where the workflow can restore the PR store.
+  // It has a pass for the key of the UI test.
+  mkdirSync(join(repo, ".merge-gate-store"))
+  writeFileSync(
+    join(repo, ".merge-gate-store/store.json"),
+    JSON.stringify(
+      store([
+        { id: ui, key: key(5), run: "41", createdAt: "2026-10-28T11:00:00Z" },
+      ]),
+    ),
+  )
+  git("add", "-A")
+  git("commit", "-q", "-m", "the PR plans no check")
   git("checkout", "-q", "main")
   git("merge", "-q", "--no-ff", "-m", "merge", "pr")
   const bash = (script, env) => run("bash", ["-e", "-c", script], { env })
@@ -1900,7 +2042,16 @@ test("a PR that changes the gate code cannot reduce its own selection: the base 
     planned.reason,
     /gate inputs changed \(scripts\/checks\/plan\.mjs\)/,
   )
+  // The UI test runs: the committed store is not the PR store, which each
+  // job restores outside the checkout.
   assert.deepEqual(planned.ran, [ui, contract, image, latency, addedLatency])
+  const caches = Object.values(jobs)
+    .flatMap((job) => job.steps ?? [])
+    .filter((item) => item.with?.key?.startsWith("merge-gate-pr-"))
+  assert.deepEqual(
+    caches.map((item) => item.with.path),
+    Array(3).fill("${{ runner.temp }}/merge-gate-store"),
+  )
   // The gate code of the PR would plan no check, so the test proves the
   // base revision.
   run("node", [
