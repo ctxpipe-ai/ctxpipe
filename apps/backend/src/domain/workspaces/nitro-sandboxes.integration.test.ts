@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { createServer, connect, type AddressInfo, type Socket } from "node:net"
 import { resolve } from "node:path"
@@ -8,6 +9,8 @@ import { config } from "dotenv"
 import { eq, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
+import { defineWorkflow, OpenWorkflow } from "openworkflow"
+import { BackendPostgres } from "openworkflow/postgres"
 import {
   afterAll,
   afterEach,
@@ -20,13 +23,30 @@ import {
 } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
-import { closeDb, getSystemDb, initDb } from "../../db/client.js"
+import {
+  closeDb,
+  getSystemDb,
+  initDb,
+  withOrgDbContext,
+} from "../../db/client.js"
 import { agentSandboxPoolTasks } from "../../db/schema/agent_sandbox_pool.js"
+import { organizations } from "../../db/schema/auth.js"
+import { workspaces } from "../../db/schema/workspaces.js"
+import { generateObjectId } from "../../lib/id.js"
 import {
   markPoolTaskFailing,
   markPoolTaskHandedOff,
 } from "../../models/agent-sandbox-pool.js"
+import { closeOpenWorkflowClient } from "../../openworkflow/client.js"
+import type { Step } from "../../openworkflow/defineObservedWorkflow.js"
+import { runSandboxStep } from "../../openworkflow/sandbox-step.js"
 import { runVaultName } from "./agent-vault.js"
+import { AgentTaskLimitError } from "./chat-lifecycle.js"
+import {
+  SandboxCapacityError,
+  withConversationSandboxSlots,
+} from "./conversation-sandbox-lifecycle.js"
+import { ingestSandbox } from "./ingest-sandbox.js"
 import type { NitroChannel } from "./nitro-channel.js"
 import { type AgentConfig, agentConfigSchema } from "./nitro-contract.js"
 import {
@@ -516,11 +536,12 @@ const vaultAccess = {
   ownerPassword: async () => "owner-password",
 }
 
-function provider(channel: NitroChannel) {
+function provider(channel: NitroChannel, ingest = false) {
   return nitroSandboxProvider({
     target: nitroTarget(),
     channel,
     vaultAccess,
+    ingest,
     user: "node",
   })
 }
@@ -597,6 +618,28 @@ async function tickUntil(
 
 const readyRows = async () =>
   (await rows()).filter((row) => row.state === "ready")
+
+/** An organization with one Workspace. */
+async function limitOrg() {
+  const orgId = generateObjectId("org")
+  const workspaceId = generateObjectId("ws")
+  await getSystemDb().insert(organizations).values({
+    id: orgId,
+    slug: orgId,
+    name: "Agent task limit",
+    createdAt: new Date(),
+  })
+  await withOrgDbContext(orgId, (db) =>
+    db.insert(workspaces).values({
+      id: workspaceId,
+      orgId,
+      slug: "context",
+      displayName: "Context",
+      workspaceRepositoryUrl: "https://example.test/context.git",
+    }),
+  )
+  return { orgId, workspaceId }
+}
 
 /** Runs the pool loop in the background while `work` runs. */
 async function withPoolLoop<T>(work: () => Promise<T>): Promise<T> {
@@ -1259,6 +1302,208 @@ describe("nitro sandbox provider (Postgres)", () => {
       `${first?.taskKey}/config.json`,
     )
     expect((await claimedRow(handle.id))?.taskArn).not.toBe(first?.taskArn)
+  })
+
+  it("starts at most 10 tasks when two brokers start tasks at the same time", async () => {
+    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "20")
+    await Promise.all([poolTick(nitroTarget()), poolTick(nitroTarget())])
+    expect(await rows()).toHaveLength(10)
+    // The claimed tasks count too.
+    await tickUntil(async () => (await readyRows()).length > 0)
+    await provider(fakeChannel()).create({})
+    await poolTick(nitroTarget())
+    expect(await rows()).toHaveLength(10)
+  })
+
+  it("counts the task of a session that ends until its cleanup is done", async () => {
+    const broker = provider(fakeChannel())
+    const handles = await withPoolLoop(() =>
+      Promise.all(Array.from({ length: 10 }, () => broker.create({}))),
+    )
+    // The deletes at once and the deletes of the cleanup all fail.
+    vaultDeleteErrors = 4
+    await broker.destroy({ id: handles[0]?.id ?? "" })
+    expect((await rows()).map((row) => row.state).sort()).toEqual([
+      ...Array.from({ length: 9 }, () => "claimed"),
+      "failing",
+    ])
+    await poolTick(nitroTarget())
+    expect(await rows()).toHaveLength(10)
+    await expect(broker.create({})).rejects.toBeInstanceOf(AgentTaskLimitError)
+
+    await sweepAgentTasks(nitroTarget(), {
+      channel: fakeChannel(),
+      vaultAccess,
+    })
+    expect(await rows()).toHaveLength(9)
+    await withPoolLoop(() => broker.create({}))
+    expect(await rows()).toHaveLength(10)
+  })
+
+  it("runs 33 ingest shards of two organizations on two brokers, at most 8 at a time, while a chat and another workflow run", async () => {
+    const url = process.env.DATABASE_URL ?? ""
+    const namespaceId = `agent-task-limit-${randomUUID()}`
+    const backend = await BackendPostgres.connect(url, {
+      runMigrations: false,
+      namespaceId,
+    })
+    const ow = new OpenWorkflow({ backend })
+    const orgs = await Promise.all([limitOrg(), limitOrg()])
+    // Each broker has its own channel, as two worker processes have.
+    const brokers = [0, 1].map(() => {
+      const channel = fakeChannel()
+      return {
+        chat: provider(channel),
+        ingest: provider(channel, true),
+      }
+    })
+    const at = <T>(list: T[], n: number): T => list[n % list.length] as T
+    let running = 0
+    let peak = 0
+    let open: () => void = () => undefined
+    const gate = new Promise<void>((done) => {
+      open = done
+    })
+    const shardWorkflow = defineWorkflow(
+      { name: "limit-shard", retryPolicy: { maximumAttempts: 1 } },
+      async ({ input, step }: { input: { shard: number }; step: Step }) => {
+        const sandbox = ingestSandbox({
+          ...at(orgs, input.shard),
+          runId: "run_limit",
+          shard: input.shard,
+          isolation: "nitro",
+          provider: at(brokers, input.shard >> 1).ingest,
+          image: "nitro-agent",
+        })
+        await runSandboxStep(
+          step,
+          { name: "ensure-sandbox", retryPolicy: { maximumAttempts: 1 } },
+          async () => {
+            await sandbox.ensure()
+            running += 1
+            peak = Math.max(peak, running)
+            await gate
+            running -= 1
+            await sandbox.destroy()
+            return {}
+          },
+        )
+        return input.shard
+      },
+    )
+    const otherWorkflow = defineWorkflow(
+      { name: "limit-other", retryPolicy: { maximumAttempts: 1 } },
+      async ({ step }: { step: Step }) =>
+        step.run({ name: "work" }, async () => "done"),
+    )
+    ow.implementWorkflow(shardWorkflow.spec, shardWorkflow.fn)
+    ow.implementWorkflow(otherWorkflow.spec, otherWorkflow.fn)
+    // The 8 shards that run leave 4 slots: shards that kept a slot during
+    // their wait would fill them.
+    const worker = ow.newWorker({ concurrency: 12 })
+    try {
+      await withPoolLoop(() =>
+        withPoolLoop(async () => {
+          const shards = await Promise.all(
+            Array.from({ length: 33 }, (_, shard) =>
+              ow.runWorkflow(shardWorkflow.spec, { shard }),
+            ),
+          )
+          await worker.start()
+          const parked = async () => {
+            const { rows: found } = await getSystemDb().execute<{
+              n: number
+            }>(sql`
+              select count(distinct workflow_run_id)::int as n
+              from openworkflow.step_attempts
+              where namespace_id = ${namespaceId} and kind = 'sleep'`)
+            return found[0]?.n
+          }
+          await vi.waitFor(
+            async () => {
+              expect(running).toBe(8)
+              expect(await parked()).toBe(25)
+            },
+            { timeout: 40_000, interval: 200 },
+          )
+
+          // The other workflow finishes while each shard runs or waits.
+          const other = await ow.runWorkflow(otherWorkflow.spec, {})
+          expect(await other.result({ timeoutMs: 5_000 })).toBe("done")
+
+          // Two chats start in the places that ingest leaves. A third one
+          // is refused, and its message does not blame its organization.
+          const chat = (n: number) =>
+            withConversationSandboxSlots(at(brokers, n).chat, {
+              ...at(orgs, n),
+              conversationId: `conv_limit_${n}`,
+              provider: "nitro",
+              image: "nitro-agent",
+              revision: {
+                workspaceId: at(orgs, n).workspaceId,
+                remote: {
+                  url: "https://example.test/context.git",
+                  connectionId: null,
+                },
+                sha: "a".repeat(40),
+                generation: 1,
+                defaultBranch: "main",
+                access: "read",
+              },
+            }).create({ id: `chat-limit-${at(orgs, n).orgId}-${n}` })
+          const chats = await Promise.all([chat(0), chat(1)])
+          const refused = await chat(2).catch((error: unknown) => error)
+          expect(refused).toBeInstanceOf(SandboxCapacityError)
+          expect(refused).toMatchObject({
+            code: "sandbox_capacity",
+            message:
+              "All chat sandboxes are in use right now. Try again in a few minutes.",
+          })
+          expect(
+            (await rows()).filter((row) => row.state === "claimed"),
+          ).toHaveLength(10)
+          await Promise.all(chats.map((handle) => handle.destroy()))
+
+          open()
+          // A clock that runs fast: each sleep ends now.
+          let done = false
+          const clock = (async () => {
+            while (!done) {
+              await getSystemDb().execute(sql`
+                update openworkflow.step_attempts
+                set context = jsonb_set(context, '{resumeAt}', '"1970-01-01T00:00:00.000Z"')
+                where namespace_id = ${namespaceId}
+                  and kind = 'sleep' and status = 'running'`)
+              await getSystemDb().execute(sql`
+                update openworkflow.workflow_runs set available_at = now()
+                where namespace_id = ${namespaceId}
+                  and status = 'running' and worker_id is null
+                  and available_at > now()`)
+              await new Promise((resolve) => setTimeout(resolve, 200))
+            }
+          })()
+          try {
+            const results = await Promise.all(
+              shards.map((run) => run.result({ timeoutMs: 60_000 })),
+            )
+            expect(results).toEqual(Array.from({ length: 33 }, (_, n) => n))
+          } finally {
+            done = true
+            await clock
+          }
+        }),
+      )
+      expect(peak).toBe(8)
+    } finally {
+      open()
+      await worker.stop()
+      await backend.stop()
+      await closeOpenWorkflowClient()
+      for (const { orgId } of orgs)
+        await getSystemDb()
+          .delete(organizations)
+          .where(eq(organizations.id, orgId))
+    }
   })
 
   it("claims no task after the claim wait of 3 minutes", async () => {

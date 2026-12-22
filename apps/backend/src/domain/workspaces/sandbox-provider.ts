@@ -308,7 +308,7 @@ export async function destroyDetachedProviderSandbox(input: {
   if (input.provider === "nitro") {
     await (
       await nitroRuntime()
-    ).provider.destroy({ id: input.providerSandboxId })
+    ).chatProvider.destroy({ id: input.providerSandboxId })
     return
   }
   if (
@@ -367,7 +367,7 @@ export async function attachProviderSandbox(input: {
   // A nitro session runs until it ends: a session with no claimed pool task
   // gives null.
   if (input.provider === "nitro")
-    return (await nitroRuntime()).provider.resume({
+    return (await nitroRuntime()).chatProvider.resume({
       id: input.providerSandboxId,
     })
   // A session that ended gives null; a stopped one does not exist.

@@ -1518,7 +1518,7 @@ async function buildWorkspaceChatSandbox(
   }
   const stockProvider = nitro
     ? nitroConversationProvider({
-        sessions: nitro.provider,
+        sessions: nitro.chatProvider,
         root: nitro.channel.handle,
         agentPassword,
         ...(nitroTurn ? { vault: nitroTurn } : {}),
