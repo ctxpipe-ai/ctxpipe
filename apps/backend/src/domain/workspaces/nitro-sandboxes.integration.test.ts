@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 
 import type { SandboxHandle } from "@tanstack/ai-sandbox"
 import { config } from "dotenv"
-import { eq, sql } from "drizzle-orm"
+import { eq, inArray, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import { defineWorkflow, OpenWorkflow } from "openworkflow"
@@ -31,9 +31,11 @@ import {
 } from "../../db/client.js"
 import { agentSandboxPoolTasks } from "../../db/schema/agent_sandbox_pool.js"
 import { organizations } from "../../db/schema/auth.js"
+import { sandboxChannels } from "../../db/schema/sandbox-channels.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
 import {
+  markPoolSessionRecorded,
   markPoolTaskFailing,
   markPoolTaskHandedOff,
 } from "../../models/agent-sandbox-pool.js"
@@ -2524,6 +2526,171 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       expect(await claimedRow(handle.id)).toBeUndefined()
       expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
+    })
+
+    /**
+     * Starts an ingest sandbox through the slots and the store, as a shard
+     * does. With `stops`, its broker goes no further once the session has
+     * its task: no sandbox row names the session.
+     */
+    async function startShard(channel: NitroChannel, stops: boolean) {
+      let created: (id: string) => void = () => undefined
+      const sessionId = new Promise<string>((done) => {
+        created = done
+      })
+      const sessions = provider(channel, true)
+      let end: () => void = () => undefined
+      const ended = new Promise<void>((_, reject) => {
+        end = () => reject(new Error("The test ended"))
+      })
+      const sandbox = ingestSandbox({
+        ...(await limitOrg()),
+        runId: `run_${randomUUID()}`,
+        shard: 0,
+        isolation: "nitro",
+        provider: {
+          ...sessions,
+          create: async (input) => {
+            const handle = await sessions.create(input)
+            created(handle.id)
+            if (stops) await ended
+            return handle
+          },
+        },
+        image: "nitro-agent",
+      })
+      const ensured = sandbox.ensure().then(
+        () => undefined,
+        () => undefined,
+      )
+      const id = await sessionId
+      if (!stops) await ensured
+      return {
+        id,
+        end: async () => {
+          end()
+          await ensured
+        },
+      }
+    }
+
+    it("ends a session whose broker stopped before a sandbox row named it, 5 minutes after its claim", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const shard = await startShard(channel, true)
+      try {
+        const row = await claimedRow(shard.id)
+        expect(row?.handedOffAt).not.toBeNull()
+        channel.holderGone = true
+        ecs.autoRun = false
+
+        await claimedBefore(shard.id, 4 * 60_000)
+        await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+        expect((await claimedRow(shard.id))?.state).toBe("claimed")
+
+        await claimedBefore(shard.id, 6 * 60_000)
+        await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+        expect(ecs.stopped).toEqual([row?.taskArn])
+        expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(shard.id))
+        expect(channel.closed).toEqual([shard.id])
+        expect(await rows()).toEqual([])
+      } finally {
+        await shard.end()
+      }
+    })
+
+    it("keeps a session whose sandbox is still created after an hour, while its broker answers", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const shard = await startShard(channel, true)
+      try {
+        await claimedBefore(shard.id, 3600_000)
+        await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+        expect((await claimedRow(shard.id))?.state).toBe("claimed")
+        expect(vaultsDeleted).toEqual([])
+      } finally {
+        await shard.end()
+      }
+    })
+
+    it("keeps a session that a sandbox row names, also when its channel does not answer", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const shard = await startShard(channel, false)
+      channel.holderGone = true
+      await claimedBefore(shard.id, 3600_000)
+
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+      const row = await claimedRow(shard.id)
+      expect(row?.state).toBe("claimed")
+      expect(row?.recordedAt).not.toBeNull()
+      expect(vaultsDeleted).toEqual([])
+    })
+
+    it("keeps a session that a sandbox row names while the sweep asks its channel", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      await claimedBefore(handle.id, 6 * 60_000)
+      const { orgId } = await limitOrg()
+      const asked = {
+        ...channel,
+        handle: () =>
+          ({
+            process: {
+              exec: async () => {
+                await withOrgDbContext(orgId, () =>
+                  markPoolSessionRecorded(handle.id),
+                )
+                throw new Error("The holder of the channel does not answer")
+              },
+            },
+          }) as unknown as SandboxHandle,
+      }
+
+      await sweepAgentTasks(nitroTarget(), { channel: asked, vaultAccess })
+
+      expect((await claimedRow(handle.id))?.state).toBe("claimed")
+      expect(vaultsDeleted).toEqual([])
+    })
+
+    it("deletes the channel row of a broker that stopped before its claim, after 10 minutes", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const claimed = await provider(channel).create({})
+      const prefix = randomUUID()
+      const row = (sessionId: string, minutes: number) => ({
+        sessionId,
+        holder: "10.0.1.5:14330",
+        holderMac: "mac",
+        createdAt: new Date(Date.now() - minutes * 60_000),
+      })
+      const ids = [claimed.id, `${prefix}-waits`, `${prefix}-left`]
+      await getSystemDb()
+        .insert(sandboxChannels)
+        .values([
+          row(claimed.id, 60),
+          row(`${prefix}-waits`, 9),
+          row(`${prefix}-left`, 11),
+        ])
+      try {
+        await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+        const left = await getSystemDb()
+          .select({ id: sandboxChannels.sessionId })
+          .from(sandboxChannels)
+          .where(inArray(sandboxChannels.sessionId, ids))
+        expect(left.map(({ id }) => id).toSorted()).toEqual(
+          [claimed.id, `${prefix}-waits`].toSorted(),
+        )
+      } finally {
+        await getSystemDb()
+          .delete(sandboxChannels)
+          .where(inArray(sandboxChannels.sessionId, ids))
+      }
     })
 
     it("ends a session 8 hours after its claim", async () => {

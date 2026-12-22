@@ -74,6 +74,7 @@ import {
   deletePoolTask,
   deletePoolWait,
   deletePoolWaitsBefore,
+  deleteUnclaimedChannels,
   insertStartingPoolTasks,
   listPoolTasks,
   markPoolTaskFailing,
@@ -238,6 +239,14 @@ const CLAIM_WAIT_MS = 3 * 60_000
  * the sweep fails each claim with no recorded handoff.
  */
 const HANDOFF_MS = 30_000
+/**
+ * The sweep checks a session that no sandbox row names this long after its
+ * claim. The clone of a large repository can take longer, so the session
+ * ends only when the process that creates it is gone.
+ */
+const RECORD_MS = 5 * 60_000
+/** Longer than a broker can hold a channel with no claim (`CLAIM_WAIT_MS`). */
+const UNCLAIMED_CHANNEL_MS = 10 * 60_000
 /**
  * Each ECS and S3 call of the broker ends after this time, its answer body
  * included, so a stalled call never holds back a sweep.
@@ -556,7 +565,11 @@ async function withinLimit<T>(work: Promise<T>, ms: number): Promise<T> {
 async function failSession(
   row: PoolTask,
   cause: string,
-  options: { handoffMs?: number; configSettlesMs?: number } = {},
+  options: {
+    handoffMs?: number
+    unrecorded?: boolean
+    configSettlesMs?: number
+  } = {},
 ): Promise<PoolTask | null> {
   const failing = await markPoolTaskFailing(row.id, options)
   if (!failing) return failingPoolTask(row.id)
@@ -898,7 +911,12 @@ export async function sweepAgentTasks(
           await stopTask(target, arn, "The agent task has no pool row")
     })
 
-  await deletePoolWaitsBefore(new Date(now - CLAIM_WAIT_MS))
+  await sweepStep("waits", () =>
+    deletePoolWaitsBefore(new Date(now - CLAIM_WAIT_MS)),
+  )
+  await sweepStep("channels", () =>
+    deleteUnclaimedChannels(new Date(now - UNCLAIMED_CHANNEL_MS)),
+  )
 }
 
 /**
@@ -906,7 +924,10 @@ export async function sweepAgentTasks(
  * with no handoff record after the handoff deadline fails: its broker
  * stopped or failed after its config write, or the agent did not poll its
  * channel in time. Postgres decides that rule on its own clock, and a
- * record that came after the read keeps the session. Each batch of 100
+ * record that came after the read keeps the session. A session that no
+ * sandbox row names after `RECORD_MS` fails when its channel does not
+ * answer: its broker stopped while it created the sandbox, so no turn and no
+ * other sweep finds the session. Each batch of 100
  * tasks has its own `DescribeTasks`: when one batch gets no answer, only
  * the rule that needs it waits for the next sweep. All rows go at the same
  * time.
@@ -957,7 +978,15 @@ async function sweepClaimed(
                     })
                   : claimedAt < now - AGENT_SESSION_MAX_MS
                     ? await failSession(row, "the session reached 8 hours")
-                    : null
+                    : !row.recordedAt &&
+                        claimedAt < now - RECORD_MS &&
+                        !(await answers(
+                          services.channel.handle(row.sessionId ?? ""),
+                        ))
+                      ? await failSession(row, "no sandbox row names it", {
+                          unrecorded: true,
+                        })
+                      : null
             if (failing) await cleanUpSession(target, services, failing)
           }),
         ),

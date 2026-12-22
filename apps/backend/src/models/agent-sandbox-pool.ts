@@ -1,12 +1,24 @@
 import { randomBytes } from "node:crypto"
 
-import { and, eq, inArray, isNull, lt, lte, not, or, sql } from "drizzle-orm"
+import {
+  and,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  not,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm"
 
-import { getSystemDb } from "../db/client.js"
+import { getOrgDb, getSystemDb } from "../db/client.js"
 import {
   agentSandboxPoolTasks,
   agentSandboxWaits,
 } from "../db/schema/agent_sandbox_pool.js"
+import { sandboxChannels } from "../db/schema/sandbox-channels.js"
 import { generateObjectId } from "../lib/id.js"
 
 /**
@@ -218,15 +230,35 @@ export async function isClaimOpen(
 }
 
 /**
+ * Records that a sandbox row names the session. It runs in the org
+ * transaction that writes that row, so both commit together: the sweep reads
+ * no sandbox row, because row-level security hides them from it.
+ */
+export async function markPoolSessionRecorded(
+  sessionId: string,
+): Promise<void> {
+  const t = agentSandboxPoolTasks
+  await getOrgDb()
+    .update(t)
+    .set({ recordedAt: sql`now()` })
+    .where(and(eq(t.sessionId, sessionId), isNull(t.recordedAt)))
+}
+
+/**
  * Moves a claimed row to `failing`. Only one broker wins the move. With
  * `handoffMs`, only a row with no handoff record whose handoff deadline
- * passed on the database clock moves. With `configSettlesMs`, the row stays
+ * passed on the database clock moves. With `unrecorded`, only a row whose
+ * session no sandbox row named moves. With `configSettlesMs`, the row stays
  * that long after its cleanup, for a config write whose result is not
  * known. Gives the row, or null when it did not move.
  */
 export async function markPoolTaskFailing(
   id: string,
-  input: { handoffMs?: number; configSettlesMs?: number } = {},
+  input: {
+    handoffMs?: number
+    unrecorded?: boolean
+    configSettlesMs?: number
+  } = {},
 ): Promise<PoolTask | null> {
   const t = agentSandboxPoolTasks
   const [moved] = await getSystemDb()
@@ -245,6 +277,7 @@ export async function markPoolTaskFailing(
         input.handoffMs === undefined
           ? undefined
           : and(isNull(t.handedOffAt), not(beforeDeadline(input.handoffMs))),
+        input.unrecorded ? isNull(t.recordedAt) : undefined,
       ),
     )
     .returning()
@@ -352,4 +385,27 @@ export async function deletePoolWaitsBefore(before: Date): Promise<void> {
   await getSystemDb()
     .delete(agentSandboxWaits)
     .where(lt(agentSandboxWaits.createdAt, before))
+}
+
+/**
+ * Deletes the channel rows made before `before` whose session has no task: the
+ * broker stopped before its claim. `before` must leave time for a claim.
+ */
+export async function deleteUnclaimedChannels(before: Date): Promise<void> {
+  const db = getSystemDb()
+  await db
+    .delete(sandboxChannels)
+    .where(
+      and(
+        lt(sandboxChannels.createdAt, before),
+        notExists(
+          db
+            .select({ id: agentSandboxPoolTasks.id })
+            .from(agentSandboxPoolTasks)
+            .where(
+              eq(agentSandboxPoolTasks.sessionId, sandboxChannels.sessionId),
+            ),
+        ),
+      ),
+    )
 }
