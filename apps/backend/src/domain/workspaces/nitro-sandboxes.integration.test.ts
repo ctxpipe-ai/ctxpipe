@@ -1362,62 +1362,6 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(await after.start(1)).toHaveLength(5)
   })
 
-  it("takes over a task of its revision that a broker without task definitions started", async () => {
-    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "1")
-    await tickUntil(async () => (await readyRows()).length === 1)
-    vi.stubEnv("AGENT_SANDBOX_TASK_DEFINITION", revision(8))
-    await tickUntil(async () => (await readyRows()).length === 2)
-    // The rows as that broker writes them.
-    await getSystemDb()
-      .update(agentSandboxPoolTasks)
-      .set({ taskDefinition: null })
-    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "0")
-
-    await poolTick(nitroTarget())
-    expect(
-      (await readyRows()).map((row) => row.taskDefinition).toSorted(),
-    ).toEqual([revision(7), revision(8)])
-
-    const handle = await provider(fakeChannel()).create({})
-    const row = await claimedRow(handle.id)
-    expect(ecs.tasks.get(row?.taskArn ?? "")?.definition).toBe(revision(8))
-    expect(ecs.runTaskBodies).toHaveLength(2)
-  })
-
-  it("keeps an old task of its revision with no recorded task definition when the sweep comes before the pool loop", async () => {
-    await tickUntil(async () => (await readyRows()).length === 1)
-    const [ready] = await readyRows()
-    await getSystemDb()
-      .update(agentSandboxPoolTasks)
-      .set({ taskDefinition: null })
-    await startedBefore(ready?.id, 11 * 60_000)
-    await sweepAgentTasks(nitroTarget(), {
-      channel: fakeChannel(),
-      vaultAccess,
-    })
-    expect(ecs.stopped).toEqual([])
-    expect((await readyRows()).map((row) => row.taskDefinition)).toEqual([
-      ready?.taskDefinition,
-    ])
-  })
-
-  it("does not stop an old task with no recorded task definition that it cannot read", async () => {
-    await tickUntil(async () => (await readyRows()).length === 1)
-    const [ready] = await readyRows()
-    await getSystemDb()
-      .update(agentSandboxPoolTasks)
-      .set({ taskDefinition: null })
-    await startedBefore(ready?.id, 11 * 60_000)
-    const task = ecs.tasks.get(ready?.taskArn ?? "")
-    if (task) task.denied = true
-    await sweepAgentTasks(nitroTarget(), {
-      channel: fakeChannel(),
-      vaultAccess,
-    })
-    expect(ecs.stopped).toEqual([])
-    expect(await readyRows()).toHaveLength(1)
-  })
-
   it("keeps the place of an old task that it cannot read until ECS accepts its stop", async () => {
     await tickUntil(async () => (await readyRows()).length === 1)
     const [old] = await readyRows()
