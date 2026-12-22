@@ -76,11 +76,7 @@ test("Visual is a command critic that runs visual:review only on changed screens
   assert.ok(!matchesGlob("apps/ui/src/components/Button.tsx", triggers[0]))
   // The paths come after `--`, so that a path cannot act as an option.
   const { run } = command
-  assert.deepEqual(run.slice(0, 3), [
-    "pnpm",
-    "--reporter=silent",
-    "visual:review",
-  ])
+  assert.deepEqual(run.slice(0, 3), ["pnpm", "--reporter=silent", "visual:review"])
   assert.deepEqual(run.slice(-2), ["--", "{paths}"])
   assert.equal(run[run.indexOf("--images") + 1], "{folder}/binary")
   // Jev alone decides each screenshot (ADR-063).
@@ -105,9 +101,7 @@ test("Visual is a command critic that runs visual:review only on changed screens
   assert.ok(
     matchesGlob("apps/ui/src/routes/-home.stories.tsx", command.headFiles[1]),
   )
-  const scripts = JSON.parse(
-    readFileSync(`${root}package.json`, "utf8"),
-  ).scripts
+  const scripts = JSON.parse(readFileSync(`${root}package.json`, "utf8")).scripts
   assert.equal(
     scripts["visual:review"],
     "node packages/visual-review/src/command.ts",
