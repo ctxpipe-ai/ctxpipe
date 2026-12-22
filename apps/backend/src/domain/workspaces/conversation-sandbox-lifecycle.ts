@@ -51,6 +51,7 @@ import {
 } from "./workspace-base-providers.js"
 import {
   collectUnusedWorkspaceBases,
+  destroyDeletedOrgSandboxes,
   destroyUnusedSandbox,
 } from "./workspace-sandbox-cleanup.js"
 
@@ -417,6 +418,21 @@ export async function sweepConversationSandboxes(
   orgId: string,
   now: Date = new Date(),
 ): Promise<{ stopped: number; deleted: number; nextSweepAt: Date | null }> {
+  const retryAt =
+    Math.floor(now.getTime() / RETRY_GRID_MS) * RETRY_GRID_MS + RETRY_GRID_MS
+  // A deleted organization: its chain ends once its sandboxes are gone.
+  const [org] = await getSystemDb()
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+  if (!org) {
+    const { deleted, failed } = await destroyDeletedOrgSandboxes(orgId)
+    return {
+      stopped: 0,
+      deleted,
+      nextSweepAt: failed ? new Date(retryAt) : null,
+    }
+  }
   const { rows, bases, conversations } = await withOrgDbContext(
     orgId,
     async () => ({
@@ -433,8 +449,6 @@ export async function sweepConversationSandboxes(
   const dueAt = (at: number) => {
     next = next === null ? at : Math.min(next, at)
   }
-  const retryAt =
-    Math.floor(now.getTime() / RETRY_GRID_MS) * RETRY_GRID_MS + RETRY_GRID_MS
   // Run tokens a turn end could not revoke (or a prepare left) go now.
   if (await revokeIdleRunGitTokens({ orgId }).catch(() => true)) dueAt(retryAt)
   if (await revokeFinishedIngestGitTokens({ orgId }).catch(() => true))

@@ -623,6 +623,28 @@ describe("the warm pool of AgentCore chat sessions (Postgres)", () => {
     })
   }, 60_000)
 
+  it("the sweep of a deleted organization stops its pool sessions, and its chain ends", async () => {
+    await withOrg(1, async ({ orgId, workspaceIds: [workspaceId = ""] }) => {
+      expect(await fill(orgId, workspaceId)).toBe("filled")
+      const [ready] = await poolRows(orgId)
+      const session = ready?.providerSandboxId ?? ""
+      const readyAt = ready?.lastHeartbeatAt.getTime() ?? 0
+      // An organization delete keeps the Workspace and its sandbox rows, and
+      // the lock rows need the organization row.
+      await getSystemDb()
+        .delete(organizations)
+        .where(eq(organizations.id, orgId))
+      expect(
+        await sweepConversationSandboxes(
+          orgId,
+          new Date(readyAt + POOL_SESSION_TTL_MS),
+        ),
+      ).toEqual({ stopped: 0, deleted: 1, nextSweepAt: null })
+      expect(fake.running.has(session)).toBe(false)
+      expect(await poolRows(orgId)).toEqual([])
+    })
+  }, 60_000)
+
   it("a pool session that AgentCore stopped gives a cold start", async () => {
     await withOrg(1, async ({ orgId, workspaceIds: [workspaceId = ""] }) => {
       expect(await fill(orgId, workspaceId)).toBe("filled")

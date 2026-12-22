@@ -127,51 +127,83 @@ async function destroyWorkspaceSandboxUnderFence(
       const stored = await getSandboxInstance(id, initial.orgId)
       if (!stored) return true
       if (keep?.(stored)) return "kept"
-      if (stored.kind === "base") {
-        signal.throwIfAborted()
-        try {
-          // A running container still uses the image: kept for a later sweep.
-          if ((await deleteWorkspaceBaseArtifacts(stored)) === "in-use")
-            return false
-        } catch (error) {
-          signal.throwIfAborted()
-          await persistSandboxInstance(
-            { ...stored, state: "destroy_failed" },
-            ownershipOf(stored),
-          )
-          log.error({
-            step: "destroy-workspace-base",
-            sandboxId: id,
-            error: error instanceof Error ? error.message : String(error),
-          })
-          return false
-        }
-        signal.throwIfAborted()
-        await deleteSandboxInstance(id, stored.orgId, ownershipOf(stored))
-        return true
-      }
-      signal.throwIfAborted()
-      try {
-        if (stored.providerSandboxId)
-          await destroyDetachedProviderSandbox({
-            provider: stored.provider,
-            providerSandboxId: stored.providerSandboxId,
-          })
-      } catch (error) {
-        signal.throwIfAborted()
-        await persistSandboxInstance({ ...stored, state: "destroy_failed" })
-        log.error({
-          step: "destroy-native-workspace-sandbox",
-          sandboxId: id,
-          error: error instanceof Error ? error.message : String(error),
-        })
-        return false
-      }
-      signal.throwIfAborted()
-      await deleteSandboxInstance(id, stored.orgId, ownershipOf(stored))
-      return true
+      return destroyStoredSandbox(stored, signal)
     },
   )
+}
+
+/**
+ * Delete the provider sandbox (or the base's image) and then the row. A
+ * failed delete marks the row `destroy_failed` for a later sweep.
+ */
+async function destroyStoredSandbox(
+  stored: SandboxInstanceRecord,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (stored.kind === "base") {
+    signal?.throwIfAborted()
+    try {
+      // A running container still uses the image: kept for a later sweep.
+      if ((await deleteWorkspaceBaseArtifacts(stored)) === "in-use")
+        return false
+    } catch (error) {
+      signal?.throwIfAborted()
+      await persistSandboxInstance(
+        { ...stored, state: "destroy_failed" },
+        ownershipOf(stored),
+      )
+      log.error({
+        step: "destroy-workspace-base",
+        sandboxId: stored.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return false
+    }
+    signal?.throwIfAborted()
+    await deleteSandboxInstance(stored.id, stored.orgId, ownershipOf(stored))
+    return true
+  }
+  signal?.throwIfAborted()
+  try {
+    if (stored.providerSandboxId)
+      await destroyDetachedProviderSandbox({
+        provider: stored.provider,
+        providerSandboxId: stored.providerSandboxId,
+      })
+  } catch (error) {
+    signal?.throwIfAborted()
+    await persistSandboxInstance({ ...stored, state: "destroy_failed" })
+    log.error({
+      step: "destroy-native-workspace-sandbox",
+      sandboxId: stored.id,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return false
+  }
+  signal?.throwIfAborted()
+  await deleteSandboxInstance(stored.id, stored.orgId, ownershipOf(stored))
+  return true
+}
+
+/**
+ * Delete each sandbox that a deleted organization left (its delete keeps the
+ * Workspaces and their sandbox rows). No lock: the lock rows need the
+ * organization row, and nothing can start a turn, a write or a pool fill for
+ * the organization. A failed delete stays for the next sweep.
+ */
+export async function destroyDeletedOrgSandboxes(
+  orgId: string,
+): Promise<{ deleted: number; failed: number }> {
+  assertNotInOrgDbContext()
+  const rows = await withOrgDbContext(orgId, () => listSandboxInstances({}))
+  let deleted = 0
+  // Bases last: a Docker daemon keeps an image that a container still uses.
+  for (const row of [
+    ...rows.filter((row) => row.kind !== "base"),
+    ...rows.filter((row) => row.kind === "base"),
+  ])
+    if (await destroyStoredSandbox(row)) deleted += 1
+  return { deleted, failed: rows.length - deleted }
 }
 
 async function destroyRows(
