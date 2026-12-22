@@ -145,6 +145,49 @@ def build(twin, size=None):
     return view
 
 
+def records_view(twin, view, build=True):
+    """The records roots of the twin for the records arms (RUNNER.md, "The records arms"); `build` makes them once.
+
+    - `<repo>`: each repository of the plan at its pin (the repositories of the view).
+    - `PR/<repo>/<number>.md`: each pull request that is closed at T (merged
+      or not), with its title and its description only, from the context
+      repo at the SHA of B1+.
+    - `chat`: the chat threads of the view.
+    - `workspace`: the context repo at the commit that the bench Workspace
+      serves (`workspaceSha` of the twin). The server of a trial shows this
+      root only in the arms with `ws`.
+    """
+    import source_twin
+
+    context = twin["context"]
+    workspace = twin.get("workspaceSha", context["sha"])
+    # The name holds the workspace commit and the code that builds the roots: a change of either builds them again.
+    code = hashlib.sha256(b"".join((BENCH / name).read_bytes() for name in ("corpus.py", "source_twin.py", "twin-frontmatter.ts"))).hexdigest()[:8]
+    out = CACHE / "records" / f"{view.name}-{workspace[:12]}-{code}"
+    if out.is_dir() or not build:
+        return out
+    repos = sorted(p.name for p in (view / "repos").iterdir())
+    if clash := {"PR", "chat", "workspace"} & set(repos):
+        raise SystemExit(f"a repository has the name of a records root: {sorted(clash)}")
+    tmp = out.with_name(out.name + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    for name in repos:
+        link_tree(view / "repos" / name, tmp / name)
+    link_tree(view / "chat", tmp / "chat")
+    link_tree(fetch(context["repo"], workspace, context=True), tmp / "workspace")
+    metas = json.loads(twin_frontmatter(view).read_text())
+    for file in sorted((view / "github" / "pulls").rglob("*.md")):
+        path = str(file.relative_to(view))
+        record = source_twin.parse_github(path, file.read_text(errors="replace"), metas.get(path) or {})
+        if not record or record["kind"] != "pull" or record["meta"].get("state") == "open":
+            continue
+        target = tmp / "PR" / record["repo"] / f"{record['number']}.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"# {record['title']}\n" + (f"\n{record['body']}\n" if record["body"] else ""))
+    tmp.rename(out)
+    return out
+
+
 def twin_frontmatter(view, build=True):
     """The frontmatter of each Markdown file of the view as JSON, for the source twin; `build` makes it once.
 

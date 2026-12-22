@@ -513,6 +513,50 @@ def choice(calls, states, twin):
     }
 
 
+# The roots of the records arms that the report names; each other root is a repository.
+RECORDS_ROOTS = ("PR", "chat", "workspace")
+
+
+def records_facts(calls):
+    """The facts of a run of a records arm (RUNNER.md, "The records arms") that the record has nowhere else.
+
+    - `roots`: the calls of `records` by the root of their path: `all` (a
+      search or a list with no path), `PR`, `chat`, `workspace`, or `repo`.
+      A call that the server refused (a path out of the roots of the arm)
+      reads no root.
+    - `trackerFailures`: the answers `Tracker read failed:`, an error of the bench.
+
+    The calls of each tool are in `toolCalls`, the calls of each server in
+    `providers`, and the turn limit in `stopReason`.
+    """
+    roots = collections.Counter()
+    for call in calls:
+        if call["name"].startswith("mcp__records__") and not call["result"].startswith("Invalid path or query."):
+            path = str(call["input"].get("path") or "").strip().strip("/")
+            root = path.split("/")[0]
+            roots["all" if not path else root if root in RECORDS_ROOTS else "repo"] += 1
+    return {
+        "roots": dict(roots),
+        "trackerFailures": sum(c["name"].startswith("mcp__tracker__") and c["result"].startswith("Tracker read failed:") for c in calls),
+    }
+
+
+# A pull request that an answer of a records arm cites by its records path:
+# `PR/<repo>/<number>.md`, also after `records/` or `/`, and with a line.
+RECORDS_PULL = re.compile(r"(?<![\w./-])(?:records/|/)?PR/([\w.-]+)/(\d+)\.md(?:(?::|#L)\d+(?:-L?\d+)?)?")
+
+
+def records_citations(text, owner):
+    """An answer of a records arm with each `PR/` path as the URL of its pull request.
+
+    The grader and the judge count a pull request by its URL or its mirror
+    path, and the judge must not see the arm. The arms with ctxpipe cite a
+    pull request by its mirror path, which counts; so a records path counts
+    too. A bare `<repo>#<n>` stays: no arm gets a point for it.
+    """
+    return RECORDS_PULL.sub(lambda m: f"https://github.com/{owner}/{m.group(1)}/pull/{m.group(2)}", text)
+
+
 def tree_hash(folder):
     """The hash of each path and its bytes below `folder`: a task folder in a cache key."""
     digest = hashlib.sha256()
@@ -578,6 +622,9 @@ def gold_items(task_dir):
             item["patterns"] = [re.compile(rf"{re.escape(key)}(?![\d])")]
             if match := re.fullmatch(r"chat/zulip/\d+/(\d+)\.md", path):
                 item["patterns"].append(re.compile(rf"(?<!\d){match.group(1)}(?!\d)"))
+            # A pull request is also the file of the records arms (`PR/<repo>/<number>.md`).
+            if match := re.fullmatch(r"github/pulls/[\w.-]+/([\w.-]+)/(\d+)(?:--\d+)?\.md", path):
+                item["patterns"].append(re.compile(rf"(?<![\w.-])PR/{re.escape(match.group(1))}/{match.group(2)}\.md"))
             if match := GITHUB_RECORD.fullmatch(urls.get(ref, "")):
                 item["patterns"].append(re.compile(rf"github\.com/{re.escape(match.group(1))}/(?:issues|pull)/{match.group(2)}(?!\d)"))
                 item["github"] = (match.group(1), int(match.group(2)), None)
@@ -614,9 +661,9 @@ def read_content(call):
     with an error code read nothing.
     """
     name, arguments, result = call["name"], call["input"], call["result"]
-    if call["error"] or not result.strip() or re.match(r'\s*\{\s*"code"\s*:|File does not exist', result):
+    if call["error"] or not result.strip() or re.match(r'\s*\{\s*"code"\s*:|File does not exist|Invalid path or query\.|Select a text file under|End\.$', result):
         return None
-    if name == "Read" or name.endswith("__read_file"):
+    if name in ("Read", "mcp__records__read") or name.endswith("__read_file"):
         return json.dumps(arguments)
     if name == "Bash":
         command = str(arguments.get("command", ""))
@@ -635,6 +682,10 @@ def opens(item, call):
         return named(item, result)
     if (text := read_content(call)) is not None:
         return named(item, text)
+    # The tracker of the records arms names the issue that it read by its URL.
+    if name in ("mcp__tracker__issue_read", "mcp__tracker__issue_comments") and item["github"]:
+        found = GITHUB_RECORD.search(result)
+        return bool(found) and (found.group(1), int(found.group(2))) == item["github"][:2]
     if GITHUB_READ.search(name) and item["github"] and result.strip():
         repo, number, path = github_target(arguments)
         want_repo, want_number, want_path = item["github"]
@@ -762,8 +813,13 @@ def server_refusal(proxy, mcp_calls, vendor=False):
     return None
 
 
-def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None, panel_and_agent_usd=None, servers=None):
+def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False, rovo=None, panel_and_agent_usd=None, servers=None, session_tools=None, records_owner=None):
     """The record of one run. `rovo` is the site of the arm tools-rovo (site.json of rovo_load.py), else None.
+
+    `session_tools`: the tools that the session of a records arm must list (its init
+    event); a session with another set is an infrastructure error, so the
+    attempt runs again. `records_owner`: the GitHub owner of the `PR/`
+    citations of a records arm (`records_citations`).
 
     `panel_and_agent_usd`: the judges get at most what the agent left of it (--run-total-usd of run.py).
     `servers`: the MCP servers of the arm tools+ctx. The record then has the
@@ -822,12 +878,22 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         error_class = "infra"
     else:
         error_class = None
+    # The records arms: the harness that they copy refused an attempt whose
+    # session had another tool set. A run that the server refused, or with an
+    # error of the own service, keeps its class: its tools can be absent for
+    # that reason.
+    if session_tools is not None and error_class not in ("refused", "own-service") and sorted(init_tools) != sorted(session_tools):
+        missing, extra = sorted(set(session_tools) - set(init_tools)), sorted(set(init_tools) - set(session_tools))
+        error, error_class = error or f"the session did not have the tools of the arm (missing {missing}, extra {extra})", "infra"
     raw = float(reward_path.read_text()) if reward_path.is_file() else None
     panel = None
     facts = read_trial_json(trial_dir / "verifier" / "facts.json")
-    # An own-service error fails the run whatever the answer says, and a
-    # refused run counts in no report, so neither needs a judgment.
-    if raw is not None and error_class not in ("own-service", "refused") and facts.get("needsPanel"):
+    # An own-service error fails the run whatever the answer says, a refused
+    # run counts in no report, and an infrastructure error runs again, so
+    # none of them needs a judgment.
+    if raw is not None and error_class not in ("own-service", "refused", "infra") and facts.get("needsPanel"):
+        if records_owner:
+            facts = {**facts, "answer": records_citations(facts.get("answer", ""), records_owner)}
         if rovo:
             # The Cloud site gives new page ids: the grader and the judge read
             # the answer with the Apache forms of each record (rovo_load.py).
@@ -848,6 +914,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
                 invalid.append(f"{server['toolSpans']} tool spans for {expected_spans} answered calls with valid arguments")
     states, status = server_states(servers or [], init_servers, init_tools, calls, proxy)
     invalid += [f"the MCP server {name} of the arm was not available ({status.get(name) or 'absent'})" for name, state in states.items() if state == "missing"]
+    records = records_facts(calls) if session_tools is not None else None
+    if records and records["trackerFailures"]:
+        invalid.append(f"the tracker of the arm failed {records['trackerFailures']} reads (an error of the bench)")
     # With no transcript, the run has no process facts (not zero).
     stream = trial_dir / "agent" / "claude-code.txt"
     facts_of_process = process_facts(calls, task_dir) if stream.is_file() else dict.fromkeys(("goldListed", "goldOpened", "goldCount", "searches", "linkedOpened", "followLinksCalls", "toolSearchCalls", "inputErrors"))
@@ -903,6 +972,8 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "providers": providers,
         # The arm tools+ctx: the state of each server, and the route that the agent picked and used first.
         **({"choice": choice(calls, states, twin)} if servers else {}),
+        # The records arms: the calls of each root, and the failed tracker reads.
+        **({"records": records} if records else {}),
         # The MCP searches and lists that returned no hit.
         "emptyResults": empty,
         # The gold sources that the run listed and opened, and the other
