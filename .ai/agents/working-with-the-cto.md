@@ -8,8 +8,9 @@ Find the action before you ask. "You" is the agent that does the work. While you
 
 | Action | Who decides | With no answer |
 | --- | --- | --- |
-| Merge a PR with a green merge gate and no `CODEOWNERS` path | You. Merge it at once | Do not ask |
-| Merge a PR that changes a path in [`CODEOWNERS`](../../.github/CODEOWNERS) | A code owner approves, then you merge | Move the issue to `Waiting for human` with `Needs: approve <repo> #<PR>` and the link |
+| Merge a PR with a green merge gate, when no row below names it | You. Merge it at once, or in its [order](#merge) | Do not ask |
+| Merge a PR that changes a path in the `CODEOWNERS` file of its repository | A code owner approves, then you merge | Move the issue to [`Waiting for human`](issue-tracker.md) |
+| Merge a PR that changes a guardrail: a rule of a critic, a standing consent, or the merge gate of ctxpipe | The CTO approves the change on the PR or in the conversation, then you merge. Quote the words in the PR | Do not merge it |
 | A choice that an ADR, a lesson or an earlier answer of the CTO covers | You. When two answers fit, take the stricter one | Do not ask |
 | Fix or dispute a finding of a critic | You | Do not ask |
 | An escalated finding that you do not fix | The CTO ([below](#escalate-only-a-real-judgment)) | The finding holds its PR |
@@ -32,12 +33,12 @@ The CTO already said yes to these actions. Do them without a question, and name 
 | Publish a canary release of an npm package, to use a change in factory | Never a stable release | "if you need a release to use it for factory repo you can do a canary release, don't do a full stable/latest release until we settle this" (2026-12-01) |
 | Use a test key or a factory key that the host already has, in place of a request for a new one | Tests and evals, inside the spend cap of the ticket. Never a production key | "just use the keys you have" (2026-11-26); "just use existing test/factory keys" (2026-11-29) |
 | Set up test data in our Atlassian test site | The test site only | "you can go in and setup whatever you need" (2026-12-11) |
-| Run a failed job again, or restart a service of the agent host | Fix a flaky test; do not only run it again. For a deploy, run only the newest run again | "rerun what you need, restart what you need, that's not something you should need a CTO to do for you" (2026-12-13); "if it's flaky test you should fix the flake and not just rerun it" (2026-12-12) |
+| Run a failed job again, or restart a service of the agent host | Fix a flaky test; do not only run it again. For a deploy, run only the newest run again. Restart a service only when it is necessary, and first make sure that no other agent uses it | "rerun what you need, restart what you need, that's not something you should need a CTO to do for you" (2026-12-13); "if it's flaky test you should fix the flake and not just rerun it" (2026-12-12) |
 
 ## Merge
 
 - Hold a merge only when its order is important, for example a cleanup migration that must wait for an earlier deploy. Say what you wait for, and merge when it is done.
-- Keep a change to a `CODEOWNERS` path in a small PR of its own. Never use `gh pr merge --admin`.
+- Keep a change to a `CODEOWNERS` path or a guardrail in a small PR of its own. Never use `gh pr merge --admin`.
 - An approval of the CTO on a PR is consent for all that the PR needs from a person. Before you list a PR for the CTO, read its reviews (`gh pr view <n> --json reviews`). Do not list an approved PR.
 - After a "full go" for a runbook, do each step that an agent is allowed to do: merges on a passed gate, workflow starts, checks. Give the CTO only the steps that need their access, and the gate decisions of the runbook.
 
@@ -62,7 +63,7 @@ The risk register is a last resort: a real security risk that the implementer, t
 ## Ask well
 
 - **Shape.** A question has at most five lines: the question, your recommendation, and the default (what you do with no answer). Give the details only when the CTO asks for them. Put questions that you have at the same time in one message.
-- **Words.** Explain a term the first time that you use it. Do not use your own short names as if they were terms.
+- **Words.** Do not use your own short names as if they were terms.
 - **Links.** Each PR in a message is a full link, for example `[ctxpipe #766](https://github.com/ctxpipe-ai/ctxpipe/pull/766)`. For a branch with no PR, give the compare link.
 - **A step for a person** says what, why and how: numbered steps with links, the expected result, and what to send back. Give these steps each time that you list the item.
 - **A reversal.** Before you recommend a reversal of a decision of the CTO, verify the facts that the recommendation depends on: read the docs for the exact operation, or run a short test. Say which facts are not verified.
