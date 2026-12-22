@@ -146,7 +146,7 @@ Open `~/.cache/ctxpipe-bench/orgs/NAME/runs/main/report.html` for the user. Tell
 3. the cost of an answer in each arm
 4. two or three tasks where ctxpipe was worse, and why, from the transcripts in `runs/main`
 
-The method is that of the [published results](README.md#results): the score, the judges, the pairing by task and the bootstrap interval are the same.
+The method is that of the [published results](README.md#results): the score, the pairing by task and the bootstrap interval are the same. The published results used Claude Sonnet 5.5 for the agent and for the Claude judge. A new run uses Sonnet 5.6.
 
 ## Share the result
 
