@@ -89,9 +89,8 @@ Each conversation runs in its own isolated sandbox, with a copy of the
 Workspace repository. The first message can take longer while the sandbox
 starts (**Setting up sandbox**). Later messages use the same sandbox.
 
-On hosted ctxpipe, each conversation gets its own isolated Amazon ECS task,
-in its own virtual machine with its own kernel. No other conversation or
-organization shares it.
+On hosted ctxpipe, each conversation gets its own virtual machine with its
+own kernel. No other conversation or organization shares it.
 
 - **Commits stay.** A sandbox stops after 5 minutes without use. Before it
   stops, ctxpipe pushes the commits that are not on GitHub to the branch of

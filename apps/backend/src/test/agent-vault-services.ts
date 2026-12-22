@@ -18,6 +18,9 @@ export function agentVaultServices(address: string): {
       http.post(`${address}/v1/auth/login`, () =>
         HttpResponse.json({ token: "owner-token" }),
       ),
+      http.post(`${address}/v1/agents/:name/delete`, ({ params }) =>
+        HttpResponse.json({ name: params.name, status: "deleted" }),
+      ),
       http.delete(`${address}/v1/vaults/:name`, ({ params }) => {
         deleted.push(String(params.name))
         return HttpResponse.json({ name: params.name, deleted: true })
