@@ -136,7 +136,7 @@ type AgentVaultFixture = {
   agentVaultName: string
   /**
    * A chat-image container on the sandbox network that stays until
-   * `remove`: its commands share one address, as on the AWS sandbox host.
+   * `remove`: its commands share one address.
    */
   startSandbox: (env: Record<string, string>) => Promise<{
     process: {
@@ -192,8 +192,8 @@ async function ipOn(container: string, network: string): Promise<string> {
  * A real Agent Vault (the pinned `agentVault` contract image) on its own network, as
  * Compose runs it: the proxy may dial only the upstream (the backend's place).
  *
- * With `closed`, sandboxes run on an internal network, as the DinD and AWS
- * sandbox hosts force with iptables: a sandbox has no route and no DNS, and
+ * With `closed`, sandboxes run on an internal network, as DinD
+ * forces with iptables: a sandbox has no route and no DNS, and
  * it reaches only the proxy port of Agent Vault (through a TCP forwarder),
  * not its API.
  */
