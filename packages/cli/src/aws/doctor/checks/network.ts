@@ -53,7 +53,7 @@ interface ReadNetwork {
   public: ReadSubnet[]
   private: ReadSubnet[]
   /** Each subnet of the VPC, with any route, and the stack that made it. */
-  subnets: { cidr: string; stack?: string }[]
+  subnets: { cidr: string; availabilityZone: string; stack?: string }[]
 }
 
 /** The first address of an IPv4 CIDR and the one after its last, as numbers. */
@@ -119,13 +119,19 @@ function canHoldAgents(
   )
 }
 
+/** The CIDR of `size` addresses from `start`, as `range` gives them. */
+function cidrOf(start: number, size: number): string {
+  const octets = [24, 16, 8, 0].map((b) => Math.floor(start / 2 ** b) % 256)
+  return `${octets.join(".")}/${32 - Math.log2(size)}`
+}
+
 /** The last free /26 of a CIDR of the VPC that the construct takes, if there is one. */
 function freeRange(network: ReadNetwork): string | undefined {
   const size = 64
   for (const vpcCidr of network.vpcCidrs) {
     const [first, end] = range(vpcCidr)
     for (let start = end - size; start >= first; start -= size) {
-      const cidr = `${[24, 16, 8, 0].map((bits) => Math.floor(start / 2 ** bits) % 256).join(".")}/26`
+      const cidr = cidrOf(start, size)
       if (
         isAgentRange(network, cidr) &&
         !network.subnets.some((subnet) => overlaps(subnet.cidr, cidr))
@@ -193,11 +199,12 @@ async function readNetwork(
     vpcCidrs: [...new Set([cidr, ...associated])],
     public: [],
     private: [],
-    subnets: Subnets.flatMap(({ CidrBlock, Tags }) =>
+    subnets: Subnets.flatMap(({ AvailabilityZone, CidrBlock, Tags }) =>
       CidrBlock
         ? [
             {
               cidr: CidrBlock,
+              availabilityZone: AvailabilityZone ?? "",
               stack: Tags?.find(
                 (tag) => tag.Key === "aws:cloudformation:stack-name",
               )?.Value,
@@ -333,12 +340,23 @@ export async function networkOfVpc(
 ): Promise<{ check: CheckResult; network?: AppNetwork }> {
   const read = await readNetwork(aws, vpcId)
   if (!read) return { check: noVpc(vpcId, aws.region) }
-  const earlier = written?.vpcId === vpcId ? written.agentSubnetCidr : undefined
-  const ownCidr =
-    earlier && canHoldAgents(read, earlier, stackName) ? earlier : undefined
   // After a deploy, the subnet of Agent Vault is a private subnet too. Agent
   // Vault must not dial its own address, so nobody can select it.
   const own = read.subnets.filter(({ stack }) => stack === stackName)
+  // The range of ctxpipe.aws.json, else the one that a deployed stack uses: the
+  // file can be new, or changed by hand.
+  const ownSizes = own.map(({ cidr }) => range(cidr)[1] - range(cidr)[0])
+  const ownCidr = [
+    ...(written?.vpcId === vpcId ? [written.agentSubnetCidr] : []),
+    ...(own.length > 0
+      ? [
+          cidrOf(
+            Math.min(...own.map(({ cidr }) => range(cidr)[0])),
+            2 * Math.max(...ownSizes),
+          ),
+        ]
+      : []),
+  ].find((cidr) => canHoldAgents(read, cidr, stackName))
   read.private = read.private.filter(
     (subnet) => !own.some(({ cidr }) => cidr === subnet.cidr),
   )
@@ -380,16 +398,13 @@ export async function networkOfVpc(
   // data volume of the knowledge store in the zone of the first private subnet.
   // So that zone stays when the stack is deployed.
   const first = written?.vpcId === vpcId ? written.privateSubnets[0] : undefined
-  const deployed = own.length > 0
-  const zones =
-    deployed && first
-      ? new Set([first.availabilityZone])
-      : await agentZones(aws)
+  const deployedZone = own[0]?.availabilityZone
+  const zones = deployedZone ? new Set([deployedZone]) : await agentZones(aws)
   if (!selected.some((s) => zones.has(s.availabilityZone)))
     return {
       check: missing(vpcId, [
-        deployed
-          ? `a private subnet of --private-subnet-ids in ${first?.availabilityZone}, the Availability Zone of the data and the agents of the deployed stack ${stackName}`
+        deployedZone
+          ? `a private subnet of --private-subnet-ids in ${deployedZone}, the Availability Zone of the data and the agents of the deployed stack ${stackName}`
           : `a private subnet of --private-subnet-ids in an Availability Zone with the instance type ${agentInstanceType} (${[...zones].sort().join(", ") || "no zone of the region has it"})`,
       ]),
     }

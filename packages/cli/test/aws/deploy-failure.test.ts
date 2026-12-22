@@ -90,10 +90,7 @@ const server = setupServer(
         tasks: [
           {
             stoppedReason: "Task failed ELB health checks",
-            containers: [
-              { name: "backend", exitCode: 137 },
-              { name: "docker-tls", exitCode: 0 },
-            ],
+            containers: [{ name: "backend", exitCode: 137 }],
           },
         ],
       })
@@ -133,7 +130,7 @@ describe("the record of a failed deploy", () => {
           stoppedTasks: [
             {
               reason: "Task failed ELB health checks",
-              containers: ["backend exit 137", "docker-tls exit 0"],
+              containers: ["backend exit 137"],
             },
           ],
         },

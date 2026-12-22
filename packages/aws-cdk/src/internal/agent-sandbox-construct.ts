@@ -7,7 +7,7 @@ import * as cr from "aws-cdk-lib/custom-resources"
 import { Construct, type IDependable } from "constructs"
 
 import type {
-  AgentBrokerTarget,
+  AgentSandboxNetworkResources,
   AgentTasksConstructProps,
   AgentTasksResources,
   AgentVaultResources,
@@ -240,7 +240,9 @@ export class AgentTasksConstruct extends Construct {
  */
 export function addAgentBrokerSettings(
   task: ecs.FargateTaskDefinition,
-  target: AgentBrokerTarget & {
+  target: {
+    tasks: AgentTasksResources
+    network: AgentSandboxNetworkResources
     vault: AgentVaultResources
     poolSize: number
   },

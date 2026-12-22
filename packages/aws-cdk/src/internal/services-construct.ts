@@ -117,9 +117,9 @@ export class ServicesConstruct extends Construct {
     // first, so that no broker starts a task after the cleanup.
     for (const broker of [backendService, workerService])
       broker.node.addDependency(
-        // No agent task starts before its subnet is isolated.
-        props.sandboxNetwork.ready,
         props.agentVault.service,
+        // It waits for the isolation of the agent subnet, so no agent task
+        // starts before that.
         props.agentTasks.cleanup,
       )
 

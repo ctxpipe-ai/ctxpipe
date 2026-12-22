@@ -42,9 +42,14 @@ export class NetworkingConstruct extends Construct {
     const publicSubnets = props.network?.publicSubnets ?? {
       subnetType: ec2.SubnetType.PUBLIC,
     }
-    const privateSubnets = props.network?.privateSubnets ?? {
+    const selected = props.network?.privateSubnets ?? {
       subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
     }
+    // The first synth with `Vpc.fromLookup` has a stand-in VPC, without the
+    // groups and ids of the real one. The CDK then looks it up and synths again.
+    const privateSubnets = vpc.selectSubnets(selected).isPendingLookup
+      ? { subnets: vpc.privateSubnets }
+      : selected
 
     const appSecurityGroup = new ec2.SecurityGroup(this, "AppSecurityGroup", {
       vpc,

@@ -1,7 +1,6 @@
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
 import * as acm from "aws-cdk-lib/aws-certificatemanager"
-import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as route53 from "aws-cdk-lib/aws-route53"
 import * as cxapi from "aws-cdk-lib/cx-api"
 import { describe, expect, it } from "vitest"
@@ -10,6 +9,7 @@ import { CtxPipe } from "./ctxpipe"
 import { deploymentNeeds } from "./deployment-needs"
 import {
   backendEnvironment,
+  customerNetwork,
   existingVpc,
   TEST_DECISION_MODEL,
 } from "./test-fixtures"
@@ -202,11 +202,7 @@ describe("deploymentNeeds", () => {
           "arn:aws:acm:us-east-1:123456789012:certificate/example",
         ),
       },
-      network: {
-        vpc: existingVpc(stack),
-        agentSubnetCidr: "10.1.80.0/23",
-        privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-      },
+      network: customerNetwork(existingVpc(stack)),
       modelProvider: { kind: "bedrock" },
       decisionModel: TEST_DECISION_MODEL,
     }

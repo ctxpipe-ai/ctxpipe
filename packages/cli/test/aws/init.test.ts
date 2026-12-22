@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -767,7 +768,7 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(appConfig()).toEqual(earlier)
   })
 
-  it("finds another range when the earlier one was made larger over the subnets of the stack", async () => {
+  it("takes the range and the zone of a deployed stack when the file is new, or changed by hand", async () => {
     const vpc = userVpc()
     world.vpcs.push(vpc)
     const flags = {
@@ -797,7 +798,13 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       }),
     )
     await initApp(flags, () => {}, work)
-    expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.128/26")
+    expect(appConfig()).toEqual(config)
+
+    // Agent tasks could run in the other zone only, but the data is here.
+    world.agentZones = ["us-east-1b"]
+    rmSync(join(work, "ctxpipe-aws"), { recursive: true })
+    await initApp(flags, () => {}, work)
+    expect(appConfig()).toEqual(config)
   })
 
   it.each(["10.20.255.224/27", "10.20.255.200/26", "10.20.0.0/15"])(

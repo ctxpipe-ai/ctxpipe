@@ -277,12 +277,6 @@ export interface AgentTasksResources {
   readonly cleanup: IDependable
 }
 
-/** Where a broker runs its agent tasks. */
-export interface AgentBrokerTarget {
-  readonly tasks: AgentTasksResources
-  readonly network: AgentSandboxNetworkResources
-}
-
 export interface KnowledgeStoreResources {
   readonly autoScalingGroup: autoscaling.AutoScalingGroup
   /** The volume of the ClickHouse data. A new, empty volume needs migrate again. */
@@ -373,7 +367,6 @@ export interface ServicesConstructProps {
   readonly sizeProfile: CtxPipeSizeProfile
   readonly migrateDependency?: IDependable
   readonly codesearchEfsMountDependency?: IDependable
-  readonly sandboxNetwork: AgentSandboxNetworkResources
   readonly agentVault: AgentVaultResources
   readonly agentTasks: AgentTasksResources
   readonly knowledgeStore: KnowledgeStoreResources

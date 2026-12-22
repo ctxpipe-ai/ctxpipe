@@ -23,7 +23,12 @@ import listedInstances from "./recordings/ecs/listcontainerinstances.json"
 import listedStoppingRunning from "./recordings/ecs/listtasks-stopping-running.json"
 import listedStoppingStopped from "./recordings/ecs/listtasks-stopping-stopped.json"
 import stopping from "./recordings/ecs/stoptask-stopping.json"
-import { existingVpc, TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
+import {
+  customerNetwork,
+  existingVpc,
+  TEST_DECISION_MODEL,
+  testDomain,
+} from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
 
 // The agent tasks of the stack: their isolation, the capacity that runs
@@ -166,15 +171,7 @@ describe("the capacity of the agent tasks", () => {
     const name = provider(template).Name
     expect(name).toMatch(/^ctxpipe-agents-TestStack-/)
     const changed = synth(
-      (stack) => ({
-        network: {
-          vpc: existingVpc(stack),
-          privateSubnets: {
-            subnetType: cdk.aws_ec2.SubnetType.PRIVATE_WITH_EGRESS,
-          },
-          agentSubnetCidr: "10.1.80.0/23",
-        },
-      }),
+      (stack) => ({ network: customerNetwork(existingVpc(stack)) }),
       (stack) => cdk.Tags.of(stack).add("team", "platform"),
     )
     expect(provider(changed).ManagedInstancesProvider).not.toEqual(
@@ -329,32 +326,6 @@ describe("a delete of the stack", () => {
     )
     expect(cleanup.resource.DependsOn).toContain(capacity.id)
   })
-
-  it("keeps the network that isolates the tasks until they have stopped", () => {
-    const cleanup = one(
-      template,
-      "AWS::CloudFormation::CustomResource",
-      "CtxPipeAgentTasksStopTasksOnDelete",
-    )
-    const network = "CtxPipeAgentSandboxNetwork"
-    const isolation = [
-      "AWS::EC2::Subnet",
-      "AWS::EC2::SubnetRouteTableAssociation",
-      "AWS::EC2::SubnetNetworkAclAssociation",
-      "AWS::EC2::NetworkAclEntry",
-      "AWS::EC2::VPCEndpoint",
-      "AWS::EC2::SecurityGroup",
-    ].map((type) => {
-      const ids = Object.keys(template.findResources(type)).filter(
-        (id) => id.startsWith(network) && !id.includes("VaultSubnet"),
-      )
-      expect(ids, type).not.toHaveLength(0)
-      return ids
-    })
-    expect(cleanup.resource.DependsOn).toEqual(
-      expect.arrayContaining(isolation.flat()),
-    )
-  })
 })
 
 describe("the agent settings of CtxPipe", () => {
@@ -409,10 +380,7 @@ describe("the agent settings of CtxPipe", () => {
     expect(() =>
       synth((stack) => ({
         network: {
-          vpc: existingVpc(stack),
-          privateSubnets: {
-            subnetType: cdk.aws_ec2.SubnetType.PRIVATE_WITH_EGRESS,
-          },
+          ...customerNetwork(existingVpc(stack)),
           agentSubnetCidr: cidr as string,
         },
       })),

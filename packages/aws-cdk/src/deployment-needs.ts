@@ -207,9 +207,6 @@ export function deploymentNeeds(
   // Linux x86 Fargate: $0.04048 a vCPU-hour, $0.004445 a GiB-hour.
   const fargateMonthlyUsd = (vcpus: number, giB: number) =>
     (vcpus * 0.04048 + giB * 0.004445) * 730
-  // gp3 is $0.08 a GiB-month; each host also has a 16 GiB root volume.
-  const hostMonthlyUsd = (type: string, volumeGiB: number) =>
-    instanceType(type).monthlyUsd + (volumeGiB + 16) * 0.08
   const cost = {
     fargate: fargateMonthlyUsd(runningVcpus, runningGiB),
     // The writer, and about $5 of storage, I/O and backups.
@@ -217,10 +214,10 @@ export function deploymentNeeds(
       instanceType(
         `db.${profile.database.auroraInstanceClass}.${profile.database.auroraInstanceSize}`,
       ).monthlyUsd + 5,
-    knowledgeStore: hostMonthlyUsd(
-      profile.knowledgeStore.instanceType.toString(),
-      profile.knowledgeStore.dataVolumeSizeGiB,
-    ),
+    // gp3 is $0.08 a GiB-month; the host also has a 16 GiB root volume.
+    knowledgeStore:
+      instanceType(profile.knowledgeStore.instanceType.toString()).monthlyUsd +
+      (profile.knowledgeStore.dataVolumeSizeGiB + 16) * 0.08,
     // A Managed Instance has a volume of 80 GiB.
     agentSandboxes:
       fargateMonthlyUsd(agentVault.vcpus, agentVault.giB) +

@@ -169,11 +169,10 @@ export class TaskDefinitionsConstruct extends Construct {
       }),
     )
 
-    const backendImage = ecs.ContainerImage.fromRegistry(
-      `ghcr.io/ctxpipe-ai/backend:${props.defaultImageTag}`,
-    )
     backendTask.addContainer("backend", {
-      image: backendImage,
+      image: ecs.ContainerImage.fromRegistry(
+        `ghcr.io/ctxpipe-ai/backend:${props.defaultImageTag}`,
+      ),
       environment: {
         NODE_ENV: "production",
         PORT: "3000",
@@ -220,11 +219,10 @@ export class TaskDefinitionsConstruct extends Construct {
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "ctxpipe-backend" }),
     })
 
-    const workerImage = ecs.ContainerImage.fromRegistry(
-      `ghcr.io/ctxpipe-ai/worker:${props.defaultImageTag}`,
-    )
     workerTask.addContainer("worker", {
-      image: workerImage,
+      image: ecs.ContainerImage.fromRegistry(
+        `ghcr.io/ctxpipe-ai/worker:${props.defaultImageTag}`,
+      ),
       environment: {
         NODE_ENV: "production",
         AUTH_BASE_URL: appUrl,

@@ -418,8 +418,17 @@ describe("the services of the brokers", () => {
         /^CtxPipeServices(Backend|Worker)/.test(id),
     )
     expect(brokers).toHaveLength(2)
+    // The cleanup is between them: at a delete, the brokers go, then all agent
+    // tasks stop, and only then their isolation goes.
+    const [cleanup, ...others] = Object.keys(Resources).filter((id) =>
+      id.startsWith("CtxPipeAgentTasksStopTasksOnDelete"),
+    )
+    expect(others).toEqual([])
     for (const [, { DependsOn }] of brokers)
-      expect(DependsOn).toEqual(expect.arrayContaining(isolation))
+      expect(DependsOn).toContain(cleanup)
+    expect(Resources[cleanup ?? ""]?.DependsOn).toEqual(
+      expect.arrayContaining(isolation),
+    )
   })
 })
 

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 import { CtxPipe } from "./ctxpipe"
 import {
   backendEnvironment,
+  customerNetwork,
   existingVpc,
   PRIVATE_SUBNETS,
   PUBLIC_SUBNETS,
@@ -50,11 +51,7 @@ function external(
   more: Partial<CtxPipeProps> = {},
 ): Partial<CtxPipeProps> {
   return {
-    network: {
-      vpc: existingVpc(stack),
-      agentSubnetCidr: "10.1.80.0/23",
-      privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-    },
+    network: customerNetwork(existingVpc(stack)),
     customDomain: {
       domainName: "app.example.com",
       certificate: acm.Certificate.fromCertificateArn(
@@ -281,6 +278,29 @@ describe("an existing VPC with a certificate and no hosted zone", () => {
 })
 
 describe("the other inputs", () => {
+  it("synths before the CDK has looked up the VPC, also with a subnet group that only the real VPC has", () => {
+    const app = new cdk.App()
+    const stack = new cdk.Stack(app, "TestStack", {
+      env: { account: "123456789012", region: "us-east-1" },
+    })
+    const vpc = ec2.Vpc.fromLookup(stack, "Vpc", { vpcId: "vpc-1" })
+    new CtxPipe(stack, "CtxPipe", {
+      modelProvider: { kind: "bedrock" },
+      decisionModel: TEST_DECISION_MODEL,
+      ...external(stack, {
+        network: {
+          vpc,
+          privateSubnets: { subnetGroupName: "ctxpipe" },
+          agentSubnetCidr: "10.20.80.0/23",
+        },
+      }),
+    } as CtxPipeProps)
+    // The CDK looks up what is missing, and synths again.
+    expect(app.synth().manifest.missing).toEqual([
+      expect.objectContaining({ provider: "vpc-provider" }),
+    ])
+  })
+
   it("uses the subnets that the props select", () => {
     const { template } = synth((stack) =>
       external(stack, {
