@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { testLabelArgs } from "../../../../../scripts/ci/test-containers.mjs"
 import { closeDb, initDb } from "../../db/client.js"
+import { AGENT_TASK_CAPABILITY_ARGS } from "../../test/agent-task-capabilities.js"
 import { withAgentVault } from "../../test/agent-vault-fixture.js"
 import { ingestAgentCommand } from "../ingestion/ingest-opencode.js"
 import { stopIngestAgentProcesses } from "../ingestion/ingest-prepare.js"
@@ -110,6 +111,7 @@ async function withSession(
         "--init",
         "--user",
         "0:0",
+        ...AGENT_TASK_CAPABILITY_ARGS,
         "-v",
         `${AGENT}:/usr/local/lib/ctxpipe/session-agent.mjs:ro`,
         "-e",
@@ -314,19 +316,36 @@ describe("the channel credential of a Nitro session, in the chat sandbox image",
           `for p in 1 $(pgrep -f session-agent.mjs$); do for f in mem environ maps auxv; do head -c 1 /proc/$p/$f >/dev/null 2>&1 && echo "read $p/$f"; done; ls /proc/$p/fd >/dev/null 2>&1 && echo "read $p/fd"; done; echo checked`,
         )
         expect(opened.stdout).toBe("checked\n")
-        // Root reads each env, command line and file of the sandbox. The
-        // value goes to `grep` in two parts on stdin, so that the search
-        // does not find its own command.
-        const placesOf = async (value: string) =>
+        // Root has no SYS_PTRACE, so each user searches its own processes,
+        // and a process that it cannot read gives a "denied" line. The value
+        // goes to `grep` in two parts on stdin, so that the search does not
+        // find its own command.
+        const processesWith = async (user: SandboxHandle, value: string) =>
           (
-            await root.process.exec(
-              `a=${value.slice(0, 8)}; b=${value.slice(8)}; printf %s "$a$b" | grep -lF -f - /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null; printf %s "$a$b" | grep -rlF -f - /tmp /var /run /root /home /workspace /etc /usr/local/lib/ctxpipe 2>/dev/null; true`,
+            await user.process.exec(
+              `a=${value.slice(0, 8)}; b=${value.slice(8)}; for d in /proc/[0-9]*; do [ "$(stat -c %u "$d" 2>/dev/null)" = "$(id -u)" ] || continue; for f in environ cmdline; do printf %s "$a$b" | grep -qF -f - "$d/$f" 2>/dev/null; case $? in 0) echo "$f" ;; 1) ;; *) [ -d "$d" ] && echo "denied $d/$f" ;; esac; done; done; true`,
             )
-          ).stdout.trim()
-        // The search finds the credential that each command has.
-        expect(await placesOf(commandCredential)).toMatch(/environ/)
-        expect(await placesOf(channelCredential)).toBe("")
-        expect(await docker("logs", container)).toBe("")
+          ).stdout
+            .trim()
+            .split("\n")
+            .filter(Boolean)
+        await node.process.exec("setsid sleep 300 >/dev/null 2>&1 &")
+        for (const user of [root, node]) {
+          // The search finds the credential that each command has.
+          expect(new Set(await processesWith(user, commandCredential))).toEqual(
+            new Set(["environ"]),
+          )
+          expect(await processesWith(user, channelCredential)).toEqual([])
+        }
+        // DAC_OVERRIDE lets root read each file.
+        const files = await root.process.exec(
+          `a=${channelCredential.slice(0, 8)}; b=${channelCredential.slice(8)}; printf %s "$a$b" | grep -rlF -f - /tmp /var /run /root /home /workspace /etc /usr/local/lib/ctxpipe 2>/dev/null; echo checked`,
+        )
+        expect(files.stdout).toBe("checked\n")
+        expect(await exec("docker", ["logs", container])).toEqual({
+          stdout: "",
+          stderr: "",
+        })
 
         // An agent that crashes leaves no file that `node` can read.
         await docker("exec", "-u", "0", container, "kill", "-ABRT", agent)
