@@ -45,12 +45,13 @@ import runTaskAnswer from "./recordings/ecs/runtask.json" with { type: "json" }
  * The broker of the nitro provider against a real Postgres. msw answers ECS,
  * S3 (an object store in memory that keeps the `If-None-Match: *` rule of
  * S3, with the answers of a role that has `s3:ListBucket`, so a missing key
- * gives 404), the container credentials endpoint, and Agent Vault. The RunTask and DescribeTasks
- * answers are recorded from the index-run stack of ADR-081 (the same
- * platform and API), with the container and family names of the agent
- * task. The ListTasks answer is the recording of `packages/aws-cdk`, and
- * the S3 404 is recorded from S3. A fake session agent polls its config URL, puts its start marker and polls its
- * channel, as the agent in the image does (CTX-2088).
+ * gives 404), the container credentials endpoint, and Agent Vault. The
+ * RunTask and DescribeTasks answers are recorded from the index-run stack of
+ * ADR-081 (the same platform and API), with the container and family names of
+ * the agent task. The ListTasks answer is the recording of
+ * `packages/aws-cdk`, and the S3 404 is recorded from S3. A fake session
+ * agent polls its config URL, puts its start marker and polls its channel, as
+ * the agent in the image does (CTX-2088).
  */
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
 config({ path: resolve(__dirname, "../../../.env.local") })

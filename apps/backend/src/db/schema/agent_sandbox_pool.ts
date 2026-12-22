@@ -22,7 +22,7 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
   id: text("id").primaryKey(),
   /**
    * 32 random hex characters: the prefix of the S3 keys of the task, and
-   * the `clientToken` of its hosted `RunTask` call.
+   * the `clientToken` of its `RunTask` call.
    */
   taskKey: text("task_key").notNull().unique(),
   state: text("state", {
