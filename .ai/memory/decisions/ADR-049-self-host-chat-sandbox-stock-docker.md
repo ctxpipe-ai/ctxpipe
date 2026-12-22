@@ -44,7 +44,7 @@ Superseded on 2026-12-22 by [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-
 
 ### Network policy
 
-- One policy applies to Compose and AWS. The details are in the [chat sandbox network policy](<../../../apps/docs/content/docs/self-hosting/(getting-started)/architecture.mdx#chat-sandbox-network-policy>).
+- One policy applies to Compose and AWS. The details are in the [sandbox network policy](<../../../apps/docs/content/docs/self-hosting/(getting-started)/architecture.mdx#sandbox-network-policy>).
 - The root cause of data-store exposure was published ports. Docker routes to published ports from other networks, so Compose publishes no data store in any profile. On AWS, security groups admit only the app.
 - One added rule blocks instance metadata (`169.254.169.254`). The CDK host also blocks traffic to the host itself.
 
