@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-fix: **MCP:** When the path of a repository is the host and the name of another repository of the org, its handle now starts with its own host, so each handle names one repository. `read_file` can then open its files, and the code tools do not read the other repository in its place. A plain git source refuses a URL that ends with `.git` two times.
+fix: **MCP:** Each repository handle names one repository, and the code tools and `read_file` read only the repositories that the Workspace links, also when another repository of the org has the same path on another host or port. A plain git source refuses a URL that ends with `.git` two times.

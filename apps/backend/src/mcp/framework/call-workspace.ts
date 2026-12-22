@@ -163,8 +163,7 @@ async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
  * Every repository link of the org: the Workspace and the git URL, oldest
  * first. The GitHub sources of `.ctxpipe/sources.yaml` link repositories; the
  * pinned state of their `workspace_sources` rows lists them (ADR-050). MCP
- * serves only the links of `ok` sources. With `workspaceId`, only the links
- * of that Workspace.
+ * serves only the links of `ok` sources.
  *
  * A stored URL is normalized. One that a second normalization changes came
  * from an address such as `shop.git.git`, which a source can no longer have.
@@ -173,24 +172,13 @@ async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
  */
 export async function listOrgRepositoryLinks(
   org: CallOrg,
-  workspaceId?: string,
 ): Promise<Array<{ workspaceId: string; gitUrl: string }>> {
   const pins = await withOrgDbContext(org.id, (db) =>
-    listServedRepositoryPins(db, { orgId: org.id, workspaceId }),
+    listServedRepositoryPins(db, { orgId: org.id }),
   )
   return pins
     .filter(({ gitUrl }) => normalizeWorkspaceRepositoryUrl(gitUrl) === gitUrl)
     .map(({ workspaceId, gitUrl }) => ({ workspaceId, gitUrl }))
-}
-
-/** Git URLs of the repository links of the org, or of one Workspace. */
-export async function listOrgRepositoryUrls(
-  org: CallOrg,
-  workspaceId?: string,
-): Promise<string[]> {
-  return (await listOrgRepositoryLinks(org, workspaceId)).map(
-    (link) => link.gitUrl,
-  )
 }
 
 /**
@@ -201,12 +189,13 @@ export async function listOrgRepositoryUrls(
 export async function loadOrgRepositoryHandles(
   org: CallOrg,
 ): Promise<RepositoryHandles> {
-  return RepositoryHandles.from(await listOrgRepositoryUrls(org))
+  const links = await listOrgRepositoryLinks(org)
+  return RepositoryHandles.from(links.map((link) => link.gitUrl))
 }
 
 /**
  * The handles of the links of one Workspace, from the org-level `handles`,
- * and their stored URLs (`linkedUrls`). `file_history` compares the URLs,
+ * and their stored URLs (`linkedUrls`). The tools compare the URLs too,
  * because a handle ignores the port.
  * `invalid` is true when a stored URL has no handle, because it does not
  * parse as a git address; the URL is left out and never echoed.

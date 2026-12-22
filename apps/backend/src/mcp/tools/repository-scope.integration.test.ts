@@ -37,6 +37,8 @@ const GITHUB = "https://github.com/acme/shop"
 const OTHER_HOST = "https://git.example.test/acme/shop"
 /** Its path is the handle of the repository on GitHub. */
 const NESTED = "https://git.example.test/github.com/acme/shop"
+/** No Workspace links it. A handle ignores the port, and its checkout is older. */
+const OTHER_PORT = "https://git.example.test:8443/github.com/acme/shop"
 /** The stored URL of a source whose URL ends in `.git.git`. */
 const SUFFIX = "https://github.com/acme/shop.git"
 
@@ -91,7 +93,12 @@ beforeAll(async () => {
       ),
     )
   }
-  for (const [index, gitUrl] of [GITHUB, OTHER_HOST, NESTED].entries()) {
+  for (const [index, gitUrl] of [
+    GITHUB,
+    OTHER_PORT,
+    OTHER_HOST,
+    NESTED,
+  ].entries()) {
     const repository = generateObjectId("repo")
     await withOrgDbContext(seed.orgId, async (db) => {
       await db.insert(repositories).values({
