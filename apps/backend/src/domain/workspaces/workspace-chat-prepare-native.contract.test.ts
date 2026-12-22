@@ -84,22 +84,19 @@ it(
         "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/ctxpipe-abc",
       )
       try {
-        const result = await warmTanstackWorkspaceChat({
-          conversationId: f.conversationId,
-          orgId: f.orgId,
-          orgSlug: f.orgSlug,
-          workspaceId: f.workspaceId,
-          desiredUrl: f.directory,
-          desiredSha: f.sha,
-          defaultBranch: "main",
-          writeStatus: "read_only",
-          prompt: "prepare",
-        })
-        expect(result).toEqual({
-          ok: false,
-          status: 503,
+        const response = await f.request(
+          `/conversations/${f.conversationId}/prepare`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ workspaceId: f.workspaceId }),
+          },
+        )
+        expect(response.status).toBe(503)
+        expect(await response.json()).toEqual({
+          code: "github_connection_required",
           error:
-            "Hosted sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
+            "Chat needs a Workspace repository on GitHub and a GitHub connection. Connect GitHub under Connectors.",
         })
         expect(f.modelRequests).toHaveLength(0)
         expect(
