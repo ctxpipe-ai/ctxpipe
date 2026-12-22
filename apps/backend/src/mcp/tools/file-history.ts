@@ -27,7 +27,7 @@ const pullRequestSchema = z.object({
   ref: z.string(),
   title: z.string(),
   state: z
-    .enum(["merged", "closed without a merge"])
+    .enum(["merged", "open", "closed without a merge"])
     .describe("closed without a merge: an attempt that was dropped."),
   date: z.string().describe("The merge time, else the last update (ISO 8601)."),
   files: z
@@ -183,9 +183,9 @@ export const fileHistoryTool = defineMcpReadTool({
       ref: document.path,
       title: truncateText(document.title, 200),
       state:
-        change.state === "merged"
-          ? ("merged" as const)
-          : ("closed without a merge" as const),
+        change.state === "closed"
+          ? ("closed without a merge" as const)
+          : change.state,
       date: change.changedAt.toISOString(),
       files: change.files.map(({ previousPath, ...file }) => ({
         ...file,
@@ -239,7 +239,9 @@ export const fileHistoryTool = defineMcpReadTool({
             moreFiles: (item.moreFiles ?? 0) + 1,
             linked: links,
           }
-        return links.length ? { ...item, linked: links.slice(0, -1) } : null
+        if (links.length) return { ...item, linked: links.slice(0, -1) }
+        const { passage, ...identity } = item
+        return passage === undefined ? null : identity
       },
     })
     const next = offset + (nextOffset ?? items.length)

@@ -131,14 +131,10 @@ export function fileHistoryReader(input: {
             ...change,
             document,
             passage: descriptionOf(textsOf.get(change.docKey) ?? []),
-            // Group 2 has the packages that the pull request changed.
             linked: orderLinkedItems(
               (linked ?? []).filter((item) => {
                 const repository = mirroredRepository(item.path)
-                return (
-                  item.group < 2 &&
-                  (!repository || linkedRepositories.has(repository))
-                )
+                return !repository || linkedRepositories.has(repository)
               }),
             ),
           },

@@ -8,8 +8,8 @@
 -- other rows. The sort key starts with the repository and the path, so a
 -- lookup of a file or of a folder reads only the rows of that path.
 --
--- repository: the normalized URL. state: merged, or closed (without a
--- merge). changed_at: the merge time, else the last update of the pull
+-- repository: the normalized URL. state: merged, open, or closed (without
+-- a merge). changed_at: the merge time, else the last update of the pull
 -- request. file_path: the path of the file after the change. previous_path:
 -- the old path of a renamed or copied file. path: the path of the lookup. It
 -- is file_path, and a renamed file has a second row with its old path. One

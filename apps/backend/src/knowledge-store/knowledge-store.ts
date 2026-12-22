@@ -210,7 +210,7 @@ export type FileChange = {
   /** The old path of a renamed or copied file, else empty. */
   previousPath: string
   /** The state of the pull request. `closed`: closed without a merge. */
-  state: "merged" | "closed"
+  state: "merged" | "open" | "closed"
   openedAt: Date
   /** The merge time, else the last update of the pull request. */
   changedAt: Date
@@ -334,8 +334,11 @@ type SearchHit = {
   chunks: (ChunkLines & { score: number })[]
 }
 
-/** The relations that `readFrontier` reads (see there). */
-type FrontierDirection = "out" | "both" | "links"
+/**
+ * The relations that `readFrontier` reads (see there). `page_links`: only the
+ * `LINKS_TO` relations, with a limit for each document (`readHistoryPage`).
+ */
+type FrontierDirection = "out" | "both" | "links" | "page_links"
 
 /**
  * A relation of a frontier document, and the document at its other end. A
@@ -616,8 +619,9 @@ export type KnowledgeStore = {
   ): Promise<{ repository: string; hasPath: boolean; cutFileLists: number }[]>
   /**
    * A page of a file history: the documents `refs`, the text of the first 3
-   * chunks of each, in order, and their relations as `readFrontier` gives
-   * them with `links`.
+   * chunks of each, in order, and their `LINKS_TO` relations: at most 50 in
+   * each direction for each document, those with a start time (a closed
+   * issue) first.
    */
   readHistoryPage(
     scope: KnowledgeReadScope,
@@ -737,7 +741,7 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
       const [documents, openings, relations] = await Promise.all([
         readDocuments(client, scope, refs, undefined, HISTORY_LIMITS),
         readOpenings(client, scope, refs),
-        readFrontier(client, scope, refs, "links", HISTORY_LIMITS),
+        readFrontier(client, scope, refs, "page_links", HISTORY_LIMITS),
       ])
       return { documents, openings, relations }
     },
@@ -2856,7 +2860,7 @@ async function readFrontier(
      ),
      in_edges AS (
        ${relationsOf("relations_in", viewFiles)}
-         ${direction === "links" ? "AND r.predicate = 'LINKS_TO'" : ""}
+         ${direction === "links" || direction === "page_links" ? "AND r.predicate = 'LINKS_TO'" : ""}
          AND (${inRefs("r.workspace_id, r.dst_doc")}
            OR (r.workspace_id, r.dst_doc) IN (
              SELECT workspace_id, target FROM own_keys))
@@ -2889,6 +2893,7 @@ async function readFrontier(
      out_edges AS (
        ${relationsOf("relations", "SELECT * FROM frontier")}
          AND ${inRefs("r.workspace_id, r.src_doc")}
+         ${direction === "page_links" ? "AND r.predicate = 'LINKS_TO'" : ""}
      ),
 ${direction === "out" ? "" : inCtes}     edges AS (
        SELECT 'out' AS direction, dst_doc AS neighbor_doc, '' AS via_key,
@@ -2917,7 +2922,12 @@ ${direction === "out" ? "" : inBranches}
        valid_to AS validTo, source, alt_text AS altText,
        observed_at AS observedAt
      FROM edges
-     ORDER BY direction DESC, workspaceId, srcDoc, srcChunk, predicate, dstDoc`,
+     ORDER BY ${
+       direction === "page_links"
+         ? `validFrom IS NULL, confidence DESC, neighborDoc
+     LIMIT 50 BY direction, if(direction = 'out', srcDoc, dstDoc)`
+         : "direction DESC, workspaceId, srcDoc, srcChunk, predicate, dstDoc"
+     }`,
     {
       refs: refTuples(shownRefsAndCopies(refs, copies)),
       prefix: REFERENCE_TARGET_PREFIX,

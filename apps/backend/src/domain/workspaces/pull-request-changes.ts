@@ -217,7 +217,7 @@ export function mergedPullRequest(attributes: Record<string, unknown>): {
 
 /**
  * The files that a pull request mirror file says it changed, for
- * `file_history` (ADR-051 section 13): merged, or closed without a merge.
+ * `file_history` (ADR-051 section 13): merged, open, or closed without a merge.
  * Empty for any other file. A list that stops at the limit of the mirror
  * ends with a change of the empty path.
  */
@@ -225,8 +225,7 @@ export function pullRequestFileChanges(
   attributes: Record<string, unknown>,
 ): FileChange[] {
   const pull = mirroredPullRequest(attributes)
-  // The sync writes no open pull request (`shouldMirrorGithubPullRequest`).
-  if (!pull || attributes.state === "open") return []
+  if (!pull) return []
   const time = (value: unknown) => {
     const text = value instanceof Date ? value.toISOString() : value
     const bound = typeof text === "string" ? normalizeValidityBound(text) : null
@@ -238,7 +237,13 @@ export function pullRequestFileChanges(
   if (!changedAt) return []
   const change = {
     repository: pull.repositoryUrl,
-    state: pull.merged ? "merged" : "closed",
+    // The sync writes no open pull request (`shouldMirrorGithubPullRequest`),
+    // but a mirror file can state one.
+    state: pull.merged
+      ? "merged"
+      : attributes.state === "open"
+        ? "open"
+        : "closed",
     openedAt: time(attributes.createdAt) ?? changedAt,
     changedAt,
     status: "",

@@ -1565,4 +1565,42 @@ describe("path changes", () => {
       await store.close()
     }
   })
+
+  it("gives a history page at most 50 links of a document, those with a start time first, and no other relation", async () => {
+    const store = createKnowledgeStore(await freshDatabase())
+    try {
+      const page = rowsOf("Page", "page.md")
+      const [stated] = page.relations
+      if (!stated) throw new Error("rowsOf has no relation")
+      const issues = Array.from({ length: 60 }, (_, i) => `issue-${i}.md`)
+      page.relations = [
+        stated,
+        ...issues.map((dstDoc, i) => ({
+          ...stated,
+          predicate: "LINKS_TO",
+          dstDoc,
+          // The last one is the least sure, and it has a start time.
+          confidence: i === 59 ? 0.1 : 0.75,
+          validFrom: i === 59 ? observedAt : null,
+        })),
+      ]
+      await put(store, orgA, [
+        page,
+        ...issues.map((docKey) => rowsOf("Issue", docKey)),
+      ])
+      const { documents, openings, relations } = await store.readHistoryPage(
+        at(orgA),
+        [{ workspaceId: orgA.workspaceId, docKey: "page.md" }],
+      )
+      expect(documents).toHaveLength(1)
+      expect(openings[0]?.texts).toHaveLength(2)
+      expect(relations).toHaveLength(50)
+      expect(relations[0]?.neighbor.docKey).toBe("issue-59.md")
+      expect(
+        new Set(relations.map(({ relation }) => relation.predicate)),
+      ).toEqual(new Set(["LINKS_TO"]))
+    } finally {
+      await store.close()
+    }
+  })
 })

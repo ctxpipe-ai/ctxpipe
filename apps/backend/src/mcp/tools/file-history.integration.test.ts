@@ -276,7 +276,7 @@ describe("file_history through the MCP client", () => {
         mergedAt: "2026-07-04T00:00:00Z",
       }),
       ...pull("acme/shop", 18, {
-        title: "An open pull request, which the sync does not write",
+        title: "Read the limit from the plan",
         state: "open",
         files: modified(LIMITS),
       }),
@@ -333,12 +333,14 @@ describe("file_history through the MCP client", () => {
     vi.unstubAllEnvs()
   })
 
-  it("gives the merged and dropped pull requests of a file, newest first, and follows its rename", async () => {
+  it("gives the merged, open and dropped pull requests of a file, newest first, and follows its rename", async () => {
     const result = await history({ path: LIMITS })
     expect(result.repository).toBe("acme/shop")
     expect(
       result.pullRequests.map(({ ref, state, date }) => [ref, state, date]),
     ).toEqual([
+      // The sync writes no open pull request, but a file can state one.
+      [refOf("acme/shop", 18), "open", "2026-09-01T00:00:00.000Z"],
       [
         refOf("acme/shop", 4),
         "closed without a merge",
@@ -353,10 +355,10 @@ describe("file_history through the MCP client", () => {
       [refOf("acme/shop", 5), "merged", "2026-03-01T00:00:00.000Z"],
       [refOf("acme/shop", 3), "merged", "2026-02-01T00:00:00.000Z"],
     ])
-    expect(result.pullRequests[3]?.files).toEqual([
+    expect(result.pullRequests[4]?.files).toEqual([
       { path: LIMITS, status: "renamed", previousPath: "src/old-limits.ts" },
     ])
-    expect(result.pullRequests[4]?.files).toEqual([
+    expect(result.pullRequests[5]?.files).toEqual([
       { path: "src/old-limits.ts", status: "added" },
     ])
     expect(result.noHistory).toBeUndefined()
@@ -485,7 +487,7 @@ describe("file_history through the MCP client", () => {
       cursor = page.cursor
     } while (cursor)
     expect(refs).toEqual(
-      [4, 12, 10, 5, 3].map((number) => refOf("acme/shop", number)),
+      [18, 4, 12, 10, 5, 3].map((number) => refOf("acme/shop", number)),
     )
   })
 
