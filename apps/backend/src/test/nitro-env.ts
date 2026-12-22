@@ -8,7 +8,10 @@ import { vi } from "vitest"
 export function stubNitroEnv(vaultAddress: string): void {
   vi.stubEnv("SANDBOX_PROVIDER", "nitro")
   vi.stubEnv("AGENT_SANDBOX_CLUSTER", "agent")
-  vi.stubEnv("AGENT_SANDBOX_TASK_FAMILY", "agent")
+  vi.stubEnv(
+    "AGENT_SANDBOX_TASK_DEFINITION",
+    "arn:aws:ecs:us-west-2:123456789012:task-definition/agent:1",
+  )
   vi.stubEnv("AGENT_SANDBOX_BUCKET", "agent-config")
   vi.stubEnv("AGENT_SANDBOX_CAPACITY_PROVIDER", "agent")
   vi.stubEnv("AGENT_SANDBOX_SUBNET", "subnet-agent")

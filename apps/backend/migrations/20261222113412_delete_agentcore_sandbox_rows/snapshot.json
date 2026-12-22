@@ -1,6 +1,6 @@
 {
-  "id": "90fa704c-55bc-4ad7-96b3-376cf94bc71f",
-  "prevIds": ["e10b711a-e26f-4bfa-ab7c-497d8e456f72"],
+  "id": "3a5d9e86-91cd-4ce0-92d4-0eed19933630",
+  "prevIds": ["60506e3b-3558-49b7-8c75-6f9e077745c4"],
   "version": "8",
   "dialect": "postgres",
   "ddl": [
@@ -600,6 +600,19 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "name": "task_definition",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_sandbox_pool_tasks"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
       "name": "task_arn",
       "entityType": "columns",
       "schema": "public",
@@ -718,6 +731,19 @@
       "generated": null,
       "identity": null,
       "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "agent_sandbox_waits"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "task_definition",
       "entityType": "columns",
       "schema": "public",
       "table": "agent_sandbox_waits"

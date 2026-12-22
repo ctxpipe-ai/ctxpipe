@@ -30,14 +30,14 @@ The contract of the checks is public: [`scripts/checks/README.md`](../../../scri
 
 4. Read the result. Each check line is `CACHED`, a passed check, or a failed check. A failure gives its log in `.ci-results/checks/`. Each critic line is `CARRIED`, `NOT APPLICABLE`, `PASSED`, `FAILED` or `ERROR`. Below a critic, each finding shows as `<severity> <file>:<line>: <summary>`.
    A check with `selectBy` that only a host runs (the release test on AWS) gets no audit in CI, so the merge gate trusts its stored pass. Run it only with the `SELFHOST_*` values and the AWS profile of the sandbox account (`examples/aws-cdk-self-host/README.md`, "Release test"), and verify its result before you push: the report `.ci-results/checks/selfhost-release-report.json` shows that the run deployed, upgraded, passed each step, and tore down with an empty sweep. When the check passed but the report does not show this, do not push, and tell the lead.
-5. Fix each failed check and each blocker and should-fix finding. Commit, then do step 3 again. A failed check always runs again; only a pass is stored. A critic reviews again only the hunks that changed or had a finding. A nit does not fail the run.
+5. Fix each failed check. For each finding, follow step 3 of the [code-review skill](../code-review/SKILL.md). Commit, then run `factory check` again. A failed check always runs again; only a pass is stored. A critic reviews again only the hunks that changed or had a finding. A nit does not fail the run.
 6. Read the stored passes and the last line. Each `STORED <id>` line says if the key is `portable` (CI can reuse the pass) or `host-specific` (only a host of the same OS and CPU architecture can reuse it). The last line counts the cache hits, the new passes, and the passes that are not storable, with the cause:
 
    ```text
    Result store: 3 cache hits reused; stored 4 new passes (4 portable, CI can reuse them; 0 host-specific, only this platform can reuse them); 1 not storable (1 without a cache key (stochastic, uncacheable or a missing key input)).
    ```
 
-7. Push when the last line says that the checks and the critics passed. The merge gate shows each reused pass as a hit with class `agent`, and each critic as `carried` or `not-applicable`.
+7. Push when the last line says that the checks and the critics passed. Do not change that commit only for a nit: put the nit into the next change that is needed anyway. A visual defect that the images confirm is not such a nit: fix it first. The merge gate shows each reused pass as a hit with class `agent`, and each critic as `carried` or `not-applicable`.
 8. Read the gate report: the job summary of the `Merge gate` check run. The gate posts no PR comment. The GitHub API does not give a job summary, so read the same text from `decision/summary.md` in the artifact `merge-gate-decision` of the run (the commands are in [`scripts/checks/README.md`](../../../scripts/checks/README.md), "The gate report").
 
 The verdicts belong to the branch (`<owner>/<repo>@<branch>`, from the `origin` remote), so you can run the critics before the pull request exists.
