@@ -38,6 +38,7 @@ const hit = (path: string, text: string, title: string | null = null) =>
     updatedAt: new Date("2026-11-01T00:00:00Z"),
     expiresAt: null,
     passages: [{ ordinal: 0, text, startLine: 1, endLine: 3 }],
+    chunkCount: 1,
     claims: [],
     linked: [],
     score: 0.5,

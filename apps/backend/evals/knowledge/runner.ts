@@ -485,6 +485,7 @@ async function ask(
       query: question.text,
       // The most that a search gives: search recall@50 reads all of it.
       limit: 50,
+      openings: true,
       ...(question.updatedAfter
         ? { updatedAfter: new Date(question.updatedAfter) }
         : {}),
@@ -506,9 +507,10 @@ async function ask(
       latencyMs,
       ...quietBefore,
       page,
-      bestChunks: result.hits
-        .slice(0, page.hits.length)
-        .map((hit) => hit.passages[0].text),
+      bestChunks: page.hits.map(
+        ({ ref }) =>
+          result.hits.find((hit) => hit.path === ref)?.passages[0].text ?? "",
+      ),
     }
   } catch (error) {
     search = {

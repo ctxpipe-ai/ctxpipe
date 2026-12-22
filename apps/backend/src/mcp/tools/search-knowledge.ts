@@ -1,11 +1,11 @@
 import { z } from "zod"
 
-import { CHUNK_CHARACTER_CAP } from "../../domain/workspaces/knowledge-chunks.js"
-import type {
-  KnowledgeHit,
-  Passage,
+import { chunkSection } from "../../domain/workspaces/knowledge-chunks.js"
+import {
+  type KnowledgeHit,
+  needsOpening,
+  servedKnowledgeHead,
 } from "../../knowledge-reader/knowledge-reader.js"
-import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
 import {
   orderLinkedItems,
   pathKey,
@@ -15,6 +15,7 @@ import {
   queryWords,
   wordStart,
 } from "../../knowledge-reader/plane-reader.js"
+import type { ChunkLines } from "../../knowledge-store/knowledge-store.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
 import { fitPage, truncateText } from "../framework/budget.js"
 import {
@@ -60,95 +61,72 @@ export const SEARCH_PAGE_LIMIT = 6
 /** The mark of text that a hit leaves out. */
 const CUT = "[…]"
 
-/** Text of a passage, and if text before or after it is left out. */
-type Part = { text: string; cutBefore: boolean; cutAfter: boolean }
-
 /**
- * The section text of a passage. A stored chunk starts with a line of its
- * title and its heading path. The hit gives the title, and a section starts
- * with its heading, so only a later part of a long section needs the path.
+ * At most `room` characters of `text`, cut between words: from its start, or
+ * from before the first query word when that word comes late. The kept text
+ * fills the room, also when the match is at the end.
  */
-function sectionOf(passage: Passage, title: string | null) {
-  const [context = "", ...rest] = passage.text.split("\n\n")
-  const stored = title !== null && rest.length > 0 && context.startsWith(title)
-  const text = stored ? rest.join("\n\n") : passage.text
-  const laterPart = passage.ordinal > 0 && !text.startsWith("#")
-  // The chunker splits a paragraph over the cap at the cap, also in a word,
-  // and a long code block at its blank lines.
-  const fences = text.match(/^ {0,3}(?:```|~~~)/gm)?.length ?? 0
-  const split =
-    Array.from(text).length === CHUNK_CHARACTER_CAP ||
-    (!laterPart && fences % 2 === 1)
-  return {
-    text,
-    cutBefore: laterPart,
-    cutAfter: split,
-    path: stored && laterPart ? context.slice(title.length + 3) : "",
-  }
-}
-
-/**
- * At most `room` characters of `part`, cut between words: from its start, or
- * from before the first query word when that word comes late.
- */
-function cutPart(part: Part, room: number, words: readonly string[]): Part {
-  const { text } = part
-  if (text.length <= room) return part
+function cutText(text: string, room: number, words: readonly string[]) {
+  if (text.length <= room) return { text, cutBefore: false, cutAfter: false }
   const lower = text.toLowerCase()
   const matches = words
     .map((word) => wordStart(lower, word))
     .filter((at) => at >= 0)
   const match = matches.length ? Math.min(...matches) : 0
-  // The kept text fills the room, also when the match is at the end.
   const from = Math.min(match - Math.floor(room / 2), text.length - room)
   const start =
     from <= 0
       ? 0
       : Math.min(match, from + Math.max(0, text.slice(from).search(/\s/)) + 1)
   const rest = text.slice(start)
-  if (rest.length <= room) return { ...part, text: rest, cutBefore: true }
+  if (rest.length <= room)
+    return { text: rest, cutBefore: true, cutAfter: false }
   const kept = truncateText(rest, room).slice(0, -1)
   const end = kept.search(/\s\S*$/)
   return {
     text: (end > 0 ? kept.slice(0, end) : kept).trimEnd(),
-    cutBefore: start > 0 || part.cutBefore,
+    cutBefore: start > 0,
     cutAfter: true,
   }
 }
 
 /**
  * The text of a hit in about `room` characters, in file order, and the file
- * lines of its passages. The best passage comes first in the budget.
+ * lines of its passages. The best passage comes first in the budget. `[…]`
+ * is at each place where the text leaves out a part of the unit, also
+ * before its first passage and after its last one.
  */
 function textOf(hit: KnowledgeHit, room: number, words: readonly string[]) {
-  const parts: (Part & { passage: Passage; path: string })[] = []
+  const [best] = hit.passages
+  const parts: (ReturnType<typeof cutText> & { passage: ChunkLines })[] = []
   let left = room
   for (const passage of hit.passages) {
-    // The first chunk says what the unit is about, so it keeps its start and
-    // has some room also in a low hit. Another chunk in so little room says
-    // nothing.
-    const opening = parts.length > 0 && passage.ordinal === 0
+    const section = chunkSection(passage.text, hit.title)
+    // The start of the unit says what a short best passage is about, so it
+    // has some room also in a low hit. Another passage in so little room
+    // says nothing.
+    const opening =
+      passage !== best && passage.ordinal === 0 && needsOpening(best, hit.title)
     if (parts.length > 0 && left < 200 && !opening) break
-    const { path, ...section } = sectionOf(passage, hit.title)
     const part = opening
-      ? cutPart(section, Math.max(200, left), [])
-      : cutPart(section, left, words)
-    parts.push({ ...part, passage, path })
+      ? cutText(section, Math.max(200, left), [])
+      : cutText(section, left, words)
+    parts.push({ ...part, passage })
     left -= part.text.length
   }
   parts.sort((a, b) => a.passage.ordinal - b.passage.ordinal)
-  const blocks = parts.flatMap((part, index) => {
+  const blocks = parts.flatMap(({ text, cutBefore, passage }, index) => {
     const before = parts[index - 1]
-    const gap =
-      before !== undefined &&
-      (before.cutAfter || before.passage.ordinal + 1 < part.passage.ordinal)
-    return [
-      ...(gap || part.cutBefore ? [CUT] : []),
-      ...(part.path ? [part.path] : []),
-      part.text,
-    ]
+    const next = before ? before.passage.ordinal + 1 : 0
+    const gap = cutBefore || before?.cutAfter || passage.ordinal > next
+    return gap ? [CUT, text] : [text]
   })
-  if (parts.at(-1)?.cutAfter) blocks.push(CUT)
+  const last = parts.at(-1)
+  if (
+    last?.cutAfter ||
+    (last && hit.chunkCount && last.passage.ordinal + 1 < hit.chunkCount)
+  )
+    blocks.push(CUT)
   return {
     text: blocks.join("\n\n"),
     lines: parts
@@ -161,14 +139,15 @@ function textOf(hit: KnowledgeHit, room: number, words: readonly string[]) {
  * The texts of the hits of one page. They share 4,500 characters (ADR-051
  * section 12): the hit at place n has the weight 1/n, and what a hit does
  * not use goes to the hits after it. The first hit has room for a full
- * chunk, and each other hit for a few lines.
+ * chunk, and each other hit for a few lines, so a page of many hits has
+ * more text: `fitPage` keeps the page in its budget.
  */
 function pageTexts(hits: readonly KnowledgeHit[], words: readonly string[]) {
   let left = 4_500
   return hits.map((hit, index) => {
     const weights = hits.slice(index).map((_, after) => 1 / (index + after + 1))
     const share = 1 / (index + 1) / weights.reduce((sum, one) => sum + one, 0)
-    const least = index === 0 ? CHUNK_CHARACTER_CAP : 300
+    const least = index === 0 ? 2_048 : 300
     const result = textOf(hit, Math.max(least, left * share), words)
     left = Math.max(0, left - result.text.length)
     return { hit, ...result }
@@ -448,6 +427,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
     }
     const { hits, partialReason } = await reader.search({
       ...request,
+      openings: true,
       kinds: input.kinds,
       sources: input.sources,
     })

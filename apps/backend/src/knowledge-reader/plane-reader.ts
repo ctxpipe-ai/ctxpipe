@@ -22,6 +22,7 @@ import {
   workspaceGraphFromSignals,
 } from "../domain/workspaces/workspace-graph.js"
 import {
+  type ChunkLines,
   createKnowledgeStore,
   type DocumentRef,
   documentId,
@@ -45,16 +46,16 @@ import {
   readDisagreements,
 } from "../retrieval/jev/disagreement.js"
 import { BudgetSpentError } from "./failure.js"
-import type {
-  ExpandRequest,
-  ExpandedEdge,
-  ExpandedNode,
-  GraphExpansion,
-  KnowledgeHit,
-  Passage,
-  RelatedRequest,
-  SearchRequest,
-  SearchResult,
+import {
+  type ExpandRequest,
+  type ExpandedEdge,
+  type ExpandedNode,
+  type GraphExpansion,
+  type KnowledgeHit,
+  type RelatedRequest,
+  type SearchRequest,
+  type SearchResult,
+  needsOpening,
 } from "./knowledge-reader.js"
 import { linkedItemsByDocument, pathKey } from "./linked-items.js"
 import {
@@ -313,22 +314,22 @@ async function search(
         ),
       [],
     ),
-    // A short best chunk (a comment) does not say what its unit is about, so
-    // the hit also gets the first chunk of the unit.
     beforeEnd(
       (signal) =>
         store.readOpenings(
           scope,
           found
             .filter(
-              ({ chunks }) =>
-                (chunks[0]?.text.length ?? 0) < 600 &&
-                chunks.every((chunk) => chunk.ordinal > 0),
+              ({ chunks: [best, ...others], document }) =>
+                request.openings &&
+                best &&
+                needsOpening(best, document.title) &&
+                [best, ...others].every((chunk) => chunk.ordinal > 0),
             )
             .map(refOf),
           signal,
         ),
-      new Map<string, Passage>(),
+      new Map<string, ChunkLines>(),
     ),
   ])
   const claimsOf = claimsByDocument(relations)
@@ -355,6 +356,7 @@ async function search(
           updatedAt: hit.document.updatedAt,
           expiresAt: hit.document.expiresAt,
           passages: [chunk, ...(opening ? [opening] : []), ...others],
+          chunkCount: hit.chunkCount,
           claims: claimsOf.get(documentId(refOf(hit))) ?? [],
           linked: linkedOf.get(documentId(refOf(hit))) ?? [],
           score: judged ? (judged[index]?.pAnswers ?? 0) : chunk.score,

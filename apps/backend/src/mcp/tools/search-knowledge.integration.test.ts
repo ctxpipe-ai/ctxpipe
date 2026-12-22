@@ -508,16 +508,18 @@ describe("search_knowledge through the MCP client", () => {
     expect(hit.text).toBe(body)
   })
 
-  it("marks the edge of a paragraph that the chunker split", async () => {
-    // One paragraph of 3 chunks, cut in words.
+  it("marks where the unit goes on before and after a passage, also in a code block", async () => {
+    // One section over the cap of a chunk: the chunker splits its code block
+    // at the blank lines.
+    const step = (name: string) => `# ${name}\nrun ${"x ".repeat(450)}`
     const hit = await onlyHit("zeppelin", {
-      path: "long/split.md",
-      title: "Split",
-      body: `# Split\n\n${"abcdefghi ".repeat(300)}zeppelin ${"abcdefghi ".repeat(300)}`,
+      path: "long/script.md",
+      title: "Script",
+      body: `# Script\n\n\`\`\`sh\n${["one", "two", "three", "zeppelin", "zeppelin", "six", "seven"].map(step).join("\n\n")}\n\`\`\``,
     })
-    expect(hit.text).toContain("zeppelin")
-    expect(hit.text).toMatch(/^(?:# Split|\[…\])/)
-    expect(hit.text).toMatch(/\[…\]$/)
+    expect(hit.text).toContain("# zeppelin\nrun")
+    expect(hit.text).toMatch(/^\[…\]\n\n# three/)
+    expect(hit.text).toMatch(/\n\n\[…\]$/)
   })
 
   it("gives the best hit the most room, and marks each cut at the end of a word", async () => {
