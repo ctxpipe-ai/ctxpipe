@@ -16,8 +16,8 @@ import { workspaceTipCheck } from "./workspace-tip-check.js"
 
 // The upgrade path of a knowledge head at the tip with the vectors of
 // another embedding model (CTX-1785), or with the rows of an earlier
-// projection code, with a real Postgres, Git and OpenWorkflow. No worker runs the projection here; the test reads the
-// queued runs.
+// projection code, with a real Postgres, Git and OpenWorkflow. No worker runs
+// the projection here; the test reads the queued runs.
 it(
   "queues the knowledge projection of a Workspace whose head at the tip holds the vectors of another embedding model or the rows of an earlier projection code, once an hour, until a run rebuilds it",
   { timeout: 90_000 },

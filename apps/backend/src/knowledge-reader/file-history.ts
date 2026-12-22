@@ -1,3 +1,4 @@
+import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
 import { olderProjectionCode } from "../knowledge-plane/change-set.js"
 import {
   documentId,
@@ -5,7 +6,8 @@ import {
   type PathChange,
 } from "../knowledge-store/knowledge-store.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
-import { getBranchHead, type KnowledgeHead } from "../models/knowledge-state.js"
+import type { KnowledgeHead } from "../models/knowledge-state.js"
+import { bodyAfterFrontmatter } from "../services/github/pull-request-mirror/converter.js"
 import {
   type LinkedItem,
   linkedItemsByDocument,
@@ -20,7 +22,7 @@ import { knowledgeStore } from "./plane-reader.js"
  */
 
 /** A pull request of a history page. */
-export type PullRequestOfPath = PathChange & {
+type PullRequestOfPath = PathChange & {
   document: KnowledgeDocument
   /** The start of its description, or empty. */
   passage: string
@@ -28,19 +30,33 @@ export type PullRequestOfPath = PathChange & {
   linked: LinkedItem[]
 }
 
-/** The reads of one Workspace at `head`. */
+/**
+ * The reads of one Workspace at `head`. `linkedRepositories`: the URLs of
+ * the repositories that the Workspace links. The mirror can hold an item of
+ * another repository, which the result does not show.
+ */
 export function fileHistoryReader(input: {
   orgId: string
   workspaceId: string
   head: KnowledgeHead
+  linkedRepositories: string[]
 }) {
   const { orgId, workspaceId, head } = input
+  // Projection code 18 writes `file_changes`. A head of an earlier code has
+  // no row, which is not "no history": the hourly tip check rebuilds it.
+  if (olderProjectionCode(head.projectionVersion, 18))
+    throw new McpToolError(
+      "workspace_not_ready",
+      "The file history of the Workspace is still building. Try again later, or use search_knowledge with the path of the file.",
+    )
+  const linkedRepositories = new Set(input.linkedRepositories)
   const scope = { orgId, heads: [{ workspaceId, ...head }] }
   return {
     /**
      * Each pull request that changed `path` (a file or a folder) in one of
      * `repositories`, newest first. A merged rename of the file adds the
-     * pull requests that changed its old path before the rename.
+     * pull requests that changed its old path and that merged, or opened
+     * when they did not merge, before the rename.
      */
     async changes(repositories: string[], path: string): Promise<PathChange[]> {
       const found = new Map<string, PathChange>()
@@ -52,7 +68,10 @@ export function fileHistoryReader(input: {
       ): Promise<void> => {
         const changes = (
           await knowledgeStore().readPathChanges(scope, { repositories, path })
-        ).filter((change) => !until || change.changedAt <= until)
+        ).filter(
+          ({ state, openedAt, changedAt }) =>
+            !until || (state === "merged" ? changedAt : openedAt) <= until,
+        )
         for (const change of changes)
           if (!found.has(change.docKey)) found.set(change.docKey, change)
         // Five renames are enough for a real file, and they bound the reads.
@@ -71,10 +90,7 @@ export function fileHistoryReader(input: {
           )
         }
       }
-      await Promise.all([
-        requireFileChanges(orgId, workspaceId, head),
-        renamedFrom(repositories, path, null, 0),
-      ])
+      await renamedFrom(repositories, path, null, 0)
       return [...found.values()].sort(
         (a, b) =>
           b.changedAt.getTime() - a.changedAt.getTime() ||
@@ -82,17 +98,17 @@ export function fileHistoryReader(input: {
       )
     },
 
+    /** The pull requests whose file list stops at the limit of the mirror. */
+    cutFileLists: (repositories: string[]): Promise<PathChange[]> =>
+      knowledgeStore().readPathChanges(scope, { repositories, path: "" }),
+
     /** `changes` with the title, the passage and the linked items of each. */
     async pullRequests(
       changes: readonly PathChange[],
     ): Promise<PullRequestOfPath[]> {
       const refs = changes.map(({ docKey }) => ({ workspaceId, docKey }))
-      const store = knowledgeStore()
-      const [documents, openings, relations] = await Promise.all([
-        store.readDocuments(scope, refs),
-        store.readOpenings(scope, refs),
-        store.readFrontier(scope, refs, "links"),
-      ])
+      const { documents, openings, relations } =
+        await knowledgeStore().readHistoryPage(scope, refs)
       const documentOf = new Map(
         documents.map(({ document }) => [document.docKey, document]),
       )
@@ -113,7 +129,13 @@ export function fileHistoryReader(input: {
             passage: descriptionOf(textsOf.get(change.docKey) ?? []),
             // Group 2 has the packages that the pull request changed.
             linked: orderLinkedItems(
-              (linked ?? []).filter((item) => item.group < 2),
+              (linked ?? []).filter((item) => {
+                const repository = mirroredRepository(item.path)
+                return (
+                  item.group < 2 &&
+                  (!repository || linkedRepositories.has(repository))
+                )
+              }),
             ),
           },
         ]
@@ -122,38 +144,24 @@ export function fileHistoryReader(input: {
   }
 }
 
-/**
- * Projection code 18 writes `file_changes`. A head of an earlier code has no
- * row, which is not "no history": the hourly tip check rebuilds it.
- */
-async function requireFileChanges(
-  orgId: string,
-  workspaceId: string,
-  head: KnowledgeHead,
-): Promise<void> {
-  const row = await getBranchHead({ orgId, workspaceId, branch: head.branch })
-  if (olderProjectionCode(row?.projectionVersion ?? null, 18))
-    throw new McpToolError(
-      "workspace_not_ready",
-      "The file history of the Workspace is still building. Try again later, or use search_knowledge with the path of the file.",
-    )
+/** The repository URL of an issue or a pull request of the mirror, else null. */
+function mirroredRepository(path: string): string | null {
+  const name = /^github\/(?:issues|pulls)\/([^/]+\/[^/]+)\//i.exec(path)?.[1]
+  return name
+    ? normalizeWorkspaceRepositoryUrl(`https://github.com/${name}`)
+    : null
 }
 
 /**
  * The description of a pull request from its first chunks. The text of a
  * chunk starts with a line of its title and headings, and the mirror file
- * has the title as a heading, the description, then the reviews and the
- * conversation (`renderGithubPullRequest`).
+ * has the title as a heading before the description.
  */
 function descriptionOf(texts: readonly string[]): string {
-  const body = texts
-    .map((text) => text.slice(text.indexOf("\n\n") + 2))
-    .join("\n\n")
-    .replace(/^# .*\n*/, "")
-  const end = body.search(/^## (?:Reviews|Conversation)$/m)
+  const text = texts.map((text) => text.slice(text.indexOf("\n\n") + 2))
   // The comments of a pull request template and the images say nothing to an
   // agent, and they can fill the passage.
-  const description = (end < 0 ? body : body.slice(0, end))
+  const description = bodyAfterFrontmatter(text.join("\n\n"))
     .replace(/\r/g, "")
     .replace(/<!--[\s\S]*?-->|<img\b[^>]*>/g, "")
     .replace(/\n{3,}/g, "\n\n")

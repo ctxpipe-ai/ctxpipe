@@ -1,6 +1,6 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
@@ -87,6 +87,8 @@ type PullRequest = {
 type History = {
   repository?: string
   noHistory?: string
+  incomplete?: string
+  served: { branch: string; sha: string }
   pullRequests: PullRequest[]
   cursor?: string
 }
@@ -199,11 +201,24 @@ describe("file_history through the MCP client", () => {
         ],
         mergedAt: "2026-03-01T00:00:00Z",
       }),
+      // An attempt from before the rename: a comment changed it later.
+      ...pull("acme/shop", 4, {
+        title: "Drop the old limits",
+        files: modified("src/old-limits.ts"),
+        createdAt: "2026-02-10T00:00:00Z",
+        updatedAt: "2026-06-15T00:00:00Z",
+      }),
       // Another file took the old path after the rename.
       ...pull("acme/shop", 8, {
         title: "A new file with the old name",
         files: [{ path: "src/old-limits.ts", status: "added" }],
         mergedAt: "2026-04-01T00:00:00Z",
+      }),
+      ...pull("acme/shop", 9, {
+        title: "Drop the file with the old name",
+        files: modified("src/old-limits.ts"),
+        createdAt: "2026-04-02T00:00:00Z",
+        updatedAt: "2026-04-03T00:00:00Z",
       }),
       ...pull("acme/shop", 10, {
         title: "Raise the request limit",
@@ -224,15 +239,9 @@ describe("file_history through the MCP client", () => {
       }),
       ...pull("acme/shop", 12, {
         title: "Remove the limit",
-        body: "One tenant can then stop the service, so we drop this.",
+        body: "One tenant can then stop the service, so we drop this. See https://github.com/acme/private/pull/1.",
         files: modified(LIMITS),
         updatedAt: "2026-06-01T00:00:00Z",
-      }),
-      ...pull("acme/shop", 14, {
-        title: "Read the limit from the plan",
-        state: "open",
-        files: modified(LIMITS),
-        updatedAt: "2026-07-01T00:00:00Z",
       }),
       ...pull("acme/shop", 15, {
         title: "Move all packages",
@@ -240,6 +249,21 @@ describe("file_history through the MCP client", () => {
           ...Array.from({ length: 8 }, (_, i) => `packages/p${i}/index.ts`),
         ),
         mergedAt: "2026-07-02T00:00:00Z",
+      }),
+      ...pull("acme/shop", 16, {
+        title: "Move the tools",
+        files: [
+          { path: "libs/a.ts", status: "renamed", previousPath: "tools/a.ts" },
+          { path: "tools/c.ts", status: "renamed", previousPath: "tools/b.ts" },
+        ],
+        mergedAt: "2026-07-03T00:00:00Z",
+      }),
+      ...pull("acme/web", 6, {
+        title: "Generate the clients",
+        files: modified(
+          ...Array.from({ length: 2_000 }, (_, i) => `generated/${i}.ts`),
+        ),
+        mergedAt: "2026-02-03T00:00:00Z",
       }),
       ...pull("acme/web", 2, {
         title: "Start the web app",
@@ -249,6 +273,7 @@ describe("file_history through the MCP client", () => {
       // The Workspace does not link this repository.
       ...pull("acme/private", 1, {
         title: "A pull request that no one may see",
+        body: "The same as https://github.com/acme/shop/pull/10.",
         files: modified(LIMITS, "src/private.ts"),
         mergedAt: "2026-08-01T00:00:00Z",
       }),
@@ -286,13 +311,17 @@ describe("file_history through the MCP client", () => {
     vi.unstubAllEnvs()
   })
 
-  it("gives the merged, open and dropped pull requests of a file, newest first, and follows its rename", async () => {
+  it("gives the merged and dropped pull requests of a file, newest first, and follows its rename", async () => {
     const result = await history({ path: LIMITS })
     expect(result.repository).toBe("acme/shop")
     expect(
       result.pullRequests.map(({ ref, state, date }) => [ref, state, date]),
     ).toEqual([
-      [refOf("acme/shop", 14), "open", "2026-07-01T00:00:00.000Z"],
+      [
+        refOf("acme/shop", 4),
+        "closed without a merge",
+        "2026-06-15T00:00:00.000Z",
+      ],
       [
         refOf("acme/shop", 12),
         "closed without a merge",
@@ -309,6 +338,36 @@ describe("file_history through the MCP client", () => {
       { path: "src/old-limits.ts", status: "added" },
     ])
     expect(result.noHistory).toBeUndefined()
+    expect(result.incomplete).toBeUndefined()
+  })
+
+  it("finds a rename by the old path and by the folder that the file left", async () => {
+    const old = await history({ path: "src/old-limits.ts" })
+    expect(old.pullRequests.map(({ ref }) => ref)).toEqual(
+      [4, 9, 8, 5, 3].map((number) => refOf("acme/shop", number)),
+    )
+    expect(old.pullRequests[3]?.files).toEqual([
+      { path: LIMITS, status: "renamed", previousPath: "src/old-limits.ts" },
+    ])
+    // Each file comes one time, also when both of its paths are in the folder.
+    const [move, ...others] = (await history({ path: "tools" })).pullRequests
+    expect(others).toEqual([])
+    expect(move).not.toHaveProperty("moreFiles")
+    expect(move?.files).toEqual([
+      { path: "libs/a.ts", status: "renamed", previousPath: "tools/a.ts" },
+      { path: "tools/c.ts", status: "renamed", previousPath: "tools/b.ts" },
+    ])
+  })
+
+  it("says when a file list of the repository stops at the limit of the mirror", async () => {
+    const web = await history({ path: "acme/web:src/index.ts" })
+    expect(web.pullRequests.map(({ ref }) => ref)).toEqual([
+      refOf("acme/web", 2),
+    ])
+    expect(web.incomplete).toContain("2,000 files")
+    const generated = await history({ path: "generated" })
+    expect(generated.pullRequests[0]?.moreFiles).toBe(1_995)
+    expect(generated.incomplete).toBe(web.incomplete)
   })
 
   it("gives the reason of a change from its description, and its linked issue and chat", async () => {
@@ -330,6 +389,10 @@ describe("file_history through the MCP client", () => {
         relation: "linked from",
       },
     ])
+    // Pull request 12 links to acme/private, and acme/private links to 10.
+    expect(
+      pullRequests.find(({ ref }) => ref.includes("/12--")),
+    ).not.toHaveProperty("linked")
     // A pull request with no description has no passage.
     const rename = pullRequests.find(({ ref }) => ref.includes("/5--"))
     expect(rename).not.toHaveProperty("passage")
@@ -352,6 +415,7 @@ describe("file_history through the MCP client", () => {
     expect(result.noHistory).toContain(
       'No pull request in ctxpipe changed "src/none.ts"',
     )
+    expect(errorOf(await call({ path: "./" })).code).toBe("invalid_ref")
   })
 
   it("asks for the repository when two of them have the path", async () => {
@@ -386,7 +450,7 @@ describe("file_history through the MCP client", () => {
       cursor = page.cursor
     } while (cursor)
     expect(refs).toEqual(
-      [14, 12, 10, 5, 3].map((number) => refOf("acme/shop", number)),
+      [4, 12, 10, 5, 3].map((number) => refOf("acme/shop", number)),
     )
   })
 
@@ -406,6 +470,25 @@ describe("file_history through the MCP client", () => {
     expect(errorOf(await call({ org: other.orgSlug, path: LIMITS })).code).toBe(
       "org_not_found",
     )
+  })
+
+  it("names the branch of the plane that answers, during a rename of the default branch", async () => {
+    const workspaceId = await projectedWorkspace(
+      seed,
+      "renamed",
+      ["acme/shop"],
+      {},
+    )
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(workspaces)
+        .set({
+          activeRevision: sql`jsonb_set(${workspaces.activeRevision}, '{defaultBranch}', '"trunk"')`,
+        })
+        .where(eq(workspaces.id, workspaceId)),
+    )
+    const { served } = await history({ workspace: "renamed", path: LIMITS })
+    expect(served.branch).toBe("main")
   })
 
   it("says that the history is still building on a plane of an earlier projection code", async () => {

@@ -2,6 +2,9 @@ import { posix, win32 } from "node:path"
 
 import type { FileChange } from "../../knowledge-store/knowledge-store.js"
 import { log } from "../../observability/logger.js"
+import { parseGithubPrFiles } from "../../services/github/pull-request-mirror/converter.js"
+import { GITHUB_PR_LIST_MAX } from "../../services/github/pull-request-mirror/types.js"
+import { githubRepositoryNameSchema } from "../workspace-sources/providers/github.js"
 import { type HydrateClaim, sourcePathOf } from "./hydrate.js"
 import { WORKSPACE_LINK_SCHEME } from "./mirror-units.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
@@ -172,74 +175,79 @@ function stringList(raw: unknown): string[] {
     : []
 }
 
+/**
+ * The fields of a pull request mirror file, else null. A person can write
+ * such a file too, so its repository name and its files have the limits of
+ * the mirror.
+ */
+function mirroredPullRequest(attributes: Record<string, unknown>) {
+  const repository = githubRepositoryNameSchema.safeParse(attributes.repository)
+  if (attributes.type !== "pull_request" || !repository.success) return null
+  return {
+    repositoryUrl: normalizeWorkspaceRepositoryUrl(
+      `https://github.com/${repository.data}`,
+    ),
+    merged: attributes.merged === true,
+    files: parseGithubPrFiles(attributes.files).slice(0, GITHUB_PR_LIST_MAX),
+  }
+}
+
 /** The fields of a merged pull request mirror file, else null. */
 export function mergedPullRequest(attributes: Record<string, unknown>): {
   repositoryUrl: string
   mergedAt: string
   paths: string[]
 } | null {
-  if (attributes.type !== "pull_request" || attributes.merged !== true)
-    return null
+  const pull = mirroredPullRequest(attributes)
+  if (!pull?.merged) return null
   const mergedAt =
     attributes.mergedAt instanceof Date
       ? attributes.mergedAt.toISOString()
       : attributes.mergedAt
   if (typeof mergedAt !== "string" || !mergedAt.trim()) return null
-  if (typeof attributes.repository !== "string") return null
-  const paths: string[] = []
-  for (const row of Array.isArray(attributes.files) ? attributes.files : []) {
-    if (!row || typeof row !== "object") continue
-    const { path, previousPath } = row as Record<string, unknown>
-    for (const value of [path, previousPath])
-      if (typeof value === "string" && value) paths.push(value)
-  }
   return {
-    repositoryUrl: normalizeWorkspaceRepositoryUrl(
-      `https://github.com/${attributes.repository}`,
-    ),
+    repositoryUrl: pull.repositoryUrl,
     mergedAt,
-    paths,
+    paths: pull.files.flatMap(({ path, previousPath }) =>
+      previousPath ? [path, previousPath] : [path],
+    ),
   }
 }
 
 /**
  * The files that a pull request mirror file says it changed, for
- * `file_history` (ADR-051 section 13): merged, open, or closed without a
- * merge. Empty for any other file.
+ * `file_history` (ADR-051 section 13): merged, or closed without a merge.
+ * Empty for any other file. A list that stops at the limit of the mirror
+ * ends with a change of the empty path.
  */
 export function pullRequestFileChanges(
   attributes: Record<string, unknown>,
 ): FileChange[] {
-  const { type, merged, state, repository, files } = attributes
-  if (
-    type !== "pull_request" ||
-    typeof repository !== "string" ||
-    !Array.isArray(files)
-  )
-    return []
-  const time = (merged === true && attributes.mergedAt) || attributes.updatedAt
-  const changedAt = new Date(
-    time instanceof Date || typeof time === "string" ? time : Number.NaN,
+  const pull = mirroredPullRequest(attributes)
+  if (!pull) return []
+  const time = (value: unknown) =>
+    new Date(
+      value instanceof Date || typeof value === "string" ? value : Number.NaN,
+    )
+  const changedAt = time(
+    (pull.merged && attributes.mergedAt) || attributes.updatedAt,
   )
   if (Number.isNaN(changedAt.getTime())) return []
-  const pull = {
-    repository: normalizeWorkspaceRepositoryUrl(
-      `https://github.com/${repository}`,
-    ),
-    state: merged === true ? "merged" : state === "open" ? "open" : "closed",
+  const createdAt = time(attributes.createdAt)
+  const change = {
+    repository: pull.repositoryUrl,
+    state: pull.merged ? "merged" : "closed",
+    openedAt: Number.isNaN(createdAt.getTime()) ? changedAt : createdAt,
     changedAt,
+    status: "",
+    previousPath: "",
   } as const
-  return files.flatMap((row: unknown) => {
-    if (!row || typeof row !== "object") return []
-    const { path, status, previousPath } = row as Record<string, unknown>
-    if (typeof path !== "string" || !path) return []
-    return [
-      {
-        ...pull,
-        path,
-        status: typeof status === "string" ? status : "modified",
-        previousPath: typeof previousPath === "string" ? previousPath : "",
-      },
-    ]
-  })
+  // `file_history` takes a path of at most 1,024 characters.
+  const long = (path = "") => path.length > 1_024
+  const changes: FileChange[] = pull.files
+    .filter((file) => !long(file.path) && !long(file.previousPath))
+    .map((file) => ({ ...change, ...file }))
+  return pull.files.length === GITHUB_PR_LIST_MAX
+    ? [...changes, { ...change, path: "" }]
+    : changes
 }

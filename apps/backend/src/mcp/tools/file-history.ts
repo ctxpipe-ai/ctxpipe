@@ -2,7 +2,9 @@ import { z } from "zod"
 
 import { fileHistoryReader } from "../../knowledge-reader/file-history.js"
 import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
+import { PATH_CHANGES_MAX } from "../../knowledge-store/knowledge-store.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
+import { GITHUB_PR_LIST_MAX } from "../../services/github/pull-request-mirror/types.js"
 import { fitPage, truncateText } from "../framework/budget.js"
 import {
   capList,
@@ -25,7 +27,7 @@ const pullRequestSchema = z.object({
   ref: z.string(),
   title: z.string(),
   state: z
-    .enum(["merged", "open", "closed without a merge"])
+    .enum(["merged", "closed without a merge"])
     .describe("closed without a merge: an attempt that was dropped."),
   date: z.string().describe("The merge time, else the last update (ISO 8601)."),
   files: z
@@ -101,6 +103,10 @@ export const fileHistoryTool = defineMcpReadTool({
       .string()
       .optional()
       .describe("Set when no mirrored pull request changed the path."),
+    incomplete: z
+      .string()
+      .optional()
+      .describe("Set when pullRequests can miss a change, with the reason."),
     pullRequests: z.array(pullRequestSchema),
     cursor: z.string().optional(),
     truncated: z.boolean().optional(),
@@ -108,7 +114,7 @@ export const fileHistoryTool = defineMcpReadTool({
   describeResult: ({ pullRequests }) => ({ count: pullRequests.length }),
   async run(input, { org }) {
     const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
-    const published = requireServed(workspace)
+    requireServed(workspace)
     const [head, { handles, linked }] = await Promise.all([
       servedKnowledgeHead(org.id, workspace.id),
       loadWorkspaceHandles(org, workspace.id),
@@ -128,19 +134,21 @@ export const fileHistoryTool = defineMcpReadTool({
         "repository_not_found",
         `The Workspace does not link "${named}". Call list_workspaces with the workspace to see its repositories.`,
       )
-    // Only the repositories that the Workspace links.
-    const repositories = only
-      ? [only]
-      : handles.list().filter(({ handle }) => linked.has(handle))
+    const linkedRepositories = handles
+      .list()
+      .filter(({ handle }) => linked.has(handle))
+    const repositories = only ? [only] : linkedRepositories
     const history = fileHistoryReader({
       orgId: org.id,
       workspaceId: workspace.id,
       head,
+      linkedRepositories: linkedRepositories.map(({ url }) => url),
     })
-    const changes = await history.changes(
-      repositories.map(({ url }) => url),
-      path,
-    )
+    const urls = repositories.map(({ url }) => url)
+    const [changes, cutFileLists] = await Promise.all([
+      history.changes(urls, path),
+      history.cutFileLists(urls),
+    ])
     const [found, ...others] = repositories.filter(({ url }) =>
       changes.some((change) => change.repository === url),
     )
@@ -166,9 +174,9 @@ export const fileHistoryTool = defineMcpReadTool({
       ref: document.path,
       title: truncateText(document.title, 200),
       state:
-        change.state === "closed"
-          ? ("closed without a merge" as const)
-          : change.state,
+        change.state === "merged"
+          ? ("merged" as const)
+          : ("closed without a merge" as const),
       date: change.changedAt.toISOString(),
       files: change.files.map(({ previousPath, ...file }) => ({
         ...file,
@@ -181,17 +189,33 @@ export const fileHistoryTool = defineMcpReadTool({
       ...(linkedItems.length ? { linked: linkedOutput(linkedItems, 5) } : {}),
     }))
     const repository = found ?? only
+    const cut = cutFileLists.filter(
+      ({ repository: url }) => !repository || url === repository.url,
+    ).length
+    const limit = PATH_CHANGES_MAX.toLocaleString("en-US")
+    const files = GITHUB_PR_LIST_MAX.toLocaleString("en-US")
+    const incomplete = [
+      changes.length >= PATH_CHANGES_MAX
+        ? `These are the newest ${limit} pull requests of the path. There can be older ones.`
+        : "",
+      cut
+        ? `ctxpipe has only the first ${files} files of ${cut} large pull request${cut === 1 ? "" : "s"}, so a change of this path in ${cut === 1 ? "it" : "them"} can be missing.`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ")
     const build = (page: typeof items) => ({
       workspace: workspace.slug,
       // The plane serves the SHA of its last full run of the branch.
-      served: { branch: published.branch, sha: head.sha },
+      served: { branch: head.branch, sha: head.sha },
       ...(repository ? { repository: repository.handle } : {}),
       path,
       ...(changes.length
         ? {}
         : {
-            noHistory: `No pull request in ctxpipe changed "${path}"${only ? ` in ${only.handle}` : " in the repositories of the Workspace"}. ctxpipe has the closed pull requests of a repository, merged or not: the newest 200 at the time that it was linked, and each later one, with at most 2,000 files each. Check the path, or search_knowledge with the name of the file.`,
+            noHistory: `No pull request in ctxpipe changed "${path}"${only ? ` in ${only.handle}` : " in the repositories of the Workspace"}. ctxpipe has the closed pull requests of a repository, merged or not: the newest 200 at the time that it was linked, and each later one, with at most ${files} files each. Check the path, or search_knowledge with the name of the file.`,
           }),
+      ...(incomplete ? { incomplete } : {}),
       pullRequests: page,
     })
     const { page, nextOffset, truncated } = fitPage(items, {

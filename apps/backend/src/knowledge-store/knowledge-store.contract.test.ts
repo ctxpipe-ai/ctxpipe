@@ -144,6 +144,7 @@ function rowsOf(
         status: "modified",
         previousPath: "",
         state: "merged",
+        openedAt: observedAt,
         changedAt: observedAt,
       },
     ],
@@ -658,8 +659,10 @@ describe("org isolation of inserts", () => {
         path: "x.ts",
         doc_key: "x.md",
         version: "v1",
+        file_path: "x.ts",
         status: "modified",
         state: "merged",
+        opened_at: "2026-11-19 10:11:12.345",
         changed_at: "2026-11-19 10:11:12.345",
       },
       trees: {
@@ -1495,6 +1498,49 @@ describe("reference keys", () => {
       ])
       // The read is only for the Workspace of the scope.
       expect(await store.listUnresolvedReferences(at(orgB))).toEqual([])
+    } finally {
+      await store.close()
+    }
+  })
+})
+
+describe("path changes", () => {
+  it("gives the newest 1,000 pull requests of each repository that changed a path", async () => {
+    const store = createKnowledgeStore(await freshDatabase())
+    try {
+      const shop = "https://github.com/acme/shop"
+      const web = "https://github.com/acme/web"
+      const pull = (repository: string, day: number): DocumentRows => ({
+        ...rowsOf("Pull", `${repository}/${day}.md`),
+        chunks: [],
+        relations: [],
+        refKeys: [],
+        fileChanges: [
+          {
+            repository,
+            path: "src/limits.ts",
+            status: "modified",
+            previousPath: "",
+            state: "merged",
+            openedAt: new Date(day * 86_400_000),
+            changedAt: new Date(day * 86_400_000),
+          },
+        ],
+      })
+      await put(store, orgA, [
+        // The oldest pull request of all.
+        pull(web, 1),
+        ...Array.from({ length: 1_001 }, (_, index) => pull(shop, index + 2)),
+      ])
+      const changes = await store.readPathChanges(at(orgA), {
+        repositories: [shop, web],
+        path: "src",
+      })
+      const of = (repository: string) =>
+        changes.filter((change) => change.repository === repository)
+      expect(of(web)).toHaveLength(1)
+      expect(of(shop)).toHaveLength(1_000)
+      expect(of(shop).at(-1)?.docKey).toBe(`${shop}/3.md`)
     } finally {
       await store.close()
     }

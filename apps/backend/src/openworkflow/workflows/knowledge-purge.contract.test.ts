@@ -133,6 +133,7 @@ async function seed(scope: KnowledgeScope): Promise<void> {
             status: "modified",
             previousPath: "",
             state: "merged",
+            openedAt: observedAt,
             changedAt: observedAt,
           },
         ],

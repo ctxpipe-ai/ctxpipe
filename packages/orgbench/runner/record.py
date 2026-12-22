@@ -883,7 +883,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     # session had another tool set. A run that the server refused, or with an
     # error of the own service, keeps its class: its tools can be absent for
     # that reason.
-    if session_tools is not None and error_class not in ("refused", "own-service") and sorted(set(init_tools) - set(optional_tools)) != sorted(session_tools):
+    if session_tools is not None and error_class not in ("refused", "own-service") and sorted(init_tools) != sorted([*session_tools, *(set(optional_tools) & set(init_tools))]):
         missing, extra = sorted(set(session_tools) - set(init_tools)), sorted(set(init_tools) - set(session_tools) - set(optional_tools))
         error, error_class = error or f"the session did not have the tools of the arm (missing {missing}, extra {extra})", "infra"
     raw = float(reward_path.read_text()) if reward_path.is_file() else None

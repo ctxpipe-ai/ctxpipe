@@ -243,4 +243,38 @@ describe("parseKnowledgeFile", () => {
     expect(parse("AGENTS.md", "# Agents\n")).toEqual({ kind: "none" })
     expect(parse("img/d.png", "")).toEqual({ kind: "none" })
   })
+
+  it("bounds the file changes of a pull request file that a person wrote", () => {
+    const changesOf = (repository: string, files: unknown[]) => {
+      const parsed = parse(
+        "github/pulls/acme/shop/1--1.md",
+        `---\n${stringify({
+          source: "github",
+          type: "pull_request",
+          repository,
+          merged: true,
+          createdAt: "2026-01-01T00:00:00Z",
+          mergedAt: "2026-01-02T00:00:00Z",
+          files,
+        })}---\n# A\n`,
+      )
+      return parsed.kind === "unit" ? parsed.fileChanges : null
+    }
+    const file = { path: "a.ts", status: "modified" }
+    expect(changesOf("acme/shop", [file])).toHaveLength(1)
+    expect(changesOf(`acme/${"x".repeat(5_000)}`, [file])).toEqual([])
+    expect(
+      changesOf("acme/shop", [
+        { path: "x".repeat(5_000), status: "modified" },
+        { path: "b.ts", status: "x".repeat(5_000) },
+      ]),
+    ).toEqual([])
+    // The files up to the limit of the mirror, and the mark of the limit.
+    const paths = changesOf(
+      "acme/shop",
+      Array.from({ length: 3_000 }, () => ({ ...file })),
+    )?.map(({ path }) => path)
+    expect(paths).toHaveLength(2_001)
+    expect(paths?.at(-1)).toBe("")
+  })
 })

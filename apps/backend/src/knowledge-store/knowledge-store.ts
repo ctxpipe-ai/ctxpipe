@@ -203,13 +203,15 @@ export type DocumentRows = {
 export type FileChange = {
   /** The normalized URL of the repository. */
   repository: string
+  /** Empty: the file list of the pull request stops at the limit of the mirror. */
   path: string
   /** `added`, `modified`, `removed`, `renamed`, … (GitHub). */
   status: string
   /** The old path of a renamed or copied file, else empty. */
   previousPath: string
   /** The state of the pull request. `closed`: closed without a merge. */
-  state: "merged" | "open" | "closed"
+  state: "merged" | "closed"
+  openedAt: Date
   /** The merge time, else the last update of the pull request. */
   changedAt: Date
 }
@@ -217,7 +219,7 @@ export type FileChange = {
 /** A pull request that changed a path, with the files of the path. */
 export type PathChange = Pick<
   FileChange,
-  "repository" | "state" | "changedAt"
+  "repository" | "state" | "openedAt" | "changedAt"
 > & {
   docKey: string
   /** The changed files at or below the path, by path: at most 5. */
@@ -597,17 +599,28 @@ export type KnowledgeStore = {
   readGraph(scope: KnowledgeReadScope, limit: number): Promise<KnowledgeGraph>
   /**
    * The pull requests of the view that changed `path` (a file, or a folder
-   * with the files below it) in one of `repositories`, newest first.
+   * with the files below it) in one of `repositories`, newest first: at most
+   * `PATH_CHANGES_MAX` of each repository. A renamed file is at its old path
+   * and at its new path. The empty path gives the pull requests whose file
+   * list stops at the limit of the mirror.
    */
   readPathChanges(
     scope: KnowledgeReadScope,
     input: { repositories: string[]; path: string },
   ): Promise<PathChange[]>
-  /** The text of the first 3 chunks of each of `refs`, in order. */
-  readOpenings(
+  /**
+   * A page of a file history: the documents `refs`, the text of the first 3
+   * chunks of each, in order, and their relations as `readFrontier` gives
+   * them with `links`.
+   */
+  readHistoryPage(
     scope: KnowledgeReadScope,
     refs: DocumentRef[],
-  ): Promise<{ docKey: string; texts: string[] }[]>
+  ): Promise<{
+    documents: { workspaceId: string; document: KnowledgeDocument }[]
+    openings: { docKey: string; texts: string[] }[]
+    relations: FrontierRelation[]
+  }>
   close(): Promise<void>
 }
 
@@ -712,7 +725,14 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),
     readPathChanges: (scope, input) => readPathChanges(client, scope, input),
-    readOpenings: (scope, refs) => readOpenings(client, scope, refs),
+    readHistoryPage: async (scope, refs) => {
+      const [documents, openings, relations] = await Promise.all([
+        readDocuments(client, scope, refs, undefined, HISTORY_LIMITS),
+        readOpenings(client, scope, refs),
+        readFrontier(client, scope, refs, "links", HISTORY_LIMITS),
+      ])
+      return { documents, openings, relations }
+    },
     close: () => client.close(),
   }
 }
@@ -1015,9 +1035,11 @@ type TableRows = {
     path: string
     doc_key: string
     version: string
+    file_path: string
     status: string
     previous_path: string
     state: string
+    opened_at: string
     changed_at: string
   }
   trees: ScopeColumns & {
@@ -1126,24 +1148,35 @@ async function insertRows(
       })),
     ),
   )
-  await insert(
-    client,
-    scope,
-    "file_changes",
-    versions.flatMap(({ document, version, fileChanges = [] }) =>
-      fileChanges.map((change) => ({
-        ...owner,
-        repository: change.repository,
-        path: change.path,
-        doc_key: document.docKey,
-        version,
-        status: change.status,
-        previous_path: change.previousPath,
-        state: change.state,
-        changed_at: change.changedAt.toISOString(),
-      })),
-    ),
+  const fileChanges = versions.flatMap(
+    ({ document, version, fileChanges = [] }) =>
+      fileChanges.flatMap((change) => {
+        const row = {
+          ...owner,
+          repository: change.repository,
+          path: change.path,
+          doc_key: document.docKey,
+          version,
+          file_path: change.path,
+          status: change.status,
+          previous_path: change.previousPath,
+          state: change.state,
+          opened_at: change.openedAt.toISOString(),
+          changed_at: change.changedAt.toISOString(),
+        }
+        return change.status === "renamed" && change.previousPath
+          ? [row, { ...row, path: change.previousPath }]
+          : [row]
+      }),
   )
+  // One pull request has up to 4,000 rows, so the inserts have a limit.
+  for (let start = 0; start < fileChanges.length; start += 5_000)
+    await insert(
+      client,
+      scope,
+      "file_changes",
+      fileChanges.slice(start, start + 5_000),
+    )
   // The document row last: it says that the file version is stored.
   await insert(
     client,
@@ -3299,39 +3332,68 @@ async function readGraph(
   }
 }
 
+/**
+ * The limits of each query of a file history. A query reads few rows, so
+ * more threads do not help it: on 10,000 pull requests and a busy host with
+ * 32 cores, the p95 of a call was 190 to 240 ms with 4 threads, and 268 to
+ * 560 ms with one thread for each core.
+ */
+const HISTORY_LIMITS: QueryLimits = {
+  settings: { ...SEARCH_SETTINGS, max_threads: 4 },
+}
+
+/**
+ * The most pull requests of one repository in the history of a path. It
+ * bounds the rows that a read of a large folder brings to the backend.
+ */
+export const PATH_CHANGES_MAX = 1_000
+
 async function readPathChanges(
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
   input: { repositories: string[]; path: string },
 ): Promise<PathChange[]> {
+  const atPath = (column: string) =>
+    `(${column} = {path:String} OR startsWith(${column}, {folder:String}))`
+  // A file that a folder has at both paths comes one time, at its new path.
   const rows = await selectIn<
-    Omit<PathChange, "changedAt" | "fileCount"> & {
+    Omit<PathChange, "openedAt" | "changedAt" | "fileCount" | "files"> & {
+      openedAt: string
       changedAt: string
       fileCount: string
+      files: { file_path: string; status: string; previous_path: string }[]
     }
   >(
     client,
     scope,
     "path_changes",
     `WITH tree_view AS (${treeView(scope)})
-     SELECT repository, doc_key AS docKey, state, changed_at AS changedAt,
-       count() AS fileCount,
-       arraySlice(arraySort(groupArray(tuple(path AS path, status AS status,
-         previous_path AS previousPath))), 1, 5) AS files
+     SELECT repository, doc_key AS docKey, state, opened_at AS openedAt,
+       changed_at AS changedAt, count() AS fileCount,
+       groupArraySorted(5)((file_path, status, previous_path)) AS files
      FROM file_changes
      WHERE ${inWorkspaces} AND repository IN {repositories:Array(String)}
-       AND (path = {path:String} OR startsWith(path, {folder:String}))
+       AND ${atPath("path")}
+       AND (path = file_path OR NOT ${atPath("file_path")})
        AND (workspace_id, doc_key, version) IN (
          SELECT workspace_id, doc_key, version FROM tree_view
          WHERE kind = 'file')
-     GROUP BY repository, doc_key, state, changed_at
-     ORDER BY changed_at DESC, doc_key`,
-    { ...input, folder: `${input.path}/` },
+     GROUP BY repository, doc_key, state, opened_at, changed_at
+     ORDER BY changed_at DESC, doc_key
+     LIMIT {limit:UInt32} BY repository`,
+    { ...input, folder: `${input.path}/`, limit: PATH_CHANGES_MAX },
+    HISTORY_LIMITS,
   )
   return rows.map((row) => ({
     ...row,
+    openedAt: new Date(row.openedAt),
     changedAt: new Date(row.changedAt),
     fileCount: Number(row.fileCount),
+    files: row.files.map((file) => ({
+      path: file.file_path,
+      status: file.status,
+      previousPath: file.previous_path,
+    })),
   }))
 }
 
@@ -3357,6 +3419,7 @@ async function readOpenings(
            AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))})
      GROUP BY doc_key`,
     { refs: refTuples(refs) },
+    HISTORY_LIMITS,
   )
 }
 

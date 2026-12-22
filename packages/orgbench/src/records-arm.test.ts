@@ -819,6 +819,14 @@ print(json.dumps([sorted(grade.citation_items(record.records_citations(f, "zulip
       const { run } = recordRecordsRun(out, TOOLS, [fileHistory])
       expect(run).toMatchObject({ valid: true, errorClass: null })
     }
+    // A tool that a session lists two times is another tool set.
+    for (const twice of [fileHistory, TOOLS[0] ?? ""]) {
+      const out = mkdtempSync(join(tmpdir(), "orgbench-records-record-"))
+      const tools = [...TOOLS, fileHistory, twice]
+      recordsTrial(out, calls, { tools, answer: "An answer." })
+      const { run } = recordRecordsRun(out, TOOLS, [fileHistory])
+      expect(run).toMatchObject({ valid: false, errorClass: "infra" })
+    }
   })
 
   it("refuses an attempt whose session did not have the tools of the arm, and a run with a failed tracker read", () => {

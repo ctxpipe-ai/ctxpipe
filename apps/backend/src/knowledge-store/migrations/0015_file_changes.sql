@@ -8,9 +8,13 @@
 -- other rows. The sort key starts with the repository and the path, so a
 -- lookup of a file or of a folder reads only the rows of that path.
 --
--- repository: the normalized URL. state: merged, open, or closed (without a
+-- repository: the normalized URL. state: merged, or closed (without a
 -- merge). changed_at: the merge time, else the last update of the pull
--- request. previous_path: the old path of a renamed or copied file.
+-- request. file_path: the path of the file after the change. previous_path:
+-- the old path of a renamed or copied file. path: the path of the lookup. It
+-- is file_path, and a renamed file has a second row with its old path. One
+-- row with an empty path says that the file list of the pull request stops
+-- at the limit of the mirror.
 --
 -- The table has the same CHECK constraint, row policy, partitions and TTL as
 -- the other knowledge tables (0001 and 0007). The projection version 18
@@ -26,9 +30,11 @@ CREATE TABLE IF NOT EXISTS file_changes
     path String,
     doc_key String,
     version String,
+    file_path String,
     status LowCardinality(String),
     previous_path String DEFAULT '',
     state LowCardinality(String),
+    opened_at DateTime64(3, 'UTC'),
     changed_at DateTime64(3, 'UTC'),
     written_at DateTime('UTC') DEFAULT now(),
     CONSTRAINT org_wall CHECK org_id = getSetting('SQL_ctxpipe_org_id')

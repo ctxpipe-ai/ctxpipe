@@ -44,7 +44,7 @@ have open.
 - ctxpipe mirrors closed pull requests: the newest 200 of a repository when you
   link it, and each one that closes later. It keeps at most 2,000 changed files
   of each. A file that no mirrored pull request changed gives a `noHistory`
-  line.
+  line. An `incomplete` line says when the list can miss a change.
 
 After an upgrade to the release that adds this tool, ctxpipe builds the index of
 each Workspace again. Until then, `file_history` returns `workspace_not_ready`.

@@ -18,7 +18,6 @@ import { callTool, connectToolClient } from "../../test/mcp-tool-client.js"
 import { insertLinkedRepositoryRows } from "../../test/workspace-links-fixture.js"
 import { fileHistoryTool } from "./file-history.js"
 
-const PULLS = 10_000
 let seed: SeededOrg
 let client: Client
 let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
@@ -97,12 +96,13 @@ beforeAll(async () => {
         status: "modified",
         previousPath: "",
         state: "merged" as const,
+        openedAt: time,
         changedAt: time,
       })),
     }
   }
   try {
-    for (let first = 0; first < PULLS; first += 1_000)
+    for (let first = 0; first < 10_000; first += 1_000)
       await writePlaneDocuments(
         store,
         { orgId: seed.orgId, workspaceId },
