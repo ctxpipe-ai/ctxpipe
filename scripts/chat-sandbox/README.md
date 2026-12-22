@@ -9,8 +9,6 @@ Where it comes from:
 
 - Docker Compose (`deploy` profile): the `chat-sandbox-image` service builds
   it inside the `dind` daemon from this checkout.
-- Another Docker host: `deploy.yaml` publishes it as
-  `ghcr.io/ctxpipe-ai/chat-sandbox`.
 - AWS CDK does not use it: see [Nitro target](#nitro-target).
 
 The image holds no credential, and a sandbox never gets one at runtime. All

@@ -1,6 +1,6 @@
 # ADR-082: Agent sandboxes in Nitro isolated sandboxes
 
-**Status:** Accepted 2026-12-12 | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
+**Status:** Accepted 2026-12-12 (amended 2026-12-22: self-host on AWS runs on Nitro too, decision 14) | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
 
 Ticket: [CTX-2076](https://linear.app/ctxpipe/issue/CTX-2076).
 
@@ -12,6 +12,7 @@ This ADR changes other ADRs as follows, from the start of its build:
   - Decision 21: the preview AgentCore runtime in `previews/base` goes. The previews run their agent sessions on Nitro (decision 10a).
   - The Workspace warm pool of the decision 18 amendment goes. A pool of blank tasks (decision 2) replaces it.
   - "Alternatives not taken" listed Nitro Sandboxes on ECS Managed Instances. This ADR selects them.
+- [ADR-048](ADR-048-native-postgres-sandbox-ownership.md) and [ADR-049](ADR-049-self-host-chat-sandbox-stock-docker.md) (amendment 2026-12-22): the EC2 Docker host of AWS CDK goes (decision 14). Docker Compose keeps ADR-049.
 - [ADR-081](ADR-081-one-nitro-sandbox-for-each-index-run.md) decision 6: the agent sessions share the capacity provider of the index runs. ADR-081 decision 12 ("Later: the agent sandboxes") is this ADR.
 - The floor of ADR-081 decision 6 is not this ADR's change. CTO decision 5 (2026-12-11) sets it: one m8g.large always on, in a provider with m8g.large and m8g.xlarge. No index run fits on an m8g.large, so the index runs always use m8g.xlarge instances. The floor work of ADR-081 replays the index runs on that floor (their cost and their wait). This ADR did not measure them.
 
