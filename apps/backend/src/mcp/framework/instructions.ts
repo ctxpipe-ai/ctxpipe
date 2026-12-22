@@ -31,8 +31,8 @@ export const INSTRUCTION_RULES = [
   SCOPE_RULE,
   "You get what local files do not give: the links between an issue, its pull request and its discussion.",
   "How:",
-  "1. search_knowledge with a short question or the key terms gives passages to answer from. A question that spans sources needs several searches.",
-  "2. read_file opens the rest of a unit, or a linked item (several refs in one call).",
+  "1. search_knowledge with a short question or the key terms gives hits with the full passages that match. A question that spans sources needs several searches.",
+  "2. read_file opens the rest of a long unit, or a linked item (several refs in one call).",
   "3. Each result lists its linked items. follow_links finds more.",
   "4. search_code finds code in the linked repositories.",
   "Read the code of the repository that you have open with your own tools, because ctxpipe serves the default branch. Its issues, pull requests, discussions and decisions are here.",
@@ -202,8 +202,8 @@ export function buildConnectionText(
     held.length > 0
       ? connectionText(
           // All the room that the rest of the `search_knowledge` description
-          // (880 characters) leaves under 2,048.
-          searchableSentence(held, 1_167),
+          // (870 characters) leaves under 2,048.
+          searchableSentence(held, 1_177),
           // Room for the first two rules in the head.
           searchableSentence(held, 270),
         )

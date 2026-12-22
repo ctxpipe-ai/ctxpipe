@@ -29,7 +29,7 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: t
 | Tool | Use it to |
 | -- | -- |
 | `list_workspaces` | Find the organizations and Workspaces you can read, and the state of one Workspace. |
-| `search_knowledge` | Search issues, pull requests, chat threads, docs, and decisions with a short question or the key terms in `query` (under 25 words, not the full task). Each hit is a passage to answer from, with a ref and up to 3 linked items. Filter with `kinds`, `pathPrefix`, `sources`, `updatedAfter` (the units that changed in their source since a time). One search reads one Workspace: name it in `workspace`, or leave it out when the organization has one Workspace. |
+| `search_knowledge` | Search issues, pull requests, chat threads, docs, and decisions with a short question or the key terms in `query` (under 25 words, not the full task). Each hit has a ref, the full passages that match, and up to 3 linked items. Filter with `kinds`, `pathPrefix`, `sources`, `updatedAfter` (the units that changed in their source since a time). One search reads one Workspace: name it in `workspace`, or leave it out when the organization has one Workspace. |
 | `follow_links` | From an issue, a pull request, a thread, or a doc, find what it links to and what links to it. Pass the refs in `seeds`, and a `query` or an `intent` (`why`, `ownership`, `change`, `dependencies`, `structure`, `provenance`, `general`) to rank the items. Use it when the linked items of a result do not hold the full story. |
 | `search_code` | Search linked repositories. `mode` is `literal`, `regex` (RE2), or `structural` (ast-grep, needs `language`). Narrow it with `pathGlob` (a gitignore-style glob, such as `*.ts`) and `caseSensitive`. |
 | `find_symbol` | Find the `definition`, `references`, `callers`, or `callees` of a symbol. |
@@ -41,7 +41,7 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: t
 Use this loop at the start of a question or a change, before you search the code.
 
 1. **Ask.** Call `search_knowledge` with a short question or the key terms. A question that spans sources needs several searches. Send them in parallel.
-2. **Open.** A hit gives a passage. When you need the rest of the unit, or a linked item, open it with `read_file`, several refs in one call.
+2. **Open.** A hit gives the full passages that match. When you need the rest of a long unit, or a linked item, open it with `read_file`, several refs in one call.
 3. **Follow.** Each hit and each opened unit lists its linked items: the pull request that closed an issue, the links in both directions, and the other relations. Open the ones that matter, or call `follow_links` to walk further.
 4. For code in the linked repositories, call `search_code` or `find_symbol`. Then call `read_file` with the returned refs.
 5. Compare the facts with the local repository. Say what the facts support and what you could not verify. Stop when the opened sources answer the question.

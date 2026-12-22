@@ -294,12 +294,14 @@ export type SearchQuery = {
 }
 
 /** A chunk of a read, with its text and its file lines. */
-type ChunkLines = Omit<KnowledgeChunk, "embedding">
+export type ChunkLines = Omit<KnowledgeChunk, "embedding">
 
 /** A document that the search found, with its found chunks, best first. */
 type SearchHit = {
   workspaceId: string
   document: KnowledgeDocument
+  /** All chunks of the document. Null: a tree row of an earlier release. */
+  chunkCount: number | null
   /** The found chunks with their RRF scores, best first. */
   chunks: (ChunkLines & { score: number })[]
 }
@@ -577,6 +579,15 @@ export type KnowledgeStore = {
     scope: KnowledgeReadScope,
     refs: DocumentRef[],
   ): Promise<{ workspaceId: string; document: KnowledgeDocument }[]>
+  /**
+   * The first chunk of each of the documents `refs`, by {@link documentId}.
+   * The read stops when `signal` aborts.
+   */
+  readOpenings(
+    scope: KnowledgeReadScope,
+    refs: DocumentRef[],
+    signal: AbortSignal,
+  ): Promise<Map<string, ChunkLines>>
   /** The documents `refs` with their chunks closest to `vector`. */
   readEvidence(
     scope: KnowledgeReadScope,
@@ -742,6 +753,8 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
           signal,
         },
       ),
+    readOpenings: (scope, refs, signal) =>
+      readOpenings(client, scope, refs, signal),
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),
@@ -2398,12 +2411,19 @@ async function search(
   if (top.length === 0) return []
 
   const [documents, texts, closest] = await Promise.all([
-    selectIn<DocumentRecord & { workspaceId: string; version: string }>(
+    selectIn<
+      DocumentRecord & {
+        workspaceId: string
+        version: string
+        chunkCount: number | null
+      }
+    >(
       client,
       scope,
       "search.documents",
       `WITH tree_view AS (${treeView})
        SELECT v.workspace_id AS workspaceId, v.version AS version,
+         v.chunks AS chunkCount,
          ${viewDocumentColumns}
        FROM ${viewDocumentsFrom(`kind = 'file' AND status = 'active'
          AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))}`)}`,
@@ -2460,9 +2480,9 @@ async function search(
       : [],
   ])
   const documentById = new Map(
-    documents.map(({ workspaceId, version, ...record }) => [
+    documents.map(({ workspaceId, version, chunkCount, ...record }) => [
       documentId({ workspaceId, docKey: record.docKey }),
-      { version, record },
+      { version, chunkCount, record },
     ]),
   )
   const textById = new Map(texts.map((row) => [chunkId(row), row]))
@@ -2479,6 +2499,7 @@ async function search(
       {
         workspaceId: first.workspaceId,
         document: toDocument(current.record),
+        chunkCount: current.chunkCount,
         chunks: chunks.map((chunk) => {
           const text = textById.get(chunkId(chunk))
           return {
@@ -2499,7 +2520,7 @@ async function search(
   const kept = hits.slice(0, SEARCH_HITS - closest.length)
   return [
     ...kept,
-    ...closest.map(({ workspaceId, document, chunks }, index) => {
+    ...closest.map(({ workspaceId, document, chunkCount, chunks }, index) => {
       const score =
         hits[kept.length + index]?.chunks[0]?.score ??
         hits.at(-1)?.chunks[0]?.score ??
@@ -2507,6 +2528,7 @@ async function search(
       return {
         workspaceId,
         document,
+        chunkCount,
         chunks: chunks.map(({ distance: _distance, ...chunk }) => ({
           ...chunk,
           score,
@@ -2564,7 +2586,7 @@ async function searchNeighbors(
     places: number
     limits: QueryLimits
   },
-): Promise<Evidence[]> {
+): Promise<(Evidence & Pick<SearchHit, "chunkCount">)[]> {
   const versions = (keys: Omit<ChunkKey, "ordinal">[]) =>
     keys.map(
       (key) => new TupleParam([key.workspaceId, key.docKey, key.version]),
@@ -2591,7 +2613,7 @@ async function searchNeighbors(
         | "observedAt"
       >,
       "deletedAt" | "createdAt" | "updatedAt" | "expiresAt" | "observedAt"
-    > & { workspaceId: string; version: string }
+    > & { workspaceId: string; version: string; chunkCount: number | null }
   >(
     client,
     scope,
@@ -2621,7 +2643,7 @@ async function searchNeighbors(
            FROM doc_refs WHERE ${inWorkspaces} AND ${seedVersions}))
      )
      SELECT DISTINCT v.workspace_id AS workspaceId, v.doc_key AS docKey,
-       v.version AS version, v.doc_kind AS kind,
+       v.version AS version, v.chunks AS chunkCount, v.doc_kind AS kind,
        toString(v.status) AS status, v.deleted_at AS deletedAt,
        v.path AS path, v.created_at AS createdAt, v.updated_at AS updatedAt,
        v.expires_at AS expiresAt, v.observed_at AS observedAt
@@ -2701,7 +2723,7 @@ async function searchNeighbors(
   }
   // The closest first; the path decides between equal distances.
   return neighbors
-    .flatMap(({ workspaceId, version: _version, ...row }): Evidence[] => {
+    .flatMap(({ workspaceId, version: _version, chunkCount, ...row }) => {
       const id = documentId({ workspaceId, docKey: row.docKey })
       const closest = chunksOf.get(id)
       if (!closest?.length) return []
@@ -2709,6 +2731,7 @@ async function searchNeighbors(
       return [
         {
           workspaceId,
+          chunkCount,
           document: toDocument({
             ...row,
             error: fields?.error ?? "",
@@ -3170,6 +3193,37 @@ async function readDocuments(
       workspaceId,
       document: toDocument(record),
     }))
+}
+
+async function readOpenings(
+  client: ClickHouseClient,
+  scope: KnowledgeReadScope,
+  refs: DocumentRef[],
+  signal: AbortSignal,
+): Promise<Map<string, ChunkLines>> {
+  assertReadScope(scope)
+  if (refs.length === 0) return new Map()
+  const rows = await selectIn<DocumentRef & ChunkLines>(
+    client,
+    scope,
+    "openings",
+    `WITH tree_view AS (${treeView})
+     SELECT workspace_id AS workspaceId, doc_key AS docKey, ordinal, text,
+       start_line AS startLine, end_line AS endLine
+     FROM chunks WHERE ${inWorkspaces} AND ordinal = 0
+       AND (workspace_id, doc_key, version) IN (
+         SELECT workspace_id, doc_key, version FROM tree_view
+         WHERE kind = 'file'
+           AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))})`,
+    { refs: refTuples(refs) },
+    { settings: SEARCH_SETTINGS, signal },
+  )
+  return new Map(
+    rows.map(({ workspaceId, docKey, ...chunk }) => [
+      documentId({ workspaceId, docKey }),
+      chunk,
+    ]),
+  )
 }
 
 /**

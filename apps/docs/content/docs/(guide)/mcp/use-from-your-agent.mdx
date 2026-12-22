@@ -38,8 +38,9 @@ time that it connects.
 
 1. **Ask.** Call `search_knowledge` with a short question or the key terms.
    A question that spans sources needs several searches.
-2. **Open.** A hit gives a passage to answer from. `read_file` opens the
-   rest of the unit, or a linked item. One call opens up to 8 refs.
+2. **Open.** A hit gives the passages of the source that match, so an answer
+   can use them and cite the ref. Open a hit with `read_file` when you need
+   the rest of a long unit. One call opens up to 8 refs.
 3. **Follow.** Each hit and each opened unit lists its linked items: the
    pull request that closed an issue, the links in both directions, and the
    other relations. Open them, or call `follow_links` to walk further.
@@ -66,7 +67,7 @@ check the cited revision.
 | Tool | What it does | Main arguments |
 | --- | --- | --- |
 | `list_workspaces` | Lists the organizations and Workspaces that the connection can read. With one Workspace, it also gives its repositories, sources, and readiness. | `org`, `workspace` |
-| `search_knowledge` | Searches the issues, pull requests, chat threads, docs, and decisions. Each hit is a passage with a ref and up to 3 linked items. | `query` (a short question or the key terms), `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
+| `search_knowledge` | Searches the issues, pull requests, chat threads, docs, and decisions. Each hit has a ref, the full passages that match, and up to 3 linked items. The best hits get the most room. `[…]` marks text that is left out. | `query` (a short question or the key terms), `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
 | `search_code` | Searches the linked repositories in one call. | `query`, `mode` (`literal`, `regex`, or `structural`), `repositories`, `language`, `pathGlob`, `caseSensitive` |
 | `find_symbol` | Finds the definition, references, callers, or callees of a symbol. | `symbol`, `relation`, `filePath`, `language` |
 | `read_file` | Opens up to 8 knowledge files or repository files by ref. Each knowledge file also lists up to 8 linked items. | `refs` (or `ref`), `startLine`, `endLine` (only with one ref) |
@@ -79,7 +80,8 @@ Each tool has the read-only hint. The tools never change your data. The
 `provenance`, or `general`.
 
 Each result of `search_knowledge` and `follow_links`, and the front matter that
-`read_file` gives, has the times of the unit:
+`read_file` gives, has the times of the unit. `search_knowledge` gives only the
+day of each time:
 
 | Time | Meaning |
 | --- | --- |
@@ -150,11 +152,11 @@ repository gives `excluded_repository`.
   organization: a change to make, a bug, a decision, an owner, an earlier
   attempt. Then check the code.
 - Search with a short question or the key terms, not the full task.
-- Open a hit when you need more than its passage.
+- Open a hit when you need the rest of a long unit.
 - Open the linked items, or call `follow_links`, when one item does not hold
   the full story.
 - Send calls that do not depend on each other in parallel.
-- Cite the refs that you opened, and say what still needs a check in the code.
+- Cite the refs that you used, and say what still needs a check in the code.
 
 ```text
 Use ctxpipe before you plan this change. Search the knowledge for the

@@ -173,7 +173,7 @@ describe("buildConnectionText", () => {
     expect(searchable).toContain(
       "organization-12 (GitHub, Slack, Notion, Confluence), organization-13 (Linear, Slack, Notion, Confluence).",
     )
-    expect(searchable.length).toBeLessThanOrEqual(1_167)
+    expect(searchable.length).toBeLessThanOrEqual(1_177)
   })
 
   it("uses all the room of the search_knowledge description, and not more", () => {
@@ -184,7 +184,7 @@ describe("buildConnectionText", () => {
           description = tool.description
         },
       } as unknown as McpServer,
-      "x".repeat(1_167),
+      "x".repeat(1_177),
     )
     expect(description.length).toBe(2_047)
   })
@@ -216,7 +216,7 @@ describe("buildConnectionText", () => {
       expect(head).toContain(
         INSTRUCTION_RULES.split("\n").slice(0, 2).join("\n"),
       )
-      expect(searchable.length).toBeLessThanOrEqual(1_167)
+      expect(searchable.length).toBeLessThanOrEqual(1_177)
       expect(instructions.length).toBeLessThan(INSTRUCTIONS_MAX_CHARS)
     }
     expect(

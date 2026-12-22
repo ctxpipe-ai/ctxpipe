@@ -872,8 +872,7 @@ describe("the plane reader through the MCP tools", () => {
     const hits = structured(result).hits as {
       ref: string
       score: number
-      startLine: number
-      endLine: number
+      lines: string
       linked?: { ref: string; relation: string }[]
     }[]
     expect(jevRequests.length).toBe(1)
@@ -884,7 +883,7 @@ describe("the plane reader through the MCP tools", () => {
         .map((hit) => hit.ref)
         .sort(),
     ).toEqual(["knowledge/decisions/adr-7.md", "knowledge/teams/payments.md"])
-    expect(hits[0]).toMatchObject({ score: 0.9, startLine: 3, endLine: 4 })
+    expect(hits[0]).toMatchObject({ score: 0.9, lines: "3-4" })
     expect(structured(result).served).toEqual({
       workspace: "ready",
       branch: "main",
@@ -1643,15 +1642,15 @@ describe("the plane reader through the MCP tools", () => {
       {
         ref: "knowledge/old.md",
         score: 0.9,
-        createdAt: "2019-05-01T00:00:00.000Z",
-        updatedAt: "2019-06-01T00:00:00.000Z",
-        expiresAt: "2020-01-01T00:00:00.000Z",
+        createdAt: "2019-05-01",
+        updatedAt: "2019-06-01",
+        expiresAt: "2020-01-01",
       },
       {
         ref: "knowledge/new.md",
         score: 0.1,
-        createdAt: "2026-03-01T00:00:00.000Z",
-        updatedAt: "2026-04-01T00:00:00.000Z",
+        createdAt: "2026-03-01",
+        updatedAt: "2026-04-01",
         expiresAt: undefined,
       },
     ])

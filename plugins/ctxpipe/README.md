@@ -29,7 +29,7 @@ facts with refs that Claude can cite.
 | Tool | Job |
 | -- | -- |
 | `list_workspaces` | List the organizations and Workspaces you can read. |
-| `search_knowledge` | Search issues, pull requests, chat threads, docs and decisions. Each hit is a passage with a ref and its linked items. |
+| `search_knowledge` | Search issues, pull requests, chat threads, docs and decisions. Each hit has a ref, the full passages that match, and its linked items. |
 | `follow_links` | From an issue, a pull request, a thread or a doc, find what it links to and what links to it. |
 | `search_code` | Search the code of your linked repositories (literal, regex, or structural). |
 | `find_symbol` | Find definitions, references, callers, and callees. |
