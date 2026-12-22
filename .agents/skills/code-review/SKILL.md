@@ -108,7 +108,7 @@ An artifact that a repo rule or a CI check requires is in scope of each spec, al
 
 A guardrail bypass inside a sandbox is not a finding: the sandbox is the security boundary. A change that keeps the same trust is not a finding. A person or agent with write access to this repository is trusted outside the diff. A path that needs such a writer to act outside the PR under review (for example, a push to the version PR branch) is not a finding. The diff under review still gets each check above (CTO, 2026-12-22).
 
-A blocker or should-fix finding names three things in the fields of the answer, and the fix in its summary. `factory check` records a finding with an empty field as a nit.
+A blocker or should-fix finding names three things in the fields of the answer, and the fix in its summary. `factory check` records a finding with an empty field as a nit, except a repeat of an earlier finding, which keeps its hold.
 
 - **Actor**: who can do it, with no write access to this repository. For a check above, the actor can also be the code of a dependency, a model answer, repository content in a sandbox, PR code that runs beside a credential or changes its own gate, or a steered agent session. A steered session is an actor only for what the diff gives it: a wider permission, a new credential, or outside text that now reaches it. For a secret or private data that goes to the wrong place, the actor is the party that receives it.
 - **Path**: each step from the actor to the effect, in the code as the diff leaves it.
