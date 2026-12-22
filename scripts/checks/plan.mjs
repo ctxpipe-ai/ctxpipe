@@ -196,7 +196,10 @@ function withRunnerFloor(selection, { inputs, seconds, stored, config }) {
 // the merge revision. The code of the PR made the manifest that the selector
 // keyed. The code of the base revision made the other listing, before any PR
 // code ran. It gives these lists of check ids:
-// - `dropped`: the base lists the check, and the PR does not.
+// - `dropped`: the base lists the check, and the PR does not. Not a check
+//   of a test file that the PR adds (`added`) and lists in another lane with
+//   a key: the base code only puts the new file in its default lane. The PR
+//   entry is in `changed`.
 // - `twice`: a listing gives the id more than once. Then the plan cannot know
 //   which entry the selector keyed.
 // - `owned`: the `ownInputs` of the check differ, or only the PR gives the
@@ -206,7 +209,15 @@ function withRunnerFloor(selection, { inputs, seconds, stored, config }) {
 //   differs other than by more inputs or another intent. More inputs only
 //   make a key wider, so no pass of the old definition matches it. A
 //   stochastic check has no key, so it reuses no pass.
-export function definitionChanges(base, manifest) {
+// - `fresh`: the changed checks that run without a stored pass. A pass of
+//   another definition could have the key of such a check: the key does not
+//   hold each changed definition (`definitions`), or the new entry leaves out
+//   something that the key held (`narrower`).
+export function definitionChanges(
+  base,
+  manifest,
+  { definitions = [], added = new Set() } = {},
+) {
   const keyed = (check) => !check.stochastic
   // The entry with its object keys in order, so that two entries with the
   // same fields compare equal.
@@ -233,13 +244,31 @@ export function definitionChanges(base, manifest) {
   const same = (a = [], b = []) => covers(a, b) && covers(b, a)
   const pr = new Map(manifest.checks.map((check) => [check.id, check]))
   const listed = new Map(base.checks.map((check) => [check.id, check]))
+  const moved = (check) =>
+    added.has(check.file) &&
+    manifest.checks.some(
+      (other) =>
+        other.file === check.file &&
+        other.family === check.family &&
+        other.lane !== check.lane &&
+        !listed.has(other.id) &&
+        keyed(other),
+    )
+  const narrower = (old, check) =>
+    !covers(old.inputs, check.inputs) ||
+    !covers(old.programs, check.programs) ||
+    !covers(old.env?.map(rest), check.env?.map(rest)) ||
+    old.runtime !== check.runtime ||
+    (check.portable === true && old.portable !== true) ||
+    (old.cacheable === false && check.cacheable !== false)
   const dropped = []
   const owned = []
   const changed = []
   for (const check of base.checks) {
     const other = pr.get(check.id)
-    if (!other) dropped.push(check.id)
-    else if (!same(check.ownInputs, other.ownInputs)) owned.push(check.id)
+    if (!other) {
+      if (!moved(check)) dropped.push(check.id)
+    } else if (!same(check.ownInputs, other.ownInputs)) owned.push(check.id)
     else if (
       keyed(check) &&
       (rest(check) !== rest(other) || !covers(check.inputs, other.inputs))
@@ -255,17 +284,90 @@ export function definitionChanges(base, manifest) {
     twice: [...new Set(twice)].sort(),
     owned: owned.sort(),
     changed: changed.sort(),
+    fresh: changed.filter(
+      (id) =>
+        !definitions.every((path) => holds(pr.get(id), path)) ||
+        (listed.has(id) && narrower(listed.get(id), pr.get(id))),
+    ),
   }
 }
 
-// The selection with each check whose definition the PR changed selected,
-// without a hit of any class: its key comes from the definition of the PR.
-function withDefinitionChecks(selection, changed, inputs) {
-  const ids = new Set(changed)
-  return withChecks(selection, (check) => ids.has(check.id), {
-    kind: "definition",
-    inputs,
-  })
+// The definitions of checks that a key holds through the imports of the
+// runner module in the `inputs` of its check: a key holds the import closure
+// of each code input. A test keeps these lists equal to the imports.
+const projectImports = [
+  "scripts/checks/log.mjs",
+  "scripts/checks/projects.mjs",
+  "scripts/checks/ui-bundled-imports.mjs",
+  "scripts/ci/check-pins.mjs",
+]
+export const importedDefinitions = {
+  "scripts/checks/projects.mjs": projectImports,
+  "scripts/checks/run.mjs": [
+    ...projectImports,
+    "apps/ui/.storybook/check-modules.mjs",
+    "scripts/checks/builds.mjs",
+    "scripts/checks/evals.mjs",
+    "scripts/checks/lanes.mjs",
+    "scripts/checks/prerequisites.mjs",
+    "scripts/checks/storybook.mjs",
+    "scripts/checks/trace-lines.mjs",
+    "scripts/checks/trace.mjs",
+    "scripts/checks/visual.mjs",
+    "scripts/ci/storybook-play.mjs",
+  ],
+}
+
+// True when the key of `check` holds the definition of checks at `path`.
+const holds = (check, path) =>
+  check.inputs.some(
+    (input) =>
+      input === path ||
+      (input.endsWith("/**") && path.startsWith(input.slice(0, -2))) ||
+      importedDefinitions[input]?.includes(path),
+  )
+
+// The selection with the floor of a change to a definition of checks, which
+// the LLM stage cannot drop: each check whose definition the PR changed, and
+// each test of the CI scripts that the select job selected. `select` is the
+// selection of the select job with the PR store: the lookup of a check that
+// the LLM stage dropped is only there. A `fresh` check gets no hit.
+function withDefinitionFloor(selection, select, { changed, fresh }, inputs) {
+  const reason = { kind: "definition", inputs }
+  const floor = new Set([
+    ...changed,
+    ...select.selected
+      .map((check) => check.id)
+      .filter((id) => id.startsWith("policy:tests-")),
+  ])
+  const chosen = new Set(selection.selected.map((check) => check.id))
+  const floored = withChecks(
+    selection,
+    (check) => floor.has(check.id),
+    reason,
+    {
+      keepHits: true,
+    },
+  )
+  const joined = (list) => [
+    ...(floored.cache[list] ?? []),
+    ...(select.cache[list] ?? []).filter(
+      ({ id }) => floor.has(id) && !chosen.has(id),
+    ),
+  ]
+  return withChecks(
+    {
+      ...floored,
+      cache: floored.cache && {
+        ...floored.cache,
+        hits: joined("hits"),
+        misses: joined("misses"),
+        unkeyed: joined("unkeyed"),
+      },
+    },
+    (check) => fresh.includes(check.id),
+    reason,
+  )
 }
 
 // The selection of the gate: the selected and omitted checks of the LLM job
@@ -275,18 +377,11 @@ function withDefinitionChecks(selection, changed, inputs) {
 // (`added`), and without a valid one it runs: `addedCause` says why.
 // A failed LLM job, an invalid LLM record, or a record whose model steps did
 // not decide (stageCause) keeps the selection of the select job, with a note
-// that says why, so that its checks run. When the stage must decide
-// (`required`: no definition of checks changed), the selection also holds
+// that says why, so that its checks run. The selection then also holds
 // `llmFailure`, and the gate fails with it (ADR-064; the CTO, 2026-12-12:
 // "Not having the model key is a failure"). Only a failed select job or plan
 // job gives a full run.
-export function combine(
-  select,
-  llm,
-  llmCause,
-  required = false,
-  { added, addedCause } = {},
-) {
+export function combine(select, llm, llmCause, { added, addedCause } = {}) {
   const cause = !llm
     ? llmCause || "no valid selection record"
     : schemaErrors(llm, "selection.v1", 1).length
@@ -299,7 +394,7 @@ export function combine(
         ...select.notes,
         `llm job: ${cause}; the deterministic selection stays`,
       ],
-      ...(required && { llmFailure: cause }),
+      llmFailure: cause,
     }
   const chosen = new Set(llm.selected.map((check) => check.id))
   const selected = new Set(select.selected.map((check) => check.id))
@@ -348,7 +443,7 @@ export function combine(
 
 // A miss whose key has a stored pass that this run does not accept: a check
 // of a job-scoped ci.yaml change (withJobChecks), a check whose definition
-// the PR changed (withDefinitionChecks), a canary of a runner change
+// the PR changed (`fresh`, withDefinitionFloor), a canary of a runner change
 // (withRunnerFloor) or a quarantined key (withStoreHits).
 export const storedMiss = (miss) =>
   ["jobs", "definition", "runner", "quarantined"].includes(miss.mode)
@@ -741,7 +836,7 @@ export function plan({ config, inputs, needs, store }) {
   if (fallback) return full(fallback)
   // A change to a definition of checks (decideMode): the code of the base
   // revision listed the same tree, and the plan compares that listing with
-  // the manifest of the PR. The LLM stage does not decide such a run.
+  // the manifest of the PR.
   const definitions = mode.definitions ?? []
   let changes
   if (definitions.length) {
@@ -757,7 +852,14 @@ export function plan({ config, inputs, needs, store }) {
       return fullFor(
         "no valid listing of the base revision or of the PR is available",
       )
-    changes = definitionChanges(base, manifest)
+    changes = definitionChanges(base, manifest, {
+      definitions,
+      added: new Set(
+        (select.changed ?? [])
+          .filter((file) => file.kind === "added")
+          .map((file) => file.path),
+      ),
+    })
     const { dropped, twice, owned } = changes
     if (twice.length)
       return fullFor(
@@ -774,13 +876,8 @@ export function plan({ config, inputs, needs, store }) {
   }
   let selection = combine(
     select,
-    definitions.length
-      ? undefined
-      : readJson(join(inputs, "llm-selection.json")),
-    definitions.length
-      ? "a definition of checks changed, so the LLM stage does not decide"
-      : readText(join(inputs, "llm-cause.txt")),
-    !definitions.length,
+    readJson(join(inputs, "llm-selection.json")),
+    readText(join(inputs, "llm-cause.txt")),
     {
       added: readJson(join(inputs, "added-lookup.json")),
       addedCause: readText(join(inputs, "added-lookup-cause.txt")),
@@ -802,7 +899,12 @@ export function plan({ config, inputs, needs, store }) {
   }))
   if (mode.jobs?.length) selection = withJobChecks(selection, mode.jobs)
   if (changes) {
-    selection = withDefinitionChecks(selection, changes.changed, definitions)
+    selection = withDefinitionFloor(
+      selection,
+      withStoreHits(select, store),
+      changes,
+      definitions,
+    )
     // The selector lists a stochastic check in no list, so a check that the
     // PR made stochastic is in no selection: the plan cannot run it.
     const selected = new Set(selection.selected.map((check) => check.id))
@@ -854,7 +956,7 @@ export function plan({ config, inputs, needs, store }) {
         : ""
     }${
       changes
-        ? `; definitions of checks changed (${definitions.join(", ")}): the base revision listed the same tree, and ${changes.changed.length} checks whose definition changed run without a stored pass`
+        ? `; definitions of checks changed (${definitions.join(", ")}): the base revision listed the same tree, and the definition of ${changes.changed.length} checks changed, of which ${changes.fresh.length} run without a stored pass`
         : ""
     }`,
     gateInputs,
@@ -869,7 +971,11 @@ export function plan({ config, inputs, needs, store }) {
     }),
     ...(runner.length && { runner: { inputs: runner, canaries } }),
     ...(changes && {
-      definitions: { inputs: definitions, changed: changes.changed },
+      definitions: {
+        inputs: definitions,
+        changed: changes.changed,
+        fresh: changes.fresh,
+      },
     }),
     selection,
     hits: [...hits.values()],

@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { gzipSync } from "node:zlib"
@@ -17,6 +17,7 @@ import { gzipSync } from "node:zlib"
 import { parse as parseYaml } from "yaml"
 
 import {
+  decideMode,
   describe,
   fullVerdict,
   gateDecision,
@@ -24,6 +25,7 @@ import {
   offPullRequestJobs,
 } from "../checks/gate.mjs"
 import {
+  importedDefinitions,
   jobPlans,
   nightlyPlan,
   plan,
@@ -1318,35 +1320,75 @@ const manifestOf = (checks) => ({ schemaVersion: 1, checks })
 const listed = () =>
   [ui, backend, contract, story, lint, image, omitted].map((id) => entry(id))
 
-test("a change to a definition of checks reuses each stored pass whose definition the base revision gives too", () => {
+test("the LLM stage decides a change to a definition of checks, but drops no test of the CI scripts and no check whose definition changed", () => {
   const definitions = {
     mode: "select",
     reason: "gate",
     definitions: ["scripts/checks/lanes.mjs"],
   }
-  const planned = planOf({
-    files: {
-      "mode.json": definitions,
-      "manifest.json": manifestOf(listed()),
-      "base-manifest.json": manifestOf(listed()),
+  // The LLM record drops the backend check, a test of the CI scripts and the
+  // contract check. The PR gives the contract check one more program.
+  const script = "policy:tests-ci-checks:scripts/tests/ci-checks.test.mjs"
+  const select = selectRecord()
+  const llm = llmRecord()
+  const files = {
+    "mode.json": definitions,
+    "selection.json": {
+      ...select,
+      selected: [...select.selected, check(script)],
+      cache: {
+        ...select.cache,
+        hits: [...select.cache.hits, hit(script, "agent", 7)],
+        misses: select.cache.misses.filter((miss) => miss.id !== contract),
+        unkeyed: [],
+      },
     },
-  })
+    "llm-selection.json": {
+      ...llm,
+      selected: llm.selected.filter((item) => item.id !== contract),
+      omitted: [
+        ...llm.omitted,
+        ...[contract, script].map((id) => ({
+          id,
+          lane: "x",
+          reason: "dropped by the LLM: same path",
+        })),
+      ],
+    },
+    "manifest.json": manifestOf(
+      [...listed(), entry(script)].map((item) =>
+        item.id === contract ? { ...item, programs: ["git"] } : item,
+      ),
+    ),
+    "base-manifest.json": manifestOf([...listed(), entry(script)]),
+  }
+  const planned = planOf({ files })
   assert.equal(planned.mode, "gate")
-  // The LLM stage does not decide: the deterministic selection stays, with
-  // each hit of the select job.
-  assert.ok(planned.ran.includes(backend))
-  assert.ok(!planned.ran.includes(addedLatency))
+  // The drop of the backend check stays, and the added check runs.
+  assert.ok(!planned.ran.includes(backend))
+  assert.ok(planned.ran.includes(addedLatency))
+  // The test of the CI scripts keeps the stored pass that the select job
+  // found. The check with the changed definition has none, so it runs.
   assert.deepEqual(
-    planned.hits.map(({ id }) => id),
-    [story, lint],
+    planned.hits.map(({ id }) => id).sort(),
+    [lint, script, story].sort(),
   )
+  assert.ok(planned.ran.includes(contract))
   assert.deepEqual(planned.definitions, {
     inputs: ["scripts/checks/lanes.mjs"],
-    changed: [],
+    changed: [contract],
+    fresh: [],
   })
   assert.match(
     planned.reason,
     /definitions of checks changed \(scripts\/checks\/lanes\.mjs\)/,
+  )
+  // A failed LLM job fails the gate, as for each other change.
+  const { "llm-selection.json": _llm, ...failed } = files
+  assert.equal(
+    planOf({ files: { ...failed, "llm-selection.json": "" } }).selection
+      .llmFailure,
+    "no valid selection record",
   )
   // The gate report says why.
   const { decision } = gateDecision({
@@ -1361,7 +1403,7 @@ test("a change to a definition of checks reuses each stored pass whose definitio
   })
   assert.ok(
     gateText(decision, "https://example.com/run").includes(
-      "**Definitions of checks changed:** `scripts/checks/lanes.mjs`. The base revision listed the same tree; 0 checks whose definition changed ran without a stored pass.",
+      "**Definitions of checks changed:** `scripts/checks/lanes.mjs`. The base revision listed the same tree. The definition of 1 checks changed, and 0 of them ran without a stored pass.",
     ),
   )
   // More inputs only widen a key, and the intent text is no part of it.
@@ -1382,14 +1424,186 @@ test("a change to a definition of checks reuses each stored pass whose definitio
   )
 })
 
-test("a PR cannot redefine a check to reuse a pass of the old definition", () => {
+test("the pass of the PR author counts for a check whose definition changed, and no pass of the old definition does", () => {
+  const added = "storybook:plays:apps/ui/src/f.stories.tsx#f--one"
+  const select = selectRecord()
+  // Each check has a stored pass for its key. `lint` is a project check.
+  const redefine = (paths, change, inputs) =>
+    planOf({
+      files: {
+        "mode.json": { mode: "select", reason: "gate", definitions: paths },
+        "selection.json": {
+          ...select,
+          selected: [...select.selected, check(added)],
+          cache: {
+            ...select.cache,
+            hits: [...select.cache.hits, hit(added, "agent", 7)],
+          },
+        },
+        "llm-selection.json": {
+          ...llmRecord(),
+          selected: [...llmRecord().selected, check(added)],
+        },
+        "manifest.json": manifestOf([
+          ...listed().map((item) =>
+            item.id === story ? { ...item, inputs, ...change } : item,
+          ),
+          entry(added, inputs),
+        ]),
+        "base-manifest.json": manifestOf(
+          listed().map((item) =>
+            item.id === story
+              ? {
+                  ...item,
+                  inputs,
+                  programs: ["git"],
+                  env: [{ name: "A", mode: "value" }],
+                }
+              : item,
+          ),
+        ),
+      },
+    })
+  const runner = ["package.json", "scripts/checks/run.mjs"]
+  const old = { programs: ["git"], env: [{ name: "A", mode: "value" }] }
+  const reused = (planned) =>
+    planned.hits.map(({ id }) => id).filter((id) => id !== lint)
+  // The key holds storybook.mjs through the imports of run.mjs, so each
+  // stored pass of the key ran with this definition.
+  const story2 = ["scripts/checks/storybook.mjs"]
+  assert.deepEqual(
+    reused(redefine(story2, { ...old, prerequisites: ["docker"] }, runner)),
+    [story, added],
+  )
+  // No key holds the list script, so a pass of the old definition has the
+  // same key. Another definition that the key holds does not help.
+  for (const paths of [
+    ["scripts/checks/list.mjs"],
+    [...story2, "scripts/checks/list.mjs"],
+  ]) {
+    const planned = redefine(
+      paths,
+      { ...old, prerequisites: ["docker"] },
+      runner,
+    )
+    assert.deepEqual(reused(planned), [], paths.join())
+    assert.deepEqual(planned.definitions.fresh, [added, story].sort())
+  }
+  // The key of a project check holds projects.mjs and no other family
+  // module.
+  assert.deepEqual(
+    reused(
+      redefine(
+        ["scripts/checks/lanes.mjs"],
+        { ...old, prerequisites: ["docker"] },
+        ["scripts/checks/projects.mjs"],
+      ),
+    ),
+    [],
+  )
+  // An entry that leaves something out of the key: a pass of an earlier
+  // push of the PR has the same key when the part that is gone changes.
+  for (const change of [
+    { ...old, inputs: ["scripts/checks/run.mjs"] },
+    { ...old, programs: [] },
+    { ...old, env: [] },
+    { ...old, portable: true },
+    { ...old, runtime: "bun" },
+  ])
+    assert.deepEqual(
+      reused(redefine(story2, change, runner)),
+      [added],
+      JSON.stringify(change),
+    )
+})
+
+test("a test file that the PR adds and lists in another lane gives no full run", () => {
+  const file = "apps/backend/src/new.contract.test.ts"
+  const inBase = `vitest:backend:${file}`
+  const inPr = `vitest:contracts:${file}`
+  const select = selectRecord()
+  const planFor = ({ kind = "added", entries = [entry(inPr)] }) =>
+    planOf({
+      files: {
+        "mode.json": {
+          mode: "select",
+          reason: "gate",
+          definitions: ["scripts/checks/lanes.mjs"],
+        },
+        "selection.json": {
+          ...select,
+          changed: [{ path: file, kind }],
+          selected: [...select.selected, check(inPr)],
+          cache: {
+            ...select.cache,
+            hits: [...select.cache.hits, hit(inPr, "agent", 7)],
+          },
+        },
+        "llm-selection.json": {
+          ...llmRecord(),
+          selected: [...llmRecord().selected, check(inPr)],
+        },
+        "manifest.json": manifestOf([...listed(), ...entries]),
+        "base-manifest.json": manifestOf([...listed(), entry(inBase)]),
+      },
+    })
+  const planned = planFor({})
+  assert.equal(planned.mode, "gate")
+  assert.deepEqual(planned.definitions.changed, [inPr])
+  assert.ok(planned.hits.some(({ id }) => id === inPr))
+  // A test file of main that moves to another lane, a new file that the PR
+  // lists nowhere, and one that it makes stochastic: the run stays full.
+  for (const other of [
+    { kind: "modified" },
+    { entries: [] },
+    { entries: [{ ...entry(inPr), stochastic: true }] },
+  ])
+    assert.match(
+      planFor(other).reason,
+      /the listing of this PR drops 1 check/,
+      JSON.stringify(other),
+    )
+})
+
+test("the plan knows each definition of checks that a key holds through the imports of its runner module", () => {
+  const importsOf = (start) => {
+    const seen = new Set()
+    const visit = (file) => {
+      if (seen.has(file) || !existsSync(join(root, file))) return
+      seen.add(file)
+      if (!/\.(?:mjs|ts)$/.test(file)) return
+      const text = readFileSync(join(root, file), "utf8")
+      for (const [, path] of text.matchAll(
+        /(?:\bfrom|\bimport)\s*\(?\s*"(\.[^"]+)"/g,
+      ))
+        visit(join(dirname(file), path))
+    }
+    visit(start)
+    return [...seen]
+  }
+  for (const [start, files] of Object.entries(importedDefinitions)) {
+    const definitions = importsOf(start).filter(
+      (file) =>
+        decideMode({
+          config: config(),
+          event: "pull_request",
+          fork: false,
+          changed: [file],
+        }).definitions,
+    )
+    assert.deepEqual([...files].sort(), definitions.sort(), start)
+  }
+})
+
+test("a PR cannot redefine a check to hide it or to reuse a pass of the old definition", () => {
   const definitions = {
     mode: "select",
     reason: "gate",
     definitions: ["scripts/checks/storybook.mjs"],
   }
   // The PR listing gives the story check fewer inputs, makes the lint check
-  // portable, and adds a check that the base listing does not give.
+  // portable, and adds a check that the base listing does not give. The
+  // added check has no old definition, and its key holds the new one.
   const added = "storybook:plays:apps/ui/src/f.stories.tsx#f--one"
   const redefined = [
     ...listed().map((item) =>
@@ -1413,14 +1627,21 @@ test("a PR cannot redefine a check to reuse a pass of the old definition", () =>
           hits: [...select.cache.hits, hit(added, "agent", 7)],
         },
       },
+      "llm-selection.json": {
+        ...llmRecord(),
+        selected: [...llmRecord().selected, check(added)],
+      },
       "manifest.json": manifestOf(redefined),
       "base-manifest.json": manifestOf(listed()),
     },
   })
   assert.equal(planned.mode, "gate")
-  assert.deepEqual(planned.hits, [])
-  // Each one runs, and its stored pass is a miss of this run.
-  for (const id of [story, lint, added]) {
+  assert.deepEqual(
+    planned.hits.map(({ id }) => id),
+    [added],
+  )
+  // The other two run, and the stored pass of each is a miss of this run.
+  for (const id of [story, lint]) {
     assert.ok(planned.ran.includes(id), id)
     assert.ok(
       planned.selection.cache.misses.some(
@@ -1430,6 +1651,7 @@ test("a PR cannot redefine a check to reuse a pass of the old definition", () =>
     )
   }
   assert.deepEqual(planned.definitions.changed, [added, lint, story].sort())
+  assert.deepEqual(planned.definitions.fresh, [lint, story].sort())
   assert.equal(
     describe({ kind: "definition", inputs: ["scripts/checks/storybook.mjs"] }),
     "its definition changed with scripts/checks/storybook.mjs",
@@ -1499,6 +1721,10 @@ test("a PR cannot redefine a check to reuse a pass of the old definition", () =>
           ...keyed.cache,
           misses: keyed.cache.misses.filter((miss) => miss.id !== backend),
         },
+      },
+      "llm-selection.json": {
+        ...llmRecord(),
+        omitted: llmRecord().omitted.filter((item) => item.id !== backend),
       },
       "manifest.json": manifestOf(
         listed().map((item) =>
