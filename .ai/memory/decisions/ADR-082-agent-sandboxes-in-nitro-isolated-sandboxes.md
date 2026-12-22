@@ -1,6 +1,6 @@
 # ADR-082: Agent sandboxes in Nitro isolated sandboxes
 
-**Status:** Accepted 2026-12-12 (amended 2026-12-22: self-host on AWS runs on Nitro too, decision 14; CTX-2094 deleted the AgentCore provider, the shim follows) | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
+**Status:** Accepted 2026-12-12 (amended 2026-12-22: self-host on AWS runs on Nitro too, decision 14; CTX-2094 deleted the AgentCore provider and its image) | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
 
 Ticket: [CTX-2076](https://linear.app/ctxpipe/issue/CTX-2076).
 
