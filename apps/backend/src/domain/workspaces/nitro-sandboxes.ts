@@ -546,25 +546,20 @@ export const channelRunKey = (sessionId: string) => `${sessionId}:channel`
 export async function openSession(
   services: NitroServices,
   sessionId: string,
-  /** What the session vault does with a host that no rule names. */
-  unmatchedHosts: "passthrough" | "deny" = "deny",
 ): Promise<AgentConfig> {
-  const open = async (
-    runKey: string,
-    unmatchedHosts: "passthrough" | "deny",
-  ) => {
+  const open = async (runKey: string) => {
     const vault = await openRunVault({
       access: services.vaultAccess,
       runKey,
       rules: [],
-      unmatchedHosts,
+      unmatchedHosts: "deny",
     })
     const proxyUrl = vault.env.HTTPS_PROXY
     if (!proxyUrl) throw new Error("The run vault gives no proxy")
     return { vault, proxyUrl }
   }
-  const session = await open(sessionId, unmatchedHosts)
-  const channel = await open(channelRunKey(sessionId), "deny")
+  const session = await open(sessionId)
+  const channel = await open(channelRunKey(sessionId))
   const { channelUrl } = await services.channel.open({
     vault: channel.vault,
     sessionId,
@@ -1311,15 +1306,7 @@ export function nitroSandboxProvider(input: {
     async create() {
       const sessionId = randomBytes(16).toString("hex")
       try {
-        // Self-host: a chat reaches the hosts that no rule names, as with
-        // Docker. The policy holds for all turns of the session.
-        const config = await openSession(
-          services,
-          sessionId,
-          !input.ingest && input.vaultAccess.hosted?.selfHost
-            ? "passthrough"
-            : "deny",
-        )
+        const config = await openSession(services, sessionId)
         // The handle before the claim: a handle that fails keeps no task.
         const sandbox = handle(sessionId)
         await claimTask(target, services, {

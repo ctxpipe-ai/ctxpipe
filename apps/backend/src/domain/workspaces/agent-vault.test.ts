@@ -312,6 +312,7 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
         {
           ...access,
           hosted: {
+            selfHost: false,
             isCallbackHost: () => false,
             lookup: () => Promise.reject(new Error("ESERVFAIL")),
           },
@@ -393,60 +394,69 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
     expect(calls.hosts).toEqual([])
   })
 
-  it("lets a vault of nitro on self-host hold a private git host and forward other hosts, but keeps the callback rules for the backend's own name", async () => {
+  it("lets a vault of nitro on self-host hold a private plain git host, and checks each rule with a credential as on hosted", async () => {
     const address = "http://agent-vault-self-host.test"
-    // Agent Vault answers with the policy that it set: another request of the
-    // backend than `passthrough` fails the open.
     const calls = agentVault(address, () =>
-      HttpResponse.json({ unmatched_host_policy: "passthrough" }),
+      HttpResponse.json({ unmatched_host_policy: "deny" }),
     )
-    const access = agentVaultAccess({
+    const fromEnv = agentVaultAccess({
       AGENT_VAULT_ADDR: address,
       AGENT_VAULT_OWNER_PASSWORD: "owner-password",
       SANDBOX_PROVIDER: "nitro",
       CTXPIPE_SELF_HOST: "true",
-      AGENT_VAULT_SANDBOX_PROXY_HOST: "proxy.ctxpipe.test",
       SANDBOX_CALLBACK_HOST: "backend.ctxpipe.test",
     })
-    if (!access) throw new Error("No access")
+    if (!fromEnv?.hosted) throw new Error("No access")
+    const access: AgentVaultAccess = {
+      ...fromEnv,
+      hosted: {
+        ...fromEnv.hosted,
+        lookup: async (hostname) =>
+          hostname === "other.internal" ? ["10.20.64.5"] : ["93.184.215.14"],
+      },
+    }
     const runKey = crypto.randomUUID()
-    const callback = (host: string) => [
-      bearerUrlRule("model-proxy-chat", `http://${host}:3000/v1`, "token"),
-    ]
-    await openRunVault({
-      access,
-      runKey,
-      rules: callback("backend.ctxpipe.test"),
-      unmatchedHosts: "passthrough",
-    })
-    await setRunVaultRules(
-      access,
-      runKey,
-      ingestCredentialRules(plainGitEgress("git.internal", 8080), [], {
-        fetchSource: true,
-      }).filter((rule) => rule.host === "git.internal:8080"),
-      { replace: true },
-    )
-    expect(calls.hosts).toEqual([
-      expect.stringContaining("backend.ctxpipe.test:3000"),
-      expect.stringContaining("git.internal:8080"),
-      expect.stringContaining("git.internal:8080"),
-    ])
-
-    const created = calls.created
-    await expect(
-      openRunVault({
+    // The whole rule set of an ingest step. The worker calls the public API
+    // address, which is not the backend's own callback name.
+    for (const host of ["git.internal", "[fd00::1]"])
+      await setRunVaultRules(
         access,
         runKey,
-        rules: callback("other.internal"),
-        unmatchedHosts: "passthrough",
-      }),
-    ).rejects.toThrow("not the backend's own callback name")
-    // A caller that names no policy gets no open vault.
-    await expect(
-      openRunVault({ access, runKey, rules: [] }),
-    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
-    expect(calls.created).toBe(created)
+        ingestCredentialRules(
+          plainGitEgress(host, 8080),
+          [{ token: "ghs_test", repositories: ["acme/repo"] }],
+          { fetchSource: true },
+        ),
+        { replace: true },
+      )
+    const hosts = calls.hosts.map((host) => host.split("/")[0])
+    expect(new Set(hosts)).toEqual(
+      new Set([
+        "github.com:443",
+        "git.internal:8080",
+        "[fd00::1]:8080",
+        "api.ctxpipe.test:443",
+      ]),
+    )
+
+    const written = calls.hosts.length
+    for (const url of [
+      "http://other.internal:3000/v1",
+      "https://other.internal/v1",
+    ])
+      await expect(
+        setRunVaultRules(access, runKey, [
+          bearerUrlRule("model-proxy-chat", url, "token"),
+        ]),
+        url,
+      ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
+    expect(calls.hosts).toHaveLength(written)
+    // An ingest vault and a channel vault never open for other hosts.
+    for (const unmatchedHosts of ["passthrough", undefined] as const)
+      await expect(
+        openRunVault({ access, runKey, rules: [], unmatchedHosts }),
+      ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
+    expect(calls.created).toBe(0)
   })
 
   it("knows the backend's own callback name under the VPC DNS suffix only for a local address", () => {

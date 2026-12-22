@@ -105,9 +105,31 @@ describe("the plain git URL policy of each deployment mode", () => {
       expect(plainGitDeployment({ SANDBOX_PROVIDER: value }), value).toBe(
         "hosted",
       )
-    // Nitro runs on hosted and in the stack of a customer: only the exact
-    // value of CTXPIPE_SELF_HOST gives the rule of self-host.
-    for (const value of [undefined, "", "false", "TRUE", "1", "yes"])
+    expect(plainGitUrlPolicy("hosted")).toEqual({
+      http: false,
+      otherPorts: false,
+      privateHosts: false,
+    })
+    expect(plainGitUrlPolicy("self-host")).toEqual({
+      http: true,
+      otherPorts: true,
+      privateHosts: true,
+    })
+  })
+
+  it("is self-host with nitro only when CTXPIPE_SELF_HOST is exactly true", () => {
+    // Nitro runs on hosted and in the stack of a customer.
+    for (const value of [
+      undefined,
+      "",
+      "false",
+      "TRUE",
+      "1",
+      "yes",
+      " true",
+      "true ",
+      "true\n",
+    ])
       expect(
         plainGitDeployment({
           SANDBOX_PROVIDER: "nitro",
@@ -129,16 +151,6 @@ describe("the plain git URL policy of each deployment mode", () => {
         }),
         provider,
       ).toBe("hosted")
-    expect(plainGitUrlPolicy("hosted")).toEqual({
-      http: false,
-      otherPorts: false,
-      privateHosts: false,
-    })
-    expect(plainGitUrlPolicy("self-host")).toEqual({
-      http: true,
-      otherPorts: true,
-      privateHosts: true,
-    })
   })
 
   describe("docker (self-host)", () => {
