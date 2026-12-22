@@ -51,7 +51,7 @@ When you edit a file, write each new sentence to the standard. Change an old sen
 
 ## Agent skills
 
-**The agent host runs the checks; CI only verifies.** The CTO, 2026-12-22: "the CI role is solely to verify this has happened and should be 100% cache hit". Do not move a check or a critic to CI, and do not push before `factory check` passes. When CI runs a check that the host can run, find the cause and fix it. Four cases are correct: a check without a cache key, a PR from a fork, the canary of the runner ([ADR-064](.ai/memory/decisions/ADR-064-base-revision-decides-the-merge-gate.md)), and the nightly audit ([ADR-062](.ai/memory/decisions/ADR-062-checks-run-before-merge-not-on-main.md)).
+**The agent host runs the checks; CI only verifies.** The CTO, 2026-12-22: "the CI role is solely to verify this has happened and should be 100% cache hit". Do not move a check or a critic to CI, and do not push before `factory check` passes. When CI runs a check again that passed on the host, find the cause and fix it, unless [ADR-062](.ai/memory/decisions/ADR-062-checks-run-before-merge-not-on-main.md) or [ADR-064](.ai/memory/decisions/ADR-064-base-revision-decides-the-merge-gate.md) makes CI run it on purpose (for example a canary, a full run, or the nightly audit).
 
 After you complete the requested code changes, commit them. Then run `factory check --input <ticket or brief file>`. Fix what it reports, commit, and run it again until it passes. Then push and open or update a PR against `main`. Merge it when the merge gate passes. Analysis-only work needs no commit. Proving a fix uses the [tdd](.agents/skills/tdd/SKILL.md) skill; _proof_ is a real collaborator ([mocking.md](.agents/skills/tdd/mocking.md)).
 

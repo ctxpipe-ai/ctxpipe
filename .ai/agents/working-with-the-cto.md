@@ -10,11 +10,12 @@ Find the action before you ask. "You" is the agent that does the work. While you
 | --- | --- | --- |
 | Merge a PR with a green merge gate, when no row below names it | You. Merge it at once, or in its [order](#merge) | Do not ask |
 | Merge a PR that changes a path in the `CODEOWNERS` file of its repository | A code owner approves, then you merge | Move the issue to [`Waiting for human`](issue-tracker.md) |
-| Merge a PR that changes a guardrail: a rule of a critic, a standing consent, or the merge gate of ctxpipe | The CTO approves the change on the PR or in the conversation, then you merge. Quote the words in the PR | Do not merge it |
+| Merge the version packages PR (it publishes a stable release) | The CTO decides on the release. Then only the agent of the release merges it, after the [release test](../../.changeset/README.md) | Do not merge it |
+| Merge a PR that changes a guardrail: a rule of a critic, a row of this table, a standing consent, or the merge gate of ctxpipe | The CTO approves the change on the PR or in the conversation, then you merge. Quote the words in the PR | Do not merge it |
 | A choice that an ADR, a lesson or an earlier answer of the CTO covers | You. When two answers fit, take the stricter one | Do not ask |
 | Fix or dispute a finding of a critic | You | Do not ask |
 | An escalated finding that you do not fix | The CTO ([below](#escalate-only-a-real-judgment)) | The finding holds its PR |
-| Start a ticket that is part of an approved plan | You | Do not ask |
+| Start a ticket that an approved plan names | You | Do not ask |
 | The plan of a new goal, or a material change of an approved plan | The CTO | Do not start it |
 | A product decision or a trade-off that nothing covers | The CTO | Take the default of your question when it is easy to undo. If it is not, wait |
 | An action in [Standing consents](#standing-consents) | You, inside its limits | Do not ask |
