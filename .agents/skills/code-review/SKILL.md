@@ -116,10 +116,12 @@ A blocker or should-fix finding names three things in the fields of the answer, 
 
 These have no such actor or effect, so they are at most a nit:
 
-- A person who configures or runs their own installation, and who only harms that installation. A secret of that person that the code sends to a party for which they did not give it is a finding.
+- A person who configures or runs their own installation, and who only harms that installation. When the code sends a secret of that person to a party that the person did not choose, it is a finding.
 - A defect that no actor can cause or use: a failed cleanup, a missing log line, a race between trusted steps, a workflow that does not start. The Spec critic reports wrong behavior. When code of a less trusted writer is still active in the defect (for example, a job of a repository that outlives its lock), it is a finding. A control that lets the work go on when the control itself fails or gets no answer (it fails open) is a finding too: the actor is who the control must stop.
 - An actor who can only slow or stop their own run, or a tool that only this team runs. These are effects: to slow or stop a service that customers share, to get past a limit that protects other people, and to make or change data that a person or a gate relies on, in a tool of this team too.
 - Text that describes a control wrongly, when no agent follows it as an instruction and the control itself is unchanged.
+
+A line of `## Decisions` closes a Security finding when the CTO's words say that the finding is wrong or not a risk. When the words accept a real risk, keep the finding: only an entry of the risk register covers it.
 
 A check that `factory check` runs on the agent host is not a CI job. Branch code on that host already runs as the user of the login keychain. It can read each key that the host gives that user with no prompt. A local check can give such a key to the code of the checkout on that host. When the provider caps the spend of that key and limits it to a test scope, the check keeps the same trust. It is not a finding. Examples are a model key for evals and the org key of a local test stack.
 

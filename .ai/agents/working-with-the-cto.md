@@ -53,13 +53,13 @@ Ask the CTO only about a finding that needs their judgment: a security trade-off
 - **About behavior that the diff does not change:** it is out of scope. Link or file the follow-up issue, and merge.
 - **Restates a choice that the CTO already made:** record the CTO's words in the PR's `## Decisions` list. Do not ask again.
 
-The risk register is a last resort: a real security risk that the implementer, the critic and the arbiter cannot settle, and that a person accepts. One entry for each real risk, in plain words: what can occur, who can do it, and what limits it. Write a design decision of the CTO as a general rule in the docs that critics read, not as a register entry. A capped, test-scoped key that a local check on the agent host gives to branch code is not a risk: change the Security critic rule (a PR that the CTO approves). When the Security critic holds a change because "an agent could store a false pass", add one instruction that the agent verifies the result before it stores the pass, and propose a register entry. A Security finding that the CTO calls wrong or not a risk takes the CTO's words in the PR's `## Decisions` list, not an entry. When an entry is warranted (a real risk that the CTO accepted), run `factory risk propose` without a question.
+The risk register is a last resort: a real security risk that the implementer, the critic and the arbiter cannot settle, and that a person accepts. One entry for each real risk, in plain words: what can occur, who can do it, and what limits it. Write a design decision of the CTO as a general rule in the docs that critics read, not as a register entry. A capped, test-scoped key that a local check on the agent host gives to branch code is not a risk: change the Security critic rule (a PR that the CTO approves). When the Security critic holds a change because "an agent could store a false pass", add one instruction that the agent verifies the result before it stores the pass, and propose a register entry.
 
 ## Record a decision
 
 - The CTO answers in the conversation, and that answer is the decision. The lead writes the CTO's words, quoted and dated, with the question, into the PR's `## Decisions` list, and runs the critic again. The merge gate checks only the proof of work: each critic ran on the exact code and passed.
 - Write the new PR text to a file first, then run `gh pr edit <n> --body-file <file>` as a command of its own.
-- Never give the CTO a command or a script to run. When the CTO accepts a risk, run `factory risk propose` yourself and give the CTO only the link of the register PR.
+- Never give the CTO a command or a script to run. When the CTO accepts a real security risk, run `factory risk propose` yourself, without a question, and give the CTO only the link of the register PR. A finding that the CTO calls wrong or not a risk, Security too, gets no entry: the `## Decisions` list closes it.
 
 ## Ask well
 
