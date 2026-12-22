@@ -80,7 +80,11 @@ const imageInputs = (name) =>
   images
     .find(({ image }) => image === name)
     .inputs.map((path) =>
-      statSync(join(root, path)).isDirectory() ? `${path}/**` : path,
+      // The base code lists the tree of a PR (Merge gate base listing), in
+      // which a path of this table can be gone.
+      statSync(join(root, path), { throwIfNoEntry: false })?.isDirectory()
+        ? `${path}/**`
+        : path,
     )
 
 // The Dockerfiles and the .dockerignore of the deploy and preview images:
@@ -447,11 +451,11 @@ const definitions = () => [
   // image. The key holds each file that the Dockerfile copies, the digest of
   // each base image (in the Dockerfile) and the platform of the Docker server;
   // the test ci-deploy-images checks both. The system packages (`apk`,
-  // `apt-get`) and the dependencies of a global install (`npm install -g`) have
-  // no lock, so they are not in the key: the deploy workflow builds each
-  // changed image again on `main`. The
-  // release and deploy images come only from the deploy workflows, never from
-  // this check.
+  // `apt-get`) and the dependencies of a global install (`npm install -g`,
+  // `composer global require`, `dart pub global activate`) have no lock, so
+  // they are not in the key: the deploy workflow builds each changed image
+  // again on `main`. The release and deploy images come only from the deploy
+  // workflows, never from this check.
   ...[
     // The layer cache of the Rust converter stage (Kingfisher and vectorscan,
     // ADR-072), as for codesearch below.
@@ -539,9 +543,10 @@ const definitions = () => [
       inputs: [
         ...shared,
         file,
-        ...(context === "."
-          ? [".dockerignore", "tsconfig.json", "patches/**"]
-          : []),
+        // BuildKit reads this file in place of the .dockerignore of the
+        // context when it exists.
+        `${file}.dockerignore`,
+        ...(context === "." ? [".dockerignore"] : []),
         ...reads,
       ],
       programs: ["container-platform"],

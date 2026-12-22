@@ -146,6 +146,9 @@ test("the manifest matches its schema and lists each check of each family", asyn
       assert.ok(
         (rust &&
           /(^|\/)(\.cargo\/\*\*|Cargo\.toml|Cargo\.lock)$/.test(input)) ||
+          // Also an ignore file of one Dockerfile, which BuildKit reads when
+          // someone adds it.
+          input === `${check.file}.dockerignore` ||
           existsSync(join(root, input.replace(/\/\*\*$/, ""))),
         `${check.lane}: ${input}`,
       )
