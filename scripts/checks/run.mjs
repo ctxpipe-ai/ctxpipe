@@ -99,6 +99,7 @@ try {
   }
   // Only the `converter` prerequisite of this run names the converter.
   delete process.env.CTXPIPE_CONVERT
+  delete process.env.CTXPIPE_CONVERT_TMP
   const missing = await prepare(
     selected.flatMap((check) => check.prerequisites ?? []),
     { CTXPIPE_CHECK_RUN: "1" },

@@ -416,6 +416,7 @@ esac`,
   for (const name of [
     "SKIP_CONVERTER_BUILD",
     "CTXPIPE_CONVERT",
+    "CTXPIPE_CONVERT_TMP",
     "CTXPIPE_CHECK_RUN",
   ])
     delete env[name]
@@ -447,8 +448,9 @@ process.stdout.write("", () => process.exit())`,
   }
 }
 
-test("converter: on a Mac, the runner of the checks runs the Linux build in a container, which sees no folder of the host", async () => {
+test("converter: on a Mac, the runner of the checks runs the Linux build in a container, which sees one folder of the host", async () => {
   const { existsSync } = await import("node:fs")
+  const { join } = await import("node:path")
   const fixture = await converterFixture()
   try {
     // A variable that skips the build of the host does not skip the container.
@@ -456,12 +458,12 @@ test("converter: on a Mac, the runner of the checks runs the Linux build in a co
       `if (failed.size) throw new Error([...failed.values()].join())
 // The backend starts the converter with no environment.
 const start = spawnSync(converter, ["--format", "pdf"], { env: {}, encoding: "utf8" })
-console.log(JSON.stringify({ converter, start: start.stdout, skip: process.env.SKIP_CONVERTER_BUILD, flag: process.env.CTXPIPE_CHECK_RUN }))`,
+console.log(JSON.stringify({ converter, shared: process.env.CTXPIPE_CONVERT_TMP, start: start.stdout, skip: process.env.SKIP_CONVERTER_BUILD, flag: process.env.CTXPIPE_CHECK_RUN }))`,
       true,
       { SKIP_CONVERTER_BUILD: "1" },
     )
     assert.equal(result.status, 0, result.stderr)
-    const { converter, start, skip, flag } = JSON.parse(result.stdout)
+    const { converter, shared, start, skip, flag } = JSON.parse(result.stdout)
     const name = converter.split("/").at(-2)
     assert.equal(start, `unix:///fake.sock linux ${name} --format\n`)
     assert.equal(skip, "1")
@@ -478,13 +480,20 @@ console.log(JSON.stringify({ converter, start: start.stdout, skip: process.env.S
     assert.match(run, /--cpuset-cpus 0-3 /)
     assert.match(run, /--network none /)
     assert.match(run, /--user 65534:65534 /)
-    assert.doesNotMatch(run, / (-v|--volume|--mount)\b/)
+    // One folder of this run in the checkout, at the same path, and nothing
+    // else. The script is not in it.
+    assert.equal(shared, join(fixture.dir, ".ci-results", name))
+    assert.deepEqual(run.match(/ (-v|--volume|--mount)[ =]\S+/g), [
+      ` --volume ${shared}:${shared}`,
+    ])
+    assert.ok(!converter.startsWith(shared))
     // The container and the script end with the run, with no command for it.
     for (let tries = 0; !fixture.calls().includes("ended"); tries++) {
       assert.ok(tries < 100, "the container did not end")
       await new Promise((done) => setTimeout(done, 50))
     }
     assert.ok(!existsSync(converter))
+    assert.ok(!existsSync(shared))
   } finally {
     fixture.remove()
   }

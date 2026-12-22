@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -93,11 +94,21 @@ async function startContainer() {
   // The script has a folder of its own for each run, and its random name is
   // also the name of the container: several runs can work at the same time.
   const scripts = mkdtempSync(join(tmpdir(), "ctxpipe-test-converter-"))
-  process.on("exit", () => rmSync(scripts, { recursive: true, force: true }))
   const name = basename(scripts)
-  // The container sees no folder of the host: the converter reads stdin and
-  // writes stdout. Its only writable folders are temporary: the scrubber keeps
-  // its compiled rules in the temporary folder that the backend names.
+  // The one folder that the container shares with the host, at the same path:
+  // a test that reads what the converter wrote puts it there
+  // (CTXPIPE_CONVERT_TMP). It is in the checkout, because Colima shares the
+  // home folder, but not the temporary folder of the host. The script is not
+  // in it, so the container cannot change the script.
+  const shared = join(root, ".ci-results", name)
+  mkdirSync(shared, { recursive: true })
+  process.on("exit", () => {
+    for (const path of [scripts, shared])
+      rmSync(path, { recursive: true, force: true })
+  })
+  // The container sees no other folder of the host: the converter reads stdin
+  // and writes stdout. Its other writable folders are its own: the scrubber
+  // keeps its compiled rules in the temporary folder that the backend names.
   // `cat` ends when this process ends, for any reason, because its stdin
   // ends. Then Docker removes the container. While it runs, the disk cleanup
   // of another run cannot remove the image.
@@ -113,7 +124,8 @@ async function startContainer() {
       name,
       "--label",
       `ai.ctxpipe.test=${process.env.CTXPIPE_TEST_OWNER || `${hostname()}/${process.pid}`}`,
-      // The CPUs of the CI runner. The converter starts a thread for each CPU
+      // The CPUs of the CI runner (`CPUs: 4` in the log of a test shard). The
+      // converter starts a thread for each CPU
       // that it sees, and with glibc the threads of 16 CPUs do not fit in its
       // memory limit: each PDF then fails. A CPU quota (`--cpus`) does not
       // change what it sees.
@@ -132,6 +144,8 @@ async function startContainer() {
         "--tmpfs",
         `${path}:mode=1777`,
       ]),
+      "--volume",
+      `${shared}:${shared}`,
       tag,
       "sh",
       "-c",
@@ -167,6 +181,7 @@ DOCKER_HOST=${quote(address)} exec ${quote(docker)} exec --interactive ${name} c
   )
   chmodSync(script, 0o555)
   process.env.CTXPIPE_CONVERT = script
+  process.env.CTXPIPE_CONVERT_TMP = shared
 }
 
 // The file converter of the knowledge plane (apps/backend/converter): the
