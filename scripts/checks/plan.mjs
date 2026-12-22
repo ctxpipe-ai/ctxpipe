@@ -313,14 +313,19 @@ export function combine(
       ({ id }) => chosen.has(id) && !selected.has(id),
     ),
   ]
-  const noLookup = added && !valid ? "no valid lookup record" : addedCause
+  const noLookup =
+    added && !valid
+      ? "no valid lookup of the added checks"
+      : valid && !lookup.shared
+        ? "the shared store did not answer the lookup of the added checks"
+        : addedCause
   return {
     ...llm,
     timingsMs: select.timingsMs,
     ...(noLookup && {
       notes: [
         ...llm.notes,
-        `llm job: ${noLookup}; each check that only the LLM stage selected runs`,
+        `llm job: ${noLookup}; the checks that only the LLM stage selected run`,
       ],
     }),
     cache: select.cache && {
@@ -328,14 +333,6 @@ export function combine(
       hits: joined("hits"),
       misses: joined("misses"),
       unkeyed: joined("unkeyed"),
-      // Absent when a lookup did not read the quarantine: then no pass
-      // carries (carryCause).
-      ...(valid &&
-        select.cache.quarantined && {
-          quarantined: lookup.quarantined && [
-            ...new Set([...select.cache.quarantined, ...lookup.quarantined]),
-          ],
-        }),
     },
   }
 }

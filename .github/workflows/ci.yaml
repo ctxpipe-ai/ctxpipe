@@ -2302,11 +2302,12 @@ jobs:
   # results). It runs only the selector release of the
   # select job, after it checks the pinned SHA-256 again, on a checkout
   # without credentials. It runs no package manager and no repository script.
-  # It makes no cache lookup of passes (the select job did that), so a check
-  # that only it selects runs. When it fails, the job fails, the plan keeps
+  # The select job looked up the passes of its own selection, so this job looks
+  # up only the passes of the checks that it adds. Such a check runs when it
+  # has no pass or when that lookup fails. When the stage fails, the job fails, the plan keeps
   # the deterministic selection, and the gate fails with the cause (ADR-064).
   merge-gate-llm:
-    timeout-minutes: 5
+    timeout-minutes: 8
     name: Merge gate LLM selection
     needs: [merge-gate-manifest, merge-gate-select]
     # !cancelled(): the Nightly change job is skipped on a PR (see the select job).

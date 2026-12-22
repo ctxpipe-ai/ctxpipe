@@ -255,14 +255,27 @@ test("without a valid lookup of the LLM job, each check that only the LLM stage 
     { ...addedLookup(), selected: "all" },
   ])
     assert.ok(withAdded(lookup).ran.includes(omitted))
-  const planned = withAdded(undefined, {
-    files: { "added-lookup-cause.txt": "the lookup did not finish" },
+  // A note of the plan says why.
+  const offline = addedLookup({
+    shared: false,
+    hits: [],
+    misses: [{ id: omitted, key: key(9), mode: "traced" }],
   })
-  assert.ok(
-    planned.selection.notes.some((note) =>
-      note.includes("the lookup did not finish"),
-    ),
-  )
+  for (const [lookup, files, cause] of [
+    [
+      undefined,
+      { "added-lookup-cause.txt": "the lookup did not finish" },
+      "the lookup did not finish",
+    ],
+    [{ ...addedLookup(), cache: undefined }, {}, "no valid lookup"],
+    [offline, {}, "the shared store did not answer"],
+  ])
+    assert.ok(
+      withAdded(lookup, { files }).selection.notes.some((note) =>
+        note.includes(cause),
+      ),
+      cause,
+    )
 })
 
 test("a check that only the LLM stage selected takes no pass that the pin refuses or that the quarantine holds", () => {
