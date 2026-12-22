@@ -1512,13 +1512,17 @@ describe("memory/judge route of one login in many Claude Code processes (CTX-226
     })
     writeFileSync(
       t.answer,
-      line({ id: "m1", class: "none", quote: "", rule: "" }),
+      [
+        line({ id: "m1", class: "none", quote: "", rule: "" }),
+        line({ id: "m2", class: "none", quote: "", rule: "" }),
+      ].join("\n"),
     )
     idle(files.events)
     await runJudge({ host: "claude", sessionId: "s-r", cwd: t.repo })
     expect(readFileSync(t.calls, "utf8")).toContain(
       "We never use sleep retries",
     )
+    expect(judgeFailures(t.repo)).toEqual([])
   }, 30_000)
 })
 
