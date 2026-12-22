@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
 
+import { bootstrapWorkspace } from "@tanstack/ai-sandbox"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { closeDb, initDb } from "../../db/client.js"
@@ -23,6 +24,7 @@ import {
 import { openRunVault } from "./agent-vault.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import { nitroChannel } from "./nitro-channel.js"
+import { conversationSandboxWorkspace } from "./tanstack-workspace-chat.js"
 
 /*
  * The channel of a Nitro session through a real Agent Vault, with the
@@ -44,7 +46,7 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
   afterAll(() => closeDb())
 
   it(
-    "runs commands as root and as node with the task's capabilities, kills a process group, runs the ingest prepare step, reaches a loopback port, refuses the internal hop through the proxy, and passes a poll held for 120 s",
+    "runs commands as root and as node with the task's capabilities, kills a process group, runs the ingest prepare step, reaches a loopback port, gives OpenCode the model of the chat setup, refuses the internal hop through the proxy, and passes a poll held for 120 s",
     { timeout: 420_000 },
     async () => {
       const port = await freePort()
@@ -161,6 +163,34 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
           )
           expect(await answer.text()).toBe("pong /event?x=1")
           await server.kill("SIGKILL")
+
+          // The setup of a chat: OpenCode finds the model in the config that
+          // the setup wrote.
+          const chat = channel.handle(sessionId, { user: "node" })
+          await chat.process.exec(
+            "git init -q -b main /tmp/src && cd /tmp/src && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init",
+          )
+          await bootstrapWorkspace(
+            chat,
+            conversationSandboxWorkspace({
+              isolation: "nitro",
+              input: {
+                conversationId: "conv_native",
+                orgId: "org_native",
+                workspaceId: "ws_native",
+                prompt: "prepare",
+                desiredSha: "HEAD",
+                defaultBranch: "main",
+                writeStatus: "read_only",
+              },
+              cloneToken: "",
+              desiredUrl: "/tmp/src",
+              proxyUrl: "http://127.0.0.1:9/model",
+              modelBase: "openai.gpt-oss-120b-1:0",
+            }),
+          )
+          const models = await chat.process.exec("opencode models ctxpipe")
+          expect(models.stdout.trim()).toBe("ctxpipe/openai.gpt-oss-120b-1:0")
 
           // The internal hop through the proxy: no rule names its path, so
           // Agent Vault refuses it, with or without a token in the request.
