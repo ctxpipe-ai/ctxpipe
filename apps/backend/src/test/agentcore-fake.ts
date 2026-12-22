@@ -243,9 +243,8 @@ const SHIM_FILE = fileURLToPath(
 export async function startFakeAgentCore(qualifier?: string) {
   const root = mkdtempSync(join(tmpdir(), "agentcore-fake-"))
   // The shim is a plain ESM file of the sandbox image.
-  const { shim: makeShim } = await import(
-    "../../../../scripts/chat-sandbox/agentcore-shim.mjs"
-  )
+  const { shim: makeShim } =
+    await import("../../../../scripts/chat-sandbox/agentcore-shim.mjs")
   const shim = makeShim()
   const shimPort = await listen(shim.invocations)
   const socket = join(root, "blobs.sock")
