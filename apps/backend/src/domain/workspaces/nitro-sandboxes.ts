@@ -42,7 +42,6 @@ import {
   StopTaskCommand,
   type Task,
 } from "@aws-sdk/client-ecs"
-import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda"
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -58,7 +57,6 @@ import type {
   SandboxHandle,
   SandboxProvider,
 } from "@tanstack/ai-sandbox"
-import { z } from "zod"
 
 import {
   addPoolWait,
@@ -132,8 +130,7 @@ export type NitroTarget = {
     taskKey: string
   }) => Promise<string>
   /**
-   * After a failed start (a refusal of the preview start function at its
-   * cap of tasks, its throttle, a RunTask failure), this broker starts no
+   * After a failed start (a RunTask failure), this broker starts no
    * pool task until this time, so it does not try again in a tight loop.
    */
   startsPausedUntil: number
@@ -141,10 +138,9 @@ export type NitroTarget = {
 
 /**
  * The agent tasks of this deploy, from its settings. Throws when a setting
- * is missing, so a nitro deploy without them fails closed. A preview sets
- * `AGENT_SANDBOX_RUN_FUNCTION` (its start Lambda); hosted sets the capacity
- * provider, the subnet and the security group of its `RunTask` call. The
- * pool size is 1 when it is not set.
+ * is missing, so a nitro deploy without them fails closed: the capacity
+ * provider, the subnet and the security group of its `RunTask` call too.
+ * The pool size is 1 when it is not set.
  */
 export function nitroTarget(): NitroTarget {
   const env = process.env
@@ -169,7 +165,6 @@ export function nitroTarget(): NitroTarget {
     throwOnRequestTimeout: true,
   }
   const ecs = new ECSClient({ requestHandler })
-  const functionName = env.AGENT_SANDBOX_RUN_FUNCTION?.trim()
   return {
     ecs,
     // No SDK retry: a retried config write whose first answer was lost can
@@ -185,21 +180,14 @@ export function nitroTarget(): NitroTarget {
     taskFamily,
     poolSize,
     startsPausedUntil: 0,
-    startTask: functionName
-      ? lambdaStarter({
-          // A retry after a lost answer would start a second task with the
-          // same URLs.
-          lambda: new LambdaClient({ maxAttempts: 1 }),
-          functionName,
-        })
-      : runTaskStarter({
-          ecs,
-          cluster,
-          taskFamily,
-          capacityProvider: setting("AGENT_SANDBOX_CAPACITY_PROVIDER"),
-          subnet: setting("AGENT_SANDBOX_SUBNET"),
-          securityGroup: setting("AGENT_SANDBOX_SECURITY_GROUP"),
-        }),
+    startTask: runTaskStarter({
+      ecs,
+      cluster,
+      taskFamily,
+      capacityProvider: setting("AGENT_SANDBOX_CAPACITY_PROVIDER"),
+      subnet: setting("AGENT_SANDBOX_SUBNET"),
+      securityGroup: setting("AGENT_SANDBOX_SECURITY_GROUP"),
+    }),
   }
 }
 
@@ -227,7 +215,7 @@ const callLimit = () => ({ abortSignal: AbortSignal.timeout(10_000) })
 const VAULT_MARGIN_MS = 10 * 60_000
 
 /**
- * The run-task call of the hosted broker. The only overrides are the two
+ * The run-task call of the broker. The only overrides are the two
  * URLs in the env of the agent container: never a task role, an execution
  * role or a command. The task gets the security group of the agent
  * sessions and no other group, in the agent task subnet, with no public
@@ -286,40 +274,6 @@ function runTaskStarter(input: {
           .join(", ")}`,
       )
     return taskArn
-  }
-}
-
-/**
- * The start of a task on a preview: the broker runs unmerged code, so it
- * has no `ecs:RunTask` right. A fixed Lambda of the preview runs the task
- * with the fixed network settings, and its only input is the two URLs
- * (CTX-2087).
- */
-function lambdaStarter(input: {
-  lambda: LambdaClient
-  functionName: string
-}): NitroTarget["startTask"] {
-  return async ({ configUrl, startMarkerUrl }) => {
-    const response = await input.lambda.send(
-      new InvokeCommand({
-        FunctionName: input.functionName,
-        InvocationType: "RequestResponse",
-        Payload: JSON.stringify({ configUrl, startMarkerUrl }),
-      }),
-      // Long enough for a cold start and a RunTask; a stalled call must not
-      // stop the pool loop.
-      { abortSignal: AbortSignal.timeout(60_000) },
-    )
-    if (response.FunctionError)
-      throw new Error(
-        `The start function of the agent task failed: ${response.FunctionError}`,
-      )
-    const answer = z
-      .object({ taskArn: z.string().startsWith("arn:") })
-      .safeParse(JSON.parse(new TextDecoder().decode(response.Payload)))
-    if (!answer.success)
-      throw new Error("The start function of the agent task gave no task ARN")
-    return answer.data.taskArn
   }
 }
 

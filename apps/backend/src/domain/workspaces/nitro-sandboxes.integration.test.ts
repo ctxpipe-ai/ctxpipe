@@ -45,15 +45,11 @@ import runTaskAnswer from "./recordings/ecs/runtask.json" with { type: "json" }
  * The broker of the nitro provider against a real Postgres. msw answers ECS,
  * S3 (an object store in memory that keeps the `If-None-Match: *` rule of
  * S3, with the answers of a role that has `s3:ListBucket`, so a missing key
- * gives 404), the Lambda that starts a preview task, the container
- * credentials endpoint, and Agent Vault. The RunTask and DescribeTasks
+ * gives 404), the container credentials endpoint, and Agent Vault. The RunTask and DescribeTasks
  * answers are recorded from the index-run stack of ADR-081 (the same
  * platform and API), with the container and family names of the agent
  * task. The ListTasks answer is the recording of `packages/aws-cdk`, and
- * the S3 404 is recorded from S3. The answer of the start function is
- * written by hand and marked so: that function does not exist yet
- * (CTX-2087), and its body is the contract (CONTRACT section 8). A fake
- * session agent polls its config URL, puts its start marker and polls its
+ * the S3 404 is recorded from S3. A fake session agent polls its config URL, puts its start marker and polls its
  * channel, as the agent in the image does (CTX-2088).
  */
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
@@ -107,9 +103,8 @@ const ecs = {
 }
 let objects = new Map<string, string>()
 let configPuts: Array<{ key: string; ifNoneMatch: string | null }> = []
-let invokes: Array<Record<string, unknown>> = []
-/** How the next invokes of the start function fail. */
-let invokeFailures: Array<"cap" | "throttle"> = []
+/** The next RunTask calls that ECS answers with a failure and no task. */
+let runTaskFailures = 0
 let vaultsCreated: string[] = []
 /** The vaults that Agent Vault holds. */
 let vaults = new Set<string>()
@@ -234,6 +229,12 @@ useMswServer(
     const body = (await request.json()) as Record<string, unknown>
     if (action === "RunTask") {
       ecs.runTaskBodies.push(body)
+      // Written by hand: ECS places no task (no capacity).
+      if (runTaskFailures-- > 0)
+        return HttpResponse.json(
+          { failures: [{ reason: "RESOURCE:CPU" }], tasks: [] },
+          { headers: amzJson },
+        )
       const overrides = body.overrides as {
         containerOverrides: Array<{
           environment: Array<{ name: string; value: string }>
@@ -316,38 +317,6 @@ useMswServer(
       { status: 400 },
     )
   }),
-  http.post(
-    `https://lambda.${region}.amazonaws.com/2015-03-31/functions/:name/invocations`,
-    async ({ request }) => {
-      const payload = (await request.json()) as Record<string, string>
-      invokes.push(payload)
-      const failure = invokeFailures.shift()
-      // Written by hand: the refusal at the cap of tasks (a function error)
-      // and the throttle of reserved concurrency 1 (CONTRACT section 8).
-      if (failure === "cap")
-        return HttpResponse.json(
-          { errorType: "Error", errorMessage: "The preview has 4 agent tasks" },
-          { headers: { "X-Amz-Function-Error": "Unhandled" } },
-        )
-      if (failure === "throttle")
-        return HttpResponse.json(
-          {
-            Reason: "ReservedFunctionConcurrentInvocationLimitExceeded",
-            message: "Rate Exceeded.",
-          },
-          {
-            status: 429,
-            headers: { "x-amzn-errortype": "TooManyRequestsException" },
-          },
-        )
-      const task = startFakeTask({
-        AGENT_CONFIG_URL: payload.configUrl ?? "",
-        AGENT_START_MARKER_URL: payload.startMarkerUrl ?? "",
-      })
-      // Written by hand: the answer of the start function of CTX-2087.
-      return HttpResponse.json({ taskArn: task.arn })
-    },
-  ),
   http.put(`${s3Host}/*`, async ({ request }) => {
     const key = s3Key(request)
     const ifNoneMatch = request.headers.get("if-none-match")
@@ -634,8 +603,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     ecs.autoRun = true
     objects = new Map()
     configPuts = []
-    invokes = []
-    invokeFailures = []
+    runTaskFailures = 0
     vaultsCreated = []
     vaultsDeleted = []
     agentPolls = new Map()
@@ -678,7 +646,6 @@ describe("nitro sandbox provider (Postgres)", () => {
       "AWS_CONTAINER_CREDENTIALS_FULL_URI",
       "AWS_ENDPOINT_URL",
       "AWS_ENDPOINT_URL_S3",
-      "AGENT_SANDBOX_RUN_FUNCTION",
     ])
       vi.stubEnv(name, undefined)
   })
@@ -745,47 +712,23 @@ describe("nitro sandbox provider (Postgres)", () => {
     )
   })
 
-  it("starts a preview task through its start function, with only the two URLs", async () => {
-    vi.stubEnv("AGENT_SANDBOX_RUN_FUNCTION", "pr-1-agent-run")
-    for (const name of [
-      "AGENT_SANDBOX_CAPACITY_PROVIDER",
-      "AGENT_SANDBOX_SUBNET",
-      "AGENT_SANDBOX_SECURITY_GROUP",
-    ])
-      vi.stubEnv(name, undefined)
+  it("treats a RunTask that starts no task as a failed start, and pauses its starts", async () => {
+    runTaskFailures = 1
+    const target = nitroTarget()
 
-    await tickUntil(async () => (await readyRows()).length === 1)
+    await poolTick(target)
+    expect(ecs.runTaskBodies).toHaveLength(1)
+    expect(await rows()).toEqual([])
 
-    expect(ecs.runTaskBodies).toHaveLength(0)
-    const [row] = await rows()
-    expect(invokes).toEqual([
-      {
-        configUrl: expect.stringContaining(`/${row?.taskKey}/config.json?`),
-        startMarkerUrl: expect.stringContaining(`/${row?.taskKey}/start?`),
-      },
-    ])
-    expect(row?.taskArn).toBe([...ecs.tasks.keys()][0])
+    // No new try while the pause runs.
+    await poolTick(target)
+    expect(ecs.runTaskBodies).toHaveLength(1)
+
+    target.startsPausedUntil = 0
+    await poolTick(target)
+    expect(ecs.runTaskBodies).toHaveLength(2)
+    expect((await rows()).map((row) => row.state)).toEqual(["starting"])
   })
-
-  for (const failure of ["cap", "throttle"] as const)
-    it(`treats a ${failure} answer of the start function as a failed start, and pauses its starts`, async () => {
-      vi.stubEnv("AGENT_SANDBOX_RUN_FUNCTION", "pr-1-agent-run")
-      invokeFailures = [failure]
-      const target = nitroTarget()
-
-      await poolTick(target)
-      expect(invokes).toHaveLength(1)
-      expect(await rows()).toEqual([])
-
-      // No new try while the pause runs.
-      await poolTick(target)
-      expect(invokes).toHaveLength(1)
-
-      target.startsPausedUntil = 0
-      await poolTick(target)
-      expect(invokes).toHaveLength(2)
-      expect((await rows()).map((row) => row.state)).toEqual(["starting"])
-    })
 
   it("signs each pool task with credentials that it fetched for that task, for 5 hours", async () => {
     vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "2")
