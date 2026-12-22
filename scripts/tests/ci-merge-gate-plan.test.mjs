@@ -1544,11 +1544,19 @@ test("each job that runs checks of a changed family keeps one check when the LLM
   assert.deepEqual(earlier.definitions.kept.sort(), [backend, ui].sort())
   assert.deepEqual(ranOf(earlier), [ui])
   // No key holds the list script, so no stored pass proves the change.
-  const unproven = keep({
-    definitions: ["scripts/checks/lanes.mjs", "scripts/checks/list.mjs"],
-    hits: [hit(contract, "agent", 8), hit(other, "agent", 1)],
-  })
-  assert.deepEqual(ranOf(unproven).sort(), [other, ui].sort())
+  for (const hits of [
+    [hit(contract, "agent", 8)],
+    [hit(contract, "agent", 8), hit(other, "agent", 1)],
+  ])
+    assert.deepEqual(
+      ranOf(
+        keep({
+          definitions: ["scripts/checks/lanes.mjs", "scripts/checks/list.mjs"],
+          hits,
+        }),
+      ).sort(),
+      [other, ui].sort(),
+    )
   // A change of another family keeps nothing here.
   const storybook = keep({ definitions: ["scripts/checks/visual.mjs"] })
   assert.deepEqual(storybook.definitions.kept, [])
@@ -1583,8 +1591,7 @@ test("a check that starts a program without its platform in the key gets no stor
       ? { ...item, inputs: inputsOf }
       : item,
   )
-  const file = "apps/backend/src/convert.ts"
-  const freshOf = ({ builds, changed = [] }) =>
+  const freshOf = ({ builds, recorded = ["execs"] }) =>
     planOf({
       files: {
         "mode.json": {
@@ -1594,7 +1601,6 @@ test("a check that starts a program without its platform in the key gets no stor
         },
         "selection.json": {
           ...select,
-          changed,
           cache: {
             ...select.cache,
             hits: [
@@ -1613,9 +1619,13 @@ test("a check that starts a program without its platform in the key gets no stor
         "trace.json.gz": gzipSync(
           JSON.stringify({
             checks: [
-              { id: backend, cases: [{ durationMs: 1, execs: [output] }] },
-              { id: ui, cases: [{ durationMs: 1, lines: { [file]: [] } }] },
-            ].map((item) => ({ ...item, recorded: ["execs"] })),
+              {
+                id: backend,
+                cases: [{ durationMs: 1, execs: [output] }],
+                recorded: ["execs"],
+              },
+              { id: ui, cases: [{ durationMs: 1 }], recorded },
+            ],
           }),
         ),
       },
@@ -1629,12 +1639,9 @@ test("a check that starts a program without its platform in the key gets no stor
     freshOf({ builds: [{ ...native, inputs: ["apps/backend/other/**"] }] }),
     started,
   )
-  // The trace does not know what a changed file starts.
+  // The trace did not record which programs the UI check starts.
   assert.deepEqual(
-    freshOf({
-      builds: [portable],
-      changed: [{ path: file, kind: "modified" }],
-    }),
+    freshOf({ builds: [portable], recorded: ["mocks"] }),
     [...started, ui].sort(),
   )
 })

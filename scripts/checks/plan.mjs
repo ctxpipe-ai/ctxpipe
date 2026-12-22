@@ -296,15 +296,13 @@ export function definitionChanges(
     )
   })
   const traced = new Map(trace?.checks?.map((item) => [item.id, item]))
-  // The trace says which programs a check starts. When it did not record them,
-  // or the PR changed a file that the check executed, the inputs decide: the
-  // lane of each check that can start the program names its source.
+  // The trace of main says which programs a check starts, and so what its old
+  // key held. When it did not record them, the inputs decide: the lane of each
+  // check that can start the program names its source.
   const startsNarrower = (check) =>
     programs.some((build) => {
-      const { recorded, cases = [] } = traced.get(check.id) ?? {}
-      const executed = cases.flatMap((item) => Object.keys(item.lines ?? {}))
-      return recorded?.includes("execs") &&
-        !executed.some((path) => paths.has(path))
+      const { recorded, cases } = traced.get(check.id) ?? {}
+      return recorded?.includes("execs")
         ? cases.some((item) => item.execs?.includes(build.output))
         : check.family === "vitest" && covers(build.inputs, check.inputs)
     })
