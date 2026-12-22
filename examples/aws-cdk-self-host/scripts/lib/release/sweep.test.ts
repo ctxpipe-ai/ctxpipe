@@ -36,6 +36,7 @@ const tag = { key: "ctxpipe:release-test", value: "r1" }
 type Account = {
   stack?: string
   /** EC2 resources with their tag value (the run id). */
+  instances: { id: string; run?: string; profile: string; vpc: string }[]
   volumes: { id: string; run: string }[]
   snapshots: { id: string; volume: string; run: string }[]
   addresses: { id: string; run: string }[]
@@ -57,6 +58,7 @@ type Account = {
   logGroups: string[]
 }
 const empty = (): Account => ({
+  instances: [],
   volumes: [],
   snapshots: [],
   addresses: [],
@@ -125,7 +127,25 @@ const server = setupFetchMocks(
       xml(
         `<${action}Response xmlns="http://ec2.amazonaws.com/doc/2016-11-15/">${inner}</${action}Response>`,
       )
-    if (action === "DescribeInstances") return wrap("<reservationSet/>")
+    if (action === "DescribeInstances") {
+      const runs = filterValues(form, `tag:${tag.key}`)
+      const profiles = filterValues(form, "iam-instance-profile.arn")
+      const vpcs = filterValues(form, "vpc-id")
+      return wrap(
+        `<reservationSet>${account.instances
+          .filter(
+            (i) =>
+              runs?.includes(i.run ?? "") ||
+              profiles?.includes(`*:instance-profile/${i.profile}`) ||
+              vpcs?.includes(i.vpc),
+          )
+          .map(
+            (i) =>
+              `<item><instancesSet><item><instanceId>${i.id}</instanceId><instanceState><name>running</name></instanceState></item></instancesSet></item>`,
+          )
+          .join("")}</reservationSet>`,
+      )
+    }
     if (action === "DescribeVpcs") return wrap("<vpcSet/>")
     if (action === "DescribeVolumes")
       return wrap(
@@ -352,6 +372,7 @@ const inventory: StackInventory = {
   ],
   vpcIds: ["vpc-run"],
   ecsClusterArns: [],
+  instanceProfileNames: ["agents-run"],
 }
 const target = {
   tag,
@@ -372,6 +393,13 @@ describe("the leftover sweep", () => {
   test("names each leftover of the run, by its tag or by the stack's own ids, and nothing of another run", async () => {
     account = {
       ...empty(),
+      instances: [
+        // Found by the tag and by the profile, and named once.
+        { id: "i-host", run: "r1", profile: "agents-run", vpc: "vpc-run" },
+        // An instance of the agent tasks with no tag, in a VPC of the customer.
+        { id: "i-agents", profile: "agents-run", vpc: "vpc-other" },
+        { id: "i-other", run: "r2", profile: "agents-r2", vpc: "vpc-other" },
+      ],
       volumes: [{ id: "vol-other", run: "r2" }],
       snapshots: [
         { id: "snap-of-clickhouse", volume: "vol-clickhouse", run: "" },
@@ -434,6 +462,8 @@ describe("the leftover sweep", () => {
 
     expect((await sweep(clients, target)).sort()).toEqual(
       [
+        "EC2 instance: i-host (running)",
+        "EC2 instance: i-agents (running)",
         "EBS snapshot: snap-of-clickhouse (completed)",
         "EBS snapshot: snap-rolled-back (completed)",
         "Elastic IP: 203.0.113.9 (eipalloc-run)",

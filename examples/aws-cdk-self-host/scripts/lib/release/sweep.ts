@@ -49,6 +49,7 @@ import {
 } from "@aws-sdk/client-sesv2"
 
 import { errorName } from "../aws"
+import { LIVE_INSTANCE_STATES, stackInstances } from "../compute"
 import { volumeSnapshots } from "../knowledge-store"
 import type { StackInventory } from "../stack"
 
@@ -116,19 +117,25 @@ export async function sweep(
   }
 
   const ec2 = { client: clients.ec2 }
-  for (const instance of await all(
-    paginateDescribeInstances(ec2, {
-      Filters: [
-        tagFilter,
-        {
-          Name: "instance-state-name",
-          Values: ["pending", "running", "stopping", "stopped"],
-        },
-      ],
-    }),
-    (page) => page.Reservations?.flatMap((r) => r.Instances ?? []),
-  ))
-    left.push(`EC2 instance: ${instance.InstanceId} (${instance.State?.Name})`)
+  const instances = new Set<string>()
+  for (const instance of [
+    ...(await all(
+      paginateDescribeInstances(ec2, {
+        Filters: [
+          tagFilter,
+          { Name: "instance-state-name", Values: LIVE_INSTANCE_STATES },
+        ],
+      }),
+      (page) => page.Reservations?.flatMap((r) => r.Instances ?? []),
+    )),
+    // The instances that ECS starts for the agent tasks, with or without
+    // the tag.
+    ...(await stackInstances(clients.ec2, inventory)),
+  ])
+    instances.add(
+      `EC2 instance: ${instance.InstanceId} (${instance.State?.Name})`,
+    )
+  left.push(...instances)
 
   const volumes = new Set<string>()
   for (const filter of [
