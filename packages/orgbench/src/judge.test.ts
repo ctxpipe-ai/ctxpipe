@@ -58,7 +58,7 @@ describe("the claims rubric of the judge panel", () => {
   const bodies: string[] = []
   const providers: { model: string; provider: unknown }[] = []
   const verdicts: Record<string, string[]> = {
-    "anthropic/claude-sonnet-5.5": ["full", "none"],
+    "anthropic/claude-sonnet-5.6": ["full", "none"],
     "openai/gpt-6.1-terra": ["full", "partial"],
     "google/gemini-3.8-flash": ["partial", "partial"],
   }
@@ -289,8 +289,8 @@ describe("the claims rubric of the judge panel", () => {
     ])
     expect(asked).toHaveLength(1)
     expect(asked[0]?.key).toBe("direct-key")
-    expect(asked[0]?.body.model).toBe("claude-sonnet-5-5")
-    // Structured outputs, and no forced tool: Sonnet 5.5 refuses one. They
+    expect(asked[0]?.body.model).toBe("claude-sonnet-5-6")
+    // Structured outputs, and no forced tool: Sonnet 5.6 refuses one. They
     // also refuse `minimum` and `maximum` as a key of the schema.
     expect(asked[0]?.body).not.toHaveProperty("tool_choice")
     const format = JSON.stringify(asked[0]?.body.output_config)
@@ -315,7 +315,7 @@ describe("the claims rubric of the judge panel", () => {
       )
       await expect(
         client.model.askJson({
-          model: "anthropic/claude-sonnet-5.5",
+          model: "anthropic/claude-sonnet-5.6",
           content: "So.",
           schema: z.object({}),
           name: "test",
