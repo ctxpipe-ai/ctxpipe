@@ -262,7 +262,7 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
         /^\.github\/actions\//,
         /^\.github\/merge-gate\.json$/,
         /^scripts\/checks\/(?:schema\/[^/]+\.json|prerequisites\/[^/]+\.mjs|[^/]+\.(?:mjs|json))$/,
-        /^scripts\/ci\/(?:vitest-launch|test-suite|prerequisites|storybook-play|check-pins)\.mjs$/,
+        /^scripts\/ci\/(?:vitest-launch|test-suite|prerequisites|storybook-play|check-pins|deploy-images)\.mjs$/,
         /^scripts\/ci\/(?!(?:module-scope-values-baseline|page-story-exemptions|component-descriptions-allowlist)\.json$)[^/]+\.json$/,
         /^\.npmrc$/,
         /^patches\//,
