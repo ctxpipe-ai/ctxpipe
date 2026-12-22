@@ -16,7 +16,7 @@ Operator (or hosted ctxpipe) owns one OAuth app for Linear/Notion. PagerDuty fol
 
 Linear: teams/projects/documents/initiatives + descendants under `linear/` as flat `…/<slug>--<id>.md` files. GitHub PRs/commits stay reference-only. File uploads and explicit embedded media follow [the shared asset contract](assets.md); link-only attachment records remain links.
 
-Notion: pages as Markdown; databases as `index.md` + `table.csv` + `rows/<row>/index.md` (lesson: Notion database mirror contract). Incremental sync remirrors the affected top-level scoped resource.
+Notion: pages as Markdown; databases as `index.md` + `table.csv` + `rows/<row>/index.md` ([connector rules](../../../../apps/backend/docs/connectors.md): Notion database mirror contract). Incremental sync remirrors the affected top-level scoped resource.
 
 PagerDuty (ADR-034): selected services in `pagerduty/config.yaml`; one Markdown file per in-scope incident. v3 webhook HMAC is verified then bound to the one connection whose stored secret matches.
 

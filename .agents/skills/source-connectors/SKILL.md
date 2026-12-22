@@ -34,7 +34,7 @@ MCP is not a source connector. Query-time provider MCP can complement capture; i
 
 ## 2. Thin control plane
 
-One `connections` row (`con_*`, `type = <slug>`). **`connections.config` jsonb** holds identity, encrypted secrets, and repo binding (`repositoryId`, `branch`, `enabled`, setup phase / pending config PR metadata). Read/write config only through a colocated Zod schema in `apps/backend/src/lib/connection-config.ts` (lesson: `connections.config` JSONB).
+One `connections` row (`con_*`, `type = <slug>`). **`connections.config` jsonb** holds identity, encrypted secrets, and repo binding (`repositoryId`, `branch`, `enabled`, setup phase / pending config PR metadata). Read/write config only through a colocated Zod schema in `apps/backend/src/lib/connection-config.ts` ([connector rules](../../../apps/backend/docs/connectors.md): `connections.config`).
 
 Keep in git or OpenWorkflow, not Postgres:
 
@@ -81,7 +81,7 @@ Hosted and self-host run the **same** routes. Difference: who creates the provid
 - Callbacks and Event URLs are on **this** deployment’s `AUTH_BASE_URL` (e.g. `/api/v1/integrations/<slug>/callback`, `/api/v1/webhook/<slug>`). Derive redirect URI from `AUTH_BASE_URL`; optional `*_REDIRECT_URI` only when the public URL differs.
 - One Event URL per deployment app; route to a connection by workspace/team id in the payload. Per-connection webhook paths only when the provider app itself is per-connection (GitHub App on the connection row).
 - Per-org provider apps only when sharing one app would cross tenants (Atlassian 3LO on the Forge row — ADR-019). Still processed on this deployment.
-- OAuth start/callback: expiring signed `state` binds `userId` + `orgId` (and `connectionId` when needed). PKCE when the provider’s code flow supports it (Atlassian, PagerDuty). Store the PKCE verifier in an HttpOnly cookie (or short-lived server record), never in readable `state`. Popup completion: tiny same-origin HTML relay + `localStorage` (lesson: Connector OAuth popup completion). Secrets never go in `state`.
+- OAuth start/callback: expiring signed `state` binds `userId` + `orgId` (and `connectionId` when needed). PKCE when the provider’s code flow supports it (Atlassian, PagerDuty). Store the PKCE verifier in an HttpOnly cookie (or short-lived server record), never in readable `state`. Popup completion: tiny same-origin HTML relay + `localStorage` ([connector rules](../../../apps/backend/docs/connectors.md): Connector OAuth popup completion). Secrets never go in `state`.
 - Signed webhooks: verify raw body + timestamp; ACK after OpenWorkflow enqueue. Skip events unless setup is live (no dirty-entity buffer). Failed enqueue → 5xx so the provider retries.
 
 **Self-host data boundary (hard):** customer tokens, webhooks, and source bytes stay on the customer’s deployment. No ctxpipe-SaaS proxy, relay, gateway, webhook forwarder, or “use our hosted OAuth app from your self-host”. Hosted ctxpipe is one deployment; a self-host install is another.
