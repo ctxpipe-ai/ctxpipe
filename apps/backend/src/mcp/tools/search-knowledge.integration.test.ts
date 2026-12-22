@@ -452,7 +452,7 @@ describe("search_knowledge through the MCP client", () => {
   it("gives the best hit the full passage at the cap of a chunk", async () => {
     // One paragraph with the heading: 2,048 characters, the cap.
     const heading = "# Handbook 0\n\n"
-    const text = "handbook word ".repeat(200).slice(0, 2_047 - heading.length)
+    const text = "handbook word ".repeat(200).slice(0, 2_048 - heading.length)
     await seedPlaneUnits(
       workspaceId,
       Array.from({ length: 6 }, (_, index) => ({

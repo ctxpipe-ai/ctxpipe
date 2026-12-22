@@ -200,7 +200,10 @@ export function documentChunks(unit: {
  */
 export function chunkSection(text: string, title: string | null): string {
   const end = text.indexOf("\n\n")
-  return title && end >= 0 && text.startsWith(title)
+  const context = text.slice(0, Math.max(0, end))
+  // The stored title of a file with no title is its file name, which no
+  // chunk starts with: a paragraph that starts with that word stays.
+  return title && (context === title || context.startsWith(`${title} > `))
     ? text.slice(end + 2)
     : text
 }
