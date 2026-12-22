@@ -347,7 +347,7 @@ test("a signal reaches the process group of a command, and a cancel stops an HTT
   }
 })
 
-test("the agent sends at most 10,000 events in one POST, and ends when the channel refuses a request with 400", async () => {
+test("the agent sends at most 1,000 events in one POST, and ends when the channel refuses a request with 400", async () => {
   const s3 = await fakeBucket()
   const channel = await fakeChannel("t")
   const proxy = await fakeProxy("s", "t")
@@ -373,7 +373,7 @@ test("the agent sends at most 10,000 events in one POST, and ends when the chann
     assert.equal(await exited, EXIT.ok)
     const batches = channel.channel.bodies.filter((body) => !body.wait)
     assert.ok(batches.length >= 2)
-    assert.ok(batches.every((body) => body.events.length <= 10_000))
+    assert.ok(batches.every((body) => body.events.length <= 1_000))
   } finally {
     s3.close()
     channel.close()
