@@ -101,7 +101,7 @@ describe("Slack OAuth client", () => {
         new Response(
           JSON.stringify({
             ok: true,
-            team_id: "T_TRU",
+            team_id: "T_ACME",
             user_id: "U_BOT",
             bot_id: "B_BOT",
           }),
@@ -118,11 +118,11 @@ describe("Slack OAuth client", () => {
     await expect(
       verifySlackInstallation({
         connection: {
-          id: "con_tru",
-          orgId: "org_tru",
+          id: "con_acme",
+          orgId: "org_acme",
           botTokenEnc: "unused",
-          teamId: "T_TRU",
-          teamName: "Tru Rec",
+          teamId: "T_ACME",
+          teamName: "Acme",
           botUserId: "U_BOT",
           botHandle: "ctxpipe",
           appId: "A_CTXPIPE",
@@ -139,9 +139,9 @@ describe("Slack OAuth client", () => {
       }),
     ).resolves.toEqual({
       appId: "A_CTXPIPE",
-      storedTeamId: "T_TRU",
+      storedTeamId: "T_ACME",
       storedBotUserId: "U_BOT",
-      reportedTeamId: "T_TRU",
+      reportedTeamId: "T_ACME",
       reportedBotUserId: "U_BOT",
       botId: "B_BOT",
       grantedScopes: ["app_mentions:read", "channels:history", "chat:write"],
