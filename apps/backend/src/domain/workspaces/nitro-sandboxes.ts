@@ -235,8 +235,6 @@ const HANDOFF_MS = 30_000
  * included, so a stalled call never holds back a sweep.
  */
 const callLimit = () => ({ abortSignal: AbortSignal.timeout(10_000) })
-/** The session vault outlives the 8-hour end of its session by this much. */
-const VAULT_MARGIN_MS = 10 * 60_000
 
 /**
  * The run-task call of the hosted broker. The only overrides are the two
@@ -582,7 +580,6 @@ export async function openSession(
     const vault = await openRunVault({
       access: services.vaultAccess,
       runKey,
-      ttlSeconds: (AGENT_SESSION_MAX_MS + VAULT_MARGIN_MS) / 1000,
       rules: [],
       unmatchedHosts: "deny",
     })

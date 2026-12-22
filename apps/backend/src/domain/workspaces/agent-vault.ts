@@ -18,7 +18,7 @@ import type { SandboxCredentialRule } from "./sandbox-credential-rules.js"
 
 /**
  * Agent Vault (Infisical, open source) adds the credentials of Docker
- * sandboxes in flight. A sandbox gets only a proxy session; the vault of its
+ * sandboxes in flight. A sandbox gets only a proxy token; the vault of its
  * run holds each credential and the rule that adds it. The deployment runs
  * Agent Vault and generates its owner password; the backend registers the
  * owner while the instance has none, and logs in after that.
@@ -116,7 +116,7 @@ export type RunVault = {
   /** The proxy's CA certificate (public), for {@link SANDBOX_PROXY_CA_PATH}. */
   caPem: string
   addRules: (rules: RunVaultRule[]) => Promise<void>
-  /** Delete the vault; its session stops at once. Never throws. */
+  /** Delete the vault and its proxy token, which stops at once. Never throws. */
   close: () => Promise<void>
 }
 
@@ -503,7 +503,71 @@ async function writeRunVaultRules(
 }
 
 /**
- * Create the run's vault with `rules` and a proxy session for the sandbox.
+ * The proxy token of a run vault: the token of an agent with the vault's
+ * name, whose only grant is that vault. Agent Vault counts its proxy limits
+ * for each agent and vault, so each run has its own share. The token has no
+ * expiry: {@link deleteRunVault} ends it.
+ */
+async function createProxyToken(
+  access: AgentVaultAccess,
+  name: string,
+): Promise<string> {
+  return asOwner(access, async (_client, token) => {
+    // A retry of the same run gets a new agent on its vault.
+    await deleteAgent(access, token, name)
+    const response = await avFetch(access, "/v1/agents", {
+      method: "POST",
+      token,
+      body: { name, vaults: [{ vault_name: name, vault_role: "proxy" }] },
+    })
+    const created = response.body.av_agent_token
+    if (!response.ok || typeof created !== "string")
+      throw requestFailed("Creating the proxy token failed", response)
+    return created
+  })
+}
+
+async function deleteAgent(
+  access: AgentVaultAccess,
+  token: string,
+  name: string,
+): Promise<void> {
+  const response = await avFetch(
+    access,
+    `/v1/agents/${encodeURIComponent(name)}/delete`,
+    { method: "POST", token, body: {} },
+  )
+  if (!response.ok && response.status !== 404)
+    throw requestFailed("Deleting a proxy token failed", response)
+}
+
+/** An error with the status and the code that {@link needsLogin} reads. */
+function requestFailed(message: string, response: AvResponse): Error {
+  return Object.assign(new Error(`${message} (${response.status})`), {
+    status: response.status,
+    code: response.body.error,
+  })
+}
+
+/** The TLS proxy of the instance: its URL for the sandboxes, and its CA. */
+async function proxyInfo(
+  access: AgentVaultAccess,
+): Promise<{ url: URL; caPem: string }> {
+  const response = await boundedFetch(`${access.address}/v1/mitm/ca.pem`)
+  const port = response.headers.get("X-MITM-Port")
+  if (!response.ok || !port)
+    throw new AgentVaultUnavailableError(
+      "Agent Vault has no TLS proxy (MITM is off)",
+    )
+  const scheme = response.headers.get("X-MITM-TLS") === "1" ? "https" : "http"
+  return {
+    url: new URL(`${scheme}://${await proxyHost(access)}:${port}`),
+    caPem: await response.text(),
+  }
+}
+
+/**
+ * Create the run's vault with `rules` and a proxy token for the sandbox.
  * Throws {@link AgentVaultUnavailableError} when Agent Vault does not answer.
  *
  * `unmatchedHosts` is what the proxy does with a request that no rule
@@ -516,7 +580,6 @@ async function writeRunVaultRules(
 export async function openRunVault(input: {
   access: AgentVaultAccess
   runKey: string
-  ttlSeconds: number
   rules: RunVaultRule[]
   unmatchedHosts?: "passthrough" | "deny"
 }): Promise<RunVault> {
@@ -527,7 +590,9 @@ export async function openRunVault(input: {
     )
   const checked = await hostedRules(access, input.rules)
   const name = runVaultName(input.runKey)
-  const proxyAt = await proxyHost(access)
+  const proxy = await proxyInfo(access).catch((error: unknown) => {
+    throw unavailable(error)
+  })
   const addRules = (rules: RunVaultRule[]) =>
     setRunVaultRules(access, input.runKey, rules)
   const close = async () => {
@@ -547,36 +612,29 @@ export async function openRunVault(input: {
     }
   })
   try {
-    // The policy and the rules are in place before the session exists.
+    // The policy and the rules are in place before the token exists.
     if (input.unmatchedHosts)
       await setUnmatchedHostPolicy(access, name, input.unmatchedHosts)
     await writeRunVaultRules(access, input.runKey, checked)
-    const session = await asOwner(access, async (client) =>
-      client.vault(name).sessions?.create({ ttlSeconds: input.ttlSeconds }),
+    proxy.url.username = encodeURIComponent(
+      await createProxyToken(access, name),
     )
-    if (!session?.containerConfig)
-      throw new AgentVaultUnavailableError(
-        "Agent Vault has no TLS proxy (MITM is off)",
-      )
-    const { containerConfig } = session
-    // The SDK names the proxy by the API's host; sandboxes dial `proxyAt` on
-    // the port Agent Vault reports.
-    const proxy = new URL(containerConfig.env.HTTPS_PROXY)
-    proxy.hostname = proxyAt
+    proxy.url.password = encodeURIComponent(name)
+    const proxyUrl = proxy.url.href.replace(/\/$/, "")
     const proxied = buildProxyEnv(
       {
-        ...containerConfig,
         env: {
-          ...containerConfig.env,
-          HTTPS_PROXY: proxy.href.replace(/\/$/, ""),
-          HTTP_PROXY: proxy.href.replace(/\/$/, ""),
+          HTTPS_PROXY: proxyUrl,
+          HTTP_PROXY: proxyUrl,
+          NO_PROXY: "localhost,127.0.0.1",
         },
+        caCertificate: proxy.caPem,
       },
       SANDBOX_PROXY_CA_PATH,
     )
     return {
       name,
-      caPem: containerConfig.caCertificate,
+      caPem: proxy.caPem,
       addRules,
       close,
       env: {
@@ -585,7 +643,7 @@ export async function openRunVault(input: {
         http_proxy: proxied.HTTP_PROXY ?? "",
         https_proxy: proxied.HTTPS_PROXY ?? "",
         no_proxy: proxied.NO_PROXY ?? "",
-        // Git sends the session in its first CONNECT. Its default
+        // Git sends the token in its first CONNECT. Its default
         // (`anyauth`) first sends a CONNECT with no credentials and gets a
         // 407. Agent Vault counts each 407 as a failure against the client
         // address, and refuses each CONNECT after 50 failures in 5 minutes
@@ -627,11 +685,16 @@ async function setUnmatchedHostPolicy(
   })
 }
 
+/**
+ * Delete a run vault and its proxy token. The token goes first: when this
+ * stops half way, the vault is still there, so the sweep finds it.
+ */
 export async function deleteRunVault(
   access: AgentVaultAccess,
   name: string,
 ): Promise<void> {
-  await asOwner(access, async (client) => {
+  await asOwner(access, async (client, token) => {
+    await deleteAgent(access, token, name)
     try {
       await client.deleteVault(name)
     } catch (error) {
@@ -651,11 +714,7 @@ export async function sweepRunVaults(
   try {
     const listed = await asOwner(access, async (_client, token) => {
       const response = await avFetch(access, "/v1/vaults", { token })
-      if (!response.ok)
-        throw Object.assign(new Error("Listing vaults failed"), {
-          status: response.status,
-          code: response.body.error,
-        })
+      if (!response.ok) throw requestFailed("Listing vaults failed", response)
       return response.body as {
         vaults?: Array<{ name: string; created_at: string }>
       }

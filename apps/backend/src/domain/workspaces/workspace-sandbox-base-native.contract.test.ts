@@ -31,13 +31,15 @@ import {
   getSandboxInstance,
 } from "../../models/workspaces.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
-import { startTestAgentVaultEnv } from "../../test/agent-vault-fixture.js"
+import {
+  PROXY_TOKEN_PREFIX,
+  startTestAgentVaultEnv,
+} from "../../test/agent-vault-fixture.js"
 import { contractImage } from "../../test/contract-images.js"
 import {
   CHAT_IMAGE,
   dockerChat,
   type Fixture,
-  PROXY_SESSION_PREFIX,
 } from "../../test/docker-workspace-base.js"
 import { withNativeChatFixture } from "../../test/native-chat-fixture.js"
 import { withTestLogger } from "../../test/with-test-logger.js"
@@ -405,11 +407,11 @@ it(
       })
       expect(await chat.build()).toBeNull()
 
-      // The clone went through the build's proxy session; the base holds it
+      // The clone went through the build's proxy token; the base holds it
       // nowhere.
       expect(
         JSON.stringify(await docker.getImage(image).inspect()),
-      ).not.toContain(PROXY_SESSION_PREFIX)
+      ).not.toContain(PROXY_TOKEN_PREFIX)
       const probe = await docker.createContainer({
         Image: image,
         User: "0:0",
@@ -425,9 +427,9 @@ it(
             "-c",
             'git -C /workspace config --list --show-origin; grep -rIlF -- "$NEEDLE" /workspace /home /root /etc /tmp /var/tmp 2>/dev/null; true',
           ],
-          { env: [`NEEDLE=${PROXY_SESSION_PREFIX}`] },
+          { env: [`NEEDLE=${PROXY_TOKEN_PREFIX}`] },
         )
-        expect(scan.output).not.toContain(PROXY_SESSION_PREFIX)
+        expect(scan.output).not.toContain(PROXY_TOKEN_PREFIX)
         expect(scan.output).not.toMatch(/^\/(workspace|home|root|etc|tmp|var)/m)
       } finally {
         await probe.remove({ force: true, v: true })
