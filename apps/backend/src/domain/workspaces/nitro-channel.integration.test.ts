@@ -17,6 +17,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { closeDb, getSystemDb, initDb } from "../../db/client.js"
 import { sandboxChannels } from "../../db/schema/sandbox-channels.js"
+import { OPENCODE_STEP_FINISH } from "../ingestion/ingest-opencode-usage.js"
+import {
+  nitroRootExec,
+  ROOT_STDOUT_MAX_BYTES,
+} from "../ingestion/ingest-root.js"
 import type { RunVaultRule } from "./agent-vault.js"
 import { nitroChannel } from "./nitro-channel.js"
 
@@ -286,6 +291,30 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect(stdout.bytes).toBeGreaterThan(64 * 1024 * 1024)
     expect(stdout).toEqual(expected(9_000_000))
     expect(stderr).toEqual(expected(1_000_000))
+  }, 120_000)
+
+  it("keeps the first 8 MiB and the usage line of an ingest root command that writes more than 64 MiB, and does not fail it", async () => {
+    const { sessionId } = await session()
+    const { process } = driver.handle(sessionId)
+    // This host has no `/workspace`, the default folder of a command.
+    const inWorkdir = {
+      ...process,
+      exec: (command: string) => process.exec(command, { cwd: workdir }),
+      spawn: (command: string) => process.spawn(command, { cwd: workdir }),
+    }
+    // 9,000,000 numbered lines (about 67.6 MiB), then a usage line.
+    const result = await nitroRootExec({ process: inWorkdir })(
+      `awk 'BEGIN { for (n = 1; n <= 9000000; n++) print n; print "{\\"type\\":\\"step_finish\\",\\"tokens\\":7}" }'`,
+    )
+    expect(result.exitCode).toBe(0)
+    expect(result.stdoutTruncated).toBe(true)
+    expect(result.stdout.startsWith("1\n2\n3\n")).toBe(true)
+    expect(
+      result.stdout.endsWith(`${OPENCODE_STEP_FINISH},"tokens":7}\n`),
+    ).toBe(true)
+    expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(
+      ROOT_STDOUT_MAX_BYTES + 64,
+    )
   }, 120_000)
 
   it("keeps the channel across held polls that end with no command", async () => {
