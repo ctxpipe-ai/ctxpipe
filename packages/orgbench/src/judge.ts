@@ -28,7 +28,7 @@ export type JudgeModel = {
 
 /** The judge panel: three model families (ADR-075 decision 8). */
 export const PANEL = [
-  "anthropic/claude-sonnet-5.5",
+  "anthropic/claude-sonnet-5.6",
   "openai/gpt-6.1-terra",
   "google/gemini-3.8-flash",
 ]
