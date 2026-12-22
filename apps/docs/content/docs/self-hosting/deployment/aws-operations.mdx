@@ -152,6 +152,13 @@ its commits, and the next message starts a new session from the git branch of
 the conversation. Changes that nobody committed are deleted. A session runs for
 at most 8 hours.
 
+### What an agent can reach
+
+An agent reaches only the hosts that ctxpipe allows: the git repositories of its
+session, the model proxy and its tools. This is the same as on hosted ctxpipe.
+It cannot install packages or call other sites; on Docker Compose, a chat agent
+can. Chat works without a GitHub connection, and with a private git server.
+
 ### Private git servers
 
 Ingestion can read a plain git repository on a git server inside your network
@@ -169,7 +176,7 @@ new CtxPipe(stack, "CtxPipe", {
 ```
 
 <Callout type="warn">
-  Agent Vault has one allowlist for all sessions, and a chat vault forwards each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server. Never add a whole subnet.
+  Agent Vault has one allowlist for all sessions. Add only the single host address of the git server. Never add a whole subnet.
 </Callout>
 
 Each entry must be an IPv4 address or CIDR. Synth rejects an entry with
@@ -178,12 +185,12 @@ Vault subnet. The first private subnet must have
 a route to that address, for example VPC peering or a transit gateway. The git
 server must accept connections from the Agent Vault subnet, which is the second
 half of `network.agentSubnetCidr` (`10.0.81.0/24` in a new VPC). Agent Vault
-connects to each TCP port of an entry, and to public hosts only on ports 80 and
-443. Thus a public git server or package registry on another port does not work. A change to the list replaces the Agent Vault task.
+connects to each TCP port of an entry, and to public git servers only on ports
+80 and 443. A change to the list replaces the Agent Vault task.
 
 In a VPC with a range that is not private, Agent Vault treats the internal hosts
-of that range as public. Then only their security groups keep chat agents away
-from ports 80 and 443.
+of that range as public. Then a plain git URL can name such a host on port 80 or
+443 with no entry in the allowlist, and only its security groups limit it.
 
 ### Sandbox resources
 

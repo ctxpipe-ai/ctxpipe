@@ -237,7 +237,7 @@ On other platforms, set them on the backend and the worker.
 | Variable | Description |
 |---|---|
 | `SANDBOX_PROVIDER` | `docker`, `nitro`, or `unsandboxed`. Docker Compose sets `docker`, and AWS CDK sets `nitro`. On another platform, set it to `docker`. Without a value, chat uses Docker, but the plain git rules then use the strict hosted rule: the self-host rule needs `docker`, or `nitro` with `CTXPIPE_SELF_HOST=true` (see below). If the Docker daemon does not answer, chat returns 503. The backend and worker images refuse `unsandboxed`: it is only for local development. |
-| `CTXPIPE_SELF_HOST` | `true` says that a customer runs this ctxpipe with `SANDBOX_PROVIDER=nitro`. AWS CDK sets it on the backend and the worker. Do not set it yourself. Only the exact value `true` counts, and it has an effect only with `nitro`: Docker is always self-host. With it, the product rules are those of Docker: chat needs no GitHub repository or connection, a chat agent can reach hosts that no rule names, and a plain git URL can be private or use `http://`. Without it, the strict rules of hosted ctxpipe apply. |
+| `CTXPIPE_SELF_HOST` | `true` says that a customer runs this ctxpipe with `SANDBOX_PROVIDER=nitro`. AWS CDK sets it on the backend and the worker. Do not set it yourself. Only the exact value `true` counts, and it has an effect only with `nitro`: Docker is always self-host. With it, chat needs no GitHub repository or connection, and a plain git URL can be private or use `http://`, as with Docker. An agent still reaches only the hosts that a rule names. Without it, the strict rules of hosted ctxpipe apply. |
 | `DOCKER_HOST` | Docker API address, for example `tcp://dind:2376`. If you do not set it, the backend uses the local Docker socket. |
 | `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` | Mutual TLS to the Docker API. Set `DOCKER_TLS_VERIFY=1`. `DOCKER_CERT_PATH` is a directory with `ca.pem`, `cert.pem`, and `key.pem`. |
 | `SANDBOX_CHAT_IMAGE` | Chat sandbox image on that daemon. The default is `ctxpipe-chat-sandbox:opencode-<version>`, which is in no registry. On other platforms, build `scripts/chat-sandbox` on that daemon, or use `ghcr.io/ctxpipe-ai/chat-sandbox:<backend commit SHA>`, a public image. Compose builds `ctxpipe-chat-sandbox:local`. AWS CDK does not set it. |
@@ -263,19 +263,13 @@ task when Agent Vault connects. This is also possible when the host
 resolved to a public address at the time when the backend wrote the rule.
 
 On a self-hosted deployment (`CTXPIPE_SELF_HOST=true`, which AWS CDK sets), one
-customer uses the backend, and the rules are those of Docker:
+customer uses the backend, and these rules apply:
 
 - A callback rule must name the backend's own callback name.
 - A plain git rule can name a private host and another port. Agent Vault
   connects to a private address only when the allowlist holds it.
-- A chat vault forwards each HTTP or HTTPS host that no rule names, with no
-  credential. An ingestion vault refuses it with a 403.
-
-Thus a chat agent can connect to each address in the allowlist. This includes
-the ports `3000`, `14330` and `32768`–`60999` of the backend and the worker. A
-credential protects these ports, not the network: the command channel needs the
-token of its session or a signature made with `AUTH_SECRET`, and a tool bridge
-needs its bearer token.
+- Each vault refuses each host that no rule names with a 403, as on hosted
+  ctxpipe. Thus a chat agent cannot install packages or call other sites.
 
 The rest of this section is for hosted ctxpipe. The backend uses the port to
 keep these rules away from the backend's ports:
