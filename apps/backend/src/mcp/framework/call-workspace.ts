@@ -188,8 +188,7 @@ export async function loadOrgRepositoryHandles(
 
 /**
  * The handles of the links of one Workspace, from the org-level `handles`,
- * and their stored URLs (`linkedUrls`). Two repositories of different hosts
- * can have the same handle, and never the same URL.
+ * and their stored URLs (`linkedUrls`).
  * `invalid` is true when a stored URL has no handle, because it does not
  * parse as a git address; the URL is left out and never echoed.
  */
