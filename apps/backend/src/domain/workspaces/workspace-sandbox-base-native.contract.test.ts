@@ -330,7 +330,10 @@ async function withDockerBases<T>(
     // Stubbed after the fixture sets its own provider, and restored before
     // the fixture restores its environment.
     vi.stubEnv("SANDBOX_PROVIDER", "docker")
-    vi.stubEnv("SANDBOX_CHAT_IMAGE", CHAT_IMAGE)
+    // The id, not the tag: the worktrees of a host share the tag, and a build
+    // in another one moves it during the test. Each base is then superseded.
+    const { Id } = await docker.getImage(CHAT_IMAGE).inspect()
+    vi.stubEnv("SANDBOX_CHAT_IMAGE", Id)
     try {
       return await withGitRemote(f.directory, async (remote) => {
         await withOrgDbContext(f.orgId, (db) =>
