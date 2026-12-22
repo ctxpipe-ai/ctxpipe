@@ -95,8 +95,7 @@ export function parseKnowledgeFile(input: {
   return {
     kind: "unit",
     unit,
-    fileChanges:
-      unit.kind === "PullRequest" ? pullRequestFileChanges(attributes) : [],
+    fileChanges: pullRequestFileChanges(unit.path, attributes),
     references: fileReferences({
       path: unit.path,
       kind: unit.kind ?? null,

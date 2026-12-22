@@ -7,7 +7,11 @@ import { GITHUB_PR_LIST_MAX } from "../../services/github/pull-request-mirror/ty
 import { githubRepositoryNameSchema } from "../workspace-sources/providers/github.js"
 import { normalizeValidityBound } from "./hydrate-phases.js"
 import { type HydrateClaim, sourcePathOf } from "./hydrate.js"
-import { WORKSPACE_LINK_SCHEME } from "./mirror-units.js"
+import {
+  githubMirrorRepository,
+  mirrorUnitKind,
+  WORKSPACE_LINK_SCHEME,
+} from "./mirror-units.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
 
 /**
@@ -222,10 +226,18 @@ export function mergedPullRequest(attributes: Record<string, unknown>): {
  * ends with a change of the empty path.
  */
 export function pullRequestFileChanges(
+  path: string,
   attributes: Record<string, unknown>,
 ): FileChange[] {
   const pull = mirroredPullRequest(attributes)
-  if (!pull) return []
+  // Any file can state the kind and the front matter of a pull request. Only
+  // a file of the mirror folder of that repository is one.
+  if (
+    !pull ||
+    mirrorUnitKind(path) !== "PullRequest" ||
+    githubMirrorRepository(path) !== pull.repositoryUrl
+  )
+    return []
   const time = (value: unknown) => {
     const text = value instanceof Date ? value.toISOString() : value
     const bound = typeof text === "string" ? normalizeValidityBound(text) : null

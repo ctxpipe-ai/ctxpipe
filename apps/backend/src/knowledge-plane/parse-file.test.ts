@@ -277,4 +277,31 @@ describe("parseKnowledgeFile", () => {
     expect(paths).toHaveLength(2_001)
     expect(paths?.at(-1)).toBe("")
   })
+
+  it("takes file changes only from the mirror file of a pull request of the same repository", () => {
+    const changesAt = (path: string) => {
+      const parsed = parse(
+        path,
+        `---\n${stringify({
+          kind: "PullRequest",
+          type: "pull_request",
+          repository: "acme/shop",
+          merged: true,
+          mergedAt: "2026-01-02T00:00:00Z",
+          files: [{ path: "a.ts", status: "modified" }],
+        })}---\n# A\n`,
+      )
+      return parsed.kind === "unit" ? parsed.fileChanges.length : null
+    }
+    expect(changesAt("github/pulls/acme/shop/1--1.md")).toBe(1)
+    // An old mirror folder has the mixed case of GitHub.
+    expect(changesAt("github/pulls/Acme/Shop/1--1.md")).toBe(1)
+    for (const path of [
+      "notes/pull.md",
+      "github/pulls/acme/web/1--1.md",
+      "github/pulls/acme/shop/notes/1--1.md",
+      "github/issues/acme/shop/1.md",
+    ])
+      expect(changesAt(path), path).toBe(0)
+  })
 })

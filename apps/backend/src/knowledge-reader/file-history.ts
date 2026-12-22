@@ -1,4 +1,4 @@
-import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
+import { githubMirrorRepository } from "../domain/workspaces/mirror-units.js"
 import { olderProjectionCode } from "../knowledge-plane/change-set.js"
 import {
   documentId,
@@ -133,7 +133,7 @@ export function fileHistoryReader(input: {
             passage: descriptionOf(textsOf.get(change.docKey) ?? []),
             linked: orderLinkedItems(
               (linked ?? []).filter((item) => {
-                const repository = mirroredRepository(item.path)
+                const repository = githubMirrorRepository(item.path)
                 return !repository || linkedRepositories.has(repository)
               }),
             ),
@@ -142,14 +142,6 @@ export function fileHistoryReader(input: {
       })
     },
   }
-}
-
-/** The repository URL of an issue or a pull request of the mirror, else null. */
-function mirroredRepository(path: string): string | null {
-  const name = /^github\/(?:issues|pulls)\/([^/]+\/[^/]+)\//i.exec(path)?.[1]
-  return name
-    ? normalizeWorkspaceRepositoryUrl(`https://github.com/${name}`)
-    : null
 }
 
 /**
