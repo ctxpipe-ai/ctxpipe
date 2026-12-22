@@ -38,8 +38,9 @@ The CTO already said yes to these actions. Do them without a question, and name 
 
 ## Merge
 
-- After `factory check` passed and the PR is open, run `gh pr merge <n> --squash --auto` once. GitHub merges the PR when its Merge gate is green and each needed approval is there (the CTO, 2026-12-22: "yes" to "may GitHub merge a PR by itself when it is approved and green"). `--auto` never replaces `factory check`: the agent host runs the checks, and the gate only verifies them.
-- Do not use `--auto` for a PR that the table gives to the CTO, or for a PR that must merge after another one. `gh pr merge <n> --disable-auto` stops it.
+- After `factory check` passed and the PR is open, run `gh pr merge <n> --squash --auto` once. GitHub merges the PR when its Merge gate is green (the CTO, 2026-12-22: "yes" to "may GitHub merge a PR by itself when it is approved and green"). `--auto` never replaces `factory check`: the agent host runs the checks, and the gate only verifies them.
+- GitHub does not ask for the approval of a code owner in this repository. Turn on `--auto` for a PR that changes a `CODEOWNERS` path only after a code owner approved it. A later push needs a new approval, so turn it off before you push.
+- Do not use `--auto` for a PR that waits for the CTO in the table, or for a PR that must merge after another one. `gh pr merge <n> --disable-auto` stops it.
 - A step after the merge (an install, the Linear issue) is still yours. Subscribe to the PR, and do the step when it merged.
 - Hold a merge only when its order is important, for example a cleanup migration that must wait for an earlier deploy. Say what you wait for, and merge when it is done.
 - Keep a change to a `CODEOWNERS` path or a guardrail in a small PR of its own. Never use `gh pr merge --admin`.
