@@ -113,6 +113,12 @@ async function startContainer() {
       name,
       "--label",
       `ai.ctxpipe.test=${process.env.CTXPIPE_TEST_OWNER || `${hostname()}/${process.pid}`}`,
+      // The CPUs of the CI runner. The converter starts a thread for each CPU
+      // that it sees, and with glibc the threads of 16 CPUs do not fit in its
+      // memory limit: each PDF then fails. A CPU quota (`--cpus`) does not
+      // change what it sees.
+      "--cpuset-cpus",
+      "0-3",
       "--network",
       "none",
       "--read-only",

@@ -473,6 +473,9 @@ console.log(JSON.stringify({ converter, start: start.stdout, skip: process.env.S
     const run = calls.find((call) => call.startsWith("docker run"))
     assert.match(run, new RegExp(`--name ${name} `))
     assert.match(run, /--label ai\.ctxpipe\.test=test-host\/7 /)
+    // As many CPUs as the CI runner: more threads do not fit in the memory
+    // limit of the converter.
+    assert.match(run, /--cpuset-cpus 0-3 /)
     assert.match(run, /--network none /)
     assert.match(run, /--user 65534:65534 /)
     assert.doesNotMatch(run, / (-v|--volume|--mount)\b/)
