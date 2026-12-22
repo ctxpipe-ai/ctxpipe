@@ -146,12 +146,12 @@ export async function checkServices(
   context: DoctorContext,
 ): Promise<CheckResult> {
   const resources = await context.stackResources()
-  const cluster = resources.find(
-    (r) => r.ResourceType === "AWS::ECS::Cluster",
-  )?.PhysicalResourceId
   const arns = resources
     .filter((r) => r.ResourceType === "AWS::ECS::Service")
     .flatMap((r) => (r.PhysicalResourceId ? [r.PhysicalResourceId] : []))
+  // The cluster of the services. The stack has a second one, which holds only
+  // the agent tasks. The ARN is arn:…:service/<cluster>/<service>.
+  const cluster = arns[0]?.split("/")[1]
   if (!cluster || arns.length === 0)
     return {
       id: "ecs.services",
@@ -217,47 +217,36 @@ export async function checkServices(
 }
 
 /**
- * The two EC2 hosts of the construct. Each host registers its private IP at
- * its Cloud Map name only after its own readiness probe (Docker over TLS for
- * the sandbox host, the ClickHouse answer for the knowledge store), with a
- * fixed instance id: keep `instanceId` equal to `DISCOVERY_INSTANCE_ID` of
- * `sandbox-host-construct.ts` and `knowledge-store-construct.ts` in
+ * The ClickHouse host registers its private IP at its Cloud Map name only
+ * after its own readiness probe, with a fixed instance id: keep `instanceId`
+ * equal to `DISCOVERY_INSTANCE_ID` of `knowledge-store-construct.ts` in
  * packages/aws-cdk.
  */
-const hosts = {
-  "sandbox.host": {
-    label: "sandbox host",
-    output: "SandboxHostAutoScalingGroupName",
-    discovery: "SandboxHostDiscovery",
-    instanceId: "sandbox-host",
-  },
-  "knowledge.store": {
-    label: "knowledge store",
-    output: "KnowledgeStoreAutoScalingGroupName",
-    discovery: "KnowledgeStoreDiscovery",
-    instanceId: "clickhouse-node",
-  },
+const host = {
+  label: "knowledge store",
+  output: "KnowledgeStoreAutoScalingGroupName",
+  discovery: "KnowledgeStoreDiscovery",
+  instanceId: "clickhouse-node",
 }
 
 /**
- * The host of the stack is ready now: the group has one instance, it is
- * `InService` and `Healthy`, and the Cloud Map name of the host has the IP
- * of that instance. The group of each host holds at most one instance, so
- * a second instance means that a replacement runs; and a replacement that
- * has not passed its readiness probe yet does not pass, because the name
- * still has the IP of the old host.
+ * The host of the knowledge store is ready now: the group has one instance,
+ * it is `InService` and `Healthy`, and the Cloud Map name of the host has the
+ * IP of that instance. The group holds at most one instance, so a second
+ * instance means that a replacement runs; and a replacement that has not
+ * passed its readiness probe yet does not pass, because the name still has
+ * the IP of the old host.
  */
-export async function checkHost(
+export async function checkKnowledgeStore(
   context: DoctorContext,
-  id: keyof typeof hosts,
   stack: Stack,
 ): Promise<CheckResult> {
-  const host = hosts[id]
+  const id = "knowledge.store"
   const group = stackOutput(stack, host.output)
   if (!group)
     return {
       id,
-      status: id === "sandbox.host" ? "skip" : "fail",
+      status: "fail",
       detail: `The stack has no output ${host.output}: it has no ${host.label}.`,
     }
   const found = await new AutoScalingClient(context.aws()).send(

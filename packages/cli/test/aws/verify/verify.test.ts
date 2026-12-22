@@ -37,8 +37,6 @@ import {
   queryError,
   recordedWorld,
   REGION,
-  SANDBOX,
-  SANDBOX_OUTPUT,
   VERIFIED_IDENTITY,
   withInstances,
   type World,
@@ -114,7 +112,6 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
       ["aws.credentials", "pass"],
       ["stack.status", "pass"],
       ["ecs.services", "pass"],
-      ["sandbox.host", "pass"],
       ["knowledge.store", "pass"],
       ["ses.admin", "pass"],
       ["target.status", "pass"],
@@ -460,7 +457,7 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
         body.Instances = []
       }),
     )
-    const result = await check("sandbox.host")
+    const result = await check("knowledge.store")
     expect(result.status).toBe("fail")
     expect(result.detail).toContain("the Cloud Map name has no address")
   })
@@ -474,19 +471,11 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
         editJson(a, (body) => {
           body.InstanceInformationList = []
         }),
-      SANDBOX.instance,
+      KNOWLEDGE.instance,
     )
-    const result = await check("sandbox.host")
+    const result = await check("knowledge.store")
     expect(result.status).toBe("fail")
     expect(result.detail).toContain("no address in Systems Manager yet")
-  })
-
-  it("skips the sandbox host when the stack has none", async () => {
-    // Hand-written: the live stack had a sandbox host.
-    edit(world, "cloudformation:DescribeStacks", (a) =>
-      dropOutput(a, SANDBOX_OUTPUT),
-    )
-    expect((await check("sandbox.host")).status).toBe("skip")
   })
 
   it("fails when a complete stack has no origin for the target checks", async () => {

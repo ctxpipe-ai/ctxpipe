@@ -52,6 +52,7 @@ function external(
   return {
     network: {
       vpc: existingVpc(stack),
+      agentSubnetCidr: "10.1.80.0/23",
       privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
     },
     customDomain: {
@@ -242,11 +243,8 @@ describe("an existing VPC with a certificate and no hosted zone", () => {
     const groups = Object.values(
       template.findResources("AWS::AutoScaling::AutoScalingGroup"),
     ).map((group) => group.Properties.VPCZoneIdentifier)
-    // The sandbox host may use each private subnet; the knowledge store
-    // stays in the zone of its volume, the first one.
-    expect(groups).toEqual(
-      expect.arrayContaining([PRIVATE_SUBNETS, [PRIVATE_SUBNETS[0]]]),
-    )
+    // The knowledge store stays in the zone of its volume, the first one.
+    expect(groups).toEqual([[PRIVATE_SUBNETS[0]]])
     const migrate = Object.values(
       template.findResources("AWS::CloudFormation::CustomResource"),
     ).find((resource) => resource.Properties.SubnetIds)
@@ -286,6 +284,7 @@ describe("the other inputs", () => {
       external(stack, {
         network: {
           vpc: existingVpc(stack, "SelectedVpc"),
+          agentSubnetCidr: "10.1.80.0/23",
           privateSubnets: {
             subnets: [
               ec2.Subnet.fromSubnetAttributes(stack, "OnlySubnet", {
@@ -431,9 +430,14 @@ describe("the other inputs", () => {
       /IPv4 addresses only/,
     ],
     [
-      "a VPC of the customer with no private subnets selected while the sandbox host is on",
+      "a VPC of the customer with no private subnets selected",
       (stack) =>
-        external(stack, { network: { vpc: existingVpc(stack, "Bare") } }),
+        external(stack, {
+          network: {
+            vpc: existingVpc(stack, "Bare"),
+            agentSubnetCidr: "10.1.80.0/23",
+          } as CtxPipeProps["network"],
+        }),
       /network\.privateSubnets: select the subnets of the stack/,
     ],
     [
@@ -442,6 +446,7 @@ describe("the other inputs", () => {
         external(stack, {
           network: {
             vpc: existingVpc(stack, "NoCidr"),
+            agentSubnetCidr: "10.1.80.0/23",
             privateSubnets: {
               subnets: [
                 ec2.Subnet.fromSubnetAttributes(stack, "NoCidrSubnet", {
@@ -466,17 +471,5 @@ describe("the other inputs", () => {
     ],
   ])("refuses %s", (_, props, error) => {
     expect(() => synth(props)).toThrow(error)
-  })
-
-  it("takes the default private subnets of a VPC of the customer when the sandbox host is off", () => {
-    const { template } = synth((stack) =>
-      external(stack, {
-        network: { vpc: existingVpc(stack, "NoHost") },
-        sandboxHost: { enabled: false },
-      }),
-    )
-
-    for (const subnets of serviceSubnets(template))
-      expect(subnets).toEqual(PRIVATE_SUBNETS)
   })
 })

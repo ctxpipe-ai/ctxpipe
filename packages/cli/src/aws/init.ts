@@ -187,6 +187,7 @@ export async function initApp(
       flags.vpcId,
       privateSubnetIds,
       stackName,
+      readAppConfig(dir)?.network,
     ).catch((err: unknown) => ({
       check: awsErrorCheck(err, profile, "network.vpc", "Reading the VPC"),
       network: undefined,

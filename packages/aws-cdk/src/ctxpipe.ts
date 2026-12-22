@@ -10,13 +10,6 @@ import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import { Construct } from "constructs"
 
-import { CodesearchOldDataConstruct } from "./internal/codesearch-old-data-construct"
-import type {
-  CtxPipeResolvedDefaults,
-  CtxPipeSizeProfile,
-  ResolvedCtxPipeCustomDomainProps,
-  ResolvedCtxPipeEmail,
-} from "./internal/contracts"
 import { grantAgentBroker } from "./internal/agent-broker-rights"
 import {
   addAgentBrokerSettings,
@@ -24,6 +17,13 @@ import {
 } from "./internal/agent-sandbox-construct"
 import { AgentSandboxNetworkConstruct } from "./internal/agent-sandbox-network"
 import { AgentVaultConstruct } from "./internal/agent-vault-construct"
+import { CodesearchOldDataConstruct } from "./internal/codesearch-old-data-construct"
+import type {
+  CtxPipeResolvedDefaults,
+  CtxPipeSizeProfile,
+  ResolvedCtxPipeCustomDomainProps,
+  ResolvedCtxPipeEmail,
+} from "./internal/contracts"
 import { DataPlaneConstruct } from "./internal/data-plane-construct"
 import { IngressConstruct } from "./internal/ingress-construct"
 import { KnowledgeStoreConstruct } from "./internal/knowledge-store-construct"
@@ -443,8 +443,11 @@ export class CtxPipe extends Construct {
   }
 }
 
-/** The agent settings of `props`. It throws for settings that the construct refuses. */
-function resolveAgentSandboxes(props: CtxPipeProps): {
+/**
+ * The agent settings of `props`. It throws for settings that the construct
+ * refuses. The construct and `deploymentNeeds` both use it.
+ */
+export function resolveAgentSandboxes(props: CtxPipeProps): {
   taskSubnetCidr: string
   vaultSubnetCidr: string
   poolSize: number
@@ -464,22 +467,46 @@ function resolveAgentSandboxes(props: CtxPipeProps): {
   // The backend runs at most 10 agent tasks (AGENT_TASK_LIMIT).
   if (!Number.isInteger(poolSize) || poolSize < 0 || poolSize > 10)
     throw new Error("agentPoolSize must be a whole number from 0 to 10")
+  // A new VPC is 10.0.0.0/16, and its other subnets start at 10.0.0.0.
+  const [taskSubnetCidr, vaultSubnetCidr] = halves(
+    props.network?.agentSubnetCidr ?? "10.0.80.0/23",
+  )
   const networkAllowlist = props.agentVaultNetworkAllowlist ?? []
   for (const entry of networkAllowlist)
     if (!agentVaultAllowlistEntryOk(entry))
       throw new Error(
         `agentVaultNetworkAllowlist must hold IPv4 or IPv6 addresses or CIDRs with no cloud metadata, link-local, loopback, or unspecified address; got ${JSON.stringify(entry)}`,
       )
-  // A new VPC is 10.0.0.0/16, and its other subnets start at 10.0.0.0.
-  const [taskSubnetCidr, vaultSubnetCidr] = halves(
-    props.network?.agentSubnetCidr ?? "10.0.80.0/23",
+  // Agent Vault must not dial its own address: a sandbox would reach its
+  // management API through the proxy.
+  const ownSubnet = networkAllowlist.find((entry) =>
+    cidrsOverlap(entry, vaultSubnetCidr),
   )
+  if (ownSubnet !== undefined)
+    throw new Error(
+      `agentVaultNetworkAllowlist: ${ownSubnet} holds addresses of the subnet of Agent Vault (${vaultSubnetCidr}); give smaller ranges`,
+    )
   return {
     taskSubnetCidr,
     vaultSubnetCidr,
     poolSize,
     networkAllowlist,
   }
+}
+
+/** True when the two addresses or CIDRs have an address in common. */
+function cidrsOverlap(a: string, b: string): boolean {
+  const holds = (outer: string, inner: string) => {
+    const [network = "", length] = outer.split("/")
+    const [address = ""] = inner.split("/")
+    const family = isIP(network)
+    if (family !== isIP(address)) return false
+    const type = family === 4 ? "ipv4" : "ipv6"
+    const range = new BlockList()
+    range.addSubnet(network, Number(length ?? (family === 4 ? 32 : 128)), type)
+    return range.check(address, type)
+  }
+  return holds(a, b) || holds(b, a)
 }
 
 /** The two halves of an IPv4 CIDR: two subnets of /28 (the AWS limit) or larger. */
@@ -494,10 +521,15 @@ function halves(cidr: string): [string, string] {
     !/^\d+$/.test(length) ||
     prefix < 16 ||
     prefix > 27 ||
-    start % 2 ** (32 - prefix) !== 0
+    start % 2 ** (32 - prefix) !== 0 ||
+    // Agent Vault refuses only private addresses by itself. In another range,
+    // it would dial its own address.
+    !["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"].some(
+      (range) => cidrsOverlap(range, cidr),
+    )
   )
     throw new Error(
-      `network.agentSubnetCidr must be an IPv4 CIDR from /16 to /27, such as 10.0.80.0/23; got ${JSON.stringify(cidr)}`,
+      `network.agentSubnetCidr must be a private IPv4 CIDR from /16 to /27, such as 10.0.80.0/23; got ${JSON.stringify(cidr)}`,
     )
   const half = (from: number) =>
     `${[24, 16, 8, 0].map((bits) => Math.floor(from / 2 ** bits) % 256).join(".")}/${prefix + 1}`

@@ -468,6 +468,8 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
         subnet("subnet-0a2", "us-east-1a", "rtb-0c0c", "10.20.16.0/20"),
         subnet("subnet-0b2", "us-east-1b", "rtb-0c0c", "10.20.32.0/20"),
       ],
+      // The last /26 of the VPC, which no subnet uses.
+      agentSubnetCidr: "10.20.255.192/26",
     })
   })
 
@@ -559,6 +561,41 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     world.interfaces = world.interfaces.filter((i) => i.id === "eni-0own")
     const again = await initApp(flags, () => {}, work)
     expect(statuses(again.checks)["network.vpc"]).toBe("pass")
+  })
+
+  it("gives the agent sandboxes a range that no subnet of the VPC uses, and writes nothing when there is none", async () => {
+    const vpc = userVpc()
+    // A subnet with no egress route takes its range too.
+    vpc.subnets.push({
+      id: "subnet-0d2",
+      zone: "us-east-1a",
+      cidr: "10.20.128.0/17",
+      free: 32000,
+    })
+    world.vpcs.push(vpc)
+    const flags = {
+      ...byo,
+      vpcId: VPC_ID,
+      privateSubnetIds: "subnet-0a2,subnet-0b2",
+      certificateArn: CERT_ARN,
+    }
+    await initApp({ ...flags, dir: "first" }, () => {}, work)
+    const written = JSON.parse(
+      readFileSync(join(work, "first/ctxpipe.aws.json"), "utf8"),
+    ) as { network: { agentSubnetCidr: string } }
+    expect(written.network.agentSubnetCidr).toBe("10.20.127.192/26")
+
+    vpc.subnets.push({
+      id: "subnet-0e2",
+      zone: "us-east-1a",
+      cidr: "10.20.0.0/17",
+      free: 32000,
+    })
+    const out = await initApp({ ...flags, dir: "second" }, () => {}, work)
+    const network = out.checks.find((c) => c.id === "network.vpc")
+    expect(network?.status).toBe("fail")
+    expect(network?.detail).toContain("a free /26 range in 10.20.0.0/16")
+    expect(existsSync(join(work, "second"))).toBe(false)
   })
 
   it("writes nothing when the VPC of --vpc-id cannot hold the stack", async () => {

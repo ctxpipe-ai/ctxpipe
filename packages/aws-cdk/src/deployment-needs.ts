@@ -1,9 +1,10 @@
 import {
   DEFAULT_SIZE,
+  resolveAgentSandboxes,
   resolveEmail,
-  resolveSandboxHost,
   SIZE_PROFILES,
 } from "./ctxpipe"
+import { AGENT_INSTANCE_TYPE } from "./internal/agent-sandbox-construct"
 import { AURORA_POSTGRES_ENGINE_VERSION } from "./internal/data-plane-construct"
 import {
   bedrockPlaneEmbeddingModel,
@@ -89,8 +90,11 @@ export interface CtxPipeDeploymentNeeds {
     readonly fargate: number
     readonly aurora: number
     readonly knowledgeStore: number
-    /** 0 when `sandboxHost.enabled` is `false`. */
-    readonly sandboxHost: number
+    /**
+     * Agent Vault, and the instances that hold the started agent tasks
+     * (`agentPoolSize`). More sessions start more instances.
+     */
+    readonly agentSandboxes: number
     /**
      * The load balancer, its public IPv4 addresses, and the NAT gateway of a
      * new VPC.
@@ -107,19 +111,11 @@ export interface CtxPipeDeploymentNeeds {
  * standard-instance quota (families A, C, D, H, I, M, R, T, Z).
  */
 const INSTANCE_TYPES: Record<string, { hourly: number; vcpus: number }> = {
-  "t4g.medium": { hourly: 0.0336, vcpus: 2 },
   "t4g.large": { hourly: 0.0672, vcpus: 2 },
-  "t4g.xlarge": { hourly: 0.1344, vcpus: 4 },
-  "t4g.2xlarge": { hourly: 0.2688, vcpus: 8 },
-  "m7g.medium": { hourly: 0.0408, vcpus: 1 },
-  "m7g.large": { hourly: 0.0816, vcpus: 2 },
-  "m7g.xlarge": { hourly: 0.1632, vcpus: 4 },
-  "m7g.2xlarge": { hourly: 0.3264, vcpus: 8 },
-  "c7g.xlarge": { hourly: 0.145, vcpus: 4 },
-  "c7g.2xlarge": { hourly: 0.29, vcpus: 8 },
+  // With the fee of ECS Managed Instances ($0.010776).
+  [AGENT_INSTANCE_TYPE]: { hourly: 0.08976 + 0.010776, vcpus: 2 },
   "r7g.large": { hourly: 0.1071, vcpus: 2 },
   "r7g.xlarge": { hourly: 0.2142, vcpus: 4 },
-  "r7g.2xlarge": { hourly: 0.4284, vcpus: 8 },
   "db.t4g.medium": { hourly: 0.073, vcpus: 2 },
   "db.t4g.large": { hourly: 0.146, vcpus: 2 },
   "db.r6g.xlarge": { hourly: 0.519, vcpus: 4 },
@@ -182,15 +178,11 @@ export function deploymentNeeds(
       ]
     : []
 
-  const resolvedHost = resolveSandboxHost(props, profile)
-  const sandboxHost = resolvedHost && {
-    instanceType: resolvedHost.instanceType.toString(),
-    dockerVolumeSizeGiB: resolvedHost.dockerVolumeSizeGiB,
-  }
-  const ec2Types = [
-    profile.knowledgeStore.instanceType.toString(),
-    ...(sandboxHost ? [sandboxHost.instanceType] : []),
-  ]
+  // An instance holds two agent tasks, and the backend runs at most 10.
+  const agentInstances = (agentTasks: number) => Math.ceil(agentTasks / 2)
+  const agentPoolInstances = agentInstances(
+    resolveAgentSandboxes(props).poolSize,
+  )
 
   const { tasks, services } = profile
   const running = [
@@ -208,12 +200,14 @@ export function deploymentNeeds(
     0,
   )
 
+  // Linux x86 Fargate: $0.04048 a vCPU-hour, $0.004445 a GiB-hour.
+  const fargateMonthlyUsd = (vcpus: number, giB: number) =>
+    (vcpus * 0.04048 + giB * 0.004445) * 730
   // gp3 is $0.08 a GiB-month; each host also has a 16 GiB root volume.
   const hostMonthlyUsd = (type: string, volumeGiB: number) =>
     instanceType(type).monthlyUsd + (volumeGiB + 16) * 0.08
   const cost = {
-    // Linux x86 Fargate: $0.04048 a vCPU-hour, $0.004445 a GiB-hour.
-    fargate: (runningVcpus * 0.04048 + runningGiB * 0.004445) * 730,
+    fargate: fargateMonthlyUsd(runningVcpus, runningGiB),
     // The writer, and about $5 of storage, I/O and backups.
     aurora:
       instanceType(
@@ -223,12 +217,12 @@ export function deploymentNeeds(
       profile.knowledgeStore.instanceType.toString(),
       profile.knowledgeStore.dataVolumeSizeGiB,
     ),
-    sandboxHost: sandboxHost
-      ? hostMonthlyUsd(
-          sandboxHost.instanceType,
-          sandboxHost.dockerVolumeSizeGiB,
-        )
-      : 0,
+    // Agent Vault has 0.25 vCPU and 2 GiB. A Managed Instance has a volume of
+    // 80 GiB.
+    agentSandboxes:
+      fargateMonthlyUsd(0.25, 2) +
+      agentPoolInstances *
+        (instanceType(AGENT_INSTANCE_TYPE).monthlyUsd + 80 * 0.08),
     // The load balancer ($0.0225 and about one LCU at $0.008) and its two
     // public IPv4 addresses ($0.005 each). A new VPC adds one NAT gateway
     // ($0.045) and its address.
@@ -255,6 +249,8 @@ export function deploymentNeeds(
         // A rolling deploy runs each service at up to 200 %, but codesearch
         // at 100 %: its old task stops first. The migrate task runs too.
         need:
+          // Agent Vault has 0.25 vCPU, and a deploy stops its old task first.
+          0.25 +
           2 * runningVcpus -
           (tasks.codesearch.cpu / 1024) * services.codesearchDesiredCount +
           tasks.migrate.cpu / 1024,
@@ -263,7 +259,9 @@ export function deploymentNeeds(
         serviceCode: "ec2",
         quotaCode: "L-1216C47A",
         name: "Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances",
-        need: ec2Types.reduce((sum, type) => sum + instanceType(type).vcpus, 0),
+        need:
+          instanceType(profile.knowledgeStore.instanceType.toString()).vcpus +
+          agentInstances(10) * instanceType(AGENT_INSTANCE_TYPE).vcpus,
       },
       ...(createsVpc
         ? [

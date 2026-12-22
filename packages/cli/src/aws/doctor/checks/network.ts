@@ -48,6 +48,29 @@ interface ReadNetwork {
   vpcCidr: string
   public: ReadSubnet[]
   private: ReadSubnet[]
+  /** The CIDR of each subnet of the VPC, with any route. */
+  subnetCidrs: string[]
+}
+
+/**
+ * The last free /26 of a VPC (two subnets of 32 addresses for the agent
+ * sandboxes and Agent Vault), or undefined when the subnets leave none.
+ */
+function freeRange(vpcCidr: string, taken: string[]): string | undefined {
+  const size = 64
+  const range = (cidr: string): [number, number] => {
+    const [address = "", prefix] = cidr.split("/")
+    const start = address
+      .split(".")
+      .reduce((sum, octet) => sum * 256 + Number(octet), 0)
+    return [start, start + 2 ** (32 - Number(prefix))]
+  }
+  const [first, end] = range(vpcCidr)
+  const subnets = taken.map(range)
+  for (let start = end - size; start >= first; start -= size)
+    if (subnets.every(([from, to]) => start + size <= from || start >= to))
+      return `${[24, 16, 8, 0].map((bits) => Math.floor(start / 2 ** bits) % 256).join(".")}/26`
+  return undefined
 }
 
 /** The route table of a subnet: its own association, else the main table of the VPC. */
@@ -100,6 +123,7 @@ async function readNetwork(
     vpcCidr: cidr,
     public: [],
     private: [],
+    subnetCidrs: Subnets.flatMap((subnet) => subnet.CidrBlock ?? []),
   }
   for (const subnet of Subnets) {
     const table = routeTableOf(subnet.SubnetId ?? "", RouteTables)
@@ -223,6 +247,8 @@ export async function networkOfVpc(
   vpcId: string,
   privateSubnetIds: string[] | undefined,
   stackName: string,
+  /** The network that an earlier init wrote: the stack can be in its range now. */
+  written?: AppNetwork,
 ): Promise<{ check: CheckResult; network?: AppNetwork }> {
   const read = await readNetwork(aws, vpcId)
   if (!read) return { check: noVpc(vpcId, aws.region) }
@@ -260,6 +286,16 @@ export async function networkOfVpc(
     return {
       check: notOnlyCtxpipe(privateSubnetIds, foreign, stackName, select),
     }
+  const agentSubnetCidr =
+    written?.vpcId === vpcId
+      ? written.agentSubnetCidr
+      : freeRange(read.vpcCidr, read.subnetCidrs)
+  if (!agentSubnetCidr)
+    return {
+      check: missing(vpcId, [
+        `a free /26 range in ${read.vpcCidr} for the subnets of the agent sandboxes`,
+      ]),
+    }
   const strip = (s: ReadSubnet): AppSubnet => ({
     id: s.id,
     availabilityZone: s.availabilityZone,
@@ -270,13 +306,14 @@ export async function networkOfVpc(
     check: {
       id: "network.vpc",
       status: "pass",
-      detail: `The VPC ${vpcId} has ${read.public.length} public subnets, and the ${selected.length} private subnets of --private-subnet-ids.`,
+      detail: `The VPC ${vpcId} has ${read.public.length} public subnets, and the ${selected.length} private subnets of --private-subnet-ids. The stack makes the subnets of the agent sandboxes in the free range ${agentSubnetCidr}.`,
     },
     network: {
       vpcId,
       vpcCidr: read.vpcCidr,
       publicSubnets: read.public.map(strip),
       privateSubnets: selected.map(strip),
+      agentSubnetCidr,
     },
   }
 }
