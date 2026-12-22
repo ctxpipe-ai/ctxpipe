@@ -119,6 +119,9 @@ if (process.env.BACKEND_PORT) for (const port of new Set([3000, Number(process.e
 }).listen(port, "0.0.0.0")
 `
 
+/** What each proxy token starts with; a token must never land in a base. */
+export const PROXY_TOKEN_PREFIX = "av_agt_"
+
 type AgentVaultFixture = {
   access: AgentVaultAccess
   network: string

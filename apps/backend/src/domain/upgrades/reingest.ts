@@ -15,6 +15,7 @@ import {
   plannedIngestSkills,
 } from "../ingestion/ingestion-plan.js"
 import {
+  holdsDiscoveredRoots,
   INGESTION_V2_WORKFLOW_NAME,
   type IngestSource,
 } from "../ingestion/ingestion-run.js"
@@ -334,8 +335,7 @@ async function lastIngestionHistory(
       join openworkflow.step_attempts discover
         on discover.namespace_id = run.namespace_id
         and discover.workflow_run_id = run.id
-        and discover.step_name = 'discover-roots'
-        and discover.status = 'completed'
+        and ${holdsDiscoveredRoots(sql`discover`)}
       where run.namespace_id = ${namespaceId}
         and run.workflow_name = ${INGESTION_V2_WORKFLOW_NAME}
         and run.input->>'orgId' = ${orgId}

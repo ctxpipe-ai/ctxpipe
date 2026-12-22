@@ -2,13 +2,9 @@ import { HttpResponse, http, type RequestHandler } from "msw"
 
 /**
  * An Agent Vault API that records each services write (the vault and the
- * hosts of its rules) and each deleted vault. The services list gives each vault its `kept`
- * services (for example the channel rule of a nitro session vault).
+ * hosts of its rules) and each deleted vault.
  */
-export function agentVaultServices(
-  address: string,
-  kept: { name: string; host: string }[] = [],
-): {
+export function agentVaultServices(address: string): {
   writes: { vault: string; hosts: string[] }[]
   deleted: string[]
   handlers: RequestHandler[]
@@ -21,15 +17,6 @@ export function agentVaultServices(
     handlers: [
       http.post(`${address}/v1/auth/login`, () =>
         HttpResponse.json({ token: "owner-token" }),
-      ),
-      http.get(`${address}/v1/vaults/:name/services`, ({ params }) =>
-        HttpResponse.json({
-          vault: params.name,
-          services: kept.map((service) => ({
-            ...service,
-            auth: { type: "passthrough" },
-          })),
-        }),
       ),
       http.delete(`${address}/v1/vaults/:name`, ({ params }) => {
         deleted.push(String(params.name))

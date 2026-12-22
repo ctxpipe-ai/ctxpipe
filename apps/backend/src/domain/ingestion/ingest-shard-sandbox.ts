@@ -330,7 +330,7 @@ async function shardSandbox(
           orgId: target.orgId,
           runId: target.runId,
           shard: target.shard,
-          sessions: nitro.provider,
+          sessions: nitro.ingestProvider,
           ...(egress ? { egress } : {}),
         }),
         "nitro-agent",

@@ -38,10 +38,7 @@ const address = "http://agent-vault-nitro-wiring.test"
 const orgId = generateObjectId("org")
 const connectionId = generateObjectId("con")
 const log: GithubTokenLog = { minted: [], revoked: [], mintedPermissions: [] }
-// The session vault keeps its channel rule.
-const vault = agentVaultServices(address, [
-  { name: "sandbox-channel", host: "backend.test:14330/sandbox-channel/v1" },
-])
+const vault = agentVaultServices(address)
 useMswServer(
   ...vault.handlers,
   ...githubTokenHandlers(log, (installationId) => `ghs_${installationId}`),
@@ -108,6 +105,17 @@ function handle(id: string): SandboxHandle {
   } as unknown as SandboxHandle
 }
 
+/** The commands of root in a session. */
+const root = (id: string) => ({
+  process: {
+    ...handle(id).process,
+    exec: async () => {
+      events.push(`root exec ${id}`)
+      return { stdout: "", stderr: "", exitCode: 0 }
+    },
+  },
+})
+
 const turnVault = () =>
   nitroTurnVault({
     access: { address, ownerPassword: async () => "owner-password" },
@@ -127,7 +135,7 @@ const turnVault = () =>
 const lastWrite = () => vault.writes.at(-1)
 
 describe("the rules of a nitro turn in the session vault", () => {
-  it("writes them at create, keeps the channel rule, and at the turn end leaves only the channel rule and revokes the turn's token", async () => {
+  it("writes them at create, and at the turn end leaves no rule and revokes the turn's token", async () => {
     const first = turnVault()
     // A rule before the turn has its sandbox waits for it.
     await first.addRules([
@@ -136,6 +144,7 @@ describe("the rules of a nitro turn in the session vault", () => {
     expect(vault.writes).toEqual([])
     const created = await nitroConversationProvider({
       sessions,
+      root,
       agentPassword: "agent-password",
       vault: first,
     }).create({})
@@ -143,7 +152,7 @@ describe("the rules of a nitro turn in the session vault", () => {
     const session = runVaultName("session-new")
     expect(lastWrite()).toEqual({
       vault: session,
-      hosts: ["backend.test:14330/sandbox-channel/v1", "backend.test:8080/one"],
+      hosts: ["backend.test:8080/one"],
     })
     // The turn mints its GitHub token; its rules join the turn's rules.
     await first.github()
@@ -158,7 +167,7 @@ describe("the rules of a nitro turn in the session vault", () => {
     await first.close()
     expect(lastWrite()).toEqual({
       vault: session,
-      hosts: ["backend.test:14330/sandbox-channel/v1"],
+      hosts: [],
     })
     expect(log.revoked).toEqual(["ghs_333"])
   })
@@ -172,6 +181,7 @@ describe("the rules of a nitro turn in the session vault", () => {
     const writes = vault.writes.length
     const resumed = await nitroConversationProvider({
       sessions,
+      root,
       agentPassword: "agent-password",
       vault: {
         ...next,
@@ -182,15 +192,12 @@ describe("the rules of a nitro turn in the session vault", () => {
       },
     }).resume({ id: "session-old" })
     expect(resumed?.id).toBe("session-old")
-    expect(events[0]).toMatch(/^exec /)
+    expect(events[0]).toBe("root exec session-old")
     expect(events[1]).toBe("bind")
     expect(vault.writes.slice(writes)).toEqual([
       {
         vault: runVaultName("session-old"),
-        hosts: [
-          "backend.test:14330/sandbox-channel/v1",
-          "backend.test:41234/two",
-        ],
+        hosts: ["backend.test:41234/two"],
       },
     ])
     await next.close()
@@ -202,6 +209,7 @@ describe("the rules of a nitro turn in the session vault", () => {
     await expect(
       nitroConversationProvider({
         sessions,
+        root,
         agentPassword: "agent-password",
         vault: {
           ...turn,

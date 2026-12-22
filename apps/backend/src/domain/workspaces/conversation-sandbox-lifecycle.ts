@@ -25,6 +25,7 @@ import {
 import { log } from "../../observability/logger.js"
 import { INGESTION_V2_WORKFLOW_NAME } from "../ingestion/ingestion-run.js"
 import {
+  AgentTaskLimitError,
   CHAT_SANDBOX_DELETE_AFTER_MS,
   CHAT_SANDBOX_IDLE_STOP_MS,
   CHAT_SANDBOX_RETENTION_MS,
@@ -66,9 +67,12 @@ const RETRY_GRID_MS = 5 * 60_000
 export class SandboxCapacityError extends Error {
   /** Carried into the chat stream's RUN_ERROR, so clients can tell it apart. */
   readonly code = "sandbox_capacity"
-  constructor() {
+  /** `limit`: the organization uses its slots, or the deploy its agent tasks. */
+  constructor(limit: "organization" | "deploy") {
     super(
-      `Workspace chat is at capacity: your organization already has ${ORG_RUNNING_SANDBOX_LIMIT} chats running. Try again in a few minutes, after an idle chat stops.`,
+      limit === "deploy"
+        ? "All chat sandboxes are in use right now. Try again in a few minutes."
+        : `Workspace chat is at capacity: your organization already has ${ORG_RUNNING_SANDBOX_LIMIT} chats running. Try again in a few minutes, after an idle chat stops.`,
     )
     this.name = "SandboxCapacityError"
   }
@@ -96,15 +100,15 @@ export function withConversationSandboxSlots(
   return withSandboxSlots(
     provider,
     { ...owner, kind: "chat" },
-    () => new SandboxCapacityError(),
+    (limit) => new SandboxCapacityError(limit),
   )
 }
 
-/** All of the org's ingest slots (or all of its slots) are in use now. */
+/** No ingest slot of the org, or no agent task of the deploy, is free now. */
 export class IngestSandboxSlotsFull extends Error {
   constructor() {
     super(
-      `The organization already runs ${ORG_INGEST_SANDBOX_LIMIT} ingest sandboxes or ${ORG_RUNNING_SANDBOX_LIMIT} sandboxes in total`,
+      `The organization already runs ${ORG_INGEST_SANDBOX_LIMIT} ingest sandboxes or ${ORG_RUNNING_SANDBOX_LIMIT} sandboxes in total, or the deploy runs all its agent tasks`,
     )
     this.name = "IngestSandboxSlotsFull"
   }
@@ -114,7 +118,7 @@ export class IngestSandboxSlotsFull extends Error {
  * The same slots for one ingest shard (ADR-052). An ingest start also counts
  * against the org's ingest limit (40 of the 50), so chat keeps 10 slots. At
  * capacity the start fails with `IngestSandboxSlotsFull` before it holds a
- * sandbox; the caller waits outside its locks and tries again.
+ * sandbox; the workflow waits and tries again (`runSandboxStep`).
  */
 export function withIngestSandboxSlots(
   provider: TanstackSandboxProvider,
@@ -148,7 +152,8 @@ export function withIngestSandboxSlots(
 }
 
 /**
- * At capacity a start fails with `full()`. `kindFree` adds a limit for the
+ * At capacity a start fails with `full(limit)`: the capacity of the organization,
+ * or the agent tasks of the deploy (nitro). `kindFree` adds a limit for the
  * sandbox's own kind.
  */
 function withSandboxSlots(
@@ -163,7 +168,7 @@ function withSandboxSlots(
     image: string
     revision: WorkspaceRevision | null
   },
-  full: () => Error,
+  full: (limit: "organization" | "deploy") => Error,
   kindFree?: (key: string) => Promise<boolean>,
 ): TanstackSandboxProvider {
   const { orgId } = owner
@@ -174,7 +179,7 @@ function withSandboxSlots(
       (await countRunningSandboxes(orgId, key)) >= ORG_RUNNING_SANDBOX_LIMIT ||
       (kindFree && !(await kindFree(key)))
     )
-      throw full()
+      throw full("organization")
   }
   /** Drop a reservation whose create never finished; a finished one is kept. */
   const release = async (key: string) => {
@@ -241,7 +246,7 @@ function withSandboxSlots(
         created = await provider.create(input)
       } catch (error) {
         await release(key)
-        throw error
+        throw error instanceof AgentTaskLimitError ? full("deploy") : error
       }
       // Stock ensure destroys the handle when setup fails or is aborted.
       const { snapshot, fork } = created

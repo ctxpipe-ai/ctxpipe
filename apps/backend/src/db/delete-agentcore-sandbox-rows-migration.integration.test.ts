@@ -10,7 +10,7 @@ import { ownerUrlForMigrate } from "./owner-migrate-url.js"
 const migrationsDir = fileURLToPath(
   new URL("../../migrations", import.meta.url),
 )
-const target = "20261222032835_delete_agentcore_sandbox_rows"
+const target = "20261222083826_delete_agentcore_sandbox_rows"
 const database = `ctxpipe_test_agentcore_rows_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 const migrations = readdirSync(migrationsDir, { withFileTypes: true })
   .filter((entry) => entry.isDirectory())

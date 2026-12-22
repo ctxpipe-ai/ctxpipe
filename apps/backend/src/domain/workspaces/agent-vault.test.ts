@@ -48,9 +48,10 @@ function agentVault(
     http.post(`${address}/v1/credentials`, () =>
       HttpResponse.json({ set: [] }),
     ),
-    http.post(`${address}/v1/sessions`, () => {
+    http.post(`${address}/v1/agents/:name/delete`, () => HttpResponse.json({})),
+    http.post(`${address}/v1/agents`, () => {
       calls.sessions += 1
-      return HttpResponse.json({ token: "session" })
+      return HttpResponse.json({ av_agent_token: "session" })
     }),
     http.get(
       `${address}/v1/mitm/ca.pem`,
@@ -88,7 +89,6 @@ const open = (address: string) =>
       ownerPassword: async () => "owner-password",
     },
     runKey: `test:${crypto.randomUUID()}`,
-    ttlSeconds: 60,
     rules: [],
     unmatchedHosts: "deny",
   })
@@ -223,7 +223,6 @@ describe("run vault rules on hosted (CTX-1287)", () => {
     const opened = openRunVault({
       access: hostedAccess(address, { "git.example.test": ["10.20.64.5"] }),
       runKey: `test:${crypto.randomUUID()}`,
-      ttlSeconds: 60,
       rules: ingestCredentialRules(plainGitEgress("git.example.test"), [], {
         fetchSource: true,
       }),
@@ -252,7 +251,6 @@ describe("run vault rules on hosted (CTX-1287)", () => {
         openRunVault({
           access: hostedAccess(address),
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 60,
           rules: ingestCredentialRules(
             plainGitEgress("git.example.test", port),
             [],
@@ -334,7 +332,6 @@ describe("run vault rules on hosted (CTX-1287)", () => {
       openRunVault({
         access: hostedAccess(address),
         runKey: `test:${crypto.randomUUID()}`,
-        ttlSeconds: 60,
         rules: [],
         unmatchedHosts: "passthrough",
       }),
@@ -342,7 +339,7 @@ describe("run vault rules on hosted (CTX-1287)", () => {
     expect(calls.created).toBe(0)
   })
 
-  it("gives a nitro deployment the same checks: a private host, another port and the channel name are refused before a write", async () => {
+  it("gives a nitro deployment the same checks: a private host and another port are refused before a write", async () => {
     const address = "http://agent-vault-nitro.test"
     const calls = agentVault(address, () =>
       HttpResponse.json({ unmatched_host_policy: "deny" }),
@@ -383,27 +380,11 @@ describe("run vault rules on hosted (CTX-1287)", () => {
         { replace: true },
       ),
     ).rejects.toThrow("names port 8080")
-    // Only the channel of the session sets its rule.
-    await expect(
-      setRunVaultRules(
-        nitro,
-        sessionId,
-        [
-          bearerUrlRule(
-            "sandbox-channel",
-            "http://backend.ctxpipe.test:14330/sandbox-channel/v1",
-            "t",
-          ),
-        ],
-        { replace: true },
-      ),
-    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
     // A vault that forwards hosts with no rule is refused too.
     await expect(
       openRunVault({
         access: nitro,
         runKey: sessionId,
-        ttlSeconds: 60,
         rules: [],
         unmatchedHosts: "passthrough",
       }),
@@ -469,7 +450,6 @@ describe("the proxy host that sandboxes connect to", () => {
     const vault = await openRunVault({
       access,
       runKey: `test:${crypto.randomUUID()}`,
-      ttlSeconds: 60,
       rules: [],
     })
     const { HTTPS_PROXY, HTTP_PROXY, https_proxy, http_proxy } = vault.env

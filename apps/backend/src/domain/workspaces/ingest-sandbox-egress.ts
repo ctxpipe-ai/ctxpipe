@@ -19,10 +19,7 @@ import {
   setRunVaultRules,
   writeProxyCa,
 } from "./agent-vault.js"
-import {
-  INGEST_SHARD_LIMIT_MS,
-  ingestSandboxThreadId,
-} from "./chat-lifecycle.js"
+import { ingestSandboxThreadId } from "./chat-lifecycle.js"
 import { recordedRunGitToken, revokeRunGitTokens } from "./run-git-tokens.js"
 import {
   bearerUrlRule,
@@ -238,13 +235,6 @@ function requireAccess(access: AgentVaultAccess | undefined): AgentVaultAccess {
 }
 
 /**
- * The vault's session outlives the shard limit by more than one step limit.
- * No step starts on a sandbox at the shard limit (`ingestSandbox`), so each
- * step ends before the session of its sandbox does.
- */
-const INGEST_VAULT_TTL_SECONDS = INGEST_SHARD_LIMIT_MS / 1000 + 15 * 60
-
-/**
  * A direct connection (not through the proxy) must fail: HTTP and HTTPS to
  * a public IPv4 address, and HTTP to a public IPv6 address. The DinD and AWS
  * sandbox hosts drop it with iptables; an internal Docker network and the
@@ -350,7 +340,6 @@ function vaultedIngestSandboxProvider(
         vault = await openRunVault({
           access,
           runKey,
-          ttlSeconds: INGEST_VAULT_TTL_SECONDS,
           // A new sandbox is prepared next: it fetches its source first.
           rules: ingestCredentialRules(egress, git, { fetchSource: true }),
           unmatchedHosts: "deny",

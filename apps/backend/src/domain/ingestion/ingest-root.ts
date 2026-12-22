@@ -4,6 +4,7 @@ import { PassThrough } from "node:stream"
 import type { ExecResult, SandboxHandle } from "@tanstack/ai-sandbox"
 import Docker from "dockerode"
 
+import { stopUserProcessesScript } from "../workspaces/sandbox-process-guards.js"
 import {
   OPENCODE_ERROR,
   OPENCODE_STEP_FINISH,
@@ -22,7 +23,7 @@ import {
  * agent user (also one that left the group with `setsid`), and the promise
  * rejects with the signal's reason only after they are gone. A `stop` ends
  * the same processes, but the promise resolves with the output that the
- * script wrote, and `stopped` is true.
+ * script wrote, and `stopped` is true. It rejects when a process can be left.
  */
 export type RootExec = (
   script: string,
@@ -42,35 +43,20 @@ type RootResult = ExecResult & {
 /** The agent user on every provider. It is in no sudoers file. */
 export const INGEST_AGENT_USER = "ctxpipe-agent"
 
+/** See {@link stopUserProcessesScript}. */
+export const STOP_AGENT_PROCESSES = stopUserProcessesScript(INGEST_AGENT_USER)
+
 /**
- * Stop every process of the agent user, again and again until none is left,
- * so a process that forks while it is stopped is also stopped. The real uid
- * in /proc/<pid>/status counts; a process cannot hide it. Each round freezes
- * all found processes first, so none can fork or write while the round kills
- * them. A zombie (State `Z`) has nothing left to kill, and PID 1 may never
- * reap it, so `found` skips it. A process can exit before its signal arrives; the script uses
- * `|| true` there, because under `set -e` that failed `kill` stops the whole
- * script with no message.
+ * {@link STOP_AGENT_PROCESSES} in a sandbox that can have no agent user yet.
+ * Only exit code 1 of `grep` says that /etc/passwd has no such user, so that
+ * nothing is left to stop. Each other failure fails the script. The lookup has
+ * no redirect: the shell gives a code of its own when a redirect fails.
  */
-export const STOP_AGENT_PROCESSES = `uid=$(id -u ${INGEST_AGENT_USER})
-found() {
-  for d in /proc/[0-9]*; do
-    u=$(sed -n 's/^Uid:[[:space:]]*\\([0-9]*\\).*/\\1/p' "$d/status" 2>/dev/null || true)
-    st=$(sed -n 's/^State:[[:space:]]*\\(.\\).*/\\1/p' "$d/status" 2>/dev/null || true)
-    if [ "$u" = "$uid" ] && [ "$st" != "Z" ]; then echo "\${d#/proc/}"; fi
-  done
-  true
-}
-i=0
-while [ "$i" -lt 100 ]; do
-  left=$(found)
-  [ -z "$left" ] && break
-  for p in $left; do kill -STOP "$p" 2>/dev/null || true; done
-  for p in $left; do kill -KILL "$p" 2>/dev/null || true; done
-  sleep 0.1
-  i=$((i + 1))
-done
-if [ -n "$(found)" ]; then echo "Agent processes are left: $(found)" >&2; exit 1; fi`
+export const STOP_AGENT_PROCESSES_IF_USER = `code=0
+grep -q '^${INGEST_AGENT_USER}:' /etc/passwd || code=$?
+if [ "$code" = 1 ]; then exit 0; fi
+if [ "$code" != 0 ]; then echo "Cannot look up the user ${INGEST_AGENT_USER} ($code)" >&2; exit 1; fi
+${STOP_AGENT_PROCESSES}`
 
 /** Root-only folder for the process group id of each signalled exec. */
 const EXEC_GROUPS = "/run/ctxpipe-exec"
@@ -98,7 +84,8 @@ function signalledRootExec(exec: RootCommand): RootExec {
     // the group, also the agent processes that `runuser` started.
     const file = `${EXEC_GROUPS}/${randomUUID()}`
     const wrapper = `mkdir -p -m 700 ${EXEC_GROUPS} && echo $$ > ${file} && { sh -c "$1"; code=$?; rm -f ${file}; exit $code; }`
-    let killed: Promise<unknown> | undefined
+    let killed: Promise<RootResult> | undefined
+    let stopError: Error | undefined
     const onAbort = () => {
       // TERM, then KILL after 5 seconds; go on when no process of the
       // group is left. A group that has not written its file yet gets 5
@@ -115,8 +102,7 @@ function signalledRootExec(exec: RootCommand): RootExec {
         "-c",
         [
           `i=0; while [ ! -f ${file} ] && [ $i -lt 50 ]; do i=$((i+1)); sleep 0.1; done; if [ -f ${file} ]; then g=$(cat ${file}); live() { for s in /proc/[0-9]*/stat; do r=$(sed 's/.*) //' "$s" 2>/dev/null) || continue; set -- $r; [ "$3" = "$g" ] && [ "$1" != Z ] && return 0; done; return 1; }; kill -TERM -$g 2>/dev/null; i=0; while live; do i=$((i+1)); [ $i -ge 50 ] && kill -KILL -$g 2>/dev/null; sleep 0.1; done; rm -f ${file}; fi`,
-          `id -u ${INGEST_AGENT_USER} >/dev/null 2>&1 || exit 0`,
-          STOP_AGENT_PROCESSES,
+          STOP_AGENT_PROCESSES_IF_USER,
         ].join("\n"),
       ])
     }
@@ -125,14 +111,20 @@ function signalledRootExec(exec: RootCommand): RootExec {
     try {
       const result = await running
       if (killed) {
-        await killed
+        const stop = await killed
         if (options?.signal?.aborted) throw options.signal.reason
+        if (stop.exitCode !== 0) {
+          stopError = new Error(
+            `Stopping the agent processes failed (exit ${stop.exitCode}): ${stop.stderr.slice(-500)}`,
+          )
+          throw stopError
+        }
         return { ...result, stopped: true }
       }
       return result
     } catch (error) {
       if (killed) await killed.catch(() => undefined)
-      throw killed ? signal.reason : error
+      throw stopError ?? (killed ? signal.reason : error)
     } finally {
       signal.removeEventListener("abort", onAbort)
     }
@@ -173,17 +165,28 @@ export function dockerRootExec(
 
 /**
  * Root commands in a nitro session, through its channel: `handle` is the
- * channel handle of the session as the root of the image.
+ * channel handle of the session as the root of the image. Each chunk of the
+ * output goes into the caps of `boundedRootOutput` when it arrives, as on
+ * Docker, and the worker keeps no other copy of it.
  */
 export function nitroRootExec(
   handle: Pick<SandboxHandle, "process">,
 ): RootExec {
   return signalledRootExec(async (cmd) => {
-    const result = await handle.process.exec(cmd.map(shellQuote).join(" "))
+    const job = await handle.process.spawn(cmd.map(shellQuote).join(" "))
     const output = boundedRootOutput()
-    output.add("stdout", result.stdout)
-    output.add("stderr", result.stderr)
-    return { ...output.result(), exitCode: result.exitCode }
+    const read = async (
+      stream: "stdout" | "stderr",
+      chunks: AsyncIterable<string>,
+    ) => {
+      for await (const chunk of chunks) output.add(stream, chunk)
+    }
+    const [exitCode] = await Promise.all([
+      job.wait(),
+      read("stdout", job.stdout),
+      read("stderr", job.stderr),
+    ])
+    return { ...output.result(), exitCode }
   })
 }
 

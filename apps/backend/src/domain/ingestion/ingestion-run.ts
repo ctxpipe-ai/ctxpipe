@@ -1,3 +1,4 @@
+import { type SQL, sql } from "drizzle-orm"
 import { z } from "zod"
 
 import { plainGitUrlSchema } from "../workspace-sources/providers/git.js"
@@ -7,6 +8,18 @@ import { plainGitUrlSchema } from "../workspace-sources/providers/git.js"
  * `<runId>` of the run's ingest sandboxes and ingest refs.
  */
 export const INGESTION_V2_WORKFLOW_NAME = "repository-ingestion-v2"
+
+/**
+ * The step attempt `attempt` (an SQL alias) of an ingestion v2 run holds the
+ * root list of the run. After a wait for a sandbox, that attempt has a
+ * `:wait-<n>` name, and the first one holds no roots (`runSandboxStep`).
+ */
+export function holdsDiscoveredRoots(attempt: SQL): SQL {
+  return sql`(${attempt}.step_name = 'discover-roots'
+      or ${attempt}.step_name like 'discover-roots:wait-%')
+    and ${attempt}.status = 'completed'
+    and ${attempt}.output->>'roots' is not null`
+}
 
 /** The shard child of an ingestion v2 run (T09). */
 export const INGESTION_SHARD_WORKFLOW_NAME = "ingestion-shard"
