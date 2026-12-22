@@ -13,13 +13,13 @@ A lead copies this template for each builder, fills it in once, and saves it out
 
 **Limits.** What not to change, and what you do not own.
 
-**Spend cap.** The most that the paid runs of this ticket can cost, or "no paid run".
+**Spend cap.** The cap that the ticket gives for paid runs, or "no paid run".
 
-**Who decides.** You, as `.ai/agents/working-with-the-cto.md` says. Write only what differs for this ticket.
+**Who decides.** The table in `.ai/agents/working-with-the-cto.md`. A brief can only make it stricter. An exception needs the words of the CTO and the date.
 
-**Checks.** Commit, then run `factory check --repo . --input <this file>` on the agent host. Push only after it passes. CI only looks up the stored results: a check that CI runs again is a defect to report.
+**Checks.** Commit, then run `factory check --repo . --input <this file>` on the agent host. Push only after it passes. The agent host runs the checks; CI only verifies: root `AGENTS.md`, "Agent skills", has the rule and its exceptions.
 
-**Waiting.** Wait for a long command with its completion notification or Monitor.
+**Waiting.** Root `AGENTS.md`, "Waiting": no foreground `sleep` and no long polling loop.
 
 **Report.** At most 15 lines: the PR links and their state, the misses of the merge gate, what is left and why.
 ```
