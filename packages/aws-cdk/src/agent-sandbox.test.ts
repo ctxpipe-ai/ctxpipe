@@ -526,7 +526,11 @@ describe("the cleanup at a delete of the stack", () => {
     sent.length = 0
   })
 
-  const run = (RequestType: string, SubnetId = "subnet-00000001") => {
+  const run = (
+    RequestType: string,
+    SubnetId = "subnet-00000001",
+    event: Properties = {},
+  ) => {
     const exports: {
       handler?: (event: unknown) => Promise<{ PhysicalResourceId: string }>
     } = {}
@@ -539,6 +543,7 @@ describe("the cleanup at a delete of the stack", () => {
     return exports.handler?.({
       RequestType,
       ResourceProperties: { Cluster: "agents", SubnetId },
+      ...event,
     })
   }
 
@@ -606,11 +611,23 @@ describe("the cleanup at a delete of the stack", () => {
     expect(actions).not.toContain("UpdateContainerInstancesState")
   })
 
-  it("gives CloudFormation a new id for a new subnet, so that it deletes the old one", async () => {
-    for (const subnet of ["subnet-a", "subnet-b"])
-      expect(await run("Update", subnet)).toEqual({
-        PhysicalResourceId: subnet,
-      })
+  // A new id makes CloudFormation delete the old one, which stops all agent
+  // tasks in its subnet. So a release must not change the id by accident: a
+  // stack of 4.0.0 has the subnet as its id.
+  it("has the subnet as its id, and nothing else", async () => {
+    for (const type of ["Create", "Update"])
+      for (const cluster of ["agents", "agents-2"])
+        expect(
+          await run(type, "subnet-a", {
+            PhysicalResourceId: "an-earlier-id",
+            LogicalResourceId: "Renamed",
+            ResourceProperties: {
+              Cluster: cluster,
+              SubnetId: "subnet-a",
+              Another: "property",
+            },
+          }),
+        ).toEqual({ PhysicalResourceId: "subnet-a" })
   })
 
   it("does nothing at a create or an update", async () => {
