@@ -149,7 +149,7 @@ type NamedOrg = {
  * The sentence that says what a search reads, at most `maxChars`: for each
  * org, its products with their scopes. A long list first loses scope names,
  * then the scopes, then the kinds of content. It loses the split by org only
- * when the shortest form of that split is longer than `maxChars`; the org
+ * when each form of that split is longer than `maxChars`; the org
  * list of the instructions still gives it. It always names each product.
  */
 function searchableSentence(
@@ -165,16 +165,26 @@ function searchableSentence(
       .join("; the ")}.`
     if (sentence.length <= maxChars) return sentence
   }
-  // The orgs with the same products share one entry, which is the shortest.
-  const slugs = new Map<string, string[]>()
+  // The orgs with the same products share one entry. When the slugs are short
+  // and the products differ, one entry for each product is shorter.
+  const bySet = new Map<string, string[]>()
+  const byProduct = new Map<string, string[]>()
+  const add = (map: Map<string, string[]>, key: string, slug: string) =>
+    map.set(key, [...(map.get(key) ?? []), slug])
   for (const { slug, content } of orgs) {
-    const products = productNames(content)
-    slugs.set(products, [...(slugs.get(products) ?? []), slug])
+    add(bySet, productNames(content), slug)
+    for (const { product } of productLabels(content))
+      add(byProduct, product, slug)
   }
-  const byOrg = `Search the content of ${[...slugs]
-    .map(([products, same]) => `${same.join(", ")} (${products})`)
-    .join("; ")}.`
-  if (byOrg.length <= maxChars) return byOrg
+  for (const sentence of [
+    `Search the content of ${[...bySet]
+      .map(([products, slugs]) => `${slugs.join(", ")} (${products})`)
+      .join("; ")}.`,
+    `Search the content of these orgs: ${[...byProduct]
+      .map(([product, slugs]) => `${product} (${slugs.join(", ")})`)
+      .join("; ")}.`,
+  ])
+    if (sentence.length <= maxChars) return sentence
   const every = productLabels(orgs.flatMap(({ content }) => content))
   const labels = `Search the ${joined(every.map(({ label }) => label))} of ${orgs.length} orgs.`
   return labels.length <= maxChars

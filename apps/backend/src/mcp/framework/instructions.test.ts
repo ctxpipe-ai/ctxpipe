@@ -180,6 +180,33 @@ describe("buildConnectionText", () => {
     expect(searchable.length).toBeLessThanOrEqual(1_177)
   })
 
+  it("lists the orgs of each product when that is the form that fits", () => {
+    const sources = [
+      "linear/teams/ENG",
+      "github/issues/acme/web",
+      "slack/channels/#eng",
+      "notion/a",
+      "confluence/HR",
+      "pagerduty/services/P1/incidents",
+      "buildkite/pipelines/web",
+      "plain/threads/labels/a",
+    ]
+    // Each set of three products, one time.
+    const sets = sources.flatMap((a, i) =>
+      sources
+        .slice(i + 1)
+        .flatMap((b, j) => sources.slice(i + j + 2).map((c) => [a, b, c])),
+    )
+    expect(sets).toHaveLength(56)
+    const { searchable } = buildConnectionText(
+      sets.map((main, n) => org(`o${n + 10}`, { main })),
+    )
+    expect(searchable).toMatch(
+      /^Search the content of these orgs: Linear \(o10, .*; Plain \(.*o65\)\.$/,
+    )
+    expect(searchable.length).toBeLessThanOrEqual(1_177)
+  })
+
   it("drops the split by org from the description only when it does not fit", () => {
     const many = (count: number) =>
       buildConnectionText(
