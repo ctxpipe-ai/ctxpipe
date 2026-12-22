@@ -18,6 +18,7 @@ import {
 import { CtxPipe } from "./ctxpipe"
 import { STOP_TASKS_SOURCE } from "./internal/agent-sandbox-construct"
 import describedExit0 from "./recordings/ecs/describetasks-exit0.json"
+import describedRunning from "./recordings/ecs/describetasks-running.json"
 import listedStoppingRunning from "./recordings/ecs/listtasks-stopping-running.json"
 import listedStoppingStopped from "./recordings/ecs/listtasks-stopping-stopped.json"
 import stopping from "./recordings/ecs/stoptask-stopping.json"
@@ -431,8 +432,11 @@ describe("the cleanup at a delete of the stack", () => {
     { length: 100 },
     (_, index) => `${endedTask.taskArn as string}${index}`,
   )
+  const [runningTask] = describedRunning.tasks as [Properties]
   /** The answers of ECS: the task runs, then it stops, then it has stopped. */
   let state: "running" | "stopping" | "stopped"
+  /** By hand: DescribeTasks once gives no answer for the task that stops. */
+  let failure: "InternalFailure" | "MISSING" | undefined
   const sent: Array<{ action: string; body: Properties }> = []
   const answerOf = (action: string, body: Properties): Properties => {
     if (action === "ListTasks" && body.desiredStatus === "RUNNING")
@@ -445,14 +449,21 @@ describe("the cleanup at a delete of the stack", () => {
       state = "stopping"
       return stopping
     }
-    const tasks = (body.tasks as string[]).map((arn) =>
-      arn === taskArn && state === "stopping"
-        ? stoppingTask
-        : // A changed copy: the recorded ended task, with this ARN.
-          { ...endedTask, taskArn: arn },
-    )
-    if (body.tasks.includes(taskArn)) state = "stopped"
-    return { tasks, failures: [] }
+    const failures: Properties[] = []
+    const tasks = (body.tasks as string[]).flatMap((arn) => {
+      // Changed copies: a recorded task, with this ARN.
+      if (arn !== taskArn || state === "stopped")
+        return [{ ...endedTask, taskArn: arn }]
+      if (state === "running") return [{ ...runningTask, taskArn: arn }]
+      if (failure) {
+        failures.push({ arn, reason: failure })
+        failure = undefined
+        return []
+      }
+      state = "stopped"
+      return [stoppingTask]
+    })
+    return { tasks, failures }
   }
   const server = setupServer(
     http.post(`https://ecs.${region}.amazonaws.com/`, async ({ request }) => {
@@ -484,10 +495,11 @@ describe("the cleanup at a delete of the stack", () => {
   })
   beforeEach(() => {
     state = "running"
+    failure = undefined
     sent.length = 0
   })
 
-  const run = (RequestType: string) => {
+  const run = (RequestType: string, SubnetId = "subnet-00000001") => {
     const exports: {
       handler?: (event: unknown) => Promise<{ PhysicalResourceId: string }>
     } = {}
@@ -499,9 +511,15 @@ describe("the cleanup at a delete of the stack", () => {
     })
     return exports.handler?.({
       RequestType,
-      ResourceProperties: { Cluster: "agents" },
+      ResourceProperties: { Cluster: "agents", SubnetId },
     })
   }
+
+  const looksAtTheTask = () =>
+    sent.filter(
+      ({ action, body }) =>
+        action === "DescribeTasks" && body.tasks.includes(taskArn),
+    ).length
 
   it("stops each agent task and waits until it has stopped", async () => {
     await run("Delete")
@@ -511,12 +529,36 @@ describe("the cleanup at a delete of the stack", () => {
         body: expect.objectContaining({ cluster: "agents", task: taskArn }),
       },
     ])
-    // It waits for the task on the second page. ECS takes 100 tasks at most.
-    const described = sent.flatMap(({ action, body }) =>
-      action === "DescribeTasks" ? [body.tasks as string[]] : [],
-    )
-    expect(described.filter((arns) => arns.includes(taskArn))).toHaveLength(2)
-    expect(Math.max(...described.map((arns) => arns.length))).toBe(100)
+    // Running, stopping, stopped.
+    expect(looksAtTheTask()).toBe(3)
+    // ECS takes 100 tasks at most.
+    for (const { action, body } of sent)
+      if (action === "DescribeTasks")
+        expect(body.tasks.length).toBeLessThanOrEqual(100)
+  })
+
+  it("does not take a task without an answer for a stopped one", async () => {
+    failure = "InternalFailure"
+    await run("Delete")
+    expect(looksAtTheTask()).toBe(4)
+  })
+
+  it("does not wait for a task that ECS no longer knows", async () => {
+    failure = "MISSING"
+    await run("Delete")
+    expect(looksAtTheTask()).toBe(2)
+  })
+
+  it("leaves the tasks in the new subnet when an update replaced the subnet", async () => {
+    await run("Delete", "subnet-old")
+    expect(sent.map(({ action }) => action)).not.toContain("StopTask")
+  })
+
+  it("gives CloudFormation a new id for a new subnet, so that it deletes the old one", async () => {
+    for (const subnet of ["subnet-a", "subnet-b"])
+      expect(await run("Update", subnet)).toEqual({
+        PhysicalResourceId: subnet,
+      })
   })
 
   it("does nothing at a create or an update", async () => {

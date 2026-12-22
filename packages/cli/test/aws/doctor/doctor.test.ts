@@ -796,6 +796,40 @@ describe("ctxpipe aws doctor", () => {
       expect(result.fix?.say).toContain(`--vpc-id ${VPC_ID}`)
     })
 
+    it("after init, fails when another subnet took the range of the agent sandboxes", async () => {
+      const subnet = (id: string, zone: string, table: string) => ({
+        id,
+        availabilityZone: zone,
+        routeTableId: table,
+        cidr: "10.20.0.0/24",
+      })
+      writeApp(appDir, {
+        network: {
+          vpcId: VPC_ID,
+          vpcCidr: "10.20.0.0/16",
+          agentSubnetCidr: "10.20.255.192/26",
+          publicSubnets: [
+            subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
+            subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
+          ],
+          privateSubnets: [
+            subnet("subnet-0a2", "us-east-1a", "rtb-0c0c"),
+            subnet("subnet-0b2", "us-east-1b", "rtb-0c0c"),
+          ],
+        },
+      })
+      expect((await check("network.vpc")).status).toBe("pass")
+      world.vpcs.at(-1)?.subnets.push({
+        id: "subnet-0e1",
+        zone: "us-east-1a",
+        cidr: "10.20.255.0/24",
+        free: 250,
+      })
+      const result = await check("network.vpc")
+      expect(result.status).toBe("fail")
+      expect(result.detail).toContain("10.20.255.192/26")
+    })
+
     it("after init, fails when a private subnet of ctxpipe.aws.json holds a network interface that is not of the stack", async () => {
       const subnet = (id: string, zone: string, table: string) => ({
         id,

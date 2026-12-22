@@ -1,9 +1,8 @@
 // `network.vpc`: the VPC of `--vpc-id` can hold the stack (ADR-076 decision
 // 2.2). `init` reads the same VPC to write its subnets into ctxpipe.aws.json.
 
-import { BlockList } from "node:net"
-
 import {
+  DescribeInstanceTypeOfferingsCommand,
   DescribeNetworkInterfacesCommand,
   DescribeRouteTablesCommand,
   DescribeSecurityGroupsCommand,
@@ -72,28 +71,43 @@ function overlaps(a: string, b: string): boolean {
 }
 
 /**
- * The last free /26 of a CIDR of the VPC (two subnets of 32 addresses for the
- * agent sandboxes and Agent Vault), or undefined when the subnets leave none.
+ * True when the stack can make the subnets of the agent sandboxes and of Agent
+ * Vault in `cidr`: it is a private range of the VPC, and holds no subnet of
+ * another owner.
  */
-function freeRange({ vpcCidrs, subnets }: ReadNetwork): string | undefined {
-  // The ranges that the construct takes: Agent Vault refuses its own address
-  // only there.
-  const privateRanges = new BlockList()
-  privateRanges.addSubnet("10.0.0.0", 8)
-  privateRanges.addSubnet("172.16.0.0", 12)
-  privateRanges.addSubnet("192.168.0.0", 16)
-  privateRanges.addSubnet("100.64.0.0", 10)
+function canHoldAgents(
+  { vpcCidrs, subnets }: ReadNetwork,
+  cidr: string,
+  stackName: string,
+): boolean {
+  const within = (outer: string) => {
+    const [from, to] = range(outer)
+    const [start, end] = range(cidr)
+    return start >= from && end <= to
+  }
+  return (
+    vpcCidrs.some(within) &&
+    // The ranges that the construct takes: Agent Vault refuses its own address
+    // only there.
+    ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"].some(
+      within,
+    ) &&
+    subnets.every(
+      (subnet) => subnet.stack === stackName || !overlaps(subnet.cidr, cidr),
+    )
+  )
+}
+
+/** The last /26 of a CIDR of the VPC that can hold the agents, if there is one. */
+function freeRange(network: ReadNetwork, stackName: string) {
   const size = 64
-  for (const vpcCidr of vpcCidrs) {
+  for (const vpcCidr of network.vpcCidrs) {
     const [first, end] = range(vpcCidr)
     for (let start = end - size; start >= first; start -= size) {
-      const address = [24, 16, 8, 0]
-        .map((bits) => Math.floor(start / 2 ** bits) % 256)
-        .join(".")
-      const cidr = `${address}/26`
+      const cidr = `${[24, 16, 8, 0].map((bits) => Math.floor(start / 2 ** bits) % 256).join(".")}/26`
       if (
-        privateRanges.check(address) &&
-        !subnets.some((subnet) => overlaps(subnet.cidr, cidr))
+        canHoldAgents(network, cidr, stackName) &&
+        !network.subnets.some((subnet) => overlaps(subnet.cidr, cidr))
       )
         return cidr
     }
@@ -299,14 +313,8 @@ export async function networkOfVpc(
   const read = await readNetwork(aws, vpcId)
   if (!read) return { check: noVpc(vpcId, aws.region) }
   const earlier = written?.vpcId === vpcId ? written.agentSubnetCidr : undefined
-  // Another subnet can be in the earlier range when no deploy used it.
   const ownCidr =
-    earlier &&
-    read.subnets.every(
-      (subnet) => subnet.stack === stackName || !overlaps(subnet.cidr, earlier),
-    )
-      ? earlier
-      : undefined
+    earlier && canHoldAgents(read, earlier, stackName) ? earlier : undefined
   if (ownCidr) {
     // After a deploy, the subnet of Agent Vault is a private subnet too.
     // Agent Vault must not dial its own address, so nobody can select it.
@@ -348,7 +356,17 @@ export async function networkOfVpc(
     return {
       check: notOnlyCtxpipe(privateSubnetIds, foreign, stackName, select),
     }
-  const agentSubnetCidr = ownCidr ?? freeRange(read)
+  // The construct puts the agent instances in the first private subnet.
+  const zones = await agentZones(aws)
+  const hostsAgents = (s: ReadSubnet) => zones.has(s.availabilityZone)
+  if (!selected.some(hostsAgents))
+    return {
+      check: missing(vpcId, [
+        `a private subnet of --private-subnet-ids in an Availability Zone with the instance type ${agentInstanceType} (${[...zones].sort().join(", ") || "no zone of the region has it"})`,
+      ]),
+    }
+  selected.sort((a, b) => Number(hostsAgents(b)) - Number(hostsAgents(a)))
+  const agentSubnetCidr = ownCidr ?? freeRange(read, stackName)
   if (!agentSubnetCidr)
     return {
       check: missing(vpcId, [
@@ -375,6 +393,20 @@ export async function networkOfVpc(
       agentSubnetCidr,
     },
   }
+}
+
+/** AGENT_INSTANCE_TYPE of packages/aws-cdk: the instances of the agent tasks. */
+const agentInstanceType = "m8g.large"
+
+/** The Availability Zones that offer the instances of the agent tasks. */
+async function agentZones(aws: AwsConfig): Promise<Set<string>> {
+  const { InstanceTypeOfferings = [] } = await new EC2Client(aws).send(
+    new DescribeInstanceTypeOfferingsCommand({
+      LocationType: "availability-zone",
+      Filters: [{ Name: "instance-type", Values: [agentInstanceType] }],
+    }),
+  )
+  return new Set(InstanceTypeOfferings.flatMap((o) => o.Location ?? []))
 }
 
 function noVpc(vpcId: string, region: string): CheckResult {
@@ -442,9 +474,18 @@ export async function checkNetwork(
   const problems = problemsOf(subnets)
   if (problems.length > 0) return missing(vpcId, problems)
   if (configured) {
+    const { stackName } = context.settings
+    if (!canHoldAgents(read, configured.agentSubnetCidr, stackName))
+      return {
+        id: "network.vpc",
+        status: "fail",
+        detail: `The range ${configured.agentSubnetCidr} of ctxpipe.aws.json (agentSubnetCidr) is not a free private range of the VPC ${vpcId}.`,
+        fix: {
+          say: `Run \`ctxpipe aws init --vpc-id ${vpcId}\` again, so that it finds a free range for the agent sandboxes.`,
+        },
+      }
     // Before init, the person has not selected the private subnets yet.
     const ids = configured.privateSubnets.map((s) => s.id)
-    const { stackName } = context.settings
     const foreign = await foreignInterfaces(aws, ids, stackName)
     if (foreign.length > 0)
       return notOnlyCtxpipe(

@@ -56,6 +56,8 @@ export interface World {
   /** The access key id that signed each Route 53 zone list. */
   zoneListKeys: string[]
   vpcs: FakeVpc[]
+  /** The zones that offer the instances of the agent tasks. */
+  agentZones: string[]
   /** The network interfaces of each VPC. */
   interfaces: FakeInterface[]
   certificates: FakeCertificate[]
@@ -180,6 +182,7 @@ export function healthyWorld(): World {
     secret: { value: GOOD_KEY, readable: true },
     calls: [],
     zoneListKeys: [],
+    agentZones: ["us-east-1a", "us-east-1b", "us-east-1c"],
     vpcs: [
       {
         id: "vpc-0default",
@@ -546,6 +549,10 @@ export function awsHandlers(world: World) {
             .join("")}</securityGroupInfo>`,
         )
       }
+      if (action === "DescribeInstanceTypeOfferings")
+        return ec2Xml(
+          `<instanceTypeOfferingSet>${world.agentZones.map((zone) => `<item><instanceType>${filter("instance-type")[0]}</instanceType><locationType>availability-zone</locationType><location>${zone}</location></item>`).join("")}</instanceTypeOfferingSet>`,
+        )
       if (action === "DescribeVpcs") {
         const wanted = params.get("VpcId.1")
         const vpcs = wanted
