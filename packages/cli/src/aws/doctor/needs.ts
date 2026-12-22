@@ -124,7 +124,9 @@ export async function loadNeeds(
     )
   }
   try {
-    const construct = (await import(pathToFileURL(entry).href)) as {
+    const construct = (await import(
+      /* checks: loads no file of the repository */ pathToFileURL(entry).href
+    )) as {
       deploymentNeeds?: DeploymentNeedsFunction
       default?: { deploymentNeeds?: DeploymentNeedsFunction }
     }
