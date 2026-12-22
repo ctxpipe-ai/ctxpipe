@@ -402,6 +402,22 @@ function logStartMarkerTaken(taskKey: string) {
   log.error({ step: "agent.sandbox.start_marker_taken", taskKey })
 }
 
+/**
+ * A pool task that ended before a session used it. The stop reason and the
+ * exit code come from a `DescribeTasks` answer that the caller has already.
+ */
+function logPoolTaskEnded(row: PoolTask, cause: string, task?: Task) {
+  log.info({
+    step: "agent-sandbox.pool-task-ended",
+    taskKey: row.taskKey,
+    state: row.state,
+    cause,
+    ageMs: Date.now() - row.startedAt.getTime(),
+    stoppedReason: task?.stoppedReason,
+    exitCode: task && agentContainer(task)?.exitCode,
+  })
+}
+
 function logCleanupFailed(taskKey: string, cleanup: string, error: unknown) {
   log.error({ step: "agent-sandbox.cleanup-failed", cleanup, taskKey, error })
 }
@@ -456,6 +472,9 @@ async function stopTask(
     .send(
       new StopTaskCommand({ cluster: target.cluster, task: taskArn, reason }),
       callLimit(),
+    )
+    .then(() =>
+      log.info({ step: "agent-sandbox.task-stopped", taskArn, reason }),
     )
     .catch((error: unknown) =>
       log.error({ step: "agent-sandbox.stop-failed", taskArn, error }),
@@ -675,13 +694,21 @@ export async function poolTick(target: NitroTarget): Promise<void> {
     if (row.state === "starting") {
       // ECS can answer MISSING just after the start: the sweep stops a
       // `starting` row after its time limit.
-      if (task?.lastStatus === "STOPPED")
-        await deletePoolTask(row.id, "starting")
-      else if (isRunning(task)) await admitPoolTask(row.id)
+      if (task?.lastStatus === "STOPPED") {
+        if (await deletePoolTask(row.id, "starting"))
+          logPoolTaskEnded(row, "the task stopped while it started", task)
+      } else if (isRunning(task) && (await admitPoolTask(row.id)))
+        log.info({
+          step: "agent-sandbox.pool-task-ready",
+          taskKey: row.taskKey,
+          startMs: Date.now() - row.startedAt.getTime(),
+        })
     } else if (!isRunning(task)) {
       // A stop of a pool task deletes its row.
-      if (await deletePoolTask(row.id, "ready"))
+      if (await deletePoolTask(row.id, "ready")) {
+        logPoolTaskEnded(row, "the task does not run", task)
         await stopTask(target, row.taskArn, "The pool task does not run")
+      }
     } else if (row.urlExpiresAt && row.urlExpiresAt.getTime() <= dueAt) {
       if (await deletePoolTask(row.id, "ready"))
         await stopTask(
@@ -778,12 +805,14 @@ export async function sweepAgentTasks(
       row.startedAt.getTime() < now - START_LIMIT_MS
     )
       await sweepStep("starting", async () => {
-        if (await deletePoolTask(row.id, "starting"))
+        if (await deletePoolTask(row.id, "starting")) {
+          logPoolTaskEnded(row, "the task did not start in time")
           await stopTask(
             target,
             row.taskArn,
             "The pool task did not start in time",
           )
+        }
       })
 
   const ownedArns = new Set(taskArnsOf(rows))
@@ -896,7 +925,7 @@ async function handOff(
   services: NitroServices,
   row: PoolTask,
   input: { sessionId: string; configBody: string },
-): Promise<"handed" | "discard"> {
+): Promise<"handed" | { discard: string }> {
   const keys = objectKeys(row.taskKey)
   // One deadline for the broker and the sweep (HANDOFF_MS).
   const until = (row.claimedAt?.getTime() ?? 0) + HANDOFF_MS
@@ -938,7 +967,7 @@ async function handOff(
   // A start marker before the config: another holder of the URL put it.
   const planted = await ask(() => objectExists(target, keys.startMarker))
   if (planted) logStartMarkerTaken(row.taskKey)
-  if (planted !== false) return "discard"
+  if (planted !== false) return { discard: "start marker" }
   // Just before the write: the task runs, and the claim is still this one.
   const { taskArn } = row
   const task = taskArn
@@ -946,8 +975,9 @@ async function handOff(
         (await describeTasks(target, [taskArn])).get(taskArn),
       )
     : undefined
-  if (!isRunning(task)) return "discard"
-  if (!(await ask(() => isClaimOpen(row.id, HANDOFF_MS)))) return "discard"
+  if (!isRunning(task)) return { discard: "task not running" }
+  if (!(await ask(() => isClaimOpen(row.id, HANDOFF_MS))))
+    return { discard: "claim closed" }
   /** The write failed, but S3 may still store it: no answer, or a 5xx. */
   let configUnsettled = false
   try {
@@ -1056,37 +1086,59 @@ async function claimTask(
   // The agent refuses a larger config.
   if (Buffer.byteLength(configBody) > AGENT_CONFIG_MAX_BYTES)
     throw new Error("The config of the agent session is too large")
-  const until = Date.now() + CLAIM_WAIT_MS
+  const started = Date.now()
+  const until = started + CLAIM_WAIT_MS
   let waitId: string | undefined
+  // One event for each claim, at its end (the hosted watch, CTX-2092).
+  const claim = {
+    outcome: "failed" as "handed" | "timed out" | "failed",
+    waited: false,
+    waitMs: 0,
+    handoffMs: 0,
+    attempts: 0,
+    discards: [] as string[],
+  }
   try {
     for (;;) {
-      if (Date.now() > until)
+      if (Date.now() > until) {
+        claim.outcome = "timed out"
         throw new Error("No agent task became ready in time")
+      }
       const row = await claimPoolTask({
         sessionId: input.sessionId,
         urlsEndAfter: new Date(Date.now() + URL_MARGIN_MS),
         waitId,
       })
       if (!row) {
+        claim.waited = true
         waitId ??= await addPoolWait()
         await sleep(500)
         continue
       }
       // The claim deleted the wait.
       waitId = undefined
-      let outcome: "handed" | "discard"
+      claim.attempts += 1
+      const handoffStarted = Date.now()
+      claim.waitMs = handoffStarted - started
+      let outcome: "handed" | { discard: string }
       try {
         outcome = await handOff(target, services, row, {
           sessionId: input.sessionId,
           configBody,
         })
       } catch (error) {
+        claim.handoffMs = Date.now() - handoffStarted
         if (error instanceof SessionFailedError) throw error
         // A failure before the config write: the task never got it.
         await dropClaim(target, row, "The claim of the task failed", error)
         throw error
       }
-      if (outcome === "handed") return
+      claim.handoffMs = Date.now() - handoffStarted
+      if (outcome === "handed") {
+        claim.outcome = "handed"
+        return
+      }
+      claim.discards.push(outcome.discard)
       await dropClaim(
         target,
         row,
@@ -1095,6 +1147,8 @@ async function claimTask(
       )
     }
   } finally {
+    if (claim.outcome === "timed out") claim.waitMs = Date.now() - started
+    log.info({ step: "agent-sandbox.claim", ...claim })
     // Not awaited: the caller deletes the vault first. The sweep deletes a
     // wait that this delete misses.
     if (waitId)
