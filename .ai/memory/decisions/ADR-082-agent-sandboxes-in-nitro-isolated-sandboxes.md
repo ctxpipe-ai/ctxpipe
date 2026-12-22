@@ -240,6 +240,7 @@ When all sessions run on Nitro, these go:
 - The sandbox provider interface (`SandboxProvider`), with a new `nitro` value of `SANDBOX_PROVIDER`.
 - The lifecycle sweep, the idle stop, the organization limits, and git as the durable state.
 - Self-host: the Docker provider of ADR-049 does not change.
+- **Who runs ctxpipe is a setting of its own.** Nitro runs on hosted and in the stack of a customer (`@ctxpipe/aws-cdk`), so `SANDBOX_PROVIDER` says only where the sandboxes run. With `CTXPIPE_SELF_HOST=true`, nitro gets the product rules of Docker: chat needs no GitHub repository or connection, a plain git URL can use a private host, `http://` and another port, and the session vault of a chat forwards a host that no rule names. Without that exact value, the rules of hosted apply. On both, ingest vaults and the channel vault stay `deny`, and a callback rule names only the backend's own callback name. Agent Vault still refuses private and metadata addresses that its network allowlist does not hold.
 
 ### 12. The migration order
 

@@ -393,6 +393,62 @@ describe("run vault rules on hosted AgentCore (CTX-1287)", () => {
     expect(calls.hosts).toEqual([])
   })
 
+  it("lets a vault of nitro on self-host hold a private git host and forward other hosts, but keeps the callback rules for the backend's own name", async () => {
+    const address = "http://agent-vault-self-host.test"
+    // Agent Vault answers with the policy that it set: another request of the
+    // backend than `passthrough` fails the open.
+    const calls = agentVault(address, () =>
+      HttpResponse.json({ unmatched_host_policy: "passthrough" }),
+    )
+    const access = agentVaultAccess({
+      AGENT_VAULT_ADDR: address,
+      AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+      SANDBOX_PROVIDER: "nitro",
+      CTXPIPE_SELF_HOST: "true",
+      AGENT_VAULT_SANDBOX_PROXY_HOST: "proxy.ctxpipe.test",
+      SANDBOX_CALLBACK_HOST: "backend.ctxpipe.test",
+    })
+    if (!access) throw new Error("No access")
+    const runKey = crypto.randomUUID()
+    const callback = (host: string) => [
+      bearerUrlRule("model-proxy-chat", `http://${host}:3000/v1`, "token"),
+    ]
+    await openRunVault({
+      access,
+      runKey,
+      rules: callback("backend.ctxpipe.test"),
+      unmatchedHosts: "passthrough",
+    })
+    await setRunVaultRules(
+      access,
+      runKey,
+      ingestCredentialRules(plainGitEgress("git.internal", 8080), [], {
+        fetchSource: true,
+      }).filter((rule) => rule.host === "git.internal:8080"),
+      { replace: true },
+    )
+    expect(calls.hosts).toEqual([
+      expect.stringContaining("backend.ctxpipe.test:3000"),
+      expect.stringContaining("git.internal:8080"),
+      expect.stringContaining("git.internal:8080"),
+    ])
+
+    const created = calls.created
+    await expect(
+      openRunVault({
+        access,
+        runKey,
+        rules: callback("other.internal"),
+        unmatchedHosts: "passthrough",
+      }),
+    ).rejects.toThrow("not the backend's own callback name")
+    // A caller that names no policy gets no open vault.
+    await expect(
+      openRunVault({ access, runKey, rules: [] }),
+    ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
+    expect(calls.created).toBe(created)
+  })
+
   it("knows the backend's own callback name under the VPC DNS suffix only for a local address", () => {
     const access = agentVaultAccess({
       AGENT_VAULT_ADDR: "http://agent-vault.test",
