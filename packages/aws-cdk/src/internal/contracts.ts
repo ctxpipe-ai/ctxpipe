@@ -218,6 +218,12 @@ export interface AgentSandboxNetworkResources {
   readonly configBucket: s3.Bucket
   /** The S3 gateway endpoint of the agent task subnet. */
   readonly s3EndpointId: string
+  /**
+   * The routes, the network ACL, the S3 endpoint and the group of the agent
+   * tasks. A broker starts agent tasks, so its service depends on it: the ids
+   * above do not wait for them.
+   */
+  readonly ready: IDependable
 }
 
 export interface AgentVaultConstructProps {
@@ -365,6 +371,7 @@ export interface ServicesConstructProps {
   readonly sizeProfile: CtxPipeSizeProfile
   readonly migrateDependency?: IDependable
   readonly codesearchEfsMountDependency?: IDependable
+  readonly sandboxNetwork: AgentSandboxNetworkResources
   readonly agentVault: AgentVaultResources
   readonly agentTasks: AgentTasksResources
   readonly knowledgeStore: KnowledgeStoreResources

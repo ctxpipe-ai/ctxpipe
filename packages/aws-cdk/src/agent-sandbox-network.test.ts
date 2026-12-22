@@ -6,9 +6,11 @@ import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
 import * as iam from "aws-cdk-lib/aws-iam"
 import { describe, expect, it } from "vitest"
 
+import { CtxPipe } from "./ctxpipe"
 import { grantAgentBroker } from "./internal/agent-broker-rights"
 import { AgentSandboxNetworkConstruct } from "./internal/agent-sandbox-network"
 import { NetworkingConstruct } from "./internal/networking-construct"
+import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 import type { CtxPipeNetworkProps } from "./types"
 
 // The isolation of the agent tasks in the network, and the rights of their
@@ -332,6 +334,48 @@ describe("the network of the agent tasks", () => {
     expect(() =>
       synth("11.1.80.0/24", "11.1.81.0/24", customerNetwork(["rtb-private"])),
     ).toThrow(/VPC vpc-1 has no IPv4 CIDR/)
+  })
+})
+
+describe("the services of the brokers", () => {
+  it("start only when the task subnet is isolated", () => {
+    const scope = new cdk.Stack(new cdk.App(), "Test", {
+      env: { account: ACCOUNT, region: REGION },
+    })
+    new CtxPipe(scope, "CtxPipe", {
+      customDomain: testDomain(scope),
+      modelProvider: { kind: "bedrock" },
+      decisionModel: TEST_DECISION_MODEL,
+    })
+    const { Resources } = Template.fromStack(scope).toJSON() as {
+      Resources: Record<string, { Type: string; DependsOn?: string[] }>
+    }
+    const isolation = Object.keys(Resources).filter((id) =>
+      /^CtxPipeAgentSandboxNetwork(Subnet|Acl|S3Endpoint|TaskSecurityGroup)/.test(
+        id,
+      ),
+    )
+    expect(new Set(isolation.map((id) => Resources[id]?.Type))).toEqual(
+      new Set([
+        "AWS::EC2::Subnet",
+        "AWS::EC2::RouteTable",
+        "AWS::EC2::SubnetRouteTableAssociation",
+        "AWS::EC2::NetworkAcl",
+        "AWS::EC2::NetworkAclEntry",
+        "AWS::EC2::SubnetNetworkAclAssociation",
+        "AWS::EC2::VPCEndpoint",
+        "AWS::EC2::SecurityGroup",
+        "AWS::EC2::SecurityGroupEgress",
+      ]),
+    )
+    const brokers = Object.entries(Resources).filter(
+      ([id, { Type }]) =>
+        Type === "AWS::ECS::Service" &&
+        /^CtxPipeServices(Backend|Worker)/.test(id),
+    )
+    expect(brokers).toHaveLength(2)
+    for (const [, { DependsOn }] of brokers)
+      expect(DependsOn).toEqual(expect.arrayContaining(isolation))
   })
 })
 
