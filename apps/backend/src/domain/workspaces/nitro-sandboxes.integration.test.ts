@@ -42,7 +42,7 @@ import {
 import { closeOpenWorkflowClient } from "../../openworkflow/client.js"
 import type { Step } from "../../openworkflow/defineObservedWorkflow.js"
 import { runSandboxStep } from "../../openworkflow/sandbox-step.js"
-import { runVaultName } from "./agent-vault.js"
+import { agentVaultAccess, runVaultName } from "./agent-vault.js"
 import { AgentTaskLimitError } from "./chat-lifecycle.js"
 import {
   SandboxCapacityError,
@@ -138,6 +138,8 @@ let vaultsCreated: string[] = []
 /** The vaults that Agent Vault holds. */
 let vaults = new Set<string>()
 let vaultsDeleted: string[] = []
+/** What each vault does with a host that no rule names. */
+let vaultPolicies = new Map<string, string>()
 let credentialFetches = 0
 /** The next HEADs of a start marker that S3 answers with 503. */
 let markerHeadErrors = 0
@@ -431,8 +433,13 @@ useMswServer(
         headers: { "X-MITM-Port": "14322", "X-MITM-TLS": "1" },
       }),
   ),
-  http.patch(`${vaultAddress}/v1/vaults/:name/settings`, async ({ request }) =>
-    HttpResponse.json(await request.json()),
+  http.patch(
+    `${vaultAddress}/v1/vaults/:name/settings`,
+    async ({ params, request }) => {
+      const body = (await request.json()) as { unmatched_host_policy: string }
+      vaultPolicies.set(String(params.name), body.unmatched_host_policy)
+      return HttpResponse.json(body)
+    },
   ),
   http.all(`${vaultAddress}/v1/vaults/:name/*`, () => HttpResponse.json({})),
   http.delete(`${vaultAddress}/v1/vaults/:name`, async ({ params }) => {
@@ -669,6 +676,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     runTaskFailures = 0
     vaultsCreated = []
     vaultsDeleted = []
+    vaultPolicies = new Map()
     agentPolls = new Map()
     credentialFetches = 0
     credentialHours = 6
@@ -874,6 +882,38 @@ describe("nitro sandbox provider (Postgres)", () => {
       handle.id,
     )
   })
+
+  it.each([
+    { selfHost: undefined, ingest: false, policy: "deny" },
+    { selfHost: undefined, ingest: true, policy: "deny" },
+    { selfHost: "true", ingest: false, policy: "passthrough" },
+    { selfHost: "true", ingest: true, policy: "deny" },
+  ])(
+    "gives the session vault the policy $policy with CTXPIPE_SELF_HOST=$selfHost and ingest=$ingest, and the channel vault deny",
+    async ({ selfHost, ingest, policy }) => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const access = agentVaultAccess({
+        AGENT_VAULT_ADDR: vaultAddress,
+        AGENT_VAULT_OWNER_PASSWORD: "owner-password",
+        AGENT_VAULT_SANDBOX_PROXY_HOST: "proxy.ctxpipe.test",
+        SANDBOX_CALLBACK_HOST: "backend.ctxpipe.test",
+        SANDBOX_PROVIDER: "nitro",
+        CTXPIPE_SELF_HOST: selfHost,
+      })
+      if (!access) throw new Error("No access")
+      const handle = await nitroSandboxProvider({
+        target: nitroTarget(),
+        channel: fakeChannel(),
+        vaultAccess: access,
+        ingest,
+        user: "node",
+      }).create({})
+      expect(Object.fromEntries(vaultPolicies)).toEqual({
+        [runVaultName(handle.id)]: policy,
+        [runVaultName(channelRunKey(handle.id))]: "deny",
+      })
+    },
+  )
 
   it("ends a session whose channel holder is gone, and gives no handle for it", async () => {
     await tickUntil(async () => (await readyRows()).length === 1)

@@ -12,6 +12,7 @@ import type { SandboxHandle } from "@tanstack/ai-sandbox"
 
 import { isPublicAddress } from "../../../../../shared/plain-git.js"
 import { sandboxProxyHostSchema } from "../../config/env.js"
+import { isSelfHost } from "../../config/self-host.js"
 import { log } from "../../observability/logger.js"
 import { isHostedProvider, isOwnCallbackHost } from "./sandbox-callback-host.js"
 import type { SandboxCredentialRule } from "./sandbox-credential-rules.js"
@@ -51,8 +52,10 @@ export type AgentVaultAccess = {
    */
   proxyHost?: string
   ownerPassword: () => Promise<string>
-  /** Hosted AgentCore and nitro only; see {@link hostedRules}. */
+  /** AgentCore and nitro only; see {@link hostedRules}. */
   hosted?: {
+    /** A customer runs this ctxpipe, with nitro sandboxes (`isSelfHost`). */
+    selfHost?: boolean
     /** True for the backend's own callback name. */
     isCallbackHost: (hostname: string) => boolean
     /** Each address of a host name. Tests give their own answers. */
@@ -80,6 +83,7 @@ export function agentVaultAccess(
     ...(isHostedProvider(env.SANDBOX_PROVIDER?.trim())
       ? {
           hosted: {
+            selfHost: isSelfHost(env),
             isCallbackHost: isOwnCallbackHost(env),
             lookup: async (hostname: string) =>
               (await lookup(hostname, { all: true, verbatim: true })).map(
@@ -415,6 +419,11 @@ function isLostVault(error: unknown): boolean {
  * not public now is refused. A failed lookup fails closed as
  * {@link AgentVaultUnavailableError}. The vault must also refuse each
  * request that no rule matches ({@link openRunVault}).
+ *
+ * On self-host, a customer runs ctxpipe in its own network, and a plain git
+ * source can have a private host and another port, as with Docker. So there
+ * only the callback rules have a check: their host must be the backend's own
+ * callback name.
  */
 async function hostedRules(
   access: AgentVaultAccess,
@@ -431,6 +440,13 @@ async function hostedRules(
         )
       if (CALLBACK_RULE.test(rule.name) && hosted.isCallbackHost(hostname))
         return rule
+      if (hosted.selfHost) {
+        if (CALLBACK_RULE.test(rule.name))
+          throw new RunVaultRuleRefusedError(
+            `The host of the vault rule ${rule.name} is not the backend's own callback name`,
+          )
+        return rule
+      }
       if (port !== undefined && Number(port) !== 443)
         throw new RunVaultRuleRefusedError(
           `The vault rule ${rule.name} names port ${port}: on a hosted sandbox, only the backend's callback rules can use a port other than 443`,
@@ -575,7 +591,8 @@ async function proxyInfo(
  * `deny` refuses it with a 403. A rule with a path matches that exact path
  * only, so `deny` also refuses the other paths of a rule's host. On a hosted
  * sandbox, a vault must use `deny` (see {@link hostedRules}), and a
- * rule that it refuses stops the open before a vault exists.
+ * rule that it refuses stops the open before a vault exists. With nitro on
+ * self-host, a caller can ask for `passthrough`, but it must say so.
  */
 export async function openRunVault(input: {
   access: AgentVaultAccess
@@ -584,7 +601,11 @@ export async function openRunVault(input: {
   unmatchedHosts?: "passthrough" | "deny"
 }): Promise<RunVault> {
   const { access } = input
-  if (access.hosted && input.unmatchedHosts !== "deny")
+  if (
+    access.hosted &&
+    input.unmatchedHosts !== "deny" &&
+    !(access.hosted.selfHost && input.unmatchedHosts === "passthrough")
+  )
     throw new RunVaultRuleRefusedError(
       "On a hosted sandbox, a run vault must refuse each host that no rule names",
     )
