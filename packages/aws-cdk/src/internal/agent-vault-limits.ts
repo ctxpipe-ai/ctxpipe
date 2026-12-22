@@ -1,6 +1,6 @@
 /**
- * The rate limits of Agent Vault wherever ctxpipe runs it: the AWS sandbox
- * host (this package), Compose (`x-agent-vault-limits` in
+ * The rate limits of Agent Vault wherever ctxpipe runs it: the service
+ * of this package, Compose (`x-agent-vault-limits` in
  * docker-compose.yml, kept equal by a backend test), and the backend's
  * contract tests. Hosted production sets the same `AUTH` and `LOCK` values in
  * the factory repo, and lower `PROXY` values: its sandboxes reach only the
