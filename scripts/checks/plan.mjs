@@ -213,15 +213,15 @@ function withRunnerFloor(selection, { inputs, seconds, stored, config }) {
 //   checks, so they can drop checks from the selection.
 // - `changed`: a check with a key that only the PR lists, or whose entry
 //   differs other than by more inputs or another intent, or that starts a
-//   program of `builds` whose entry leaves something out (`startsNarrower`). More inputs only
+//   program of `builds` whose entry leaves something out (`narrowed`). More inputs only
 //   make a key wider, so no pass of the old definition matches it. A
 //   stochastic check has no key, so it reuses no pass.
 // - `fresh`: the changed checks that may not reuse a stored pass. A pass of
 //   another definition could have the key of such a check: the key does not
 //   hold each changed definition (`definitions`), or the new entry leaves out
-//   something that the old entry has (`narrower`, `startsNarrower`).
+//   something that the old entry has (`narrower`, `narrowed`).
 // It also gives `unproven`: the set of all checks whose key does not hold each
-// changed definition.
+// changed definition, or holds the platform.
 // `files` holds each changed file of the PR (`changed` in the selection), and
 // `trace` the programs that each check started.
 export function definitionChanges(
@@ -288,7 +288,7 @@ export function definitionChanges(
   // The programs of `builds` whose PR entry is gone or leaves out an input or
   // `native`. The key of a check that starts a native program holds the
   // platform, and without `native` it does not.
-  const programs = (base.builds ?? []).filter((old) => {
+  const narrowed = (base.builds ?? []).filter((old) => {
     const build = manifest.builds?.find((item) => item.output === old.output)
     return (
       !build ||
@@ -297,13 +297,14 @@ export function definitionChanges(
     )
   })
   const traced = new Map(trace?.checks?.map((item) => [item.id, item]))
-  // The trace of main says which programs a check starts, and so what its old
-  // key held. When it did not record them, the inputs decide: the lane of each
-  // check that can start the program names its source.
-  const startsNarrower = (check) =>
+  // True when the check starts one of these programs. The trace of main says
+  // it, and so what the old key held. When the trace did not record it, or the
+  // PR changed the test, the inputs decide: the lane of each check that can
+  // start the program names its source.
+  const starts = (check, programs) =>
     programs.some((build) => {
       const { recorded, cases } = traced.get(check.id) ?? {}
-      return recorded?.includes("execs")
+      return recorded?.includes("execs") && !paths.has(check.file)
         ? cases.some((item) => item.execs?.includes(build.output))
         : check.family === "vitest" && covers(build.inputs, check.inputs)
     })
@@ -322,7 +323,7 @@ export function definitionChanges(
       keyed(check) &&
       (rest(check) !== rest(other) ||
         !covers(check.inputs, other.inputs) ||
-        startsNarrower(check))
+        starts(check, narrowed))
     )
       changed.push(check.id)
   }
@@ -330,10 +331,16 @@ export function definitionChanges(
     if (listed.has(id)) continue
     else if (check.ownInputs?.length) owned.push(id)
     else if (keyed(check)) changed.push(id)
+  // A key with the platform proves nothing here: the manifest job, which runs
+  // code of the PR, writes the record that the platform comes from.
+  const native = (manifest.builds ?? []).filter((build) => build.native)
   const unproven = new Set(
     manifest.checks
       .filter(
-        (check) => !definitions.every((path) => holds(check, path, paths)),
+        (check) =>
+          !check.portable ||
+          starts(check, native) ||
+          !definitions.every((path) => holds(check, path, paths)),
       )
       .map((check) => check.id),
   )
@@ -347,7 +354,7 @@ export function definitionChanges(
       (id) =>
         unproven.has(id) ||
         (before.has(id) && narrower(before.get(id), pr.get(id))) ||
-        startsNarrower(pr.get(id)),
+        starts(pr.get(id), narrowed),
     ),
   }
 }
@@ -439,17 +446,19 @@ const runsWith = (check, path) =>
 // The floor of a change to a definition of checks, which the LLM stage cannot
 // drop: each test of the CI scripts, each check whose definition the PR
 // changed, and one check in each job that runs checks of a changed family.
-// The floor adds that one check only when the selection keeps none there. It
-// takes a check with a stored pass whose key holds each changed definition:
-// that pass proves the new code. Without one, it takes the check with the
-// fewest seconds. Returns the function that adds the floor to a selection.
+// The floor adds nothing to a job with a selected check whose key proves the
+// change. Else it takes one check (`changes.kept`): a selected one, else one
+// with a stored pass that proves the change, else the one with the fewest
+// seconds. A pass that does not prove the change does not count for it.
+// Returns the function that adds the floor to a selection.
 function withDefinitionFloor({
   manifest,
   definitions,
-  changes: { changed, unproven },
+  changes,
   stored,
   seconds,
 }) {
+  const { changed, unproven } = changes
   const reason = { kind: "definition", inputs: definitions }
   const proven = new Set(
     stored.map((hit) => hit.id).filter((id) => !unproven.has(id)),
@@ -464,6 +473,7 @@ function withDefinitionFloor({
   for (const ids of jobs.values())
     ids.sort((a, b) => proven.has(b) - proven.has(a) || order(a, b))
   return (selection) => {
+    changes.kept = []
     let floored = withChecks(
       withScriptTests(selection, reason),
       (check) => changed.includes(check.id),
@@ -471,9 +481,13 @@ function withDefinitionFloor({
       { keepHits: true },
     )
     const omitted = new Set(floored.omitted.map((check) => check.id))
+    const selected = new Set(floored.selected.map((check) => check.id))
     for (const [job, ids] of jobs) {
-      if (floored.selected.some((check) => ids.includes(check.id))) continue
-      const one = ids.find((id) => omitted.has(id))
+      const present = ids.filter((id) => selected.has(id))
+      if (present.some((id) => !unproven.has(id))) continue
+      const one = present[0] ?? ids.find((id) => omitted.has(id))
+      if (!one) continue
+      changes.kept.push(one)
       floored = withChecks(
         floored,
         (check) => check.id === one,
@@ -1034,10 +1048,6 @@ export function plan({ config, inputs, needs, store }) {
   }))
   if (mode.jobs?.length) selection = withJobChecks(selection, mode.jobs)
   if (changes) {
-    // The checks that the plan kept for a job of a changed family.
-    changes.kept = selection.selected
-      .filter((check) => check.reason.kind === "definition" && check.reason.job)
-      .map((check) => check.id)
     const fresh = new Set([
       ...changes.fresh,
       ...changes.kept.filter((id) => changes.unproven.has(id)),

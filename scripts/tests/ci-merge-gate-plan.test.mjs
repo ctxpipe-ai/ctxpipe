@@ -1318,6 +1318,7 @@ const entry = (id, inputs = ["package.json", "scripts/checks/run.mjs"]) => {
     root: "",
     file: file.join(":").split("#")[0],
     inputs,
+    portable: true,
     intent: "Catches a fault.",
   }
 }
@@ -1480,6 +1481,7 @@ test("each job that runs checks of a changed family keeps one check when the LLM
     definitions = ["scripts/checks/lanes.mjs"],
     hits = [],
     seconds = { [other]: 1000, [backend]: 5000, [contract]: 9000, [ui]: 10 },
+    kept = [],
     ...options
   } = {}) =>
     planOf({
@@ -1500,10 +1502,15 @@ test("each job that runs checks of a changed family keeps one check when the LLM
         },
         "llm-selection.json": {
           ...llm,
-          selected: llm.selected.filter(({ id }) => !vitest.includes(id)),
+          selected: [
+            ...llm.selected.filter(({ id }) => !vitest.includes(id)),
+            ...kept.map((id) => check(id)),
+          ],
           omitted: [
             ...llm.omitted.filter(({ id }) => !vitest.includes(id)),
-            ...vitest.map((id) => ({ id, lane: "x", reason: "dropped" })),
+            ...vitest
+              .filter((id) => !kept.includes(id))
+              .map((id) => ({ id, lane: "x", reason: "dropped" })),
           ],
         },
         "manifest.json": manifestOf([...listed(), entry(other)]),
@@ -1557,6 +1564,14 @@ test("each job that runs checks of a changed family keeps one check when the LLM
       ).sort(),
       [other, ui].sort(),
     )
+  // The LLM stage keeps one check with a stored pass that proves nothing: that
+  // check runs, and the floor adds no other one to its job.
+  const kept = keep({
+    definitions: ["scripts/checks/lanes.mjs", "scripts/checks/list.mjs"],
+    hits: [hit(contract, "agent", 8)],
+    kept: [contract],
+  })
+  assert.deepEqual(ranOf(kept).sort(), [contract, ui].sort())
   // The lane of a runtime check can name a definition by its folder.
   const folder = "apps/ui/.storybook/**"
   const main = ["apps/ui/.storybook/main.ts"]
@@ -1615,7 +1630,12 @@ test("a check that starts a program without its platform in the key gets no stor
       ? { ...item, inputs: inputsOf }
       : item,
   )
-  const freshOf = ({ builds, recorded = ["execs"], extra = [] }) =>
+  const freshOf = ({
+    builds,
+    recorded = ["execs"],
+    extra = [],
+    changed = [],
+  }) =>
     planOf({
       files: {
         "mode.json": {
@@ -1625,6 +1645,7 @@ test("a check that starts a program without its platform in the key gets no stor
         },
         "selection.json": {
           ...select,
+          changed,
           selected: [...select.selected, ...extra.map(({ id }) => check(id))],
           cache: {
             ...select.cache,
@@ -1680,7 +1701,16 @@ test("a check that starts a program without its platform in the key gets no stor
     freshOf({ builds: [portable], extra: [added] }),
     [...started, added.id].sort(),
   )
-  assert.deepEqual(freshOf({ builds: [native], extra: [added] }), [])
+  // With `native`, its key holds the platform, so it runs in CI too.
+  assert.deepEqual(freshOf({ builds: [native], extra: [added] }), [added.id])
+  // The PR changed the test, and the trace knows only the old one.
+  assert.deepEqual(
+    freshOf({
+      builds: [portable],
+      changed: [{ path: "apps/ui/src/a.test.tsx", kind: "modified" }],
+    }),
+    [...started, ui].sort(),
+  )
   // The trace did not record which programs the UI check starts.
   assert.deepEqual(
     freshOf({ builds: [portable], recorded: ["mocks"] }),
@@ -1692,7 +1722,7 @@ test("the pass of the PR author counts for a check whose definition changed, and
   const added = "storybook:plays:apps/ui/src/f.stories.tsx#f--one"
   const select = selectRecord()
   // Each check has a stored pass for its key. `lint` is a project check.
-  const redefine = (paths, change, inputs) =>
+  const redefine = (paths, change, inputs, base = {}) =>
     planOf({
       files: {
         "mode.json": { mode: "select", reason: "gate", definitions: paths },
@@ -1723,6 +1753,7 @@ test("the pass of the PR author counts for a check whose definition changed, and
                   inputs,
                   programs: ["git"],
                   env: [{ name: "A", mode: "value" }],
+                  ...base,
                 }
               : item,
           ),
@@ -1779,7 +1810,6 @@ test("the pass of the PR author counts for a check whose definition changed, and
     { ...old, inputs: ["scripts/checks/run.mjs"] },
     { ...old, programs: [] },
     { ...old, env: [] },
-    { ...old, portable: true },
     { ...old, runtime: "bun" },
   ])
     assert.deepEqual(
@@ -1787,6 +1817,44 @@ test("the pass of the PR author counts for a check whose definition changed, and
       [added],
       JSON.stringify(change),
     )
+})
+
+test("a check whose definition changed and whose key holds the platform runs in CI", () => {
+  // The manifest job writes the platform record, and it runs code of the PR.
+  const changed = (item, change) => (item.id === story ? change(item) : item)
+  const planned = (before, after, builds = {}) =>
+    planOf({
+      files: {
+        "mode.json": {
+          mode: "select",
+          reason: "gate",
+          definitions: ["scripts/checks/storybook.mjs"],
+        },
+        "manifest.json": {
+          ...manifestOf(listed().map((item) => changed(item, after))),
+          ...builds,
+        },
+        "base-manifest.json": {
+          ...manifestOf(listed().map((item) => changed(item, before))),
+          ...builds,
+        },
+      },
+    }).ran.includes(story)
+  const more = (item) => ({ ...item, prerequisites: ["docker"] })
+  const local = ({ portable: _portable, ...item }) => item
+  assert.equal(
+    planned((item) => item, more),
+    false,
+  )
+  assert.equal(
+    planned(local, (item) => more(local(item))),
+    true,
+  )
+  // An entry that becomes portable: its old key held the platform.
+  assert.equal(
+    planned(local, (item) => item),
+    true,
+  )
 })
 
 test("a test file that the PR adds and lists in another lane gives no full run", () => {
@@ -1993,7 +2061,11 @@ test("a PR cannot redefine a check to hide it or to reuse a pass of the old defi
         selected: [...llmRecord().selected, check(added)],
       },
       "manifest.json": manifestOf(redefined),
-      "base-manifest.json": manifestOf(listed()),
+      "base-manifest.json": manifestOf(
+        listed().map((item) =>
+          item.id === lint ? { ...item, portable: false } : item,
+        ),
+      ),
     },
   })
   assert.equal(planned.mode, "gate")
