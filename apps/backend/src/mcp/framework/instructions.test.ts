@@ -182,7 +182,7 @@ describe("buildConnectionText", () => {
       expect(head).toContain(
         INSTRUCTION_RULES.split("\n").slice(0, 2).join("\n"),
       )
-      expect(searchable.length).toBeLessThanOrEqual(800)
+      expect(searchable.length).toBeLessThanOrEqual(1_100)
       expect(instructions.length).toBeLessThan(INSTRUCTIONS_MAX_CHARS)
     }
     expect(

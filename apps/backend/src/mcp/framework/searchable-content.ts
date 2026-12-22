@@ -275,9 +275,14 @@ export async function loadOrgContent(org: CallOrg): Promise<OrgContent> {
     )
     const names = new Map(
       channels.length > 0
-        ? (await knowledgeStore().readDocuments(scope, channels, signal)).map(
-            ({ document }) => [document.docKey, document.title],
-          )
+        ? (
+            await knowledgeStore().readTitles(
+              scope,
+              // The texts show at most 20 names.
+              channels.slice(0, 500),
+              signal,
+            )
+          ).map(({ docKey, title }) => [docKey, title])
         : [],
     )
     return {

@@ -282,6 +282,64 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
     )
   })
 
+  it("does not name a channel whose index file was deleted", async () => {
+    await clearOrgs()
+    await seedWorkspace(seed.orgId, "main", {
+      "slack/channels/C0GONE/index.md": "#gone",
+      "slack/channels/C0GONE/threads/2026/01/1.1/thread.md": "Thread",
+    })
+    const [workspace] = await withOrgDbContext(seed.orgId, (db) =>
+      db.select().from(workspaces).where(eq(workspaces.orgId, seed.orgId)),
+    )
+    const scope = { orgId: seed.orgId, workspaceId: workspace?.id ?? "" }
+    const writer = createKnowledgeStore(knowledgeUrl)
+    try {
+      const tree = await writer.readTree(scope, {
+        branch: "main",
+        treeVersion: 1,
+      })
+      await writer.writeTree(
+        scope,
+        "main",
+        2,
+        tree
+          .filter((entry) => entry.path.endsWith("index.md"))
+          .map((entry) => ({ ...entry, deletedAt: new Date() })),
+      )
+    } finally {
+      await writer.close()
+    }
+    await servePlaneHead({ ...scope, tip: sha, treeVersion: 2 })
+    expect((await connect(seed.orgApiKey)).description).toContain(
+      `Search the Slack threads of ${seed.orgSlug}.`,
+    )
+  })
+
+  it("keeps the split by org in a description that is under the limit of a tool", async () => {
+    await clearOrgs()
+    // One org with a long list, beside another org.
+    await seedWorkspace(
+      seed.orgId,
+      "main",
+      Object.fromEntries(
+        Array.from({ length: 40 }, (_, n) => {
+          const team = `team-with-a-quite-long-name-${n}`
+          return [
+            [`linear/teams/${team}/issues/1.md`, "Issue"],
+            [`confluence/${team}/1.md`, "Page"],
+          ]
+        }).flat(),
+      ),
+    )
+    await seedWorkspace(beta.id, "main", {
+      "linear/teams/BETA/issues/b-1.md": "B-1",
+    })
+    // `connect` checks that each description is under 2,048 characters.
+    const { description } = await connect(seed.personalApiKey)
+    expect(description).toContain(`Linear issues (teams BETA) of ${beta.slug}`)
+    expect(description).toContain(`of ${seed.orgSlug}`)
+  })
+
   it("promises nothing while no Workspace has content", async () => {
     await clearOrgs()
     await seedWorkspace(seed.orgId, "payments", {}, [

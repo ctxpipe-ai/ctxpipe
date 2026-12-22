@@ -563,13 +563,19 @@ export type KnowledgeStore = {
     signal: AbortSignal,
   ): Promise<{ workspaceId: string; folder: string; word: string }[]>
   /**
-   * The document rows of `refs`, with no chunks. With `signal`, the read has
-   * the server limits of a search, and it stops when `signal` aborts.
+   * The first 64 characters of the title of each document of `refs` that is
+   * a file of the view, by its key. The read has the server limits of a
+   * search, and it stops when `signal` aborts.
    */
+  readTitles(
+    scope: KnowledgeReadScope,
+    refs: DocumentRef[],
+    signal: AbortSignal,
+  ): Promise<{ docKey: string; title: string }[]>
+  /** The document rows of `refs`, with no chunks. */
   readDocuments(
     scope: KnowledgeReadScope,
     refs: DocumentRef[],
-    signal?: AbortSignal,
   ): Promise<{ workspaceId: string; document: KnowledgeDocument }[]>
   /** The documents `refs` with their chunks closest to `vector`. */
   readEvidence(
@@ -673,14 +679,24 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
         direction,
         signal && { settings: SEARCH_SETTINGS, signal },
       ),
-    readDocuments: (scope, refs, signal) =>
-      readDocuments(
-        client,
-        scope,
-        refs,
-        undefined,
-        signal && { settings: SEARCH_SETTINGS, signal },
-      ),
+    readTitles: async (scope, refs, signal) =>
+      (
+        await readInBatches(refTuples(refs), 1, (batch) =>
+          selectIn<{ docKey: string; title: string }>(
+            client,
+            scope,
+            "titles",
+            `WITH tree_view AS (${treeView})
+             SELECT v.doc_key AS docKey, substringUTF8(d.title, 1, 64) AS title
+             FROM ${viewDocumentsFrom(
+               "kind = 'file' AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))}",
+             )}`,
+            { refs: batch },
+            { settings: SEARCH_SETTINGS, signal },
+          ),
+        )
+      ).flat(),
+    readDocuments: (scope, refs) => readDocuments(client, scope, refs),
     listViewFiles: (scope, prefix) =>
       selectIn<{ workspaceId: string; path: string; branch: string }>(
         client,

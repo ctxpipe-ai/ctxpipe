@@ -195,7 +195,8 @@ export function buildConnectionText(
   const text =
     held.length > 0
       ? connectionText(
-          searchableSentence(held, 800),
+          // Room for the rest of the description, under 2,048 in total.
+          searchableSentence(held, 1_100),
           // Room for the first two rules in the head.
           searchableSentence(held, 270),
         )
