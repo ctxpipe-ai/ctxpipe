@@ -598,6 +598,61 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(existsSync(join(work, "second"))).toBe(false)
   })
 
+  it("keeps the range of the agent sandboxes in a second run after the deploy, and does not offer the subnet of Agent Vault", async () => {
+    const vpc = userVpc()
+    world.vpcs.push(vpc)
+    const flags = {
+      ...byo,
+      vpcId: VPC_ID,
+      privateSubnetIds: "subnet-0a2,subnet-0b2",
+      certificateArn: CERT_ARN,
+    }
+    await initApp(flags, () => {}, work)
+    expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.192/26")
+
+    // The stack made its two subnets in the range; the one of Agent Vault has
+    // the route table of the private subnets.
+    vpc.subnets.push(
+      {
+        id: "subnet-0f1",
+        zone: "us-east-1a",
+        cidr: "10.20.255.192/27",
+        free: 26,
+      },
+      {
+        id: "subnet-0f2",
+        zone: "us-east-1a",
+        cidr: "10.20.255.224/27",
+        free: 26,
+      },
+    )
+    vpc.routeTables
+      .find((table) => table.id === "rtb-0c0c")
+      ?.subnets.push("subnet-0f2")
+    const again = await initApp(flags, () => {}, work)
+    expect(statuses(again.checks)["network.vpc"]).toBe("pass")
+    expect(appConfig().network.agentSubnetCidr).toBe("10.20.255.192/26")
+
+    const selected = await initApp(
+      { ...flags, privateSubnetIds: "subnet-0a2,subnet-0b2,subnet-0f2" },
+      () => {},
+      work,
+    )
+    const network = selected.checks.find((c) => c.id === "network.vpc")
+    expect(network?.status).toBe("fail")
+    expect(network?.detail).toMatch(/^subnet-0f2 of --private-subnet-ids/)
+    expect(network?.detail.match(/subnet-0f2/g)).toHaveLength(1)
+  })
+
+  it("refuses an app folder whose ctxpipe.aws.json is not valid, and says what to do", async () => {
+    mkdirSync(join(work, "ctxpipe-aws"))
+    writeFileSync(join(work, "ctxpipe-aws/ctxpipe.aws.json"), "{")
+    await expect(initApp(byo, () => {}, work)).rejects.toThrow(
+      /ctxpipe\.aws\.json is not valid JSON.*Correct the file, or delete it/,
+    )
+    expect(world.calls).toEqual([])
+  })
+
   it("writes nothing when the VPC of --vpc-id cannot hold the stack", async () => {
     const vpc = userVpc()
     vpc.routeTables = vpc.routeTables.filter((t) => t.id !== "rtb-0b0b")

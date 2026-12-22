@@ -52,19 +52,21 @@ interface ReadNetwork {
   subnetCidrs: string[]
 }
 
+/** The first address of an IPv4 CIDR and the one after its last, as numbers. */
+function range(cidr: string): [number, number] {
+  const [address = "", prefix] = cidr.split("/")
+  const start = address
+    .split(".")
+    .reduce((sum, octet) => sum * 256 + Number(octet), 0)
+  return [start, start + 2 ** (32 - Number(prefix))]
+}
+
 /**
  * The last free /26 of a VPC (two subnets of 32 addresses for the agent
  * sandboxes and Agent Vault), or undefined when the subnets leave none.
  */
 function freeRange(vpcCidr: string, taken: string[]): string | undefined {
   const size = 64
-  const range = (cidr: string): [number, number] => {
-    const [address = "", prefix] = cidr.split("/")
-    const start = address
-      .split(".")
-      .reduce((sum, octet) => sum * 256 + Number(octet), 0)
-    return [start, start + 2 ** (32 - Number(prefix))]
-  }
   const [first, end] = range(vpcCidr)
   const subnets = taken.map(range)
   for (let start = end - size; start >= first; start -= size)
@@ -252,6 +254,16 @@ export async function networkOfVpc(
 ): Promise<{ check: CheckResult; network?: AppNetwork }> {
   const read = await readNetwork(aws, vpcId)
   if (!read) return { check: noVpc(vpcId, aws.region) }
+  const ownCidr = written?.vpcId === vpcId ? written.agentSubnetCidr : undefined
+  if (ownCidr) {
+    // After a deploy, the subnet of Agent Vault is a private subnet too.
+    // Agent Vault must not dial its own address, so nobody can select it.
+    const [from, to] = range(ownCidr)
+    read.private = read.private.filter((subnet) => {
+      const [start] = range(subnet.cidr)
+      return start < from || start >= to
+    })
+  }
   const candidates = read.private
     .map((s) => `${s.id} (${s.availabilityZone}, ${s.cidr})`)
     .join(", ")
@@ -286,10 +298,7 @@ export async function networkOfVpc(
     return {
       check: notOnlyCtxpipe(privateSubnetIds, foreign, stackName, select),
     }
-  const agentSubnetCidr =
-    written?.vpcId === vpcId
-      ? written.agentSubnetCidr
-      : freeRange(read.vpcCidr, read.subnetCidrs)
+  const agentSubnetCidr = ownCidr ?? freeRange(read.vpcCidr, read.subnetCidrs)
   if (!agentSubnetCidr)
     return {
       check: missing(vpcId, [
