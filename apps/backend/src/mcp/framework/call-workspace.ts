@@ -188,7 +188,8 @@ export async function loadOrgRepositoryHandles(
 
 /**
  * The handles of the links of one Workspace, from the org-level `handles`,
- * and their stored URLs (`linkedUrls`).
+ * and their stored URLs (`linkedUrls`). `file_history` compares the URLs,
+ * because a handle drops a `.git` that is a part of the stored name.
  * `invalid` is true when a stored URL has no handle, because it does not
  * parse as a git address; the URL is left out and never echoed.
  */

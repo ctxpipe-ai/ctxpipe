@@ -124,8 +124,11 @@ A ref is a short, stable name for a result. Use a ref from one tool in another.
 
 - A knowledge file ref is its path in the Workspace repository, for example
   `knowledge/services/payments-api.md`.
-- A repository file ref is `<owner>/<name>:<path>`, for example
-  `example/payments-api:src/limits.ts`.
+- A repository file ref is `<handle>:<path>`. The handle of a repository is
+  `<owner>/<name>`, for example `example/payments-api:src/limits.ts`. When that
+  name does not identify one repository of the organization, for example because
+  two Git hosts have it, the handle starts with the host:
+  `gitlab.example.com/example/payments-api`. Use the handle as the tools give it.
 
 Each result shows the branch and the commit that ctxpipe served. ctxpipe serves
 the default branch of each repository, or the pinned branch or tag.

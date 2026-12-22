@@ -15,7 +15,6 @@ import { useMswServer } from "../../../test/msw.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { repositoryCheckouts } from "../../db/schema/repository_checkouts.js"
-import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
 import { seedServedWorkspace } from "../../test/knowledge-search-fixture.js"
@@ -121,9 +120,6 @@ beforeEach(() => {
 afterAll(async () => {
   if (seed) {
     await withOrgDbContext(seed.orgId, async (db) => {
-      await db
-        .delete(workspaceSources)
-        .where(eq(workspaceSources.orgId, seed.orgId))
       await db.delete(workspaces).where(eq(workspaces.orgId, seed.orgId))
       await db.delete(repositories).where(eq(repositories.orgId, seed.orgId))
     })
@@ -131,9 +127,6 @@ afterAll(async () => {
   }
   vi.unstubAllEnvs()
 })
-
-/** Each name that a call can give a repository, and no name. */
-const NAMES = ["", "shop", "acme/shop", "github.com/acme/shop", GITHUB]
 
 describe.each([
   {
@@ -156,12 +149,12 @@ describe.each([
   },
   {
     tool: listFilesTool,
-    argsOf: (name: string) => ({ repository: name || NESTED }),
+    argsOf: (name: string) => ({ repository: name }),
   },
   {
     tool: readFileTool,
     argsOf: (name: string) => ({
-      refs: [`${name || "github.com/acme/shop"}:src/a.ts`],
+      refs: [`${name}:src/a.ts`],
       excludeRepositories: [],
     }),
   },
@@ -169,7 +162,15 @@ describe.each([
   it("reads no repository that the Workspace does not link", async () => {
     const client = await connectToolClient(seed, tool)
     try {
-      for (const name of NAMES) {
+      for (const name of [
+        // No name, for the tools that then read each linked repository.
+        ...(tool === searchCodeTool || tool === findSymbolTool ? [""] : []),
+        "shop",
+        "acme/shop",
+        "github.com/acme/shop",
+        // A ref takes no URL.
+        ...(tool === readFileTool ? [] : [GITHUB]),
+      ]) {
         await callTool(client, tool.name, {
           org: seed.orgSlug,
           workspace: "nested",

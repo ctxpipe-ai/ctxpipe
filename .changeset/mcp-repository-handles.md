@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-fix: **MCP:** `search_code`, `find_symbol`, `list_files` and `read_file` read only the repositories that the Workspace links, also when the path of one repository is the host and the name of another. The path of such a repository now starts with its host in results.
+fix: **MCP:** When the path of a repository is the host and the name of another repository of the org, its handle now starts with its own host, so each handle names one repository. `read_file` can then open its files, and the code tools do not read the other repository in its place.
