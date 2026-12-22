@@ -16,6 +16,8 @@ import {
   MCP_API_KEY_MINT_HINT,
   MCP_AUTH_MODES,
 } from "./constants.js"
+import { mcpLogin, mcpLogout, grantEntry } from "./mcp/login.js"
+import { addReadCommands } from "./mcp/reads.js"
 import {
   runLegacyMemoryRepair,
   runMemoryCaptureDismiss,
@@ -66,11 +68,14 @@ function addNonInteractiveOption(command: Command): Command {
     )
 }
 
-export async function runProgram(argv: string[]): Promise<void> {
+export async function runProgram(
+  argv: string[],
+  keychain = grantEntry,
+): Promise<void> {
   const program = new Command()
     .name("ctxpipe")
     .description(
-      "Initialize repos and connect ctxpipe MCP to your agents.\nDeploy ctxpipe to your AWS account: npx ctxpipe@latest aws --help",
+      "Search Workspaces, read sources and connect agents to ctxpipe.\nDeploy ctxpipe to your AWS account: npx ctxpipe@latest aws --help",
     )
     .version(packageVersion, "-V, --version", "output the version number")
     .addHelpText(
@@ -337,11 +342,12 @@ MCP auth:
   const auth = program
     .command("auth")
     .description(
-      "Setup sign-in for listing organizations (separate from MCP OAuth).",
+      "Manage setup credentials or a separate Workspace read grant (--mcp).",
     )
 
   auth
     .command("login")
+    .option("--mcp", "Authorize CLI reads through MCP instead of setup")
     .description(
       "Sign in with a browser/device code and store credentials for setup commands.",
     )
@@ -352,6 +358,7 @@ MCP auth:
     )
     .action(async (rawOpts: Record<string, unknown>) => {
       const opts = rawOpts as { baseUrl: string }
+      if (rawOpts.mcp) return mcpLogin(opts.baseUrl, keychain)
       await runAuthLogin({ baseUrl: opts.baseUrl })
     })
 
@@ -373,6 +380,10 @@ MCP auth:
 
   auth
     .command("logout")
+    .option(
+      "--mcp",
+      "Forget the local CLI read grant instead of setup credentials",
+    )
     .description("Remove locally stored setup credentials for this base URL.")
     .option(
       "--base-url <url>",
@@ -382,6 +393,7 @@ MCP auth:
     .option("--json", "Print status as JSON", false)
     .action(async (rawOpts: Record<string, unknown>) => {
       const opts = rawOpts as { baseUrl: string; json: boolean }
+      if (rawOpts.mcp) return mcpLogout(opts.baseUrl, opts.json, keychain)
       await runAuthLogout({ baseUrl: opts.baseUrl, json: opts.json })
     })
 
@@ -614,6 +626,7 @@ MCP auth:
       })
   }
 
+  addReadCommands(program, keychain)
   addAwsCommands(program, argv)
 
   if (argv.length === 0) {

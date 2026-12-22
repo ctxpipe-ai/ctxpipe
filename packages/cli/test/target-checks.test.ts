@@ -130,6 +130,31 @@ describe("runTargetChecks", () => {
     })
   })
 
+  it("identifies the diagnostic on the tool call itself", async () => {
+    const calls: unknown[] = []
+    server.use(
+      http.post(`${origin}/mcp`, async ({ request }) => {
+        const message = (await request.clone().json()) as {
+          method: string
+          params?: unknown
+        }
+        if (message.method === "tools/call") calls.push(message.params)
+      }),
+      mcpHandler,
+    )
+    await runTargetChecks({ baseUrl: origin, apiKey })
+    expect(calls).toMatchObject([
+      {
+        name: "list_workspaces",
+        _meta: {
+          "io.modelcontextprotocol/clientInfo": {
+            name: "ctxpipe-target-checks",
+          },
+        },
+      },
+    ])
+  })
+
   it("fails the MCP read when a tool call gives an error", async () => {
     server.use(
       http.post(`${origin}/mcp`, async ({ request }) => {

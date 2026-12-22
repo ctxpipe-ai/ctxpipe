@@ -1,7 +1,7 @@
 {
   "name": "ctxpipe",
   "version": "0.5.2",
-  "description": "Universal ctxpipe CLI for initializing repositories and agent integrations.",
+  "description": "Search Workspace knowledge and code, read sources and connect agents to ctxpipe.",
   "homepage": "https://ctxpipe.ai",
   "bugs": {
     "url": "https://github.com/ctxpipe-ai/ctxpipe/issues"
@@ -18,6 +18,7 @@
   "files": [
     "bin",
     "dist",
+    "skills",
     "LICENSE",
     "README.md"
   ],
@@ -66,15 +67,17 @@
     "@aws-sdk/client-sts": "^3.1175.0",
     "@aws-sdk/credential-providers": "^3.1175.0",
     "@clack/prompts": "^1.0.1",
-    "@napi-rs/keyring": "^2.0.0",
+    "@napi-rs/keyring": "^2.1.2",
     "@smithy/node-http-handler": "^4.14.2",
     "@smithy/shared-ini-file-loader": "^4.7.2",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
+    "proper-lockfile": "^4.1.2",
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
+    "@types/proper-lockfile": "^4.1.4",
     "aws-cdk-lib": "^2.260.0",
     "constructs": "^10.6.0",
     "msw": "^3.0.7",

@@ -1,6 +1,23 @@
 # ctxpipe CLI
 
-Universal ctxpipe CLI for initializing repositories and agent integrations. Install and run with **`npx ctxpipe`** (no global install required).
+Search Workspaces, read sources and connect agents to ctxpipe. Install and run with **`npx ctxpipe`** (no global install required).
+
+## Read a Workspace
+
+Use Node.js 22.12 or later. Open the URL from the first command on this computer. Select the organizations that the CLI can read.
+
+```sh
+npx ctxpipe auth login --mcp
+npx ctxpipe workspaces
+npx ctxpipe search "Why do we retry failed payments?" --json
+npx ctxpipe read -- knowledge/decisions/retries.md
+```
+
+Replace the example path with a ref from the search. Use `--org` and `--workspace` when more than one is available. For a self-hosted deployment, add `--base-url https://app.example.com` to each command.
+
+The CLI keeps this grant in the OS keychain. On Linux, it requires Secret Service. Use `auth logout --mcp` to remove the local grant. A read uses `CTXPIPE_API_KEY` first when you set it. Setup and agent clients have separate credentials.
+
+See the [CLI guide](https://docs.ctxpipe.ai/docs/mcp/cli) for code search, links, CI and the [optional agent skill](skills/ctxpipe-read/SKILL.md).
 
 ## Human setup
 
@@ -114,8 +131,6 @@ By default, Claude Code skips `AGENTS.md` when the project has a `CLAUDE.md`, an
 Interactive `memory init` can optionally store an org slug; local Markdown memory works without login. Non-interactive mode defaults `--scope` to `repo` and does not require `--org`.
 
 Full init with memory add-on (remote MCP + Markdown memory): `npx ctxpipe init --org acme --agents cursor --memory --non-interactive`.
-
-This package is in alpha while the interactive setup flow is being built.
 
 ## Contributing / repo checkout
 

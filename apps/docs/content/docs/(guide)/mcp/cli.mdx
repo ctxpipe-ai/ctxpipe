@@ -1,0 +1,99 @@
+---
+title: Search from a terminal
+description: Trace a decision to a source, find its callers across repositories, or check a deployment from CI with the ctxpipe CLI.
+---
+
+The CLI uses the same [read tools](/docs/mcp/use-from-your-agent) as a connected
+agent. You can search without an editor or a local checkout. Each result gives
+you evidence to inspect.
+
+## Connect once
+
+Use Node.js 22.12 or later. Run the first command on the computer with your
+browser. Open the URL that it prints and select the organizations to allow.
+
+```sh
+npx ctxpipe auth login --mcp
+npx ctxpipe workspaces
+```
+
+The CLI keeps the read grant in your OS keychain. On Linux, it requires
+Secret Service. The setup wizard and each agent have separate credentials. To remove the local grant, run
+`npx ctxpipe auth logout --mcp`. To revoke access on the server, use
+[Connected apps](/docs/mcp/connected-apps).
+
+- **Self-hosted** — Add `--base-url https://app.example.com` to each command,
+  including login and logout. Use your own origin. Reads default to hosted
+  ctxpipe and ignore repository configuration.
+- **More than one organization or Workspace** — Add `--org example --workspace store`
+  to each read. Replace the slugs with values from `workspaces`.
+- **CI or no keychain** — Set `CTXPIPE_API_KEY` in the process from a
+  [secret store](/docs/mcp/api-keys). This key takes precedence over the
+  local grant. A blank key stops the command. Use an organization key for shared automation.
+
+## Trace a decision
+
+A change adds another retry after a payment timeout. Find the reason for the
+old limit before you approve the change.
+
+```sh
+npx ctxpipe search "Why do we retry payments only twice?" --limit 3
+```
+
+A hit is a preview. Replace the sample ref below with the path from the hit.
+Open the decision and follow its links to the incident or pull request.
+
+```sh
+npx ctxpipe read -- knowledge/decisions/retries.md
+npx ctxpipe follow --intent why -- knowledge/decisions/retries.md
+```
+
+Use `read` with up to eight refs to compare the sources. In scripts, put all
+options before `--` and quote each ref separately, as in
+`npx ctxpipe read --json -- "$first" "$second"`. Check the served
+branch and commit. A new commit can still be in the queue for indexing.
+
+## Check who calls a function
+
+Read the current checkout from disk. Search the other linked repositories for
+`retryPayment` and its callers. Replace `example/store` with your local repository.
+
+```sh
+npx ctxpipe code 'retryPayment' --exclude-repositories example/store
+npx ctxpipe symbol retryPayment --relation callers --exclude-repositories example/store
+npx ctxpipe ls src --repository example/billing --glob '**/*.ts'
+npx ctxpipe read --start-line 20 --end-line 45 -- example/billing:src/retry.ts
+```
+
+## Verify a deployment from CI
+
+Use a known document to check that search can find it. This example needs
+`jq`. Pin the CLI version in your CI job and supply the API key as a secret.
+
+```bash
+set -euo pipefail
+npx ctxpipe search "payment retry policy" --org example --workspace store \
+  --base-url https://app.example.com --json |
+  jq -e '(.partial != true) and (.noRelevantMatch == null) and
+         any(.hits[]; .ref == "knowledge/decisions/retries.md")' >/dev/null
+```
+
+The check fails if the expected ref is absent from the first page. An empty
+result alone is a successful read. If the server reports `workspace_not_ready`,
+[check indexing](/docs/workspaces/indexing).
+
+## Use the results in a script
+
+- `--json` prints the structured tool result on stdout. On a failed call,
+  the CLI exits with code 1 and prints the error on stderr. A command with
+  invalid options also exits with a nonzero code.
+- Check `partial`, `truncated` and `skipped` where present. A batch read can
+  succeed with an `error` in an individual entry of `files`.
+- Repeat the same query with `--cursor` and the returned cursor for the next
+  page. For one file, pass `nextStartLine` to `--start-line`.
+- Run `npx ctxpipe search --help` for filters. Replace `search` with any read
+  command for its options.
+
+For an agent with shell access, copy the
+[ctxpipe-read skill](https://github.com/ctxpipe-ai/ctxpipe/tree/main/packages/cli/skills/ctxpipe-read)
+to its skills directory. Make the `ctxpipe` executable available on its path.

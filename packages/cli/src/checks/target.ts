@@ -1,3 +1,5 @@
+import { isObject, isHttpsUrl, rpcResult } from "./rpc.js"
+
 /*
  * The target checks of a deployed ctxpipe origin (ADR-076, decision 3): the
  * status, the UI, the OAuth metadata, the authorization server, the MCP
@@ -8,7 +10,7 @@
  * The checks change no row. The only database write is the request counter of
  * the API key (Better Auth), which the MCP read uses.
  *
- * The module has no imports, so it runs under Node, Bun and tsx, and from the
+ * The module has no external imports, so it runs under Node, Bun and tsx, and from the
  * npm package (`ctxpipe/checks`). The MCP read speaks JSON-RPC with `fetch`:
  * the MCP SDK would add its server dependencies to each `npx ctxpipe`.
  */
@@ -82,26 +84,6 @@ async function check(
   }
 }
 
-const isLoopback = (hostname: string) =>
-  ["localhost", "127.0.0.1", "[::1]"].includes(hostname) ||
-  hostname.endsWith(".localhost")
-
-const isHttpsUrl = (value: unknown): value is string => {
-  if (typeof value !== "string") return false
-  try {
-    const url = new URL(value)
-    return (
-      url.protocol === "https:" ||
-      (url.protocol === "http:" && isLoopback(url.hostname))
-    )
-  } catch {
-    return false
-  }
-}
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-
 /** The string fields that each type of MCP content block must have. */
 const contentFields: Record<string, string[]> = {
   text: ["text"],
@@ -124,37 +106,6 @@ const isContentBlock = (block: unknown): boolean => {
     fields !== undefined &&
     fields.every((field) => typeof block[field] === "string")
   )
-}
-
-/**
- * The `result` object of the JSON-RPC message `id` in a JSON or a
- * `text/event-stream` body. It throws for an error message, or when the
- * message or its result is missing.
- */
-async function rpcResult(
-  response: Response,
-  id: number,
-  method: string,
-): Promise<Record<string, unknown>> {
-  const text = await response.text()
-  const messages: unknown[] = (
-    response.headers.get("content-type") ?? ""
-  ).includes("text/event-stream")
-    ? text
-        .split("\n")
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => JSON.parse(line.slice(5)))
-    : [JSON.parse(text)]
-  const message = messages.find(
-    (candidate) => isObject(candidate) && candidate.id === id,
-  )
-  assertCheck(isObject(message), `${method} gave no JSON-RPC message ${id}`)
-  if (isObject(message.error))
-    throw new CheckFailure(
-      `${method} gave an error: ${String(message.error.message)}`,
-    )
-  assertCheck(isObject(message.result), `${method} gave no result object`)
-  return message.result
 }
 
 /**
@@ -411,6 +362,9 @@ export async function runTargetChecks(
       // A read through the database and the auth of the API key.
       const result = await call(3, "tools/call", {
         name: "list_workspaces",
+        _meta: {
+          "io.modelcontextprotocol/clientInfo": initialize.params.clientInfo,
+        },
         arguments: {},
       })
       assertCheck(result.isError !== true, "list_workspaces gave an error")

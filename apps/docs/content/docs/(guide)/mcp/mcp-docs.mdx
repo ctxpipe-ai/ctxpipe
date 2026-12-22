@@ -30,14 +30,18 @@ npx ctxpipe init --base-url https://ctx.example.com
 
 The wizard signs you in, asks which organization and agent clients to
 configure, and shows the planned file changes before it writes them. Write the
-configuration to the repository, to your user profile, or to both. To share the
-setup with your team, commit the repository configuration that the CLI writes.
+configuration to the repository, to your user profile, or to both.
+
+The sign-in here is for the wizard. To [search directly from a terminal](/docs/mcp/cli),
+authorize CLI reads separately with `npx ctxpipe auth login --mcp`.
+
+To share the setup, commit the repository configuration that the CLI writes.
 It holds no secret.
 
 The wizard can also set up [local memory](/docs/mcp/local-memory) so agents can share lessons in Git. To configure
 the MCP only, run `npx ctxpipe mcp add`.
 
-The CLI sign-in is only for setup. The CLI keeps it in the OS keychain, or in
+The CLI keeps the setup token in the OS keychain, or in
 `~/.config/ctxpipe/` when no keychain is available. Your agent client asks you
 to authorize ctxpipe separately the first time it connects.
 
