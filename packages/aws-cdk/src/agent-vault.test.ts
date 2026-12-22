@@ -1,0 +1,230 @@
+import * as cdk from "aws-cdk-lib"
+import { Match, Template } from "aws-cdk-lib/assertions"
+import * as ec2 from "aws-cdk-lib/aws-ec2"
+import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
+import * as s3 from "aws-cdk-lib/aws-s3"
+import { describe, expect, it } from "vitest"
+
+import {
+  AGENT_VAULT_IMAGE,
+  AgentVaultConstruct,
+} from "./internal/agent-vault-construct"
+import { AGENT_VAULT_RATE_LIMIT_ENV } from "./internal/agent-vault-limits"
+import { NetworkingConstruct } from "./internal/networking-construct"
+import { existingVpc } from "./test-fixtures"
+import type { CtxPipeNetworkProps } from "./types"
+
+type Rule = {
+  GroupId?: unknown
+  SourceSecurityGroupId?: unknown
+  DestinationSecurityGroupId?: unknown
+  CidrIp?: string
+  FromPort: number
+  ToPort: number
+}
+
+/** Agent Vault alone, with a stand-in for the network of the agent tasks. */
+function synth(
+  network?: (stack: cdk.Stack) => CtxPipeNetworkProps,
+  networkAllowlist?: string[],
+) {
+  const stack = new cdk.Stack(new cdk.App(), "TestStack", {
+    env: { account: "123456789012", region: "us-east-1" },
+  })
+  const networking = new NetworkingConstruct(stack, "Networking", {
+    network: network?.(stack),
+    maxAzs: 2,
+    natGateways: 1,
+  }).resources
+  // Synthesis refuses a listener without an action.
+  networking.httpListener.addAction("Default", {
+    action: elbv2.ListenerAction.fixedResponse(404),
+  })
+  const taskSecurityGroup = new ec2.SecurityGroup(stack, "AgentTasks", {
+    vpc: networking.vpc,
+    allowAllOutbound: false,
+  })
+  const vault = new AgentVaultConstruct(stack, "AgentVault", {
+    networking,
+    sandboxNetwork: {
+      taskSubnetId: "subnet-agent",
+      instanceSubnet: networking.vpc.selectSubnets(networking.privateSubnets)
+        .subnets[0] as ec2.ISubnet,
+      taskSecurityGroup,
+      configBucket: new s3.Bucket(stack, "Config"),
+      s3EndpointId: "vpce-1",
+    },
+    networkAllowlist,
+  }).resources
+  const template = Template.fromStack(stack)
+  const names = new Map(
+    (
+      [
+        ["vault", "AgentVaultSecurityGroup"],
+        ["clients", "AgentVaultClientSecurityGroup"],
+        ["agents", "AgentTasks"],
+        ["app", "NetworkingAppSecurityGroup"],
+      ] as const
+    ).map(([name, prefix]) => {
+      const id = Object.keys(
+        template.findResources("AWS::EC2::SecurityGroup"),
+      ).find((it) => it.startsWith(prefix))
+      return [JSON.stringify({ "Fn::GetAtt": [id, "GroupId"] }), name]
+    }),
+  )
+  const name = (group: unknown) =>
+    names.get(JSON.stringify(group)) ?? JSON.stringify(group)
+  /** Each rule between groups as `<group> <peer> <from>-<to>`, sorted. */
+  const rules = (type: "Ingress" | "Egress") =>
+    Object.values(template.findResources(`AWS::EC2::SecurityGroup${type}`))
+      .map((resource) => resource.Properties as Rule)
+      .map(
+        (rule) =>
+          `${name(rule.GroupId)} ${name(
+            rule.SourceSecurityGroupId ?? rule.DestinationSecurityGroupId,
+          )} ${rule.FromPort}-${rule.ToPort}`,
+      )
+      // The rules of the other services: a name only for the groups here.
+      .filter((rule) => !/^(app|\{)/.test(rule))
+      .toSorted()
+  /** The rules that a group holds itself: those with an address range. */
+  const ownRules = (prefix: string) => {
+    const group = Object.entries(
+      template.findResources("AWS::EC2::SecurityGroup"),
+    ).find(([id]) => id.startsWith(prefix))
+    if (!group) throw new Error(`No security group ${prefix}`)
+    const { SecurityGroupIngress = [], SecurityGroupEgress = [] } = group[1]
+      .Properties as {
+      SecurityGroupIngress?: Rule[]
+      SecurityGroupEgress?: Rule[]
+    }
+    return { ingress: SecurityGroupIngress, egress: SecurityGroupEgress }
+  }
+  const [task] = Object.values(
+    template.findResources("AWS::ECS::TaskDefinition"),
+  )
+  if (!task) throw new Error("No task definition")
+  const [container] = task.Properties.ContainerDefinitions as {
+    Environment: { Name: string; Value: unknown }[]
+    Secrets?: unknown
+  }[]
+  const environment = Object.fromEntries(
+    (container?.Environment ?? []).map(({ Name, Value }) => [Name, Value]),
+  )
+  return { template, vault, rules, ownRules, task, container, environment }
+}
+
+describe("Agent Vault", () => {
+  const stack = synth()
+
+  it("admits the API from the backend and the worker, and only the proxy from the agent tasks", () => {
+    expect(stack.rules("Ingress")).toEqual([
+      "clients clients 14330-14330",
+      "clients vault 14330-14330",
+      "clients vault 3000-3000",
+      "clients vault 32768-60999",
+      "vault agents 14322-14322",
+      "vault clients 14321-14321",
+    ])
+    expect(stack.ownRules("AgentVaultSecurityGroup").ingress).toEqual([])
+    expect(stack.ownRules("AgentVaultClientSecurityGroup").ingress).toEqual([])
+  })
+
+  it("dials out only to web ports and to the callback ports of the backend and the worker", () => {
+    expect(stack.rules("Egress")).toEqual([
+      "agents vault 14322-14322",
+      "vault clients 14330-14330",
+      "vault clients 3000-3000",
+      "vault clients 32768-60999",
+    ])
+    expect(stack.ownRules("AgentVaultSecurityGroup").egress).toEqual(
+      [80, 443].map((port) =>
+        expect.objectContaining({
+          CidrIp: "0.0.0.0/0",
+          IpProtocol: "tcp",
+          FromPort: port,
+          ToPort: port,
+        }),
+      ),
+    )
+  })
+
+  it("runs one task at a time, with a name that stays", () => {
+    stack.template.hasResourceProperties("AWS::ECS::Service", {
+      DesiredCount: 1,
+      AvailabilityZoneRebalancing: "DISABLED",
+      DeploymentConfiguration: Match.objectLike({
+        MinimumHealthyPercent: 0,
+        MaximumPercent: 100,
+      }),
+      NetworkConfiguration: {
+        AwsvpcConfiguration: Match.objectLike({
+          AssignPublicIp: "DISABLED",
+          SecurityGroups: [
+            {
+              "Fn::GetAtt": [
+                Match.stringLikeRegexp("^AgentVaultSecurityGroup"),
+                "GroupId",
+              ],
+            },
+          ],
+        }),
+      },
+    })
+    stack.template.hasResourceProperties("AWS::ServiceDiscovery::Service", {
+      Name: "agent-vault",
+      DnsConfig: Match.objectLike({ DnsRecords: [{ TTL: 10, Type: "A" }] }),
+    })
+    expect(stack.vault.apiUrl).toBe("http://agent-vault.ctxpipe.local:14321")
+    expect(stack.vault.proxyHost).toBe("agent-vault.ctxpipe.local")
+  })
+
+  it("runs the pinned image with a random master password, no volume and no secret", () => {
+    expect(stack.container).toMatchObject({ Image: AGENT_VAULT_IMAGE })
+    expect(JSON.stringify(stack.container)).toContain("/dev/urandom")
+    expect(stack.container?.Secrets).toBeUndefined()
+    expect(stack.task.Properties.Volumes).toBeUndefined()
+  })
+
+  it("limits each vault, so that one run cannot fill the memory", () => {
+    expect(stack.environment).toMatchObject({
+      ...AGENT_VAULT_RATE_LIMIT_ENV,
+      AGENT_VAULT_MAX_REQUEST_BYTES: "6291456",
+    })
+    const { AGENT_VAULT_MAX_REQUEST_BYTES: bytes } = stack.environment
+    const atOnce =
+      AGENT_VAULT_RATE_LIMIT_ENV.AGENT_VAULT_RATELIMIT_PROXY_CONCURRENCY
+    expect(Number(bytes) * Number(atOnce)).toBeLessThan(
+      Number(stack.task.Properties.Memory) * 1024 ** 2,
+    )
+  })
+
+  it("may dial no private address outside the private subnets, unless the operator allows it", () => {
+    const network = (scope: cdk.Stack) => ({ vpc: existingVpc(scope) })
+    expect(synth(network).environment.AGENT_VAULT_NETWORK_ALLOWLIST).toBe(
+      "10.1.2.0/24,10.1.3.0/24",
+    )
+    const open = synth(network, ["192.168.40.0/24", "172.31.5.9", "fd00:1::9"])
+    expect(open.environment.AGENT_VAULT_NETWORK_ALLOWLIST).toBe(
+      "10.1.2.0/24,10.1.3.0/24,192.168.40.0/24,172.31.5.9,fd00:1::9",
+    )
+    expect(open.ownRules("AgentVaultSecurityGroup").egress.slice(2)).toEqual([
+      expect.objectContaining({ CidrIp: "192.168.40.0/24", IpProtocol: "tcp" }),
+      expect.objectContaining({ CidrIp: "172.31.5.9/32", IpProtocol: "tcp" }),
+      expect.objectContaining({ CidrIpv6: "fd00:1::9/128", IpProtocol: "tcp" }),
+    ])
+  })
+
+  it("names the subnet of an existing VPC that has no CIDR", () => {
+    expect(() =>
+      synth((scope) => ({
+        vpc: ec2.Vpc.fromVpcAttributes(scope, "NoCidr", {
+          vpcId: "vpc-1",
+          availabilityZones: ["us-east-1a"],
+          publicSubnetIds: ["subnet-public"],
+          privateSubnetIds: ["subnet-private"],
+        }),
+      })),
+    ).toThrow(/subnet-private has no IPv4 CIDR/)
+  })
+})
