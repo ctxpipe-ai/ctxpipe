@@ -1,7 +1,11 @@
 import { createServer } from "node:net"
 
-import { type AnyTextAdapter, type AnyTool, chat } from "@tanstack/ai"
-import { getToolBridgeProvisioner } from "@tanstack/ai-sandbox"
+import { type AnyTool, chat, type TextOptions } from "@tanstack/ai"
+import {
+  getToolBridgeProvisioner,
+  type ProvisionedBridge,
+} from "@tanstack/ai-sandbox"
+import { BaseTextAdapter } from "@tanstack/ai/adapters"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -36,6 +40,45 @@ async function callBridgeTool(
     .find((line) => line.startsWith("data: "))
   return JSON.parse(event?.slice(6) ?? "null") as {
     result: { isError?: boolean; content: { type: string; text: string }[] }
+  }
+}
+
+/**
+ * As the OpenCode adapter: it opens the bridge with the context of its
+ * options, and the harness (`callTool`) calls the tool over HTTP.
+ */
+class BridgeModel extends BaseTextAdapter<string, never, [], never> {
+  readonly name = "bridge"
+  result: unknown
+  constructor(
+    private readonly callTool: (bridge: ProvisionedBridge) => Promise<unknown>,
+  ) {
+    super({}, "bridge/model")
+  }
+  async *chatStream(options: TextOptions) {
+    const run = { threadId: options.threadId ?? "", runId: "run" }
+    if (!options.capabilities) throw new Error("no capabilities")
+    const bridge = await getToolBridgeProvisioner(
+      options.capabilities,
+    ).provision([...(options.tools ?? [])], {
+      provider: "docker",
+      threadId: run.threadId,
+      context: options.context,
+    })
+    try {
+      this.result = await this.callTool(bridge)
+    } finally {
+      await bridge.close()
+    }
+    yield {
+      type: "RUN_FINISHED",
+      ...run,
+      finishReason: "stop",
+      timestamp: Date.now(),
+    } as never
+  }
+  async structuredOutput(): Promise<never> {
+    throw new Error("not used")
   }
 }
 
@@ -124,42 +167,12 @@ describe("workspace chat callback routing", () => {
     // One middleware for all the runs: it must keep nothing of a run.
     const middleware = workspaceChatCallbackMiddleware("127.0.0.1")
     const run = async (threadId: string, context?: { orgId: string }) => {
-      let result: unknown
-      // As the OpenCode adapter: it opens the bridge with the context of its
-      // options, and the harness calls the tool over HTTP.
-      const adapter = {
-        kind: "text",
-        name: "bridge-test",
-        model: "test",
-        async *chatStream(options: {
-          tools?: AnyTool[]
-          context?: unknown
-          capabilities: Parameters<typeof getToolBridgeProvisioner>[0]
-        }) {
-          const bridge = await getToolBridgeProvisioner(
-            options.capabilities,
-          ).provision(options.tools ?? [], {
-            provider: "docker",
-            threadId,
-            context: options.context,
-          })
-          try {
-            open += 1
-            if (open === 3) allOpen()
-            await bridgesOpen
-            result = (await callBridgeTool(bridge, "read_scope", {})).result
-          } finally {
-            await bridge.close()
-          }
-          yield {
-            type: "RUN_FINISHED",
-            threadId,
-            runId: threadId,
-            finishReason: "stop",
-            timestamp: Date.now(),
-          }
-        },
-      } as unknown as AnyTextAdapter
+      const adapter = new BridgeModel(async (bridge) => {
+        open += 1
+        if (open === 3) allOpen()
+        await bridgesOpen
+        return (await callBridgeTool(bridge, "read_scope", {})).result
+      })
       for await (const _chunk of chat({
         adapter,
         threadId,
@@ -170,7 +183,7 @@ describe("workspace chat callback routing", () => {
       })) {
         /* drain */
       }
-      return result
+      return adapter.result
     }
 
     const [one, two, none] = await Promise.all([

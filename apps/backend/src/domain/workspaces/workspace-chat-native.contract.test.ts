@@ -20,7 +20,10 @@ import { conversations } from "../../db/schema/conversations.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { conversationIdFromIdempotencyKey } from "../../lib/id.js"
 import { sandboxGitTokenStore } from "../../models/sandbox-git-tokens.js"
-import { listSandboxInstances } from "../../models/workspaces.js"
+import {
+  getDesiredWorkspaceRevision,
+  listSandboxInstances,
+} from "../../models/workspaces.js"
 import { withNativeChatFixture } from "../../test/native-chat-fixture.js"
 import {
   recordedRunGitToken,
@@ -545,26 +548,12 @@ it(
   async () => {
     await withNativeChatFixture(
       async (f) => {
-        const revision = {
-          workspaceId: f.workspaceId,
-          generation: 1,
-          remote: { url: f.directory, connectionId: null },
-          defaultBranch: "main",
-          sha: f.sha,
-          access: "read" as const,
-        }
-        await withOrgDbContext(f.orgId, (db) =>
+        // The tools need a published revision.
+        await withOrgDbContext(f.orgId, async (db) =>
           db
             .update(workspaces)
             .set({
-              activeProjectionSha: f.sha,
-              activeRevision: revision,
-              hydratePhases: {
-                url: f.directory,
-                sha: f.sha,
-                revision,
-                index: { revision, result: { kind: "ready" } },
-              },
+              activeRevision: await getDesiredWorkspaceRevision(f.workspaceId),
             })
             .where(eq(workspaces.id, f.workspaceId)),
         )
