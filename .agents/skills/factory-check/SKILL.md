@@ -37,7 +37,7 @@ The contract of the checks is public: [`scripts/checks/README.md`](../../../scri
    Result store: 3 cache hits reused; stored 4 new passes (4 portable, CI can reuse them; 0 host-specific, only this platform can reuse them); 1 not storable (1 without a cache key (stochastic, uncacheable or a missing key input)).
    ```
 
-7. Push when the last line says that the checks and the critics passed. The merge gate shows each reused pass as a hit with class `agent`, and each critic as `carried` or `not-applicable`.
+7. Push when the last line says that the checks and the critics passed. When a run is green, push that commit: put a nit into the next change that is needed anyway. The merge gate shows each reused pass as a hit with class `agent`, and each critic as `carried` or `not-applicable`.
 8. Read the gate report: the job summary of the `Merge gate` check run. The gate posts no PR comment. The GitHub API does not give a job summary, so read the same text from `decision/summary.md` in the artifact `merge-gate-decision` of the run (the commands are in [`scripts/checks/README.md`](../../../scripts/checks/README.md), "The gate report").
 
 The verdicts belong to the branch (`<owner>/<repo>@<branch>`, from the `origin` remote), so you can run the critics before the pull request exists.
