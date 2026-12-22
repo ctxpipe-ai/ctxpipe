@@ -4,6 +4,7 @@ import { withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { workspaceRevisionSchema } from "../../domain/workspaces/revision.js"
 import { isValidSlug } from "../../domain/workspaces/slug.js"
+import { normalizeWorkspaceRepositoryUrl } from "../../domain/workspaces/slug.js"
 import { listServedRepositoryPins } from "../../models/workspace-source-state.js"
 import { RepositoryHandles } from "./repository-handles.js"
 import { McpToolError, workspaceNotFound } from "./tool-errors.js"
@@ -162,18 +163,27 @@ async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
  * pinned state of their `workspace_sources` rows lists them (ADR-050). MCP
  * serves only the links of `ok` sources. With `workspaceId`, only the links
  * of that Workspace.
+ *
+ * A stored URL is normalized. One that a second normalization changes names
+ * a repository such as `shop.git`, and its handle is the handle of `shop`.
+ * When the org links `shop` too, that link is left out, so it cannot give
+ * access to `shop`.
  */
 export async function listOrgRepositoryLinks(
   org: CallOrg,
   workspaceId?: string,
 ): Promise<Array<{ workspaceId: string; gitUrl: string }>> {
   const pins = await withOrgDbContext(org.id, (db) =>
-    listServedRepositoryPins(db, { orgId: org.id, workspaceId }),
+    listServedRepositoryPins(db, { orgId: org.id }),
   )
-  return pins.map((pin) => ({
-    workspaceId: pin.workspaceId,
-    gitUrl: pin.gitUrl,
-  }))
+  const urls = new Set(pins.map((pin) => pin.gitUrl))
+  return pins
+    .filter((pin) => !workspaceId || pin.workspaceId === workspaceId)
+    .filter(({ gitUrl }) => {
+      const normalized = normalizeWorkspaceRepositoryUrl(gitUrl)
+      return normalized === gitUrl || !urls.has(normalized)
+    })
+    .map(({ workspaceId, gitUrl }) => ({ workspaceId, gitUrl }))
 }
 
 /** Git URLs of the repository links of the org, or of one Workspace. */

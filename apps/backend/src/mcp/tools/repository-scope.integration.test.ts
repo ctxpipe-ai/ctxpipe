@@ -36,6 +36,8 @@ const GITHUB = "https://github.com/acme/shop"
 const OTHER_HOST = "https://git.example.test/acme/shop"
 /** Its path is the handle of the repository on GitHub. */
 const NESTED = "https://git.example.test/github.com/acme/shop"
+/** The stored URL of a source whose URL ends in `.git.git`. */
+const SUFFIX = "https://github.com/acme/shop.git"
 
 const server = useMswServer()
 let seed: SeededOrg
@@ -62,6 +64,7 @@ beforeAll(async () => {
   const links = {
     all: [GITHUB, OTHER_HOST],
     nested: [NESTED],
+    suffix: [SUFFIX],
   }
   for (const [slug, urls] of Object.entries(links)) {
     const { workspaceId } = await seedServedWorkspace({
@@ -159,32 +162,35 @@ describe.each([
     }),
   },
 ])("$tool.name", ({ tool, argsOf }) => {
-  it("reads no repository that the Workspace does not link", async () => {
-    const client = await connectToolClient(seed, tool)
-    try {
-      for (const name of [
-        // No name, for the tools that then read each linked repository.
-        ...(tool === searchCodeTool || tool === findSymbolTool ? [""] : []),
-        "shop",
-        "acme/shop",
-        "github.com/acme/shop",
-        // A ref takes no URL.
-        ...(tool === readFileTool ? [] : [GITHUB]),
-      ]) {
-        await callTool(client, tool.name, {
-          org: seed.orgSlug,
-          workspace: "nested",
-          ...argsOf(name),
-        })
-        expect(
-          readUrls().filter((url) => url !== NESTED),
-          `repository "${name}"`,
-        ).toEqual([])
+  it.each(["nested", "suffix"])(
+    "reads no repository that the Workspace %s does not link",
+    async (workspace) => {
+      const client = await connectToolClient(seed, tool)
+      try {
+        for (const name of [
+          // No name, for the tools that then read each linked repository.
+          ...(tool === searchCodeTool || tool === findSymbolTool ? [""] : []),
+          "shop",
+          "acme/shop",
+          "github.com/acme/shop",
+          // A ref takes no URL.
+          ...(tool === readFileTool ? [] : [GITHUB]),
+        ]) {
+          await callTool(client, tool.name, {
+            org: seed.orgSlug,
+            workspace,
+            ...argsOf(name),
+          })
+          expect(
+            readUrls().filter((url) => url !== NESTED),
+            `repository "${name}"`,
+          ).toEqual([])
+        }
+      } finally {
+        await client.close()
       }
-    } finally {
-      await client.close()
-    }
-  })
+    },
+  )
 
   it("reads each linked repository by its URL", async () => {
     const client = await connectToolClient(seed, tool)

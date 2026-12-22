@@ -57,6 +57,20 @@ describe("RepositoryHandles", () => {
     }
   })
 
+  it("gives each repository its own handle also in a chain of such paths", () => {
+    const urls = [
+      "https://git.example.test/github.com/shop",
+      "https://github.com/shop",
+      "https://other.example.test/git.example.test/github.com/shop",
+    ]
+    const handles = RepositoryHandles.from(urls).list()
+    expect(handles.map(({ handle }) => handle)).toEqual([
+      "git.example.test/github.com/shop",
+      "shop",
+      "other.example.test/git.example.test/github.com/shop",
+    ])
+  })
+
   it("keeps subgroup paths in the handle", () => {
     const handles = RepositoryHandles.from([
       "https://gitlab.example.com/group/sub/name.git",
