@@ -114,7 +114,7 @@ export function trackOutput(
       )
         output.stop(
           new Error(
-            "The sandbox wrote more output than the backend keeps for its caller (64 MiB for a command or an answer, 128 MiB for a session), so it was stopped",
+            `The sandbox wrote more output than the backend keeps for its caller (${maxBytes / 1024 / 1024} MiB for this command or answer, 128 MiB for a session), so it was stopped`,
           ),
         )
       else if (total > PROCESS_OUTPUT_MAX_BYTES) {

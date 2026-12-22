@@ -565,10 +565,11 @@ export function nitroChannel(input: {
       return answer(response, error instanceof BodyTooLarge ? 413 : 400)
     }
     const left = new AbortController()
-    // A caller that reads gets the reason. The answer of one that does not
-    // read goes at once, with the bytes that wait in it.
+    // A caller that reads gets the reason. An answer that ended, or whose
+    // caller does not read, goes at once with the bytes that wait in it.
     const stop = (error: Error) => {
-      if (response.writableNeedDrain) response.destroy()
+      if (response.writableEnded || response.writableNeedDrain)
+        response.destroy()
       else
         response.end(
           `${JSON.stringify({ id: command.id, type: "error", message: error.message })}\n`,

@@ -2,7 +2,6 @@ import { type ChildProcess, spawn } from "node:child_process"
 import { createHash, createHmac, randomBytes } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import {
-  type ClientRequest,
   createServer,
   type IncomingMessage,
   request as httpRequest,
@@ -664,7 +663,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
 
   /** A session with no agent and `count` commands that started. */
   async function startedCommands(count: number) {
-    const { sessionId, post } = await bareSession()
+    const { sessionId, channelUrl, post } = await bareSession()
     const handle = holder.handle(sessionId)
     const spawned = Array.from({ length: count }, () =>
       handle.process.spawn("yes", { cwd: workdir }),
@@ -680,7 +679,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     })
     const jobs = await Promise.all(spawned)
     const waits = jobs.map((job) => job.wait().catch(String))
-    return { sessionId, post, ids, jobs, waits }
+    return { sessionId, channelUrl, post, ids, jobs, waits }
   }
 
   /** A command on the internal hop whose caller never reads the answer. */
@@ -778,8 +777,8 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   }, 60_000)
 
   it("counts the output that waits for callers in another process in the 256 MiB, and gives a caller there the reason of a stop", async () => {
-    // One session holds 116 MiB and one 100 MiB. The first also runs a
-    // command of another process.
+    // One session holds 100 MiB and one 96 MiB. The first also runs two
+    // commands of another process.
     const [largest, second] = await Promise.all([
       startedCommands(2),
       startedCommands(2),
@@ -790,7 +789,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
         seq = await flood(post, { id, type: "stdout", mib, seq, ack: 2 })
       return seq
     }
-    const [seq] = await Promise.all([fill(largest, 58), fill(second, 50)])
+    const [filled] = await Promise.all([fill(largest, 50), fill(second, 48)])
     const remote = driver
       .handle(largest.sessionId)
       .process.spawn("sleep 60", { cwd: workdir })
@@ -803,27 +802,37 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     await largest.post({
       wait: false,
       ack: 3,
-      seq,
+      seq: filled,
       events: [{ id: polled.commands[0]?.command.id, type: "started", pid: 9 }],
     })
     const remoteEnd = (await remote).wait().catch(String)
+    // This command exits, and its last 13 MiB still wait for its caller when
+    // the session is stopped. A write to its ended answer would be an
+    // unhandled error, which fails the run.
+    const exited = await startedHop(largest, { ack: 3, seq: filled })
+    const seq = await flood(largest.post, {
+      id: exited.id,
+      type: "stdout",
+      mib: 10,
+      seq: filled + 2,
+      ack: 4,
+    })
+    await largest.post({
+      wait: false,
+      ack: 4,
+      seq,
+      events: [{ id: exited.id, type: "exit", code: 0 }],
+    })
     // The callers of two hops do not read: about 27 MiB for each.
-    const hops: { sessionId: string; request: ClientRequest }[] = []
-    for (let n = 0; n < 2; n += 1) {
-      const { sessionId, channelUrl, post } = await bareSession()
-      const id = randomBytes(16).toString("hex")
-      hops.push({ sessionId, request: stalledHop(sessionId, channelUrl, id) })
-      await post({ wait: true, ack: 0, seq: 0, events: [] })
-      await post({
-        wait: false,
-        ack: 1,
-        seq: 1,
-        events: [{ id, type: "started", pid: 7 }],
-      })
+    const hops = [
+      await startedHop(await bareSession()),
+      await startedHop(await bareSession()),
+    ]
+    for (const { post, id } of hops)
       await flood(post, { id, type: "stdout", mib: 20, seq: 2, ack: 1 })
-    }
     for (const end of [...largest.waits, remoteEnd])
       expect(await end).toContain("This session held the most")
+    exited.request.destroy()
     await holder.close(second.sessionId)
     for (const end of second.waits)
       expect(await end).toContain("channel closed")
@@ -846,24 +855,39 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     expect((await post({ ...poll, events: events(1_000) })).status).toBe(200)
   })
 
-  it("kills a command when its caller on the internal hop does not read 32 MiB", async () => {
-    const { sessionId, channelUrl, post } = await bareSession()
+  /**
+   * A command that started, and whose caller on the internal hop never reads.
+   * `sent` is the number of the commands and of the batches before it.
+   */
+  async function startedHop(
+    session: Pick<
+      Awaited<ReturnType<typeof bareSession>>,
+      "sessionId" | "channelUrl" | "post"
+    >,
+    sent = { ack: 0, seq: 0 },
+  ) {
+    const { sessionId, channelUrl, post } = session
     const id = randomBytes(16).toString("hex")
-    const stalled = stalledHop(sessionId, channelUrl, id)
-    await post({ wait: true, ack: 0, seq: 0, events: [] })
+    const request = stalledHop(sessionId, channelUrl, id)
+    await post({ wait: true, ack: sent.ack, seq: 0, events: [] })
     await post({
       wait: false,
-      ack: 1,
-      seq: 1,
+      ack: sent.ack + 1,
+      seq: sent.seq + 1,
       events: [{ id, type: "started", pid: 7 }],
     })
+    return { sessionId, post, id, request }
+  }
+
+  it("kills a command when its caller on the internal hop does not read 32 MiB", async () => {
+    const { post, id, request } = await startedHop(await bareSession())
     // 30 MiB of output is about 40 MiB of events.
     await flood(post, { id, type: "stdout", mib: 30, seq: 2, ack: 1 })
     const kill = await post({ wait: true, ack: 1, seq: 0, events: [] })
     expect(
       kill.commands.map(({ command }) => [command.type, command.target]),
     ).toEqual([["signal", id]])
-    stalled.destroy()
+    request.destroy()
   }, 60_000)
 
   it("refuses a poll that acknowledges a command that it did not get, or that skips a batch", async () => {
