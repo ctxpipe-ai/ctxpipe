@@ -46,7 +46,7 @@ Read this when you set up or change a deployment: hosted ctxpipe (factory `machi
 - **Source:** migrated from patterns.md
 
 ### Avoid `unknown` as a default or escape-hatch type
-- **Rule:** it is easy to follow with assertions or casts that drop compile-time safety; prefer concrete types, generics, Zod-validated shapes, or discriminated unions. Reserve `unknown` for true unknown external input only when it is immediately narrowed or parsed. **`any` disables checking entirely** — avoid except in unavoidable interop or documented patches (see @hono/zod-openapi notes above)
+- **Rule:** it is easy to follow with assertions or casts that drop compile-time safety; prefer concrete types, generics, Zod-validated shapes, or discriminated unions. Reserve `unknown` for true unknown external input only when it is immediately narrowed or parsed. **`any` disables checking entirely** — avoid except in unavoidable interop or documented patches (see "Fix @hono/zod-openapi typing" in [api-and-auth.md](../../apps/backend/docs/api-and-auth.md))
 - **Category:** convention
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md

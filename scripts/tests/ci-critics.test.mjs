@@ -76,7 +76,11 @@ test("Visual is a command critic that runs visual:review only on changed screens
   assert.ok(!matchesGlob("apps/ui/src/components/Button.tsx", triggers[0]))
   // The paths come after `--`, so that a path cannot act as an option.
   const { run } = command
-  assert.deepEqual(run.slice(0, 3), ["pnpm", "--reporter=silent", "visual:review"])
+  assert.deepEqual(run.slice(0, 3), [
+    "pnpm",
+    "--reporter=silent",
+    "visual:review",
+  ])
   assert.deepEqual(run.slice(-2), ["--", "{paths}"])
   assert.equal(run[run.indexOf("--images") + 1], "{folder}/binary")
   // Jev alone decides each screenshot (ADR-063).
@@ -101,7 +105,9 @@ test("Visual is a command critic that runs visual:review only on changed screens
   assert.ok(
     matchesGlob("apps/ui/src/routes/-home.stories.tsx", command.headFiles[1]),
   )
-  const scripts = JSON.parse(readFileSync(`${root}package.json`, "utf8")).scripts
+  const scripts = JSON.parse(
+    readFileSync(`${root}package.json`, "utf8"),
+  ).scripts
   assert.equal(
     scripts["visual:review"],
     "node packages/visual-review/src/command.ts",
@@ -153,4 +159,23 @@ test("Security runs on a diff that touches only agent instruction text", () => {
     ".ai/agents/issue-tracker.md",
     ".agents/skills/code-review/critics.json",
   ])
+})
+
+test("The docs that hold the rules of one component go to Standards and trigger Security", () => {
+  // lessons-learned.md lists these docs, so a rule keeps its review when it
+  // moves from there to a component.
+  const lessons = readFileSync(`${root}.ai/memory/lessons-learned.md`, "utf8")
+  const docs = [
+    ...lessons.matchAll(/\]\(\.\.\/\.\.\/((?:apps|packages)\/[^)#]+\.md)\)/g),
+  ]
+    .map(([, path]) => path)
+    .filter((path) => !path.endsWith("AGENTS.md"))
+  assert.ok(new Set(docs).size >= 7)
+  const { inputs } = critic("standards")
+  for (const doc of docs)
+    assert.ok(
+      inputs.some((input) => matchesGlob(doc, input)),
+      `${doc} is not an input of the Standards critic`,
+    )
+  for (const doc of docs) assertSecurityRunsOn([doc])
 })

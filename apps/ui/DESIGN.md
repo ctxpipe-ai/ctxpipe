@@ -85,7 +85,7 @@ Dark UI lifts with **surface lightness** (`bg-card` vs `bg-background`, `bg-zinc
 Operate UI is keyboard-heavy. Apply on **new or touched** interactive chrome:
 
 - **Focus ring:** `outline-2` + `outline-offset-1` + `outline-teal-400/60` (readable, not full-bright). Raise `z-index` on `focus-visible` so the ring paints over neighbors.
-- **Do not** use `outline-none` when you still need outline-based hover/focus — prefer `outline-0` + solid style, then grow width on focus.
+- **Do not** use `outline-none` when you still need outline-based hover/focus — prefer `outline-0` + solid style, then grow width on focus. An outline that exists only on hover flashes a bright default ring.
 - **Hover vs focus:** a soft hover wash (fill and/or a wider transparent outline) is separate from the focus ring; changing focus must not remove the hover treatment.
 - **Clipping:** avoid parent `overflow-hidden` that cuts rings; give edge controls margin by reducing padding the same amount; match `rounded-md` on the actual focusable control.
 - **Special affordances:** resize / splitter controls show the same line as hover on focus (no box outline) and move with arrow keys.
