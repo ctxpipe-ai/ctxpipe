@@ -294,7 +294,8 @@ migration path and no option to choose.
 - **The egress is that of hosted.** An agent reaches only the hosts that a rule names: GitHub, the model proxy and its
   tools. A Workspace with no GitHub connection has a rule for its repository only during the setup of the sandbox. It cannot install packages or call other sites. Docker Compose keeps the open rule of ADR-049.
 - **`CTXPIPE_SELF_HOST=true`,** which the package sets, permits plain git URLs that are private or `http://`, and chat with no
-  GitHub connection. A private git server also needs its address in `agentVaultNetworkAllowlist`.
+  GitHub connection. A private git server also needs its address in `agentVaultNetworkAllowlist`. Such a chat clones from the
+  exact stored URL, which has no `.git` at its end: a git server that redirects to the path with `.git` fails the clone.
 - **Docker stays only for Docker Compose.**
 
 ## Cost
