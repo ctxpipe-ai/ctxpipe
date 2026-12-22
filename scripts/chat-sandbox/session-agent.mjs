@@ -13,8 +13,11 @@
 //    was lost can have stored the marker, and a second PUT would then get a
 //    412 for the agent's own marker.
 // 3. It opens the command channel: an HTTP long-poll of the channel route
-//    through the proxy of the run vault. Agent Vault adds the bearer token of
-//    the session; the agent never sees it. Only the agent opens connections.
+//    through the proxy of the channel vault (`channelProxyUrl`). Agent Vault
+//    adds the bearer token of the session; the agent never sees it. Only the
+//    agent holds the channel credential, in memory only: the commands get
+//    the proxy of the session vault (`proxyUrl`), which has no channel rule.
+//    Only the agent opens connections.
 //    It runs each command that it gets, sends each result with a POST, and
 //    forwards each HTTP request to a loopback port (the OpenCode server).
 // 4. It exits with code 0 when the channel answers 410 (closed), 401 (no
@@ -116,13 +119,14 @@ export function parseConfig(text) {
     config === null ||
     Array.isArray(config) ||
     Object.keys(config).sort().join() !==
-      "channelUrl,proxyCaPem,proxyUrl,version" ||
+      "channelProxyUrl,channelUrl,proxyCaPem,proxyUrl,version" ||
     config.version !== 1 ||
     !plainUrl(config.proxyUrl, ["http:", "https:"], true) ||
     typeof config.proxyCaPem !== "string" ||
     config.proxyCaPem.length > 8 * 1024 ||
     !config.proxyCaPem.startsWith("-----BEGIN CERTIFICATE-----") ||
-    !plainUrl(config.channelUrl, ["http:"], false)
+    !plainUrl(config.channelUrl, ["http:"], false) ||
+    !plainUrl(config.channelProxyUrl, ["http:", "https:"], true)
   )
     return undefined
   return config
@@ -130,7 +134,7 @@ export function parseConfig(text) {
 
 /**
  * The env of each command: the agent's own env without the two presigned
- * URLs, and the proxy of the run vault with the names that `openRunVault`
+ * URLs, and the proxy of the session vault with the names that `openRunVault`
  * gives a Docker sandbox.
  */
 function commandEnv(base, proxyUrl) {
@@ -215,8 +219,8 @@ function eventQueue() {
       drained.add(resume)
     },
     /**
-     * The next events: at least one, at most 1 MiB and at most 10,000 (the
-     * limits of the channel route).
+     * The next events: at least one, up to the one that brings them to
+     * 1 MiB, and at most 1,000. The channel route takes 2 MiB and 1,000.
      */
     async take() {
       while (events.length === 0)
@@ -225,7 +229,7 @@ function eventQueue() {
       let size = 0
       while (
         events.length > 0 &&
-        batch.length < 10_000 &&
+        batch.length < 1_000 &&
         (batch.length === 0 || size < 1024 * 1024)
       ) {
         const next = events.shift()
@@ -398,13 +402,13 @@ function commandRunner(env, queue) {
 class ChannelEnded extends Error {}
 
 /**
- * One POST to the channel through the proxy. Node sends the `http:` target
- * in absolute form to the proxy, with the session credential as its
- * Proxy-Authorization (`proxyEnv`).
+ * One POST to the channel through the proxy of the channel vault. Node
+ * sends the `http:` target in absolute form to the proxy, with the channel
+ * credential as its Proxy-Authorization (`proxyEnv`).
  */
 function channelPoster(config) {
   const agent = new Agent({
-    proxyEnv: { HTTP_PROXY: config.proxyUrl },
+    proxyEnv: { HTTP_PROXY: config.channelProxyUrl },
     keepAlive: true,
   })
   return (body, timeoutMs) =>

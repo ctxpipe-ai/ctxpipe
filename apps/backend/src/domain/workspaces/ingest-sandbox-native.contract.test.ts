@@ -25,7 +25,10 @@ import {
   INGEST_SHARD_LIMIT_MS,
   ORG_INGEST_SANDBOX_LIMIT,
 } from "./chat-lifecycle.js"
-import { withConversationSandboxSlots } from "./conversation-sandbox-lifecycle.js"
+import {
+  IngestSandboxSlotsFull,
+  withConversationSandboxSlots,
+} from "./conversation-sandbox-lifecycle.js"
 import { ingestSandbox } from "./ingest-sandbox.js"
 import type { WorkspaceRevision } from "./revision.js"
 import { postgresSandboxInstanceStore } from "./sandbox-instance-store.js"
@@ -141,7 +144,6 @@ function dockerIngest(
     isolation: "docker",
     provider: dockerSandbox({ image: IMAGE }),
     image: IMAGE,
-    slotPollMs: 100,
   })
 }
 
@@ -195,7 +197,7 @@ it(
 )
 
 it(
-  "makes the 41st ingest start wait while a chat start still succeeds",
+  "refuses the 41st ingest start until a slot is free, while a chat start still succeeds",
   { timeout: 120_000 },
   async () => {
     await withOrg(async (org) => {
@@ -226,13 +228,9 @@ it(
         )
       try {
         const ingest = dockerIngest(org, generateObjectId("run"), 7)
-        let started: string | undefined
-        const pending = ingest.ensure().then((handle) => {
-          started = handle.id
-          return handle
-        })
-        await new Promise((resolve) => setTimeout(resolve, 1_000))
-        expect(started).toBeUndefined()
+        await expect(ingest.ensure()).rejects.toBeInstanceOf(
+          IngestSandboxSlotsFull,
+        )
         expect(await getSandboxInstance(ingest.key, org.orgId)).toBeNull()
 
         // Chat keeps its 10 slots.
@@ -240,7 +238,7 @@ it(
         expect(await running(chat.id)).toBe(true)
 
         await removeFill(ids[0] ?? "")
-        const handle = await pending
+        const handle = await ingest.ensure()
         expect(await running(handle.id)).toBe(true)
         expect(await getSandboxInstance(ingest.key, org.orgId)).toMatchObject({
           kind: "ingest",

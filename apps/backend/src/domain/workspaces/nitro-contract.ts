@@ -70,7 +70,7 @@ function plainUrl(options: { credentials: boolean; protocols: string[] }) {
 
 export const agentConfigSchema = z.strictObject({
   version: z.literal(1),
-  /** The proxy of the run vault, with the session credential in it. */
+  /** The proxy of the session vault, with the session credential in it. */
   proxyUrl: plainUrl({ credentials: true, protocols: ["http:", "https:"] }),
   /** The CA of the proxy (public). */
   proxyCaPem: z
@@ -82,6 +82,14 @@ export const agentConfigSchema = z.strictObject({
    * HTTP on the callback port of the backend.
    */
   channelUrl: plainUrl({ credentials: false, protocols: ["http:"] }),
+  /**
+   * The proxy of the channel vault, with its own session credential. Only
+   * the agent uses it; no command gets it.
+   */
+  channelProxyUrl: plainUrl({
+    credentials: true,
+    protocols: ["http:", "https:"],
+  }),
 })
 
 export type AgentConfig = z.infer<typeof agentConfigSchema>

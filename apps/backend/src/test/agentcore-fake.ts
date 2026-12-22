@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough, type Readable } from "node:stream"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 
 import { BedrockAgentCoreClient } from "@aws-sdk/client-bedrock-agentcore"
 import { EventStreamCodec } from "@smithy/eventstream-codec"
@@ -243,9 +243,8 @@ const SHIM_FILE = fileURLToPath(
 export async function startFakeAgentCore(qualifier?: string) {
   const root = mkdtempSync(join(tmpdir(), "agentcore-fake-"))
   // The shim is a plain ESM file of the sandbox image.
-  const { shim: makeShim } = (await import(pathToFileURL(SHIM_FILE).href)) as {
-    shim: () => { invocations: Server; blobs: Server }
-  }
+  const { shim: makeShim } =
+    await import("../../../../scripts/chat-sandbox/agentcore-shim.mjs")
   const shim = makeShim()
   const shimPort = await listen(shim.invocations)
   const socket = join(root, "blobs.sock")

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { createServer, connect, type AddressInfo, type Socket } from "node:net"
 import { resolve } from "node:path"
@@ -5,9 +6,11 @@ import { fileURLToPath } from "node:url"
 
 import type { SandboxHandle } from "@tanstack/ai-sandbox"
 import { config } from "dotenv"
-import { eq, sql } from "drizzle-orm"
+import { eq, inArray, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
+import { defineWorkflow, OpenWorkflow } from "openworkflow"
+import { BackendPostgres } from "openworkflow/postgres"
 import {
   afterAll,
   afterEach,
@@ -20,16 +23,36 @@ import {
 } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
-import { closeDb, getSystemDb, initDb } from "../../db/client.js"
-import { agentSandboxPoolTasks } from "../../db/schema/agent_sandbox_pool.js"
 import {
+  closeDb,
+  getSystemDb,
+  initDb,
+  withOrgDbContext,
+} from "../../db/client.js"
+import { agentSandboxPoolTasks } from "../../db/schema/agent_sandbox_pool.js"
+import { organizations } from "../../db/schema/auth.js"
+import { sandboxChannels } from "../../db/schema/sandbox-channels.js"
+import { workspaces } from "../../db/schema/workspaces.js"
+import { generateObjectId } from "../../lib/id.js"
+import {
+  markPoolSessionRecorded,
   markPoolTaskFailing,
   markPoolTaskHandedOff,
 } from "../../models/agent-sandbox-pool.js"
+import { closeOpenWorkflowClient } from "../../openworkflow/client.js"
+import type { Step } from "../../openworkflow/defineObservedWorkflow.js"
+import { runSandboxStep } from "../../openworkflow/sandbox-step.js"
 import { runVaultName } from "./agent-vault.js"
+import { AgentTaskLimitError } from "./chat-lifecycle.js"
+import {
+  SandboxCapacityError,
+  withConversationSandboxSlots,
+} from "./conversation-sandbox-lifecycle.js"
+import { ingestSandbox } from "./ingest-sandbox.js"
 import type { NitroChannel } from "./nitro-channel.js"
 import { type AgentConfig, agentConfigSchema } from "./nitro-contract.js"
 import {
+  channelRunKey,
   nitroSandboxProvider,
   nitroTarget,
   poolTick,
@@ -45,16 +68,13 @@ import runTaskAnswer from "./recordings/ecs/runtask.json" with { type: "json" }
  * The broker of the nitro provider against a real Postgres. msw answers ECS,
  * S3 (an object store in memory that keeps the `If-None-Match: *` rule of
  * S3, with the answers of a role that has `s3:ListBucket`, so a missing key
- * gives 404), the Lambda that starts a preview task, the container
- * credentials endpoint, and Agent Vault. The RunTask and DescribeTasks
- * answers are recorded from the index-run stack of ADR-081 (the same
- * platform and API), with the container and family names of the agent
- * task. The ListTasks answer is the recording of `packages/aws-cdk`, and
- * the S3 404 is recorded from S3. The answer of the start function is
- * written by hand and marked so: that function does not exist yet
- * (CTX-2087), and its body is the contract (CONTRACT section 8). A fake
- * session agent polls its config URL, puts its start marker and polls its
- * channel, as the agent in the image does (CTX-2088).
+ * gives 404), the container credentials endpoint, and Agent Vault. The
+ * RunTask and DescribeTasks answers are recorded from the index-run stack of
+ * ADR-081 (the same platform and API), with the container and family names of
+ * the agent task. The ListTasks answer is the recording of
+ * `packages/aws-cdk`, and the S3 404 is recorded from S3. A fake session
+ * agent polls its config URL, puts its start marker and polls its channel, as
+ * the agent in the image does (CTX-2088).
  */
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
 config({ path: resolve(__dirname, "../../../.env.local") })
@@ -72,6 +92,11 @@ const noSuchKey = readFileSync(
 /** The channel URL of a session in the fake channel. */
 const channelUrlOf = (sessionId: string) =>
   `http://10.0.1.5:14330/sandbox-channel/v1/${sessionId}`
+/** The session vault and the channel vault of each session, sorted. */
+const vaultsOf = (...sessionIds: string[]) =>
+  sessionIds
+    .flatMap((id) => [runVaultName(id), runVaultName(channelRunKey(id))])
+    .sort()
 
 type FakeTask = {
   arn: string
@@ -107,9 +132,8 @@ const ecs = {
 }
 let objects = new Map<string, string>()
 let configPuts: Array<{ key: string; ifNoneMatch: string | null }> = []
-let invokes: Array<Record<string, unknown>> = []
-/** How the next invokes of the start function fail. */
-let invokeFailures: Array<"cap" | "throttle"> = []
+/** The next RunTask calls that ECS answers with a failure and no task. */
+let runTaskFailures = 0
 let vaultsCreated: string[] = []
 /** The vaults that Agent Vault holds. */
 let vaults = new Set<string>()
@@ -234,6 +258,12 @@ useMswServer(
     const body = (await request.json()) as Record<string, unknown>
     if (action === "RunTask") {
       ecs.runTaskBodies.push(body)
+      // Written by hand: ECS places no task (no capacity).
+      if (runTaskFailures-- > 0)
+        return HttpResponse.json(
+          { failures: [{ reason: "RESOURCE:CPU" }], tasks: [] },
+          { headers: amzJson },
+        )
       const overrides = body.overrides as {
         containerOverrides: Array<{
           environment: Array<{ name: string; value: string }>
@@ -316,38 +346,6 @@ useMswServer(
       { status: 400 },
     )
   }),
-  http.post(
-    `https://lambda.${region}.amazonaws.com/2015-03-31/functions/:name/invocations`,
-    async ({ request }) => {
-      const payload = (await request.json()) as Record<string, string>
-      invokes.push(payload)
-      const failure = invokeFailures.shift()
-      // Written by hand: the refusal at the cap of tasks (a function error)
-      // and the throttle of reserved concurrency 1 (CONTRACT section 8).
-      if (failure === "cap")
-        return HttpResponse.json(
-          { errorType: "Error", errorMessage: "The preview has 4 agent tasks" },
-          { headers: { "X-Amz-Function-Error": "Unhandled" } },
-        )
-      if (failure === "throttle")
-        return HttpResponse.json(
-          {
-            Reason: "ReservedFunctionConcurrentInvocationLimitExceeded",
-            message: "Rate Exceeded.",
-          },
-          {
-            status: 429,
-            headers: { "x-amzn-errortype": "TooManyRequestsException" },
-          },
-        )
-      const task = startFakeTask({
-        AGENT_CONFIG_URL: payload.configUrl ?? "",
-        AGENT_START_MARKER_URL: payload.startMarkerUrl ?? "",
-      })
-      // Written by hand: the answer of the start function of CTX-2087.
-      return HttpResponse.json({ taskArn: task.arn })
-    },
-  ),
   http.put(`${s3Host}/*`, async ({ request }) => {
     const key = s3Key(request)
     const ifNoneMatch = request.headers.get("if-none-match")
@@ -416,9 +414,12 @@ useMswServer(
     vaults.add(name)
     return HttpResponse.json({ name }, { status: 201 })
   }),
-  http.post(`${vaultAddress}/v1/sessions`, () =>
+  http.post(`${vaultAddress}/v1/agents/:name/delete`, () =>
+    HttpResponse.json({}),
+  ),
+  http.post(`${vaultAddress}/v1/agents`, () =>
     HttpResponse.json({
-      token: "session-token",
+      av_agent_token: "session-token",
       expires_at: new Date(Date.now() + 9 * 3600_000).toISOString(),
       av_addr: vaultAddress,
     }),
@@ -507,11 +508,12 @@ const vaultAccess = {
   ownerPassword: async () => "owner-password",
 }
 
-function provider(channel: NitroChannel) {
+function provider(channel: NitroChannel, ingest = false) {
   return nitroSandboxProvider({
     target: nitroTarget(),
     channel,
     vaultAccess,
+    ingest,
     user: "node",
   })
 }
@@ -574,6 +576,14 @@ async function claimedBefore(sessionId: string, ms: number) {
     .where(eq(agentSandboxPoolTasks.sessionId, sessionId))
 }
 
+/** Moves the start of a row to `ms` ago. */
+async function startedBefore(id: string | undefined, ms: number) {
+  await getSystemDb()
+    .update(agentSandboxPoolTasks)
+    .set({ startedAt: new Date(Date.now() - ms) })
+    .where(eq(agentSandboxPoolTasks.id, id ?? ""))
+}
+
 /** Runs the pool loop until `done` holds, at most 10 s. */
 async function tickUntil(
   done: () => Promise<boolean> | boolean,
@@ -588,6 +598,28 @@ async function tickUntil(
 
 const readyRows = async () =>
   (await rows()).filter((row) => row.state === "ready")
+
+/** An organization with one Workspace. */
+async function limitOrg() {
+  const orgId = generateObjectId("org")
+  const workspaceId = generateObjectId("ws")
+  await getSystemDb().insert(organizations).values({
+    id: orgId,
+    slug: orgId,
+    name: "Agent task limit",
+    createdAt: new Date(),
+  })
+  await withOrgDbContext(orgId, (db) =>
+    db.insert(workspaces).values({
+      id: workspaceId,
+      orgId,
+      slug: "context",
+      displayName: "Context",
+      workspaceRepositoryUrl: "https://example.test/context.git",
+    }),
+  )
+  return { orgId, workspaceId }
+}
 
 /** Runs the pool loop in the background while `work` runs. */
 async function withPoolLoop<T>(work: () => Promise<T>): Promise<T> {
@@ -634,8 +666,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     ecs.autoRun = true
     objects = new Map()
     configPuts = []
-    invokes = []
-    invokeFailures = []
+    runTaskFailures = 0
     vaultsCreated = []
     vaultsDeleted = []
     agentPolls = new Map()
@@ -678,7 +709,6 @@ describe("nitro sandbox provider (Postgres)", () => {
       "AWS_CONTAINER_CREDENTIALS_FULL_URI",
       "AWS_ENDPOINT_URL",
       "AWS_ENDPOINT_URL_S3",
-      "AGENT_SANDBOX_RUN_FUNCTION",
     ])
       vi.stubEnv(name, undefined)
   })
@@ -745,47 +775,23 @@ describe("nitro sandbox provider (Postgres)", () => {
     )
   })
 
-  it("starts a preview task through its start function, with only the two URLs", async () => {
-    vi.stubEnv("AGENT_SANDBOX_RUN_FUNCTION", "pr-1-agent-run")
-    for (const name of [
-      "AGENT_SANDBOX_CAPACITY_PROVIDER",
-      "AGENT_SANDBOX_SUBNET",
-      "AGENT_SANDBOX_SECURITY_GROUP",
-    ])
-      vi.stubEnv(name, undefined)
+  it("treats a RunTask that starts no task as a failed start, and pauses its starts", async () => {
+    runTaskFailures = 1
+    const target = nitroTarget()
 
-    await tickUntil(async () => (await readyRows()).length === 1)
+    await poolTick(target)
+    expect(ecs.runTaskBodies).toHaveLength(1)
+    expect(await rows()).toEqual([])
 
-    expect(ecs.runTaskBodies).toHaveLength(0)
-    const [row] = await rows()
-    expect(invokes).toEqual([
-      {
-        configUrl: expect.stringContaining(`/${row?.taskKey}/config.json?`),
-        startMarkerUrl: expect.stringContaining(`/${row?.taskKey}/start?`),
-      },
-    ])
-    expect(row?.taskArn).toBe([...ecs.tasks.keys()][0])
+    // No new try while the pause runs.
+    await poolTick(target)
+    expect(ecs.runTaskBodies).toHaveLength(1)
+
+    target.startsPausedUntil = 0
+    await poolTick(target)
+    expect(ecs.runTaskBodies).toHaveLength(2)
+    expect((await rows()).map((row) => row.state)).toEqual(["starting"])
   })
-
-  for (const failure of ["cap", "throttle"] as const)
-    it(`treats a ${failure} answer of the start function as a failed start, and pauses its starts`, async () => {
-      vi.stubEnv("AGENT_SANDBOX_RUN_FUNCTION", "pr-1-agent-run")
-      invokeFailures = [failure]
-      const target = nitroTarget()
-
-      await poolTick(target)
-      expect(invokes).toHaveLength(1)
-      expect(await rows()).toEqual([])
-
-      // No new try while the pause runs.
-      await poolTick(target)
-      expect(invokes).toHaveLength(1)
-
-      target.startsPausedUntil = 0
-      await poolTick(target)
-      expect(invokes).toHaveLength(2)
-      expect((await rows()).map((row) => row.state)).toEqual(["starting"])
-    })
 
   it("signs each pool task with credentials that it fetched for that task, for 5 hours", async () => {
     vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "2")
@@ -848,6 +854,8 @@ describe("nitro sandbox provider (Postgres)", () => {
       proxyUrl: `https://session-token:${runVaultName(handle.id)}@10.0.9.9:14322`,
       proxyCaPem: caPem,
       channelUrl: channelUrlOf(handle.id),
+      // The credential of the channel vault, which no command gets.
+      channelProxyUrl: `https://session-token:${runVaultName(channelRunKey(handle.id))}@10.0.9.9:14322`,
     })
     expect(configPuts).toEqual([
       { key: `${ready?.taskKey}/config.json`, ifNoneMatch: "*" },
@@ -855,8 +863,8 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect((await fetch(task?.env.AGENT_CONFIG_URL ?? "")).status).toBe(404)
     expect(handle.id).toBe(channel.opened[0])
     const [claimed] = await rows()
-    // The session has a vault of its own.
-    expect(vaultsCreated).toEqual([runVaultName(handle.id)])
+    // The session has two vaults of its own.
+    expect(vaultsCreated.toSorted()).toEqual(vaultsOf(handle.id))
     expect(claimed).toMatchObject({
       state: "claimed",
       sessionId: handle.id,
@@ -878,7 +886,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(await provider(channel).resume({ id: handle.id })).toBeNull()
 
     // The session ended: its vault first, then its task.
-    expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
     expect(ecs.stopped).toEqual([ready?.taskArn])
     expect(channel.closed).toEqual([handle.id])
     expect(await rows()).toEqual([])
@@ -925,7 +933,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     ])
     expect(objects.has(`${taken?.taskKey}/config.json`)).toBe(false)
     expect(ecs.stopped).toEqual([taken?.taskArn])
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     expect(channel.closed).toEqual(channel.opened)
     expect(await rows()).toEqual([])
     expect(takenTask?.config).toBeUndefined()
@@ -970,13 +978,13 @@ describe("nitro sandbox provider (Postgres)", () => {
     // broker deleted the config and the vault.
     expect((await claimedRow(sessionId))?.state).toBe("claimed")
     expect(objects.has(config)).toBe(false)
-    expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(sessionId))
 
     await claimedBefore(sessionId, 61_000)
     await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
     expect(objects.has(config)).toBe(false)
-    expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(sessionId))
     expect(channel.closed).toContain(sessionId)
     // The row waits for a late config write of its broker.
     await configSettled()
@@ -1010,7 +1018,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     // The config was deleted after the marker, and stays deleted.
     expect(objects.has(`${ready?.taskKey}/config.json`)).toBe(false)
     expect(ecs.stopped).toEqual([ready?.taskArn])
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     expect(await rows()).toEqual([])
   })
 
@@ -1031,13 +1039,13 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(agentPolls.has(channelUrlOf(sessionId))).toBe(true)
     expect((await claimedRow(sessionId))?.state).toBe("claimed")
     // The handoff record is in doubt: the credential stops working at once.
-    expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(sessionId))
 
     // The poll came in time, but the handoff has no record.
     await claimedBefore(sessionId, 31_000)
     await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
-    expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(sessionId))
     // The row waits for a late config write of its broker.
     await configSettled()
     await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
@@ -1062,7 +1070,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     await expect(provider(channel).create({})).rejects.toThrow()
 
     expect(objects.has(`${ready?.taskKey}/config.json`)).toBe(false)
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     // The row waits for a late config write of its broker.
     await configSettled()
     await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
@@ -1081,7 +1089,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     await expect(provider(channel).create({})).rejects.toThrow()
 
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     expect(await rows()).toEqual([])
   })
 
@@ -1100,7 +1108,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(ecs.stopped).toEqual([ready?.taskArn])
     expect(objects.has(`${ready?.taskKey}/config.json`)).toBe(false)
     expect(channel.closed).toEqual(channel.opened)
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     // S3 may still store a write that got a 5xx: the row waits for it.
     expect((await rows()).map((row) => row.state)).toEqual(["failing"])
     await configSettled()
@@ -1133,7 +1141,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     await expect(provider(channel).create({})).rejects.toThrow()
 
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     expect(await rows()).toEqual([])
   })
 
@@ -1184,7 +1192,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     const sessionId = channel.opened[0] ?? ""
     // The broker ends the session too: a second close is harmless.
     expect(channel.closed).toEqual([sessionId])
-    expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(sessionId))
     expect(configPuts).toEqual([])
 
     await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
@@ -1213,7 +1221,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     // wait for a stop: the sweep stops a task with no row.
     const sessionId = channel.opened[0] ?? ""
     expect(channel.closed).toEqual([sessionId])
-    expect(vaultsDeleted).toEqual([runVaultName(sessionId)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(sessionId))
     expect(ecs.stopped).toEqual([])
   })
 
@@ -1227,7 +1235,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     await expect(provider(channel).create({})).rejects.toThrow()
 
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     expect(await rows()).toEqual([])
   })
 
@@ -1248,6 +1256,208 @@ describe("nitro sandbox provider (Postgres)", () => {
       `${first?.taskKey}/config.json`,
     )
     expect((await claimedRow(handle.id))?.taskArn).not.toBe(first?.taskArn)
+  })
+
+  it("starts at most 10 tasks when two brokers start tasks at the same time", async () => {
+    vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "20")
+    await Promise.all([poolTick(nitroTarget()), poolTick(nitroTarget())])
+    expect(await rows()).toHaveLength(10)
+    // The claimed tasks count too.
+    await tickUntil(async () => (await readyRows()).length > 0)
+    await provider(fakeChannel()).create({})
+    await poolTick(nitroTarget())
+    expect(await rows()).toHaveLength(10)
+  })
+
+  it("counts the task of a session that ends until its cleanup is done", async () => {
+    const broker = provider(fakeChannel())
+    const handles = await withPoolLoop(() =>
+      Promise.all(Array.from({ length: 10 }, () => broker.create({}))),
+    )
+    // The deletes at once and the deletes of the cleanup all fail.
+    vaultDeleteErrors = 4
+    await broker.destroy({ id: handles[0]?.id ?? "" })
+    expect((await rows()).map((row) => row.state).sort()).toEqual([
+      ...Array.from({ length: 9 }, () => "claimed"),
+      "failing",
+    ])
+    await poolTick(nitroTarget())
+    expect(await rows()).toHaveLength(10)
+    await expect(broker.create({})).rejects.toBeInstanceOf(AgentTaskLimitError)
+
+    await sweepAgentTasks(nitroTarget(), {
+      channel: fakeChannel(),
+      vaultAccess,
+    })
+    expect(await rows()).toHaveLength(9)
+    await withPoolLoop(() => broker.create({}))
+    expect(await rows()).toHaveLength(10)
+  })
+
+  it("runs 33 ingest shards of two organizations on two brokers, at most 8 at a time, while a chat and another workflow run", async () => {
+    const url = process.env.DATABASE_URL ?? ""
+    const namespaceId = `agent-task-limit-${randomUUID()}`
+    const backend = await BackendPostgres.connect(url, {
+      runMigrations: false,
+      namespaceId,
+    })
+    const ow = new OpenWorkflow({ backend })
+    const orgs = await Promise.all([limitOrg(), limitOrg()])
+    // Each broker has its own channel, as two worker processes have.
+    const brokers = [0, 1].map(() => {
+      const channel = fakeChannel()
+      return {
+        chat: provider(channel),
+        ingest: provider(channel, true),
+      }
+    })
+    const at = <T>(list: T[], n: number): T => list[n % list.length] as T
+    let running = 0
+    let peak = 0
+    let open: () => void = () => undefined
+    const gate = new Promise<void>((done) => {
+      open = done
+    })
+    const shardWorkflow = defineWorkflow(
+      { name: "limit-shard", retryPolicy: { maximumAttempts: 1 } },
+      async ({ input, step }: { input: { shard: number }; step: Step }) => {
+        const sandbox = ingestSandbox({
+          ...at(orgs, input.shard),
+          runId: "run_limit",
+          shard: input.shard,
+          isolation: "nitro",
+          provider: at(brokers, input.shard >> 1).ingest,
+          image: "nitro-agent",
+        })
+        await runSandboxStep(
+          step,
+          { name: "ensure-sandbox", retryPolicy: { maximumAttempts: 1 } },
+          async () => {
+            await sandbox.ensure()
+            running += 1
+            peak = Math.max(peak, running)
+            await gate
+            running -= 1
+            await sandbox.destroy()
+            return {}
+          },
+        )
+        return input.shard
+      },
+    )
+    const otherWorkflow = defineWorkflow(
+      { name: "limit-other", retryPolicy: { maximumAttempts: 1 } },
+      async ({ step }: { step: Step }) =>
+        step.run({ name: "work" }, async () => "done"),
+    )
+    ow.implementWorkflow(shardWorkflow.spec, shardWorkflow.fn)
+    ow.implementWorkflow(otherWorkflow.spec, otherWorkflow.fn)
+    // The 8 shards that run leave 4 slots: shards that kept a slot during
+    // their wait would fill them.
+    const worker = ow.newWorker({ concurrency: 12 })
+    try {
+      await withPoolLoop(() =>
+        withPoolLoop(async () => {
+          const shards = await Promise.all(
+            Array.from({ length: 33 }, (_, shard) =>
+              ow.runWorkflow(shardWorkflow.spec, { shard }),
+            ),
+          )
+          await worker.start()
+          const parked = async () => {
+            const { rows: found } = await getSystemDb().execute<{
+              n: number
+            }>(sql`
+              select count(distinct workflow_run_id)::int as n
+              from openworkflow.step_attempts
+              where namespace_id = ${namespaceId} and kind = 'sleep'`)
+            return found[0]?.n
+          }
+          await vi.waitFor(
+            async () => {
+              expect(running).toBe(8)
+              expect(await parked()).toBe(25)
+            },
+            { timeout: 40_000, interval: 200 },
+          )
+
+          // The other workflow finishes while each shard runs or waits.
+          const other = await ow.runWorkflow(otherWorkflow.spec, {})
+          expect(await other.result({ timeoutMs: 5_000 })).toBe("done")
+
+          // Two chats start in the places that ingest leaves. A third one
+          // is refused, and its message does not blame its organization.
+          const chat = (n: number) =>
+            withConversationSandboxSlots(at(brokers, n).chat, {
+              ...at(orgs, n),
+              conversationId: `conv_limit_${n}`,
+              provider: "nitro",
+              image: "nitro-agent",
+              revision: {
+                workspaceId: at(orgs, n).workspaceId,
+                remote: {
+                  url: "https://example.test/context.git",
+                  connectionId: null,
+                },
+                sha: "a".repeat(40),
+                generation: 1,
+                defaultBranch: "main",
+                access: "read",
+              },
+            }).create({ id: `chat-limit-${at(orgs, n).orgId}-${n}` })
+          const chats = await Promise.all([chat(0), chat(1)])
+          const refused = await chat(2).catch((error: unknown) => error)
+          expect(refused).toBeInstanceOf(SandboxCapacityError)
+          expect(refused).toMatchObject({
+            code: "sandbox_capacity",
+            message:
+              "All chat sandboxes are in use right now. Try again in a few minutes.",
+          })
+          expect(
+            (await rows()).filter((row) => row.state === "claimed"),
+          ).toHaveLength(10)
+          await Promise.all(chats.map((handle) => handle.destroy()))
+
+          open()
+          // A clock that runs fast: each sleep ends now.
+          let done = false
+          const clock = (async () => {
+            while (!done) {
+              await getSystemDb().execute(sql`
+                update openworkflow.step_attempts
+                set context = jsonb_set(context, '{resumeAt}', '"1970-01-01T00:00:00.000Z"')
+                where namespace_id = ${namespaceId}
+                  and kind = 'sleep' and status = 'running'`)
+              await getSystemDb().execute(sql`
+                update openworkflow.workflow_runs set available_at = now()
+                where namespace_id = ${namespaceId}
+                  and status = 'running' and worker_id is null
+                  and available_at > now()`)
+              await new Promise((resolve) => setTimeout(resolve, 200))
+            }
+          })()
+          try {
+            const results = await Promise.all(
+              shards.map((run) => run.result({ timeoutMs: 60_000 })),
+            )
+            expect(results).toEqual(Array.from({ length: 33 }, (_, n) => n))
+          } finally {
+            done = true
+            await clock
+          }
+        }),
+      )
+      expect(peak).toBe(8)
+    } finally {
+      open()
+      await worker.stop()
+      await backend.stop()
+      await closeOpenWorkflowClient()
+      for (const { orgId } of orgs)
+        await getSystemDb()
+          .delete(organizations)
+          .where(eq(organizations.id, orgId))
+    }
   })
 
   it("claims no task after the claim wait of 3 minutes", async () => {
@@ -1285,7 +1495,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     await expect(provider(channel).create({})).rejects.toThrow()
 
     expect(performance.now() - started).toBeLessThan(5_000)
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
 
     // S3 stores the write late, after the first cleanup.
     const [row] = await rows()
@@ -1330,7 +1540,9 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     const created = provider(channel).create({})
     await vi.waitFor(() =>
-      expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")]),
+      expect(vaultsDeleted.toSorted()).toEqual(
+        vaultsOf(channel.opened[0] ?? ""),
+      ),
     )
     expect(configDeletes).toBe(0)
     open()
@@ -1355,7 +1567,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     const created = provider(channel).create({})
     await vi.waitFor(() => expect(channel.closeArrivals).toBe(1))
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     open()
 
     await expect(created).rejects.toThrow()
@@ -1368,7 +1580,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     await expect(provider(channel).create({})).rejects.toThrow()
 
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     expect(configPuts).toEqual([])
     expect((await rows()).map((row) => row.state)).toEqual(["ready"])
   })
@@ -1389,7 +1601,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     await expect(provider(channel).create({})).rejects.toThrow()
 
     expect(performance.now() - started).toBeLessThan(5_000)
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
   })
 
   it("raises the alarm for a start marker with no poll also when the config delete stalls", async () => {
@@ -1416,7 +1628,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(events.map((event) => event.step)).toContain(
       "agent.sandbox.start_marker_taken",
     )
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
   })
 
   it("records no handoff that waited for a row lock past its deadline", async () => {
@@ -1463,7 +1675,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     await expect(provider(channel).create({})).rejects.toThrow()
 
     expect(objects.has(`${ready?.taskKey}/config.json`)).toBe(false)
-    expect(vaultsDeleted).toEqual([runVaultName(channel.opened[0] ?? "")])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(channel.opened[0] ?? ""))
     expect(await rows()).toEqual([])
   })
 
@@ -1516,6 +1728,84 @@ describe("nitro sandbox provider (Postgres)", () => {
     }
     await poolTick(nitroTarget())
     expect((await rows()).map((row) => row.state)).toEqual(["ready"])
+  })
+
+  describe.each([
+    { answer: "MISSING", absent: "hidden" },
+    { answer: "AccessDenied", absent: "denied" },
+  ] as const)("a task that ECS answers with $answer", ({ absent }) => {
+    it("stays in the pool while it is young, and leaves the pool after 5 minutes", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const [ready] = await readyRows()
+      const task = ecs.tasks.get(ready?.taskArn ?? "")
+      if (!task) throw new Error("The pool task has no fake task")
+
+      task[absent] = true
+      await poolTick(nitroTarget())
+      task[absent] = false
+      await poolTick(nitroTarget())
+      expect(await readyRows()).toEqual([ready])
+      expect(ecs.stopped).toEqual([])
+
+      task[absent] = true
+      await startedBefore(ready?.id, 5 * 60_000 + 1000)
+      await poolTick(nitroTarget())
+      expect((await rows()).map((row) => row.id)).not.toContain(ready?.id)
+    })
+
+    it("keeps its session while it is young", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      const row = await claimedRow(handle.id)
+      const task = ecs.tasks.get(row?.taskArn ?? "")
+      if (!task) throw new Error("The session has no fake task")
+
+      task[absent] = true
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      task[absent] = false
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      expect(await claimedRow(handle.id)).toEqual(row)
+      expect(vaultsDeleted).toEqual([])
+      expect(ecs.stopped).toEqual([])
+
+      // A stop that ECS shows ends the young session at once.
+      task.status = "STOPPED"
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+      expect(await claimedRow(handle.id)).toBeUndefined()
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
+    })
+
+    it("gets the config of its claim when ECS shows it again", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const [ready] = await readyRows()
+      const task = ecs.tasks.get(ready?.taskArn ?? "")
+      if (!task) throw new Error("The pool task has no fake task")
+      onDescribe = async () => {
+        task[absent] = true
+        // The second read of the handoff finds the task.
+        onDescribe = async () => {
+          task[absent] = false
+        }
+      }
+
+      const handle = await provider(fakeChannel()).create({})
+      expect((await claimedRow(handle.id))?.id).toBe(ready?.id)
+      expect(ecs.stopped).toEqual([])
+    })
+
+    it("is stopped when its session ends while it is young", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const broker = provider(fakeChannel())
+      const handle = await broker.create({})
+      const row = await claimedRow(handle.id)
+      const task = ecs.tasks.get(row?.taskArn ?? "")
+      if (task) task[absent] = true
+
+      await broker.destroy({ id: handle.id })
+      expect(ecs.stopped).toEqual([row?.taskArn])
+      expect(await claimedRow(handle.id)).toBeUndefined()
+    })
   })
 
   it("never admits a running task that has no agent container", async () => {
@@ -1833,7 +2123,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       expect(await claimedRow(handle.id)).toBeUndefined()
       expect(channel.closed).toEqual([handle.id])
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
       expect(await provider(channel).resume({ id: handle.id })).toBeNull()
     })
 
@@ -1852,7 +2142,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
       expect(await claimedRow(handle.id)).toBeUndefined()
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
     })
 
     it("fails a claimed task with no handoff record after the deadline, and keeps a handed-off one", async () => {
@@ -1879,7 +2169,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       expect(await claimedRow(quiet.id)).toBeUndefined()
       expect(await claimedRow(active.id)).toBeDefined()
-      expect(vaultsDeleted).toEqual([runVaultName(quiet.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(quiet.id))
       expect(channel.closed).toEqual([quiet.id])
     })
 
@@ -1889,14 +2179,15 @@ describe("nitro sandbox provider (Postgres)", () => {
       const handle = await provider(channel).create({})
       const row = await claimedRow(handle.id)
       const task = ecs.tasks.get(row?.taskArn ?? "")
-      // ECS answers MISSING for the task.
+      // ECS answers MISSING for the task, long after its start.
       if (task) task.hidden = true
+      await startedBefore(row?.id, 5 * 60_000 + 1000)
       ecs.autoRun = false
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
       expect(ecs.stopped).toEqual([])
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
       expect(await rows()).toEqual([])
     })
 
@@ -1910,11 +2201,12 @@ describe("nitro sandbox provider (Postgres)", () => {
       const task = ecs.tasks.get(goneRow?.taskArn ?? "")
       // The task with no tag to match: hosted's role may not read it.
       if (task) task.denied = true
+      await startedBefore(goneRow?.id, 5 * 60_000 + 1000)
       ecs.autoRun = false
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
-      expect(vaultsDeleted).toEqual([runVaultName(gone.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(gone.id))
       expect(await claimedRow(gone.id)).toBeUndefined()
       expect((await claimedRow(live.id))?.state).toBe("claimed")
     })
@@ -1983,15 +2275,13 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       const sweep = sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       await vi.waitFor(() =>
-        expect(vaultsDeleted).toEqual([runVaultName(failed.id)]),
+        expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(failed.id)),
       )
 
       release()
       await lock
       await sweep
-      expect(vaultsDeleted.sort()).toEqual(
-        [runVaultName(failed.id), runVaultName(blocked.id)].sort(),
-      )
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(failed.id, blocked.id))
     })
 
     it("cleans up in the same pass a session whose move to failing ran twice, and raises the alarm of its exit code 3", async () => {
@@ -2017,7 +2307,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       expect(events.map((event) => event.step)).toContain(
         "agent.sandbox.start_marker_taken",
       )
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
       expect(await rows()).toEqual([])
     })
 
@@ -2057,9 +2347,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       const sweep = sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       // Both vaults go while the first close stalls.
       await vi.waitFor(() =>
-        expect(vaultsDeleted.sort()).toEqual(
-          [runVaultName(first.id), runVaultName(second.id)].sort(),
-        ),
+        expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(first.id, second.id)),
       )
       open()
       await sweep
@@ -2077,7 +2365,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
       expect(channel.closed).toEqual([handle.id])
       expect(ecs.stopped).toEqual([row?.taskArn])
       expect(await rows()).toEqual([])
@@ -2099,13 +2387,11 @@ describe("nitro sandbox provider (Postgres)", () => {
       vaultDeleteGates = [new Promise<void>((done) => (open = done))]
 
       const sweep = sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
-      await vi.waitFor(() => expect(vaultsDeleted).toHaveLength(1))
+      await vi.waitFor(() => expect(vaultsDeleted).toHaveLength(3))
 
       open()
       await sweep
-      expect(vaultsDeleted.sort()).toEqual(
-        [runVaultName(first.id), runVaultName(second.id)].sort(),
-      )
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(first.id, second.id))
       expect(await rows()).toEqual([])
     })
 
@@ -2129,7 +2415,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       }))
       await getSystemDb().insert(agentSandboxPoolTasks).values(sessions)
       const stoppedSession = sessions[100]?.sessionId ?? ""
-      vaults.add(runVaultName(stoppedSession))
+      for (const name of vaultsOf(stoppedSession)) vaults.add(name)
       describeFailsWithout = stopped?.arn
 
       await sweepAgentTasks(nitroTarget(), {
@@ -2137,7 +2423,7 @@ describe("nitro sandbox provider (Postgres)", () => {
         vaultAccess,
       })
 
-      expect(vaultsDeleted).toEqual([runVaultName(stoppedSession)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(stoppedSession))
       expect((await claimedRow(stoppedSession))?.state).not.toBe("claimed")
     })
 
@@ -2155,7 +2441,7 @@ describe("nitro sandbox provider (Postgres)", () => {
         sweepAgentTasks(nitroTarget(), { channel, vaultAccess }),
       ])
 
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
       expect(channel.closed).toEqual([handle.id])
     })
 
@@ -2172,10 +2458,11 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       expect((await claimedRow(handle.id))?.state).toBe("failing")
-      expect(vaultsDeleted).toEqual([])
+      // One of the two vaults is left, so the row stays.
+      expect(vaultsDeleted).toHaveLength(1)
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
       expect(await claimedRow(handle.id)).toBeUndefined()
     })
 
@@ -2201,7 +2488,7 @@ describe("nitro sandbox provider (Postgres)", () => {
         sweepAgentTasks(nitroTarget(), { channel, vaultAccess }),
       ])
 
-      expect(vaultsDeleted).toEqual([runVaultName(failed.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(failed.id))
       expect(channel.closed.slice(closedBefore)).toEqual([])
       expect(await claimedRow(failed.id)).toBeUndefined()
       expect((await claimedRow(retry.id))?.state).toBe("claimed")
@@ -2228,12 +2515,12 @@ describe("nitro sandbox provider (Postgres)", () => {
       expect((await claimedRow(handle.id))?.state).toBe("failing")
       expect(objects.has(config)).toBe(true)
       // The other steps ran: the credential stops working at once.
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
       expect(channel.closed).toEqual([handle.id])
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       expect(objects.has(config)).toBe(false)
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
       expect(channel.closed).toEqual([handle.id])
       // The row waits for a late config write of its broker.
       await configSettled()
@@ -2253,7 +2540,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       expect((await claimedRow(handle.id))?.state).toBe("failing")
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
 
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
       expect(channel.closed).toEqual([handle.id])
@@ -2273,7 +2560,172 @@ describe("nitro sandbox provider (Postgres)", () => {
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
       expect(await claimedRow(handle.id)).toBeUndefined()
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
+    })
+
+    /**
+     * Starts an ingest sandbox through the slots and the store, as a shard
+     * does. With `stops`, its broker goes no further once the session has
+     * its task: no sandbox row names the session.
+     */
+    async function startShard(channel: NitroChannel, stops: boolean) {
+      let created: (id: string) => void = () => undefined
+      const sessionId = new Promise<string>((done) => {
+        created = done
+      })
+      const sessions = provider(channel, true)
+      let end: () => void = () => undefined
+      const ended = new Promise<void>((_, reject) => {
+        end = () => reject(new Error("The test ended"))
+      })
+      const sandbox = ingestSandbox({
+        ...(await limitOrg()),
+        runId: `run_${randomUUID()}`,
+        shard: 0,
+        isolation: "nitro",
+        provider: {
+          ...sessions,
+          create: async (input) => {
+            const handle = await sessions.create(input)
+            created(handle.id)
+            if (stops) await ended
+            return handle
+          },
+        },
+        image: "nitro-agent",
+      })
+      const ensured = sandbox.ensure().then(
+        () => undefined,
+        () => undefined,
+      )
+      const id = await sessionId
+      if (!stops) await ensured
+      return {
+        id,
+        end: async () => {
+          end()
+          await ensured
+        },
+      }
+    }
+
+    it("ends a session whose broker stopped before a sandbox row named it, 5 minutes after its claim", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const shard = await startShard(channel, true)
+      try {
+        const row = await claimedRow(shard.id)
+        expect(row?.handedOffAt).not.toBeNull()
+        channel.holderGone = true
+        ecs.autoRun = false
+
+        await claimedBefore(shard.id, 4 * 60_000)
+        await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+        expect((await claimedRow(shard.id))?.state).toBe("claimed")
+
+        await claimedBefore(shard.id, 6 * 60_000)
+        await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+        expect(ecs.stopped).toEqual([row?.taskArn])
+        expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(shard.id))
+        expect(channel.closed).toEqual([shard.id])
+        expect(await rows()).toEqual([])
+      } finally {
+        await shard.end()
+      }
+    })
+
+    it("keeps a session whose sandbox is still created after an hour, while its broker answers", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const shard = await startShard(channel, true)
+      try {
+        await claimedBefore(shard.id, 3600_000)
+        await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+        expect((await claimedRow(shard.id))?.state).toBe("claimed")
+        expect(vaultsDeleted).toEqual([])
+      } finally {
+        await shard.end()
+      }
+    })
+
+    it("keeps a session that a sandbox row names, also when its channel does not answer", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const shard = await startShard(channel, false)
+      channel.holderGone = true
+      await claimedBefore(shard.id, 3600_000)
+
+      await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+      const row = await claimedRow(shard.id)
+      expect(row?.state).toBe("claimed")
+      expect(row?.recordedAt).not.toBeNull()
+      expect(vaultsDeleted).toEqual([])
+    })
+
+    it("keeps a session that a sandbox row names while the sweep asks its channel", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const handle = await provider(channel).create({})
+      await claimedBefore(handle.id, 6 * 60_000)
+      const { orgId } = await limitOrg()
+      const asked = {
+        ...channel,
+        handle: () =>
+          ({
+            process: {
+              exec: async () => {
+                await withOrgDbContext(orgId, (db) =>
+                  markPoolSessionRecorded(db, handle.id),
+                )
+                throw new Error("The holder of the channel does not answer")
+              },
+            },
+          }) as unknown as SandboxHandle,
+      }
+
+      await sweepAgentTasks(nitroTarget(), { channel: asked, vaultAccess })
+
+      expect((await claimedRow(handle.id))?.state).toBe("claimed")
+      expect(vaultsDeleted).toEqual([])
+    })
+
+    it("deletes the channel row of a broker that stopped before its claim, after 10 minutes", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const channel = fakeChannel()
+      const claimed = await provider(channel).create({})
+      const prefix = randomUUID()
+      const row = (sessionId: string, minutes: number) => ({
+        sessionId,
+        holder: "10.0.1.5:14330",
+        holderMac: "mac",
+        createdAt: new Date(Date.now() - minutes * 60_000),
+      })
+      const ids = [claimed.id, `${prefix}-waits`, `${prefix}-left`]
+      await getSystemDb()
+        .insert(sandboxChannels)
+        .values([
+          row(claimed.id, 60),
+          row(`${prefix}-waits`, 9),
+          row(`${prefix}-left`, 11),
+        ])
+      try {
+        await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
+
+        const left = await getSystemDb()
+          .select({ id: sandboxChannels.sessionId })
+          .from(sandboxChannels)
+          .where(inArray(sandboxChannels.sessionId, ids))
+        expect(left.map(({ id }) => id).toSorted()).toEqual(
+          [claimed.id, `${prefix}-waits`].toSorted(),
+        )
+      } finally {
+        await getSystemDb()
+          .delete(sandboxChannels)
+          .where(inArray(sandboxChannels.sessionId, ids))
+      }
     })
 
     it("ends a session 8 hours after its claim", async () => {
@@ -2292,7 +2744,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
       expect(ecs.stopped).toEqual([row?.taskArn])
       expect(await claimedRow(handle.id)).toBeUndefined()
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
     })
 
     it("fails a claim whose handoff did not end by its deadline, and deletes the config that its broker left, but not during the handoff", async () => {
@@ -2318,7 +2770,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
 
       expect(objects.has(config)).toBe(false)
-      expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+      expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
       // The row waits for a late config write of its broker.
       await configSettled()
       await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
@@ -2341,7 +2793,7 @@ describe("nitro sandbox provider (Postgres)", () => {
     // Each cleanup step is safe to run twice.
     expect(new Set(ecs.stopped)).toEqual(new Set([row?.taskArn]))
     expect(channel.closed).toEqual([handle.id])
-    expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
     expect(await claimedRow(handle.id)).toBeUndefined()
   })
 
@@ -2356,7 +2808,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     expect(ecs.stopped).toEqual([row?.taskArn])
     expect(channel.closed).toEqual([handle.id])
-    expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
     expect(await rows()).toEqual([])
   })
 
@@ -2371,7 +2823,7 @@ describe("nitro sandbox provider (Postgres)", () => {
 
     await expect(sandboxes.destroy({ id: handle.id })).rejects.toThrow()
     await pointBack()
-    expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
 
     // The agent exits on the 407 of the deleted vault; the sweep does the rest.
     const task = ecs.tasks.get(row?.taskArn ?? "")
@@ -2387,15 +2839,15 @@ describe("nitro sandbox provider (Postgres)", () => {
     const sandboxes = provider(channel)
     const handle = await sandboxes.create({})
     ecs.autoRun = false
-    // The delete at once and the delete of the cleanup both fail.
-    vaultDeleteErrors = 2
+    // The deletes at once and the deletes of the cleanup all fail.
+    vaultDeleteErrors = 4
 
     await sandboxes.destroy({ id: handle.id })
     expect((await claimedRow(handle.id))?.state).toBe("failing")
     expect(vaultsDeleted).toEqual([])
 
     await sweepAgentTasks(nitroTarget(), { channel, vaultAccess })
-    expect(vaultsDeleted).toEqual([runVaultName(handle.id)])
+    expect(vaultsDeleted.toSorted()).toEqual(vaultsOf(handle.id))
     expect(await claimedRow(handle.id)).toBeUndefined()
   })
 })
