@@ -475,11 +475,51 @@ echo closed`,
 }
 
 /**
+ * No metadata endpoint may give data or credentials to a nitro ingest
+ * sandbox (ADR-082, decisions 4 and 10): a prompt-injected agent could write
+ * them into the shard output. The task has no role, so the instance metadata
+ * service (IMDS) and the credentials endpoint must give nothing. Only a 2xx
+ * answer without the proxy fails the check: with no task role, the
+ * credentials endpoint answers 404. The probes run at the same time, for at
+ * most 2 s. The error names the endpoint and never holds its answer, or the
+ * credentials path of the task.
+ */
+async function assertNoMetadataAnswers(handle: {
+  process: Pick<SandboxProcess, "exec">
+}): Promise<void> {
+  const probe = await handle.process.exec(
+    `command -v curl >/dev/null 2>&1 || { echo no-curl; exit 0; }
+probe() {
+  name=$1; shift
+  echo "$name $(curl -s --noproxy '*' -m 2 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null)"
+}
+token='X-aws-ec2-metadata-token-ttl-seconds: 60'
+probe imds-token -X PUT -H "$token" http://169.254.169.254/latest/api/token &
+probe imds http://169.254.169.254/latest/meta-data/ &
+probe imds-ipv6-token -X PUT -H "$token" 'http://[fd00:ec2::254]/latest/api/token' &
+probe imds-ipv6 'http://[fd00:ec2::254]/latest/meta-data/' &
+probe ecs-credentials "http://169.254.170.2\${AWS_CONTAINER_CREDENTIALS_RELATIVE_URI:-/v2/credentials/}" &
+probe eks-credentials http://169.254.170.23/v1/credentials &
+wait`,
+  )
+  const answers = probe.stdout.trim().split("\n")
+  // Fails closed: each of the six probes must report a code that is no 2xx.
+  if (
+    answers.length !== 6 ||
+    !answers.every((answer) => /^[a-z0-9-]+ [013-5]\d\d$/.test(answer))
+  )
+    throw new Error(
+      `A nitro ingest sandbox must get nothing from a metadata or credential endpoint; the check found: ${answers.join(", ")} ${probe.stderr.trim()}`.trim(),
+    )
+}
+
+/**
  * The nitro provider of one ingest shard. The session vault of the task
  * (opened by the nitro provider, with each other host refused) holds the
  * rules of {@link ingestCredentialRules}: `create` writes them after the
  * claim, and {@link refreshIngestSandboxEgress} replaces them for each step.
- * Then `create` refuses a task where a direct connection is not refused.
+ * Then `create` refuses a task where a direct connection is not refused, or
+ * where a metadata endpoint gives data.
  * `destroy` ends the session (its vault first) and always revokes the
  * shard's GitHub tokens.
  */
@@ -511,7 +551,10 @@ export function nitroIngestSandboxProvider(
           ingestCredentialRules(egress, git, { fetchSource: true }),
           { replace: true },
         )
-        await assertEgressForcedThroughProxy(handle)
+        await Promise.all([
+          assertEgressForcedThroughProxy(handle),
+          assertNoMetadataAnswers(handle),
+        ])
         return handle
       } catch (error) {
         if (handle)
