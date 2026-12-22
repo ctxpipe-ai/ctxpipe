@@ -52,12 +52,13 @@ export const STOP_AGENT_PROCESSES = stopUserProcessesScript(INGEST_AGENT_USER)
 
 /**
  * {@link STOP_AGENT_PROCESSES} in a sandbox that can have no agent user yet.
- * Only exit code 2 of `getent` says that the user does not exist, so that
- * nothing is left to stop. Each other failure fails the script.
+ * Only exit code 1 of `grep` says that /etc/passwd has no such user, so that
+ * nothing is left to stop. Each other failure fails the script. The lookup has
+ * no redirect: the shell gives a code of its own when a redirect fails.
  */
 export const STOP_AGENT_PROCESSES_IF_USER = `code=0
-getent passwd ${INGEST_AGENT_USER} >/dev/null || code=$?
-if [ "$code" = 2 ]; then exit 0; fi
+grep -q '^${INGEST_AGENT_USER}:' /etc/passwd || code=$?
+if [ "$code" = 1 ]; then exit 0; fi
 if [ "$code" != 0 ]; then echo "Cannot look up the user ${INGEST_AGENT_USER} ($code)" >&2; exit 1; fi
 ${STOP_AGENT_PROCESSES}`
 

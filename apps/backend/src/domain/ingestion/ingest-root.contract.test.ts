@@ -229,10 +229,10 @@ describe("dockerRootExec with a step limit", () => {
         await stopping
         // A user lookup that fails is not a missing user: neither the stop of
         // a step nor the stop of its checkpoint passes.
-        for (const tool of ["getent", "id"]) {
+        for (const tool of ["grep", "id"]) {
           await runAsRoot(
             root,
-            `mv /usr/bin/${tool} /usr/bin/${tool}.off && printf '#!/bin/sh\\nexit 1\\n' > /usr/bin/${tool} && chmod 755 /usr/bin/${tool}`,
+            `mv /usr/bin/${tool} /usr/bin/${tool}.off && printf '#!/bin/sh\\nexit 2\\n' > /usr/bin/${tool} && chmod 755 /usr/bin/${tool}`,
           )
           await expect(stopIngestAgentProcesses(root)).rejects.toThrow("Cannot")
           const checkpoint = new AbortController()
@@ -249,6 +249,11 @@ describe("dockerRootExec with a step limit", () => {
           await outcome
           await runAsRoot(root, `mv /usr/bin/${tool}.off /usr/bin/${tool}`)
         }
+        await runAsRoot(root, "mv /etc/passwd /etc/passwd.off")
+        await expect(stopIngestAgentProcesses(root)).rejects.toThrow(
+          "Cannot look up the user",
+        )
+        await runAsRoot(root, "mv /etc/passwd.off /etc/passwd")
         await runAsRoot(root, "mv /usr/bin/setpriv /usr/bin/setpriv.off")
         await expect(stopIngestAgentProcesses(root)).rejects.toThrow(
           "The sandbox image has no setpriv",
