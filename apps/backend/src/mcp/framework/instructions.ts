@@ -10,6 +10,7 @@ import { listToolOrgs } from "./tool-org.js"
 import {
   GENERAL_SEARCHABLE,
   NAMES_RULE,
+  SCOPE_RULE,
   START_RULE,
   withCallOrg,
 } from "./tool-registry.js"
@@ -27,6 +28,7 @@ export const INSTRUCTION_RULES = [
   // First, so that a client that cuts the text keeps it with the names.
   NAMES_RULE,
   START_RULE,
+  SCOPE_RULE,
   "You get what local files do not give: the links between an issue, its pull request and its discussion.",
   "How:",
   "1. search_knowledge with a short question or the key terms gives passages to answer from. A question that spans sources needs several searches.",
@@ -199,8 +201,9 @@ export function buildConnectionText(
   const text =
     held.length > 0
       ? connectionText(
-          // Room for the rest of the description, under 2,048 in total.
-          searchableSentence(held, 1_100),
+          // All the room that the rest of the `search_knowledge` description
+          // (880 characters) leaves under 2,048.
+          searchableSentence(held, 1_167),
           // Room for the first two rules in the head.
           searchableSentence(held, 270),
         )

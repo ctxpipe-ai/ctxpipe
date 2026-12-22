@@ -14,6 +14,7 @@ The ctxpipe MCP server gives you facts with stable refs. You do the reasoning: t
 - One call reads one organization. When the connection reads only one organization, leave out `org`. Else name it in `org` on each call.
 - Send independent calls in parallel.
 - Cite the `ref` of each fact that you use. Say "unverified" for a claim that has no ref.
+- Do not send questions about the code of another organization, for example an unrelated private repository.
 - Never put tokens or secrets in a query.
 - The tools serve organization context, not the ctxpipe product docs. Do not search them for how to set up or use ctxpipe.
 

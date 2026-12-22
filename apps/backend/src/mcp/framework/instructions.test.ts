@@ -1,5 +1,7 @@
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { describe, expect, it } from "vitest"
 
+import { searchKnowledgeTool } from "../tools/search-knowledge.js"
 import {
   buildConnectionText,
   GENERAL_CONNECTION_TEXT,
@@ -171,7 +173,20 @@ describe("buildConnectionText", () => {
     expect(searchable).toContain(
       "organization-12 (GitHub, Slack, Notion, Confluence), organization-13 (Linear, Slack, Notion, Confluence).",
     )
-    expect(searchable.length).toBeLessThanOrEqual(1_100)
+    expect(searchable.length).toBeLessThanOrEqual(1_167)
+  })
+
+  it("uses all the room of the search_knowledge description, and not more", () => {
+    let description = ""
+    searchKnowledgeTool.register(
+      {
+        registerTool: (_name: string, tool: { description: string }) => {
+          description = tool.description
+        },
+      } as unknown as McpServer,
+      "x".repeat(1_167),
+    )
+    expect(description.length).toBe(2_047)
   })
 
   it("shortens the scopes, and names each product, when the list does not fit", () => {
@@ -201,7 +216,7 @@ describe("buildConnectionText", () => {
       expect(head).toContain(
         INSTRUCTION_RULES.split("\n").slice(0, 2).join("\n"),
       )
-      expect(searchable.length).toBeLessThanOrEqual(1_100)
+      expect(searchable.length).toBeLessThanOrEqual(1_167)
       expect(instructions.length).toBeLessThan(INSTRUCTIONS_MAX_CHARS)
     }
     expect(

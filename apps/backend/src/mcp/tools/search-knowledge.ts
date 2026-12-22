@@ -35,6 +35,7 @@ import {
 import {
   defineMcpReadTool,
   NAMES_RULE,
+  SCOPE_RULE,
   scoredResult,
   START_RULE,
 } from "../framework/tool-registry.js"
@@ -268,7 +269,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
   description: (searchable) =>
-    `${searchable} ${START_RULE} One search gives ranked passages to answer from, each with a ref and its linked items: the links between an issue, its pull request and its discussion, which local files do not give. read_file opens the rest of a unit or a linked item. Write a short question or the key terms in query, under 25 words, with exact identifiers (an error text, a function name, an issue number) as they are, not the full task. One search reads one Workspace. When the passages do not answer, search again with other words, or open the linked items. A noRelevantMatch line says when no passage is likely to answer. ${NAMES_RULE}`,
+    `${searchable} ${START_RULE} One search gives ranked passages to answer from, each with a ref and its linked items: the links between an issue, its pull request and its discussion, which local files do not give. read_file opens the rest of a unit or a linked item. Write a short question or the key terms in query, under 25 words, with exact identifiers (an error text, a function name, an issue number) as they are, not the full task. One search reads one Workspace. When the passages do not answer, search again with other words, or open the linked items. A noRelevantMatch line says when no passage is likely to answer. ${SCOPE_RULE} ${NAMES_RULE}`,
   alwaysLoad: true,
   workspaceContent: true,
   org: "one",
