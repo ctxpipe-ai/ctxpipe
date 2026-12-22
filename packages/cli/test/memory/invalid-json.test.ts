@@ -16,7 +16,6 @@ const FILES = {
     ".claude/settings.json",
     ".cursor/hooks.json",
     ".github/hooks/ctxpipe-memory.json",
-    "opencode.json",
   ],
   user: [
     ".claude/settings.json",

@@ -470,16 +470,27 @@ export async function confirmAndApply({
   }
 
   const applied: ApplyOperationResult[] = []
+  // A task that throws leaves the spinner of `tasks` on, and the process does
+  // not end. So a failed step stops the later steps, and init throws after
+  // the spinner stops.
+  let failure: unknown
   await tasks(
     operations.map((op) => ({
       title: describeOperation(op),
       task: () => {
-        const result = applyOperation(op)
-        applied.push(result)
-        return describeAppliedItem(result)
+        if (failure !== undefined) return "Skipped: an earlier step failed"
+        try {
+          const result = applyOperation(op)
+          applied.push(result)
+          return describeAppliedItem(result)
+        } catch (error) {
+          failure = error
+          return `Failed: ${error instanceof Error ? error.message : String(error)}`
+        }
       },
     })),
   )
+  if (failure !== undefined) throw failure
   if (applied.some((item) => item.status === "manual")) {
     note(applied.map(describeAppliedItem).join("\n"), "Manual follow-up")
   }

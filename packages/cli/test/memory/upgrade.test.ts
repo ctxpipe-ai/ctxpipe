@@ -176,6 +176,8 @@ describe("memory init upgrades the layout of an older CLI", () => {
         ),
       ).toEqual([])
     },
+    // Each case runs memory init two times and memory doctor two times.
+    20_000,
   )
 })
 
@@ -198,30 +200,55 @@ describe("the upgrade keeps what a person changed", () => {
       init(old.cwd, old.home, "repo")
 
       expect(readFileSync(config, "utf8")).toBe(
-        `${before}[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"${after}${HOST_MEMORY_OFF}`,
+        `${before}[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"${after}${HOST_MEMORY_OFF}`,
       )
     },
   )
 
-  it("finds our Codex entry by its command, rewrites only that line, adds the missing reply and session-start hooks, and a second run changes nothing", () => {
+  it("finds our Codex entry by its command, rewrites only that line, adds the missing reply hook, removes our session-start hook, and a second run changes nothing", () => {
     const repo = freshRoots("codex-rerun")
     const config = join(repo.cwd, ".codex", "config.toml")
     mkdirSync(dirname(config), { recursive: true })
     const own =
       '[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "our-own-hook"\n'
     // A pinned version of our command, with a key that the person added.
+    // Our session-start hook of an older init, in a group with a hook of the
+    // person, and in a group of its own (CTX-2224). A comment after it stays.
+    const ownStart =
+      '[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "our-own-start"\n'
+    const ourStart = (pin: string) =>
+      `[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe${pin} memory capture observe --host codex --event SessionStart"\n`
     writeFileSync(
       config,
-      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe@0.5.1 memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n`,
+      `${own}\n${ownStart}${ourStart("@0.5.1")}\n# A note of the person.\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe@0.5.1 memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n\n[[hooks.SessionStart]]\nmatcher = "startup"\n${ourStart("")}`,
     )
     init(repo.cwd, repo.home, "repo")
     const once = readFileSync(config, "utf8")
     init(repo.cwd, repo.home, "repo")
 
     expect(once).toBe(
-      `${own}\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"\n${HOST_MEMORY_OFF}`,
+      `${own}\n${ownStart}\n# A note of the person.\n[[hooks.UserPromptSubmit]]\nmatcher = ""\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event UserPromptSubmit"\ntimeout = 10\n\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event Stop"\n${HOST_MEMORY_OFF}`,
     )
     expect(readFileSync(config, "utf8")).toBe(once)
+  })
+
+  it("removes our older Codex session-start hook also when another capture hook stays", () => {
+    const repo = freshRoots("codex-foreign")
+    const config = join(repo.cwd, ".codex", "config.toml")
+    mkdirSync(dirname(config), { recursive: true })
+    // A capture hook of the person, through a wrapper of their own.
+    const foreign =
+      '[[hooks.UserPromptSubmit]]\n[[hooks.UserPromptSubmit.hooks]]\ntype = "command"\ncommand = "./wrap.sh memory capture observe --host codex"\n'
+    writeFileSync(
+      config,
+      `${foreign}\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = "command"\ncommand = "npx -y ctxpipe memory capture observe --host codex --event SessionStart"\n`,
+    )
+    init(repo.cwd, repo.home, "repo")
+    const text = readFileSync(config, "utf8")
+    expect(text).toContain(foreign)
+    expect(text).not.toContain("SessionStart")
+    // Init adds no capture hook of ours beside the other one.
+    expect(text).not.toContain("npx -y ctxpipe memory capture")
   })
 
   it.each(["0.3.0-repo", "0.5.1-repo"])(
@@ -322,10 +349,8 @@ describe("the upgrade keeps what a person changed", () => {
     init(fresh.cwd, fresh.home, "both")
     const files = tree(fresh.root)
     const instructions = [
+      // In the repository, AGENTS.md holds the one pointer (CTX-2224).
       "repo/AGENTS.md",
-      "repo/.opencode/memory-capture.md",
-      "repo/.github/copilot-instructions.md",
-      "repo/.github/instructions/ctxpipe-memory.instructions.md",
       "home/.codex/AGENTS.md",
       "home/.config/opencode/AGENTS.md",
       "home/.config/opencode/memory-capture.md",

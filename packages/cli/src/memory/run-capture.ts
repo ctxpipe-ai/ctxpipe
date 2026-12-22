@@ -1,8 +1,5 @@
-import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import {
   extractWorkspaceCwd,
-  openCandidates,
-  inAutomaticReview,
   markDismissed,
   markPromoted,
   observeCapture,
@@ -13,13 +10,7 @@ import {
   type CaptureHost,
 } from "./capture.js"
 import { resolveCaptureHost } from "./harness.js"
-import {
-  isJudgeHost,
-  recordReply,
-  runJudge,
-  startJudge,
-  startRoute,
-} from "./judge.js"
+import { isJudgeHost, recordReply, runJudge, startJudge } from "./judge.js"
 
 function hostFor(
   flag: string,
@@ -53,36 +44,13 @@ export async function runMemoryCaptureObserve(opts: {
   const answersJson = opts.host === "gemini" || opts.host === "antigravity"
   try {
     const payload = await readStdinJson()
-    const host = hostFor(opts.host, payload)
     if (/^sessionStart$/i.test(opts.event)) {
-      const line = host ? reviewLine(host, payload) : ""
-      // Cursor reads `additional_context` of a JSON object, the Copilot CLI
-      // `additionalContext` and VS Code its `hookSpecificOutput`, Devin
-      // (through the Claude Code hook) and Gemini CLI a `hookSpecificOutput`,
-      // Cline `contextModification`, Antigravity `injectSteps`; Claude Code and
-      // Codex read plain text on stdout as context.
-      if (!line) {
-        if (answersJson) await writeStdoutJson({})
-        return
-      }
-      if (host === "cursor") await writeStdoutJson({ additional_context: line })
-      else if (host === "vscode" || host === "devin" || host === "gemini")
-        await writeStdoutJson({
-          ...(host === "vscode" ? { additionalContext: line } : {}),
-          hookSpecificOutput: {
-            hookEventName: "SessionStart",
-            additionalContext: line,
-          },
-        })
-      else if (host === "cline")
-        await writeStdoutJson({ contextModification: line })
-      else if (host === "antigravity")
-        await writeStdoutJson({
-          injectSteps: [{ systemMessage: { systemMessage: line } }],
-        })
-      else process.stdout.write(`${line}\n`)
+      // The session-start hook of an older init: it adds nothing to the
+      // session (ADR-024, CTX-2224).
+      if (answersJson) await writeStdoutJson({})
       return
     }
+    const host = hostFor(opts.host, payload)
     if (opts.event === "Stop") {
       // The reply hook only records the agent's last reply for the capture
       // event of the next prompt. Its output ends the turn (ADR-024).
@@ -142,55 +110,12 @@ export async function runMemoryCaptureJudge(opts: {
 }
 
 /**
- * Print the digest of the open candidates (`digest` and `summary`). With a
- * host, only the candidates of that host and route: the review line names
- * them (ADR-024, item 11). With no host, each open candidate, for a review
- * that the person asks for.
+ * Print the digest of the open candidates (`digest` and `summary`), for a
+ * review that a person asks for or that a scheduled job runs (ADR-024).
  */
-export async function runMemoryCaptureDigest(
-  opts: { host?: string; route?: string } = {},
-): Promise<void> {
-  const host = parseHost(opts.host)
-  if ((opts.host || opts.route) && !(isJudgeHost(host) && opts.route)) {
-    process.stderr.write(
-      "ctxpipe: --host and --route go together, as the review line of a Claude Code or Codex session names them\n",
-    )
-    process.exitCode = 1
-    return
-  }
-  const digest = digestCapture(
-    opts.route ? { session: { host, route: opts.route } } : {},
-  )
-  process.stdout.write(`${digest.message}\n`)
+export async function runMemoryCaptureDigest(): Promise<void> {
+  process.stdout.write(`${digestCapture().message}\n`)
   process.exitCode = 0
-}
-
-/**
- * The review line of a session that starts (ADR-024, item 11). On the judge,
- * it counts the candidates of the session's host and route, and names the
- * digest of only those. A session with no route (no runner, or the cues)
- * gets the count of all open candidates, for a review that the person asks
- * for. It prints nothing else, and it never blocks the session. It counts no
- * personal candidate: no host shows that a person typed its quote, so no
- * review of an agent acts on it (ADR-024, CTX-2206).
- */
-function reviewLine(
-  host: CaptureHost,
-  payload: Record<string, unknown>,
-): string {
-  const repoRoot = resolveRepoRoot(extractWorkspaceCwd(payload))
-  const route = startRoute(host, payload, repoRoot)
-  const open = openCandidates(repoRoot).candidates
-  const count = route
-    ? open.filter(inAutomaticReview({ host, route })).length
-    : open.filter((c) => c.kind !== "personal").length
-  if (count === 0) return ""
-  const runner = captureRunner(storedCaptureScript(repoRoot))
-  const wait =
-    count === 1 ? "1 memory candidate waits" : `${count} memory candidates wait`
-  return route
-    ? `${wait}: run \`${runner} memory capture digest --host ${host} --route ${route}\``
-    : `${wait}. Review them only when the person asks for it.`
 }
 
 /**

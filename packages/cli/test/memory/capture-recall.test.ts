@@ -147,7 +147,7 @@ describe("memory/capture personal destination", () => {
     expect(message).not.toContain("CLAUDE.md")
     // The path is under `~`: the home folder can name the person's account.
     expect(message).toContain(
-      `1 personal line(s) wait for the person in ${join("~", relative(homedir(), personalFile(cwd)))}. Only the person opens that file. Do not open it, and do not write a personal line to any file.`,
+      `1 personal line(s) wait for the person in ${join("~", relative(homedir(), personalFile(cwd)))}. Only the person opens that file and closes these lines. Do not open it, do not write a personal line to any file, and do not promote or dismiss a personal line.`,
     )
     expect(message).not.toContain(homedir())
     expect(message).not.toContain(
@@ -166,6 +166,11 @@ describe("memory/capture personal destination", () => {
     })
     const lesson = digestCapture({ cwd: lessonCwd }).message
     expect(lesson).not.toContain("personal line")
-    expect(lesson).toContain("to: .ai/memory with the capture-lesson skill")
+    expect(lesson).toContain("to: the capture-lesson skill |")
+    // The digest routes a rule of one component as the capture-lesson skill
+    // and the README of init do (CTX-2224).
+    expect(lesson).toContain(
+      "a rule for one component goes to a doc of that component. Update an index.md when the skill says so.",
+    )
   })
 })

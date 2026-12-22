@@ -1,4 +1,10 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -101,10 +107,10 @@ describe("memory init and the Claude Code AGENTS.md setting", () => {
 })
 
 describe("memory doctor and the Claude Code AGENTS.md setting", () => {
-  it("reports it in one line when AGENTS.md has its own instructions", () => {
+  it("reports it in one line when a CLAUDE.md can make Claude Code skip AGENTS.md, which holds the memory pointer", () => {
     const { cwd, home } = freshRepo("agents-md-doctor")
-    writeFileSync(join(cwd, "AGENTS.md"), "# Rules\n")
     init(cwd, home, "claude", "--scope", "repo")
+    writeFileSync(join(cwd, "CLAUDE.md"), "# Rules\n")
 
     const before = doctorCheck(cwd, home, "claude-agents-md")
     expect(before?.status).toBe("warn")
@@ -117,20 +123,41 @@ describe("memory doctor and the Claude Code AGENTS.md setting", () => {
     expect(doctorCheck(cwd, home, "claude-agents-md")?.status).toBe("ok")
   })
 
-  it("has no such check in a repository with no AGENTS.md", () => {
-    const { cwd, home } = freshRepo("agents-md-none")
-    init(cwd, home, "claude", "--scope", "repo")
-    // The init writes no AGENTS.md section for Claude Code alone.
-    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
-  })
-
-  it("has no such check when AGENTS.md holds only the section of memory init", () => {
+  it("has no such check when Claude Code reads AGENTS.md: no CLAUDE.md, or one that imports it", () => {
     const { cwd, home } = freshRepo("agents-md-block")
-    // Codex gets the section in AGENTS.md; Claude Code reads its own rule file.
-    init(cwd, home, "claude,codex")
+    init(cwd, home, "claude", "--scope", "repo")
     expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
       "## Local memory (ctxpipe)",
     )
     expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    writeFileSync(join(cwd, "CLAUDE.md"), "# Rules\n\n@AGENTS.md\n")
+    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    // A CLAUDE.md that is a link to AGENTS.md gives Claude Code its text.
+    rmSync(join(cwd, "CLAUDE.md"))
+    symlinkSync("AGENTS.md", join(cwd, "CLAUDE.md"))
+    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    rmSync(join(cwd, "CLAUDE.md"))
+    writeFileSync(
+      join(cwd, "CLAUDE.md"),
+      "# Rules\n\nSee @AGENTS.md for the rules.\n",
+    )
+    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    // An import in a code block or a code span is no import.
+    writeFileSync(
+      join(cwd, "CLAUDE.md"),
+      "# Rules\n\n```md\n@AGENTS.md\n```\n\nNot `@AGENTS.md`.\n",
+    )
+    expect(doctorCheck(cwd, home, "claude-agents-md")?.status).toBe("warn")
+    // An import resolves from the folder of its file.
+    rmSync(join(cwd, "CLAUDE.md"))
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(join(cwd, ".claude", "CLAUDE.md"), "@AGENTS.md\n")
+    expect(doctorCheck(cwd, home, "claude-agents-md")?.status).toBe("warn")
+    writeFileSync(join(cwd, ".claude", "CLAUDE.md"), "@../AGENTS.md\n")
+    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
+    rmSync(join(cwd, ".claude", "CLAUDE.md"))
+    // A CLAUDE.local.md alone makes Claude Code skip AGENTS.md too.
+    writeFileSync(join(cwd, "CLAUDE.local.md"), "# Mine\n")
+    expect(doctorCheck(cwd, home, "claude-agents-md")?.status).toBe("warn")
   })
 })

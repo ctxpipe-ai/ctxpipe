@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
 import { readJsonObject } from "../fs-operations.js"
@@ -8,7 +8,6 @@ import type { Operation } from "../mcp/mcp-operations.js"
 import { relativePath, scopesFor } from "../mcp/paths.js"
 import { promptConfirm } from "../prompts.js"
 import { installedHosts } from "./harness.js"
-import { replaceMemorySection } from "./hooks.js"
 
 /**
  * Claude Code reads AGENTS.md through its built-in plugin. By default it
@@ -16,8 +15,8 @@ import { replaceMemorySection } from "./hooks.js"
  * only a user, `--settings` or managed settings file can change that, never a
  * project file (https://code.claude.com/docs/en/memory#choose-which-instruction-files-load).
  * Claude Code 2.1.285 and later reads the entry under the plugin ID of that
- * page or under its older ID, `agents-md@builtin`. `.claude/rules/ai-memory.md`
- * stays the path that Claude Code always reads.
+ * page or under its older ID, `agents-md@builtin`. In a repository, the
+ * memory pointer is only in AGENTS.md (ADR-024, CTX-2224).
  */
 const PLUGIN_ID = "cc-plugin-agents-md@builtin"
 const LOAD_CLAUDE_MD_AND_AGENTS_MD = "claude-md-and-agents-md"
@@ -103,27 +102,44 @@ export async function planClaudeInstructionFiles({
 }
 
 /**
- * Whether the AGENTS.md of the repository holds text outside the section of
- * `memory init`. Claude Code gets that pointer from `.claude/rules/ai-memory.md`
- * too, so only other text depends on the setting.
+ * Whether Claude Code can skip the AGENTS.md of the repository: the
+ * repository has an AGENTS.md, and a CLAUDE.md, `.claude/CLAUDE.md` or
+ * CLAUDE.local.md, and no such file is that AGENTS.md (a link to it) or
+ * imports it. An import resolves from the folder of its file.
  */
-function reliesOnAgentsMd(repoRoot: string): boolean {
-  let text: string
-  try {
-    text = readFileSync(join(repoRoot, "AGENTS.md"), "utf8")
-  } catch {
-    return false
-  }
-  const outside = replaceMemorySection(text, "") ?? text
-  return outside.trim().length > 0
+function claudeCanSkipAgentsMd(repoRoot: string): boolean {
+  const agentsMd = join(repoRoot, "AGENTS.md")
+  if (!existsSync(agentsMd)) return false
+  const claudeFiles = [
+    "CLAUDE.md",
+    join(".claude", "CLAUDE.md"),
+    "CLAUDE.local.md",
+  ]
+    .map((path) => join(repoRoot, path))
+    .filter((path) => existsSync(path))
+  return (
+    claudeFiles.length > 0 &&
+    !claudeFiles.some(
+      (path) =>
+        realpathSync(path) === realpathSync(agentsMd) ||
+        // Claude Code imports an `@path` anywhere in the text, but not in a
+        // code block or a code span.
+        [
+          ...readFileSync(path, "utf8")
+            .replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "")
+            .replace(/`[^`\n]*`/g, "")
+            .matchAll(/(?:^|\s)@([^\s`]+)/g),
+        ].some(
+          ([, target]) => resolve(dirname(path), target ?? "") === agentsMd,
+        ),
+    )
+  )
 }
 
 /**
- * Doctor: a repository whose AGENTS.md holds its own instructions and that
- * has the memory kit for Claude Code, where the user settings do not set
- * `instructionFiles`. No check when that does not apply. Only the settings
- * key: the CLI does not copy the rule of Claude Code about which file blocks
- * AGENTS.md.
+ * Doctor: a repository with the memory kit for Claude Code, where Claude Code
+ * can skip AGENTS.md, which holds the memory pointer. No check when that does
+ * not apply.
  */
 export function claudeAgentsMdCheck(
   repoRoot: string,
@@ -133,7 +149,7 @@ export function claudeAgentsMdCheck(
   const kit = installedHosts(repoRoot, homeDir)
   const claudeHasKit =
     kit.repo.includes("claude") || kit.user.includes("claude")
-  if (!claudeHasKit || !reliesOnAgentsMd(repoRoot)) return []
+  if (!claudeHasKit || !claudeCanSkipAgentsMd(repoRoot)) return []
   return [
     userSetsInstructionFiles(homeDir)
       ? {

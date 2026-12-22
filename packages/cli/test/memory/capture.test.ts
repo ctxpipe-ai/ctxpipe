@@ -242,7 +242,7 @@ describe("memory/capture", () => {
     const digest = digestCapture({ cwd })
     expect(digest.lines).toEqual([
       expect.objectContaining({
-        destination: ".ai/memory with the capture-lesson skill",
+        destination: "the capture-lesson skill",
         quote:
           "From now on, we decided that every package release goes through a changeset.",
       }),
@@ -399,8 +399,8 @@ describe("memory/capture", () => {
     const { message } = digestCapture({ cwd })
     expect(message.split("\n").slice(0, 3)).toEqual([
       "Memory candidates (2 open).",
-      `- judgedrepo000001 | rule: Never use sleep-based retries. | quote: "We never use sleep retries in this repo" | class: repo | scope: this repository | to: .ai/memory with the capture-lesson skill, or capture-adr for a decision | session: s-a | ${date}`,
-      `- cuedecision00001 | rule: We decided to keep one queue per tenant. | quote: "We decided to keep one queue per tenant." | class: repo | scope: this repository | to: .ai/memory with the capture-adr skill | session: s-b | ${date}`,
+      `- judgedrepo000001 | rule: Never use sleep-based retries. | quote: "We never use sleep retries in this repo" | class: repo | scope: this repository | to: the capture-lesson skill, or capture-adr for a decision | session: s-a | ${date}`,
+      `- cuedecision00001 | rule: We decided to keep one queue per tenant. | quote: "We decided to keep one queue per tenant." | class: repo | scope: this repository | to: the capture-adr skill | session: s-b | ${date}`,
     ])
     expect(message).not.toContain("push a fix branch")
     expect(message).toContain("1 personal line(s) wait for the person in ")

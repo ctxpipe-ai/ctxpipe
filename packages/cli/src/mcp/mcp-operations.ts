@@ -11,7 +11,6 @@ import {
 } from "../memory/capture-runner.js"
 import { resolveRepoRoot } from "../memory/paths.js"
 import {
-  AI_MEMORY_RULE,
   AI_MEMORY_RULE_BODY,
   DECISIONS_INDEX_SEED,
   GLOSSARY_SEED,
@@ -21,6 +20,7 @@ import {
   MEMORY_RULE_PATH,
   MEMORY_INDEX_SEED_0_3,
   MEMORY_README_SEED_0_3,
+  MEMORY_README_SEED_0_5,
   mergeGitignoreForMemory,
   SESSIONS_INDEX_SEED_0_3,
   PRDS_INDEX_SEED,
@@ -230,7 +230,6 @@ export function buildMemoryArtifactOperations({
   const sessions = resolve(memoryRoot, "sessions")
   const prds = resolve(memoryRoot, "PRDs")
   const events = resolve(memoryRoot, "events")
-  const rulesRoot = resolve(context.cwd, ".cursor", "rules")
   const gitignore = resolve(context.cwd, ".gitignore")
 
   return [
@@ -247,7 +246,7 @@ export function buildMemoryArtifactOperations({
       resolve(memoryRoot, "README.md"),
       context.cwd,
       MEMORY_README_SEED,
-      [MEMORY_README_SEED_0_3],
+      [MEMORY_README_SEED_0_3, MEMORY_README_SEED_0_5],
     ),
     seedText(resolve(memoryRoot, "index.md"), context.cwd, MEMORY_INDEX_SEED, [
       MEMORY_INDEX_SEED_0_3,
@@ -282,22 +281,11 @@ export function buildMemoryArtifactOperations({
       content: (existing) => mergeGitignoreForMemory(existing ?? null),
     },
     {
-      type: "mkdir",
-      path: rulesRoot,
-      description: "create .cursor/rules",
-    },
-    {
       type: "write-text",
       path: resolve(context.cwd, MEMORY_RULE_PATH),
       description: `install the memory instructions at ${MEMORY_RULE_PATH}`,
       content: () =>
         withCaptureRunner(AI_MEMORY_RULE_BODY, context.captureScript),
-    },
-    {
-      type: "write-text",
-      path: resolve(rulesRoot, "ai-memory.mdc"),
-      description: "install alwaysApply ai-memory rule",
-      content: () => AI_MEMORY_RULE,
     },
     ...buildMemorySkillOperations(sharedSkillsRoot(context), context),
     ...buildHostSkillOperations(
