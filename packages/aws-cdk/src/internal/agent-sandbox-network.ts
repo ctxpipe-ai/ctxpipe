@@ -30,10 +30,11 @@ const PRIVATE_RANGES = [
  *   subnet configuration of the VPC: the S3 endpoint of the VPC has no policy.
  * - Its own S3 endpoint passes only the presigned URLs of the brokers.
  * - The network ACL drops the VPC and each private range, except the proxy
- *   port to the private subnets, where Agent Vault runs. It does not act
- *   inside the subnet, and it cannot tell Agent Vault from its neighbors. The
- *   security group does both: it has no inbound rule, and Agent Vault adds the
- *   rule to its own group.
+ *   port to the subnet of Agent Vault. It does not act inside the subnet, so
+ *   the security group, with no inbound rule, keeps one session from another.
+ *
+ * Agent Vault has a subnet of its own. It may dial the private subnets, so in
+ * one of them a session could reach its API through its proxy.
  */
 export class AgentSandboxNetworkConstruct extends Construct {
   public readonly resources: AgentSandboxNetworkResources
@@ -46,8 +47,7 @@ export class AgentSandboxNetworkConstruct extends Construct {
     super(scope, id)
     const { vpc, privateSubnets } = props.networking
     const stack = cdk.Stack.of(this)
-    const { subnets } = vpc.selectSubnets(privateSubnets)
-    const instanceSubnet = subnets[0]
+    const [instanceSubnet] = vpc.selectSubnets(privateSubnets).subnets
     if (!instanceSubnet)
       throw new Error("The agent sandboxes need a private subnet of the stack")
 
@@ -57,6 +57,8 @@ export class AgentSandboxNetworkConstruct extends Construct {
       availabilityZone: instanceSubnet.availabilityZone,
       mapPublicIpOnLaunch: false,
     })
+
+    const vaultSubnet = this.vaultSubnet(props, instanceSubnet)
 
     const acl = new ec2.NetworkAcl(this, "Acl", {
       vpc,
@@ -78,25 +80,24 @@ export class AgentSandboxNetworkConstruct extends Construct {
         traffic,
       })
     const { EGRESS, INGRESS } = ec2.TrafficDirection
-    for (const [i, { ipv4CidrBlock }] of subnets.entries()) {
-      entry(
-        `VaultOut${i}`,
-        EGRESS,
-        10 + i,
-        ec2.Action.ALLOW,
-        ipv4CidrBlock,
-        ec2.AclTraffic.tcpPort(AGENT_VAULT_PROXY_PORT),
-      )
-      // The replies. A network ACL keeps no state.
-      entry(
-        `VaultIn${i}`,
-        INGRESS,
-        10 + i,
-        ec2.Action.ALLOW,
-        ipv4CidrBlock,
-        ec2.AclTraffic.tcpPortRange(1024, 65535),
-      )
-    }
+    entry(
+      "VaultOut",
+      EGRESS,
+      10,
+      ec2.Action.ALLOW,
+      props.vaultSubnetCidr,
+      ec2.AclTraffic.tcpPort(AGENT_VAULT_PROXY_PORT),
+    )
+    // The replies go to the port that the session dialed from: a network ACL
+    // keeps no state, and matches no source port.
+    entry(
+      "VaultIn",
+      INGRESS,
+      10,
+      ec2.Action.ALLOW,
+      props.vaultSubnetCidr,
+      ec2.AclTraffic.tcpPortRange(1024, 65535),
+    )
     for (const [name, direction] of [
       ["Out", EGRESS],
       ["In", INGRESS],
@@ -210,10 +211,46 @@ export class AgentSandboxNetworkConstruct extends Construct {
 
     this.resources = {
       taskSubnetId: subnet.subnetId,
+      vaultSubnet,
       instanceSubnet,
       taskSecurityGroup,
       configBucket,
       s3EndpointId: s3Endpoint.vpcEndpointId,
     }
+  }
+  /** The subnet of Agent Vault, with the way out of `instanceSubnet`. */
+  private vaultSubnet(
+    { networking, vaultSubnetCidr }: AgentSandboxNetworkConstructProps,
+    instanceSubnet: ec2.ISubnet,
+  ): ec2.ISubnet {
+    const { availabilityZone } = instanceSubnet
+    // An imported subnet can have no route table id, against its type.
+    const routeTableId: string | undefined =
+      instanceSubnet.routeTable.routeTableId
+    if (!routeTableId)
+      throw new Error(
+        `network.privateSubnets: subnet ${instanceSubnet.subnetId} has no route table id, which the subnet of Agent Vault needs. Import the VPC with Vpc.fromLookup, or give the ids (privateSubnetRouteTableIds, or routeTableId of Subnet.fromSubnetAttributes).`,
+      )
+    // `ec2.Subnet` always makes a route table of its own.
+    const { ref: subnetId } = new ec2.CfnSubnet(this, "VaultSubnetResource", {
+      vpcId: networking.vpc.vpcId,
+      cidrBlock: vaultSubnetCidr,
+      availabilityZone,
+      mapPublicIpOnLaunch: false,
+      tags: [{ key: "Name", value: `${this.node.path}/VaultSubnet` }],
+    })
+    const subnet = ec2.Subnet.fromSubnetAttributes(this, "VaultSubnet", {
+      subnetId,
+      availabilityZone,
+      ipv4CidrBlock: vaultSubnetCidr,
+      routeTableId,
+    })
+    // In the scope of the subnet: what depends on the subnet waits for its
+    // way out.
+    new ec2.CfnSubnetRouteTableAssociation(subnet, "RouteTableAssociation", {
+      subnetId,
+      routeTableId,
+    })
+    return subnet
   }
 }
