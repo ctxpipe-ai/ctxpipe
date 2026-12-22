@@ -9,6 +9,7 @@ import { generateObjectId } from "../../lib/id.js"
 import { closeOpenWorkflowClient } from "../../openworkflow/client.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { findIngestBase } from "./ingest-since.js"
+import { packRoots } from "./ingestion-plan.js"
 import { INGESTION_V2_WORKFLOW_NAME } from "./ingestion-run.js"
 
 /*
@@ -84,6 +85,28 @@ describe("findIngestBase", () => {
       destinations: [{ workspaceId, generation: 3 }],
       version: current.version,
     })
+
+  it("finds the roots of a base run whose discovery waited for a sandbox", async () => {
+    const base = await finished({ published: "c".repeat(40), current })
+    const roots = [{ path: "services/a", manifests: [], evidence: [] }]
+    for (const [name, output] of [
+      ["discover-roots", { sandboxSlotsFull: true }],
+      ["discover-roots:wait-1", { roots: packRoots(roots) }],
+    ] as const)
+      await getSystemDb().execute(sql`
+        insert into openworkflow.step_attempts
+          (namespace_id, id, workflow_run_id, step_name, kind, status, config,
+           output, started_at, created_at, updated_at)
+        values
+          (${openWorkflowNamespaceId()}, ${`${base}-${name}`}, ${base}, ${name},
+           'function', 'completed', '{}'::jsonb,
+           ${JSON.stringify(output)}::jsonb, now(), now(), now())
+      `)
+    expect(await find(await finished({}))).toMatchObject({
+      runId: base,
+      roots: new Set(["services/a"]),
+    })
+  })
 
   it("stops at a later run that published with no current record, and needs the same generation and version", async () => {
     // A run that brought the Workspace up to date. It has no root list here,

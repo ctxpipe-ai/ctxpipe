@@ -17,6 +17,21 @@ export const ORG_RUNNING_SANDBOX_LIMIT = 50
  * chat keeps 10 (ADR-052).
  */
 export const ORG_INGEST_SANDBOX_LIMIT = 40
+/**
+ * The nitro agent tasks of the whole deploy that run at once: starting,
+ * waiting for a session, and in use (ADR-082, decision 8). The account has
+ * 16 vCPUs, and this keeps one m8g.xlarge free for the index runs.
+ */
+export const AGENT_TASK_LIMIT = 10
+/** The agent tasks that ingest can use, so that chat keeps 2. */
+export const INGEST_AGENT_TASK_LIMIT = 8
+/** The deploy has no agent task for one more session of this kind now. */
+export class AgentTaskLimitError extends Error {
+  constructor() {
+    super("The deploy already runs all its agent tasks")
+    this.name = "AgentTaskLimitError"
+  }
+}
 /** One ingest shard runs at most this long; the sweep then deletes its sandbox. */
 export const INGEST_SHARD_LIMIT_MS = 60 * 60_000
 /** When the sandbox of an ingest shard started, in milliseconds. */

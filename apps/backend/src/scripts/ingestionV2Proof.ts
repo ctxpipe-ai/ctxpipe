@@ -383,7 +383,9 @@ async function status(argv: string[]): Promise<void> {
     ${runTree(runId)}
     select
       count(*) filter (where attempt.status = 'completed'
-        and attempt.step_name not in ('ensure-sandbox', 'destroy-sandbox')
+        and attempt.step_name <> 'destroy-sandbox'
+        and attempt.step_name not like 'ensure-sandbox%'
+        and attempt.output->'sandboxSlotsFull' is null
         and run.workflow_name = 'ingestion-shard') as steps,
       sum((attempt.output->'usage'->>'unknownSteps')::numeric) as unknown,
       max((attempt.output->'usage'->>'costUsd')::numeric) as max_step_cost
@@ -414,6 +416,7 @@ async function status(argv: string[]): Promise<void> {
     where run.workflow_name = 'ingestion-shard'
       and attempt.step_name like 'skill:%'
       and attempt.status in ('running', 'completed')
+      and attempt.output->'sandboxSlotsFull' is null
   `)
   const inFlightModelSteps = shardSteps.rows.filter(
     (r) => r.status === "running" && isModelStepName(r.step_name),
@@ -492,13 +495,14 @@ async function steps(argv: string[]): Promise<void> {
       and attempt.step_name like 'skill:%'
       and attempt.status = 'completed'
       and jsonb_typeof(attempt.output) = 'object'
+      and attempt.output->'sandboxSlotsFull' is null
     order by attempt.created_at
   `)
   emit(
     "STEPS",
     result.rows.map(({ shard, step_name, output }) => ({
       shard,
-      step: step_name.replace(/:ws_[a-z0-9]+$/, ""),
+      step: step_name.replace(/:ws_[a-z0-9]+(:wait-\d+)?$/, ""),
       ops: output.ops ?? 0,
       rejects: output.rejects ?? 0,
       partial: output.partial === true,
