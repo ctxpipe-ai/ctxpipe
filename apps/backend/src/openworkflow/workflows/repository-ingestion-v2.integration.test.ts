@@ -80,6 +80,7 @@ const contexts = [`acme/context-a-${suffix}`, `acme/context-b-${suffix}`]
 /** A source whose stand-in agent always says `more` and writes a rejected file. */
 const stallName = `acme/stall-api-${suffix}`
 /** A source with 21 roots: five shards of 5 roots. */
+const crowdName = `acme/crowd-${suffix}`
 const wideName = `acme/wide-monorepo-${suffix}`
 /**
  * A public plain git source with no connection (CTX-815). The DNS of the
@@ -106,6 +107,48 @@ const wide = {
   release: () => {},
   gate: Promise.resolve(),
 }
+/**
+ * The crowd source: its runs share 8 ingest places. A sandbox takes a place
+ * at its start and gives it back at its destroy, as the nitro limit does.
+ * Each first discovery waits until 8 runs hold a place.
+ */
+const crowd = {
+  limit: 8,
+  held: new Set<string>(),
+  peak: 0,
+  refused: 0,
+  full: () => {},
+  allHeld: Promise.resolve(),
+  take(target: { runId: string; shard: number }) {
+    const key = `${target.runId}-${target.shard}`
+    if (crowd.held.has(key)) return
+    if (crowd.held.size >= crowd.limit) {
+      crowd.refused++
+      throw new IngestSandboxSlotsFull()
+    }
+    crowd.held.add(key)
+    crowd.peak = Math.max(crowd.peak, crowd.held.size)
+    if (crowd.held.size === crowd.limit) crowd.full()
+  },
+}
+
+/** Ends each sleep of the runs now, as a clock that runs fast. */
+async function endSandboxWaits(): Promise<void> {
+  await getSystemDb().execute(sql`
+    with slept as (
+      update openworkflow.step_attempts
+      set context = jsonb_set(context, '{resumeAt}', '"1970-01-01T00:00:00.000Z"')
+      where namespace_id = ${openWorkflowNamespaceId()}
+        and kind = 'sleep' and status = 'running'
+      returning workflow_run_id
+    )
+    update openworkflow.workflow_runs set available_at = now()
+    where id in (select workflow_run_id from slept)
+      and namespace_id = ${openWorkflowNamespaceId()}
+      and worker_id is null
+  `)
+}
+
 /**
  * The run takes its destinations in Workspace id order, and the tests expect
  * the first destination to be `workspaceIds[0]`. Two ids made one after the
@@ -169,6 +212,7 @@ let runner: OpenWorkflow
 let parent: ReturnType<typeof defineRepositoryIngestionV2Workflow>
 let sourceSha: string
 let wideSha: string
+let crowdSha: string
 let stallSha: string
 let plainSha: string
 let restorePlainGit = () => {}
@@ -258,6 +302,16 @@ beforeAll(async () => {
     "package.json": '{ "name": "plain-tools" }\n',
     "README.md": "# Plain tools\n",
   })
+  // 6 roots: 2 shards.
+  crowdSha = remote(crowdName, {
+    "pnpm-workspace.yaml": 'packages:\n  - "packages/*"\n',
+    ...Object.fromEntries(
+      Array.from({ length: 6 }, (_, i) => [
+        `packages/c${i}/package.json`,
+        `{ "name": "c${i}" }\n`,
+      ]),
+    ),
+  })
   wideSha = remote(wideName, {
     "pnpm-workspace.yaml": 'packages:\n  - "packages/*"\n',
     ...Object.fromEntries(
@@ -325,7 +379,7 @@ beforeAll(async () => {
       // One GitHub source file for each repository (ADR-050 revision
       // 2026-10-16). Its path is the `sources` value of the run's files.
       rows: [
-        ...[sourceName, wideName, stallName].map((repository) => ({
+        ...[sourceName, wideName, stallName, crowdName].map((repository) => ({
           sourceKey: sourcePathOf(repository),
           provider: "github" as const,
           connectionId,
@@ -356,6 +410,22 @@ beforeAll(async () => {
     runtime: Object.assign(
       (spec: Parameters<typeof standIn>[0]) => {
         const inner = standIn(spec)
+        if (spec.source.url === `https://github.com/${crowdName}`)
+          return {
+            async ensure() {
+              crowd.take(spec)
+              return inner.ensure()
+            },
+            async discoverRoots() {
+              crowd.take(spec)
+              await crowd.allHeld
+              return inner.discoverRoots()
+            },
+            async runStep(step: Parameters<typeof inner.runStep>[0]) {
+              crowd.take(spec)
+              return inner.runStep(step)
+            },
+          }
         if (spec.source.url !== `https://github.com/${wideName}`) return inner
         let steps = 0
         return {
@@ -382,7 +452,12 @@ beforeAll(async () => {
           },
         }
       },
-      { destroy: standIn.destroy },
+      {
+        async destroy(target: Parameters<typeof standIn.destroy>[0]) {
+          await standIn.destroy(target)
+          crowd.held.delete(`${target.runId}-${target.shard}`)
+        },
+      },
     ),
     bundle: () => readIngestSkillBundle(bundleDir),
   }
@@ -390,7 +465,7 @@ beforeAll(async () => {
   parent = defineRepositoryIngestionV2Workflow({ ...deps, shard })
   runner.implementWorkflow(shard.spec, shard.fn)
   runner.implementWorkflow(parent.spec, parent.fn)
-  worker = runner.newWorker({ concurrency: 4 })
+  worker = runner.newWorker({ concurrency: 8 })
   await worker.start()
 }, 120_000)
 
@@ -733,6 +808,55 @@ describe("ingestion v2 shards in a sliding window", () => {
   )
 })
 
+describe("ingestion v2 at the limit of the ingest sandboxes", () => {
+  it(
+    "finishes 8 runs that each hold a sandbox for discovery while all their other shards wait for one",
+    { timeout: 420_000 },
+    async () => {
+      crowd.allHeld = new Promise<void>((resolve) => {
+        crowd.full = resolve
+      })
+      const handles = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          runner.runWorkflow(parent.spec, {
+            orgId,
+            shadow: true,
+            source: {
+              kind: "github" as const,
+              url: `https://github.com/${crowdName}`,
+              githubConnectionId: connectionId,
+            },
+            sha: crowdSha,
+            authorTime: `2026-10-05T00:00:0${i}.000Z`,
+          }),
+        ),
+      )
+      let done = false
+      const clock = (async () => {
+        while (!done) {
+          await endSandboxWaits()
+          await delay(200)
+        }
+      })()
+      try {
+        const results = await Promise.all(
+          handles.map((handle) => handle.result({ timeoutMs: 300_000 })),
+        )
+        for (const result of results)
+          expect(result).toMatchObject({ status: "done", shards: 2 })
+      } finally {
+        done = true
+        crowd.full()
+        await clock
+      }
+      // All places were in use, shards had to wait, and no place is left.
+      expect(crowd.peak).toBe(8)
+      expect(crowd.refused).toBeGreaterThan(0)
+      expect(crowd.held.size).toBe(0)
+    },
+  )
+})
+
 describe("ingestion v2 with a failed shard", () => {
   it(
     "waits for a sibling shard that still runs before the run fails, and keeps the run unfailed until then",
@@ -760,21 +884,7 @@ describe("ingestion v2 with a failed shard", () => {
         const deadline = Date.now() + 300_000
         let parentStatus = ""
         for (;;) {
-          // A clock that runs fast: the wait for a sandbox ends now.
-          await getSystemDb().execute(sql`
-            with slept as (
-              update openworkflow.step_attempts
-              set context = jsonb_set(context, '{resumeAt}', '"1970-01-01T00:00:00.000Z"')
-              where namespace_id = ${openWorkflowNamespaceId()}
-                and workflow_run_id = ${runId}
-                and kind = 'sleep' and status = 'running'
-              returning workflow_run_id
-            )
-            update openworkflow.workflow_runs set available_at = now()
-            where id in (select workflow_run_id from slept)
-              and namespace_id = ${openWorkflowNamespaceId()}
-              and worker_id is null
-          `)
+          await endSandboxWaits()
           const rows = await getSystemDb().execute<{
             step: string | null
             run: string

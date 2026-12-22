@@ -41,6 +41,7 @@ import { closeOpenWorkflowClient } from "../../openworkflow/client.js"
 import type { Step } from "../../openworkflow/defineObservedWorkflow.js"
 import { runSandboxStep } from "../../openworkflow/sandbox-step.js"
 import { runVaultName } from "./agent-vault.js"
+import { AgentTaskLimitError } from "./chat-lifecycle.js"
 import {
   SandboxCapacityError,
   withConversationSandboxSlots,
@@ -1300,6 +1301,31 @@ describe("nitro sandbox provider (Postgres)", () => {
     await tickUntil(async () => (await readyRows()).length > 0)
     await provider(fakeChannel()).create({})
     await poolTick(nitroTarget())
+    expect(await rows()).toHaveLength(10)
+  })
+
+  it("counts the task of a session that ends until its cleanup is done", async () => {
+    const broker = provider(fakeChannel())
+    const handles = await withPoolLoop(() =>
+      Promise.all(Array.from({ length: 10 }, () => broker.create({}))),
+    )
+    // The delete at once and the delete of the cleanup both fail.
+    vaultDeleteErrors = 2
+    await broker.destroy({ id: handles[0]?.id ?? "" })
+    expect((await rows()).map((row) => row.state).sort()).toEqual([
+      ...Array.from({ length: 9 }, () => "claimed"),
+      "failing",
+    ])
+    await poolTick(nitroTarget())
+    expect(await rows()).toHaveLength(10)
+    await expect(broker.create({})).rejects.toBeInstanceOf(AgentTaskLimitError)
+
+    await sweepAgentTasks(nitroTarget(), {
+      channel: fakeChannel(),
+      vaultAccess,
+    })
+    expect(await rows()).toHaveLength(9)
+    await withPoolLoop(() => broker.create({}))
     expect(await rows()).toHaveLength(10)
   })
 

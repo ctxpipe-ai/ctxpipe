@@ -25,8 +25,9 @@ const poolLock = sql`select pg_advisory_xact_lock(hashtextextended('agent_sandbo
  * Writes the `starting` rows of the new pool tasks: as many as make the
  * count of `starting` and `ready` rows equal to `poolSize` plus the count
  * of the waits that started after `waitsSince`, but never more than `limit`
- * `starting`, `ready` and `claimed` rows. The count and the insert hold the
- * pool lock, so two brokers never start more tasks than the rule allows.
+ * rows of all states: the task of a `failing` row can still run. The count
+ * and the insert hold the pool lock, so two brokers never start more tasks
+ * than the rule allows.
  * Gives the new rows; the caller starts their tasks.
  */
 export async function insertStartingPoolTasks(input: {
@@ -40,11 +41,10 @@ export async function insertStartingPoolTasks(input: {
       select least(
         ${input.poolSize}::int
           + (select count(*)::int from ${agentSandboxWaits} where ${agentSandboxWaits.createdAt} > ${input.waitsSince})
-          - count(*) filter (where ${agentSandboxPoolTasks.state} <> 'claimed')::int,
+          - count(*) filter (where ${agentSandboxPoolTasks.state} in ('starting', 'ready'))::int,
         ${input.limit}::int - count(*)::int
       ) as missing
       from ${agentSandboxPoolTasks}
-      where ${agentSandboxPoolTasks.state} in ('starting', 'ready', 'claimed')
     `)
     const missing = rows[0]?.missing ?? 0
     if (missing <= 0) return []
@@ -304,8 +304,8 @@ export async function claimedPoolTask(
 
 /**
  * Gives a session its place under the limit of agent tasks: the pool loop
- * starts a task for it. A place is a claimed task, or a wait that started
- * after `waitsSince`. Gives null when all sessions hold `limit` places, or
+ * starts a task for it. A place is a `claimed` or `failing` task, or a wait
+ * that started after `waitsSince`. Gives null when all sessions hold `limit` places, or
  * when an ingest session finds `ingestLimit` ingest places in use. The
  * count and the insert hold the pool lock, so two brokers never give more
  * places than there are.
@@ -326,7 +326,7 @@ export async function addPoolWait(input: {
         where ${agentSandboxWaits.createdAt} > ${input.waitsSince}
         union all
         select ${agentSandboxPoolTasks.ingest} from ${agentSandboxPoolTasks}
-        where ${agentSandboxPoolTasks.state} = 'claimed'
+        where ${agentSandboxPoolTasks.state} in ('claimed', 'failing')
       ) place
     `)
     const used = rows[0] ?? { total: 0, ingest: 0 }
