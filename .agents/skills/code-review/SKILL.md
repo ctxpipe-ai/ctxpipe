@@ -25,7 +25,7 @@ The critics are in [`critics.json`](critics.json). Each one has its intent, its 
 
    The critics read the description of the open pull request. When the ticket asks for a result in the pull request text (for example a measurement, or proof after a deploy), write the description to a file before the first push. Give that file with `--description <file>` in each run before the push. Create the pull request from the same file (`gh pr create --body-file <file>`). After the push, edit the description in the pull request: `factory check` reads that description, not the file. When the description changes, `factory check` reviews again only the hunks with a finding. `factory check` refuses a file with a `## Decisions` section, because decisions come only from the pull request.
 
-3. Before the next run, fix or dispute each blocker and should-fix finding: leave none open. For each fix, name the rule that the finding breaks. Then check the other inputs, callers and places of that rule, and what the fix itself broke. Commit, and run `factory check` again. It reviews only the hunks that changed or that had a finding; it carries the other hunks.
+3. Before the next run, fix or dispute each blocker and should-fix finding. For each fix, name the rule or the requirement that the code broke. Then check its other inputs, callers and places, and what the fix itself broke. Commit, and run `factory check` again. It reviews only the hunks that changed or that had a finding; it carries the other hunks.
 4. Give the user the findings under one heading for each critic. Do not merge or rerank them (see _Why separate axes_).
 
 Give the same `--input` files in each run of a branch. A changed ticket or brief makes the next round review every hunk again.
