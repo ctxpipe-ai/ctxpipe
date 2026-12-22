@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto"
-
 import * as cdk from "aws-cdk-lib"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as ecs from "aws-cdk-lib/aws-ecs"
@@ -78,54 +76,37 @@ export class AgentTasksConstruct extends Construct {
     })
     const passInstanceRole = instanceRole.grantPassRole(infrastructureRole)
 
-    const managedInstancesProvider: ecs.CfnCapacityProvider.ManagedInstancesProviderProperty =
+    // An update changes the provider in place, with Nitro still on (measured
+    // through CloudFormation). A change of `clusterName` or `fipsEnabled` needs
+    // a new provider and fails, because the name is taken: give a new name too.
+    const capacityProvider = new ecs.CfnCapacityProvider(
+      this,
+      "CapacityProvider",
       {
-        infrastructureRoleArn: infrastructureRole.roleArn,
-        instanceLaunchTemplate: {
-          ec2InstanceProfileArn: instanceProfile.instanceProfileArn,
-          networkConfiguration: {
-            subnets: [instanceSubnet.subnetId],
-            securityGroups: [instanceSecurityGroup.securityGroupId],
-          },
-          nitroEnclavesEnabled: true,
-          instanceRequirements: {
-            vCpuCount: { min: 1 },
-            memoryMiB: { min: 1 },
-            allowedInstanceTypes: [AGENT_INSTANCE_TYPE],
-          },
-        },
-        propagateTags: "CAPACITY_PROVIDER",
-        infrastructureOptimization: { scaleInAfter: 900 },
-      }
-    // An update in place turns Nitro off: UpdateCapacityProvider has no
-    // `nitroEnclavesEnabled`. The name holds a hash of the settings and the
-    // tags, so each change makes a new provider. A role, group or subnet is a
-    // logical id in the hash: a change that replaces one needs a new id for it.
-    // CloudFormation deletes the
-    // old one after the update. When a session still runs on it, that delete
-    // fails and the deploy still succeeds: the sessions end after 8 hours at
-    // most, ECS then stops the idle instances, and an empty provider stays,
-    // which costs nothing.
-    const capacityProvider: ecs.CfnCapacityProvider =
-      new ecs.CfnCapacityProvider(this, "CapacityProvider", {
-        name: cdk.Lazy.string({
-          produce: (): string =>
-            `ctxpipe-agents-${createHash("sha256")
-              .update(this.node.addr)
-              .update(
-                JSON.stringify(
-                  cdk.Stack.of(this).resolve([
-                    managedInstancesProvider,
-                    capacityProvider.tags.renderTags(),
-                  ]),
-                ),
-              )
-              .digest("hex")
-              .slice(0, 12)}`,
-        }),
+        // With a prefix: ECS refuses a name that starts with "aws" or "ecs", as
+        // the name of a stack can.
+        name: `ctxpipe-agents-${cdk.Names.uniqueResourceName(this, { maxLength: 100, separator: "-" })}`,
         clusterName: cluster.clusterName,
-        managedInstancesProvider,
-      })
+        managedInstancesProvider: {
+          infrastructureRoleArn: infrastructureRole.roleArn,
+          instanceLaunchTemplate: {
+            ec2InstanceProfileArn: instanceProfile.instanceProfileArn,
+            networkConfiguration: {
+              subnets: [instanceSubnet.subnetId],
+              securityGroups: [instanceSecurityGroup.securityGroupId],
+            },
+            nitroEnclavesEnabled: true,
+            instanceRequirements: {
+              vCpuCount: { min: 1 },
+              memoryMiB: { min: 1 },
+              allowedInstanceTypes: [AGENT_INSTANCE_TYPE],
+            },
+          },
+          propagateTags: "CAPACITY_PROVIDER",
+          infrastructureOptimization: { scaleInAfter: 900 },
+        },
+      },
+    )
     // The routes too, not only the subnet: without its way to ECS, an instance
     // does not learn at a delete of the stack that its tasks must stop.
     capacityProvider.node.addDependency(passInstanceRole, vpc, instanceSubnet)

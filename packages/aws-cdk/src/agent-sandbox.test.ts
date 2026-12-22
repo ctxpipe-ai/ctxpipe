@@ -160,24 +160,25 @@ describe("the capacity of the agent tasks", () => {
   })
 
   // An update in place turns Nitro off.
-  it("gets a new provider for each change of its settings or tags, and keeps it with no change", () => {
+  it("keeps the name of its provider when its settings or tags change", () => {
     const name = provider(template).Name
-    expect(name).toMatch(/^ctxpipe-agents-[0-9a-f]{12}$/)
-    expect(provider(synth()).Name).toBe(name)
-    const tagged = synth(undefined, (stack) =>
-      cdk.Tags.of(stack).add("team", "platform"),
-    )
-    expect(provider(tagged).Name).not.toBe(name)
-    const customerVpc = synth((stack) => ({
-      network: {
-        vpc: existingVpc(stack),
-        privateSubnets: {
-          subnetType: cdk.aws_ec2.SubnetType.PRIVATE_WITH_EGRESS,
+    expect(name).toMatch(/^ctxpipe-agents-TestStack-/)
+    const changed = synth(
+      (stack) => ({
+        network: {
+          vpc: existingVpc(stack),
+          privateSubnets: {
+            subnetType: cdk.aws_ec2.SubnetType.PRIVATE_WITH_EGRESS,
+          },
+          agentSubnetCidr: "10.1.80.0/23",
         },
-        agentSubnetCidr: "10.1.80.0/23",
-      },
-    }))
-    expect(provider(customerVpc).Name).not.toBe(name)
+      }),
+      (stack) => cdk.Tags.of(stack).add("team", "platform"),
+    )
+    expect(provider(changed).ManagedInstancesProvider).not.toEqual(
+      provider(template).ManagedInstancesProvider,
+    )
+    expect(provider(changed).Name).toBe(name)
   })
 })
 
