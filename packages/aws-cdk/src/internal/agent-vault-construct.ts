@@ -1,3 +1,5 @@
+import { BlockList, isIP } from "node:net"
+
 import * as cdk from "aws-cdk-lib"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as ecs from "aws-cdk-lib/aws-ecs"
@@ -46,20 +48,18 @@ export class AgentVaultConstruct extends Construct {
   public constructor(
     scope: Construct,
     id: string,
-    props: AgentVaultConstructProps & {
-      /** Checked entries that the proxy may dial, after the private subnets. */
-      readonly networkAllowlist?: readonly string[]
-    },
+    props: AgentVaultConstructProps,
   ) {
     super(scope, id)
     const { vpc, cluster, privateSubnets } = props.networking
-    const { taskSecurityGroup } = props.sandboxNetwork
-    const networkAllowlist = props.networkAllowlist ?? []
+    const { taskSecurityGroup, vaultSubnet } = props.sandboxNetwork
+    const { networkAllowlist } = props
+    checkVaultSubnet(vaultSubnet.ipv4CidrBlock, networkAllowlist)
 
     // The private subnets also hold the database, ClickHouse, EFS and the other
     // services, and the network allowlist below admits these subnets. So the
-    // egress rules of this group keep the proxy away from them. The group must
-    // never be in the app security group or in an ingress rule of these stores.
+    // egress rules of this group keep the proxy away from them. The service must
+    // never carry the app security group, and no store may admit this group.
     const securityGroup = new ec2.SecurityGroup(this, "SecurityGroup", {
       vpc,
       description: "ctxpipe Agent Vault",
@@ -187,7 +187,10 @@ export class AgentVaultConstruct extends Construct {
       circuitBreaker: { rollback: true },
       assignPublicIp: false,
       securityGroups: [securityGroup],
-      vpcSubnets: privateSubnets,
+      // Not a private subnet of the stack: no security group applies when the
+      // proxy dials the address of its own task, so that address must not be
+      // in the network allowlist. Else a sandbox reaches the API.
+      vpcSubnets: { subnets: [vaultSubnet] },
       // The name stays when ECS replaces the task. The agent tasks look it up
       // with the resolver of the VPC.
       cloudMapOptions: {
@@ -207,6 +210,37 @@ export class AgentVaultConstruct extends Construct {
       ownerSecret,
     }
   }
+}
+
+/** The ranges that Agent Vault refuses to dial unless its allowlist has them. */
+const PRIVATE_RANGES = [
+  "10.0.0.0/8",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "100.64.0.0/10",
+]
+
+/** Throws when Agent Vault could dial an address of its own subnet. */
+function checkVaultSubnet(cidr: string, networkAllowlist: readonly string[]) {
+  if (!PRIVATE_RANGES.some((range) => contains(range, cidr)))
+    throw new Error(
+      `network.agentSubnetCidr must be in a private range (${PRIVATE_RANGES.join(", ")}): Agent Vault refuses its own address only there; its subnet is ${cidr}`,
+    )
+  for (const entry of networkAllowlist)
+    if (contains(entry, cidr) || contains(cidr, entry))
+      throw new Error(
+        `agentVaultNetworkAllowlist: ${entry} overlaps the subnet of Agent Vault (${cidr}). Give smaller ranges, or another network.agentSubnetCidr.`,
+      )
+}
+
+/** True when `range` holds the first address of `other`. */
+function contains(range: string, other: string): boolean {
+  const [network = "", prefix] = range.split("/")
+  const [address = ""] = other.split("/")
+  const type = isIP(network) === 4 ? "ipv4" : "ipv6"
+  const list = new BlockList()
+  list.addSubnet(network, Number(prefix ?? (type === "ipv4" ? 32 : 128)), type)
+  return list.check(address, isIP(address) === 4 ? "ipv4" : "ipv6")
 }
 
 /** An IPv4 or IPv6 address or CIDR as the peer of a rule. */
