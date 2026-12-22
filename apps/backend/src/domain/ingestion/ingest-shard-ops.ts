@@ -34,6 +34,7 @@ import type {
   IngestStepUsage,
 } from "./ingest-shard-runtime.js"
 import { logIngestEvent } from "./ingest-telemetry.js"
+import { MAX_PATCH_JSON_BYTES } from "./patch-validator.js"
 import {
   INGEST_CONTEXT_ROOT,
   INGEST_OUT_ROOT,
@@ -479,7 +480,7 @@ export async function discoverIngestRoots(
   }
   // Root reads the choice after it stopped each agent process.
   const out = await root(
-    `test -f ${MODEL_ROOTS_FILE} && ! test -L ${MODEL_ROOTS_FILE} && head -c ${MAX_DISCOVERY_BYTES + 1} ${MODEL_ROOTS_FILE}`,
+    readAgentFileScript(MODEL_ROOTS_FILE, MAX_DISCOVERY_BYTES),
   )
   let chosen: unknown = null
   if (out.exitCode !== 0) problems.push("The model step wrote no roots file")
@@ -708,9 +709,22 @@ export async function runIngestShardStep(
     )
   if (stopped) {
     // With no op in patch.json there is nothing to keep, so the attempt
-    // fails at the time limit, as with no checkpoint.
-    const patch = await root(`cat ${INGEST_OUT_ROOT}/patch.json`)
-    const ops = (JSON.parse(patch.stdout) as { ops?: unknown[] }).ops ?? []
+    // fails at the time limit, as with no checkpoint. Root reads the file
+    // after it stopped each agent process.
+    await stopIngestAgentProcesses(root)
+    const patch = await root(
+      readAgentFileScript(
+        `${INGEST_OUT_ROOT}/patch.json`,
+        MAX_PATCH_JSON_BYTES,
+      ),
+    )
+    const ops = patch.exitCode === 0 ? patchOps(patch.stdout) : undefined
+    if (!ops)
+      throw new IngestStepCommandError(
+        "finish",
+        patch.exitCode,
+        `Ingest step ${step.name}: patch.json is not a regular file of at most ${MAX_PATCH_JSON_BYTES} bytes with a list of ops`,
+      )
     logIngestEvent("info", "ingestion-v2.step-checkpoint", {
       ingestStep: step.name,
       workspaceId: step.workspaceId,
@@ -721,6 +735,28 @@ export async function runIngestShardStep(
   return {
     ...(usage ? { usage } : {}),
     ...(inputs === undefined ? {} : { inputs }),
+  }
+}
+
+/**
+ * A script for root that writes a file of the agent user to stdout: only a
+ * regular file, and at most one byte more than `maxBytes`, so that the reader
+ * sees a file that is too large. Stop the agent processes first.
+ */
+function readAgentFileScript(path: string, maxBytes: number): string {
+  return `test -f ${path} && ! test -L ${path} && head -c ${maxBytes + 1} ${path}`
+}
+
+/** The ops of a patch.json; undefined when it is too large or not valid. */
+function patchOps(text: string): unknown[] | undefined {
+  if (Buffer.byteLength(text) > MAX_PATCH_JSON_BYTES) return undefined
+  try {
+    return z
+      .object({ ops: z.array(z.unknown()).default([]) })
+      .safeParse(JSON.parse(text)).data?.ops
+  } catch {
+    // The error of JSON.parse holds a part of the text.
+    return undefined
   }
 }
 
