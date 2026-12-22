@@ -267,7 +267,8 @@ export const DELETE_AGENT_FOLDERS = `find ${INGEST_OUT_ROOT} ${INGEST_HOME} -typ
 function emptyAgentFolders(): string[] {
   const agent = INGEST_AGENT_USER
   return [
-    `{ ${DELETE_AGENT_FOLDERS} ${INGEST_STEP_OUTPUT}; } || { echo "Cannot empty ${INGEST_OUT_ROOT} and ${INGEST_HOME}" >&2; exit 1; }`,
+    `rm -rf ${INGEST_STEP_OUTPUT}`,
+    `{ ${DELETE_AGENT_FOLDERS}; } || { echo "Cannot empty ${INGEST_OUT_ROOT} and ${INGEST_HOME}" >&2; exit 1; }`,
     `mkdir -p ${INGEST_OUT_ROOT}/files ${INGEST_HOME}`,
     // The mode first: root may not change the mode of a file of another
     // user, as the Nitro task has no FOWNER capability.

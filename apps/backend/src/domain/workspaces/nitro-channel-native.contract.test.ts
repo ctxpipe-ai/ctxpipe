@@ -9,7 +9,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { testLabelArgs } from "../../../../../scripts/ci/test-containers.mjs"
 import { closeDb, initDb } from "../../db/client.js"
-import { AGENT_TASK_CAPABILITY_ARGS } from "../../test/agent-task-capabilities.js"
 import { withAgentVault } from "../../test/agent-vault-fixture.js"
 import {
   INGEST_AGENT_USER,
@@ -135,7 +134,13 @@ describe("the Nitro session channel through a real Agent Vault, in the chat sand
             "--init",
             "--user",
             "0:0",
-            ...AGENT_TASK_CAPABILITY_ARGS,
+            // The capabilities of the agent task (factory `sandbox-tasks.ts`,
+            // `AGENT_SESSION_CAPABILITIES`).
+            "--cap-drop",
+            "ALL",
+            ...["CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"].flatMap(
+              (name) => ["--cap-add", name],
+            ),
             "-v",
             `${AGENT}:/usr/local/lib/ctxpipe/session-agent.mjs:ro`,
             "-e",
