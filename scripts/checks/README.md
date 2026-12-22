@@ -384,17 +384,14 @@ For a change to one of the first two kinds, the plan also runs every test of the
   - A listing gives a check id twice.
   - The `ownInputs` of a check changed. Own inputs keep a change from selecting other checks.
   - A check whose definition changed is in no selection, for example because the PR made it stochastic.
-- The definition of a check with a key changed in these cases:
+- A check with a key runs without a stored pass (reason `definition`) in these cases:
   - Its entry differs in a field other than `intent` and `inputs`.
   - It has fewer inputs.
   - Only the PR listing gives it.
-- A stored pass counts for a check whose definition changed only when its key proves the new definition. The check runs without a stored pass (reason `definition`) in these cases:
-  - Its key does not hold each changed definition, for example `list.mjs`.
-  - Its key holds the platform: the check is not portable, or it starts a native program. The platform comes from the toolchain record, and the manifest job that writes it runs code of the PR.
-  - Its new entry leaves out something that the key held: an input, a program, the platform of a native program, or an environment variable. The same rule applies to another runtime, and to an entry that becomes portable or cacheable.
+  - A program loses its `native` mark, and the inputs of the check name the source of that program.
 - A patch is in `INSTALL_FILES`, so the base listing installs the packages without the patches of the PR. A patch that changes the listing thus gives a full run or runs the changed checks. The lockfile records a `patch_hash` for each patched package, and each Vitest, Storybook, project and screenshot key holds the lockfile. Thus a patch change also misses each stored pass of the old patch. A committed `node_modules` path in `patches/` stays a full-run input.
 - More inputs only make a key wider, so they keep the hit. A stochastic check has no key.
-- The LLM stage decides such a run, as for a runner file. The plan adds a floor that it cannot drop (`withDefinitionFloor` in `plan.mjs`): each test of the CI scripts (`policy:tests-*`), each check whose definition changed, and one check for each job that runs checks of a changed family. That one check is a check with a stored pass when there is one. A selected check whose stored pass does not prove the change does not count: it runs. Without a check that counts, it is the check with the fewest seconds in the trace, and CI runs it.
+- The LLM stage decides such a run, as for a runner file. The plan adds a floor that it cannot drop (`withDefinitionFloor` in `plan.mjs`): each test of the CI scripts (`policy:tests-*`), each check whose definition changed, and one check for each job that runs checks of a changed family. CI runs that one check without a stored pass: it is a check that runs already, else the check with the fewest seconds in the trace.
 - A test walks the imports and reads of `list.mjs`, `run.mjs` and `selected.mjs`, and checks that each file found gives a full run, is a runner file, or is a definition of checks. The exceptions are the package files and a few files that each check that runs them holds in its key. Another test checks that each cached check holds `run.mjs` or `projects.mjs` in its key.
 
 **A data file of one check.** A data file in `scripts/ci` that only its own check reads, such as the baseline of `policy:module-scope-values`, is a lane input. The key of that check holds it, so the selector runs that check, and the stored passes of the other checks count. `gate.mjs` names these files; each other data file is a gate input. A test checks that a gate input reads no such file, and that each reader of one is a check with the file in its key.
