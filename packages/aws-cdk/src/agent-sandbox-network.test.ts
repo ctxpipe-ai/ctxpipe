@@ -17,6 +17,18 @@ import type { CtxPipeNetworkProps } from "./types"
 // brokers. Each test compares the complete list, so an extra route, rule or
 // right fails it.
 
+type Ref = { Ref: string }
+type WithPolicy = { PolicyDocument: { Statement: { Effect: string }[] } }
+type Association = { SubnetId: Ref; RouteTableId: unknown }
+type AclEntry = {
+  Egress: boolean
+  RuleNumber: number
+  RuleAction: string
+  Protocol: number
+  CidrBlock: unknown
+  PortRange?: { From: number; To: number }
+}
+
 const ACCOUNT = "111111111111"
 const REGION = "us-east-1"
 const TASK_CIDR = "10.0.80.0/24"
@@ -70,13 +82,12 @@ function synth(
   })
   const template = Template.fromStack(stack)
   /** The resources of a type, with their logical ids. */
-  const all = (type: string) =>
-    Object.entries(template.findResources(type)).map(([id, resource]) => ({
-      id,
-      ...resource.Properties,
-    })) as Array<{ id: string } & Record<string, any>>
-  const named = (type: string, prefix: string) => {
-    const [found, ...others] = all(type).filter(({ id }) =>
+  const all = <T = Record<string, unknown>>(type: string) =>
+    Object.entries(template.findResources(type)).map(
+      ([id, resource]): T & { id: string } => ({ id, ...resource.Properties }),
+    )
+  const named = <T = Record<string, unknown>>(type: string, prefix: string) => {
+    const [found, ...others] = all<T>(type).filter(({ id }) =>
       id.startsWith(prefix),
     )
     if (!found || others.length)
@@ -89,13 +100,13 @@ function synth(
 const { all, named, sandbox, stack } = synth()
 const subnet = named("AWS::EC2::Subnet", "SandboxSubnet")
 const routeTable = named("AWS::EC2::RouteTable", "SandboxSubnet")
-const endpoint = named("AWS::EC2::VPCEndpoint", "SandboxS3Endpoint")
+const endpoint = named<WithPolicy>("AWS::EC2::VPCEndpoint", "SandboxS3Endpoint")
 const bucket = named("AWS::S3::Bucket", "SandboxConfigBucket")
 const bucketArn = { "Fn::GetAtt": [bucket.id, "Arn"] }
 const objectsArn = { "Fn::Join": ["", [bucketArn, "/*"]] }
 
 /** The entries of the network ACL as `rule action protocol cidr ports`. */
-function aclEntries(entries: Array<Record<string, any>>, egress: boolean) {
+function aclEntries(entries: AclEntry[], egress: boolean) {
   return entries
     .filter((entry) => entry.Egress === egress)
     .sort((a, b) => a.RuleNumber - b.RuleNumber)
@@ -122,33 +133,31 @@ describe("the network of the agent tasks", () => {
 
   it("has no route but the one of its own S3 endpoint", () => {
     expect(
-      all("AWS::EC2::SubnetRouteTableAssociation").filter(
+      all<Association>("AWS::EC2::SubnetRouteTableAssociation").filter(
         ({ SubnetId }) => SubnetId.Ref === subnet.id,
       ),
     ).toEqual([
       expect.objectContaining({ RouteTableId: { Ref: routeTable.id } }),
     ])
     expect(
-      all("AWS::EC2::Route").filter(
+      all<{ RouteTableId: Ref }>("AWS::EC2::Route").filter(
         ({ RouteTableId }) => RouteTableId.Ref === routeTable.id,
       ),
     ).toEqual([])
     expect(
-      all("AWS::EC2::VPCEndpoint")
+      all<{ RouteTableIds?: Ref[] }>("AWS::EC2::VPCEndpoint")
         .filter(({ RouteTableIds }) =>
-          RouteTableIds?.some(
-            (table: { Ref: string }) => table.Ref === routeTable.id,
-          ),
+          RouteTableIds?.some((table) => table.Ref === routeTable.id),
         )
         .map(({ id, RouteTableIds }) => [id, RouteTableIds]),
     ).toEqual([[endpoint.id, [{ Ref: routeTable.id }]]])
   })
 
+  const brokerArns = ["Backend", "Worker"].map((role) => ({
+    "Fn::GetAtt": [named("AWS::IAM::Role", role).id, "Arn"],
+  }))
+
   it("passes through the S3 endpoint only the config objects, signed by a broker", () => {
-    const roles = all("AWS::IAM::Role")
-      .filter(({ id }) => /^(Backend|Worker)/.test(id))
-      .map(({ id }) => ({ "Fn::GetAtt": [id, "Arn"] }))
-    expect(roles).toHaveLength(2)
     expect(endpoint.PolicyDocument.Statement).toEqual([
       {
         Sid: "AgentConfigObjects",
@@ -161,7 +170,7 @@ describe("the network of the agent tasks", () => {
             "aws:PrincipalAccount": ACCOUNT,
             "aws:ResourceAccount": ACCOUNT,
           },
-          ArnEquals: { "aws:PrincipalArn": roles },
+          ArnEquals: { "aws:PrincipalArn": brokerArns },
         },
       },
     ])
@@ -186,7 +195,7 @@ describe("the network of the agent tasks", () => {
       [140, "deny", -1, "100.64.0.0/10"],
       [200, "allow", -1, "0.0.0.0/0"],
     ]
-    const entries = all("AWS::EC2::NetworkAclEntry")
+    const entries = all<AclEntry>("AWS::EC2::NetworkAclEntry")
     expect(aclEntries(entries, true)).toEqual([
       [10, "allow", 6, VAULT_CIDR, 14322, 14322],
       ...drops,
@@ -208,7 +217,7 @@ describe("the network of the agent tasks", () => {
       Ref: vault.id,
     })
     expect(
-      all("AWS::EC2::SubnetRouteTableAssociation")
+      all<Association>("AWS::EC2::SubnetRouteTableAssociation")
         .filter(({ SubnetId }) => SubnetId.Ref === vault.id)
         .map(({ RouteTableId }) => RouteTableId),
     ).toEqual([stack.resolve(sandbox.instanceSubnet.routeTable.routeTableId)])
@@ -220,7 +229,9 @@ describe("the network of the agent tasks", () => {
     expect(group.SecurityGroupIngress).toBeUndefined()
     expect(group.SecurityGroupEgress ?? []).toEqual([])
     const ofGroup = (type: string) =>
-      all(type).filter(({ GroupId }) => GroupId["Fn::GetAtt"]?.[0] === group.id)
+      all<{ GroupId: { "Fn::GetAtt"?: string[] } }>(type).filter(
+        ({ GroupId }) => GroupId["Fn::GetAtt"]?.[0] === group.id,
+      )
     expect(ofGroup("AWS::EC2::SecurityGroupIngress")).toEqual([])
     expect(ofGroup("AWS::EC2::SecurityGroupEgress")).toEqual([
       {
@@ -238,7 +249,7 @@ describe("the network of the agent tasks", () => {
     expect(JSON.stringify(prefixList)).toContain(`com.amazonaws.${REGION}.s3`)
   })
 
-  it("keeps the config bucket private, for a day, and its presigned URLs in the subnet", () => {
+  it("keeps the config bucket private, for a day, its objects for the brokers, and its presigned URLs in the subnet", () => {
     expect(bucket).toMatchObject({
       PublicAccessBlockConfiguration: {
         BlockPublicAcls: true,
@@ -250,12 +261,10 @@ describe("the network of the agent tasks", () => {
         Rules: [{ ExpirationInDays: 1, Status: "Enabled" }],
       },
     })
-    const denies = named(
+    const denies = named<WithPolicy>(
       "AWS::S3::BucketPolicy",
       "SandboxConfigBucket",
-    ).PolicyDocument.Statement.filter(
-      (s: { Effect: string }) => s.Effect === "Deny",
-    )
+    ).PolicyDocument.Statement.filter(({ Effect }) => Effect === "Deny")
     const deny = {
       Effect: "Deny",
       Principal: { AWS: "*" },
@@ -264,6 +273,13 @@ describe("the network of the agent tasks", () => {
     }
     expect(denies).toEqual([
       { ...deny, Condition: { Bool: { "aws:SecureTransport": "false" } } },
+      {
+        ...deny,
+        Sid: "ObjectsOnlyForTheBrokers",
+        Action: ["s3:GetObject*", "s3:PutObject"],
+        Resource: objectsArn,
+        Condition: { ArnNotEquals: { "aws:PrincipalArn": brokerArns } },
+      },
       {
         ...deny,
         Sid: "PresignedOnlyFromTheAgentSubnet",
@@ -307,13 +323,16 @@ describe("the network of the agent tasks", () => {
         AvailabilityZone: "us-east-1b",
       })
     expect(
-      customer.named(
+      customer.named<Association>(
         "AWS::EC2::SubnetRouteTableAssociation",
         "SandboxVaultSubnet",
       ).RouteTableId,
     ).toBe("rtb-private")
     expect(
-      aclEntries(customer.all("AWS::EC2::NetworkAclEntry"), true).slice(0, 2),
+      aclEntries(
+        customer.all<AclEntry>("AWS::EC2::NetworkAclEntry"),
+        true,
+      ).slice(0, 2),
     ).toEqual([
       [10, "allow", 6, "11.1.81.0/24", 14322, 14322],
       [100, "deny", -1, "11.1.0.0/16"],
@@ -351,7 +370,7 @@ describe("the services of the brokers", () => {
       Resources: Record<string, { Type: string; DependsOn?: string[] }>
     }
     const isolation = Object.keys(Resources).filter((id) =>
-      /^CtxPipeAgentSandboxNetwork(Subnet|Acl|S3Endpoint|TaskSecurityGroup)/.test(
+      /^CtxPipeAgentSandboxNetwork(Subnet|Acl|S3Endpoint|TaskSecurityGroup|ConfigBucket)/.test(
         id,
       ),
     )
@@ -366,6 +385,9 @@ describe("the services of the brokers", () => {
         "AWS::EC2::VPCEndpoint",
         "AWS::EC2::SecurityGroup",
         "AWS::EC2::SecurityGroupEgress",
+        "AWS::S3::Bucket",
+        "AWS::S3::BucketPolicy",
+        "Custom::S3AutoDeleteObjects",
       ]),
     )
     const brokers = Object.entries(Resources).filter(
@@ -391,7 +413,7 @@ describe("the rights of an agent broker", () => {
     }
     const taskArns = arn([`${ecsPrefix}task/`, { Ref: cluster.id }, "/*"])
     const requestTag = { "aws:RequestTag/ctxpipe:sandbox": "agent" }
-    const policy = named("AWS::IAM::Policy", "BackendDefaultPolicy")
+    const policy = named<WithPolicy>("AWS::IAM::Policy", "BackendDefaultPolicy")
     expect(policy.PolicyDocument.Statement).toEqual([
       {
         Sid: "AgentRunTask",

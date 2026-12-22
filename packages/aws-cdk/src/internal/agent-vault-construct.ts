@@ -219,7 +219,7 @@ export class AgentVaultConstruct extends Construct {
 }
 
 /** The ranges that Agent Vault refuses to dial unless its allowlist has them. */
-const PRIVATE_RANGES = [
+export const PRIVATE_RANGES = [
   "10.0.0.0/8",
   "172.16.0.0/12",
   "192.168.0.0/16",

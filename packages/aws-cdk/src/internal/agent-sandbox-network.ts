@@ -5,19 +5,11 @@ import * as s3 from "aws-cdk-lib/aws-s3"
 import * as cr from "aws-cdk-lib/custom-resources"
 import { Construct, DependencyGroup } from "constructs"
 
-import { AGENT_VAULT_PROXY_PORT } from "./agent-vault-construct"
+import { AGENT_VAULT_PROXY_PORT, PRIVATE_RANGES } from "./agent-vault-construct"
 import type {
   AgentSandboxNetworkConstructProps,
   AgentSandboxNetworkResources,
 } from "./contracts"
-
-/** The private and shared IPv4 ranges: peered VPCs, Transit Gateway, VPN. */
-const PRIVATE_RANGES = [
-  "10.0.0.0/8",
-  "172.16.0.0/12",
-  "192.168.0.0/16",
-  "100.64.0.0/10",
-]
 
 /**
  * The network of the agent tasks (ADR-082 decision 4). A session reaches two
@@ -136,6 +128,7 @@ export class AgentSandboxNetworkConstruct extends Construct {
       service: ec2.GatewayVpcEndpointAwsService.S3,
       subnets: [{ subnets: [subnet] }],
     })
+    const brokerArns = props.brokerRoles.map((role) => role.roleArn)
     // Without a policy, an endpoint passes each bucket of each account.
     s3Endpoint.addToPolicy(
       new iam.PolicyStatement({
@@ -149,9 +142,21 @@ export class AgentSandboxNetworkConstruct extends Construct {
             "aws:ResourceAccount": stack.account,
           },
           ArnEquals: {
-            "aws:PrincipalArn": props.brokerRoles.map((role) => role.roleArn),
+            "aws:PrincipalArn": brokerArns,
           },
         },
+      }),
+    )
+    // A config object holds the credentials of a session, so other roles of the
+    // account cannot read it. A presigned URL has the role of its broker.
+    configBucket.addToResourcePolicy(
+      new iam.PolicyStatement({
+        sid: "ObjectsOnlyForTheBrokers",
+        effect: iam.Effect.DENY,
+        principals: [new iam.AnyPrincipal()],
+        actions: ["s3:GetObject*", "s3:PutObject"],
+        resources: [configBucket.arnForObjects("*")],
+        conditions: { ArnNotEquals: { "aws:PrincipalArn": brokerArns } },
       }),
     )
     // A presigned URL works only from the agent subnet. The calls of the
@@ -213,8 +218,13 @@ export class AgentSandboxNetworkConstruct extends Construct {
       instanceSubnet,
       taskSecurityGroup,
       configBucket,
-      s3EndpointId: s3Endpoint.vpcEndpointId,
-      ready: new DependencyGroup(subnet, acl, s3Endpoint, taskSecurityGroup),
+      ready: new DependencyGroup(
+        subnet,
+        acl,
+        s3Endpoint,
+        taskSecurityGroup,
+        configBucket,
+      ),
     }
   }
 
