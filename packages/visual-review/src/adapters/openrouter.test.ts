@@ -107,11 +107,11 @@ describe("judgeWithOpenRouter", () => {
   test("sends the cached prefix, the story text, then the images as data URLs", async () => {
     server.use(reply(JSON.stringify(judgement)))
 
-    await judgeWithOpenRouter(story, "anthropic/claude-sonnet-5.5", env)
+    await judgeWithOpenRouter(story, "anthropic/claude-sonnet-5.6", env)
 
     const prompt = buildPrompt(story)
     expect(seen?.headers.get("authorization")).toBe("Bearer test-key")
-    expect(seen?.body.model).toBe("anthropic/claude-sonnet-5.5")
+    expect(seen?.body.model).toBe("anthropic/claude-sonnet-5.6")
     expect(seen?.body.messages).toEqual([
       {
         role: "user",
@@ -152,7 +152,7 @@ describe("judgeWithOpenRouter", () => {
           { role: "locator", path: join(directory, "small.png") },
         ],
       },
-      "anthropic/claude-sonnet-5.5",
+      "anthropic/claude-sonnet-5.6",
       env,
     )
 

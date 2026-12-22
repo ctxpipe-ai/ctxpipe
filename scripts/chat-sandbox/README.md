@@ -50,3 +50,11 @@ AgentCore runs each command as the image user. In the `agentcore` target,
 that user is root, because an ingest sandbox needs root to seal its inputs
 and to run its agent as another user (ADR-052). The backend runs each chat
 command as `node`. `tini` is PID 1 and reaps orphans; the shim runs as `node`.
+
+## Nitro target
+
+`docker build --target nitro scripts/chat-sandbox` builds the image of an
+agent session in a Nitro isolated task (ADR-082). `deploy.yaml` publishes it
+as `ghcr.io/ctxpipe-ai/chat-sandbox-nitro` and copies each main build to the
+production ECR, where hosted runs it. Its entry point is
+[`session-agent.mjs`](session-agent.mjs), as root under `tini`.

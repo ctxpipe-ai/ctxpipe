@@ -118,7 +118,7 @@ describe("the environment of Harbor", () => {
   it("gives the gateway a direct Anthropic key, and refuses the two kinds of key at a time", () => {
     const code = `from pathlib import Path
 from types import SimpleNamespace
-env = run.harbor_env(SimpleNamespace(out=Path("/runs/x")), {}, {}, {"mcp": False}, {"id": "anthropic/claude-sonnet-5-5", "pricesUsdPerMTok": {}, "runCapUsd": 1}, "r1", None)
+env = run.harbor_env(SimpleNamespace(out=Path("/runs/x")), {}, {}, {"mcp": False}, {"id": "anthropic/claude-sonnet-5-6", "pricesUsdPerMTok": {}, "runCapUsd": 1}, "r1", None)
 print(json.dumps([{k: v for k, v in env.items() if "KEY" in k or "TOKEN" in k or k in ("MODEL_GATEWAY_UPSTREAM", "MODEL_GATEWAY_AUTH_HEADER", "MODEL_GATEWAY_MODEL")}, record.panel_problem()]))`
     const direct = { ANTHROPIC_API_KEY: "direct-key" }
     expect(JSON.parse(python(code, direct).stdout)).toEqual([
@@ -127,7 +127,7 @@ print(json.dumps([{k: v for k, v in env.items() if "KEY" in k or "TOKEN" in k or
         MODEL_GATEWAY_UPSTREAM: "https://api.anthropic.com",
         MODEL_GATEWAY_KEY: "direct-key",
         MODEL_GATEWAY_AUTH_HEADER: "x-api-key",
-        MODEL_GATEWAY_MODEL: "claude-sonnet-5-5",
+        MODEL_GATEWAY_MODEL: "claude-sonnet-5-6",
       },
       expect.stringContaining("OPENROUTER_API_KEY"),
     ])

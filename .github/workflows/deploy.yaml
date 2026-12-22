@@ -318,7 +318,7 @@ jobs:
           for image in *; do
             digest="$(cat "$image")"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::$image holds no image digest" >&2; exit 1; }
-            if [[ ! "$image" =~ ^(backend|worker|ui|codesearch|chat-sandbox|chat-sandbox-agentcore|cost-telemetry|docs)$ ]]; then
+            if [[ ! "$image" =~ ^(backend|worker|ui|codesearch|chat-sandbox|chat-sandbox-agentcore|chat-sandbox-nitro|cost-telemetry|docs)$ ]]; then
               echo "::notice::$image is not on the ECR list of this job; it is not copied" >&2
               continue
             fi
@@ -447,6 +447,7 @@ jobs:
           production clickstack-otel-collector 2.43.1 docker.io/clickhouse/clickstack-otel-collector@sha256:a95e7c0e74c3e858d54ee348362b97d2c4ede38431d787ee864010d7700e971f
           production hyperdx 2.43.1 docker.io/hyperdx/hyperdx@sha256:a9db02b18730846726979a8a948f8439b21988f46a319a9114eae62e136414d9
           production mongo 7.0.45 docker.io/library/mongo@sha256:8bb4442761a63a8dda452744082cdac9644b429807eb977b42324a63cef59ca4
+          production postgres 17.12-alpine docker.io/library/postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
           production,preview agent-vault 0.40.2 docker.io/infisical/agent-vault@sha256:d09894c86c9b8df64ea37442ace9907dcdf82dabd2730b78b9e0c4c5e070e79a
           preview nginx 1.31.8-alpine docker.io/library/nginx@sha256:713fc2ebfd92e8217db451477182ee91944b123d2b1ee9fd5a8c6e91ca6c3a11
           preview node 24.22.3-alpine3.24 docker.io/library/node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5

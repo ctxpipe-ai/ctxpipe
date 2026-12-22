@@ -1488,6 +1488,245 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect((await rows()).map((row) => row.id)).not.toContain(ready?.id)
   })
 
+  describe("the events of the hosted watch", () => {
+    const stepsOf = (events: Array<Record<string, unknown>>, step: string) =>
+      events.filter((event) => event.step === step)
+
+    it("logs the start time of a pool task once, when it becomes ready", async () => {
+      const events = captureLogs()
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const [ready] = await readyRows()
+
+      const [admitted, ...more] = stepsOf(
+        events,
+        "agent-sandbox.pool-task-ready",
+      )
+      expect(more).toEqual([])
+      expect(admitted).toMatchObject({
+        taskKey: ready?.taskKey,
+        startMs: expect.any(Number),
+      })
+    })
+
+    it("logs one event for a claim that a task took at once", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const events = captureLogs()
+
+      await provider(fakeChannel()).create({})
+
+      expect(stepsOf(events, "agent-sandbox.claim")).toEqual([
+        expect.objectContaining({
+          outcome: "handed",
+          waited: false,
+          attempts: 1,
+          discards: [],
+          waitMs: expect.any(Number),
+          handoffMs: expect.any(Number),
+        }),
+      ])
+    })
+
+    it("logs the discard of a claim that timed out, with no URL", async () => {
+      vi.stubEnv("AGENT_SANDBOX_POOL_SIZE", "2")
+      await tickUntil(async () => (await readyRows()).length === 2)
+      for (const row of await readyRows())
+        objects.set(`${row.taskKey}/start`, "")
+      const events = captureLogs()
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() })
+      onMarkerHead = async () => {
+        vi.setSystemTime(Date.now() + 3 * 60_000 + 1000)
+        onMarkerHead = async () => undefined
+      }
+
+      await expect(provider(fakeChannel()).create({})).rejects.toThrow(
+        "No agent task became ready in time",
+      )
+
+      const [claim] = stepsOf(events, "agent-sandbox.claim")
+      expect(claim).toMatchObject({
+        outcome: "timed out",
+        attempts: 1,
+        discards: ["start marker"],
+      })
+      // The check of the start marker took the time, not the wait.
+      expect(claim?.handoffMs).toBeGreaterThan(3 * 60_000)
+      expect(claim?.waitMs).toBeLessThan(60_000)
+      expect(stepsOf(events, "agent-sandbox.task-stopped")).toEqual([
+        expect.objectContaining({
+          reason: "The pool task cannot serve a claim",
+        }),
+      ])
+      expect(JSON.stringify(events)).not.toMatch(/https?:\/\//)
+    })
+
+    it("logs the stop reason and the exit code of a pool task that ended before a session used it", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const [ready] = await readyRows()
+      const task = ecs.tasks.get(ready?.taskArn ?? "")
+      if (task) {
+        task.status = "STOPPED"
+        task.exitCode = 3
+      }
+      ecs.autoRun = false
+      const events = captureLogs()
+
+      await poolTick(nitroTarget())
+
+      expect(stepsOf(events, "agent-sandbox.pool-task-ended")).toEqual([
+        expect.objectContaining({
+          taskKey: ready?.taskKey,
+          state: "ready",
+          cause: "the task does not run",
+          stoppedReason: describeExit3.tasks[0]?.stoppedReason,
+          exitCode: 3,
+        }),
+      ])
+      expect(stepsOf(events, "agent-sandbox.task-stopped")).toEqual([
+        expect.objectContaining({
+          taskArn: ready?.taskArn,
+          reason: "The pool task does not run",
+        }),
+      ])
+    })
+
+    it("logs the claim wait of a claim that finds no task in 3 minutes", async () => {
+      const events = captureLogs()
+      const start = Date.now()
+      vi.useFakeTimers({ toFake: ["Date"], now: start })
+      const create = provider(fakeChannel()).create({})
+      const failed = expect(create).rejects.toThrow(
+        "No agent task became ready in time",
+      )
+      await vi.waitFor(async () => {
+        const waits = await getSystemDb().execute(
+          sql`select id from agent_sandbox_waits`,
+        )
+        expect(waits.rows).toHaveLength(1)
+      })
+      vi.setSystemTime(start + 3 * 60_000 + 1000)
+      await failed
+
+      expect(stepsOf(events, "agent-sandbox.claim")).toEqual([
+        expect.objectContaining({
+          outcome: "timed out",
+          reason: "wait for a task",
+          waited: true,
+          waitMs: expect.any(Number),
+          handoffMs: 0,
+          attempts: 0,
+        }),
+      ])
+      expect(stepsOf(events, "agent-sandbox.claim")[0]?.waitMs).toBeGreaterThan(
+        3 * 60_000,
+      )
+    })
+
+    it("logs the step of a handoff that failed, and the stop of its task, with no URL", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const [ready] = await readyRows()
+      // Another party wrote the config first.
+      objects.set(`${ready?.taskKey}/config.json`, "{}")
+      const task = ecs.tasks.get(ready?.taskArn ?? "")
+      if (task) task.paused = true
+      const events = captureLogs()
+
+      await expect(provider(fakeChannel()).create({})).rejects.toThrow()
+
+      expect(stepsOf(events, "agent-sandbox.claim")).toEqual([
+        expect.objectContaining({
+          outcome: "failed",
+          reason: "config write",
+          attempts: 1,
+        }),
+      ])
+      expect(stepsOf(events, "agent-sandbox.task-stopped")).toEqual([
+        expect.objectContaining({
+          taskArn: ready?.taskArn,
+          reason: "The agent session ended",
+        }),
+      ])
+      expect(
+        JSON.stringify(stepsOf(events, "agent-sandbox.claim")),
+      ).not.toMatch(/https?:\/\//)
+    })
+
+    it("logs a lookup with no answer at the handoff deadline as that, not as a planted start marker", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const events = captureLogs()
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() })
+      markerHeadErrors = 1
+      onMarkerHead = async () => {
+        vi.setSystemTime(Date.now() + 3 * 60_000 + 1000)
+      }
+
+      await expect(provider(fakeChannel()).create({})).rejects.toThrow()
+
+      expect(stepsOf(events, "agent-sandbox.claim")).toEqual([
+        expect.objectContaining({ discards: ["handoff deadline"] }),
+      ])
+      expect(stepsOf(events, "agent.sandbox.start_marker_taken")).toEqual([])
+    })
+
+    it("logs the stop of the task of a session that ends", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const handle = await provider(fakeChannel()).create({})
+      const taskArn = (await claimedRow(handle.id))?.taskArn
+      const events = captureLogs()
+
+      await handle.destroy()
+
+      expect(stepsOf(events, "agent-sandbox.task-stopped")).toEqual([
+        expect.objectContaining({ taskArn, reason: "The agent session ended" }),
+      ])
+    })
+
+    it("logs the exit code of a pool task that stopped before its claim", async () => {
+      await tickUntil(async () => (await readyRows()).length === 1)
+      const [ready] = await readyRows()
+      const task = ecs.tasks.get(ready?.taskArn ?? "")
+      if (task) {
+        task.status = "STOPPED"
+        task.exitCode = 3
+      }
+      const events = captureLogs()
+
+      await withPoolLoop(() => provider(fakeChannel()).create({}))
+
+      expect(stepsOf(events, "agent-sandbox.pool-task-ended")).toEqual([
+        expect.objectContaining({ taskKey: ready?.taskKey, exitCode: 3 }),
+      ])
+    })
+
+    it("logs a starting pool task that the sweep deletes at its start limit", async () => {
+      ecs.autoRun = false
+      await poolTick(nitroTarget())
+      const [starting] = await rows()
+      await getSystemDb()
+        .update(agentSandboxPoolTasks)
+        .set({ startedAt: new Date(Date.now() - 60 * 60_000) })
+        .where(eq(agentSandboxPoolTasks.id, starting?.id ?? ""))
+      const events = captureLogs()
+
+      await sweepAgentTasks(nitroTarget(), {
+        channel: fakeChannel(),
+        vaultAccess,
+      })
+
+      expect(stepsOf(events, "agent-sandbox.pool-task-ended")).toEqual([
+        expect.objectContaining({
+          taskKey: starting?.taskKey,
+          state: "starting",
+          cause: "the task did not start in time",
+        }),
+      ])
+      expect(stepsOf(events, "agent-sandbox.task-stopped")).toEqual([
+        expect.objectContaining({
+          reason: "The pool task did not start in time",
+        }),
+      ])
+    })
+  })
+
   describe("the lifecycle sweep", () => {
     it("stops each agent task with no pool row after a minute, but not a task that just started", async () => {
       ecs.autoRun = false

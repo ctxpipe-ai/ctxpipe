@@ -81,7 +81,7 @@ beforeEach(() => {
   write("runs/batch/configs/one.json", {
     agents: [
       {
-        model_name: "anthropic/claude-sonnet-5-5",
+        model_name: "anthropic/claude-sonnet-5-6",
         kwargs: { version: "2.1.332", max_turns: 40, max_budget_usd: "1.00" },
       },
     ],

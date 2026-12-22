@@ -59,7 +59,7 @@ import {
   type Verdict,
 } from "./verdict.ts"
 
-const defaultModel = "anthropic/claude-sonnet-5.5"
+const defaultModel = "anthropic/claude-sonnet-5.6"
 
 // The cost that a model call with no `usage.cost` in its reply counts for in
 // `--budget-usd`. It is above the cost of one call of the default model with
