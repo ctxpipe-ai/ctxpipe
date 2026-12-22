@@ -9,7 +9,6 @@ import { normalizeValidityBound } from "./hydrate-phases.js"
 import { type HydrateClaim, sourcePathOf } from "./hydrate.js"
 import {
   githubMirrorRepository,
-  mirrorUnitKind,
   WORKSPACE_LINK_SCHEME,
 } from "./mirror-units.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
@@ -234,7 +233,7 @@ export function pullRequestFileChanges(
   // a file of the mirror folder of that repository is one.
   if (
     !pull ||
-    mirrorUnitKind(path) !== "PullRequest" ||
+    !/^github\/pulls\/.*\/\d+--\d+\.md$/.test(path) ||
     githubMirrorRepository(path) !== pull.repositoryUrl
   )
     return []

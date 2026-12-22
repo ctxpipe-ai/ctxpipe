@@ -279,13 +279,13 @@ describe("parseKnowledgeFile", () => {
   })
 
   it("takes file changes only from the mirror file of a pull request of the same repository", () => {
-    const changesAt = (path: string) => {
+    const changesAt = (path: string, repository = "acme/shop") => {
       const parsed = parse(
         path,
         `---\n${stringify({
           kind: "PullRequest",
           type: "pull_request",
-          repository: "acme/shop",
+          repository,
           merged: true,
           mergedAt: "2026-01-02T00:00:00Z",
           files: [{ path: "a.ts", status: "modified" }],
@@ -301,7 +301,15 @@ describe("parseKnowledgeFile", () => {
       "github/pulls/acme/web/1--1.md",
       "github/pulls/acme/shop/notes/1--1.md",
       "github/issues/acme/shop/1.md",
+      "github/pulls/acme/shop/notes.md",
+      // The normalization of a URL drops these parts of a name.
+      "github/pulls/acme/shop#notes/1--1.md",
+      "github/pulls/acme/shop?notes/1--1.md",
+      "github/pulls/acme/shop.git/1--1.md",
     ])
       expect(changesAt(path), path).toBe(0)
+    expect(
+      changesAt("github/pulls/acme/shop.git/1--1.md", "acme/shop.git"),
+    ).toBe(0)
   })
 })
