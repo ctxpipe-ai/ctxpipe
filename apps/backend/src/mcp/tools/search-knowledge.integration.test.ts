@@ -647,6 +647,12 @@ Fixes #32.`,
       `${Array.from({ length: 25 }, (_, i) => `## Part ${i}\n\nThis is a path: builds/31.`).join("\n\n")}\n\n## End\n\nThe limit waits for acme/api#31.`,
       "The limit waits for acme/api#31.",
     ],
+    [
+      "a text under a heading of 20,000 characters: none",
+      githubItem("acme/api", 31, "Target"),
+      `## ${"long ".repeat(4_000)}\n\nThe limit waits for acme/api#31.`,
+      undefined,
+    ],
   ])("finds the reason for %s", async (_, target, body, reason) => {
     await seedPlaneFiles(workspaceId, {
       ...target,

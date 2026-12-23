@@ -632,7 +632,8 @@ export type KnowledgeStore = {
    * The chunks that hold one of the `texts` of a ref, in any case and not
    * before a digit, for each of `refs`: its chunk `ordinal`, then the first
    * others of its document, at most 20 for each ref and 300 in all. A ref
-   * with no text gives no chunk. The read has the server limits of a search,
+   * with no text gives no chunk. A chunk over 16 KiB does not come: its
+   * section is at most 2,048 characters, but its headings have no limit. The read has the server limits of a search,
    * and it stops when `signal` aborts.
    */
   readChunksWithText(
@@ -843,43 +844,45 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
       readOpenings(client, scope, refs, signal),
     readChunksWithText: async (scope, refs, signal) => {
       const chunks = refs.map((): string[] => [])
-      const parts = refs.flatMap(({ texts, ...ref }, index) =>
-        texts.map((text) => ({ ...ref, index, text })),
+      // One part for each text; the texts of one ref have its `refIndex`.
+      const parts = refs.flatMap(({ texts, ...ref }, refIndex) =>
+        texts.map((text) => ({ ...ref, refIndex, text })),
       )
       if (parts.length === 0) return chunks
-      const rows = await selectIn<{ index: number; text: string }>(
+      const rows = await selectIn<{ refIndex: number; text: string }>(
         client,
         scope,
         "chunks_with_text",
         `WITH tree_view AS (${treeView(scope)})
-         SELECT index, text
+         SELECT ref_index AS refIndex, text
          FROM chunks
-         ARRAY JOIN arrayDistinct(arrayMap(n -> {indexes:Array(UInt32)}[n],
+         ARRAY JOIN arrayDistinct(arrayMap(n -> {refIndexes:Array(UInt32)}[n],
            arrayFilter(n -> {workspaces:Array(String)}[n] = workspace_id
                AND {docs:Array(String)}[n] = doc_key
                AND positionCaseInsensitive(text, {texts:Array(String)}[n]) > 0
                AND match(text, concat('(?i)\\\\Q', {texts:Array(String)}[n],
                  '\\\\E([^0-9]|$)')),
-             range(1, length({docs:Array(String)}) + 1)))) AS index
-         WHERE ${inWorkspaces}
+             range(1, length({docs:Array(String)}) + 1)))) AS ref_index
+         WHERE ${inWorkspaces} AND length(text) <= 16384
            AND (workspace_id, doc_key, version) IN (
              SELECT workspace_id, doc_key, version FROM tree_view
              WHERE kind = 'file'
                AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))})
-         ORDER BY index, ordinal != {ordinals:Array(UInt32)}[index + 1], ordinal
-         LIMIT 20 BY index
+         ORDER BY ref_index,
+           ordinal != {ordinals:Array(UInt32)}[ref_index + 1], ordinal
+         LIMIT 20 BY ref_index
          LIMIT 300`,
         {
           refs: refTuples(parts),
           ordinals: refs.map(({ ordinal }) => ordinal),
           workspaces: parts.map(({ workspaceId }) => workspaceId),
           docs: parts.map(({ docKey }) => docKey),
-          indexes: parts.map(({ index }) => index),
+          refIndexes: parts.map(({ refIndex }) => refIndex),
           texts: parts.map(({ text }) => text),
         },
         { settings: SEARCH_SETTINGS, signal },
       )
-      for (const { index, text } of rows) chunks[index]?.push(text)
+      for (const { refIndex, text } of rows) chunks[refIndex]?.push(text)
       return chunks
     },
     readEvidence: (scope, refs, vector, chunksPerDocument) =>

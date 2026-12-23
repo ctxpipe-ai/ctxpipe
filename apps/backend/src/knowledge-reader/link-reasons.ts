@@ -42,9 +42,6 @@ export type LinkingUnit = {
 /** The most characters of a reason. */
 const REASON_CHARACTERS = 200
 
-/** The time to look for sentences in one call: the parse blocks the process. */
-const PARSE_MS = 150
-
 /** A private character on each side of a reference or a URL in a text. */
 const EDGE = "\uE000"
 
@@ -54,7 +51,7 @@ const HERE = "\uE001"
 /**
  * The linked items of each of `units`, each with its reason when a text says
  * one. The reasons are an extra: a read that fails or takes more than 1 s
- * gives the items without them, and so does the end of {@link PARSE_MS}.
+ * gives the items without them, and so does a parse of more than 150 ms.
  */
 export async function withReasons(
   scope: KnowledgeReadScope,
@@ -89,8 +86,10 @@ export async function withReasons(
       errorType: readErrorType(error),
     })
   }
-  const end = performance.now() + PARSE_MS
+  // The parse blocks the process, so it has its own limit.
+  const end = performance.now() + 150
   const items = links.map(({ workspaceId, item, from, to }, index) => {
+    if (performance.now() > end) return item
     const targets = new Set(item.targets)
     const source: Source = {
       path: from.path,

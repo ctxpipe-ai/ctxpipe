@@ -245,7 +245,7 @@ function proseOf(text: string): string {
 function githubReferences(
   text: string,
   repository: string | null,
-): TextReference[] {
+): Iterable<TextReference> {
   if (!/#[1-9]|GH-[1-9]/.test(text)) return []
   return githubReferencesOf(proseOf(text), repository)
 }
@@ -257,39 +257,37 @@ type TextReference = { index: number; text: string; key: string }
  * The GitHub cross-references of `prose`, a text with no code and no link
  * (see `githubReferences`).
  */
-function githubReferencesOf(
+function* githubReferencesOf(
   prose: string,
   repository: string | null,
-): TextReference[] {
-  const found: TextReference[] = []
-  const add = (match: RegExpExecArray, repo: string, number: string) => {
+): Generator<TextReference> {
+  const reference = (match: RegExpExecArray, repo: string, number: string) => {
     const key = githubIssueOrPullDedupKey(
       `https://github.com/${repo}/issues/${number}`,
     )
-    if (key) found.push({ index: match.index, text: match[0], key })
+    return key ? [{ index: match.index, text: match[0], key }] : []
   }
   for (const match of prose.matchAll(
     /(?<![\w./-])([A-Za-z0-9][\w.-]*\/[\w.-]+)#([1-9]\d*)(?!\w)/g,
   ))
-    add(match, match[1] ?? "", match[2] ?? "")
-  if (repository)
-    for (const match of [
-      ...prose.matchAll(/(?<![\w&#./-])#([1-9]\d*)(?!\w)/g),
-      ...prose.matchAll(/(?<![\w-])GH-([1-9]\d*)(?![\w-])/g),
-    ])
-      add(match, repository, match[1] ?? "")
-  return found
+    yield* reference(match, match[1] ?? "", match[2] ?? "")
+  if (!repository) return
+  for (const match of prose.matchAll(/(?<![\w&#./-])#([1-9]\d*)(?!\w)/g))
+    yield* reference(match, repository, match[1] ?? "")
+  for (const match of prose.matchAll(/(?<![\w-])GH-([1-9]\d*)(?![\w-])/g))
+    yield* reference(match, repository, match[1] ?? "")
 }
 
 /**
  * The Linear identifiers of a text. A file names no Linear team, so each
- * identifier in capitals is a key.
+ * identifier in capitals is a key. A large file can hold millions of them,
+ * so they come one at a time.
  */
-function linearReferencesOf(text: string): TextReference[] {
-  return [...text.matchAll(/\b[A-Z][A-Z0-9]{0,9}-\d+\b/g)].flatMap((match) => {
+function* linearReferencesOf(text: string): Generator<TextReference> {
+  for (const match of text.matchAll(/\b[A-Z][A-Z0-9]{0,9}-\d+\b/g)) {
     const key = linearIssueKey(match[0])
-    return key ? [{ index: match.index, text: match[0], key }] : []
-  })
+    if (key) yield { index: match.index, text: match[0], key }
+  }
 }
 
 /**
