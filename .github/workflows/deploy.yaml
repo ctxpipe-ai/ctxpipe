@@ -220,7 +220,7 @@ jobs:
       REUSE: ${{ fromJSON(needs.image_plan.outputs.reuse)[matrix.image] }}
     steps:
       # Each architecture by its exact name: a pattern such as
-      # `digest-chat-sandbox-*` also matches `digest-chat-sandbox-agentcore-*`.
+      # `digest-chat-sandbox-*` also matches `digest-chat-sandbox-nitro-*`.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.REUSE == ''
         with:
@@ -318,7 +318,7 @@ jobs:
           for image in *; do
             digest="$(cat "$image")"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::$image holds no image digest" >&2; exit 1; }
-            if [[ ! "$image" =~ ^(backend|worker|ui|codesearch|chat-sandbox|chat-sandbox-agentcore|chat-sandbox-nitro|cost-telemetry|docs)$ ]]; then
+            if [[ ! "$image" =~ ^(backend|worker|ui|codesearch|chat-sandbox|chat-sandbox-nitro|cost-telemetry|docs)$ ]]; then
               echo "::notice::$image is not on the ECR list of this job; it is not copied" >&2
               continue
             fi
