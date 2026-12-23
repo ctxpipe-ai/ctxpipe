@@ -307,7 +307,7 @@ function* githubReferences(
  * name of a chat topic. A destination that is an item itself gives the only
  * link: a path, a URL with a key, and the page of an item with the same
  * number in another tracker (`[Bug #12](https://bugs.example.com/?id=12)`).
- * The last part of the path or a query value identifies such a page. Another
+ * The last part of the path or the query value `id` identifies it. Another
  * number in the URL does not, for example the channel of a chat topic.
  */
 export function labelRule(
@@ -322,9 +322,11 @@ export function labelRule(
   )
     return () => false
   const { pathname, searchParams } = new URL(destination)
-  const ids = new Set(searchParams.values())
-  ids.add(pathname.split("/").filter(Boolean).at(-1) ?? "")
-  return (reference) => !ids.has(reference.replace(/^.*\D/, ""))
+  const ids = [
+    pathname.split("/").filter(Boolean).at(-1),
+    searchParams.get("id"),
+  ]
+  return (reference) => !ids.includes(reference.replace(/^.*\D/, ""))
 }
 
 /** A reference in a text or in the label of a link, not a URL. */

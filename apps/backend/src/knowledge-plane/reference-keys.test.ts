@@ -390,7 +390,7 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
       body: [
         "As suggested at [#design > Add a filter #34 @ 💬](https://chat.example.com/#narrow/channel/101-design/topic/Add.20a.20filter.20.2334/near/21),",
         "and in [**GH-35** and `#36`](https://chat.example.com/#narrow/topic/x) and [zulip/zulip#37](http://forum.example.com/t/x).",
-        "Also [#38 and its friends]( https://chat.example.com/#narrow/channel/38/topic/x), and [#39][topic].",
+        "Also [#38 and its friends]( https://chat.example.com/#narrow/channel/38/topic/x), and [#39][topic], and [#41](https://chat.example.com/?channel=41).",
         `A long name: [#40 ${"word ".repeat(100)}](https://chat.example.com/a).`,
         "The channel [#design](https://chat.example.com/#narrow/channel/101-design) and the issue [#5](https://chat.example.com/a).",
         "",
@@ -403,6 +403,7 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
       "ghn:acme/shop#38",
       "ghn:acme/shop#39",
       "ghn:acme/shop#40",
+      "ghn:acme/shop#41",
       "ghn:zulip/zulip#37",
     ])
   })
