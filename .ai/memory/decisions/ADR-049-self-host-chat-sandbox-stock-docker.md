@@ -1,6 +1,6 @@
 # ADR-049: Self-host chat sandboxes: stock Docker on DinD and an EC2 host
 
-**Status:** Accepted (amended 2026-11-10 for AgentCore, see the end; [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) replaces that amendment, and CTX-2094 deleted its code) | **Date:** 2026-10-05 (credentials: 2026-10-08) | **Tags:** sandbox, self-host, docker, compose, aws-cdk, security
+**Status:** Accepted for Docker Compose; the AWS CDK part is superseded by [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) decision 14 (2026-12-22, see the end), and ADR-082 also replaces the AgentCore amendment of 2026-11-10, whose code CTX-2094 deleted | **Date:** 2026-10-05 (credentials: 2026-10-08) | **Tags:** sandbox, self-host, docker, compose, aws-cdk, security
 
 ## Context
 
@@ -27,6 +27,8 @@ Earlier PR 280 work had a custom sandbox runner for Compose. It was Docker-in-Do
 
 ### AWS CDK
 
+Superseded on 2026-12-22 by [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) decision 14. This section is history: no version on npm had the host.
+
 - `CtxPipe` always creates `SandboxHostConstruct` (`packages/aws-cdk/src/internal/sandbox-host-construct.ts`). There is no opt-out, because the sandbox is a safety feature.
 - The host is one instance in an Auto Scaling group, so a failed host is replaced. It runs Amazon Linux 2023 on Graviton (arm64). `size` selects `t4g.medium`, `t4g.large`, or `t4g.xlarge`. The optional props `sandboxHost.instanceType` (Graviton only) and `sandboxHost.dockerVolumeSizeGiB` change the size. There are no new required props, so the release is a minor (ticket 09).
 - A gp3 volume holds `/var/lib/docker`. The volume is deleted with the instance, because sandboxes are disposable.
@@ -42,7 +44,7 @@ Earlier PR 280 work had a custom sandbox runner for Compose. It was Docker-in-Do
 
 ### Network policy
 
-- One policy applies to Compose and AWS. The details are in the [chat sandbox network policy](<../../../apps/docs/content/docs/self-hosting/(getting-started)/architecture.mdx#chat-sandbox-network-policy>).
+- One policy applies to Compose and AWS. The details are in the [sandbox network policy](<../../../apps/docs/content/docs/self-hosting/(getting-started)/architecture.mdx#sandbox-network-policy>).
 - The root cause of data-store exposure was published ports. Docker routes to published ports from other networks, so Compose publishes no data store in any profile. On AWS, security groups admit only the app.
 - One added rule blocks instance metadata (`169.254.169.254`). The CDK host also blocks traffic to the host itself.
 
@@ -116,3 +118,11 @@ CTO decision, 2026-11-21: set the highest possible limit on the gate, so that it
 - The same tier limits the anonymous API endpoints (login, registration, password reset). Only the backend and the worker reach the API on AWS. Local containers reach it in host dev. The guard of the login is the random owner password.
 - Rejected: a change to Agent Vault that keys the gate by the address and the vault name. ctxpipe uses Agent Vault and does not contribute to it.
 - Leftover: one shared Agent Vault task, and the global tier is the shared ceiling of all sandboxes.
+
+## Amendment 2026-12-22: AWS CDK runs its sandboxes on Nitro
+
+CTO decision, 2026-12-22: `@ctxpipe/aws-cdk` runs the agent sandboxes on Nitro isolated tasks from 4.0.0. [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) decision 14 gives the design.
+
+- These parts of this ADR are history: the "AWS CDK" section, and each statement about the CDK host, `DOCKER-USER` rules, the host TLS secrets, `sandboxHost` and `sandboxHostAlarms`.
+- Docker Compose keeps this ADR: stock Docker in `dind`, one network policy, and Agent Vault for the credentials.
+- The product rules differ. Docker Compose keeps chat without a GitHub connection, private git servers, and a chat vault that forwards a host with no rule. AWS has the rules of hosted, which permit none of the three.

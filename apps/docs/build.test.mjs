@@ -31,7 +31,7 @@ test("the production docs expose search results and readable agent guides", asyn
   for (const [term, path] of [
     ["digest", "/docs/local-memory/capture"],
     ["AWS", "/docs/self-hosting/deployment/aws"],
-    ["sandboxHost", "/docs/self-hosting/deployment/aws-reference"],
+    ["agentPoolSize", "/docs/self-hosting/deployment/aws-reference"],
   ]) {
     const response = await fetch(`${origin}/api/search?query=${term}`)
     assert.equal(response.status, 200)

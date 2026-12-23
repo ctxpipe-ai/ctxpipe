@@ -87,8 +87,8 @@ const systemNetwork: CallbackNetwork = {
  * The local address this process reaches the Docker daemon's host from.
  * Undefined when that is a loopback address: the daemon runs on this machine,
  * and its sandboxes use the provider's local defaults (`host.docker.internal`).
- * A daemon name that does not resolve or route yet (an AWS sandbox host being
- * replaced) fails the turn until it does.
+ * A daemon name that does not resolve or route yet (a Docker host that is
+ * being replaced) fails the turn until it does.
  */
 async function localAddressTowards(
   host: string,

@@ -637,8 +637,8 @@ describe("the Docker ingest sandbox has closed egress", () => {
     "reaches only the model proxy, the tool bridge and Git fetch; destroy deletes the vault and always revokes the token",
     { timeout: 300_000 },
     async () => {
-      // The AWS sandbox host (DOCKER-USER rules) and DinD (the mangle rules
-      // of scripts/sandbox-dind/entrypoint.sh) drop each direct connection.
+      // DinD drops each direct connection (the mangle rules of
+      // scripts/sandbox-dind/entrypoint.sh).
       // Here the provider moves the sandbox to an internal network that
       // reaches only the proxy port, which has the same effect.
       await withAgentVault({ image, closed: true }, (fixture) =>
@@ -659,8 +659,7 @@ describe("the Docker ingest sandbox has closed egress", () => {
     async () => {
       // The upstream has a private address on the test network, and the
       // fixture puts it in AGENT_VAULT_NETWORK_ALLOWLIST. An operator does the
-      // same for a private git server: the Compose variable, or
-      // `sandboxHost.agentVaultNetworkAllowlist` on AWS CDK.
+      // same for a private git server with the Compose variable.
       await withAgentVault({ image, closed: true }, async (fixture) => {
         gitToken = fixture.gitToken
         const base = `http://${fixture.upstream}:8080`

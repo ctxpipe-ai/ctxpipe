@@ -19,6 +19,7 @@ import {
   isIpv4Cidr,
   isPlainHttpsUrl,
   profileName,
+  readAppConfig,
   sizes,
   vpcIdPattern,
   writeAppConfig,
@@ -154,6 +155,15 @@ export async function initApp(
       `The folder ${dir} is not empty and holds no ${appConfigFile}. Give another --dir.`,
     )
 
+  let written: AwsAppConfig | undefined
+  try {
+    written = readAppConfig(dir)
+  } catch (error) {
+    throw new UsageError(
+      `${(error as Error).message}. Correct the file, or delete it when no stack is deployed from this folder.`,
+    )
+  }
+
   const checks: CheckResult[] = []
   const profile = flags.profile
   const region =
@@ -187,6 +197,7 @@ export async function initApp(
       flags.vpcId,
       privateSubnetIds,
       stackName,
+      written?.network,
     ).catch((err: unknown) => ({
       check: awsErrorCheck(err, profile, "network.vpc", "Reading the VPC"),
       network: undefined,
