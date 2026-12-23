@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { listVitest } from "../checks/lanes.mjs"
+import { listChecks } from "../checks/families.mjs"
 import { prepare } from "../checks/prerequisites.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
@@ -60,7 +60,9 @@ test("ci.yaml reads the previous release ref from the pins file", () => {
 })
 
 test("every check that needs a pinned service lists the pins file", async () => {
-  const checks = await listVitest()
+  const checks = (await listChecks()).checks.filter(
+    (check) => check.family === "vitest",
+  )
   const pinned = checks.filter((check) =>
     check.prerequisites?.some((name) =>
       ["postgres", "previous-release", "contract-images"].includes(name),
@@ -81,8 +83,10 @@ test("every check that needs a pinned service lists the pins file", async () => 
   assert.ok(pinned.length > 0)
   for (const check of pinned) {
     assert.ok(check.inputs.includes("scripts/ci/service-pins.json"), check.id)
-    assert.ok(
+    // A stochastic check has no key, so it gets no files of its prerequisites.
+    assert.equal(
       check.inputs.includes("scripts/checks/prerequisites.mjs"),
+      !check.stochastic,
       check.id,
     )
   }

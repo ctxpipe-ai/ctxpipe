@@ -330,10 +330,8 @@ async function converterFixture(platform = "darwin", installed = false) {
     join(dir, "scripts/ci/service-pins.json"),
   )
   const folder = join(dir, "apps/backend/converter")
-  mkdirSync(join(folder, "src"), { recursive: true })
   mkdirSync(join(folder, "target/release"), { recursive: true })
   writeFileSync(join(folder, "Dockerfile.checks"), "FROM scratch\n")
-  writeFileSync(join(folder, "src/main.rs"), "fn main() {}\n")
   mkdirSync(join(dir, "bin"))
   const calls = join(dir, "calls")
   const fake = (name, body) =>
@@ -356,7 +354,9 @@ chmod +x target/release/ctxpipe-convert`,
   context) echo unix:///fake.sock ;;
   build) while [ "$1" != --iidfile ]; do shift; done
     printf 'sha256:%s' "$(grep -c '^docker build' '${calls}')" > "$2" ;;
-  run) echo ready; cat; echo "ended" >> '${calls}' ;;
+  run) while [ "$1" != --name ]; do shift; done
+    printf 'id-of-%s' "$2" > "$4"
+    echo ready; cat; echo "ended" >> '${calls}' ;;
   exec) echo "$DOCKER_HOST linux $3 $5" ;;
 esac`,
     )
@@ -384,8 +384,6 @@ syncBuiltinESMExports()`)}`
     delete env[name]
   return {
     dir,
-    folder,
-    env,
     docker,
     calls: () =>
       existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [],
@@ -428,7 +426,7 @@ console.log(JSON.stringify({ converter, shared: process.env.CTXPIPE_CONVERT_TMP,
     assert.equal(result.status, 0, result.stderr)
     const { converter, shared, start, built } = JSON.parse(result.stdout)
     const name = converter.split("/").at(-2)
-    assert.equal(start, `unix:///fake.sock linux ${name} --format\n`)
+    assert.equal(start, `unix:///fake.sock linux id-of-${name} --format\n`)
     assert.equal(built, "1")
     const calls = fixture.calls()
     assert.ok(!calls.some((call) => call.startsWith("cargo")), calls.join("\n"))
@@ -439,7 +437,8 @@ console.log(JSON.stringify({ converter, shared: process.env.CTXPIPE_CONVERT_TMP,
     // limit of the converter.
     assert.match(run, /--cpuset-cpus 0-3 /)
     assert.match(run, /--network none /)
-    assert.match(run, /--user 65534:65534 /)
+    // The user of the host, who owns the shared folder.
+    assert.ok(run.includes(`--user ${process.getuid()}:${process.getgid()} `))
     // One folder of this run in the checkout, at the same path, and nothing
     // else. The script is not in it.
     assert.equal(shared, join(fixture.dir, ".ci-results", name))
@@ -472,8 +471,8 @@ console.log(JSON.stringify([start(first), start(process.env.CTXPIPE_CONVERT)]))`
     )
     assert.equal(result.status, 0, result.stderr)
     const [first, second] = JSON.parse(result.stdout)
-    assert.match(first, /linux ctxpipe-test-converter-/)
-    assert.match(second, /linux ctxpipe-test-converter-/)
+    assert.match(first, /linux id-of-ctxpipe-test-converter-/)
+    assert.match(second, /linux id-of-ctxpipe-test-converter-/)
     assert.notEqual(first, second)
   } finally {
     fixture.remove()

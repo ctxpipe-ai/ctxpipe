@@ -92,6 +92,7 @@ async function startContainer() {
   // `cat` ends when this process ends, for any reason, because its stdin
   // ends. Then Docker removes the container. While it runs, the disk cleanup
   // of another run cannot remove the image.
+  const containerId = join(scripts, "container")
   const container = spawn(
     "docker",
     [
@@ -102,6 +103,8 @@ async function startContainer() {
       "never",
       "--name",
       name,
+      "--cidfile",
+      containerId,
       "--label",
       `ai.ctxpipe.test=${process.env.CTXPIPE_TEST_OWNER || `${hostname()}/${process.pid}`}`,
       // The converter starts a thread for each CPU that it sees, and with glibc
@@ -116,8 +119,9 @@ async function startContainer() {
       "ALL",
       "--security-opt",
       "no-new-privileges",
+      // The user of the host, who owns the shared folder.
       "--user",
-      "65534:65534",
+      `${process.getuid()}:${process.getgid()}`,
       ...["/tmp", "/var/folders"].flatMap((path) => [
         "--tmpfs",
         `${path}:mode=1777`,
@@ -143,7 +147,7 @@ async function startContainer() {
     )
   })
   // The backend starts the converter with no environment, so the script names
-  // the program and the address of Docker.
+  // the program, the address of Docker and the id of the container.
   const docker = quiet("/bin/sh", ["-c", "command -v docker"], fix)
   const address = quiet(
     "docker",
@@ -154,7 +158,7 @@ async function startContainer() {
   writeFileSync(
     script,
     `#!/bin/sh
-DOCKER_HOST=${quote(address)} exec ${quote(docker)} exec --interactive ${name} ctxpipe-convert "$@"
+DOCKER_HOST=${quote(address)} exec ${quote(docker)} exec --interactive ${readFileSync(containerId, "utf8")} ctxpipe-convert "$@"
 `,
   )
   chmodSync(script, 0o555)

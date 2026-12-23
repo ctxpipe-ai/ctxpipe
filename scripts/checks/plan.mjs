@@ -306,7 +306,6 @@ export const familyDefinitions = {
   vitest: [
     "scripts/checks/lanes.mjs",
     "scripts/checks/log.mjs",
-    "scripts/checks/prerequisites.mjs",
     "scripts/checks/trace.mjs",
   ],
   storybook: [
