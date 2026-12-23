@@ -361,6 +361,11 @@ export type FrontierRelation = {
    * the read weighs that one by its key (ADR-066 decision 5).
    */
   statedConfidence: number
+  /**
+   * The targets that the file states for the relation: a document key, or a
+   * reference key with {@link REFERENCE_TARGET_PREFIX}.
+   */
+  targets: string[]
   neighbor: KnowledgeDocument
 }
 
@@ -624,15 +629,16 @@ export type KnowledgeStore = {
     signal: AbortSignal,
   ): Promise<Map<string, ChunkLines>>
   /**
-   * The chunks of the documents of `refs` that hold the text `text` of their
-   * ref, in order: at most 20 of each document. The read has the server
-   * limits of a search, and it stops when `signal` aborts.
+   * The chunks that hold one of the `texts` of a ref, in any case and not
+   * before a digit, for each of `refs`: the first 20 of its document. The
+   * read has the server limits of a search, and it stops when `signal`
+   * aborts.
    */
   readChunksWithText(
     scope: KnowledgeReadScope,
-    refs: (DocumentRef & { text: string })[],
+    refs: (DocumentRef & { texts: string[] })[],
     signal: AbortSignal,
-  ): Promise<(DocumentRef & { text: string })[]>
+  ): Promise<string[][]>
   /** The documents `refs` with their chunks closest to `vector`. */
   readEvidence(
     scope: KnowledgeReadScope,
@@ -834,35 +840,45 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
       ),
     readOpenings: (scope, refs, signal) =>
       readOpenings(client, scope, refs, signal),
-    readChunksWithText: async (scope, refs, signal) =>
-      refs.length === 0
-        ? []
-        : selectIn<DocumentRef & { text: string }>(
-            client,
-            scope,
-            "chunks_with_text",
-            `WITH tree_view AS (${treeView(scope)})
-             SELECT workspace_id AS workspaceId, doc_key AS docKey, text
-             FROM chunks WHERE ${inWorkspaces}
-               AND (workspace_id, doc_key, version) IN (
-                 SELECT workspace_id, doc_key, version FROM tree_view
-                 WHERE kind = 'file'
-                   AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))})
-               AND arrayExists(
-                 (workspace, doc, part) -> workspace = workspace_id
-                   AND doc = doc_key AND position(text, part) > 0,
-                 {workspaces:Array(String)}, {docs:Array(String)},
-                 {texts:Array(String)})
-             ORDER BY doc_key, ordinal
-             LIMIT 20 BY workspace_id, doc_key`,
-            {
-              refs: refTuples(refs),
-              workspaces: refs.map(({ workspaceId }) => workspaceId),
-              docs: refs.map(({ docKey }) => docKey),
-              texts: refs.map(({ text }) => text),
-            },
-            { settings: SEARCH_SETTINGS, signal },
-          ),
+    readChunksWithText: async (scope, refs, signal) => {
+      if (refs.length === 0) return []
+      const parts = refs.flatMap(({ texts, ...ref }, index) =>
+        texts.map((text) => ({ ...ref, index, text })),
+      )
+      const rows = await selectIn<{ index: number; text: string }>(
+        client,
+        scope,
+        "chunks_with_text",
+        `WITH tree_view AS (${treeView(scope)})
+         SELECT index, text
+         FROM chunks
+         ARRAY JOIN arrayDistinct(arrayMap(n -> {indexes:Array(UInt32)}[n],
+           arrayFilter(n -> {workspaces:Array(String)}[n] = workspace_id
+               AND {docs:Array(String)}[n] = doc_key
+               AND positionCaseInsensitive(text, {texts:Array(String)}[n]) > 0
+               AND match(text, concat('(?i)\\\\Q', {texts:Array(String)}[n],
+                 '\\\\E([^0-9]|$)')),
+             range(1, length({docs:Array(String)}) + 1)))) AS index
+         WHERE ${inWorkspaces}
+           AND (workspace_id, doc_key, version) IN (
+             SELECT workspace_id, doc_key, version FROM tree_view
+             WHERE kind = 'file'
+               AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))})
+         ORDER BY index, ordinal
+         LIMIT 20 BY index`,
+        {
+          refs: refTuples(refs),
+          workspaces: parts.map(({ workspaceId }) => workspaceId),
+          docs: parts.map(({ docKey }) => docKey),
+          indexes: parts.map(({ index }) => index),
+          texts: parts.map(({ text }) => text),
+        },
+        { settings: SEARCH_SETTINGS, signal },
+      )
+      const chunks = refs.map((): string[] => [])
+      for (const { index, text } of rows) chunks[index]?.push(text)
+      return chunks
+    },
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),
@@ -3006,10 +3022,10 @@ async function readFrontier(
              SELECT workspace_id, target FROM own_keys))
      ),`
   const inBranches = `UNION ALL
-       SELECT 'in', src_doc, '', ${edgeColumns}
+       SELECT 'in', src_doc, '', dst_doc, ${edgeColumns}
        FROM in_edges WHERE ${inRefs("workspace_id, dst_doc")}
        UNION ALL
-       SELECT 'in', i.src_doc, ${mentionKey("i")}, i.workspace_id, i.src_doc,
+       SELECT 'in', i.src_doc, ${mentionKey("i")}, i.dst_doc, i.workspace_id, i.src_doc,
          i.src_chunk, i.predicate, k.doc_key, i.confidence, i.valid_from,
          i.valid_to, i.source, i.alt_text, i.observed_at
        FROM in_edges AS i
@@ -3021,6 +3037,7 @@ async function readFrontier(
       workspaceId: string
       neighborDoc: string
       viaKey: string
+      target: string
     }
   >(
     client,
@@ -3037,10 +3054,10 @@ async function readFrontier(
      ),
 ${direction === "out" ? "" : inCtes}     edges AS (
        SELECT 'out' AS direction, dst_doc AS neighbor_doc, '' AS via_key,
-         ${edgeColumns}
+         dst_doc AS target, ${edgeColumns}
        FROM out_edges WHERE NOT ${isKey("dst_doc")}
        UNION ALL
-       SELECT 'out', ${resolvedTarget("o")}, ${mentionKey("o")},
+       SELECT 'out', ${resolvedTarget("o")}, ${mentionKey("o")}, o.dst_doc,
          o.workspace_id, o.src_doc, o.src_chunk, o.predicate,
          ${resolvedTarget("o")}, o.confidence,
          o.valid_from, o.valid_to, o.source, o.alt_text, o.observed_at
@@ -3055,7 +3072,7 @@ ${direction === "out" ? "" : inCtes}     edges AS (
          AND NOT (${optionalTarget("o")} AND empty(keys.doc_key))
 ${direction === "out" ? "" : inBranches}
      )
-     SELECT DISTINCT direction, via_key AS viaKey,
+     SELECT DISTINCT direction, via_key AS viaKey, target,
        workspace_id AS workspaceId, neighbor_doc AS neighborDoc,
        src_doc AS srcDoc, src_chunk AS srcChunk, predicate,
        dst_doc AS dstDoc, confidence, valid_from AS validFrom,
@@ -3098,7 +3115,14 @@ ${direction === "out" ? "" : inBranches}
     ]),
   )
   const relations = new Map<string, FrontierRelation>()
-  for (const { direction, workspaceId, neighborDoc, viaKey, ...row } of rows) {
+  for (const {
+    direction,
+    workspaceId,
+    neighborDoc,
+    viaKey,
+    target,
+    ...row
+  } of rows) {
     const neighbor = neighborOf.get(
       documentId({ workspaceId, docKey: neighborDoc }),
     )
@@ -3117,8 +3141,13 @@ ${direction === "out" ? "" : inBranches}
       },
     ])
     const seen = relations.get(id)
-    if (seen && seen.relation.confidence >= relation.confidence) continue
+    const targets = [...new Set([...(seen?.targets ?? []), target])]
+    if (seen && seen.relation.confidence >= relation.confidence) {
+      seen.targets = targets
+      continue
+    }
     relations.set(id, {
+      targets,
       direction,
       workspaceId,
       relation,

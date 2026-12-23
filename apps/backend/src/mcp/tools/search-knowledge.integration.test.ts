@@ -24,6 +24,8 @@ import { knowledgeBranchHeads } from "../../db/schema/knowledge_state.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { servingIdForKnowledgePath } from "../../domain/workspaces/hydrate.js"
 import { documentChunks } from "../../domain/workspaces/knowledge-chunks.js"
+import { parseKnowledgeFile } from "../../knowledge-plane/parse-file.js"
+import { knowledgeRows } from "../../knowledge-plane/rows.js"
 import { createKnowledgeStore } from "../../knowledge-store/knowledge-store.js"
 import { migrateKnowledgeStore } from "../../knowledge-store/migrate.js"
 import { registerMcpRoutes } from "../../routes/mcp.js"
@@ -67,7 +69,6 @@ type PlaneUnit = {
   kind?: string
   updatedAt: string
   body: string
-  sourceType?: string
   claims?: Array<{
     to: string
     predicate: string
@@ -93,7 +94,7 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
             kind: unit.kind ?? "",
             title: unit.title,
             path: unit.path,
-            sourceType: unit.sourceType ?? "docs",
+            sourceType: "docs",
             source: "",
             summary: unit.title,
             mime: "",
@@ -123,6 +124,69 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
     await writer.close()
   }
 }
+
+/** Write files to the knowledge plane with the rows of the projection. */
+async function seedPlaneFiles(id: string, files: Record<string, string>) {
+  const writer = createKnowledgeStore(knowledgeUrl)
+  const observedAt = new Date("2026-01-01T00:00:00Z")
+  try {
+    await writePlaneDocuments(
+      writer,
+      { orgId: seed.orgId, workspaceId: id },
+      Object.entries(files).map(([path, content]) => {
+        const parsed = parseKnowledgeFile({
+          workspaceId: id,
+          blobPath: () => null,
+          path,
+          content,
+          sourceRepositories: new Map(),
+        })
+        if (parsed.kind !== "unit") throw new Error(`${path} is no unit`)
+        const { chunks, ...rows } = knowledgeRows({
+          workspaceId: id,
+          unit: parsed.unit,
+          references: parsed.references,
+          observedAt,
+        })
+        return {
+          ...rows,
+          chunks: chunks.map((chunk) => ({
+            ...chunk,
+            embedding: embedText(chunk.text),
+          })),
+          // The writer of the test takes the relations with their own time.
+          relations: rows.relations.map(
+            ({ validFromIntroduced: _, ...relation }) => relation,
+          ),
+        }
+      }),
+    )
+  } finally {
+    await writer.close()
+  }
+}
+
+/** The mirror file of a GitHub item of `repository`, by its path. */
+const githubItem = (
+  repository: string,
+  number: number,
+  title: string,
+  body = "",
+  pull?: { merged: boolean },
+): Record<string, string> => ({
+  [`github/${pull ? "pulls" : "issues"}/${repository}/${number}${pull ? `--${number}` : ""}.md`]: `---
+source: github
+type: ${pull ? "pull_request" : "issue"}
+kind: ${pull ? "PullRequest" : "Issue"}
+title: ${title}
+repository: ${repository}
+url: https://github.com/${repository}/${pull ? "pull" : "issues"}/${number}
+${pull ? `merged: ${pull.merged}\n` : ""}---
+# ${title}
+
+${body}
+`,
+})
 
 /** Mark a Workspace ready on the plane: a run applied `tip` in full. */
 async function markReady(id: string, tip = sha) {
@@ -440,24 +504,14 @@ describe("search_knowledge through the MCP client", () => {
   }
 
   it("gives the sentence that makes each link, from the record that states it, and the state of a pull request", async () => {
-    const issue = "github/issues/acme/api/21.md"
-    const pull = "github/pulls/acme/api/31--900.md"
-    const dropped = "github/pulls/acme/api/32--901.md"
-    const links = (...to: string[]) =>
-      to.map((path) => ({ to: path, predicate: "LINKS_TO" }))
-    const updatedAt = "2026-01-01T00:00:00Z"
-    await seedPlaneUnits(workspaceId, [
-      {
-        path: issue,
-        title: "Show pronouns in the autocomplete",
-        kind: "Issue",
-        updatedAt,
-        // The first mention is a bare list item, and the second one is in
+    await seedPlaneFiles(workspaceId, {
+      ...githubItem(
+        "acme/api",
+        21,
+        "Show pronouns in the autocomplete",
+        // The first mention is a bare list item, and the last one is in
         // another chunk.
-        body: `# Show pronouns in the autocomplete
-
-- #31
-- #310 is a different item with a long text about something else
+        `- #31
 
 ## Comments
 
@@ -468,69 +522,41 @@ Hello. Your first pull request [#31](https://github.com/acme/api/pull/31) is sti
 ### 2026-01-03T00:00:00Z · dev
 
 Fixes #32.`,
-        claims: links(pull, dropped),
-      },
-      {
-        path: pull,
-        title: "Avatar placeholder",
-        kind: "PullRequest",
-        sourceType: "merged-pr",
-        updatedAt,
-        body: "# Avatar placeholder",
-      },
-      {
-        path: dropped,
-        title: "Pronouns, first attempt",
-        kind: "PullRequest",
-        sourceType: "open-pr",
-        updatedAt,
-        body: "# Pronouns, first attempt",
-      },
-      // `#41` of another repository is another item.
-      {
-        path: "github/issues/acme/web/5.md",
-        title: "Badge",
-        kind: "Issue",
-        updatedAt,
-        body: "# Badge\n\nThe text of #41 is the longest text here, and it is about an item of this repository only.\n\nThe badge needs the field of acme/api#41 first.",
-        claims: links("github/issues/acme/api/41.md"),
-      },
-      {
-        path: "docs/plan.md",
-        title: "Plan",
-        updatedAt,
-        body: "# Plan\n\nWe build the [field](../github/issues/acme/api/41.md) in the first week of March.",
-        claims: links("github/issues/acme/api/41.md"),
-      },
-      {
-        path: "docs/index.md",
-        title: "Index",
-        updatedAt,
-        body: "# Index\n\n- [Add the field](../github/issues/acme/api/41.md)",
-        claims: links("github/issues/acme/api/41.md"),
-      },
-      {
-        path: "github/issues/acme/api/41.md",
-        title: "Add the field",
-        kind: "Issue",
-        updatedAt,
-        body: "# Add the field",
-      },
-    ])
-    const stated = await linkedOf(issue, "pronouns autocomplete")
+      ),
+      ...githubItem("acme/api", 31, "Avatar placeholder", "", { merged: true }),
+      ...githubItem("acme/api", 32, "Pronouns, first attempt", "", {
+        merged: false,
+      }),
+      ...githubItem("acme/api", 41, "Add the field"),
+      // `#41` of another repository is another item, and a name has no case.
+      ...githubItem(
+        "acme/web",
+        5,
+        "Badge",
+        "The text of #41 is the longest text here, and it is about an item of this repository only.\n\nThe badge needs the field of Acme/API#41 first.",
+      ),
+      "docs/plan.md":
+        "# Plan\n\nWe build the [field](../github/issues/acme/api/41.md) in the first week of March.\n",
+      "docs/index.md":
+        "# Index\n\n- [Add the field](../github/issues/acme/api/41.md)\n",
+    })
+    const stated = await linkedOf(
+      "github/issues/acme/api/21.md",
+      "pronouns autocomplete",
+    )
     // The mention that says the most, with the next sentence and with no
-    // Markdown marks of its links.
-    expect(stated.get(pull)).toEqual({
-      ref: pull,
+    // Markdown marks.
+    expect(stated.get("github/pulls/acme/api/31--31.md")).toEqual({
+      ref: "github/pulls/acme/api/31--31.md",
       title: "Avatar placeholder",
       relation: "links to",
       state: "merged",
       reason:
-        "Your first pull request #31 is still **open**. Please finish it before you claim this issue.",
+        "Your first pull request #31 is still open. Please finish it before you claim this issue.",
     })
     // A bare reference gives no reason.
-    expect(stated.get(dropped)).toEqual({
-      ref: dropped,
+    expect(stated.get("github/pulls/acme/api/32--32.md")).toEqual({
+      ref: "github/pulls/acme/api/32--32.md",
       title: "Pronouns, first attempt",
       relation: "links to",
       state: "not merged",
@@ -541,90 +567,141 @@ Fixes #32.`,
       ref: "github/issues/acme/web/5.md",
       title: "Badge",
       relation: "linked from",
-      reason: "The badge needs the field of acme/api#41 first.",
+      reason: "The badge needs the field of Acme/API#41 first.",
     })
     expect(backlinks.get("docs/plan.md")?.reason).toBe(
       "We build the field in the first week of March.",
     )
     // The title of the item is no reason.
+    expect(backlinks.get("docs/index.md")).toBeDefined()
     expect(backlinks.get("docs/index.md")).not.toHaveProperty("reason")
   })
 
-  it("finds the reason for a reference to an item of each source", async () => {
-    const page = "0123456789abcdef0123456789abcdef"
-    const references: Array<[string, string, string]> = [
-      ["linear/issues/eng-45--issue-4.md", "ENG-45", "ENG-45"],
-      [
-        "linear/issues/eng-46--issue-5.md",
-        "https://linear.app/acme/issue/ENG-46/set-the-limit",
-        "linear.app",
-      ],
-      [
-        "slack/channels/eng--C0123ABCD/threads/2026/01/1767225600.000100/thread.md",
-        "[the thread](https://acme.slack.com/archives/C0123ABCD/p1767225600000100)",
-        "the thread",
-      ],
-      [
-        "confluence/ENG/design--42.md",
-        "https://acme.atlassian.net/wiki/spaces/ENG/pages/42/Design.",
-        "acme.atlassian.net.",
-      ],
-      [
-        `notion/pages/root--page-1/plan--${page}/index.md`,
-        `[the plan](https://www.notion.so/acme/Plan-${page})`,
-        "the plan",
-      ],
-    ]
-    const updatedAt = "2026-01-01T00:00:00Z"
-    await seedPlaneUnits(
-      workspaceId,
-      references.flatMap(([path, reference], index) => [
-        { path, title: `Target ${index}`, updatedAt, body: "# Target" },
-        {
-          path: `docs/source-${index}.md`,
-          title: `Source ${index}`,
-          updatedAt,
-          body: `# Source ${index}\n\nThe new limit waits for ${reference}`,
-          claims: [{ to: path, predicate: "LINKS_TO" }],
-        },
-      ]),
-    )
-    const reasons = await Promise.all(
-      references.map(async ([path], index) =>
-        (await linkedOf(`docs/source-${index}.md`, "limit")).get(path),
-      ),
-    )
-    expect(reasons.map((item) => item?.reason)).toEqual(
-      references.map(([, , shown]) => `The new limit waits for ${shown}`),
-    )
+  const page = "0123456789abcdef0123456789abcdef"
+  const linear = (identifier: string) =>
+    `---\nsource: linear\ntype: issue\nkind: Issue\nidentifier: ${identifier}\nurl: https://linear.app/acme/issue/${identifier}/target\n---\n# Target\n`
+  const thread =
+    "slack/channels/eng--C0123ABCD/threads/2026/01/1767225600.000100/thread.md"
+  it.each<[string, Record<string, string>, string, string | undefined]>([
+    [
+      "a Linear identifier",
+      { "linear/issues/eng-45--issue-4.md": linear("ENG-45") },
+      "The limit waits for ENG-45.",
+      "The limit waits for ENG-45.",
+    ],
+    [
+      "a Linear URL, not of another Linear workspace",
+      { "linear/issues/eng-46--issue-5.md": linear("ENG-46") },
+      "Another team has a much longer text about https://linear.app/other/issue/ENG-46/x here.\n\nThe limit waits for https://linear.app/acme/issue/ENG-46/target",
+      "The limit waits for linear.app",
+    ],
+    [
+      "a Slack permalink",
+      { [thread]: "# Target\n" },
+      "The limit waits for [the thread](https://acme.slack.com/archives/C0123ABCD/p1767225600000100)",
+      "The limit waits for the thread",
+    ],
+    [
+      "a Slack permalink of a reply",
+      { [thread]: "# Target\n" },
+      "The limit waits for [this reply](https://acme.slack.com/archives/C0123ABCD/p1767225999000200?thread_ts=1767225600.000100&cid=C0123ABCD)",
+      "The limit waits for this reply",
+    ],
+    [
+      "a Confluence URL",
+      { "confluence/ENG/design--42.md": "# Target\n" },
+      "The limit waits for https://acme.atlassian.net/wiki/spaces/ENG/pages/42/Design.",
+      "The limit waits for acme.atlassian.net.",
+    ],
+    [
+      "a Notion URL",
+      {
+        [`notion/pages/plan--${page}/index.md`]: `---\nsource: notion\nnotion_id: ${page}\n---\n# Target\n`,
+      },
+      `The limit waits for [the plan](https://www.notion.so/acme/Plan-${page})`,
+      "The limit waits for the plan",
+    ],
+    [
+      "a short sentence",
+      githubItem("acme/api", 42, "Target"),
+      "Depends on acme/api#42.",
+      "Depends on acme/api#42.",
+    ],
+    [
+      "a reference in wrapped text, not in code and not in the label of another link",
+      githubItem("acme/api", 42, "Target"),
+      "The command `deploy acme/api#42 --force --region everywhere` is a long text in code.\n\nSee the long story of [acme/api#42 and all its friends](https://example.com) there.\n\nThe new limit of the gateway waits for the change of the\nfield in acme/api#42.",
+      "The new limit of the gateway waits for the change of the field in acme/api#42.",
+    ],
+    [
+      "a list of references: none",
+      { "linear/issues/eng-45--issue-4.md": linear("ENG-45") },
+      "Related: ENG-45, ENG-46, https://example.com/a/long/path\n\nSee https://linear.app/acme/issue/ENG-45/target",
+      undefined,
+    ],
+    [
+      "an item after 25 chunks that name another one",
+      githubItem("acme/api", 31, "Target"),
+      `${Array.from({ length: 25 }, (_, i) => `## Part ${i}\n\nThis is about acme/api#310.`).join("\n\n")}\n\n## End\n\nThe limit waits for acme/api#31.`,
+      "The limit waits for acme/api#31.",
+    ],
+  ])("finds the reason for %s", async (_, target, body, reason) => {
+    await seedPlaneFiles(workspaceId, {
+      ...target,
+      "docs/source.md": `# Source\n\n${body}\n`,
+    })
+    const [path = ""] = Object.keys(target)
+    const item = (await linkedOf("docs/source.md", "limit")).get(path)
+    expect(item).toBeDefined()
+    expect(item?.reason).toBe(reason)
+  })
+
+  it("reads hostile text in the time of a search", async () => {
+    await seedPlaneFiles(workspaceId, {
+      ...githubItem("acme/api", 31, "Target"),
+      "docs/source.md": `# Source\n\n${["[](", "<!--", "![", "**a*", "<a ", "`"]
+        .flatMap((part) =>
+          Array.from(
+            { length: 5 },
+            (_, i) =>
+              `## Part ${part.length}${i}\n\nlimit acme/api#31 ${part.repeat(2_000 / part.length)}`,
+          ),
+        )
+        .join("\n\n")}\n`,
+    })
+    await linkedOf("docs/source.md", "limit")
+    const started = performance.now()
+    await linkedOf("docs/source.md", "limit")
+    expect(performance.now() - started).toBeLessThan(2_000)
   })
 
   it("cuts a long reason to 200 characters around the reference, and never drops a hit for a reason", async () => {
     const words = (word: string, count: number) =>
       Array.from({ length: count }, (_, i) => `${word}${i}`).join(" ")
     const numbers = Array.from({ length: 20 }, (_, index) => 100 + index)
-    const updatedAt = "2026-01-01T00:00:00Z"
-    const page = async (slug: string, before: string, after: string) => {
-      await seedPlaneWorkspace(slug, [
-        ...numbers.map((number) => ({
-          path: `github/issues/acme/api/${number}.md`,
-          title: `Quota ${number}`,
-          kind: "Issue",
-          updatedAt,
-          body: `# Quota ${number}\n\nquota limit ${words("text", 40)}`,
-        })),
+    const pageOf = async (slug: string, before: string, after: string) => {
+      const { workspaceId: id } = await seedServedWorkspace({ seed, slug, sha })
+      await seedPlaneFiles(id, {
+        ...Object.assign(
+          {},
+          ...numbers.map((number) =>
+            githubItem(
+              "acme/api",
+              number,
+              `Quota ${number}`,
+              `quota limit ${words("text", 40)}`,
+            ),
+          ),
+        ),
         // Each of these docs has one paragraph for each issue.
-        ...["a", "b", "c"].map((name) => ({
-          path: `docs/${name}.md`,
-          title: `Doc ${name}`,
-          updatedAt,
-          body: `# Doc ${name}\n\n${numbers.map((number) => `${before}acme/api#${number}${after}.`).join("\n\n")}`,
-          claims: numbers.map((number) => ({
-            to: `github/issues/acme/api/${number}.md`,
-            predicate: "LINKS_TO",
-          })),
-        })),
-      ])
+        ...Object.fromEntries(
+          ["a", "b", "c"].map((name) => [
+            `docs/${name}.md`,
+            `# Doc ${name}\n\n${numbers.map((number) => `${before}acme/api#${number}${after}.`).join("\n\n")}\n`,
+          ]),
+        ),
+      })
+      await markReady(id)
       const result = await call({
         workspace: slug,
         query: "quota limit",
@@ -645,8 +722,8 @@ Fixes #32.`,
         reasons: linked.flatMap(({ reason }) => reason ?? []),
       }))
     }
-    const bare = await page("bare", "", "")
-    const long = await page(
+    const bare = await pageOf("bare", "", "")
+    const long = await pageOf(
       "long",
       `${words("before", 40)} `,
       ` ${words("after", 40)}`,

@@ -24,12 +24,7 @@ import type {
   KnowledgeReadScope,
 } from "../../knowledge-store/knowledge-store.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
-import {
-  fitPage,
-  fitsBudget,
-  HARD_CAP_CHARS,
-  truncateText,
-} from "../framework/budget.js"
+import { truncateText } from "../framework/budget.js"
 import {
   requireServed,
   resolveCallWorkspaceOrOnly,
@@ -41,14 +36,13 @@ import {
   legacyKnowledgeNotices,
 } from "../framework/legacy-knowledge.js"
 import {
-  addReasons,
   branchArgument,
   documentTimesOutput,
   documentTimesShape,
+  fitLinkingPage,
   linkedOutput,
   linkedSchema,
   servedSchema,
-  withoutReasons,
   workspaceArgument,
 } from "../framework/schemas.js"
 import {
@@ -191,10 +185,10 @@ function nextLine(workspace: string, branch: string | undefined): string {
 }
 
 /**
- * `hits` with the linked items that the page from `offset` shows: at most 3
- * for each of its hits (ADR-051 section 12), each with its reason.
+ * The hits of the page from `offset`, each with the linked items that the
+ * page shows: at most 3 (ADR-051 section 12), with their reasons.
  */
-export async function withPageLinks(
+export async function pageHits(
   scope: KnowledgeReadScope,
   hits: readonly KnowledgeHit[],
   { offset, limit }: { offset: number; limit: number },
@@ -214,21 +208,20 @@ export async function withPageLinks(
       ).slice(0, 3),
     })),
   )
-  return hits.map((hit, index) => ({
-    ...hit,
-    linked: linked[index - offset] ?? hit.linked,
-  }))
+  return page.map((hit, index) => ({ ...hit, linked: linked[index] ?? [] }))
 }
 
 /**
- * One page of the search hits from `offset`, as the tool gives it: at most
- * `limit` hits that fit the token budget, with the cursor of `cursorOf` when
+ * One page of the search hits, as the tool gives it: the hits of the page
+ * that fit the token budget, with the cursor of `cursorOf` when
  * hits are left. The knowledge eval measures the first page with this
  * function too.
  */
 export function searchKnowledgePage(input: {
-  /** The hits of the search, from `withPageLinks`. */
+  /** The hits of the page (`pageHits`). */
   hits: readonly KnowledgeHit[]
+  /** The count of all hits of the search. */
+  total: number
   query: string
   /** The one Workspace that the search read (ADR-051 section 12). */
   workspace: {
@@ -241,16 +234,14 @@ export function searchKnowledgePage(input: {
   /** The line of `noRelevantMatch`, first in the page. */
   noRelevantMatch?: string
   offset: number
-  limit: number
   /** The cursor of the next page, from its offset. */
   cursorOf?: (offset: number) => string
   /** The branch that the call names, if any. */
   branch?: string
 }) {
-  const pageHits = input.hits.slice(input.offset, input.offset + input.limit)
-  const texts = pageTexts(pageHits, queryWords(input.query))
+  const texts = pageTexts(input.hits, queryWords(input.query))
   const items = texts.map(({ hit, text, lines }) => {
-    const linked = linkedOutput(hit.linked, 3)
+    const linked = linkedOutput(hit.linked)
     const times = documentTimesOutput(hit)
     return {
       ref: hit.path,
@@ -287,22 +278,18 @@ export function searchKnowledgePage(input: {
         : {}),
     }
   }
-  const { page, nextOffset, truncated } = fitPage(items.map(withoutReasons), {
-    limit: input.limit,
+  const { page, nextOffset, truncated } = fitLinkingPage(items, {
+    limit: items.length,
     maxTokens: 4_000,
     result: build,
   })
-  const { next, ...fields } = build(
-    addReasons(page, items, (filled) =>
-      fitsBudget(build(filled), { maxTokens: 4_000, maxChars: HARD_CAP_CHARS }),
-    ),
-  )
+  const { next, ...fields } = build(page)
   const end = input.offset + (nextOffset ?? items.length)
   // The cursor and `truncated` come before the last line of the text that
   // the agent reads.
   return {
     ...fields,
-    ...(end < input.hits.length && input.cursorOf
+    ...(end < input.total && input.cursorOf
       ? { cursor: input.cursorOf(end) }
       : {}),
     ...(truncated ? { truncated } : {}),
@@ -509,11 +496,12 @@ export const searchKnowledgeTool = defineMcpReadTool({
     const offset = cursor ? decodeCursor(cursor, binding) : 0
     const notices = legacyKnowledgeNotices([workspace])
     return searchKnowledgePage({
-      hits: await withPageLinks(
+      hits: await pageHits(
         { orgId: org.id, heads: [{ workspaceId: workspace.id, ...head }] },
         hits,
         { offset, limit: input.limit },
       ),
+      total: hits.length,
       query: input.query,
       branch: input.branch,
       workspace,
@@ -546,7 +534,6 @@ export const searchKnowledgeTool = defineMcpReadTool({
             })
           : undefined,
       offset,
-      limit: input.limit,
       cursorOf: (next) => encodeCursor({ ...binding, offset: next }),
     })
   },

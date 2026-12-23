@@ -5,12 +5,7 @@ import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
 import { PATH_CHANGES_MAX } from "../../knowledge-store/knowledge-store.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
 import { GITHUB_PR_LIST_MAX } from "../../services/github/pull-request-mirror/types.js"
-import {
-  fitPage,
-  fitsBudget,
-  HARD_CAP_CHARS,
-  truncateText,
-} from "../framework/budget.js"
+import { truncateText } from "../framework/budget.js"
 import {
   capList,
   loadWorkspaceHandles,
@@ -20,11 +15,10 @@ import {
 import { decodeCursor, encodeCursor } from "../framework/cursor.js"
 import { parseRef } from "../framework/refs.js"
 import {
-  addReasons,
+  fitLinkingPage,
   linkedOutput,
   linkedSchema,
   servedSchema,
-  withoutReasons,
   workspaceArgument,
 } from "../framework/schemas.js"
 import { McpToolError } from "../framework/tool-errors.js"
@@ -202,7 +196,7 @@ export const fileHistoryTool = defineMcpReadTool({
         ? { moreFiles: change.fileCount - change.files.length }
         : {}),
       ...(passage ? { passage: truncateText(passage, 700) } : {}),
-      ...(linkedItems.length ? { linked: linkedOutput(linkedItems, 5) } : {}),
+      ...(linkedItems.length ? { linked: linkedOutput(linkedItems) } : {}),
     }))
     const repository = found ?? only
     const cut = withPath
@@ -236,7 +230,7 @@ export const fileHistoryTool = defineMcpReadTool({
       ...(incomplete ? { incomplete } : {}),
       pullRequests: page,
     })
-    const { page, nextOffset, truncated } = fitPage(items.map(withoutReasons), {
+    const { page, nextOffset, truncated } = fitLinkingPage(items, {
       limit: input.limit,
       maxTokens: 4_000,
       result: build,
@@ -259,14 +253,7 @@ export const fileHistoryTool = defineMcpReadTool({
     })
     const next = offset + (nextOffset ?? items.length)
     return {
-      ...build(
-        addReasons(page, items, (filled) =>
-          fitsBudget(build(filled), {
-            maxTokens: 4_000,
-            maxChars: HARD_CAP_CHARS,
-          }),
-        ),
-      ),
+      ...build(page),
       ...(next < changes.length
         ? { cursor: encodeCursor({ ...binding, offset: next }) }
         : {}),

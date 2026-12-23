@@ -31,6 +31,8 @@ export type LinkedItem = {
   relevance: number
   /** True when the item states the link, false when the unit states it. */
   statedByItem: boolean
+  /** How the file that states the link names the other one (`targets` of the relation). */
+  targets: string[]
   /** The state of a mirrored pull request. */
   state?: "merged" | "not merged"
   /** The sentence that makes the link (`withReasons`). */
@@ -60,13 +62,14 @@ export function linkedItemsByDocument(
     "HAS_LABEL",
   ])
   const byDocument = new Map<string, Map<string, LinkedItem>>()
-  for (const { direction, workspaceId, relation, neighbor } of relations) {
+  for (const link of relations) {
+    const { direction, workspaceId, relation, neighbor } = link
     if (notLinked.has(relation.predicate)) continue
     if (neighbor.status !== "active" || !neighbor.path) continue
     const own = direction === "out" ? relation.srcDoc : relation.dstDoc
     if (neighbor.docKey === own) continue
     const key = documentId({ workspaceId, docKey: own })
-    const item = linkedItem(direction, relation, neighbor, kindOf(key))
+    const item = linkedItem(link, kindOf(key))
     const items = byDocument.get(key) ?? new Map<string, LinkedItem>()
     const seen = items.get(neighbor.docKey)
     if (
@@ -75,6 +78,11 @@ export function linkedItemsByDocument(
       (item.group === seen.group && item.confidence > seen.confidence)
     )
       items.set(neighbor.docKey, item)
+    // A file can name another one by its path and by a key.
+    if (seen && seen.statedByItem === item.statedByItem)
+      seen.targets = item.targets = [
+        ...new Set([...seen.targets, ...item.targets]),
+      ]
     byDocument.set(key, items)
   }
   return new Map(
@@ -83,9 +91,7 @@ export function linkedItemsByDocument(
 }
 
 function linkedItem(
-  direction: "out" | "in",
-  relation: FrontierRelation["relation"],
-  neighbor: FrontierRelation["neighbor"],
+  { direction, relation, neighbor, targets }: FrontierRelation,
   ownKind: string | null | undefined,
 ): LinkedItem {
   const base = {
@@ -95,6 +101,7 @@ function linkedItem(
     confidence: relation.confidence,
     relevance: 0,
     statedByItem: direction === "in",
+    targets,
     // The source type of a pull request that did not merge is `open-pr`,
     // also after its close.
     ...(neighbor.sourceType === "merged-pr"

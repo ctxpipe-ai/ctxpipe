@@ -1,19 +1,28 @@
-import { connectorMirrorRoot } from "../domain/codeIngestion/connectorMirrorPaths.js"
-import { resolveHydrateLink } from "../domain/workspaces/hydrate.js"
+import { fromMarkdown } from "mdast-util-from-markdown"
+
+import {
+  confluencePageDedupKey,
+  extractUrls,
+} from "../domain/codeIngestion/referenceResolver.js"
+import {
+  resolveHydrateLink,
+  servingIdForKnowledgePath,
+} from "../domain/workspaces/hydrate.js"
 import { chunkSection } from "../domain/workspaces/knowledge-chunks.js"
+import { confluencePageIdOfPath } from "../domain/workspaces/mirror-units.js"
 import {
-  confluencePageIdOfPath,
-  githubBlobOf,
-  mirrorUnitKeys,
-} from "../domain/workspaces/mirror-units.js"
-import { referenceKeysOfUrl } from "../knowledge-plane/reference-keys.js"
+  referenceKeysOfUrl,
+  textReferences,
+  textsOfKey,
+} from "../knowledge-plane/reference-keys.js"
 import {
-  documentId,
   type KnowledgeReadScope,
+  readErrorType,
+  REFERENCE_TARGET_PREFIX,
 } from "../knowledge-store/knowledge-store.js"
 import { log } from "../observability/logger.js"
 import type { LinkedItem } from "./linked-items.js"
-import { knowledgeStore } from "./plane-reader.js"
+import { knowledgeStore, queryWords } from "./plane-reader.js"
 
 /*
  * The reason of a linked item (ADR-051 section 12): the sentence that makes
@@ -22,7 +31,7 @@ import { knowledgeStore } from "./plane-reader.js"
  */
 
 /** A unit with the linked items that a result shows. */
-type LinkingUnit = {
+export type LinkingUnit = {
   workspaceId: string
   docKey: string
   path: string
@@ -33,8 +42,11 @@ type LinkingUnit = {
 /** The most characters of a reason. */
 const REASON_CHARACTERS = 200
 
-/** The mark of the place of a reference in a text: a private character. */
-const HERE = "\uE000"
+/** A private character on each side of a reference or a URL in a text. */
+const EDGE = "\uE000"
+
+/** A private character before each reference to the item. */
+const HERE = "\uE001"
 
 /**
  * The linked items of each of `units`, each with its reason when a text says
@@ -45,264 +57,233 @@ export async function withReasons(
   scope: KnowledgeReadScope,
   units: readonly LinkingUnit[],
 ): Promise<LinkedItem[][]> {
-  if (units.every((unit) => unit.linked.length === 0))
-    return units.map(() => [])
-  const links = units.map((unit) =>
+  const links = units.flatMap((unit) =>
     unit.linked.map((item) => {
-      const own = { docKey: unit.docKey, path: unit.path, title: unit.title }
-      const [from, to] = item.statedByItem ? [item, own] : [own, item]
-      return {
-        item,
-        from: { workspaceId: unit.workspaceId, docKey: from.docKey },
-        fromTitle: from.title,
-        toTitle: to.title,
-        reference: referenceTo(to.path, from.path),
-      }
+      const [from, to] = item.statedByItem ? [item, unit] : [unit, item]
+      return { workspaceId: unit.workspaceId, item, from, to }
     }),
   )
-  const chunksOf = new Map<string, string[]>()
+  if (links.length === 0) return units.map(() => [])
+  let chunks: string[][] = []
   try {
-    const chunks = await knowledgeStore().readChunksWithText(
+    chunks = await knowledgeStore().readChunksWithText(
       scope,
-      links
-        .flat()
-        .flatMap(({ from, reference }) =>
-          reference.texts.map((text) => ({ ...from, text })),
+      links.map(({ workspaceId, item, from, to }) => ({
+        workspaceId,
+        docKey: from.docKey,
+        texts: item.targets.flatMap((target) =>
+          target.startsWith(REFERENCE_TARGET_PREFIX)
+            ? textsOfKey(target.slice(REFERENCE_TARGET_PREFIX.length))
+            : [to.path.slice(to.path.lastIndexOf("/") + 1)],
         ),
+      })),
       AbortSignal.timeout(1_000),
     )
-    for (const { text, ...document } of chunks) {
-      const key = documentId(document)
-      chunksOf.set(key, [...(chunksOf.get(key) ?? []), text])
-    }
   } catch (error) {
     log.warn({
       step: "mcp.link_reasons_failed",
-      message: error instanceof Error ? error.message : String(error),
+      errorType: readErrorType(error),
     })
   }
-  return links.map((ofUnit) =>
-    ofUnit.map(({ item, from, fromTitle, toTitle, reference }) => {
-      const reason = bestReason(
-        (chunksOf.get(documentId(from)) ?? []).map((text) =>
-          chunkSection(text, fromTitle),
-        ),
-        reference,
-        toTitle ?? "",
-      )
-      return reason ? { ...item, reason } : item
-    }),
-  )
-}
-
-/** How a file names another file. */
-type Reference = {
-  /** A chunk with a reference has one of these texts. */
-  texts: string[]
-  /** True for a URL or a link destination that names the file. */
-  isTarget: (destination: string) => boolean
-  /** The references that are no link, for example `#12`. */
-  bare: RegExp | null
-}
-
-/** How the file at `from` names the file at `to`: see `fileReferences`. */
-function referenceTo(to: string, from: string): Reference {
-  const github = /^github\/(issues|pulls)\/([^/]+\/[^/]+)\/(\d+)(?:--\d+)?\.md$/
-  const folder = from.split("/").slice(0, -1).join("/")
-  const reference = (
-    attributes: Record<string, string>,
-    texts: string[],
-    bare: string | null = null,
-  ): Reference => {
-    const keys = mirrorUnitKeys(to, attributes, referenceKeysOfUrl)
-    const page = confluencePageIdOfPath(to)
-    return {
-      texts,
-      isTarget: (destination) => {
-        if (/^https?:/i.test(destination))
-          return (
-            // The key of a Linear URL also names the Linear workspace.
-            referenceKeysOfUrl(destination).some((key) =>
-              keys.includes(key.replace(/@[^@]*$/, "")),
-            ) || Boolean(workspacePathOf(destination)?.endsWith(to))
-          )
-        const path = resolveHydrateLink(folder, destination)
-        return (
-          path === to ||
-          (page !== null && confluencePageIdOfPath(path) === page)
-        )
-      },
-      bare: bare === null ? null : new RegExp(bare, "g"),
-    }
+  // Two links of one record often read the same chunk.
+  const parsed = new Map<string, Node>()
+  const parse = (section: string) => {
+    const root = parsed.get(section) ?? fromMarkdown(section)
+    parsed.set(section, root)
+    return root
   }
-  const [, , repository = "", number = ""] = github.exec(to) ?? []
-  if (number) {
-    const name = repository.replaceAll(".", "\\.")
-    // A bare `#12` names an item of the repository of its own file.
-    const own =
-      github.exec(from)?.[2]?.toLowerCase() === repository.toLowerCase()
-    return reference(
-      { url: `https://github.com/${repository}/issues/${number}` },
-      [`#${number}`, `/${number}`, `GH-${number}`],
-      `(?<![\\w&#./-])(?:${name})${own ? "?" : ""}#${number}(?!\\w)${own ? `|(?<![\\w-])GH-${number}(?![\\w-])` : ""}`,
+  const items = links.map(({ workspaceId, item, from, to }, index) => {
+    const targets = new Set(item.targets)
+    const reason = bestReason(
+      (chunks[index] ?? []).flatMap((text) =>
+        linesOf(parse(chunkSection(text, from.title)), {
+          path: from.path,
+          isTarget: (reference) =>
+            targetsOf(workspaceId, from.path, reference).some((target) =>
+              targets.has(target),
+            ),
+        }),
+      ),
+      to.title ?? "",
     )
-  }
-  const file = to.slice(to.lastIndexOf("/") + 1)
-  const texts = [file]
-  // The mirror path of an item ends with its name and its id.
-  const id = /.*--([^/]+?)(?:\/index)?\.md$/.exec(to)?.[1] ?? ""
-  switch (connectorMirrorRoot(to)) {
-    case "linear": {
-      const identifier = /^([a-z][a-z0-9]*-\d+)--/i
-        .exec(file)?.[1]
-        ?.toUpperCase()
-      return identifier
-        ? reference(
-            { identifier },
-            [...texts, identifier],
-            `\\b${identifier}\\b`,
-          )
-        : reference({}, texts)
-    }
-    case "notion":
-      return reference({ notion_id: id }, [
-        ...texts,
-        ...(id ? [id, id.replaceAll("-", "")] : []),
-      ])
-    case "confluence":
-      return reference({}, [...texts, ...(id ? [id] : [])])
-    case "slack": {
-      // `…/2026/01/1767225600.000100/thread.md`
-      const time = /\/(\d+)\.(\d+)\/thread\.md$/.exec(to)
-      return reference({}, time ? [`p${time[1]}${time[2]}`] : texts)
-    }
-    default:
-      return reference({}, texts)
-  }
+    return reason ? { ...item, reason } : item
+  })
+  let first = 0
+  return units.map((unit) => items.slice(first, (first += unit.linked.length)))
 }
 
-/** The path that a GitHub URL of a file names, else null. */
-function workspacePathOf(url: string): string | null {
-  try {
-    return githubBlobOf(url)?.path ?? null
-  } catch {
-    // A malformed escape in the URL: it names no path.
-    return null
+/** A reference in a file: a key, or the destination of a link. */
+type Reference = { key: string } | { destination: string }
+
+/**
+ * The targets that the relations of the file at `path` have for `reference`
+ * (`knowledgeRows`).
+ */
+function targetsOf(
+  workspaceId: string,
+  path: string,
+  reference: Reference,
+): string[] {
+  const ofKey = (key: string) => `${REFERENCE_TARGET_PREFIX}${key}`
+  if ("key" in reference) return [ofKey(reference.key)]
+  const { destination } = reference
+  if (/^https?:/i.test(destination))
+    return URL.canParse(destination)
+      ? referenceKeysOfUrl(destination).map(ofKey)
+      : []
+  const target = resolveHydrateLink(
+    path.split("/").slice(0, -1).join("/"),
+    destination,
+  )
+  const page = confluencePageIdOfPath(target)
+  return [
+    servingIdForKnowledgePath(workspaceId, target),
+    ...(page ? [ofKey(confluencePageDedupKey(page))] : []),
+  ]
+}
+
+/** The file that states the links, for its lines. */
+type Source = { path: string; isTarget: (reference: Reference) => boolean }
+
+type Node = { type: string; value?: unknown; url?: unknown; children?: Node[] }
+
+/**
+ * The lines of the paragraphs and the headings of a Markdown text, with no
+ * code block, image and HTML. {@link EDGE} is around each reference and URL,
+ * and {@link HERE} is before each one that names the item. A line of 50
+ * characters or more that does not end a sentence is wrapped text, so it
+ * goes on in the next line.
+ */
+function linesOf(node: Node, source: Source): string[] {
+  if (node.type !== "paragraph" && node.type !== "heading")
+    return (node.children ?? []).flatMap((child) => linesOf(child, source))
+  const lines: string[] = []
+  let open = false
+  for (const raw of inlineText(node, source, true).split("\n")) {
+    const line = raw.replace(/\s+/g, " ").trim()
+    if (open) lines[lines.length - 1] += ` ${line}`
+    else lines.push(line)
+    open = line.length >= 50 && !/[.!?:]$/.test(line)
   }
+  return lines
+}
+
+/** The text of an inline node. In the label of a link, no text names the item. */
+function inlineText(node: Node, source: Source, names: boolean): string {
+  const mark = (text: string, references: Reference[]) =>
+    `${names && references.some(source.isTarget) ? HERE : ""}${EDGE}${text}${EDGE}`
+  switch (node.type) {
+    case "text":
+      return markReferences(String(node.value ?? ""), source.path, mark)
+    case "inlineCode":
+      return `\`${withoutMarks(String(node.value ?? ""))}\``
+    case "break":
+      return "\n"
+    case "image":
+    case "imageReference":
+    case "html":
+      return ""
+  }
+  const text = (children = node.children ?? [], inLink = false) =>
+    children
+      .map((child) => inlineText(child, source, names && !inLink))
+      .join("")
+  return node.type === "link" &&
+    source.isTarget({ destination: String(node.url ?? "") })
+    ? `${HERE}${text(node.children, true)}`
+    : text(node.children, node.type === "link")
+}
+
+const withoutMarks = (text: string) =>
+  text.replaceAll(HERE, "").replaceAll(EDGE, "")
+
+/**
+ * `raw` with `mark` on each URL and each reference. A URL is short:
+ * `owner/repo#12` for a GitHub item, else its host.
+ */
+function markReferences(
+  raw: string,
+  path: string,
+  mark: (text: string, references: Reference[]) => string,
+): string {
+  // The longest URL goes first, so that no URL leaves the tail of a longer
+  // one.
+  const withUrls = extractUrls(raw)
+    .sort((a, b) => b.length - a.length)
+    .reduce((text, url) => {
+      if (!URL.canParse(url)) return text
+      const github = referenceKeysOfUrl(url)
+        .map((key) => /^ghn:(.*)$/.exec(key)?.[1])
+        .find(Boolean)
+      return text.replaceAll(url, () =>
+        mark(github ?? new URL(url).host, [{ destination: url }]),
+      )
+    }, withoutMarks(raw))
+  // Each second part is a URL.
+  return withUrls
+    .split(EDGE)
+    .map((part, index) => {
+      if (index % 2) return `${EDGE}${part}${EDGE}`
+      let text = ""
+      let end = 0
+      for (const { index: at, text: name, key } of textReferences(part, path)) {
+        // `GH-12` is also a Linear identifier.
+        if (at < end) continue
+        text += part.slice(end, at) + mark(name, [{ key }])
+        end = at + name.length
+      }
+      return text + part.slice(end)
+    })
+    .join("")
 }
 
 /**
- * The sentence of `sections` that says the most about the item that
- * `reference` names, else null. A sentence with fewer than 4 words that are
- * not in the title of the item (`Fixes #12`, a list of references) says
- * nothing. The next sentence of the paragraph comes too when both fit.
+ * The sentence of `lines` that says the most about the item, else null: the
+ * most words that are not in the title of the item, not in a reference, and
+ * not one of the words that only make a link. Thus `Fixes #12` and a list of
+ * references say nothing. The next sentence comes too when both fit.
  */
-function bestReason(
-  sections: readonly string[],
-  reference: Reference,
-  title: string,
-): string | null {
-  const wordsOf = (text: string) =>
-    new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
-  const known = wordsOf(title)
-  const wordCount = (text: string) =>
-    [...wordsOf(text.replaceAll(/\S*#\d+/g, " "))].filter(
-      (word) => !known.has(word),
-    ).length
+function bestReason(lines: readonly string[], title: string): string | null {
+  const known = new Set([
+    ...queryWords(title),
+    ..."address addresses also close closed closes cc fix fixed fixes issue part pr pull ref refs related request resolve resolved resolves see".split(
+      " ",
+    ),
+  ])
   let best: string | null = null
-  let most = 3
-  for (const paragraph of sections.flatMap(paragraphsOf)) {
-    const text = plainText(paragraph, reference)
-    if (!text.includes(HERE)) continue
+  let most = 0
+  for (const line of lines) {
+    if (!line.includes(HERE)) continue
     const sentences = Array.from(
-      new Intl.Segmenter("en", { granularity: "sentence" }).segment(text),
+      new Intl.Segmenter("en", { granularity: "sentence" }).segment(line),
       ({ segment }) => segment.trim(),
     )
     for (const [index, sentence] of sentences.entries()) {
       if (!sentence.includes(HERE)) continue
-      const reason = cutAround(sentence)
-      const count = wordCount(reason)
-      if (count <= most) continue
-      // The next sentence often says what follows from the reference.
-      const both = `${sentence} ${sentences[index + 1] ?? ""}`
-        .replaceAll(HERE, "")
-        .trim()
-      best = both.length <= REASON_CHARACTERS ? both : reason
-      most = count
+      const says = queryWords(
+        sentence
+          .split(EDGE)
+          .filter((_, part) => part % 2 === 0)
+          .join(" "),
+      ).filter((word) => !known.has(word)).length
+      if (says <= most) continue
+      const both = withoutMarks(
+        `${sentence} ${sentences[index + 1] ?? ""}`,
+      ).trim()
+      best = both.length <= REASON_CHARACTERS ? both : cutAround(sentence)
+      most = says
     }
   }
   return best
 }
 
 /**
- * The paragraphs and list items of a Markdown section, each on one line, with
- * no fenced code. A line under 50 characters is not wrapped text, so it ends
- * its paragraph.
- */
-function paragraphsOf(section: string): string[] {
-  const paragraphs: string[] = []
-  let open = false
-  let fence = false
-  for (const raw of section.split(/\r?\n/)) {
-    const line = raw.trim()
-    if (/^(?:```|~~~)/.test(line)) {
-      fence = !fence
-      open = false
-      continue
-    }
-    if (fence || !line) {
-      open = false
-      continue
-    }
-    if (open && !/^(?:[-*+>|]|#{1,6}|\d+[.)])\s/.test(line))
-      paragraphs[paragraphs.length - 1] += ` ${line}`
-    else paragraphs.push(line)
-    open = line.length >= 50 && !/[.!?:]$/.test(line)
-  }
-  return paragraphs
-}
-
-/**
- * The text of a paragraph with no Markdown links, images, HTML and marks of a
- * list, a quote or a heading. {@link HERE} is before each reference. A URL
- * is short: `owner/repo#12` for a GitHub item, else its host.
- */
-function plainText(paragraph: string, { isTarget, bare }: Reference): string {
-  const here = (destination: string) => (isTarget(destination) ? HERE : "")
-  const text = paragraph
-    .replace(/^(?:(?:[-*+>]|#{1,6}|\d+[.)])\s+)+(?:\[[ xX]\]\s+)?/, "")
-    .replace(/!\[[^\]]*\]\([^)]*\)|<!--.*?(?:-->|$)/g, "")
-    .replace(/<(https?:[^>\s]+)>/g, "$1")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(
-      /\[((?:[^[\]]|\[[^\]]*\])*)\]\(\s*<?([^)\s>]+)>?[^)]*\)/gi,
-      (_, label: string, destination: string) => here(destination) + label,
-    )
-    .replace(/https?:\/\/[^\s<>()[\]"'`]+/g, (match) => {
-      const url = match.replace(/[.,;:!?]+$/, "")
-      const item =
-        /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:issues|pull)\/(\d+)/i.exec(
-          url,
-        )
-      const short = item
-        ? `${item[1]}#${item[2]}`
-        : URL.canParse(url)
-          ? new URL(url).host
-          : url
-      return here(url) + short + match.slice(url.length)
-    })
-  return (bare ? text.replace(bare, (match) => HERE + match) : text)
-    .replace(/\s+/g, " ")
-    .trim()
-}
-
-/**
- * `sentence` with no {@link HERE}, cut between words to
- * {@link REASON_CHARACTERS} around its first reference.
+ * `sentence` with no marks, cut between words to {@link REASON_CHARACTERS}
+ * around its first reference to the item.
  */
 function cutAround(sentence: string): string {
-  const at = sentence.indexOf(HERE)
-  const text = sentence.replaceAll(HERE, "")
+  const at = sentence.replaceAll(EDGE, "").indexOf(HERE)
+  const text = withoutMarks(sentence)
   if (text.length <= REASON_CHARACTERS) return text
   const room = REASON_CHARACTERS - 2
   const start = Math.max(
