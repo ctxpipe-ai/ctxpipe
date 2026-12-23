@@ -37,9 +37,8 @@ const hit = (path: string, text: string, title: string | null = null) =>
     createdAt: null,
     updatedAt: new Date("2026-11-01T00:00:00Z"),
     expiresAt: null,
-    startLine: 1,
-    endLine: 3,
-    text,
+    passages: [{ ordinal: 0, text, startLine: 1, endLine: 3 }],
+    chunkCount: 1,
     claims: [],
     linked: [],
     score: 0.5,
@@ -88,7 +87,12 @@ const answer = (
       scores: search.scores ?? refs.map(() => 0.5),
       latencyMs: search.latencyMs ?? 50,
       ...(search.quietMs === undefined ? {} : { quietMs: search.quietMs }),
-      ...(search.hits ? { page: pageOf(search.hits) } : {}),
+      ...(search.hits
+        ? {
+            page: pageOf(search.hits),
+            bestChunks: search.hits.map((one) => one.passages[0].text),
+          }
+        : {}),
     },
     ...(related
       ? {
@@ -164,7 +168,7 @@ describe("the regression checks", () => {
     ).toBe(0)
   })
 
-  it("2: counts a first-page hit whose snippet holds only headings", () => {
+  it("2: counts a first-page hit whose best chunk holds only headings", () => {
     const title = "Plan"
     const empty = hit("docs/plan.md", "Plan > Phase 4\n\n## Phase 4", title)
     const full = hit(
@@ -172,9 +176,9 @@ describe("the regression checks", () => {
       "Plan > Phase 4\n\n## Phase 4\n\nRun the evals on each pull request.",
       title,
     )
-    expect(isHeadingOnly(empty.text)).toBe(true)
+    expect(isHeadingOnly(empty.passages[0].text)).toBe(true)
     expect(isHeadingOnly("# Plan")).toBe(true)
-    expect(isHeadingOnly(full.text)).toBe(false)
+    expect(isHeadingOnly(full.passages[0].text)).toBe(false)
     // A context line with no blank line after it is section text.
     expect(isHeadingOnly("Some text")).toBe(false)
     const q = question("plan")
@@ -209,9 +213,9 @@ describe("the regression checks", () => {
       `${title}\n\n# ${title}\n\nThe scheduler test fails one time in ten.`,
       title,
     )
-    expect(isBotComment(bot.text)).toBe(true)
-    expect(isBotComment(review.text)).toBe(true)
-    expect(isBotComment(human.text)).toBe(false)
+    expect(isBotComment(bot.passages[0].text)).toBe(true)
+    expect(isBotComment(review.passages[0].text)).toBe(true)
+    expect(isBotComment(human.passages[0].text)).toBe(false)
     const q = question("flaky")
     expect(
       checksOf(
@@ -420,8 +424,7 @@ describe("the regression checks", () => {
         ),
       )
     const large = checksOf([q], [answer("legacy", q.id, { hits: hits(long) })])
-    // The snippets of the tool are at most 300 characters, so eight long
-    // chunks give a page of about 3.5 KB.
+    // The texts of a page share 4,500 characters.
     expect(large.pageBytes).toBeGreaterThan(3_000)
     const compact = checksOf(
       [q],

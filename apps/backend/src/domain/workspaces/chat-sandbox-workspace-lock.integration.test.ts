@@ -2,7 +2,12 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { defineSandbox, defineWorkspace } from "@tanstack/ai-sandbox"
+import {
+  defineSandbox,
+  defineWorkspace,
+  type SandboxProvider,
+} from "@tanstack/ai-sandbox"
+import { localProcessSandbox } from "@tanstack/ai-sandbox-local-process"
 import { eq } from "drizzle-orm"
 import {
   afterAll,
@@ -14,6 +19,7 @@ import {
   vi,
 } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import {
   closeDb,
@@ -30,8 +36,9 @@ import {
 } from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
 import { listSandboxInstances } from "../../models/workspaces.js"
-import { RUNTIME_ARN, startFakeAgentCore } from "../../test/agentcore-fake.js"
-import { agentCoreSandboxProvider } from "./agentcore-sandbox-provider.js"
+import { agentVaultServices } from "../../test/agent-vault-services.js"
+import { stubNitroEnv } from "../../test/nitro-env.js"
+import { runVaultName } from "./agent-vault.js"
 import { withConversationSandboxSlots } from "./conversation-sandbox-lifecycle.js"
 import { postgresSandboxInstanceStore } from "./sandbox-instance-store.js"
 import { workspaceLockUntilCreated } from "./sandbox-lock-store.js"
@@ -41,24 +48,32 @@ import {
 } from "./workspace-sandbox-cleanup.js"
 
 /*
- * Chat sandbox starts in one Workspace, against Postgres and the AgentCore
- * provider on a fake endpoint. A start holds the Workspace lock only until
- * its sandbox is created, as `buildWorkspaceChatSandbox` composes it: the
- * slots reserve the row, the provider creates, then the setup runs.
+ * Chat sandbox starts in one Workspace, against Postgres. A start holds the
+ * Workspace lock only until its sandbox is created, as
+ * `buildWorkspaceChatSandbox` composes it: the slots reserve the row, the
+ * provider creates, then the setup runs. The commands of a session run as
+ * local processes. The cleanup ends a session through the nitro provider of
+ * the deployment, which deletes the session vault first.
  */
-let fake: Awaited<ReturnType<typeof startFakeAgentCore>>
+const vaultAddress = "http://agent-vault-workspace-lock.test"
+const vault = agentVaultServices(vaultAddress)
+useMswServer(...vault.handlers)
+const local = localProcessSandbox()
+const sessions: SandboxProvider = {
+  name: "nitro",
+  capabilities: () => local.capabilities(),
+  create: (input) => local.create(input),
+  resume: (input) => local.resume(input),
+  destroy: (input) => local.destroy(input),
+}
 let dir = ""
 
-beforeAll(async () => {
+beforeAll(() => {
   const url = process.env.DATABASE_URL
   if (!url) throw new Error("DATABASE_URL is required for the sandbox locks")
   initDb(url)
-  fake = await startFakeAgentCore()
 })
-afterAll(async () => {
-  fake.close()
-  await closeDb()
-})
+afterAll(() => closeDb())
 afterEach(() => {
   vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
@@ -67,12 +82,7 @@ afterEach(() => {
 async function withWorkspace<T>(
   fn: (ids: { orgId: string; workspaceId: string }) => Promise<T>,
 ): Promise<T> {
-  // The cleanup stops sessions through the deployment's AgentCore settings.
-  vi.stubEnv("SANDBOX_PROVIDER", "agentcore")
-  vi.stubEnv("AGENTCORE_RUNTIME_ARN", RUNTIME_ARN)
-  vi.stubEnv("AWS_ENDPOINT_URL_BEDROCK_AGENTCORE", fake.endpoint)
-  vi.stubEnv("AWS_ACCESS_KEY_ID", "test")
-  vi.stubEnv("AWS_SECRET_ACCESS_KEY", "test")
+  stubNitroEnv(vaultAddress)
   dir = mkdtempSync(join(tmpdir(), "workspace-lock-"))
   const orgId = generateObjectId("org")
   const workspaceId = generateObjectId("ws")
@@ -127,18 +137,15 @@ async function startChatSandbox(
     orgId,
     workspaceId,
     conversationId,
-    provider: "agentcore" as const,
-    image: "agentcore-agent",
+    provider: "nitro" as const,
+    image: "nitro-agent",
     revision,
   }
   const workspaceLock = workspaceLockUntilCreated(orgId, workspaceId)
   const sandbox = defineSandbox({
     id: "chat",
     provider: workspaceLock.provider(
-      withConversationSandboxSlots(
-        agentCoreSandboxProvider({ runtime: fake.runtime, paths: fake.paths }),
-        owner,
-      ),
+      withConversationSandboxSlots(sessions, owner),
     ),
     workspace: defineWorkspace({ source: { type: "none" }, setup }),
   })
@@ -229,7 +236,8 @@ describe("the Workspace lock of a chat sandbox start (Postgres)", () => {
             listSandboxInstances({ workspaceId: ids.workspaceId }),
           ),
         ).toEqual([])
-        expect(fake.running.has(handle.id)).toBe(false)
+        expect(vault.deleted).toContain(runVaultName(handle.id))
+        await local.destroy({ id: handle.id })
       })
     },
     60_000,

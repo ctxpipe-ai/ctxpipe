@@ -31,9 +31,8 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
   }).notNull(),
   /**
    * The ARN, with its revision, of the task definition of the broker that
-   * wrote the row. Only a broker of the same revision claims the task. Null
-   * only in a row of a broker of the version that did not record it: a broker
-   * whose revision the task has then writes it.
+   * wrote the row. Only a broker of the same revision claims the task. Each
+   * broker writes it.
    */
   taskDefinition: text("task_definition"),
   /** Null until `RunTask` answers. */

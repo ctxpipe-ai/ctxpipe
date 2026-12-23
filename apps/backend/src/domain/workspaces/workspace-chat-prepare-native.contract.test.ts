@@ -19,6 +19,7 @@ import { withTestAgentVaultEnv } from "../../test/agent-vault-fixture.js"
 import { withNativeChatFixture } from "../../test/native-chat-fixture.js"
 import { withNativeHttpsGitFixture } from "../../test/native-https-git-fixture.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
+import { stubNitroEnv } from "../../test/nitro-env.js"
 import { withTestLogger } from "../../test/with-test-logger.js"
 import { CHAT_SANDBOX_IDLE_STOP_MS } from "./chat-lifecycle.js"
 import { workspaceChatRuntimeConfig } from "./chat-runtime.js"
@@ -73,58 +74,18 @@ it(
   },
 )
 
-it(
-  "fails closed on AgentCore for a Workspace repository that is not on GitHub",
-  { timeout: 30_000 },
-  async () => {
-    await withNativeChatFixture(async (f) => {
-      vi.stubEnv("SANDBOX_PROVIDER", "agentcore")
-      vi.stubEnv(
-        "AGENTCORE_RUNTIME_ARN",
-        "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/ctxpipe-abc",
-      )
-      try {
-        const result = await warmTanstackWorkspaceChat({
-          conversationId: f.conversationId,
-          orgId: f.orgId,
-          orgSlug: f.orgSlug,
-          workspaceId: f.workspaceId,
-          desiredUrl: f.directory,
-          desiredSha: f.sha,
-          defaultBranch: "main",
-          writeStatus: "read_only",
-          prompt: "prepare",
-        })
-        expect(result).toEqual({
-          ok: false,
-          status: 503,
-          error:
-            "Hosted sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
-        })
-        expect(f.modelRequests).toHaveLength(0)
-        expect(
-          await withOrgDbContext(f.orgId, () =>
-            listSandboxInstances({
-              conversationId: f.conversationId,
-              kind: "chat",
-            }),
-          ),
-        ).toEqual([])
-      } finally {
-        vi.unstubAllEnvs()
-      }
-    })
-  },
-)
-
-it.each(["agentcore", "docker"] as const)(
+it.each(["nitro", "docker"] as const)(
   "fails closed for unavailable locked %s without sandbox allocation",
   { timeout: 30_000 },
   async (provider) => {
     await withNativeChatFixture(async (f) => {
-      const previousImage = process.env.SANDBOX_CHAT_IMAGE
-      process.env.SANDBOX_PROVIDER = provider
-      process.env.SANDBOX_CHAT_IMAGE = `ctxpipe-missing-${f.orgId}:unavailable`
+      vi.stubEnv("SANDBOX_PROVIDER", provider)
+      if (provider === "docker")
+        vi.stubEnv(
+          "SANDBOX_CHAT_IMAGE",
+          `ctxpipe-missing-${f.orgId}:unavailable`,
+        )
+      else vi.stubEnv("AGENT_SANDBOX_CLUSTER", undefined)
       try {
         const result = await warmTanstackWorkspaceChat({
           conversationId: f.conversationId,
@@ -148,8 +109,44 @@ it.each(["agentcore", "docker"] as const)(
           ),
         ).toEqual([])
       } finally {
-        if (previousImage === undefined) delete process.env.SANDBOX_CHAT_IMAGE
-        else process.env.SANDBOX_CHAT_IMAGE = previousImage
+        vi.unstubAllEnvs()
+      }
+    })
+  },
+)
+
+it(
+  "fails closed on nitro for a Workspace repository that is not on GitHub",
+  { timeout: 30_000 },
+  async () => {
+    await withNativeChatFixture(async (f) => {
+      stubNitroEnv("http://agent-vault.test")
+      try {
+        const response = await f.request(
+          `/conversations/${f.conversationId}/prepare`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ workspaceId: f.workspaceId }),
+          },
+        )
+        expect(response.status).toBe(503)
+        expect(await response.json()).toEqual({
+          code: "github_connection_required",
+          error:
+            "Chat needs a Workspace repository on GitHub and a GitHub connection. Connect GitHub under Connectors.",
+        })
+        expect(f.modelRequests).toHaveLength(0)
+        expect(
+          await withOrgDbContext(f.orgId, () =>
+            listSandboxInstances({
+              conversationId: f.conversationId,
+              kind: "chat",
+            }),
+          ),
+        ).toEqual([])
+      } finally {
+        vi.unstubAllEnvs()
       }
     })
   },

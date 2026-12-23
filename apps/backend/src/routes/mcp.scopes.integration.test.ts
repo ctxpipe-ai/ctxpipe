@@ -30,6 +30,7 @@ import { registerAuthRoutes } from "./auth.js"
 
 /** The shipped read tools. `listToolNames` sorts, so this list is sorted too. */
 const READ_TOOLS = [
+  "file_history",
   "find_symbol",
   "follow_links",
   "list_files",

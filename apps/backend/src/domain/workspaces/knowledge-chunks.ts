@@ -19,7 +19,7 @@
  * The cap (512 tokens at about 4 characters each, no tokenizer) keeps each
  * chunk a precise search hit and well inside the input limit of the model.
  */
-const CHUNK_CHARACTER_CAP = 512 * 4
+export const CHUNK_CHARACTER_CAP = 512 * 4
 
 type Fence = { char: string; length: number }
 
@@ -192,4 +192,18 @@ export function documentChunks(unit: {
       endLine: chunk.endLine + offset,
     }
   })
+}
+
+/**
+ * The section text of a chunk of `documentChunks`: its text without the line
+ * of the title and the heading path.
+ */
+export function chunkSection(text: string, title: string | null): string {
+  const end = text.indexOf("\n\n")
+  const context = text.slice(0, Math.max(0, end))
+  // The stored title of a file with no title is its file name, which no
+  // chunk starts with: a paragraph that starts with that word stays.
+  return title && (context === title || context.startsWith(`${title} > `))
+    ? text.slice(end + 2)
+    : text
 }

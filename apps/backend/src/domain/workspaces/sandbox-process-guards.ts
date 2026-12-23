@@ -133,8 +133,8 @@ for p in $live; do kill -KILL -"$p" 2>/dev/null; done`,
  *   and the keep-alive it starts) are in that session. Another process
  *   cannot join it: `setsid` only makes a new session. An `opencode serve`
  *   of an earlier turn is the exception: it is stopped in every session.
- *   A sandbox runtime can start its commands in the session of PID 1
- *   (AgentCore does not say). That server holds the agent port.
+ *   A sandbox runtime can start its commands in the session of PID 1.
+ *   That server holds the agent port.
  * - It is not in this command's process group (this script and its pipes),
  *   and it is not an ancestor of this command (the command runner).
  *

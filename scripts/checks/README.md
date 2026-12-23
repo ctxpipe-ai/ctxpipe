@@ -429,7 +429,7 @@ The critics job removes each URL and each credential-like string from the stderr
 - The gated run fails when a check that runs failed, had an error or has a missing result, or when an always-run job failed. In shadow mode the always-run jobs are the production builds, runnable packages and migrations; in gate mode it is migrations, and a build or a lint check is a check that runs. Else it passes.
 - An omitted check is never a hit, and a hit never runs.
 
-**The switch to `gate` mode** came after the historical validation: on the replay of the PR runs since PR 280, with the LLM stage and the cache, the selection held 70 of 71 real failures, and an average PR run took 38.8 runner minutes against 109.6 for the full run (CTX-1054). Known gap: CI has no co-failure index (`--history`), which the replay used.
+**The switch to `gate` mode** came after the historical validation: on the replay of the PR runs since PR 280, with the LLM stage and the cache, the selection held 70 of 71 real failures, and an average PR run took 38.8 runner minutes against 109.6 for the full run (CTX-1054). That replay also used an index of earlier failures, which the factory no longer has.
 
 **Metrics** in `decision.json`, for each PR run:
 

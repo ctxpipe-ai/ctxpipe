@@ -22,15 +22,12 @@ vi.mock("dockerode", () => ({
 
 describe("lockedSandboxProvider", () => {
   it("locks a known provider and fail-closes on an unknown lock", () => {
-    expect(lockedSandboxProvider({ SANDBOX_PROVIDER: "agentcore" })).toBe(
-      "agentcore",
-    )
     expect(lockedSandboxProvider({ SANDBOX_PROVIDER: " docker " })).toBe(
       "docker",
     )
     expect(lockedSandboxProvider({ SANDBOX_PROVIDER: "nitro" })).toBe("nitro")
     expect(lockedSandboxProvider({})).toBeUndefined()
-    for (const retired of ["sbx", "railway", "heroku", "vercel"])
+    for (const retired of ["sbx", "railway", "heroku", "vercel", "agentcore"])
       expect(() =>
         lockedSandboxProvider({ SANDBOX_PROVIDER: retired }),
       ).toThrow(/Unknown SANDBOX_PROVIDER/)

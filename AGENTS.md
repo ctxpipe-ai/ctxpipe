@@ -28,7 +28,7 @@ Claude Code and Codex read keys from environment variables. Only `ctxpipe` can f
 **Ops debugging / logs (preference order):** Follow [`.agents/skills/observability/SKILL.md`](.agents/skills/observability/SKILL.md) and [ops/observability/USING.md](ops/observability/USING.md).
 
 1. **HyperDX MCP** (`hyperdx`) — logs, traces with prompt text, metrics. Filter `DeploymentEnvironment` (`production`, `pr-N`, `observability`, `local-<name>`).
-2. **AWS reads, audit role** — CloudWatch, ECS, RDS, EC2, AgentCore ([setup](ops/observability/USING.md#agent-hosts)).
+2. **AWS reads, audit role** — CloudWatch, ECS, RDS, EC2 ([setup](ops/observability/USING.md#agent-hosts)).
 
 For Storybook conventions and tools, read [.agents/skills/storybook/SKILL.md](.agents/skills/storybook/SKILL.md) with [apps/ui/AGENTS.md](apps/ui/AGENTS.md).
 

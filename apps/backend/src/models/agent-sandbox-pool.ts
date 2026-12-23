@@ -128,15 +128,6 @@ export async function listPoolTasks(
     .where(inArray(agentSandboxPoolTasks.state, states))
 }
 
-/** Records the task definition of a task whose row has none. */
-export async function recordTaskDefinition(id: string, taskDefinition: string) {
-  const t = agentSandboxPoolTasks
-  await getSystemDb()
-    .update(t)
-    .set({ taskDefinition })
-    .where(and(eq(t.id, id), isNull(t.taskDefinition)))
-}
-
 /** The admission: a `starting` row goes to `ready`. */
 export async function admitPoolTask(id: string): Promise<boolean> {
   const admitted = await getSystemDb()
@@ -364,7 +355,6 @@ export async function failOtherReleaseTasks(input: {
     .where(
       and(
         eq(t.state, "ready"),
-        // Not true for a row with no task definition: its release is not known.
         ne(t.taskDefinition, input.taskDefinition),
         lt(t.startedAt, input.startedBefore),
       ),

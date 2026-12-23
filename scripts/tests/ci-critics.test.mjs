@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 // The critics of the code-review skill. The factory reads this file at the
-// merge base of a PR (`factory review plan` and the merge gate), so these
+// merge base of a PR (`factory check` and the merge gate), so these
 // tests guard what main gives every later PR.
 const root = fileURLToPath(new URL("../../", import.meta.url))
 const { critics } = JSON.parse(

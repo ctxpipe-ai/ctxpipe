@@ -215,11 +215,16 @@ def records_servers(arm):
 
 
 def expected_tools(config, arm):
-    """The tools that a session of a records arm must list in its init event, else None: the run refuses an attempt with another set."""
+    """The tools that a session of a records arm must list in its init event, else None: the run refuses an attempt with another set (`optional_tools` can be absent)."""
     if not arm.get("recordsRoots"):
         return None
     tools = [f"mcp__records__{name}" for name in ("search", "files", "read")] + [f"mcp__tracker__{name}" for name in ("issue_search", "issue_read", "issue_comments")]
     return tools + [f"mcp__ctxpipe__{name}" for name in config["records"]["mcpTools"]] if arm["mcp"] else tools
+
+
+def optional_tools(config, arm):
+    """The ctxpipe tools that only a newer build has: a session of `arm` can list them or not, so the builds of a generation can differ."""
+    return [f"mcp__ctxpipe__{name}" for name in config["optionalMcpTools"]] if arm["mcp"] else []
 
 
 def records_job(args, config, twin, arm, model, task_dir, run_id):
@@ -501,14 +506,14 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
         # Authorization, and each tool of the server. The CTX arm: the stack
         # under test, with the bench key as x-api-key, and the tools of
         # `mcpTools` of the arm ctx (also for the arm tools+ctx), or of the
-        # records arms.
+        # records arms, and the tools that only a newer build has.
         rovo = arm.get("rovo")
         env.update(
             MCP_PROXY_UPSTREAM=(args.rovo_url or rovo) if rovo else endpoint["url"],
             MCP_PROXY_KEY=args.rovo["auth"] if rovo else key,
             MCP_PROXY_AUTH_HEADER="Authorization" if rovo else "x-api-key",
             MCP_PROXY_CONVERSATION_ID=run_id,
-            MCP_PROXY_TOOLS="*" if rovo else ",".join((config["records"] if arm.get("recordsRoots") else config["arms"]["ctx"])["mcpTools"]),
+            MCP_PROXY_TOOLS="*" if rovo else ",".join((config["records"] if arm.get("recordsRoots") else config["arms"]["ctx"])["mcpTools"] + config["optionalMcpTools"]),
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
             MCP_PROXY_OUT=str(args.out / "mcp" / run_id),
         )
@@ -1161,7 +1166,7 @@ def main():
                 # An arm of OrgBench 1.1 measures nothing when one of its servers is missing.
                 servers=checked_servers(arm, job),
                 # The records arms: the tools of the session, and the GitHub owner of their `PR/` citations.
-                session_tools=expected_tools(config, arm), records_owner=arm.get("recordsRoots") and github_owner(twin),
+                session_tools=expected_tools(config, arm), optional_tools=optional_tools(config, arm), records_owner=arm.get("recordsRoots") and github_owner(twin),
             )
             # Each Claude generation of the run must use the Anthropic key of
             # the account (BYOK). The judge panel checks its own calls, and

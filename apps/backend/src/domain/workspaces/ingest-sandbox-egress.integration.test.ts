@@ -122,7 +122,10 @@ afterAll(async () => {
  * whose arguments hold a key of `codes` with that HTTP code. Each other
  * request gets no connection.
  */
-function taskWithCurl(codes: Record<string, string>) {
+function taskWithCurl(
+  codes: Record<string, string>,
+  env: Record<string, string> = {},
+) {
   const bin = mkdtempSync(join(tmpdir(), "nitro-curl-"))
   const cases = Object.entries(codes)
     .map(([part, code]) => `  *'${part}'*) printf '${code}'; exit 0 ;;`)
@@ -136,7 +139,7 @@ function taskWithCurl(codes: Record<string, string>) {
   return {
     exec: async (command: string) => ({
       ...(await promisify(execFile)("sh", ["-c", command], {
-        env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` },
+        env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, ...env },
       })),
       exitCode: 0,
     }),
@@ -144,7 +147,7 @@ function taskWithCurl(codes: Record<string, string>) {
 }
 
 /** The nitro provider of one shard that reads `alpha-owner/source`, with its sessions on `task`. */
-function nitroShard(task: Pick<ReturnType<typeof taskWithCurl>, "exec">) {
+function nitroShard(task: ReturnType<typeof taskWithCurl>) {
   const destroyed: string[] = []
   const sessions: SandboxProvider = {
     name: "nitro",
@@ -335,6 +338,20 @@ describe("the nitro provider of an ingest shard", () => {
       expect(log.revoked).toEqual(["ghs_111"])
     },
   )
+
+  it("refuses a task whose role gives credentials at its own path, and does not name the path", async () => {
+    const path = "/v2/credentials/0a1b2c3d"
+    const { provider, destroyed } = nitroShard(
+      taskWithCurl(
+        { [`http://169.254.170.2${path}`]: "200" },
+        { AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: path },
+      ),
+    )
+    const error = await provider.create({}).catch((e: unknown) => String(e))
+    expect(error).toContain("ecs-credentials 200")
+    expect(error).not.toContain("0a1b2c3d")
+    expect(destroyed).toEqual(["session-shard"])
+  })
 
   it("refuses a task whose check gives no full result", async () => {
     const { provider, destroyed } = nitroShard({
