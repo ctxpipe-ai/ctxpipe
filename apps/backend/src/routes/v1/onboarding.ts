@@ -27,7 +27,7 @@ const getUserOnboardingRoute = createRoute({
             .object({
               canCreateOrganization: z.boolean().openapi({
                 description:
-                  "False during the early access of hosted ctxpipe, when the ctxpipe team did not approve the user for an own organization",
+                  "False during the early access of hosted ctxpipe, when the ctxpipe team did not approve the user to create an organization",
               }),
             })
             .openapi("UserOnboardingStateResponse"),
@@ -69,7 +69,7 @@ export const userOnboardingRoutes = new OpenAPIHono<AppEnv>()
     if (!user) return c.json({ error: "Unauthorized" }, 401)
 
     const canCreateOrganization =
-      !earlyAccessKeys(c.var.env) || (await approvedForOrganization(user.id))
+      !earlyAccessKeys(c.var.env) || (await approvedForOrganization(user))
     return c.json({ canCreateOrganization }, 200)
   })
   .openapi(completeUserOnboardingRoute, async (c) => {

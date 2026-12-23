@@ -285,32 +285,37 @@ export async function guardEmailSignUp(
  * users came through an organization invitation, which any owner can send, so
  * the ctxpipe team did not approve them.
  */
-export async function approvedForOrganization(
-  userId: string,
-): Promise<boolean> {
+export async function approvedForOrganization(user: {
+  id: string
+  createdAt: Date
+}): Promise<boolean> {
+  // The gate was on in hosted production from this time.
+  if (user.createdAt < new Date("2026-12-08T09:24:00Z")) return true
   const db = getSystemDb()
   const [redemption] = await db
     .select({ inviteId: earlyAccessInviteRedemptions.inviteId })
     .from(earlyAccessInviteRedemptions)
-    .where(eq(earlyAccessInviteRedemptions.userId, userId))
+    .where(eq(earlyAccessInviteRedemptions.userId, user.id))
   if (redemption) return true
-  const [user] = await db
-    .select({ createdAt: users.createdAt })
-    .from(users)
-    .where(eq(users.id, userId))
-  // The gate was on in hosted production from this time.
-  if (user && user.createdAt < new Date("2026-12-08T09:24:00Z")) return true
-  // Better Auth checked the ID token when it stored it. Its `hd` claim is the
-  // proof, not the email address: a Microsoft tenant can call any address
-  // verified, and a user can link an account that has another address.
+  // Staff, with the same proof as at the sign-up, from the ID token of the
+  // last Google sign-in. Better Auth got that token from Google. An expired
+  // one does not count: a person who left the team keeps the account, but
+  // cannot get a new token of the Workspace.
   const googleAccounts = await db
     .select({ idToken: accounts.idToken })
     .from(accounts)
-    .where(and(eq(accounts.userId, userId), eq(accounts.providerId, "google")))
-  return googleAccounts.some(
-    ({ idToken }) =>
-      idToken && decodeJwt(idToken).hd === EARLY_ACCESS_STAFF_EMAIL_DOMAIN,
-  )
+    .where(and(eq(accounts.userId, user.id), eq(accounts.providerId, "google")))
+  return googleAccounts.some(({ idToken }) => {
+    if (!idToken) return false
+    const { exp = 0, hd, email, email_verified } = decodeJwt(idToken)
+    return (
+      exp * 1000 > Date.now() &&
+      hd === EARLY_ACCESS_STAFF_EMAIL_DOMAIN &&
+      email_verified === true &&
+      typeof email === "string" &&
+      email.toLowerCase().endsWith(`@${EARLY_ACCESS_STAFF_EMAIL_DOMAIN}`)
+    )
+  })
 }
 
 /**
@@ -319,11 +324,14 @@ export async function approvedForOrganization(
  * organizations that the user owns: an organization that the user joined by
  * invitation does not count.
  */
-export async function guardOrganizationCreate(userId: string): Promise<void> {
+export async function guardOrganizationCreate(user: {
+  id: string
+  createdAt: Date
+}): Promise<void> {
   const owned = await getSystemDb().$count(
     members,
     and(
-      eq(members.userId, userId),
+      eq(members.userId, user.id),
       sql`'owner' = any(string_to_array(${members.role}, ','))`,
     ),
   )
@@ -332,7 +340,7 @@ export async function guardOrganizationCreate(userId: string): Promise<void> {
       code: EARLY_ACCESS_ORGANIZATION_LIMIT,
       message: EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
     })
-  if (await approvedForOrganization(userId)) return
+  if (await approvedForOrganization(user)) return
   throw new APIError("FORBIDDEN", {
     code: EARLY_ACCESS_ORGANIZATION_APPROVAL,
     message: EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE,

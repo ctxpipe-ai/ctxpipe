@@ -7,6 +7,8 @@ import { completeOnboarding } from "@/components/onboarding/complete-onboarding"
 import { OnboardingCreateOrgSlide } from "@/components/onboarding/OnboardingCreateOrgSlide"
 import { OnboardingHowItWorksSlide } from "@/components/onboarding/OnboardingHowItWorksSlide"
 import { OnboardingPageShell } from "@/components/onboarding/OnboardingPageShell"
+import { Button } from "@/components/ui/Button"
+import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link } from "@/components/ui/Link"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
@@ -16,7 +18,10 @@ import { authClient, useListOrganizations, useSession } from "@/lib/auth-client"
 import { onboardingHandOffFlag } from "@/lib/session-flags"
 import { sessionUser } from "@/lib/session-user"
 
-import { EARLY_ACCESS_CONTACT_EMAIL } from "../../../../shared/early-access.js"
+import {
+  EARLY_ACCESS_CONTACT_EMAIL,
+  EARLY_ACCESS_JOIN_ONLY,
+} from "../../../../shared/early-access.js"
 
 export const Route = createFileRoute("/onboarding")({
   ssr: false,
@@ -67,11 +72,15 @@ export function OnboardingPageContent() {
     })
   }, [organizations, orgsPending])
 
+  const user = sessionUser(session)
+  // Only for a user with no organization: a joiner creates none.
   const onboardingState = useQuery({
-    queryKey: ["user-onboarding"],
+    queryKey: ["user-onboarding", user?.id],
     queryFn: async () =>
-      readApiJson(await userClient.api.v1.onboarding.user.$get()),
-    enabled: isJoinerLocked === false,
+      readApiJson(await userClient.api.v1.onboarding.user.$get(), {
+        message: "We could not load your account",
+      }),
+    enabled: user !== null && isJoinerLocked === false,
     retry: retryQuery,
   })
 
@@ -99,7 +108,6 @@ export function OnboardingPageContent() {
   }
   if (!session) return <Navigate to="/.auth/sign-in" replace />
 
-  const user = sessionUser(session)
   // Onboarding is complete already, for example when the page mounts again
   // while `finish` runs, or when the user comes back through the browser
   // history. Open `/`. The hand-off flag that `finish` set still holds Home
@@ -168,13 +176,25 @@ export function OnboardingPageContent() {
         setSceneFailed(true)
       }}
     >
-      {!isJoinerLocked &&
-      onboardingState.data?.canCreateOrganization === false ? (
+      {!isJoinerLocked && !onboardingState.data ? (
+        <div className="mx-auto grid max-w-md gap-related text-left">
+          <InlineAlert variant="warning" title="We could not load your account">
+            <p>Check your connection, then try again.</p>
+          </InlineAlert>
+          <Button
+            variant="secondary"
+            isPending={onboardingState.isFetching}
+            onPress={() => void onboardingState.refetch()}
+          >
+            Try again
+          </Button>
+        </div>
+      ) : !isJoinerLocked && !onboardingState.data?.canCreateOrganization ? (
         <>
           <TitleBlock
             size="onboarding"
             title="Join your team's organization"
-            description="While we're in early access, your account can join organizations but not create one."
+            description={EARLY_ACCESS_JOIN_ONLY}
           />
           <div className="mx-auto mt-group grid max-w-md gap-related type-body text-balance text-muted-foreground">
             <p>

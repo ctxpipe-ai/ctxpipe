@@ -470,7 +470,7 @@ export function createBetterAuth() {
           async beforeCreateOrganization({ organization, user }) {
             assertOrganizationSlug(organization.slug)
             assertNameLength("organization", organization.name)
-            if (inviteKeys) await guardOrganizationCreate(user.id)
+            if (inviteKeys) await guardOrganizationCreate(user)
           },
           async beforeUpdateOrganization({ organization }) {
             assertOrganizationSlug(organization.slug)

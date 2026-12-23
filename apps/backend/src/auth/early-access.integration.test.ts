@@ -71,6 +71,7 @@ let oauthEmail = ""
 let oauthVerified = true
 /** The `hd` claim of the Google ID token: the Workspace domain, if any. */
 let googleHd: string | undefined
+let idTokenSeconds = 3600
 let oauthId = 0
 
 /** An ID token as the token endpoint of Google or Microsoft returns it. */
@@ -83,7 +84,7 @@ function idToken(claims: object) {
     email_verified: oauthVerified,
     name: "Gate Test",
     iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + 3600,
+    exp: Math.floor(Date.now() / 1000) + idTokenSeconds,
     ...claims,
   })}.c2ln`
 }
@@ -306,6 +307,7 @@ describe("the early-access gate (Postgres)", () => {
   beforeEach(() => {
     oauthVerified = true
     googleHd = undefined
+    idTokenSeconds = 3600
     stubDeployment(publicKey)
   })
 
@@ -755,7 +757,6 @@ describe("the early-access gate (Postgres)", () => {
         const email = newEmail("org-invited-owner")
         await seedInvitation(email, new Date(Date.now() + 86_400_000))
         const cookie = cookiePairs(await signUp(email)).join("; ")
-        expect(await canCreateOrganization(cookie)).toBe(false)
         const response = await createOrganization(
           cookie,
           `gate-${suffix}-invited-${provider.toLowerCase()}`,
@@ -765,6 +766,7 @@ describe("the early-access gate (Postgres)", () => {
           message:
             "While we're in early access, your account can join organizations but not create one. Contact us if you need your own.",
         })
+        expect(await canCreateOrganization(cookie)).toBe(false)
       },
     )
 
@@ -791,6 +793,37 @@ describe("the early-access gate (Postgres)", () => {
         (await createOrganization(cookie, `gate-${suffix}-staff`)).status,
       ).toBe(200)
     })
+
+    it("refuses a staff account when its Google sign-in expired, until the next one", async () => {
+      googleHd = "ctxpipe.ai"
+      const email = staffEmail("ctxpipe.ai")
+      await signUpOAuth("google", email)
+      const signInAgain = async () => {
+        oauthId-- // the same Google account again
+        return cookiePairs(await signUpOAuth("google", email)).join("; ")
+      }
+      idTokenSeconds = -60
+      expect(await canCreateOrganization(await signInAgain())).toBe(false)
+      idTokenSeconds = 3600
+      expect(await canCreateOrganization(await signInAgain())).toBe(true)
+    })
+
+    it.each([
+      ["with an address that Google did not verify", "ctxpipe.ai", false],
+      ["with an address of another domain", emailDomain, true],
+    ])(
+      "refuses an invited Google account of the team's Workspace %s",
+      async (_, domain, verified) => {
+        googleHd = "ctxpipe.ai"
+        oauthVerified = verified
+        const email = staffEmail(domain)
+        await seedInvitation(email, new Date(Date.now() + 86_400_000))
+        const cookie = cookiePairs(await signUpOAuth("google", email)).join(
+          "; ",
+        )
+        expect(await canCreateOrganization(cookie)).toBe(false)
+      },
+    )
 
     it("has no limit without the gate", async () => {
       stubDeployment(undefined)

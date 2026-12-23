@@ -110,6 +110,33 @@ export const EarlyAccessNoOrganization = meta.story({
   },
 })
 
+/**
+ * Onboarding screen, where a new user learns ctxpipe and creates the
+ * organization: the page could not load if this user can create one. It says
+ * so and offers to try again, and it does not show the form.
+ */
+export const AccountLoadFailed = meta.story({
+  render: () => <OnboardingPageContent />,
+  beforeEach: ({ msw }) => {
+    msw.use(
+      sessionSignedInOnboardingHandler,
+      organizationListEmptyHandler,
+      http.get("*/api/v1/onboarding/user", () =>
+        // A 4xx: the query tries a 5xx one more time.
+        HttpResponse.json({ error: "Bad request" }, { status: 400 }),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await canvas.findByText("We could not load your account")
+    await expect(
+      canvas.getByRole("button", { name: "Try again" }),
+    ).toBeEnabled()
+    expect(canvas.queryByRole("textbox")).not.toBeInTheDocument()
+  },
+})
+
 const onboardingJourneyRoute = {
   pattern: "flat",
   path: "/onboarding",
