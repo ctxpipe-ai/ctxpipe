@@ -323,7 +323,7 @@ export function labelRule(
     return () => false
   const { pathname, searchParams } = new URL(destination)
   const ids = new Set(searchParams.values())
-  ids.add(pathname.split("/").findLast(Boolean) ?? "")
+  ids.add(pathname.split("/").filter(Boolean).at(-1) ?? "")
   return (reference) => !ids.has(reference.replace(/^.*\D/, ""))
 }
 
