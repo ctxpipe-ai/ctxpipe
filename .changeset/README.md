@@ -40,7 +40,7 @@ Example:
 "@ctxpipe/aws-cdk": patch
 ---
 
-fix: **AWS CDK:** The sandbox host starts again after a reboot.
+fix: **AWS CDK:** The knowledge store host starts again after a reboot.
 ```
 
 ## Release flow

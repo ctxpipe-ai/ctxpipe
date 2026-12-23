@@ -236,10 +236,9 @@ function requireAccess(access: AgentVaultAccess | undefined): AgentVaultAccess {
 
 /**
  * A direct connection (not through the proxy) must fail: HTTP and HTTPS to
- * a public IPv4 address, and HTTP to a public IPv6 address. The DinD and AWS
- * sandbox hosts drop it with iptables; an internal Docker network and the
- * nitro sandbox subnet have no route. Only these hosts are supported; host
- * dev is refused.
+ * a public IPv4 address, and HTTP to a public IPv6 address. DinD drops it
+ * with iptables; an internal Docker network and the nitro sandbox subnet have
+ * no route. Only these hosts are supported; host dev is refused.
  */
 async function assertEgressForcedThroughProxy(
   handle: SandboxHandle,
@@ -253,7 +252,7 @@ echo closed`,
   )
   if (probe.stdout.trim() !== "closed")
     throw new Error(
-      `Ingest sandboxes need a host that forces each connection through Agent Vault (the DinD or AWS sandbox host, an internal network, or the nitro sandbox subnet with no internet route); a direct connection was not refused (${probe.stdout.trim() || probe.stderr.trim()})`,
+      `Ingest sandboxes need a host that forces each connection through Agent Vault (DinD, an internal network, or the nitro sandbox subnet with no internet route); a direct connection was not refused (${probe.stdout.trim() || probe.stderr.trim()})`,
     )
 }
 
@@ -315,7 +314,7 @@ export function dockerIngestSandboxProvider(
     /**
      * An internal Docker network: the container moves there from the
      * default bridge after create. Without it, the sandbox host must drop
-     * direct connections (DinD, AWS).
+     * direct connections (DinD).
      */
     network?: string
   },

@@ -81,7 +81,6 @@
     "src/domain/workspaces/ingest-sandbox-native.contract.test.ts": 17,
     "src/domain/workspaces/native-https-git-github-auth.contract.test.ts": 5,
     "src/domain/workspaces/sandbox-dind-egress-native.contract.test.ts": 38,
-    "src/domain/workspaces/sandbox-host-network.contract.test.ts": 26,
     "src/domain/workspaces/sandbox-lifecycle-native.contract.test.ts": 58,
     "src/domain/workspaces/sandbox-lock-native.contract.test.ts": 71,
     "src/domain/workspaces/sandbox-ownership-native.contract.test.ts": 11,

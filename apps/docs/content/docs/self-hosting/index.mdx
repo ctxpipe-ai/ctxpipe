@@ -23,8 +23,13 @@ Each path provides the same services in a different way:
 | --- | --- | --- |
 | Postgres | `pgvector/pgvector` (Postgres 17) container | Aurora PostgreSQL 16 |
 | Knowledge store | ClickHouse container | ClickHouse on one EC2 host, old parts on S3 |
-| Sandboxes | Docker-in-Docker (`dind`) | A Graviton EC2 Docker host |
+| Sandboxes | Docker-in-Docker (`dind`) | Nitro isolated tasks on ECS Managed Instances |
 | Public origin | Your TLS proxy in front of the backend | Route 53 and a load balancer |
+
+Choose Docker Compose if you need one of these: chat without a GitHub connection, a
+private git server, or a chat agent that reaches other sites. AWS CDK does not
+have them in 4.0.0 (see
+[What works on AWS](/docs/self-hosting/deployment/aws-operations#what-works-on-aws)).
 
 ## What you run
 
@@ -40,8 +45,8 @@ Each path provides the same services in a different way:
   their relations. Knowledge search, related items, and the graph read from it.
   See
   [Knowledge store](/docs/self-hosting/configuration#knowledge-store).
-- **A sandbox host**: runs Workspace chat and ingestion in isolated containers.
-  Without one, chat answers `503`. For another platform, see
+- **Agent sandboxes**: run Workspace chat and ingestion, each session in its own
+  sandbox. Without them, chat answers `503`. For another platform, see
   [Chat sandboxes](/docs/self-hosting/configuration#chat-sandboxes).
 
 OpenTelemetry export is off by default. See
