@@ -2728,13 +2728,17 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/inputs"
           [ -z "$MODE" ] || printf '%s\n' "$MODE" > "$RUNNER_TEMP/inputs/mode.json"
-      # Outside the checkout: after a cache miss, a store file that the PR
-      # commits must not count as the store.
+      # After a cache miss, a store file that the PR commits must not count as
+      # the store. Keep the path: it is a part of the version of the cache, and
+      # with another path an open PR loses its store and its quarantined keys.
+      - name: Remove a committed PR store
+        if: github.event_name == 'pull_request'
+        run: rm -rf .merge-gate-store
       - name: Restore the PR store
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/merge-gate-store
+          path: .merge-gate-store
           key: merge-gate-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             merge-gate-pr-${{ github.event.pull_request.number }}-
@@ -2761,7 +2765,7 @@ jobs:
           printf '%s' "$NEEDS" > "$RUNNER_TEMP/needs.json"
           node "$RUNNER_TEMP/gate/scripts/checks/gate.mjs" plan --config "$RUNNER_TEMP/gate/.github/merge-gate.json" \
             --inputs "$RUNNER_TEMP/inputs" --needs "$RUNNER_TEMP/needs.json" \
-            --store "$RUNNER_TEMP/merge-gate-store/store.json" \
+            --store .merge-gate-store/store.json \
             --out "$RUNNER_TEMP/plan" --github-output "$GITHUB_OUTPUT"
       - name: Preserve the plan
         id: preserve
@@ -2935,10 +2939,13 @@ jobs:
             gh_retry api "repos/$REPO/actions/runs/$RUN/attempts/$attempt/jobs?per_page=100" --paginate \
               --jq '.jobs[]'
           done | jq -s '{jobs: .}' > "$RUNNER_TEMP/earlier.json"
+      # As in the plan job.
+      - name: Remove a committed PR store
+        run: rm -rf .merge-gate-store
       - name: Restore the PR store
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/merge-gate-store
+          path: .merge-gate-store
           key: merge-gate-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             merge-gate-pr-${{ github.event.pull_request.number }}-
@@ -2954,7 +2961,7 @@ jobs:
             --inputs "$RUNNER_TEMP/inputs" --results "$RUNNER_TEMP/results" \
             --needs "$RUNNER_TEMP/needs.json" --jobs "$RUNNER_TEMP/jobs.json" \
             --earlier "$RUNNER_TEMP/earlier.json" \
-            --store "$RUNNER_TEMP/merge-gate-store/store.json" --out "$RUNNER_TEMP/decision" || code=$?
+            --store .merge-gate-store/store.json --out "$RUNNER_TEMP/decision" || code=$?
           # A gate.mjs that did not run its command (for example an older
           # base without the path check) writes no decision: that fails.
           if [ ! -f "$RUNNER_TEMP/decision/decision.json" ]; then
@@ -2968,14 +2975,14 @@ jobs:
         if: always()
         run: |
           [ -f "$RUNNER_TEMP/decision/store.json" ] || exit 0
-          mkdir -p "$RUNNER_TEMP/merge-gate-store"
-          cp "$RUNNER_TEMP/decision/store.json" "$RUNNER_TEMP/merge-gate-store/store.json"
+          mkdir -p .merge-gate-store
+          cp "$RUNNER_TEMP/decision/store.json" .merge-gate-store/store.json
           echo "kept=true" >> "$GITHUB_OUTPUT"
       - name: Save the PR store
         if: always() && steps.store.outputs.kept == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/merge-gate-store
+          path: .merge-gate-store
           key: merge-gate-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
       # These rules run on each pull request, whatever the selection is. The
       # workflow guards must not depend on what the LLM stage keeps, and the

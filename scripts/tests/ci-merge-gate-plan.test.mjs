@@ -2044,6 +2044,7 @@ test("a PR that changes the gate code cannot reduce its own selection: the base 
     ...plans,
     MODE: outputs.record,
   })
+  bash(step("merge-gate-plan", "Remove a committed PR store"), plans)
   bash(step("merge-gate-plan", "Plan"), {
     ...plans,
     GITHUB_OUTPUT: join(planJob, "output"),
@@ -2056,15 +2057,26 @@ test("a PR that changes the gate code cannot reduce its own selection: the base 
     planned.reason,
     /gate inputs changed \(scripts\/checks\/plan\.mjs\)/,
   )
-  // The UI test runs: the committed store is not the PR store, which each
-  // job restores outside the checkout.
+  // The UI test runs: the committed store is not the PR store. Each job that
+  // restores the PR store removes a committed one first.
   assert.deepEqual(planned.ran, [ui, contract, image, latency, addedLatency])
+  const restores = Object.values(jobs).flatMap(({ steps = [] }) =>
+    steps.flatMap((item, index) =>
+      item.name === "Restore the PR store" ? [steps[index - 1]] : [],
+    ),
+  )
+  assert.deepEqual(
+    restores.map((item) => item.run),
+    Array(2).fill("rm -rf .merge-gate-store"),
+  )
+  // The path is a part of the version of a GitHub cache: with another path, an
+  // open PR loses its store, and with it the keys that the store quarantined.
   const caches = Object.values(jobs)
     .flatMap((job) => job.steps ?? [])
     .filter((item) => item.with?.key?.startsWith("merge-gate-pr-"))
   assert.deepEqual(
     caches.map((item) => item.with.path),
-    Array(3).fill("${{ runner.temp }}/merge-gate-store"),
+    Array(3).fill(".merge-gate-store"),
   )
   // The gate code of the PR would plan no check, so the test proves the
   // base revision.
