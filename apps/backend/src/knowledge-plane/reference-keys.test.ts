@@ -390,12 +390,19 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
       body: [
         "As suggested at [#design > Add a filter #34 @ 💬](https://chat.example.com/#narrow/channel/101-design/topic/Add.20a.20filter.20.2334/near/21),",
         "and in [**GH-35** and `#36`](https://chat.example.com/#narrow/topic/x) and [zulip/zulip#37](http://forum.example.com/t/x).",
+        "Also [#38 and its friends]( https://chat.example.com/#narrow/channel/38-design/topic/x), and [#39][topic].",
+        `A long name: [#40 ${"word ".repeat(100)}](https://chat.example.com/a).`,
         "The channel [#design](https://chat.example.com/#narrow/channel/101-design) and the issue [#5](https://chat.example.com/a).",
+        "",
+        "[topic]: https://chat.example.com/#narrow/topic/y",
       ].join("\n"),
     })
     expect(githubLinkKeys(path, content).sort()).toEqual([
       "ghn:acme/shop#34",
       "ghn:acme/shop#35",
+      "ghn:acme/shop#38",
+      "ghn:acme/shop#39",
+      "ghn:acme/shop#40",
       "ghn:zulip/zulip#37",
     ])
   })
@@ -415,9 +422,15 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
         "- [#66](../cart/66.md) and [#67]()",
         "- [https://example.com/?q=#68](https://example.com/?q=#68)",
         "- `[#69](https://chat.example.com/a)`",
+        "- [#70][cart]",
+        "",
+        "[cart]: https://github.com/acme/cart/issues/8",
       ].join("\n"),
     })
-    expect(githubLinkKeys(path, content)).toEqual(["ghn:acme/cart#7"])
+    expect(githubLinkKeys(path, content)).toEqual([
+      "ghn:acme/cart#7",
+      "ghn:acme/cart#8",
+    ])
   })
 
   it("only a GitHub issue or pull request takes a reference from the label of a link", () => {
