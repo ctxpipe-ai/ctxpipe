@@ -5,6 +5,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { Button } from "@/components/ui/Button"
 import {
+  hostedAuthConfigHandler,
   organizationListEmptyHandler,
   sessionSignedOutHandler,
   signedInHandlers,
@@ -36,9 +37,7 @@ const meta = preview.meta({
     msw.use(
       sessionSignedOutHandler,
       organizationListEmptyHandler,
-      http.get("*/.auth/api/config", () =>
-        HttpResponse.json({ providers: ["github", "google"] }),
-      ),
+      hostedAuthConfigHandler,
     )
   },
   parameters: {
@@ -71,6 +70,9 @@ export const Valid = meta.story({
     await expect(canvas.getByRole("button", { name: /Google/ })).toBeVisible()
     await expect(canvas.getByLabelText("Email")).toBeVisible()
     await expect(canvas.getByLabelText("Email")).toHaveValue("")
+    await expect(
+      canvas.getByRole("link", { name: /^Acceptable Use Policy/ }),
+    ).toBeVisible()
   },
 })
 

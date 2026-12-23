@@ -18,6 +18,7 @@ import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
 } from "@/features/auth/betterAuthShellClassNames"
+import { SignUpPolicies } from "@/features/auth/SignUpPolicies"
 import { useInviteLinkEmail } from "@/features/early-access/invite-link-email"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
@@ -140,6 +141,8 @@ export function InvitePage({ token }: { token: string }) {
           defaultEmail={invitedEmail}
           className={authLogoCardPaddingTop}
           classNames={betterAuthAuthViewClassNames}
+          // Only hosted ctxpipe has valid invites.
+          cardFooter={<SignUpPolicies />}
           localization={{
             EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder,
             SIGN_UP: "You're invited",

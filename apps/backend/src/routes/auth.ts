@@ -87,6 +87,9 @@ export function registerAuthRoutes(app: Hono<AppEnv>) {
       providers: socialProviders,
       // The UI sends a user only to this GitHub authorize page.
       githubAuthorizeUrl: githubOAuthUrls(c.var.env).authorizeUrl,
+      // Only hosted ctxpipe has the early-access gate. The sign-up then links
+      // to our policies, which do not apply to a self-hosted deployment.
+      earlyAccess: earlyAccessKeys(c.var.env) !== undefined,
     })
   })
 

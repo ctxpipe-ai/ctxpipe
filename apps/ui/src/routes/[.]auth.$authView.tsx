@@ -32,6 +32,7 @@ import {
 } from "@/features/auth/invite-accept-error"
 import { InviteAcceptErrorNotice } from "@/features/auth/InviteAcceptErrorNotice"
 import { InviteWrongAccountNotice } from "@/features/auth/InviteWrongAccountNotice"
+import { SignUpPolicies } from "@/features/auth/SignUpPolicies"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { authClient, useSession } from "@/lib/auth-client"
 import { getAuthContinuationProps } from "@/lib/auth-continuation"
@@ -71,6 +72,7 @@ function AuthStatusMessage({ message }: { message: string }) {
  */
 export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
   const { data: session, isPending: sessionPending } = useSession()
+  const { data: authConfig } = useGetAuthConfig()
   const params = useMemo(
     () =>
       typeof window === "undefined"
@@ -352,6 +354,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
           ? "Creating account…"
           : "Create account"}
       </Button>
+      {authConfig?.earlyAccess ? <SignUpPolicies /> : null}
       <p className="text-center type-body text-zinc-400">
         Already have an account?{" "}
         <a
@@ -512,7 +515,7 @@ function AuthViewRoute() {
  * Exported for Storybook, which has no route params.
  */
 export function AuthViewPage({ authView }: { authView: string }) {
-  const { isPending: socialPending } = useGetAuthConfig()
+  const { data: authConfig, isPending: socialPending } = useGetAuthConfig()
   const continuation =
     typeof window === "undefined"
       ? undefined
@@ -594,6 +597,11 @@ export function AuthViewPage({ authView }: { authView: string }) {
               showBranding ? authLogoCardPaddingTop : authCardPaddingTop
             }
             classNames={betterAuthAuthViewClassNames}
+            cardFooter={
+              authView === "sign-up" && authConfig?.earlyAccess ? (
+                <SignUpPolicies />
+              ) : undefined
+            }
             localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
           />
         )}

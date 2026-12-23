@@ -6,6 +6,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test"
 import {
   organizationFullWithOrgHandler,
   authConfigHandler,
+  hostedAuthConfigHandler,
   organizationListEmptyHandler,
   organizationListHandler,
   organizationListWithOrgHandler,
@@ -220,7 +221,7 @@ export const InviteAcceptAccountExists = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(
       // Wins over the signed-in session of the meta: the invitee is new here.
-      authConfigHandler,
+      hostedAuthConfigHandler,
       sessionSignedOutHandler,
       organizationListEmptyHandler,
       organizationFullWithOrgHandler,
@@ -251,6 +252,9 @@ export const InviteAcceptAccountExists = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.type(await canvas.findByLabelText("Name"), "Member")
+    await expect(
+      await canvas.findByRole("link", { name: /^Acceptable Use Policy/ }),
+    ).toBeVisible()
     await userEvent.type(canvas.getByLabelText("Password"), "password-1234")
     await userEvent.type(
       canvas.getByLabelText("Confirm password"),
@@ -396,6 +400,40 @@ export const EmailVerificationSentPage = meta.story({
   },
 })
 
+/**
+ * Sign-up page of hosted ctxpipe, where a new person makes an account: below
+ * the form, one line links to the Terms and the Acceptable Use Policy. A
+ * self-hosted deployment does not have this line.
+ */
+export const SignUpHosted = meta.story({
+  tags: ["page"],
+  name: "Sign-up, hosted",
+  render: () => <AuthViewPage authView="sign-up" />,
+  beforeEach: ({ msw }) => {
+    msw.use(
+      hostedAuthConfigHandler,
+      sessionSignedOutHandler,
+      organizationListEmptyHandler,
+    )
+  },
+  parameters: {
+    route: "/.auth/$authView",
+    storyRoute: {
+      pattern: "flat",
+      path: "/.auth/sign-up",
+    } satisfies StoryRouteParams,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(
+      await canvas.findByRole("link", { name: /^Terms/ }),
+    ).toHaveAttribute("href", "https://www.ctxpipe.ai/legal/terms")
+    await expect(
+      canvas.getByRole("link", { name: /^Acceptable Use Policy/ }),
+    ).toHaveAttribute("href", "https://www.ctxpipe.ai/legal/acceptable-use")
+  },
+})
+
 const signUpEmail = "jordan.lee@example.com"
 
 /**
@@ -456,6 +494,9 @@ export const EmailVerificationSentAfterSignUp = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.type(await canvas.findByLabelText("Name"), "Jordan Lee")
+    // This deployment has no early-access gate, as a self-hosted one: our
+    // policies do not apply to it.
+    expect(canvas.queryByText(/By signing up/)).toBeNull()
     await userEvent.type(canvas.getByLabelText("Email"), signUpEmail)
     await userEvent.type(canvas.getByLabelText("Password"), "password-1234")
     await userEvent.click(

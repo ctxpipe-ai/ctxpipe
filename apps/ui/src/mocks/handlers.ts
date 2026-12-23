@@ -11,6 +11,11 @@ export const authConfigHandler = http.get("*/.auth/api/config", () =>
   HttpResponse.json({ providers: [] }),
 )
 
+/** The auth config of hosted ctxpipe, with the early-access gate and its sign-in providers. */
+export const hostedAuthConfigHandler = http.get("*/.auth/api/config", () =>
+  HttpResponse.json({ providers: ["github", "google"], earlyAccess: true }),
+)
+
 const sessionSignedIn = (user: {
   id: string
   email?: string
