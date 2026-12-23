@@ -108,8 +108,7 @@ export { isReingestUpgradeKey, reingestUpgradeKey } from "./keys.js"
 /**
  * Why this deployment cannot run an ingest sandbox, or null. It makes the
  * same provider choice as ingestion (`ingestIsolation` in
- * `ingest-shard-sandbox.ts`): AgentCore or nitro on hosted, Docker on
- * self-host. A Docker
+ * `ingest-shard-sandbox.ts`): nitro on hosted, Docker on self-host. A Docker
  * host that does not answer fails the run with its own message
  * (`dockerHostError`), because only a start of a container proves it.
  */
@@ -118,15 +117,11 @@ export function ingestSandboxUnavailable(
 ): string | null {
   const provider = lockedSandboxProvider(env) ?? "docker"
   if (provider === "docker") return null
-  if (provider === "agentcore")
-    return env.AGENTCORE_RUNTIME_ARN?.trim()
-      ? null
-      : "Re-ingestion needs the AgentCore runtime. Set AGENTCORE_RUNTIME_ARN on the backend and the worker."
   if (provider === "nitro")
     return env.AGENT_SANDBOX_CLUSTER?.trim()
       ? null
       : "Re-ingestion needs the nitro agent sandboxes. Set AGENT_SANDBOX_CLUSTER and the other AGENT_SANDBOX_ settings on the backend and the worker."
-  return "Re-ingestion needs a Docker, AgentCore or nitro sandbox. This deployment runs agents unsandboxed."
+  return "Re-ingestion needs a Docker or nitro sandbox. This deployment runs agents unsandboxed."
 }
 
 export type ReingestRepository = {

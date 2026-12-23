@@ -51,7 +51,7 @@ export type AgentVaultAccess = {
    */
   proxyHost?: string
   ownerPassword: () => Promise<string>
-  /** Hosted AgentCore and nitro only; see {@link hostedRules}. */
+  /** Hosted (nitro) only; see {@link hostedRules}. */
   hosted?: {
     /** True for the backend's own callback name. */
     isCallbackHost: (hostname: string) => boolean
@@ -356,7 +356,7 @@ function servicesFor(rules: RunVaultRule[]): {
 const CALLBACK_RULE =
   /^(model-proxy-(chat|models)|tool-bridge|sandbox-channel)$/
 
-/** A rule that the run vault of a hosted sandbox (AgentCore, nitro) must not hold. */
+/** A rule that the run vault of a hosted (nitro) sandbox must not hold. */
 export class RunVaultRuleRefusedError extends Error {
   constructor(message: string) {
     super(message)
@@ -388,8 +388,8 @@ function isLostVault(error: unknown): boolean {
 }
 
 /**
- * The rules as the run vault of a hosted sandbox (AgentCore or nitro) may
- * hold them (CTX-1287). Other deployments get `rules` as they are.
+ * The rules as the run vault of a hosted (nitro) sandbox may hold them
+ * (CTX-1287). Other deployments get `rules` as they are.
  *
  * On AWS, Agent Vault's network allowlist (`AGENT_VAULT_NETWORK_ALLOWLIST`)
  * holds the backend's own subnets, so that a sandbox can call back the

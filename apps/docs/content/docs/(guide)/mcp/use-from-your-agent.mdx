@@ -1,30 +1,75 @@
 ---
 title: Use ctxpipe from your agent
-description: The seven read-only ctxpipe MCP tools, the loop "ask, open, follow" that an agent uses, and how organizations and Workspaces work.
+description: The eight read-only ctxpipe MCP tools, the loop "ask, open, follow" that an agent uses, and how organizations and Workspaces work.
 ---
 
-The ctxpipe MCP gives a coding agent seven read-only tools. The agent does the
+The ctxpipe MCP gives a coding agent eight read-only tools. The agent does the
 reasoning and drives the search. ctxpipe returns facts with stable refs. It
 does not write an answer. `search_knowledge` and `follow_links` use an embedding
 model to find matches, and a model also ranks the results. See [How ctxpipe uses models](/docs/resources/data-processing#how-ctxpipe-uses-models).
 To connect a client, see
 [Connect your agent](/docs/mcp/mcp-docs).
 
+## What the agent knows at the start
+
+When a client connects, ctxpipe sends a short text that names the content that
+a search can return. The description of `search_knowledge` starts with the same text. For
+example:
+
+> Search the Linear issues (teams ENG, OPS), GitHub pull requests and issues
+> (12 repositories), Slack threads (#eng, #incidents) and Notion docs of acme.
+
+- The text comes from the files that ctxpipe serves. A source that is in its
+  first import is not in it. Content that you add to the Workspace repository
+  with your own job is in it, for example `chat threads (zulip)` for files in
+  `chat/zulip/`.
+- With several organizations or Workspaces, the text shows which one has which
+  sources.
+- A long list is cut: the text always names each product, and shows fewer
+  teams, channels, or spaces.
+- The text shows a team, channel, space, or pipeline name only when the name
+  has only letters, digits, `-`, and `_`, and at most 40 characters. A source
+  with another name is still searched.
+
+The text changes when the served content gets a new source or loses one. An agent gets the new text the next
+time that it connects.
+
 ## The loop: ask, open, follow
 
 1. **Ask.** Call `search_knowledge` with a short question or the key terms.
    A question that spans sources needs several searches.
-2. **Open.** A hit is a preview. Open each hit that the answer relies on
-   with `read_file`. One call opens up to 8 refs.
+2. **Open.** A hit gives the passages of the source that match, so an answer
+   can use them and cite the ref. Open a hit with `read_file` when you need
+   the rest of a long unit. One call opens up to 8 refs.
 3. **Follow.** Each hit and each opened unit lists its linked items: the
    pull request that closed an issue, the links in both directions, and the
    other relations. Open them, or call `follow_links` to walk further.
 
-Code in the other repositories is a second entry to the same loop: call
+Code in the linked repositories is a second entry to the same loop: call
 `search_code`, then `read_file`.
 
-`search_knowledge`, `read_file`, and `search_code` load when the session
-starts. A client loads the other tools when the agent needs them.
+`search_knowledge`, `read_file`, `search_code`, and `file_history` load when
+the session starts. A client loads the other tools when the agent needs them.
+
+## Before you change a file
+
+Call `file_history` with the path of the file. It gives the pull requests that
+changed the file, newest first, also the ones that were closed without a merge.
+Each one has the start of its description, and the issues, chat threads, and
+docs that it links to. `git blame` gives the commit. This gives the reason, and
+the attempts that the team dropped. It also works for the repository that you
+have open.
+
+- A path is relative to the repository root. A folder gives the pull requests
+  that changed a file in it.
+- Name the `repository` when more than one repository of the Workspace has the
+  path.
+- When a merged pull request renamed the file, the list continues with the old
+  path.
+- ctxpipe mirrors closed pull requests: the newest 200 of a repository when you
+  link it, and each one that closes later. It keeps at most 2,000 changed files
+  of each. A file that no mirrored pull request changed gives a `noHistory`
+  line. An `incomplete` line says when the list can miss a change.
 
 ## Verify a source and correct it
 
@@ -42,12 +87,13 @@ check the cited revision.
 | Tool | What it does | Main arguments |
 | --- | --- | --- |
 | `list_workspaces` | Lists the organizations and Workspaces that the connection can read. With one Workspace, it also gives its repositories, sources, and readiness. | `org`, `workspace` |
-| `search_knowledge` | Searches the issues, pull requests, chat threads, docs, and decisions. Each hit is a preview with a ref and up to 3 linked items. The last line names the refs to open. | `query` (a short question or the key terms), `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
+| `search_knowledge` | Searches the issues, pull requests, chat threads, docs, and decisions. Each hit has a ref, the full passages that match, and up to 3 linked items. The best hits get the most room. `[…]` marks text that is left out. | `query` (a short question or the key terms), `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
 | `search_code` | Searches the linked repositories in one call. | `query`, `mode` (`literal`, `regex`, or `structural`), `repositories`, `language`, `pathGlob`, `caseSensitive` |
 | `find_symbol` | Finds the definition, references, callers, or callees of a symbol. | `symbol`, `relation`, `filePath`, `language` |
 | `read_file` | Opens up to 8 knowledge files or repository files by ref. Each knowledge file also lists up to 8 linked items. | `refs` (or `ref`), `startLine`, `endLine` (only with one ref) |
 | `list_files` | Lists the folders and files of a Workspace repository or a linked repository. | `repository`, `path`, `depth`, `glob` |
 | `follow_links` | From an issue, a pull request, a thread, or a doc, finds what it links to and what links to it, ranked by a question. | `seeds`, `query`, `intent`, `excludePredicates`, `excludeKinds` |
+| `file_history` | Finds the pull requests that changed a file or a folder, merged or closed without a merge, each with its reason and its linked items. | `path`, `repository`, `workspace` |
 
 Each tool has the read-only hint. The tools never change your data. The
 `structural` mode of `search_code` needs `language`. For `follow_links`,
@@ -55,7 +101,8 @@ Each tool has the read-only hint. The tools never change your data. The
 `provenance`, or `general`.
 
 Each result of `search_knowledge` and `follow_links`, and the front matter that
-`read_file` gives, has the times of the unit:
+`read_file` gives, has the times of the unit. `search_knowledge` gives only the
+day of each time:
 
 | Time | Meaning |
 | --- | --- |
@@ -90,7 +137,7 @@ A client that supports resources lets you @-mention a file in your prompt.
   argument. When the organization has only one Workspace, a call can leave out
   `workspace`.
 - When a session starts, the server sends instructions that list your
-  organizations and their Workspaces. In most cases, the agent can call a tool
+  organizations, their Workspaces, and the sources of each one. In most cases, the agent can call a tool
   at once.
 - An organization outside the connection gives `org_not_found`. See
   [Connected apps](/docs/mcp/connected-apps#when-a-tool-says-org_not_found).
@@ -101,32 +148,39 @@ A ref is a short, stable name for a result. Use a ref from one tool in another.
 
 - A knowledge file ref is its path in the Workspace repository, for example
   `knowledge/services/payments-api.md`.
-- A repository file ref is `<owner>/<name>:<path>`, for example
-  `example/payments-api:src/limits.ts`.
+- A repository file ref is `<handle>:<path>`. The handle of a repository is
+  `<owner>/<name>`, for example `example/payments-api:src/limits.ts`. When that
+  name does not identify one repository of the organization, for example because
+  two Git hosts have it, the handle starts with the host:
+  `gitlab.example.com/example/payments-api`. Use the handle as the tools give it.
 
 Each result shows the branch and the commit that ctxpipe served. ctxpipe serves
 the default branch of each repository, or the pinned branch or tag.
 
-## Exclude the repository that you work in
+## The repository that you work in [#exclude-the-repository-that-you-work-in]
 
 Your agent works on a local branch with newer files than ctxpipe has. The agent
-must read that repository from disk, not from ctxpipe. `search_code` and
-`find_symbol` therefore need `excludeRepositories`: put the URL or the handle
+must read the code of that repository from disk, not from ctxpipe. The issues,
+pull requests, discussions, and decisions of that repository are in ctxpipe, so
+`search_knowledge` is for that repository too.
+
+Because the local code is newer, `search_code` and `find_symbol` need
+`excludeRepositories`: put the URL or the handle
 of your current repository in it, or send `[]` to exclude nothing. `read_file`
 and `list_files` take the same list, as an option. A ref into an excluded
 repository gives `excluded_repository`.
 
 ## Good habits for an agent
 
-- Use ctxpipe each time a task touches how or why the organization built
-  something: a decision, an owner, an earlier attempt, the discussion behind
-  an issue.
+- Start with `search_knowledge` for a question about the codebase or the
+  organization: a change to make, a bug, a decision, an owner, an earlier
+  attempt. Then check the code.
 - Search with a short question or the key terms, not the full task.
-- Open the hits that you rely on. A snippet is not the source.
+- Open a hit when you need the rest of a long unit.
 - Open the linked items, or call `follow_links`, when one item does not hold
   the full story.
 - Send calls that do not depend on each other in parallel.
-- Cite the refs that you opened, and say what still needs a check in the code.
+- Cite the refs that you used, and say what still needs a check in the code.
 
 ```text
 Use ctxpipe before you plan this change. Search the knowledge for the

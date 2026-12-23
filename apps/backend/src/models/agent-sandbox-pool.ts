@@ -1,18 +1,32 @@
 import { randomBytes } from "node:crypto"
 
-import { and, eq, inArray, isNull, lt, lte, not, or, sql } from "drizzle-orm"
+import {
+  and,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  ne,
+  not,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm"
 
-import { getSystemDb } from "../db/client.js"
+import { type Db, getSystemDb } from "../db/client.js"
 import {
   agentSandboxPoolTasks,
   agentSandboxWaits,
 } from "../db/schema/agent_sandbox_pool.js"
+import { sandboxChannels } from "../db/schema/sandbox-channels.js"
 import { generateObjectId } from "../lib/id.js"
 
 /**
  * The rows of the pool of the nitro sandbox provider (ADR-082, decision 2).
  * The rows hold no organization, so each statement is a short statement on
- * the system database, outside each org transaction.
+ * the system database, outside each org transaction. Only
+ * `markPoolSessionRecorded` runs in one: the transaction of the sandbox row.
  */
 export type PoolTask = typeof agentSandboxPoolTasks.$inferSelect
 
@@ -22,15 +36,40 @@ type PoolTaskState = PoolTask["state"]
 const poolLock = sql`select pg_advisory_xact_lock(hashtextextended('agent_sandbox_pool', 0))`
 
 /**
+ * The unclaimed tasks and the live waits of each task definition other than
+ * `taskDefinition`. A wait and the task that started for it are one place,
+ * so the greater of the two counts is the places that a release holds.
+ */
+const otherReleases = (input: { taskDefinition: string; waitsSince: Date }) =>
+  sql`(
+    select count(*) filter (where unit.task)::int as tasks,
+      count(*) filter (where not unit.task)::int as waits
+    from (
+      select ${agentSandboxPoolTasks.taskDefinition} as definition, true as task
+      from ${agentSandboxPoolTasks}
+      where ${agentSandboxPoolTasks.state} in ('starting', 'ready')
+      union all
+      select ${agentSandboxWaits.taskDefinition}, false
+      from ${agentSandboxWaits}
+      where ${agentSandboxWaits.createdAt} > ${input.waitsSince}
+    ) unit
+    where unit.definition is distinct from ${input.taskDefinition}
+    group by unit.definition
+  )`
+
+/**
  * Writes the `starting` rows of the new pool tasks: as many as make the
- * count of `starting` and `ready` rows equal to `poolSize` plus the count
- * of the waits that started after `waitsSince`, but never more than `limit`
- * rows of all states: the task of a `failing` row can still run. The count
+ * count of `starting` and `ready` rows of `taskDefinition` equal to
+ * `poolSize` plus the count of its waits that started after `waitsSince`.
+ * There are never more than `limit` rows of all states and all task
+ * definitions (the task of a `failing` row can still run), and a wait of
+ * another task definition that has no task yet keeps its place. The count
  * and the insert hold the pool lock, so two brokers never start more tasks
  * than the rule allows.
  * Gives the new rows; the caller starts their tasks.
  */
 export async function insertStartingPoolTasks(input: {
+  taskDefinition: string
   poolSize: number
   limit: number
   waitsSince: Date
@@ -40,9 +79,10 @@ export async function insertStartingPoolTasks(input: {
     const { rows } = await tx.execute<{ missing: number }>(sql`
       select least(
         ${input.poolSize}::int
-          + (select count(*)::int from ${agentSandboxWaits} where ${agentSandboxWaits.createdAt} > ${input.waitsSince})
-          - count(*) filter (where ${agentSandboxPoolTasks.state} in ('starting', 'ready'))::int,
+          + (select count(*)::int from ${agentSandboxWaits} where ${agentSandboxWaits.createdAt} > ${input.waitsSince} and ${agentSandboxWaits.taskDefinition} = ${input.taskDefinition})
+          - count(*) filter (where ${agentSandboxPoolTasks.state} in ('starting', 'ready') and ${agentSandboxPoolTasks.taskDefinition} = ${input.taskDefinition})::int,
         ${input.limit}::int - count(*)::int
+          - (select coalesce(sum(greatest(other.waits - other.tasks, 0)), 0)::int from ${otherReleases(input)} other)
       ) as missing
       from ${agentSandboxPoolTasks}
     `)
@@ -55,6 +95,7 @@ export async function insertStartingPoolTasks(input: {
           id: generateObjectId("apt"),
           taskKey: randomBytes(16).toString("hex"),
           state: "starting" as const,
+          taskDefinition: input.taskDefinition,
         })),
       )
       .returning()
@@ -125,11 +166,13 @@ export async function deletePoolTask(
 /**
  * The claim: one statement that only one broker can win. `skip locked`
  * passes over a row that a parallel claim holds, and the scalar subquery
- * runs once. Only a `ready` row whose URLs end after `urlsEndAfter` matches.
+ * runs once. Only a `ready` row of `taskDefinition` whose URLs end after
+ * `urlsEndAfter` matches.
  * The claim deletes the wait of its session in the same transaction, so
  * that the pool loop stops counting the session as waiting.
  */
 export async function claimPoolTask(input: {
+  taskDefinition: string
   sessionId: string
   ingest: boolean
   urlsEndAfter: Date
@@ -143,6 +186,7 @@ export async function claimPoolTask(input: {
       .where(
         and(
           eq(t.state, "ready"),
+          eq(t.taskDefinition, input.taskDefinition),
           sql`${t.urlExpiresAt} > ${input.urlsEndAfter}`,
         ),
       )
@@ -218,15 +262,36 @@ export async function isClaimOpen(
 }
 
 /**
+ * Records that a sandbox row names the session. `db` is the org
+ * transaction that writes that row, so both commit together: the sweep reads
+ * no sandbox row, because row-level security hides them from it.
+ */
+export async function markPoolSessionRecorded(
+  db: Db,
+  sessionId: string,
+): Promise<void> {
+  const t = agentSandboxPoolTasks
+  await db
+    .update(t)
+    .set({ recordedAt: sql`now()` })
+    .where(and(eq(t.sessionId, sessionId), isNull(t.recordedAt)))
+}
+
+/**
  * Moves a claimed row to `failing`. Only one broker wins the move. With
  * `handoffMs`, only a row with no handoff record whose handoff deadline
- * passed on the database clock moves. With `configSettlesMs`, the row stays
+ * passed on the database clock moves. With `unrecorded`, only a row whose
+ * session no sandbox row named moves. With `configSettlesMs`, the row stays
  * that long after its cleanup, for a config write whose result is not
  * known. Gives the row, or null when it did not move.
  */
 export async function markPoolTaskFailing(
   id: string,
-  input: { handoffMs?: number; configSettlesMs?: number } = {},
+  input: {
+    handoffMs?: number
+    unrecorded?: boolean
+    configSettlesMs?: number
+  } = {},
 ): Promise<PoolTask | null> {
   const t = agentSandboxPoolTasks
   const [moved] = await getSystemDb()
@@ -245,6 +310,7 @@ export async function markPoolTaskFailing(
         input.handoffMs === undefined
           ? undefined
           : and(isNull(t.handedOffAt), not(beforeDeadline(input.handoffMs))),
+        input.unrecorded ? isNull(t.recordedAt) : undefined,
       ),
     )
     .returning()
@@ -271,6 +337,43 @@ export async function deleteCleanedPoolTask(id: string): Promise<boolean> {
     )
     .returning({ id: t.id })
   return deleted.length === 1
+}
+
+/**
+ * Moves the `ready` rows of other task definitions that started before
+ * `startedBefore` to `failing`: no broker claims them any more, and they
+ * keep their places until their tasks are stopped. Gives the moved rows.
+ */
+export async function failOtherReleaseTasks(input: {
+  taskDefinition: string
+  startedBefore: Date
+}): Promise<PoolTask[]> {
+  const t = agentSandboxPoolTasks
+  return getSystemDb()
+    .update(t)
+    .set({ state: "failing" })
+    .where(
+      and(
+        eq(t.state, "ready"),
+        ne(t.taskDefinition, input.taskDefinition),
+        lt(t.startedAt, input.startedBefore),
+      ),
+    )
+    .returning()
+}
+
+/**
+ * Moves an unclaimed `ready` row to `failing`: nobody claims its task, and
+ * the task keeps its place until its stop. False when the row did not move.
+ */
+export async function failReadyPoolTask(id: string): Promise<boolean> {
+  const t = agentSandboxPoolTasks
+  const moved = await getSystemDb()
+    .update(t)
+    .set({ state: "failing" })
+    .where(and(eq(t.id, id), eq(t.state, "ready")))
+    .returning({ id: t.id })
+  return moved.length > 0
 }
 
 /** The row while it is `failing`, or null. */
@@ -304,13 +407,16 @@ export async function claimedPoolTask(
 
 /**
  * Gives a session its place under the limit of agent tasks: the pool loop
- * starts a task for it. A place is a `claimed` or `failing` task, or a wait
- * that started after `waitsSince`. Gives null when all sessions hold `limit` places, or
- * when an ingest session finds `ingestLimit` ingest places in use. The
- * count and the insert hold the pool lock, so two brokers never give more
- * places than there are.
+ * starts a task for it. A place is a `claimed` or `failing` task, a wait
+ * that started after `waitsSince`, or an unclaimed task of another task
+ * definition that no wait of that definition waits for: this session cannot
+ * claim it. Gives null when all sessions hold `limit` places, or when an
+ * ingest session finds `ingestLimit` ingest places in use. The count and
+ * the insert hold the pool lock, so two brokers never give more places than
+ * there are.
  */
 export async function addPoolWait(input: {
+  taskDefinition: string
   ingest: boolean
   limit: number
   ingestLimit: number
@@ -319,7 +425,9 @@ export async function addPoolWait(input: {
   return getSystemDb().transaction(async (tx) => {
     await tx.execute(poolLock)
     const { rows } = await tx.execute<{ total: number; ingest: number }>(sql`
-      select count(*)::int as total,
+      select count(*)::int
+          + (select coalesce(sum(greatest(other.tasks - other.waits, 0)), 0)::int from ${otherReleases(input)} other)
+          as total,
         count(*) filter (where place.ingest)::int as ingest
       from (
         select ${agentSandboxWaits.ingest} as ingest from ${agentSandboxWaits}
@@ -336,7 +444,11 @@ export async function addPoolWait(input: {
     )
       return null
     const id = generateObjectId("apw")
-    await tx.insert(agentSandboxWaits).values({ id, ingest: input.ingest })
+    await tx.insert(agentSandboxWaits).values({
+      id,
+      taskDefinition: input.taskDefinition,
+      ingest: input.ingest,
+    })
     return id
   })
 }
@@ -352,4 +464,27 @@ export async function deletePoolWaitsBefore(before: Date): Promise<void> {
   await getSystemDb()
     .delete(agentSandboxWaits)
     .where(lt(agentSandboxWaits.createdAt, before))
+}
+
+/**
+ * Deletes the channel rows made before `before` whose session has no task: the
+ * broker stopped before its claim. `before` must leave time for a claim.
+ */
+export async function deleteUnclaimedChannels(before: Date): Promise<void> {
+  const db = getSystemDb()
+  await db
+    .delete(sandboxChannels)
+    .where(
+      and(
+        lt(sandboxChannels.createdAt, before),
+        notExists(
+          db
+            .select({ id: agentSandboxPoolTasks.id })
+            .from(agentSandboxPoolTasks)
+            .where(
+              eq(agentSandboxPoolTasks.sessionId, sandboxChannels.sessionId),
+            ),
+        ),
+      ),
+    )
 }

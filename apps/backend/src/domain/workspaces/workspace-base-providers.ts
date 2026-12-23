@@ -43,7 +43,7 @@ export function sandboxAgentImage(): Promise<string> {
 
 /**
  * The deployment's provider and agent image, or null where conversations
- * have no Workspace base (AgentCore, unsandboxed). Throws when they cannot
+ * have no Workspace base (nitro, unsandboxed). Throws when they cannot
  * be read.
  */
 export async function currentSandboxAgent(): Promise<SandboxAgent | null> {

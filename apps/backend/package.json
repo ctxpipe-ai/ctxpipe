@@ -34,10 +34,8 @@
     "codegen:linear": "graphql-codegen --config codegen.linear.yml"
   },
   "dependencies": {
-    "@aws-sdk/client-bedrock-agentcore": "^3.1077.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1077.0",
     "@aws-sdk/client-ecs": "^3.1180.0",
-    "@aws-sdk/client-lambda": "^3.1189.0",
     "@aws-sdk/client-s3": "^3.1180.0",
     "@aws-sdk/client-sesv2": "^3.1101.0",
     "@aws-sdk/credential-providers": "^3.1169.0",
@@ -118,7 +116,6 @@
     "@modelcontextprotocol/conformance": "^0.1.15",
     "@mswjs/interceptors": "^0.45.12",
     "@opentelemetry/sdk-trace-node": "^2.12.1",
-    "@smithy/eventstream-codec": "^4.5.2",
     "@tanstack/ai-client": "^1.1.1",
     "@types/bun": "^1.3.9",
     "@types/dockerode": "^4.0.2",

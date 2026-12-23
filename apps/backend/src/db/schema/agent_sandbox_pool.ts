@@ -12,22 +12,29 @@ import { boolean, pgTable, text, timestamp } from "drizzle-orm/pg-core"
  *   code (the admission).
  * - `claimed`: one session took the task. It never goes back to the pool.
  *   `handedOffAt` records the end of a handoff that succeeded.
- * - `failing`: a broker fails or ends the session of the task. The row
- *   stays until each cleanup step succeeded, and each sweep runs the steps
- *   again until then. Each step is safe to run twice.
+ * - `failing`: a broker fails or ends the session of the task, or stops an
+ *   unclaimed task of another release. The row stays until each cleanup step
+ *   succeeded, and each sweep runs the steps again until then. Each step is
+ *   safe to run twice.
  *
- * Each stop of an unclaimed task deletes its row.
+ * Each other stop of an unclaimed task deletes its row.
  */
 export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
   id: text("id").primaryKey(),
   /**
    * 32 random hex characters: the prefix of the S3 keys of the task, and
-   * the `clientToken` of its hosted `RunTask` call.
+   * the `clientToken` of its `RunTask` call.
    */
   taskKey: text("task_key").notNull().unique(),
   state: text("state", {
     enum: ["starting", "ready", "claimed", "failing"],
   }).notNull(),
+  /**
+   * The ARN, with its revision, of the task definition of the broker that
+   * wrote the row. Only a broker of the same revision claims the task. Each
+   * broker writes it.
+   */
+  taskDefinition: text("task_definition"),
   /** Null until `RunTask` answers. */
   taskArn: text("task_arn").unique(),
   startedAt: timestamp("started_at", { withTimezone: true, mode: "date" })
@@ -48,6 +55,13 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
     mode: "date",
   }),
   /**
+   * When a sandbox row of an organization first named the session, written
+   * in the transaction of that row. Null while the sandbox is created. The
+   * sweep asks only the channels of sessions with no record: a short fault of
+   * a channel must not end a session in use.
+   */
+  recordedAt: timestamp("recorded_at", { withTimezone: true, mode: "date" }),
+  /**
    * A config write whose result is not known (an abort, a network error, a
    * 5xx) can still land until this time. A `failing` row stays until then,
    * so each sweep deletes such a late config.
@@ -66,6 +80,8 @@ export const agentSandboxPoolTasks = pgTable("agent_sandbox_pool_tasks", {
  */
 export const agentSandboxWaits = pgTable("agent_sandbox_waits", {
   id: text("id").primaryKey(),
+  /** As in the pool tasks: only a broker of this revision starts its task. */
+  taskDefinition: text("task_definition"),
   /** The session is an ingest shard, not a chat. */
   ingest: boolean("ingest").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })

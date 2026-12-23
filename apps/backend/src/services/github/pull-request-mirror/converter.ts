@@ -150,7 +150,8 @@ function parseActor(login: unknown, type: unknown): GithubActor | null {
   return { login: name, type: type === "bot" ? "bot" : "human" }
 }
 
-function parseFiles(value: unknown): GithubPrFileChange[] {
+/** The `files` of the front matter, without the rows that are not valid. */
+export function parseGithubPrFiles(value: unknown): GithubPrFileChange[] {
   if (!Array.isArray(value)) return []
   const files: GithubPrFileChange[] = []
   for (const entry of value) {
@@ -227,7 +228,8 @@ type ParsedGithubPullRequest = {
   bodyExcerpt: string
 }
 
-function bodyAfterFrontmatter(rest: string): string {
+/** The description: the text after the title, before the reviews and the conversation. */
+export function bodyAfterFrontmatter(rest: string): string {
   let body = rest.replace(/^\s+/, "")
   if (body.startsWith("# ")) {
     const newline = body.indexOf("\n")
@@ -308,7 +310,7 @@ export function parseGithubPullRequestMarkdown(
     createdAt,
     updatedAt,
     mergedAt: asString(data.mergedAt),
-    files: parseFiles(data.files),
+    files: parseGithubPrFiles(data.files),
     requiredChecks: parseChecks(data.requiredChecks),
     body,
     bodyExcerpt: body.slice(0, 2_000),

@@ -667,6 +667,26 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
   })
 
   /**
+   * The next commands after `ack`. As the agent, it polls again when a poll
+   * ends with none: a command can come later than the hold time.
+   */
+  async function nextCommands(
+    post: Awaited<ReturnType<typeof bareSession>>["post"],
+    ack: number,
+  ) {
+    for (;;) {
+      const { status, commands } = await post({
+        wait: true,
+        ack,
+        seq: 0,
+        events: [],
+      })
+      expect(status).toBe(200)
+      if (commands.length > 0) return commands
+    }
+  }
+
+  /**
    * Events of `type` for the command `id` with `mib` MiB of data in all:
    * 0.75 MiB in each POST, in 12 events of 64 KiB, as the agent reads a
    * stream.
@@ -802,8 +822,8 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     const remote = driver
       .handle(sessionId)
       .process.spawn("yes", { cwd: workdir })
-    const polled = await post({ wait: true, ack: 2, seq: 0, events: [] })
-    const id = polled.commands[0]?.command.id
+    const [yes] = await nextCommands(post, 2)
+    const id = yes?.command.id
     // The holder writes the whole batch before the caller can read it.
     const data = Buffer.alloc(64 * 1024, "x").toString("base64")
     const output = Array.from({ length: 20 }, () => ({
@@ -840,17 +860,12 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     const remote = driver
       .handle(largest.sessionId)
       .process.spawn("sleep 60", { cwd: workdir })
-    const polled = await largest.post({
-      wait: true,
-      ack: 2,
-      seq: 0,
-      events: [],
-    })
+    const [sleep] = await nextCommands(largest.post, 2)
     await largest.post({
       wait: false,
       ack: 3,
       seq: filled,
-      events: [{ id: polled.commands[0]?.command.id, type: "started", pid: 9 }],
+      events: [{ id: sleep?.command.id, type: "started", pid: 9 }],
     })
     const remoteEnd = (await remote).wait().catch(String)
     // This command exits, and its last 13 MiB still wait for its caller when
@@ -870,8 +885,12 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
       seq,
       events: [{ id: exited.id, type: "exit", code: 0 }],
     })
-    // The callers of two hops do not read: about 27 MiB for each.
+    // The callers of four hops do not read: about 27 MiB for each. With the
+    // rest, that is about 60 MiB above the limit: the sockets of a caller
+    // take up to about 10 MiB, which this process does not hold.
     const hops = [
+      await startedHop(await bareSession()),
+      await startedHop(await bareSession()),
       await startedHop(await bareSession()),
       await startedHop(await bareSession()),
     ]
@@ -925,7 +944,7 @@ describe("the Nitro session channel (Postgres, the real session agent)", () => {
     )
     request.on("error", () => undefined)
     request.end(JSON.stringify({ id, type: "exec", script: "yes" }))
-    await post({ wait: true, ack: sent.ack, seq: 0, events: [] })
+    await nextCommands(post, sent.ack)
     await post({
       wait: false,
       ack: sent.ack + 1,

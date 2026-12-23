@@ -29,4 +29,7 @@ export const sandboxChannels = pgTable("sandbox_channels", {
     withTimezone: true,
     mode: "date",
   }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+    .notNull()
+    .defaultNow(),
 })

@@ -379,6 +379,21 @@ describe("workspaceChatOpenCodeContract", () => {
     expect(permission("unsandboxed").webfetch).toBe("deny")
   })
 
+  it("gives the docs address in the agent prompt only when the sandbox cannot read the docs", () => {
+    const prompt = (isolation: "docker" | "nitro") =>
+      JSON.parse(
+        writeWorkspaceChatOpenCodeConfig({
+          conversationId: "conv_docs",
+          modelBase: "m",
+          isolation,
+        }).configJson,
+      ).agent.build.prompt
+    expect(prompt("docker")).toBe(WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT)
+    expect(prompt("nitro")).toBe(
+      `${WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT} For a question about ctxpipe itself, give the user https://docs.ctxpipe.ai.`,
+    )
+  })
+
   it("writes OpenCode config next to that home, not as cwd opencode.json", () => {
     const written = writeWorkspaceChatOpenCodeConfig({
       conversationId: "conv_cfg",

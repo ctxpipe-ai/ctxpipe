@@ -979,15 +979,16 @@ async function projectFiles(input: {
       })
       if (parsed.kind === "failed") fail(path, parsed.error)
       if (parsed.kind === "unit")
-        documents.push(
-          knowledgeRows({
+        documents.push({
+          ...knowledgeRows({
             workspaceId,
             unit: parsed.unit,
             references: parsed.references,
             blobPath,
             observedAt,
           }),
-        )
+          fileChanges: parsed.fileChanges,
+        })
     } catch (error) {
       fail(path, error instanceof Error ? error.message : String(error))
     }

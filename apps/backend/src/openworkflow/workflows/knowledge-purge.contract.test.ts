@@ -126,6 +126,17 @@ async function seed(scope: KnowledgeScope): Promise<void> {
           },
         ],
         refKeys: ["key:kept"],
+        fileChanges: [
+          {
+            repository: "https://github.com/acme/shop",
+            path: "src/limits.ts",
+            status: "modified",
+            previousPath: "",
+            state: "merged",
+            openedAt: observedAt,
+            changedAt: observedAt,
+          },
+        ],
       },
     ])
     await store.writeTree(scope, "main", 1, [

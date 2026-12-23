@@ -22,6 +22,7 @@ import {
   workspaceGraphFromSignals,
 } from "../domain/workspaces/workspace-graph.js"
 import {
+  type ChunkLines,
   createKnowledgeStore,
   type DocumentRef,
   documentId,
@@ -45,15 +46,16 @@ import {
   readDisagreements,
 } from "../retrieval/jev/disagreement.js"
 import { BudgetSpentError } from "./failure.js"
-import type {
-  ExpandRequest,
-  ExpandedEdge,
-  ExpandedNode,
-  GraphExpansion,
-  KnowledgeHit,
-  RelatedRequest,
-  SearchRequest,
-  SearchResult,
+import {
+  type ExpandRequest,
+  type ExpandedEdge,
+  type ExpandedNode,
+  type GraphExpansion,
+  type KnowledgeHit,
+  type RelatedRequest,
+  type SearchRequest,
+  type SearchResult,
+  needsOpening,
 } from "./knowledge-reader.js"
 import { linkedItemsByDocument, pathKey } from "./linked-items.js"
 import {
@@ -276,8 +278,22 @@ async function search(
   }))
   // A Jev failure or the end of the time budget keeps the search order.
   let unjudged: SearchResult["partialReason"]
-  const claimsEnd = new AbortController()
-  const [judged, relations] = await Promise.all([
+  // A read for the hits that ends with the time budget: then the hits have
+  // `none` of it, and the read stops its ClickHouse queries (CTX-1909).
+  const beforeEnd = <T>(
+    read: (signal: AbortSignal) => Promise<T>,
+    none: T,
+  ): Promise<T> => {
+    const end = new AbortController()
+    return beforeDeadline(deadline, () => read(end.signal)).catch(
+      (error: unknown) => {
+        end.abort()
+        if (!isBudgetSpent(error, deadline)) throw error
+        return none
+      },
+    )
+  }
+  const [judged, relations, openings] = await Promise.all([
     judge(inputs, query, "search", deadline).catch((error: unknown) => {
       // A Jev timeout is the end of the budget: Jev gets the rest of it.
       if (isBudgetSpent(error, deadline)) unjudged = "total_timeout"
@@ -287,20 +303,33 @@ async function search(
     }),
     // The claims of the hits are their out-relations. The linked items
     // also take the `LINKS_TO` in-relations, not each in-relation of a hub
-    // (CTX-1688, CTX-1907). With no time left, the hits have neither, and
-    // the read stops its ClickHouse queries (CTX-1909).
-    beforeDeadline(deadline, () =>
-      store.readFrontier(
-        scope,
-        inputs.map((input) => input.ref),
-        "links",
-        claimsEnd.signal,
-      ),
-    ).catch((error: unknown) => {
-      claimsEnd.abort()
-      if (!isBudgetSpent(error, deadline)) throw error
-      return []
-    }),
+    // (CTX-1688, CTX-1907).
+    beforeEnd(
+      (signal) =>
+        store.readFrontier(
+          scope,
+          inputs.map((input) => input.ref),
+          "links",
+          signal,
+        ),
+      [],
+    ),
+    beforeEnd(
+      (signal) =>
+        store.readOpenings(
+          scope,
+          (request.openings ? found : [])
+            .filter(
+              ({ chunks: [best, ...others], document }) =>
+                best &&
+                needsOpening(best, document.title) &&
+                [best, ...others].every((chunk) => chunk.ordinal > 0),
+            )
+            .map(refOf),
+          signal,
+        ),
+      new Map<string, ChunkLines>(),
+    ),
   ])
   const claimsOf = claimsByDocument(relations)
   const kinds = new Map(
@@ -309,9 +338,10 @@ async function search(
   const linkedOf = linkedItemsByDocument(relations, (key) => kinds.get(key))
   const hits = found.flatMap(
     (hit, index): (KnowledgeHit & { order: number })[] => {
-      const chunk = hit.chunks[0]
+      const [chunk, ...others] = hit.chunks
       const sha = heads.get(hit.workspaceId)?.sha
       if (!chunk || !sha) return []
+      const opening = openings.get(documentId(refOf(hit)))
       return [
         {
           order: index,
@@ -324,9 +354,8 @@ async function search(
           createdAt: hit.document.createdAt,
           updatedAt: hit.document.updatedAt,
           expiresAt: hit.document.expiresAt,
-          startLine: chunk.startLine,
-          endLine: chunk.endLine,
-          text: chunk.text,
+          passages: [chunk, ...(opening ? [opening] : []), ...others],
+          chunkCount: hit.chunkCount,
           claims: claimsOf.get(documentId(refOf(hit))) ?? [],
           linked: linkedOf.get(documentId(refOf(hit))) ?? [],
           score: judged ? (judged[index]?.pAnswers ?? 0) : chunk.score,
@@ -364,8 +393,8 @@ async function search(
 
 /**
  * The words of a query in lower case, each one time: letters and digits of
- * at least two characters, with no stop word. They place a snippet and rank
- * linked items.
+ * at least two characters, with no stop word. They place the cut of a long
+ * passage and rank linked items.
  */
 export function queryWords(query: string): string[] {
   // Words that a question has with no meaning of its own.

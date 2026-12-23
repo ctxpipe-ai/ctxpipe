@@ -1,6 +1,6 @@
 # ADR-082: Agent sandboxes in Nitro isolated sandboxes
 
-**Status:** Accepted 2026-12-12 | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
+**Status:** Accepted 2026-12-12 (CTX-2094 deleted the AgentCore provider, the shim follows) | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
 
 Ticket: [CTX-2076](https://linear.app/ctxpipe/issue/CTX-2076).
 
@@ -97,7 +97,7 @@ A session starts on a task that is already up, so that it does not wait for the 
 - **The row of a pool task** has three states. The broker writes the row as `starting` when it calls `RunTask`. The row goes to `ready` at the admission, and to `claimed` at the claim.
 - **The pool loop** of the broker runs each second. For each `starting` row, it reads `DescribeTasks` and does the admission check. It also starts a new pool task while the number of `starting` and `ready` rows is less than the pool size plus the number of waiting sessions, inside the limit of decision 8. The count and the insert of the `starting` row happen under one Postgres advisory lock, so two brokers never start more tasks than the rule allows. So each claim starts a refill, and a burst of sessions starts its tasks at the same time, not one after the other. The cost replay models this: each claim starts its own refill when it arrives.
 - **One start path.** When the pool is empty, a session waits for the next pool task, and it claims that task at its admission. There is no other start path.
-- **The admission.** The broker sets a row to `ready` when `DescribeTasks` shows the task `RUNNING` and its container has no `exitCode`. The claim statement takes only a `ready` row. Just before it writes the config, the broker does the same check again. If it fails, the broker deletes the row and takes another pool task.
+- **The admission.** The broker sets a row to `ready` when `DescribeTasks` shows the task `RUNNING` and its container has no `exitCode`. The claim statement takes only a `ready` row. Just before it writes the config, the broker does the same check again. While an answer leaves out a young task, the broker asks again until the handoff deadline: only a task that ECS shows as running gets the config. If the check fails, the broker deletes the row and takes another pool task.
 - **A stop removes the row.** Each stop event of a pool task deletes its row. If the row was `claimed`, the broker fails that session and closes its vault.
 - One session claims a pool task once, through the presigned config URL of the task, as in ADR-081. The broker writes the config object. The task reads it, and it puts a single-use start marker. The broker then deletes the config.
 - **The claim is atomic.** A pool task is a row in Postgres. A broker is a backend or worker task. It claims a pool task in one statement that only one broker can win: `update … where id = (select … for update skip locked)`. The Workspace pool claims a session in this way today.
@@ -108,9 +108,12 @@ A session starts on a task that is already up, so that it does not wait for the 
 - **No task stays without an owner.** The lifecycle sweep runs each minute.
   - It stops each agent task that has no pool row and no session.
   - It skips a `starting` row until 5 minutes after the `RunTask` call. After that time, it stops the task and deletes the row.
-  - It runs `DescribeTasks` for each `claimed` row. If the task is not `RUNNING`, it fails the session and closes its vault. So a stop event that is lost or late keeps a vault open for 1 minute at most.
+  - It runs `DescribeTasks` for each `claimed` row. If the task is not `RUNNING`, it fails the session and closes its vault. An answer without the task (`MISSING`, or a refusal of IAM) counts as a stop only when the row is older than 5 minutes: ECS can leave out a task that started just before, and it shows a stopped task for about an hour. The pool loop and the handoff use the same rule. So a stop event that is lost or late keeps a vault open for 1 minute at most when ECS shows the stopped task. When each answer leaves the task out, the vault closes at the first sweep that is more than 5 minutes after the start of the task.
   - It stops each claimed task whose first channel poll did not come within 60 s of the claim. It fails that session and closes its vault. So a broker that stops between the claim and the config write leaves no task behind.
+  - It fails a session that no sandbox row names 5 minutes after its claim, when its channel does not answer. So a broker that stops while it creates the sandbox leaves no session behind. A long clone keeps its session, because its broker answers.
+  - It deletes a channel row that has no pool row after 10 minutes.
 - **A pool task has a deadline of its own.** It reads the expiry from its config URL (`X-Amz-Date` and `X-Amz-Expires`), and it exits at that time if no claim came.
+- **One release, one pool.** The deploy gives each broker the ARN of the task definition with its revision. The broker starts that revision, and it writes the ARN in the pool row and in the wait. It counts and claims only pool tasks of its own ARN, so during a deploy no session gets the agent image of the other release. The limit of decision 8 counts the tasks of all revisions. It counts a wait and the task that started for it as one place, and it keeps the place of a session that waits. The sweep stops a `ready` task of another revision 10 minutes after its start, and the task keeps its place until ECS accepts its stop.
 - **The pool size** is a deploy setting. The default is 1 (the ruling). The floor (one m8g.large) holds 2 tasks of this size, so a pool of 2 fits the floor too; its cost is in the cost section.
 - A pool task whose config URL nears its end is stopped and replaced, 10 minutes before the expiry (decision 6).
 - The index runs keep the `RunTask` env path of ADR-081.

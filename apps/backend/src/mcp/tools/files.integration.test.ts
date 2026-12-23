@@ -457,7 +457,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
           id: generateObjectId("wlr"),
           orgId: seed.orgId,
           workspaceId: platformId,
-          gitUrl: `git@github.com:${handle("other-api")}.git`,
+          gitUrl: `https://github.com/${handle("other-api")}`,
         },
       ])
       for (const short of ["payments-api", "ledger", "other-api", "huge-api"]) {

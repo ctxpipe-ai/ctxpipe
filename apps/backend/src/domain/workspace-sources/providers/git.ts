@@ -65,7 +65,7 @@ type PlainGitDeployment = "hosted" | "self-host"
  * The deployment mode of the plain git URL policy. Only
  * `SANDBOX_PROVIDER=docker` is self-host. Spaces around the value are
  * removed, as `lockedSandboxProvider` does. Each other value
- * (`agentcore`, `unsandboxed`, or no value) gets the strict rule of hosted.
+ * (`nitro`, `unsandboxed`, or no value) gets the strict rule of hosted.
  * The UI has no `process`, so this function gives the strict rule there.
  * The UI does not use it to judge a plain git URL: the UI has no editor
  * for a plain git source, and the backend is the only judge. The UI shows
@@ -208,6 +208,10 @@ export function checkPlainGitUrl(
       "path",
       "A plain git URL must have a repository path of letters, digits, '.', '_', '~', and '-'",
     )
+  // ctxpipe ignores one `.git` at the end, so it cannot tell a repository
+  // whose own name ends in `.git` from the one without it.
+  if (/\.git\/?\.git$/i.test(path))
+    return refuse("path", "A plain git URL must not end with .git two times")
   return {
     ok: true,
     url: `${url.protocol}//${url.host}${path}`,

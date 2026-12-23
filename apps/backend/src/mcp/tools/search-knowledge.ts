@@ -1,7 +1,14 @@
 import { z } from "zod"
 
-import type { KnowledgeHit } from "../../knowledge-reader/knowledge-reader.js"
-import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
+import {
+  CHUNK_CHARACTER_CAP,
+  chunkSection,
+} from "../../domain/workspaces/knowledge-chunks.js"
+import {
+  type KnowledgeHit,
+  needsOpening,
+  servedKnowledgeHead,
+} from "../../knowledge-reader/knowledge-reader.js"
 import {
   orderLinkedItems,
   pathKey,
@@ -11,6 +18,7 @@ import {
   queryWords,
   wordStart,
 } from "../../knowledge-reader/plane-reader.js"
+import type { ChunkLines } from "../../knowledge-store/knowledge-store.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
 import { fitPage, truncateText } from "../framework/budget.js"
 import {
@@ -32,20 +40,26 @@ import {
   servedSchema,
   workspaceArgument,
 } from "../framework/schemas.js"
-import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
-import { MAX_READ_REFS } from "./read-file.js"
+import {
+  defineMcpReadTool,
+  NAMES_RULE,
+  SCOPE_RULE,
+  scoredResult,
+  START_RULE,
+} from "../framework/tool-registry.js"
 
 const hitSchema = z.object({
   ref: z.string(),
   title: z.string().nullable(),
   kind: z.string().nullable(),
-  source: z.string(),
+  // The day of each time is enough to compare sources, and it is short.
   ...documentTimesShape,
-  snippet: z
+  lines: z.string().describe("The file lines of the passages, before a cut."),
+  text: z
     .string()
-    .describe("A preview of the best chunk, not the source: open the ref."),
-  startLine: z.number().int(),
-  endLine: z.number().int(),
+    .describe(
+      "The passages of the source that match. […] marks text that is left out.",
+    ),
   score: z.number(),
   linked: linkedSchema.optional().describe("At most 3 for each hit."),
 })
@@ -53,53 +67,116 @@ const hitSchema = z.object({
 /** The hits of a page when the call gives no `limit`. */
 export const SEARCH_PAGE_LIMIT = 6
 
-/** Characters of a snippet (ADR-051 section 12). */
-const SNIPPET_CHARS = 300
+/** The mark of text that a hit leaves out. */
+const CUT = "[…]"
 
 /**
- * At most 300 characters of `text` around the first query word in it, else
- * from its start. A cut at either end is marked with `…`.
+ * At most `room` characters of `text`, cut between words: from its start, or
+ * from before the first query word when that word comes late. The kept text
+ * fills the room, also when the match is at the end.
  */
-function snippetOf(text: string, words: readonly string[]): string {
-  if (text.length <= SNIPPET_CHARS) return text
+function cutText(text: string, room: number, words: readonly string[]) {
+  if (text.length <= room) return { text, cutBefore: false, cutAfter: false }
   const lower = text.toLowerCase()
-  // The first query word at the start of a word of the text.
-  const first = Math.min(
-    ...words.map((word) => {
-      const at = wordStart(lower, word)
-      return at >= 0 ? at : Number.POSITIVE_INFINITY
-    }),
-  )
-  // Some text before the match, from the start of a word, and never past
-  // the match.
-  let start = Number.isFinite(first) ? Math.max(0, first - 80) : 0
-  if (start > 0) start += text.slice(start).search(/\s/) + 1
-  if (Number.isFinite(first)) start = Math.min(start, first)
-  start = Math.min(start, text.length - (SNIPPET_CHARS - 1))
-  const lead = start > 0 ? "…" : ""
-  return lead + truncateText(text.slice(start), SNIPPET_CHARS - lead.length)
+  const matches = words
+    .map((word) => wordStart(lower, word))
+    .filter((at) => at >= 0)
+  const match = matches.length ? Math.min(...matches) : 0
+  const from = Math.min(match - Math.floor(room / 2), text.length - room)
+  const start =
+    from <= 0
+      ? 0
+      : Math.min(match, from + Math.max(0, text.slice(from).search(/\s/)) + 1)
+  const rest = text.slice(start)
+  if (rest.length <= room)
+    return { text: rest, cutBefore: true, cutAfter: false }
+  const kept = truncateText(rest, room).slice(0, -1)
+  // A long run with no space (a URL, Chinese text) is cut in the run.
+  const end = kept.search(/\s\S*$/)
+  return {
+    text: (end > room / 2 ? kept.slice(0, end) : kept).trimEnd(),
+    cutBefore: start > 0,
+    cutAfter: true,
+  }
 }
 
 /**
- * The last line of a page: the refs to open, with the Workspace and the
- * branch of the search once, in groups of the refs that one read_file call
- * takes.
+ * The text of a hit in about `room` characters, in file order, and the file
+ * lines of its passages. The best passage comes first in the budget. `[…]`
+ * is at each place where the text leaves out a part of the unit, also
+ * before its first passage and after its last one.
  */
-function nextLine(
-  refs: readonly string[],
-  workspace: string,
-  branch: string | undefined,
-): string | undefined {
-  if (refs.length === 0) return undefined
-  const groups = Array.from(
-    { length: Math.ceil(refs.length / MAX_READ_REFS) },
-    (_, index) =>
-      `refs ${JSON.stringify(refs.slice(index * MAX_READ_REFS, (index + 1) * MAX_READ_REFS))}`,
+function textOf(hit: KnowledgeHit, room: number, words: readonly string[]) {
+  const [best] = hit.passages
+  const parts: (ReturnType<typeof cutText> & { passage: ChunkLines })[] = []
+  let left = room
+  for (const passage of hit.passages) {
+    const section = chunkSection(passage.text, hit.title)
+    // The start of the unit says what a short best passage is about, so it
+    // has some room also in a low hit. Another passage in so little room
+    // says nothing.
+    const opening =
+      passage !== best && passage.ordinal === 0 && needsOpening(best, hit.title)
+    if (parts.length > 0 && left < 200 && !opening) break
+    const part = opening
+      ? cutText(section, Math.max(200, left), [])
+      : cutText(section, left, words)
+    parts.push({ ...part, passage })
+    left -= part.text.length
+  }
+  parts.sort((a, b) => a.passage.ordinal - b.passage.ordinal)
+  let text = ""
+  for (const [index, part] of parts.entries()) {
+    const before = parts[index - 1]
+    const next = before ? before.passage.ordinal + 1 : 0
+    if (part.cutBefore || before?.cutAfter || part.passage.ordinal > next)
+      text += `${before ? "\n\n" : ""}${CUT}\n\n`
+    // Two parts of one split paragraph have a line in common.
+    else if (before && before.passage.endLine < part.passage.startLine)
+      text += "\n\n"
+    text += part.text
+  }
+  const last = parts.at(-1)
+  if (
+    last?.cutAfter ||
+    (last && hit.chunkCount && last.passage.ordinal + 1 < hit.chunkCount)
   )
+    text += `\n\n${CUT}`
+  return {
+    text,
+    lines: parts
+      .map(({ passage }) => `${passage.startLine}-${passage.endLine}`)
+      .join(", "),
+  }
+}
+
+/**
+ * The texts of the hits of one page. They share 4,500 characters (ADR-051
+ * section 12): the hit at place n has the weight 1/n, and what a hit does
+ * not use goes to the hits after it. The first hit has room for a full
+ * chunk, and each other hit for a few lines, so a page of many hits has
+ * more text: `fitPage` keeps the page in its budget.
+ */
+function pageTexts(hits: readonly KnowledgeHit[], words: readonly string[]) {
+  let left = 4_500
+  return hits.map((hit, index) => {
+    const weights = hits.slice(index).map((_, after) => 1 / (index + after + 1))
+    const share = 1 / (index + 1) / weights.reduce((sum, one) => sum + one, 0)
+    const least = index === 0 ? CHUNK_CHARACTER_CAP : 300
+    const result = textOf(hit, Math.max(least, left * share), words)
+    left = Math.max(0, left - result.text.length)
+    return { hit, ...result }
+  })
+}
+
+/** A score with 2 decimals, rounded down: never at a cutoff that it is under. */
+const shownScore = (score: number) => Math.floor(score * 100 + 1e-9) / 100
+
+/** The last line of a page: when read_file still helps, and its arguments. */
+function nextLine(workspace: string, branch: string | undefined): string {
   // A search of a branch reads that branch; read_file needs it too.
-  const where = `workspace ${workspace}${branch === undefined ? "" : ` branch ${branch}`}`
-  // No cut: a cut could break a ref, and `fitPage` measures the line.
-  return `The snippets are previews. Open the hits that you rely on with read_file (${where}; ${groups.join("; ")}), and their linked items the same way.`
+  const where = `workspace ${workspace}${branch === undefined ? "" : `, branch ${branch}`}`
+  return `Cite the refs. Use read_file (${where}) for the rest of a long unit or for a linked item.`
 }
 
 /**
@@ -128,16 +205,15 @@ export function searchKnowledgePage(input: {
   /** The branch that the call names, if any. */
   branch?: string
 }) {
-  const words = queryWords(input.query)
+  const pageHits = input.hits.slice(input.offset, input.offset + input.limit)
   // A linked item that is a hit of the page goes last in its group: the
   // agent sees that hit already. The page is the hits before the budget
   // cut, so a hit that the cut leaves out counts as shown too.
   const shown = new Set(
-    input.hits
-      .slice(input.offset, input.offset + input.limit)
-      .map((hit) => pathKey(hit.workspaceId, hit.path)),
+    pageHits.map((hit) => pathKey(hit.workspaceId, hit.path)),
   )
-  const items = input.hits.map((hit) => {
+  const texts = pageTexts(pageHits, queryWords(input.query))
+  const items = texts.map(({ hit, text, lines }) => {
     // At most 3 linked items for each hit (ADR-051 section 12).
     const linked = linkedOutput(
       orderLinkedItems(hit.linked, (item) =>
@@ -145,16 +221,17 @@ export function searchKnowledgePage(input: {
       ),
       3,
     )
+    const times = documentTimesOutput(hit)
     return {
       ref: hit.path,
       title: hit.title,
       kind: hit.kind,
-      source: hit.source,
-      ...documentTimesOutput(hit),
-      snippet: snippetOf(hit.text, words),
-      startLine: hit.startLine,
-      endLine: hit.endLine,
-      score: hit.score,
+      createdAt: times.createdAt?.slice(0, 10) ?? null,
+      updatedAt: times.updatedAt?.slice(0, 10) ?? null,
+      ...(times.expiresAt ? { expiresAt: times.expiresAt.slice(0, 10) } : {}),
+      lines,
+      text,
+      score: shownScore(hit.score),
       ...(linked.length ? { linked } : {}),
     }
   })
@@ -170,32 +247,29 @@ export function searchKnowledgePage(input: {
     ...(input.notices?.length ? { notices: input.notices } : {}),
   }
   const build = (page: typeof items) => {
-    const next = nextLine(
-      page.map((hit) => hit.ref),
-      input.workspace.slug,
-      input.branch,
-    )
     return {
       ...lead,
       served,
       hits: page,
       ...annotations,
-      ...(next ? { next } : {}),
+      ...(page.length
+        ? { next: nextLine(input.workspace.slug, input.branch) }
+        : {}),
     }
   }
   const { page, nextOffset, truncated } = fitPage(items, {
-    offset: input.offset,
     limit: input.limit,
     maxTokens: 4_000,
     result: build,
   })
   const { next, ...fields } = build(page)
+  const end = input.offset + (nextOffset ?? items.length)
   // The cursor and `truncated` come before the last line of the text that
   // the agent reads.
   return {
     ...fields,
-    ...(nextOffset !== null && input.cursorOf
-      ? { cursor: input.cursorOf(nextOffset) }
+    ...(end < input.hits.length && input.cursorOf
+      ? { cursor: input.cursorOf(end) }
       : {}),
     ...(truncated ? { truncated } : {}),
     ...(next ? { next } : {}),
@@ -254,16 +328,15 @@ function noRelevantMatch(input: {
   if (top === undefined)
     return `No relevant match: no unit in ${where} matches the query.${pathAdvice}${filterAdvice} Try other words or fewer filters. ${incompleteAdvice ?? (input.unfiltered ? "" : "If none matches, the knowledge has no answer.")}`.trimEnd()
   if (top >= cutoff) return undefined
-  // Rounded down, so that the score in the text is under the cutoff too.
-  return `No relevant match: the best hit in ${where} has p(answers) ${Math.floor(top * 100 + 1e-9) / 100}, under ${cutoff}, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it${incompleteAdvice ? `. ${incompleteAdvice}` : ", or say that the knowledge has no answer."}`
+  return `No relevant match: the best hit in ${where} has p(answers) ${shownScore(top)}, under ${cutoff}, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it${incompleteAdvice ? `. ${incompleteAdvice}` : ", or say that the knowledge has no answer."}`
 }
 
 /** Register this tool at the seven-tool cutover (ADR-051). */
 export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
-  description:
-    "Search the issues, pull requests, chat threads, docs and decisions of one Workspace. Use it when you need to know why something is the way it is, what was decided or tried before, who owns it, or what a change affects. Write a short question or the key terms in query, under 25 words, with exact identifiers (an error text, a function name, an issue number) as they are. Do not paste the full task. It returns ranked previews, each with a ref and its linked items. A preview is not the source: open the hits that you rely on with read_file before you answer. When the hits do not answer, search again with other words, or open the linked items. A noRelevantMatch line says when no hit is likely to answer.",
+  description: (searchable) =>
+    `${searchable} ${START_RULE} ${SCOPE_RULE} It returns ranked hits, each with a ref, the full passages that match, and its linked items. Use read_file for the rest of a long unit. The linked items join an issue, its pull request and its discussion, which local files do not do. Write a short question or the key terms in query, under 25 words, with exact identifiers (an error text, a function name, an issue number) as they are, not the full task. One search reads one Workspace. When the hits do not answer, search again with other words, or open the linked items. A noRelevantMatch line says when no hit is likely to answer. ${NAMES_RULE}`,
   alwaysLoad: true,
   workspaceContent: true,
   org: "one",
@@ -335,7 +408,10 @@ export const searchKnowledgeTool = defineMcpReadTool({
     notices: knowledgeNoticesSchema,
     cursor: z.string().optional(),
     truncated: z.boolean().optional(),
-    next: z.string().optional().describe("The refs to open next, as one line."),
+    next: z
+      .string()
+      .optional()
+      .describe("When read_file still helps, as one line."),
   }),
   describeResult: ({ hits }) => scoredResult(hits),
   async run(input, { org }) {
@@ -366,6 +442,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
     }
     const { hits, partialReason } = await reader.search({
       ...request,
+      openings: true,
       kinds: input.kinds,
       sources: input.sources,
     })
