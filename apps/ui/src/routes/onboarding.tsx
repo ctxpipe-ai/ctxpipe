@@ -177,17 +177,21 @@ export function OnboardingPageContent() {
       }}
     >
       {!isJoinerLocked && !onboardingState.data ? (
-        <div className="mx-auto grid max-w-md gap-related text-left">
-          <InlineAlert variant="warning" title="We could not load your account">
+        <div className="mx-auto max-w-md text-left">
+          <InlineAlert
+            variant="warning"
+            title="We could not load your account"
+            actions={
+              <Button
+                isPending={onboardingState.isFetching}
+                onPress={() => void onboardingState.refetch()}
+              >
+                Try again
+              </Button>
+            }
+          >
             <p>Check your connection, then try again.</p>
           </InlineAlert>
-          <Button
-            variant="secondary"
-            isPending={onboardingState.isFetching}
-            onPress={() => void onboardingState.refetch()}
-          >
-            Try again
-          </Button>
         </div>
       ) : !isJoinerLocked && !onboardingState.data?.canCreateOrganization ? (
         <>
