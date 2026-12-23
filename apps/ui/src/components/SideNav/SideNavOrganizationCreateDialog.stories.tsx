@@ -1,3 +1,4 @@
+import type { StoryContext } from "@storybook/react-vite"
 import { useRouterState } from "@tanstack/react-router"
 import { HttpResponse, http } from "msw"
 import { useState } from "react"
@@ -10,6 +11,8 @@ import {
 } from "@/mocks/handlers"
 
 import {
+  EARLY_ACCESS_ORGANIZATION_APPROVAL,
+  EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE,
   EARLY_ACCESS_ORGANIZATION_LIMIT,
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
 } from "../../../../../shared/early-access.js"
@@ -99,46 +102,61 @@ export const CreateOpensHome = meta.story({
   },
 })
 
-/**
- * Dialog where a signed-in user of hosted ctxpipe creates a second
- * organization during the early access: the backend refuses it, and the
- * dialog says that each account can create one organization, with the
- * address to contact.
- */
-export const EarlyAccessLimit = meta.story({
-  render: () => (
-    <SideNavOrganizationCreateDialog isOpen onOpenChange={() => {}} />
-  ),
-  beforeEach: ({ msw }) => {
-    // Better Auth's answer to the gate's refusal (apps/backend early-access.ts).
-    msw.use(
-      http.post("*/.auth/api/v1/auth/organization/create", () =>
-        HttpResponse.json(
-          {
-            code: EARLY_ACCESS_ORGANIZATION_LIMIT,
-            message: EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
-          },
-          { status: 403 },
+/** The dialog after the early-access gate of the backend refused the create. */
+function refusedCreate(code: string, message: string) {
+  return {
+    render: () => (
+      <SideNavOrganizationCreateDialog isOpen onOpenChange={() => {}} />
+    ),
+    beforeEach: ({ msw }: StoryContext) => {
+      // Better Auth's answer to the gate's refusal (apps/backend early-access.ts).
+      msw.use(
+        http.post("*/.auth/api/v1/auth/organization/create", () =>
+          HttpResponse.json({ code, message }, { status: 403 }),
         ),
-      ),
-    )
-  },
-  play: async ({ canvasElement }) => {
-    const body = within(canvasElement.ownerDocument.body)
-    await userEvent.type(
-      await body.findByRole("textbox", { name: "Organization name" }),
-      "Second Team",
-    )
-    await userEvent.click(
-      body.getByRole("button", { name: "Create organization" }),
-    )
-    await waitFor(() =>
-      expect(
-        body.getByText(/each account can create one organization/),
-      ).toBeVisible(),
-    )
-    await expect(
-      body.getByRole("link", { name: /@ctxpipe\.ai$/ }),
-    ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))
-  },
-})
+      )
+    },
+    play: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      const body = within(canvasElement.ownerDocument.body)
+      await userEvent.type(
+        await body.findByRole("textbox", { name: "Organization name" }),
+        "Platform Team",
+      )
+      await userEvent.click(
+        body.getByRole("button", { name: "Create organization" }),
+      )
+      await waitFor(() => expect(body.getByText(message)).toBeVisible())
+      // The same request would fail again, so the form is gone.
+      expect(body.queryByRole("textbox")).not.toBeInTheDocument()
+      await expect(
+        body.getByRole("link", { name: "Contact us" }),
+      ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))
+    },
+  }
+}
+
+/**
+ * Dialog after a signed-in user of hosted ctxpipe tried to create a second
+ * organization during the early access: the backend refused it. The dialog
+ * says that each account can create one organization, and offers to contact
+ * the ctxpipe team.
+ */
+export const EarlyAccessLimit = meta.story(
+  refusedCreate(
+    EARLY_ACCESS_ORGANIZATION_LIMIT,
+    EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
+  ),
+)
+
+/**
+ * Dialog after a member of hosted ctxpipe, who came through an organization
+ * invitation during the early access, tried to create an organization: the
+ * backend refused it. The dialog says that this account can only join
+ * organizations, and offers to contact the ctxpipe team.
+ */
+export const EarlyAccessNotApproved = meta.story(
+  refusedCreate(
+    EARLY_ACCESS_ORGANIZATION_APPROVAL,
+    EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE,
+  ),
+)

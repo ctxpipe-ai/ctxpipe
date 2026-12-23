@@ -81,6 +81,13 @@ export const sessionSignedInOnboardingHandler = sessionSignedInHandler({
   onboardingCompletedAt: null,
 })
 
+/** `GET /api/v1/onboarding/user`: if a user with no organization can create one. */
+export function userOnboardingHandler(canCreateOrganization: boolean) {
+  return http.get("*/api/v1/onboarding/user", () =>
+    HttpResponse.json({ canCreateOrganization }),
+  )
+}
+
 /** `POST /.auth/api/v1/auth/organization/create` — success (Better Auth shape). */
 export function organizationCreateSuccessHandler() {
   return http.post(`${authBase}/organization/create`, async ({ request }) => {
