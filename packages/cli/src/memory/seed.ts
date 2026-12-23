@@ -116,10 +116,6 @@ Living product requirement documents for this repo.
 |-----|-------|--------|
 `
 
-/** Where a reviewer finds the review rule of a digest line, at repository and user scope. */
-export const REVIEW_RULE_PLACE =
-  "`.agents/rules/ai-memory.md` (or `~/.agents/rules/ai-memory.md` when the repository does not have that file)"
-
 /**
  * The floor of capture (ADR-024, item 10): a lasting rule of the repository
  * becomes a normal change, which goes through the usual review.
@@ -187,6 +183,9 @@ Omit dismissals, candidate ids, and unchanged files or stores.
  * the AGENTS.md section point to it, so the copies cannot drift.
  */
 export const MEMORY_RULE_PATH = ".agents/rules/ai-memory.md"
+
+/** Where a reviewer finds the review rule. A checkout cannot replace the home file. */
+export const REVIEW_RULE_PLACE = `\`~/${MEMORY_RULE_PATH}\`, or in \`${MEMORY_RULE_PATH}\` if the home file does not exist`
 
 /**
  * One paragraph with no blank line. Init finds it by its first line, and ends

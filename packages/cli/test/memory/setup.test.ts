@@ -632,7 +632,7 @@ describe("memory init with a capture script of the repository", () => {
       )
       expect(text).toContain("only from what a person")
       expect(text).toContain(
-        `For a line of \`bash ${script} memory capture digest\`, follow the review rule in \`.agents/rules/ai-memory.md\` (or \`~/.agents/rules/ai-memory.md\` when the repository does not have that file).`,
+        `For a line of \`bash ${script} memory capture digest\`, follow the review rule in \`~/.agents/rules/ai-memory.md\`, or in \`.agents/rules/ai-memory.md\` if the home file does not exist.`,
       )
       expect(text).not.toContain("source session")
     }
@@ -1002,6 +1002,10 @@ describe("memory init keeps one copy of the memory instructions", () => {
       "--non-interactive",
     ])
 
+    // The digest points to the home file (CTX-2278).
+    expect(
+      readFileSync(join(home, ".agents", "rules", "ai-memory.md"), "utf8"),
+    ).toContain("To check the source session")
     expect(existsSync(join(cwd, ".cursor", "rules", "ai-memory.mdc"))).toBe(
       false,
     )
