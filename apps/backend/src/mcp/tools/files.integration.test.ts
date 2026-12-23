@@ -524,6 +524,15 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
               "slack/threads/c1:1728.md",
               "Limits thread",
             ),
+            chunks: [
+              {
+                ordinal: 0,
+                text: `Limits thread\n\nWe set the [limit](../../${FRONT_MATTER_UNIT.path}) after the outage in May.`,
+                startLine: 1,
+                endLine: 1,
+                embedding: [1, 0, 0],
+              },
+            ],
             relations: [linkTo(paymentsId, FRONT_MATTER_UNIT.path)],
           },
         ],
@@ -1065,6 +1074,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
             ref: "slack/threads/c1:1728.md",
             title: "Limits thread",
             relation: "linked from",
+            reason: "We set the limit after the outage in May.",
           },
         ],
         content: "# Rate limits\n\nThe gateway allows 100 calls.",

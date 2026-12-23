@@ -43,7 +43,7 @@ Use this loop at the start of a question or a change, before you search the code
 
 1. **Ask.** Call `search_knowledge` with a short question or the key terms. A question that spans sources needs several searches. Send them in parallel.
 2. **Open.** A hit gives the full passages that match. When you need the rest of a long unit, or a linked item, open it with `read_file`, several refs in one call.
-3. **Follow.** Each hit and each opened unit lists its linked items: the pull request that closed an issue, the links in both directions, and the other relations. Open the ones that matter, or call `follow_links` to walk further.
+3. **Follow.** Each hit and each opened unit lists its linked items: the pull request that closed an issue, the links in both directions, and the other relations. The `reason` of an item is the sentence that makes the link. Open the ones that matter, or call `follow_links` to walk further.
 4. For code in the linked repositories, call `search_code` or `find_symbol`. Then call `read_file` with the returned refs.
 5. Compare the facts with the local repository. Say what the facts support and what you could not verify. Stop when the opened sources answer the question.
 

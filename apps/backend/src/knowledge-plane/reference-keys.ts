@@ -7,6 +7,7 @@ import {
   extractUrls,
   githubIssueOrPullDedupKey,
   issueDedupKey,
+  LINEAR_ID_KEY_PREFIX,
   linearIdDedupKey,
   linearWorkspaceOfUrl,
   normalizeLinearIdentifier,
@@ -75,7 +76,7 @@ function linearIssueKey(identifier: string): string | null {
  * the URL, so that a URL of another Linear workspace names nothing of this
  * Workspace. An unknown URL gives no key.
  */
-function referenceKeysOfUrl(url: string): string[] {
+export function referenceKeysOfUrl(url: string): string[] {
   const keys: string[] = []
   const linearWorkspace = linearWorkspaceOfUrl(url)
   if (linearWorkspace) {
@@ -234,8 +235,7 @@ function proseOf(text: string): string {
 }
 
 /**
- * The GitHub cross-references of a text with no URLs, as `[text, key]`
- * (CTX-1900): `owner/repo#N` in each file, and `#N` and `GH-N` in a file of
+ * The GitHub cross-references of a text with no URLs (CTX-1900): `owner/repo#N` in each file, and `#N` and `GH-N` in a file of
  * a repository (`owner/repo`). A file with no repository, for example a
  * chat thread, cannot say which repository a bare `#N` names. The key is the
  * key of the URL of the item, so a reference and the URL give one link. Code
@@ -245,28 +245,94 @@ function proseOf(text: string): string {
 function githubReferences(
   text: string,
   repository: string | null,
-): [string, string][] {
+): Iterable<TextReference> {
   if (!/#[1-9]|GH-[1-9]/.test(text)) return []
-  const prose = proseOf(text)
-  const found: [string, string][] = []
-  const add = (reference: string, repo: string, number: string) => {
+  return githubReferencesOf(proseOf(text), repository)
+}
+
+/** A reference in a text that is no URL and no link. */
+type TextReference = { index: number; text: string; key: string }
+
+/**
+ * The GitHub cross-references of `prose`, a text with no code and no link
+ * (see `githubReferences`).
+ */
+function* githubReferencesOf(
+  prose: string,
+  repository: string | null,
+): Generator<TextReference> {
+  const reference = (match: RegExpExecArray, repo: string, number: string) => {
     const key = githubIssueOrPullDedupKey(
       `https://github.com/${repo}/issues/${number}`,
     )
-    if (key) found.push([reference, key])
+    return key ? [{ index: match.index, text: match[0], key }] : []
   }
-  for (const [reference, repo = "", number = ""] of prose.matchAll(
+  for (const match of prose.matchAll(
     /(?<![\w./-])([A-Za-z0-9][\w.-]*\/[\w.-]+)#([1-9]\d*)(?!\w)/g,
   ))
-    add(reference, repo, number)
-  if (repository)
-    for (const [reference, number = ""] of [
-      ...prose.matchAll(/(?<![\w&#./-])#([1-9]\d*)(?!\w)/g),
-      ...prose.matchAll(/(?<![\w-])GH-([1-9]\d*)(?![\w-])/g),
-    ])
-      add(reference, repository, number)
-  return found
+    yield* reference(match, match[1] ?? "", match[2] ?? "")
+  if (!repository) return
+  for (const match of prose.matchAll(/(?<![\w&#./-])#([1-9]\d*)(?!\w)/g))
+    yield* reference(match, repository, match[1] ?? "")
+  for (const match of prose.matchAll(/(?<![\w-])GH-([1-9]\d*)(?![\w-])/g))
+    yield* reference(match, repository, match[1] ?? "")
 }
+
+/**
+ * The Linear identifiers of a text. A file names no Linear team, so each
+ * identifier in capitals is a key. A large file can hold millions of them,
+ * so they come one at a time.
+ */
+function* linearReferencesOf(text: string): Generator<TextReference> {
+  for (const match of text.matchAll(/\b[A-Z][A-Z0-9]{0,9}-\d+\b/g)) {
+    const key = linearIssueKey(match[0])
+    if (key) yield { index: match.index, text: match[0], key }
+  }
+}
+
+/**
+ * The references of `prose` that are no URL, in the order of the text, for a
+ * reader that shows where a file states a link. `path` is the path of the
+ * file.
+ */
+export function textReferences(prose: string, path: string): TextReference[] {
+  return [
+    ...githubReferencesOf(prose, githubRepositoryOfPath(path)),
+    ...linearReferencesOf(prose),
+  ].sort((a, b) => a.index - b.index)
+}
+
+/**
+ * Texts of which each reference to `key` in the file at `path` holds one, in
+ * any case. They find the chunks to look in, and other chunks can hold them
+ * too. The keys that only the front matter names have none.
+ */
+export function textsOfKey(key: string, path: string): string[] {
+  if (key.startsWith("changed:") || key.startsWith(LINEAR_ID_KEY_PREFIX))
+    return []
+  const [, repository, number] = /^ghn:(.*)#(\d+)$/.exec(key) ?? []
+  if (repository && number)
+    return [
+      `${repository}#${number}`,
+      `${repository}/issues/${number}`,
+      `${repository}/pull/${number}`,
+      // A bare number names an item of the repository of its own file.
+      ...(githubRepositoryOfPath(path)?.toLowerCase() === repository
+        ? [`#${number}`, `GH-${number}`]
+        : []),
+    ]
+  // A permalink of a reply names the time of its thread in `thread_ts`.
+  const thread = /^thr:slack:[^:]+:(\d+)\.(\d+)$/.exec(key)
+  if (thread) return [`p${thread[1]}${thread[2]}`, `${thread[1]}.${thread[2]}`]
+  const id = key.slice(key.lastIndexOf(":") + 1).replace(/@.*$/, "")
+  const uuid = /^notion:(.{8})(.{4})(.{4})(.{4})(.{12})$/.exec(key)
+  return uuid ? [id, uuid.slice(1).join("-")] : [id]
+}
+
+/** The repository (`owner/repo`) of a GitHub mirror file, from its path. */
+const githubRepositoryOfPath = (path: string) =>
+  /^github\/(?:issues|pulls)\/([\w.-]+\/[\w.-]+)\/[^/]+\.md$/.exec(path)?.[1] ??
+  null
 
 /**
  * The knowledge units that the text of an issue names, as `MENTIONS` links
@@ -519,13 +585,10 @@ export function fileReferences(input: {
         " ",
       ),
     )
-  // A file names no Linear team, so each identifier in capitals is a key.
   // An identifier that names no file (for example `SHA-256`) is a `missing`
   // target when it is read, and it stores no placeholder row.
-  for (const match of text.matchAll(/\b[A-Z][A-Z0-9]{0,9}-\d+\b/g)) {
-    const key = linearIssueKey(match[0])
-    if (key) linkTo(key, match[0])
-  }
+  for (const { text: identifier, key } of linearReferencesOf(text))
+    linkTo(key, identifier)
   // The repository of a GitHub mirror file names the repository of a bare
   // `#N` (CTX-1900).
   // A file with no valid `repository` takes it from its mirror path.
@@ -534,11 +597,9 @@ export function fileReferences(input: {
       ? typeof attributes.repository === "string" &&
         /^[\w.-]+\/[\w.-]+$/.test(attributes.repository)
         ? attributes.repository
-        : (/^github\/(?:issues|pulls)\/([\w.-]+\/[\w.-]+)\/[^/]+\.md$/.exec(
-            path,
-          )?.[1] ?? null)
+        : githubRepositoryOfPath(path)
       : null
-  for (const [reference, key] of githubReferences(text, repository))
+  for (const { text: reference, key } of githubReferences(text, repository))
     linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it

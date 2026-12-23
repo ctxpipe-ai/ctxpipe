@@ -9,6 +9,7 @@ import {
   needsOpening,
   servedKnowledgeHead,
 } from "../../knowledge-reader/knowledge-reader.js"
+import { withReasons } from "../../knowledge-reader/link-reasons.js"
 import {
   orderLinkedItems,
   pathKey,
@@ -18,9 +19,12 @@ import {
   queryWords,
   wordStart,
 } from "../../knowledge-reader/plane-reader.js"
-import type { ChunkLines } from "../../knowledge-store/knowledge-store.js"
+import type {
+  ChunkLines,
+  KnowledgeReadScope,
+} from "../../knowledge-store/knowledge-store.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
-import { fitPage, truncateText } from "../framework/budget.js"
+import { truncateText } from "../framework/budget.js"
 import {
   requireServed,
   resolveCallWorkspaceOrOnly,
@@ -35,6 +39,7 @@ import {
   branchArgument,
   documentTimesOutput,
   documentTimesShape,
+  fitLinkingPage,
   linkedOutput,
   linkedSchema,
   servedSchema,
@@ -180,13 +185,43 @@ function nextLine(workspace: string, branch: string | undefined): string {
 }
 
 /**
- * One page of the search hits from `offset`, as the tool gives it: at most
- * `limit` hits that fit the token budget, with the cursor of `cursorOf` when
+ * The hits of the page from `offset`, each with the linked items that the
+ * page shows: at most 3 (ADR-051 section 12), with their reasons.
+ */
+export async function pageHits(
+  scope: KnowledgeReadScope,
+  hits: readonly KnowledgeHit[],
+  { offset, limit }: { offset: number; limit: number },
+): Promise<KnowledgeHit[]> {
+  const page = hits.slice(offset, offset + limit)
+  // A linked item that is a hit of the page goes last in its group: the
+  // agent sees that hit already. The page is the hits before the budget
+  // cut, so a hit that the cut leaves out counts as shown too.
+  const shown = new Set(page.map((hit) => pathKey(hit.workspaceId, hit.path)))
+  const linked = await withReasons(
+    scope,
+    page.map((hit) => ({
+      ...hit,
+      docKey: hit.unitId,
+      linked: orderLinkedItems(hit.linked, (item) =>
+        shown.has(pathKey(hit.workspaceId, item.path)),
+      ).slice(0, 3),
+    })),
+  )
+  return page.map((hit, index) => ({ ...hit, linked: linked[index] ?? [] }))
+}
+
+/**
+ * One page of the search hits, as the tool gives it: the hits of the page
+ * that fit the token budget, with the cursor of `cursorOf` when
  * hits are left. The knowledge eval measures the first page with this
  * function too.
  */
 export function searchKnowledgePage(input: {
+  /** The hits of the page (`pageHits`). */
   hits: readonly KnowledgeHit[]
+  /** The count of all hits of the search. */
+  total: number
   query: string
   /** The one Workspace that the search read (ADR-051 section 12). */
   workspace: {
@@ -199,28 +234,14 @@ export function searchKnowledgePage(input: {
   /** The line of `noRelevantMatch`, first in the page. */
   noRelevantMatch?: string
   offset: number
-  limit: number
   /** The cursor of the next page, from its offset. */
   cursorOf?: (offset: number) => string
   /** The branch that the call names, if any. */
   branch?: string
 }) {
-  const pageHits = input.hits.slice(input.offset, input.offset + input.limit)
-  // A linked item that is a hit of the page goes last in its group: the
-  // agent sees that hit already. The page is the hits before the budget
-  // cut, so a hit that the cut leaves out counts as shown too.
-  const shown = new Set(
-    pageHits.map((hit) => pathKey(hit.workspaceId, hit.path)),
-  )
-  const texts = pageTexts(pageHits, queryWords(input.query))
+  const texts = pageTexts(input.hits, queryWords(input.query))
   const items = texts.map(({ hit, text, lines }) => {
-    // At most 3 linked items for each hit (ADR-051 section 12).
-    const linked = linkedOutput(
-      orderLinkedItems(hit.linked, (item) =>
-        shown.has(pathKey(hit.workspaceId, item.path)),
-      ),
-      3,
-    )
+    const linked = linkedOutput(hit.linked)
     const times = documentTimesOutput(hit)
     return {
       ref: hit.path,
@@ -257,8 +278,8 @@ export function searchKnowledgePage(input: {
         : {}),
     }
   }
-  const { page, nextOffset, truncated } = fitPage(items, {
-    limit: input.limit,
+  const { page, nextOffset, truncated } = fitLinkingPage(items, {
+    limit: items.length,
     maxTokens: 4_000,
     result: build,
   })
@@ -268,7 +289,7 @@ export function searchKnowledgePage(input: {
   // the agent reads.
   return {
     ...fields,
-    ...(end < input.hits.length && input.cursorOf
+    ...(end < input.total && input.cursorOf
       ? { cursor: input.cursorOf(end) }
       : {}),
     ...(truncated ? { truncated } : {}),
@@ -475,7 +496,12 @@ export const searchKnowledgeTool = defineMcpReadTool({
     const offset = cursor ? decodeCursor(cursor, binding) : 0
     const notices = legacyKnowledgeNotices([workspace])
     return searchKnowledgePage({
-      hits,
+      hits: await pageHits(
+        { orgId: org.id, heads: [{ workspaceId: workspace.id, ...head }] },
+        hits,
+        { offset, limit: input.limit },
+      ),
+      total: hits.length,
       query: input.query,
       branch: input.branch,
       workspace,
@@ -508,7 +534,6 @@ export const searchKnowledgeTool = defineMcpReadTool({
             })
           : undefined,
       offset,
-      limit: input.limit,
       cursorOf: (next) => encodeCursor({ ...binding, offset: next }),
     })
   },

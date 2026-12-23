@@ -593,7 +593,25 @@ describe("read_file and list_files on the knowledge plane", () => {
               observedAt,
             },
             chunks: [],
-            relations: [],
+            // The merged pull request links to the dropped one.
+            relations: path.endsWith("/2--2.md")
+              ? [
+                  {
+                    srcChunk: 0,
+                    predicate: "LINKS_TO",
+                    dstDoc: servingIdForKnowledgePath(
+                      workspaceId,
+                      "github/pulls/acme/app/3--3.md",
+                    ),
+                    confidence: 1,
+                    validFrom: null,
+                    validTo: null,
+                    source: "git",
+                    altText: "",
+                    observedAt,
+                  },
+                ]
+              : [],
           })),
           { branch: "pulls" },
         )
@@ -624,6 +642,19 @@ describe("read_file and list_files on the knowledge plane", () => {
         "github/pulls/acme/app/2--2.md": "merged",
         "github/pulls/acme/app/3--3.md": "closed",
       })
+      // A linked item that the same call reads has that state too.
+      const both = await callTool(readClient, "read_file", {
+        org: seed.orgSlug,
+        workspace: "plane-files",
+        refs: Object.keys(pulls).slice(1),
+        branch: "pulls",
+      })
+      const { files } = both.structuredContent as {
+        files: { linked?: { state?: string }[] }[]
+      }
+      expect(
+        files.map(({ linked }) => linked?.map(({ state }) => state)),
+      ).toEqual([["closed"], ["merged"]])
     })
   })
 })
