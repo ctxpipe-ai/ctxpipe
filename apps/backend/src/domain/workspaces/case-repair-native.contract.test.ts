@@ -249,7 +249,21 @@ it(
         f.server.use(
           http.get(
             "https://api.github.com/repos/fixture/hydration-contract/pulls",
-            () => HttpResponse.json([]),
+            // GitHub lists the pull request that ctxpipe opened.
+            () =>
+              HttpResponse.json(
+                pulls.map((pull) => ({
+                  html_url:
+                    "https://github.com/fixture/hydration-contract/pull/41",
+                  created_at: new Date().toISOString(),
+                  user: { type: "Bot", login: "ctxpipe-fixture[bot]" },
+                  head: {
+                    ref: pull.head,
+                    repo: { full_name: "fixture/hydration-contract" },
+                  },
+                  base: { ref: pull.base },
+                })),
+              ),
           ),
         )
         await f.publish()
@@ -323,12 +337,13 @@ it(
         // The pull request merges the edited copies into the lowercase
         // path, and deletes the other copy. The runs of the direct commit and
         // of the pull request work at the same time. When the commit lands
-        // first, the other run ends as stale and opens nothing, and this second
-        // tip check queues it again for the new tip.
-        const pull = pulls.at(-1)
-        const branch = pull?.head ?? ""
+        // first, the other run ends as stale and opens nothing, and the second
+        // tip check opens it. In the other order, the second tip check finds it
+        // open. There is one in each order.
+        expect(pulls).toHaveLength(1)
+        const branch = pulls[0]?.head ?? ""
         expect(branch).toMatch(/^ctxpipe\/case-duplicates-/)
-        expect(pull?.base).toBe("main")
+        expect(pulls[0]?.base).toBe("main")
         expect(treePaths(f, `refs/heads/${branch}`)).toContain(billing)
         expect(treePaths(f, `refs/heads/${branch}`)).not.toContain(billingCopy)
         expect(show(f, `refs/heads/${branch}`, billing)).toBe(merged.trimEnd())
