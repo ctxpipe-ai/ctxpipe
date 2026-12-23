@@ -11,6 +11,9 @@ import {
 import { chunkSection } from "../domain/workspaces/knowledge-chunks.js"
 import { confluencePageIdOfPath } from "../domain/workspaces/mirror-units.js"
 import {
+  labelRule,
+  linkDestinations,
+  type MarkdownNode,
   referenceKeysOfUrl,
   textReferences,
   textsOfKey,
@@ -94,9 +97,9 @@ export async function withReasons(
   const items = links.map(({ workspaceId, item, from, to }, index) => {
     if (performance.now() > end) return item
     const targets = new Set(item.targets)
-    const source: Source = {
+    const source = {
       path: from.path,
-      isTarget: (reference) =>
+      isTarget: (reference: Reference) =>
         targetsOf(workspaceId, from.path, reference).some((target) =>
           targets.has(target),
         ),
@@ -105,8 +108,12 @@ export async function withReasons(
     for (const text of chunks[index] ?? []) {
       if (performance.now() > end) break
       try {
+        const tree = fromMarkdown(chunkSection(text, from.title))
         lines.push(
-          ...linesOf(fromMarkdown(chunkSection(text, from.title)), source),
+          ...linesOf(tree, {
+            ...source,
+            destinationOf: linkDestinations(tree),
+          }),
         )
       } catch (error) {
         // Text that is nested too deep for the parser: it gives no sentence.
@@ -153,10 +160,12 @@ function targetsOf(
   ]
 }
 
-/** The file that states the links, for its lines. */
-type Source = { path: string; isTarget: (reference: Reference) => boolean }
-
-type Node = { type: string; value?: unknown; url?: unknown; children?: Node[] }
+/** The text of a file that states the links, for its lines. */
+type Source = {
+  path: string
+  isTarget: (reference: Reference) => boolean
+  destinationOf: (node: MarkdownNode) => string | undefined
+}
 
 /**
  * The lines of the paragraphs and the headings of a Markdown text, with no
@@ -165,12 +174,12 @@ type Node = { type: string; value?: unknown; url?: unknown; children?: Node[] }
  * characters or more that does not end a sentence is wrapped text, so it
  * goes on in the next line. Only the lines that name the item come.
  */
-function linesOf(node: Node, source: Source): string[] {
+function linesOf(node: MarkdownNode, source: Source): string[] {
   if (node.type !== "paragraph" && node.type !== "heading")
     return (node.children ?? []).flatMap((child) => linesOf(child, source))
   const lines: string[] = []
   let open = false
-  for (const raw of inlineText(node, source, true).split("\n")) {
+  for (const raw of inlineText(node, source).split("\n")) {
     const line = raw.replace(/\s+/g, " ").trim()
     if (open) lines[lines.length - 1] += ` ${line}`
     else lines.push(line)
@@ -179,10 +188,17 @@ function linesOf(node: Node, source: Source): string[] {
   return lines.filter((line) => line.includes(HERE))
 }
 
-/** The text of an inline node. In the label of a link, no text names the item. */
-function inlineText(node: Node, source: Source, names: boolean): string {
+/**
+ * The text of an inline node. In the label of a link, `namesItem` says which
+ * references name an item.
+ */
+function inlineText(
+  node: MarkdownNode,
+  source: Source,
+  namesItem = (_reference: string) => true,
+): string {
   const mark = (text: string, references: Reference[]) =>
-    `${names && references.some(source.isTarget) ? HERE : ""}${EDGE}${text}${EDGE}`
+    `${references.some(source.isTarget) && namesItem(text) ? HERE : ""}${EDGE}${text}${EDGE}`
   switch (node.type) {
     case "text":
       return markReferences(String(node.value ?? ""), source.path, mark)
@@ -195,14 +211,15 @@ function inlineText(node: Node, source: Source, names: boolean): string {
     case "html":
       return ""
   }
-  const text = (children = node.children ?? [], inLink = false) =>
-    children
-      .map((child) => inlineText(child, source, names && !inLink))
-      .join("")
-  return node.type === "link" &&
-    source.isTarget({ destination: String(node.url ?? "") })
-    ? `${HERE}${text(node.children, true)}`
-    : text(node.children, node.type === "link")
+  const destination = source.destinationOf(node)
+  const namesInside =
+    destination === undefined ? namesItem : labelRule(source.path, destination)
+  const text = (node.children ?? [])
+    .map((child) => inlineText(child, source, namesInside))
+    .join("")
+  return destination !== undefined && source.isTarget({ destination })
+    ? `${HERE}${text}`
+    : text
 }
 
 const withoutMarks = (text: string) =>

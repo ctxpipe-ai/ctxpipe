@@ -16,6 +16,7 @@ import {
   parseLinearIssueUrl,
   parseSlackPermalink,
   threadDedupKey,
+  withoutUrls,
 } from "../domain/codeIngestion/referenceResolver.js"
 import { resolveHydrateLink } from "../domain/workspaces/hydrate.js"
 import {
@@ -216,45 +217,123 @@ function mentionTargetKeys(
 const withoutFences = (text: string) =>
   text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, " ")
 
+/** A node of a Markdown text (mdast). */
+export type MarkdownNode = {
+  type: string
+  value?: unknown
+  url?: unknown
+  identifier?: unknown
+  children?: MarkdownNode[]
+}
+
+/**
+ * A function that gives the destination of a link node of `tree`, also of a
+ * link by reference (`[text][id]`), and undefined for each other node.
+ */
+export function linkDestinations(
+  tree: MarkdownNode,
+): (node: MarkdownNode) => string | undefined {
+  const definitions = new Map<unknown, string>()
+  const visit = (node: MarkdownNode) => {
+    // The first definition of an identifier counts.
+    if (node.type === "definition" && !definitions.has(node.identifier))
+      definitions.set(node.identifier, String(node.url ?? ""))
+    for (const child of node.children ?? []) visit(child)
+  }
+  visit(tree)
+  return (node) => {
+    if (node.type === "link") return String(node.url ?? "")
+    return node.type === "linkReference"
+      ? definitions.get(node.identifier)
+      : undefined
+  }
+}
+
 /**
  * The prose of a Markdown text: each text node, with no code, no HTML and no
- * link. Text in a link is the label of the link destination, which makes
- * its own link.
+ * URL. The text in a link is the label of its destination, so it is apart,
+ * in `labels`.
  */
-function proseOf(text: string): string {
-  const parts: string[] = []
-  type Node = { type: string; value?: unknown; children?: Node[] }
-  const visit = (node: Node) => {
-    if (node.type === "text" && typeof node.value === "string")
-      parts.push(node.value)
-    else if (node.type !== "link")
-      for (const child of node.children ?? []) visit(child)
+function proseOf(text: string): {
+  prose: string
+  labels: { label: string; destination: string }[]
+} {
+  const tree: MarkdownNode = fromMarkdown(text)
+  const destinationOf = linkDestinations(tree)
+  const labels: { label: string; destination: string }[] = []
+  const textOf = (node: MarkdownNode): string => {
+    if (node.type === "text") return withoutUrls(String(node.value ?? ""))
+    const inner = (node.children ?? []).map(textOf).join("\n")
+    const destination = destinationOf(node)
+    if (destination === undefined) return inner
+    labels.push({ label: inner, destination })
+    return ""
   }
-  visit(fromMarkdown(text))
-  return parts.join("\n")
+  return { prose: textOf(tree), labels }
 }
 
 /**
- * The GitHub cross-references of a text with no URLs (CTX-1900): `owner/repo#N` in each file, and `#N` and `GH-N` in a file of
- * a repository (`owner/repo`). A file with no repository, for example a
- * chat thread, cannot say which repository a bare `#N` names. The key is the
- * key of the URL of the item, so a reference and the URL give one link. Code
- * and the text of a link are not a reference, and neither is a hex color
- * (`#a1b2c3`), an HTML entity (`&#35;`) or a word before `#` (`C#7`).
+ * The GitHub cross-references of a Markdown text (CTX-1900): `owner/repo#N`
+ * in each file, and `#N` and `GH-N` in a file of a repository
+ * (`owner/repo`). A file with no repository, for example a chat thread,
+ * cannot say which repository a bare `#N` names. The key is the key of the
+ * URL of the item, so a reference and the URL give one link. Code and a URL
+ * are not a reference, and neither is a hex color (`#a1b2c3`), an HTML
+ * entity (`&#35;`) or a word before `#` (`C#7`). `labelRule` decides about
+ * the label of a link.
  */
-function githubReferences(
+function* githubReferences(
   text: string,
+  path: string,
   repository: string | null,
-): Iterable<TextReference> {
-  if (!/#[1-9]|GH-[1-9]/.test(text)) return []
-  return githubReferencesOf(proseOf(text), repository)
+): Generator<TextReference> {
+  if (!/#[1-9]|GH-[1-9]/.test(text)) return
+  const { prose, labels } = proseOf(text)
+  yield* githubReferencesOf(prose, repository)
+  // Many links by reference can share one long destination.
+  const rules = new Map<string, ReturnType<typeof labelRule>>()
+  for (const { label, destination } of labels) {
+    const namesItem = rules.get(destination) ?? labelRule(path, destination)
+    rules.set(destination, namesItem)
+    for (const reference of githubReferencesOf(label, repository))
+      if (namesItem(reference.text)) yield reference
+  }
 }
 
-/** A reference in a text that is no URL and no link. */
+/**
+ * The rule for the references (`#12`) in the label of a link to
+ * `destination`, in the file at `path`: true when the reference names an
+ * item. Only a GitHub issue or pull request has such labels, for example the
+ * name of a chat topic. A destination that is an item itself gives the only
+ * link: a path, a URL with a key, and the page of an item with the same
+ * number in another tracker (`[Bug #12](https://bugs.example.com/?id=12)`).
+ * The last part of the path or the query value `id` identifies it. Another
+ * number in the URL does not, for example the channel of a chat topic.
+ */
+export function labelRule(
+  path: string,
+  destination: string,
+): (reference: string) => boolean {
+  if (
+    connectorMirrorRoot(path) !== "github" ||
+    !/^https?:/i.test(destination) ||
+    !URL.canParse(destination) ||
+    referenceKeysOfUrl(destination).length > 0
+  )
+    return () => false
+  const { pathname, searchParams } = new URL(destination)
+  const ids = [
+    pathname.split("/").filter(Boolean).at(-1),
+    searchParams.get("id"),
+  ]
+  return (reference) => !ids.includes(reference.replace(/^.*\D/, ""))
+}
+
+/** A reference in a text or in the label of a link, not a URL. */
 type TextReference = { index: number; text: string; key: string }
 
 /**
- * The GitHub cross-references of `prose`, a text with no code and no link
+ * The GitHub cross-references of `prose`, a text with no code and no URL
  * (see `githubReferences`).
  */
 function* githubReferencesOf(
@@ -599,7 +678,11 @@ export function fileReferences(input: {
         ? attributes.repository
         : githubRepositoryOfPath(path)
       : null
-  for (const { text: reference, key } of githubReferences(text, repository))
+  for (const { text: reference, key } of githubReferences(
+    input.body,
+    path,
+    repository,
+  ))
     linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it
