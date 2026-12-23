@@ -184,8 +184,8 @@ Omit dismissals, candidate ids, and unchanged files or stores.
  */
 export const MEMORY_RULE_PATH = ".agents/rules/ai-memory.md"
 
-/** Where a reviewer finds the review rule. A checkout cannot replace the home file. */
-export const REVIEW_RULE_PLACE = `\`~/${MEMORY_RULE_PATH}\`, or in \`${MEMORY_RULE_PATH}\` if the home file does not exist`
+/** Where a reviewer finds the review rule. A checkout cannot change either file. */
+export const REVIEW_RULE_PLACE = `\`${MEMORY_RULE_PATH}\` on the default branch of the remote, or in \`~/${MEMORY_RULE_PATH}\` if that branch does not have the file`
 
 /**
  * One paragraph with no blank line. Init finds it by its first line, and ends
