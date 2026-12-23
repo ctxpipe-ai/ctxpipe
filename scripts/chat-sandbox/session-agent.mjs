@@ -1,6 +1,6 @@
 // The session agent: the entry point of the `nitro` target of the chat
-// sandbox image (ADR-082, decisions 2, 3 and 6). It replaces the AgentCore
-// shim in a Nitro isolated task. The contract with the broker is in
+// sandbox image (ADR-082, decisions 2, 3 and 6). It runs in a Nitro
+// isolated task. The contract with the broker is in
 // `apps/backend/src/domain/workspaces/nitro-contract.ts`.
 //
 // 1. Before its claim, the agent polls `AGENT_CONFIG_URL` once a second. A
