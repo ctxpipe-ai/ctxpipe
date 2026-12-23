@@ -14,6 +14,7 @@ import {
   organizationSetActiveHandler,
   sessionSignedInOnboardingHandler,
   signedInHandlers,
+  userOnboardingHandler,
 } from "@/mocks/handlers"
 import { workspaceListHandler } from "@/mocks/workspace-handlers"
 import { activeMemberRoleHandler } from "@/mocks/workspace-sources-handlers"
@@ -76,8 +77,36 @@ export const AdminFlowHowItWorks = meta.story({
       authConfigHandler,
       sessionSignedInOnboardingHandler,
       organizationListEmptyHandler,
+      userOnboardingHandler(true),
       organizationFullWithOrgHandler,
     )
+  },
+})
+
+/**
+ * Onboarding screen of hosted ctxpipe in early access, for a user who came
+ * through an organization invitation and is in no organization now. This user
+ * cannot create an organization, so the page says how to join one and whom to
+ * contact, and has no form.
+ */
+export const EarlyAccessNoOrganization = meta.story({
+  render: () => <OnboardingPageContent />,
+  beforeEach: ({ msw }) => {
+    msw.use(
+      sessionSignedInOnboardingHandler,
+      organizationListEmptyHandler,
+      userOnboardingHandler(false),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await canvas.findByRole("heading", {
+      name: "Join your team's organization",
+    })
+    await expect(
+      canvas.getByRole("link", { name: "Contact us" }),
+    ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))
+    expect(canvas.queryByRole("button")).not.toBeInTheDocument()
   },
 })
 
@@ -245,6 +274,7 @@ function creatorHandlers(
   return [
     authConfigHandler,
     ...session.handlers({ completes: true, role: "owner" }),
+    userOnboardingHandler(true),
     http.get("*/.auth/api/v1/auth/organization/list", () =>
       HttpResponse.json(
         state.orgCreated
@@ -439,6 +469,7 @@ export const DoubleClickMovesOneSlide = meta.story({
       authConfigHandler,
       sessionSignedInOnboardingHandler,
       organizationListEmptyHandler,
+      userOnboardingHandler(true),
       organizationFullWithOrgHandler,
       http.post("*/.auth/api/v1/auth/organization/create", () => {
         doubleClickCreate()

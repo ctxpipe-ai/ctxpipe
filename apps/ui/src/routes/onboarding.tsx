@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Navigate, useRouter } from "@tanstack/react-router"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
@@ -7,10 +7,16 @@ import { completeOnboarding } from "@/components/onboarding/complete-onboarding"
 import { OnboardingCreateOrgSlide } from "@/components/onboarding/OnboardingCreateOrgSlide"
 import { OnboardingHowItWorksSlide } from "@/components/onboarding/OnboardingHowItWorksSlide"
 import { OnboardingPageShell } from "@/components/onboarding/OnboardingPageShell"
+import { Link } from "@/components/ui/Link"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
+import { userClient } from "@/lib/api"
+import { readApiJson, retryQuery } from "@/lib/api-result"
 import { authClient, useListOrganizations, useSession } from "@/lib/auth-client"
 import { onboardingHandOffFlag } from "@/lib/session-flags"
 import { sessionUser } from "@/lib/session-user"
+
+import { EARLY_ACCESS_CONTACT_EMAIL } from "../../../../shared/early-access.js"
 
 export const Route = createFileRoute("/onboarding")({
   ssr: false,
@@ -24,7 +30,10 @@ const FINISH_ERROR =
  * A user with no organization reads the welcome slide, then creates one. A
  * user who joined an organization reads the welcome slide only. Both then
  * open Home, where the Get started guide has the next steps (GitHub and the
- * first Workspace). Home fades in when its first data is ready.
+ * first Workspace). Home fades in when its first data is ready. During the
+ * early access of hosted ctxpipe, a user who came through an organization
+ * invitation cannot create an organization (CTX-2154): with no organization,
+ * this user reads how to join one.
  */
 export function OnboardingPageContent() {
   const { data: session, isPending } = useSession()
@@ -58,10 +67,23 @@ export function OnboardingPageContent() {
     })
   }, [organizations, orgsPending])
 
+  const onboardingState = useQuery({
+    queryKey: ["user-onboarding"],
+    queryFn: async () =>
+      readApiJson(await userClient.api.v1.onboarding.user.$get()),
+    enabled: isJoinerLocked === false,
+    retry: retryQuery,
+  })
+
   // Signed out (e.g. an expired verification link landed here): the
   // organization data below never arrives, so do not wait for it.
   if (!isPending && !session) return <Navigate to="/.auth/sign-in" replace />
-  if (isPending || orgsPending || isJoinerLocked === null) {
+  if (
+    isPending ||
+    orgsPending ||
+    isJoinerLocked === null ||
+    (!isJoinerLocked && onboardingState.isPending)
+  ) {
     return (
       <OnboardingPageShell
         sceneReady={false}
@@ -146,7 +168,29 @@ export function OnboardingPageContent() {
         setSceneFailed(true)
       }}
     >
-      {step === "how-it-works" ? (
+      {!isJoinerLocked &&
+      onboardingState.data?.canCreateOrganization === false ? (
+        <>
+          <TitleBlock
+            size="onboarding"
+            title="Join your team's organization"
+            description="While we're in early access, your account can join organizations but not create one."
+          />
+          <div className="mx-auto mt-group grid max-w-md gap-related type-body text-muted-foreground">
+            <p>
+              Open the link in your invitation email. No invitation? Ask a
+              teammate to send you one.
+            </p>
+            <p>
+              Need your own organization?{" "}
+              <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>
+                Contact us
+              </Link>
+              .
+            </p>
+          </div>
+        </>
+      ) : step === "how-it-works" ? (
         <OnboardingHowItWorksSlide
           actionLabel={isJoinerLocked ? "Get started" : "Next"}
           isPending={completing}

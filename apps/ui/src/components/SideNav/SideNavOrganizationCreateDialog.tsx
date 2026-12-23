@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils"
 
 import {
   EARLY_ACCESS_CONTACT_EMAIL,
+  EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE,
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
 } from "../../../../../shared/early-access.js"
 import { orgSlugError, orgSlugFromName } from "../onboarding/org-name"
@@ -175,7 +176,8 @@ export function SideNavOrganizationCreateDialog({
             {orgError ? (
               <p className="mt-pair type-meta text-red-400">
                 {orgError}
-                {orgError === EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE ? (
+                {orgError === EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE ||
+                orgError === EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE ? (
                   <>
                     {" "}
                     <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>

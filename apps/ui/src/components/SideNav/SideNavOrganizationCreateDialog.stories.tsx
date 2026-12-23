@@ -10,6 +10,8 @@ import {
 } from "@/mocks/handlers"
 
 import {
+  EARLY_ACCESS_ORGANIZATION_APPROVAL,
+  EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE,
   EARLY_ACCESS_ORGANIZATION_LIMIT,
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
 } from "../../../../../shared/early-access.js"
@@ -135,6 +137,49 @@ export const EarlyAccessLimit = meta.story({
     await waitFor(() =>
       expect(
         body.getByText(/each account can create one organization/),
+      ).toBeVisible(),
+    )
+    await expect(
+      body.getByRole("link", { name: /@ctxpipe\.ai$/ }),
+    ).toHaveAttribute("href", expect.stringMatching(/^mailto:/))
+  },
+})
+
+/**
+ * Dialog where a member of hosted ctxpipe, who came through an organization
+ * invitation during the early access, creates an own organization: the
+ * backend refuses it, and the dialog says that this account can only join
+ * organizations, with the address to contact.
+ */
+export const EarlyAccessNotApproved = meta.story({
+  render: () => (
+    <SideNavOrganizationCreateDialog isOpen onOpenChange={() => {}} />
+  ),
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.post("*/.auth/api/v1/auth/organization/create", () =>
+        HttpResponse.json(
+          {
+            code: EARLY_ACCESS_ORGANIZATION_APPROVAL,
+            message: EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE,
+          },
+          { status: 403 },
+        ),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    await userEvent.type(
+      await body.findByRole("textbox", { name: "Organization name" }),
+      "Platform Team",
+    )
+    await userEvent.click(
+      body.getByRole("button", { name: "Create organization" }),
+    )
+    await waitFor(() =>
+      expect(
+        body.getByText(/your account can join organizations but not create/),
       ).toBeVisible(),
     )
     await expect(
