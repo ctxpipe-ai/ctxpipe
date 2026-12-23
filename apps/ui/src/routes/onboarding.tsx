@@ -176,7 +176,7 @@ export function OnboardingPageContent() {
             title="Join your team's organization"
             description="While we're in early access, your account can join organizations but not create one."
           />
-          <div className="mx-auto mt-group grid max-w-md gap-related type-body text-muted-foreground">
+          <div className="mx-auto mt-group grid max-w-md gap-related type-body text-balance text-muted-foreground">
             <p>
               Open the link in your invitation email. No invitation? Ask a
               teammate to send you one.
