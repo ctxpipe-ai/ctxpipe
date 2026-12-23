@@ -290,8 +290,11 @@ function* githubReferences(
   if (!/#[1-9]|GH-[1-9]/.test(text)) return
   const { prose, labels } = proseOf(text)
   yield* githubReferencesOf(prose, repository)
+  // Many links by reference can share one long destination.
+  const rules = new Map<string, ReturnType<typeof labelRule>>()
   for (const { label, destination } of labels) {
-    const namesItem = labelRule(path, destination)
+    const namesItem = rules.get(destination) ?? labelRule(path, destination)
+    rules.set(destination, namesItem)
     for (const reference of githubReferencesOf(label, repository))
       if (namesItem(reference.text)) yield reference
   }
@@ -302,8 +305,10 @@ function* githubReferences(
  * `destination`, in the file at `path`: true when the reference names an
  * item. Only a GitHub issue or pull request has such labels, for example the
  * name of a chat topic. A destination that is an item itself gives the only
- * link: a path, a URL with a key, and a URL that has the same number as a
- * full part (`[Bug #12](https://bugs.example.com/?id=12)`).
+ * link: a path, a URL with a key, and the page of an item with the same
+ * number in another tracker (`[Bug #12](https://bugs.example.com/?id=12)`).
+ * The last part of the path or a query value identifies such a page. Another
+ * number in the URL does not, for example the channel of a chat topic.
  */
 export function labelRule(
   path: string,
@@ -316,8 +321,10 @@ export function labelRule(
     referenceKeysOfUrl(destination).length > 0
   )
     return () => false
-  const numbers = new Set(destination.match(/(?<=[/=])\d+(?![^/?#&])/g))
-  return (reference) => !numbers.has(reference.replace(/^.*\D/, ""))
+  const { pathname, searchParams } = new URL(destination)
+  const ids = new Set(searchParams.values())
+  ids.add(pathname.split("/").findLast(Boolean) ?? "")
+  return (reference) => !ids.has(reference.replace(/^.*\D/, ""))
 }
 
 /** A reference in a text or in the label of a link, not a URL. */
