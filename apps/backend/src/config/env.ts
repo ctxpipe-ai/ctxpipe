@@ -20,8 +20,9 @@ function isEd25519PrivateKey(pem: string): boolean {
  * `AGENT_VAULT_SANDBOX_PROXY_HOST`: the host that sandboxes connect to for
  * Agent Vault's proxy, when it is not the host of `AGENT_VAULT_ADDR`. A DNS
  * host name or an IPv4 address: no scheme, no port, no path. A blank value
- * is unset. Hosted ctxpipe on AWS sets it to the name of the Agent Vault
- * endpoint in the sandbox VPC. Docker self-host leaves it unset.
+ * is unset. Hosted ctxpipe sets it to the name of the Agent Vault endpoint in
+ * the subnet of the agent tasks, and the AWS CDK package sets it to the Cloud
+ * Map name of Agent Vault. Docker self-host leaves it unset.
  */
 export const sandboxProxyHostSchema = z.preprocess(
   (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
