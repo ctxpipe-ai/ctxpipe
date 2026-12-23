@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-feature: The side navigation has a "Star on GitHub" link above Docs.
+feature: **UI:** The side navigation has a "Star on GitHub" link above Docs.
