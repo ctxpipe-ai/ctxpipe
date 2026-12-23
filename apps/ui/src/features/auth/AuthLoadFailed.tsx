@@ -7,17 +7,14 @@ import { InlineAlert } from "@/components/ui/InlineAlert"
  */
 export function AuthLoadFailed(props: { title: string; onRetry: () => void }) {
   return (
-    <div className="grid gap-related">
-      <InlineAlert variant="warning" title={props.title}>
-        <p>Check your connection, then try again.</p>
-      </InlineAlert>
-      <Button
-        variant="secondary"
-        className="w-full rounded-md"
-        onPress={props.onRetry}
-      >
-        Try again
-      </Button>
-    </div>
+    <InlineAlert
+      variant="warning"
+      title={props.title}
+      // The auth card is the frame.
+      framed={false}
+      actions={<Button onPress={props.onRetry}>Try again</Button>}
+    >
+      <p>Check your connection, then try again.</p>
+    </InlineAlert>
   )
 }
