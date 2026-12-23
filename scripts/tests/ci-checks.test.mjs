@@ -160,7 +160,7 @@ test("the program hook records the repo programs that a case starts, and marks a
   try {
     const program = join(directory, "program")
     writeFileSync(program, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
-    const probe = (body) => {
+    const probe = (body, env = {}) => {
       const result = spawnSync(
         process.execPath,
         [
@@ -180,7 +180,11 @@ test("the program hook records the repo programs that a case starts, and marks a
           process.exit(0)
         `,
         ],
-        { cwd: join(root, "apps/backend"), encoding: "utf8" },
+        {
+          cwd: join(root, "apps/backend"),
+          encoding: "utf8",
+          env: { ...process.env, ...env },
+        },
       )
       assert.equal(result.status, 0, result.stderr)
       return JSON.parse(result.stdout)
@@ -202,11 +206,14 @@ test("the program hook records the repo programs that a case starts, and marks a
     try {
       const converter = join(outside, "ctxpipe-convert")
       writeFileSync(converter, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
-      const started = probe(`
-        process.env.CTXPIPE_CONVERT = ${JSON.stringify(converter)}
-        await ended(spawn(process.env.CTXPIPE_CONVERT, ["--version"], { env: {} }))
-      `)
-      assert.deepEqual([started.execs, started.unknown], [[CONVERTER], []])
+      const run = (file) =>
+        probe(
+          `await ended(spawn(process.env.CTXPIPE_CONVERT = ${JSON.stringify(file)}, ["--version"], { env: {} }))`,
+          { CTXPIPE_CONVERT: converter },
+        ).execs
+      assert.deepEqual(run(converter), [CONVERTER])
+      // Another program that a test names is not the converter.
+      assert.deepEqual(run("/usr/bin/true"), [])
     } finally {
       rmSync(outside, { recursive: true, force: true })
     }

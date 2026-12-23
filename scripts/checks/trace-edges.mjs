@@ -195,6 +195,8 @@ function repoPath(root, full) {
 // is not known: `execs` becomes unknown for the test file, and a reader uses
 // the lines of the trace (the child lines included) in its place.
 function hookPrograms(root) {
+  // Read once, before a test can change it.
+  const converterScript = process.env.CTXPIPE_CONVERT
   const note = (file, cwd, shell) => {
     if (typeof file !== "string") return
     const name = basename(file)
@@ -209,7 +211,7 @@ function hookPrograms(root) {
     if (!file.includes("/")) return
     // The runner on a Mac runs the converter in a container, through a script
     // outside the repo (prerequisites/converter.mjs). It is the same program.
-    if (file === process.env.CTXPIPE_CONVERT) {
+    if (file === converterScript) {
       edges.execs.add(CONVERTER)
       return
     }

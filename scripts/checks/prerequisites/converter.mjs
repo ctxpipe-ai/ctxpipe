@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process"
-import { createHash } from "node:crypto"
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -16,40 +15,17 @@ import { quiet, root, serve, step } from "./shared.mjs"
 
 const folder = join(root, "apps/backend/converter")
 
-/**
- * Whether a run needs the converter in a Linux container. The runner of the
- * checks (run.mjs sets CTXPIPE_CHECK_RUN for this process) stores a pass that
- * also counts in CI, and CI runs the converter on Linux arm64. So on another
- * host the checks run that converter, not the one of the host. A test that a
- * person runs by hand uses the build of the host.
- */
-export const needsContainer = (
-  env = process.env,
-  platform = `${process.platform}/${process.arch}`,
-) => env.CTXPIPE_CHECK_RUN === "1" && platform !== "linux/arm64"
+// Whether this run needs the converter in a Linux container. The runner of the
+// checks (`--check-run`, run.mjs) stores a pass that also counts in CI, and CI
+// runs the converter on Linux arm64. So on another host the checks run that
+// converter, not the one of the host. A test that a person runs by hand uses
+// the build of the host.
+const inContainer =
+  process.argv.includes("--check-run") &&
+  `${process.platform}/${process.arch}` !== "linux/arm64"
 
-/** A hash of each file of the converter, without the output of Cargo. */
-export function sourceHash(directory = folder) {
-  const hash = createHash("sha256")
-  const files = readdirSync(directory, { withFileTypes: true })
-    .filter(({ name }) => name !== "target")
-    .flatMap((entry) =>
-      entry.isDirectory()
-        ? readdirSync(join(directory, entry.name), {
-            recursive: true,
-            withFileTypes: true,
-          })
-            .filter((file) => file.isFile())
-            .map((file) => join(file.parentPath, file.name))
-        : [join(directory, entry.name)],
-    )
-  for (const file of files.sort()) {
-    const bytes = readFileSync(file)
-    hash.update(`${file.slice(directory.length)}\0${bytes.length}\0`)
-    hash.update(bytes)
-  }
-  return hash.digest("hex").slice(0, 16)
-}
+// The CPUs of the CI runner (`CPUs: 4` in the log of a test shard).
+const CPUS = 4
 
 const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`
 
@@ -60,37 +36,23 @@ const quote = (text) => `'${text.replaceAll("'", "'\\''")}'`
 async function startContainer() {
   const fix =
     "On this host, the checks run the file converter in a Linux arm64 container, as CI does. Start Docker (arm64)."
-  const server = quiet(
+  const [server, cpus] = quiet(
     "docker",
-    ["version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"],
+    ["info", "--format", "{{.OSType}}/{{.Architecture}} {{.NCPU}}"],
     fix,
-  )
-  if (server !== "linux/arm64")
-    throw new Error(`The Docker server is ${server}, not linux/arm64. ${fix}`)
-  // The tag names the sources, so a container never runs an old converter,
-  // and two checkouts do not use the image of each other.
-  const tag = `ctxpipe-converter-checks:${sourceHash()}`
-  const image = () =>
-    quiet("docker", ["image", "inspect", "--format", "{{.Id}}", tag], fix)
-  try {
-    image()
-  } catch {
-    step(
-      "docker",
-      [
-        "build",
-        "--load",
-        "--platform",
-        "linux/arm64",
-        "-t",
-        tag,
-        "-f",
-        join(folder, "Dockerfile.checks"),
-        folder,
-      ],
-      "Fix the converter build (apps/backend/converter/Dockerfile.checks).",
+  ).split(" ")
+  if (server !== "linux/aarch64")
+    throw new Error(`The Docker server is ${server}, not linux/aarch64. ${fix}`)
+  if (Number(cpus) < CPUS)
+    throw new Error(
+      `Docker has ${cpus} CPUs. The converter needs ${CPUS}, as on the CI runner. Give the virtual machine of Docker more CPUs (Colima: colima start --cpu ${CPUS}).`,
     )
-  }
+  // The backend prefers a converter at the path of the production image.
+  const installed = "/usr/local/bin/ctxpipe-convert"
+  if (existsSync(installed))
+    throw new Error(
+      `${installed} exists, so the backend would run it and not the converter of this checkout. Remove it.`,
+    )
   // The script has a folder of its own for each run, and its random name is
   // also the name of the container: several runs can work at the same time.
   const scripts = mkdtempSync(join(tmpdir(), "ctxpipe-test-converter-"))
@@ -106,6 +68,24 @@ async function startContainer() {
     for (const path of [scripts, shared])
       rmSync(path, { recursive: true, force: true })
   })
+  // Each run builds, and Docker reuses the layers that did not change. The
+  // container starts by the id of that build: a tag can name another image.
+  const id = join(scripts, "image")
+  step(
+    "docker",
+    [
+      "build",
+      "--load",
+      "--platform",
+      "linux/arm64",
+      "--iidfile",
+      id,
+      "-f",
+      join(folder, "Dockerfile.checks"),
+      folder,
+    ],
+    "Fix the converter build (apps/backend/converter/Dockerfile.checks).",
+  )
   // The container sees no other folder of the host: the converter reads stdin
   // and writes stdout. Its other writable folders are its own: the scrubber
   // keeps its compiled rules in the temporary folder that the backend names.
@@ -124,13 +104,11 @@ async function startContainer() {
       name,
       "--label",
       `ai.ctxpipe.test=${process.env.CTXPIPE_TEST_OWNER || `${hostname()}/${process.pid}`}`,
-      // The CPUs of the CI runner (`CPUs: 4` in the log of a test shard). The
-      // converter starts a thread for each CPU
-      // that it sees, and with glibc the threads of 16 CPUs do not fit in its
-      // memory limit: each PDF then fails. A CPU quota (`--cpus`) does not
-      // change what it sees.
+      // The converter starts a thread for each CPU that it sees, and with glibc
+      // the threads of 16 CPUs do not fit in its memory limit: each PDF then
+      // fails. A CPU quota (`--cpus`) does not change what it sees.
       "--cpuset-cpus",
-      "0-3",
+      `0-${CPUS - 1}`,
       "--network",
       "none",
       "--read-only",
@@ -146,7 +124,7 @@ async function startContainer() {
       ]),
       "--volume",
       `${shared}:${shared}`,
-      tag,
+      readFileSync(id, "utf8").trim(),
       "sh",
       "-c",
       "echo ready && exec cat",
@@ -195,9 +173,9 @@ DOCKER_HOST=${quote(address)} exec ${quote(docker)} exec --interactive ${name} c
 // CI restores or builds it in a job step and sets SKIP_CONVERTER_BUILD=1, as
 // for the Storybook build.
 // The runner on a host that is not Linux arm64 starts the converter in a
-// container instead (`needsContainer`), and never uses the build of the host.
+// container instead (`inContainer`), and never uses the build of the host.
 await serve(import.meta.url, async () => {
-  if (needsContainer()) {
+  if (inContainer) {
     await startContainer()
     process.env.SKIP_CONVERTER_BUILD = "1"
   } else if (process.env.SKIP_CONVERTER_BUILD !== "1") {
