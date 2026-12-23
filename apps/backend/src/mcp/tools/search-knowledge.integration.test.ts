@@ -154,10 +154,6 @@ async function seedPlaneFiles(id: string, files: Record<string, string>) {
             ...chunk,
             embedding: embedText(chunk.text),
           })),
-          // The writer of the test takes the relations with their own time.
-          relations: rows.relations.map(
-            ({ validFromIntroduced: _, ...relation }) => relation,
-          ),
         }
       }),
     )
