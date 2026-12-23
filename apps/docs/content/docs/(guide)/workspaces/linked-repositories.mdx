@@ -109,8 +109,9 @@ URL must:
 - have no user name, password, query, or fragment.
 
 ctxpipe does not support ssh (`git@…`, `ssh://`), `git://`, or `file://` URLs,
-and does not follow a redirect. Use the exact clone URL. A repository that
-needs a credential works only on GitHub, through the GitHub App.
+and does not follow a redirect. Use the exact clone URL. The URL can end with
+`.git` one time, not two times (`tools.git.git`). A repository that needs a
+credential works only on GitHub, through the GitHub App.
 
 To read a repository at a fixed commit, add `commit` with the full commit SHA
 (40 lowercase hexadecimal digits):

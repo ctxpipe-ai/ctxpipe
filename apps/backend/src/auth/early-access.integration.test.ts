@@ -28,8 +28,14 @@ import {
 import { crmIntakeOutbox } from "../db/schema/crm_intake_outbox.js"
 import { earlyAccessInviteRedemptions } from "../db/schema/early_access_invite_redemptions.js"
 import { registerAuthRoutes } from "../routes/auth.js"
+import { userOnboardingRoutes } from "../routes/v1/onboarding.js"
+import {
+  contextStorage,
+  withTestRequestLogger,
+} from "../test/hono-test-logger.js"
 import { getAuth, resetBetterAuthForTests } from "./config.js"
 import { INVITE_COOKIE, revokeInvite } from "./early-access.js"
+import { withCookieAuth } from "./withAuth.js"
 
 // The early-access gate (CTX-1989) through Better Auth's real endpoints, on
 // hosted production with the CRM intake set: each way to sign up, each gate
@@ -65,6 +71,7 @@ let oauthEmail = ""
 let oauthVerified = true
 /** The `hd` claim of the Google ID token: the Workspace domain, if any. */
 let googleHd: string | undefined
+let idTokenSeconds = 3600
 let oauthId = 0
 
 /** An ID token as the token endpoint of Google or Microsoft returns it. */
@@ -77,7 +84,7 @@ function idToken(claims: object) {
     email_verified: oauthVerified,
     name: "Gate Test",
     iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + 3600,
+    exp: Math.floor(Date.now() / 1000) + idTokenSeconds,
     ...claims,
   })}.c2ln`
 }
@@ -300,6 +307,7 @@ describe("the early-access gate (Postgres)", () => {
   beforeEach(() => {
     oauthVerified = true
     googleHd = undefined
+    idTokenSeconds = 3600
     stubDeployment(publicKey)
   })
 
@@ -683,6 +691,7 @@ describe("the early-access gate (Postgres)", () => {
 
     it("lets each user create one organization", async () => {
       const { cookie } = await signedInUser()
+      expect(await canCreateOrganization(cookie)).toBe(true)
       expect(
         (await createOrganization(cookie, `gate-${suffix}-one`)).status,
       ).toBe(200)
@@ -719,11 +728,109 @@ describe("the early-access gate (Postgres)", () => {
       ).toBe(200)
     })
 
+    /** If the onboarding page offers the form to create an organization. */
+    async function canCreateOrganization(cookie: string) {
+      const app = new Hono<AppEnv>()
+      app.use("*", contextStorage(), withTestRequestLogger)
+      app.use("*", async (c, next) => {
+        c.set("env", parseEnv(process.env))
+        await next()
+      })
+      app.use("*", withCookieAuth)
+      app.route("/api/v1/onboarding", userOnboardingRoutes)
+      const response = await app.request("/api/v1/onboarding/user", {
+        headers: { cookie },
+      })
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as { canCreateOrganization: boolean }
+      return body.canCreateOrganization
+    }
+
+    it.each([
+      ["email", signUpEmail],
+      ["Google", (email: string) => signUpOAuth("google", email)],
+    ])(
+      "refuses a user who came through an organization invitation and signed up with %s",
+      async (provider, signUp) => {
+        // A Workspace of another company.
+        googleHd = emailDomain
+        const email = newEmail("org-invited-owner")
+        await seedInvitation(email, new Date(Date.now() + 86_400_000))
+        const cookie = cookiePairs(await signUp(email)).join("; ")
+        const response = await createOrganization(
+          cookie,
+          `gate-${suffix}-invited-${provider.toLowerCase()}`,
+        )
+        expect(response.status).toBe(403)
+        expect(await response.json()).toMatchObject({
+          message:
+            "While we're in early access, your account can join organizations but not create one. Contact us if you need your own.",
+        })
+        expect(await canCreateOrganization(cookie)).toBe(false)
+      },
+    )
+
+    it("lets a user with an account from before the gate create one", async () => {
+      const email = newEmail("before-gate")
+      await seedInvitation(email, new Date(Date.now() + 86_400_000))
+      const cookie = cookiePairs(await signUpEmail(email)).join("; ")
+      await getSystemDb()
+        .update(users)
+        .set({ createdAt: new Date("2026-12-01T00:00:00Z") })
+        .where(eq(users.email, email))
+      expect(await canCreateOrganization(cookie)).toBe(true)
+      expect(
+        (await createOrganization(cookie, `gate-${suffix}-before`)).status,
+      ).toBe(200)
+    })
+
+    it("lets a staff account of the team's Google Workspace create one", async () => {
+      googleHd = "ctxpipe.ai"
+      const response = await signUpOAuth("google", staffEmail("ctxpipe.ai"))
+      const cookie = cookiePairs(response).join("; ")
+      expect(await canCreateOrganization(cookie)).toBe(true)
+      expect(
+        (await createOrganization(cookie, `gate-${suffix}-staff`)).status,
+      ).toBe(200)
+    })
+
+    it("refuses a staff account when its Google sign-in expired, until the next one", async () => {
+      googleHd = "ctxpipe.ai"
+      const email = staffEmail("ctxpipe.ai")
+      await signUpOAuth("google", email)
+      const signInAgain = async () => {
+        oauthId-- // the same Google account again
+        return cookiePairs(await signUpOAuth("google", email)).join("; ")
+      }
+      idTokenSeconds = -60
+      expect(await canCreateOrganization(await signInAgain())).toBe(false)
+      idTokenSeconds = 3600
+      expect(await canCreateOrganization(await signInAgain())).toBe(true)
+    })
+
+    it.each([
+      ["with an address that Google did not verify", "ctxpipe.ai", false],
+      ["with an address of another domain", emailDomain, true],
+    ])(
+      "refuses an invited Google account of the team's Workspace %s",
+      async (_, domain, verified) => {
+        googleHd = "ctxpipe.ai"
+        oauthVerified = verified
+        const email = staffEmail(domain)
+        await seedInvitation(email, new Date(Date.now() + 86_400_000))
+        const cookie = cookiePairs(await signUpOAuth("google", email)).join(
+          "; ",
+        )
+        expect(await canCreateOrganization(cookie)).toBe(false)
+      },
+    )
+
     it("has no limit without the gate", async () => {
       stubDeployment(undefined)
       const email = newEmail("open-owner")
       const response = await signUpEmail(email)
       const cookie = cookiePairs(response).join("; ")
+      expect(await canCreateOrganization(cookie)).toBe(true)
       expect(
         (await createOrganization(cookie, `gate-${suffix}-open-1`)).status,
       ).toBe(200)

@@ -208,6 +208,10 @@ export function checkPlainGitUrl(
       "path",
       "A plain git URL must have a repository path of letters, digits, '.', '_', '~', and '-'",
     )
+  // ctxpipe ignores one `.git` at the end, so it cannot tell a repository
+  // whose own name ends in `.git` from the one without it.
+  if (/\.git\/?\.git$/i.test(path))
+    return refuse("path", "A plain git URL must not end with .git two times")
   return {
     ok: true,
     url: `${url.protocol}//${url.host}${path}`,

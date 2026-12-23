@@ -1,7 +1,10 @@
 import { BackendPostgres } from "openworkflow/postgres"
 import { expect, it } from "vitest"
 
-import { knowledgeProjectionVersion } from "../../knowledge-plane/change-set.js"
+import {
+  KNOWLEDGE_PROJECTION_CODE_VERSION,
+  knowledgeProjectionVersion,
+} from "../../knowledge-plane/change-set.js"
 import {
   beginKnowledgeRun,
   completeKnowledgeRun,
@@ -12,11 +15,11 @@ import { openWorkflowNamespaceId } from "../namespace.js"
 import { workspaceTipCheck } from "./workspace-tip-check.js"
 
 // The upgrade path of a knowledge head at the tip with the vectors of
-// another embedding model (CTX-1785), with a real Postgres, Git and
-// OpenWorkflow. No worker runs the projection here; the test reads the
-// queued runs.
+// another embedding model (CTX-1785), or with the rows of an earlier
+// projection code, with a real Postgres, Git and OpenWorkflow. No worker runs
+// the projection here; the test reads the queued runs.
 it(
-  "queues the knowledge projection of a Workspace whose head at the tip holds the vectors of another embedding model, once an hour, until a run embeds it again",
+  "queues the knowledge projection of a Workspace whose head at the tip holds the vectors of another embedding model or the rows of an earlier projection code, once an hour, until a run rebuilds it",
   { timeout: 90_000 },
   async () => {
     await withNativeHydrationFixture({}, async (f) => {
@@ -26,20 +29,27 @@ it(
         workspaceId: f.workspaceId,
         branch: "main",
       }
-      const projectWith = async (embeddingModel: string) => {
+      const projectWith = async (
+        embeddingModel: string,
+        code = KNOWLEDGE_PROJECTION_CODE_VERSION,
+      ) => {
+        const version = knowledgeProjectionVersion({
+          embeddingModel,
+          dimensions: planeEmbeddingConfig().dimensions,
+          root: "",
+          converter: "test-converter",
+          visionModel: "test-vision",
+        })
         await beginKnowledgeRun({ ...key, isDefault: true })
         await completeKnowledgeRun({
           ...key,
           tip: f.sha,
           treeVersion: 1,
           baseBranch: null,
-          projectionVersion: knowledgeProjectionVersion({
-            embeddingModel,
-            dimensions: planeEmbeddingConfig().dimensions,
-            root: "",
-            converter: "test-converter",
-            visionModel: "test-vision",
-          }),
+          projectionVersion: JSON.stringify([
+            code,
+            ...(JSON.parse(version) as unknown[]).slice(1),
+          ]),
           failedCount: 0,
           caseDuplicateRows: 0,
           caseDuplicates: 0,
@@ -76,6 +86,15 @@ it(
         await projectWith(planeEmbeddingConfig().model)
         await tipCheck("2026-11-30T02")
         expect(await projections()).toBe(before + 1)
+
+        // An upgrade of ctxpipe that adds rows to the projection.
+        await projectWith(
+          planeEmbeddingConfig().model,
+          KNOWLEDGE_PROJECTION_CODE_VERSION - 1,
+        )
+        await tipCheck("2026-11-30T03")
+        await tipCheck("2026-11-30T03")
+        expect(await projections()).toBe(before + 2)
       } finally {
         await queue.stop()
       }

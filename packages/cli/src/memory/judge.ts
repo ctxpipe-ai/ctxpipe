@@ -497,11 +497,15 @@ function providerRoute(host: JudgeHost): Route | Cues {
   // such as CLAUDE_CODE_OAUTH_TOKEN, and each CLAUDE_CODE_* variable that can
   // hold a credential or an account. The others (a port, the entry point) can
   // change from one session to the next, and they do not change the account.
+  // CLAUDE_CODE_MESSAGING_TOKEN is not a login: Claude Code sets a new value
+  // in each process for its local messages (CTX-2267).
   const vars = Object.entries(process.env)
-    .filter(([name]) =>
-      /^(ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
-        name,
-      ),
+    .filter(
+      ([name]) =>
+        name !== "CLAUDE_CODE_MESSAGING_TOKEN" &&
+        /^(ANTHROPIC_\w+|CLAUDE_CONFIG_DIR|CLAUDE_CODE_\w*(TOKEN|KEY|ACCOUNT|ORG)\w*)$/.test(
+          name,
+        ),
     )
     .sort(([a], [b]) => a.localeCompare(b))
   const id = `${account.accountUuid}/${String(account.organizationUuid ?? "")}`

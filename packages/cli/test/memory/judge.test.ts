@@ -1419,6 +1419,113 @@ describe("memory/judge retry of a failed session (CTX-2248)", () => {
   }, 30_000)
 })
 
+describe("memory/judge route of one login in many Claude Code processes (CTX-2267)", () => {
+  beforeEach(() => {
+    vi.unstubAllEnvs()
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  // Claude Code sets CLAUDE_CODE_MESSAGING_TOKEN with a new value in each
+  // process. It is not a login, so it must not change the route.
+  const route = (t: ReturnType<typeof setup>, sessionId: string) =>
+    readFileSync(sessionFiles({ sessionId, cwd: t.repo }).route, "utf8")
+
+  it("gives two sessions of one login the same route when only the messaging token differs, and another login token another route", () => {
+    const t = setup()
+    vi.stubEnv("CLAUDE_CODE_MESSAGING_TOKEN", "messaging-1")
+    observeUnderHost(t, {
+      session_id: "s-m1",
+      cwd: t.repo,
+      prompt: "Fix the build.",
+    })
+    vi.stubEnv("CLAUDE_CODE_MESSAGING_TOKEN", "messaging-2")
+    observeUnderHost(t, {
+      session_id: "s-m2",
+      cwd: t.repo,
+      prompt: "Fix the docs.",
+    })
+    expect(route(t, "s-m1")).not.toBe("")
+    expect(route(t, "s-m2")).toBe(route(t, "s-m1"))
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "token-1")
+    observeUnderHost(t, {
+      session_id: "s-m3",
+      cwd: t.repo,
+      prompt: "Fix the tests.",
+    })
+    expect(route(t, "s-m3")).not.toBe(route(t, "s-m1"))
+  }, 30_000)
+
+  it("judges a failed session from a later session that has another messaging token", async () => {
+    const t = setup()
+    writeFileSync(
+      t.answer,
+      line({
+        id: "m1",
+        class: "repo",
+        quote: "We never use sleep retries in this repo",
+        rule: "Never use sleep-based retries.",
+      }),
+    )
+    vi.stubEnv("CLAUDE_CODE_MESSAGING_TOKEN", "messaging-1")
+    observeUnderHost(t, {
+      session_id: "s-f1",
+      cwd: t.repo,
+      prompt: "We never use sleep retries in this repo.",
+    })
+    idle(sessionFiles({ sessionId: "s-f1", cwd: t.repo }).events)
+    writeFileSync(t.exit, "1")
+    await runJudge({ host: "claude", sessionId: "s-f1", cwd: t.repo })
+    writeFileSync(t.exit, "0")
+    expect(judgeFailures(t.repo)).toHaveLength(1)
+    vi.stubEnv("CLAUDE_CODE_MESSAGING_TOKEN", "messaging-2")
+    observeUnderHost(t, {
+      session_id: "s-f2",
+      cwd: t.repo,
+      prompt: "Fix the build.",
+    })
+    idle(sessionFiles({ sessionId: "s-f2", cwd: t.repo }).events)
+    await runJudge({ host: "claude", sessionId: "s-f2", cwd: t.repo })
+    expect(candidates(t.repo).map((c) => c.sessionId)).toEqual(["s-f1"])
+    expect(judgeFailures(t.repo)).toEqual([])
+  }, 30_000)
+
+  it("keeps the waiting messages of a resumed session that has another messaging token", async () => {
+    const t = setup()
+    const payload = { session_id: "s-r", cwd: t.repo }
+    vi.stubEnv("CLAUDE_CODE_MESSAGING_TOKEN", "messaging-1")
+    observeUnderHost(t, {
+      ...payload,
+      prompt: "We never use sleep retries in this repo.",
+    })
+    // The session ends before its judge runs, and the person resumes it.
+    vi.stubEnv("CLAUDE_CODE_MESSAGING_TOKEN", "messaging-2")
+    observeUnderHost(t, {
+      ...payload,
+      prompt: "Fix the build.",
+      prompt_id: "p-2",
+    })
+    const files = sessionFiles({ sessionId: "s-r", cwd: t.repo })
+    expect(JSON.parse(readFileSync(files.state, "utf8"))).toMatchObject({
+      judged: 0,
+    })
+    writeFileSync(
+      t.answer,
+      [
+        line({ id: "m1", class: "none", quote: "", rule: "" }),
+        line({ id: "m2", class: "none", quote: "", rule: "" }),
+      ].join("\n"),
+    )
+    idle(files.events)
+    await runJudge({ host: "claude", sessionId: "s-r", cwd: t.repo })
+    expect(readFileSync(t.calls, "utf8")).toContain(
+      "We never use sleep retries",
+    )
+    expect(judgeFailures(t.repo)).toEqual([])
+  }, 30_000)
+})
+
 describe("memory/judge Codex", () => {
   beforeEach(() => {
     vi.unstubAllEnvs()

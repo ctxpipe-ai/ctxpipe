@@ -352,6 +352,9 @@ Until the knowledge plane serves a Workspace, `search_knowledge` and
 `follow_links` give `workspace_not_ready`, and the graph page shows that the
 graph is building. Read the message of the error:
 
+- **"The file history of the Workspace is still building."** Only
+  `file_history` gives it, after an upgrade. ctxpipe looks for such a Workspace
+  each hour and builds its index again on its own.
 - **"The knowledge of the Workspace is still building."** The first
   projection did not end. It takes minutes, or longer on Bedrock with the
   default quotas (see

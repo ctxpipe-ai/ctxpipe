@@ -98,7 +98,7 @@ Since [CTX-1369](https://linear.app/ctxpipe/issue/CTX-1369), a hydrate writes on
 - **Repair by retry.** A failed run leaves some documents new and some old. The next run applies the same files again (decision 4) and repairs them.
 - **Eventual consistency:** a reader can briefly see a mix of two commits. A long failure shows as lag in the metrics, not as silent drift.
 - **Tombstones grow,** because nothing removes them yet.
-- **A full rebuild** costs a full parse. It embeds only the content that has no stored vector (decision 5), unless the model or the dimensions changed. A projection version change starts one for each Workspace.
+- **A full rebuild** costs a full parse. It embeds only the content that has no stored vector (decision 5), unless the model or the dimensions changed. A projection version change starts one for each Workspace. **Amended 2026-12-22:** a Workspace with no new commit gets it from the hourly tip check, when an earlier code version wrote its head. Before, only a new commit or another embedding model started it.
 - **Amends** ADR-046 for the ClickHouse projection. The queue and tip rules stay.
 - **Tests** ([ADR-069](ADR-069-knowledge-plane-evals-and-rollout.md)) must prove that:
   - when a run applies a real history one commit at a time, the tables are the same as after a full rebuild at the tip;
