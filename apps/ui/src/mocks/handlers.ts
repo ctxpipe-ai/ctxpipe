@@ -11,7 +11,10 @@ export const authConfigHandler = http.get("*/.auth/api/config", () =>
   HttpResponse.json({ providers: [] }),
 )
 
-/** The auth config of hosted ctxpipe, with the early-access gate and its sign-in providers. */
+/**
+ * The auth config of hosted ctxpipe, with the early-access gate. The auth
+ * pages have no button for Atlassian: it is there to link a connector.
+ */
 export const hostedAuthConfigHandler = http.get("*/.auth/api/config", () =>
   HttpResponse.json({ providers: ["github", "atlassian"], earlyAccess: true }),
 )

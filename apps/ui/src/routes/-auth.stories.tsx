@@ -438,6 +438,42 @@ export const SignUpHosted = meta.story({
   },
 })
 
+/**
+ * Sign-up page when the config of the deployment did not load, so the page
+ * does not know if the sign-up needs the policies: it says so and offers to
+ * try again, and it has no form.
+ */
+export const SignUpLoadFailed = meta.story({
+  tags: ["page"],
+  name: "Sign-up, load failed",
+  render: () => <AuthViewPage authView="sign-up" />,
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.get("*/.auth/api/config", () =>
+        HttpResponse.json({ error: "Bad request" }, { status: 400 }),
+      ),
+      sessionSignedOutHandler,
+      organizationListEmptyHandler,
+    )
+  },
+  parameters: {
+    route: "/.auth/$authView",
+    storyRoute: {
+      pattern: "flat",
+      path: "/.auth/sign-up",
+    } satisfies StoryRouteParams,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(
+      () =>
+        expect(canvas.getByText("We could not load the sign-up")).toBeVisible(),
+      { timeout: 15_000 },
+    )
+    expect(canvas.queryByRole("textbox")).not.toBeInTheDocument()
+  },
+})
+
 const signUpEmail = "jordan.lee@example.com"
 
 /**

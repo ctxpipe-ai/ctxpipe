@@ -33,7 +33,7 @@ const meta = preview.meta({
   beforeEach: ({ msw }) => {
     msw.use(...signedInHandlers)
     // These come after the handlers of the signed-in user, so they win: the
-    // person is signed out, and hosted ctxpipe offers GitHub and Atlassian.
+    // person is signed out, and hosted ctxpipe offers GitHub.
     msw.use(
       sessionSignedOutHandler,
       organizationListEmptyHandler,
@@ -55,7 +55,7 @@ const meta = preview.meta({
 /**
  * Invite page of hosted ctxpipe, which a person opens from the invite email
  * of the early access: the invite is valid, so the page says "You're invited"
- * and offers the sign-up with email, GitHub or Atlassian.
+ * and offers the sign-up with email or GitHub.
  */
 export const Valid = meta.story({
   beforeEach: ({ msw }) => {
@@ -67,9 +67,6 @@ export const Valid = meta.story({
       expect(canvas.getByRole("button", { name: /GitHub/ })).toBeVisible(),
     )
     await expect(canvas.getByText("You're invited")).toBeVisible()
-    await expect(
-      canvas.getByRole("button", { name: /Atlassian/ }),
-    ).toBeVisible()
     await expect(canvas.getByLabelText("Email")).toBeVisible()
     await expect(canvas.getByLabelText("Email")).toHaveValue("")
     await expect(
