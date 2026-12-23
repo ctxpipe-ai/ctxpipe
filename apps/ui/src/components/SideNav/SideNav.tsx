@@ -5,6 +5,7 @@ import {
   IconLayoutSidebarLeftExpand,
   IconPlug,
   IconSearch,
+  IconStar,
 } from "@tabler/icons-react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "@tanstack/react-router"
@@ -45,9 +46,9 @@ import { WhatsNewLink } from "./WhatsNewLink"
 
 /**
  * The main navigation of an org. The user goes to Home, opens Search, opens a
- * workspace or one of its conversations, goes to Connectors, the docs and the
- * changelog, changes the organization, and opens the account menu here. The user can
- * collapse it to an icon rail.
+ * workspace or one of its conversations, goes to Connectors, the GitHub
+ * repository, the docs and the changelog, changes the organization, and opens the
+ * account menu here. The user can collapse it to an icon rail.
  */
 export function SideNav() {
   const router = useRouter()
@@ -244,6 +245,14 @@ export function SideNav() {
         </ul>
 
         <ul className="relative w-full shrink-0 pt-3" aria-label="Help">
+          <li className="w-full">
+            <SideNavExternalLink
+              href="https://github.com/ctxpipe-ai/ctxpipe"
+              label="Star on GitHub"
+              icon={<IconStar stroke={1.4} aria-hidden="true" />}
+              expanded={expanded}
+            />
+          </li>
           <li className="w-full">
             <SideNavExternalLink
               href={DOCS_URL}
