@@ -670,6 +670,22 @@ Fixes #32.`,
     expect(item?.reason).toBe(reason)
   })
 
+  it("finds the reason in the name of a chat topic that names the item", async () => {
+    const [[path = "", content = ""] = []] = Object.entries(
+      githubItem("acme/api", 40, "Source"),
+    )
+    await seedPlaneFiles(workspaceId, {
+      ...githubItem("acme/api", 31, "Target"),
+      [path]: `${content}\n\nThe limit of a tracker is in [Bug #31](https://bugs.example.com/show_bug.cgi?id=31), a much longer text about other things.\n\nAs suggested at [#design > Filter #31 @ 💬](https://chat.example.com/#narrow/topic/Filter.20.2331), the limit gets a name.\n`,
+    })
+    const item = (await linkedOf(path, "limit")).get(
+      "github/issues/acme/api/31.md",
+    )
+    expect(item?.reason).toBe(
+      "As suggested at #design > Filter #31 @ 💬, the limit gets a name.",
+    )
+  })
+
   it("reads hostile text in the time of a search", async () => {
     await seedPlaneFiles(workspaceId, {
       ...githubItem("acme/api", 31, "Target"),

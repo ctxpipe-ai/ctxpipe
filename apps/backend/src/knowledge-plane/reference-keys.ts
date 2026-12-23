@@ -217,21 +217,32 @@ const withoutFences = (text: string) =>
   text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, " ")
 
 /**
- * The prose of a Markdown text: each text node, with no code, no HTML and no
- * link. Text in a link is the label of the link destination, which makes
- * its own link.
+ * The prose of a Markdown text: each text node, with no code and no HTML.
+ * The text in a link is the label of its destination, so it is apart, in
+ * `labels`.
  */
-function proseOf(text: string): string {
-  const parts: string[] = []
-  type Node = { type: string; value?: unknown; children?: Node[] }
-  const visit = (node: Node) => {
-    if (node.type === "text" && typeof node.value === "string")
-      parts.push(node.value)
-    else if (node.type !== "link")
-      for (const child of node.children ?? []) visit(child)
+function proseOf(text: string): {
+  prose: string
+  labels: { label: string; destination: string }[]
+} {
+  type Node = {
+    type: string
+    value?: unknown
+    url?: unknown
+    children?: Node[]
   }
-  visit(fromMarkdown(text))
-  return parts.join("\n")
+  const labels: { label: string; destination: string }[] = []
+  const textOf = (node: Node): string[] => {
+    if (node.type === "text") return [String(node.value ?? "")]
+    const parts = (node.children ?? []).flatMap(textOf)
+    if (node.type !== "link") return parts
+    labels.push({
+      label: parts.join("\n"),
+      destination: String(node.url ?? ""),
+    })
+    return []
+  }
+  return { prose: textOf(fromMarkdown(text)).join("\n"), labels }
 }
 
 /**
@@ -239,15 +250,37 @@ function proseOf(text: string): string {
  * a repository (`owner/repo`). A file with no repository, for example a
  * chat thread, cannot say which repository a bare `#N` names. The key is the
  * key of the URL of the item, so a reference and the URL give one link. Code
- * and the text of a link are not a reference, and neither is a hex color
- * (`#a1b2c3`), an HTML entity (`&#35;`) or a word before `#` (`C#7`).
+ * is not a reference, and neither is a hex color (`#a1b2c3`), an HTML entity
+ * (`&#35;`) or a word before `#` (`C#7`). `labelNames` decides about the
+ * label of a link.
  */
 function githubReferences(
   text: string,
   repository: string | null,
 ): Iterable<TextReference> {
   if (!/#[1-9]|GH-[1-9]/.test(text)) return []
-  return githubReferencesOf(proseOf(text), repository)
+  return githubReferencesOf(proseOf(text).prose, repository)
+}
+
+/**
+ * True when `reference` (`#12`) in the label of a link to `destination`
+ * names an item, in the file at `path`. Only a GitHub issue or pull request
+ * has such labels, for example the name of a chat topic. A destination that
+ * is an item itself gives the only link: a path, a URL with a key, and a URL
+ * with the same number (`[Bug #12](https://bugs.example.com/?id=12)`).
+ */
+export function labelNames(
+  path: string,
+  reference: string,
+  destination: string,
+): boolean {
+  return (
+    connectorMirrorRoot(path) === "github" &&
+    /^https?:/i.test(destination) &&
+    URL.canParse(destination) &&
+    referenceKeysOfUrl(destination).length === 0 &&
+    !new RegExp(`\\b${reference.replace(/^.*\D/, "")}\\b`).test(destination)
+  )
 }
 
 /** A reference in a text that is no URL and no link. */
@@ -601,6 +634,19 @@ export function fileReferences(input: {
       : null
   for (const { text: reference, key } of githubReferences(text, repository))
     linkTo(key, reference)
+  // `text` has no destinations, so the labels need a second parse. Only a
+  // file with a reference at most 300 characters before the end of a label
+  // gets it.
+  if (
+    repository &&
+    /(?:#|GH-)[1-9][\s\S]{0,300}?\]\(<?https?:/i.test(input.body)
+  )
+    for (const { label, destination } of proseOf(input.body).labels)
+      for (const { text: reference, key } of githubReferencesOf(
+        label.replace(/https?:\S+/gi, " "),
+        repository,
+      ))
+        if (labelNames(path, reference, destination)) linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it
   // finds the page after the page moved.

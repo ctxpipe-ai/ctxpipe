@@ -11,6 +11,7 @@ import {
 import { chunkSection } from "../domain/workspaces/knowledge-chunks.js"
 import { confluencePageIdOfPath } from "../domain/workspaces/mirror-units.js"
 import {
+  labelNames,
   referenceKeysOfUrl,
   textReferences,
   textsOfKey,
@@ -170,7 +171,7 @@ function linesOf(node: Node, source: Source): string[] {
     return (node.children ?? []).flatMap((child) => linesOf(child, source))
   const lines: string[] = []
   let open = false
-  for (const raw of inlineText(node, source, true).split("\n")) {
+  for (const raw of inlineText(node, source).split("\n")) {
     const line = raw.replace(/\s+/g, " ").trim()
     if (open) lines[lines.length - 1] += ` ${line}`
     else lines.push(line)
@@ -179,10 +180,17 @@ function linesOf(node: Node, source: Source): string[] {
   return lines.filter((line) => line.includes(HERE))
 }
 
-/** The text of an inline node. In the label of a link, no text names the item. */
-function inlineText(node: Node, source: Source, names: boolean): string {
-  const mark = (text: string, references: Reference[]) =>
-    `${names && references.some(source.isTarget) ? HERE : ""}${EDGE}${text}${EDGE}`
+/**
+ * The text of an inline node, in the label of a link to `destination` or in
+ * no link. In a label, only a reference of `labelNames` names the item.
+ */
+function inlineText(node: Node, source: Source, destination?: string): string {
+  const mark = (text: string, references: Reference[]) => {
+    const names =
+      references.some(source.isTarget) &&
+      (destination === undefined || labelNames(source.path, text, destination))
+    return `${names ? HERE : ""}${EDGE}${text}${EDGE}`
+  }
   switch (node.type) {
     case "text":
       return markReferences(String(node.value ?? ""), source.path, mark)
@@ -195,14 +203,13 @@ function inlineText(node: Node, source: Source, names: boolean): string {
     case "html":
       return ""
   }
-  const text = (children = node.children ?? [], inLink = false) =>
-    children
-      .map((child) => inlineText(child, source, names && !inLink))
-      .join("")
-  return node.type === "link" &&
-    source.isTarget({ destination: String(node.url ?? "") })
-    ? `${HERE}${text(node.children, true)}`
-    : text(node.children, node.type === "link")
+  const link = node.type === "link" ? String(node.url ?? "") : undefined
+  const text = (node.children ?? [])
+    .map((child) => inlineText(child, source, link ?? destination))
+    .join("")
+  return link !== undefined && source.isTarget({ destination: link })
+    ? `${HERE}${text}`
+    : text
 }
 
 const withoutMarks = (text: string) =>

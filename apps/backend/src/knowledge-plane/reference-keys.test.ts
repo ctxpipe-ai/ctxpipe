@@ -382,4 +382,50 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
       ),
     ).toEqual(["ghn:zulip/zulip#24044"])
   })
+
+  it("a reference in the label of a link to a page with no key names an item", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "As suggested at [#design > Add a filter #34 @ 💬](https://chat.example.com/#narrow/channel/101-design/topic/Add.20a.20filter.20.2334/near/21),",
+        "and in [**GH-35** and `#36`](https://chat.example.com/#narrow/topic/x) and [zulip/zulip#37](http://forum.example.com/t/x).",
+        "The channel [#design](https://chat.example.com/#narrow/channel/101-design) and the issue [#5](https://chat.example.com/a).",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content).sort()).toEqual([
+      "ghn:acme/shop#34",
+      "ghn:acme/shop#35",
+      "ghn:zulip/zulip#37",
+    ])
+  })
+
+  it("a reference in the label of a link that names an item of its own gives no more links", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "- [cart #61](https://github.com/acme/cart/issues/7)",
+        "- [#62](https://linear.app/acme/issue/ENG-1/totals)",
+        "- [#63](https://acme.slack.com/archives/C1/p1700000000000100)",
+        // The number is the number of the page.
+        "- [Bug #64](https://bugs.example.com/show_bug.cgi?id=64)",
+        "- [#65](https://gitlab.example.com/acme/shop/-/issues/65#note_1)",
+        // A path, and a URL as the label.
+        "- [#66](../cart/66.md) and [#67]()",
+        "- [https://example.com/?q=#68](https://example.com/?q=#68)",
+        "- `[#69](https://chat.example.com/a)`",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content)).toEqual(["ghn:acme/cart#7"])
+  })
+
+  it("only a GitHub issue or pull request takes a reference from the label of a link", () => {
+    expect(
+      githubLinkKeys(
+        "slack/channels/eng--C1/threads/2026/09/1700000000.000100/thread.md",
+        "# Thread\n\nSee [zulip/zulip#24044](https://chat.example.com/a).\n",
+      ),
+    ).toEqual([])
+  })
 })
