@@ -1,6 +1,6 @@
 // The AWS checks of `ctxpipe aws verify`: the caller, the stack, the ECS
-// services, the two EC2 hosts and the SES identity of the admin address.
-// Each makes read calls only.
+// services, the host of the knowledge store and the SES identity of the admin
+// address. Each makes read calls only.
 
 import {
   AutoScalingClient,
@@ -34,6 +34,7 @@ import {
   shellCommand,
 } from "../doctor/context.js"
 import type { CheckResult } from "../result.js"
+import { serviceCluster } from "../service-cluster.js"
 
 /** `sts:GetCallerIdentity`: the credentials work. */
 export async function checkCaller(
@@ -146,13 +147,11 @@ export async function checkServices(
   context: DoctorContext,
 ): Promise<CheckResult> {
   const resources = await context.stackResources()
-  const cluster = resources.find(
-    (r) => r.ResourceType === "AWS::ECS::Cluster",
-  )?.PhysicalResourceId
   const arns = resources
     .filter((r) => r.ResourceType === "AWS::ECS::Service")
     .flatMap((r) => (r.PhysicalResourceId ? [r.PhysicalResourceId] : []))
-  if (!cluster || arns.length === 0)
+  const cluster = serviceCluster(arns)
+  if (!cluster)
     return {
       id: "ecs.services",
       status: "fail",
@@ -217,48 +216,25 @@ export async function checkServices(
 }
 
 /**
- * The two EC2 hosts of the construct. Each host registers its private IP at
- * its Cloud Map name only after its own readiness probe (Docker over TLS for
- * the sandbox host, the ClickHouse answer for the knowledge store), with a
- * fixed instance id: keep `instanceId` equal to `DISCOVERY_INSTANCE_ID` of
- * `sandbox-host-construct.ts` and `knowledge-store-construct.ts` in
- * packages/aws-cdk.
+ * The host of the knowledge store is ready now: the group has one instance,
+ * it is `InService` and `Healthy`, and the Cloud Map name of the host has the
+ * IP of that instance. The group holds at most one instance, so a second
+ * instance means that a replacement runs; and a replacement that has not
+ * passed its readiness probe yet does not pass, because the name still has
+ * the IP of the old host.
  */
-const hosts = {
-  "sandbox.host": {
-    label: "sandbox host",
-    output: "SandboxHostAutoScalingGroupName",
-    discovery: "SandboxHostDiscovery",
-    instanceId: "sandbox-host",
-  },
-  "knowledge.store": {
-    label: "knowledge store",
-    output: "KnowledgeStoreAutoScalingGroupName",
-    discovery: "KnowledgeStoreDiscovery",
-    instanceId: "clickhouse-node",
-  },
-}
-
-/**
- * The host of the stack is ready now: the group has one instance, it is
- * `InService` and `Healthy`, and the Cloud Map name of the host has the IP
- * of that instance. The group of each host holds at most one instance, so
- * a second instance means that a replacement runs; and a replacement that
- * has not passed its readiness probe yet does not pass, because the name
- * still has the IP of the old host.
- */
-export async function checkHost(
+export async function checkKnowledgeStore(
   context: DoctorContext,
-  id: keyof typeof hosts,
   stack: Stack,
 ): Promise<CheckResult> {
-  const host = hosts[id]
-  const group = stackOutput(stack, host.output)
+  const id = "knowledge.store"
+  const output = "KnowledgeStoreAutoScalingGroupName"
+  const group = stackOutput(stack, output)
   if (!group)
     return {
       id,
-      status: id === "sandbox.host" ? "skip" : "fail",
-      detail: `The stack has no output ${host.output}: it has no ${host.label}.`,
+      status: "fail",
+      detail: `The stack has no output ${output}: it has no knowledge store.`,
     }
   const found = await new AutoScalingClient(context.aws()).send(
     new DescribeAutoScalingGroupsCommand({ AutoScalingGroupNames: [group] }),
@@ -274,7 +250,7 @@ export async function checkHost(
       "--max-items",
       "5",
     ),
-    say: `A new ${host.label} is ready some minutes after its start. Wait, then run verify again. When it stays not ready, the command shows the starts of the group, and /var/log/cloud-init-output.log on the host (Session Manager) shows its boot.`,
+    say: `A new knowledge store is ready some minutes after its start. Wait, then run verify again. When it stays not ready, the command shows the starts of the group, and /var/log/cloud-init-output.log on the host (Session Manager) shows its boot.`,
     wait: "about 10 minutes",
   }
   const [instance, ...others] = instances
@@ -287,28 +263,29 @@ export async function checkHost(
     return {
       id,
       status: "fail",
-      detail: `The group of the ${host.label} does not have one instance that is in service and healthy: ${instances.map((i) => `${i.InstanceId} ${i.LifecycleState} ${i.HealthStatus}`).join(", ") || "it has no instance"}.`,
+      detail: `The group of the knowledge store does not have one instance that is in service and healthy: ${instances.map((i) => `${i.InstanceId} ${i.LifecycleState} ${i.HealthStatus}`).join(", ") || "it has no instance"}.`,
       fix,
     }
 
   const service = (await context.stackResources()).find(
     (r) =>
       r.ResourceType === "AWS::ServiceDiscovery::Service" &&
-      new RegExp(`${host.discovery}[0-9A-F]{8}$`).test(
-        r.LogicalResourceId ?? "",
-      ),
+      /KnowledgeStoreDiscovery[0-9A-F]{8}$/.test(r.LogicalResourceId ?? ""),
   )?.PhysicalResourceId
   if (!service)
     return {
       id,
       status: "fail",
-      detail: `The stack has no Cloud Map name of the ${host.label}.`,
+      detail: `The stack has no Cloud Map name of the knowledge store.`,
     }
+  // The host registers its IP only after its own readiness probe, with a fixed
+  // id: DISCOVERY_INSTANCE_ID of knowledge-store-construct.ts in
+  // packages/aws-cdk.
   const registered = (
     await new ServiceDiscoveryClient(context.aws()).send(
       new ListInstancesCommand({ ServiceId: service }),
     )
-  ).Instances?.find((i) => i.Id === host.instanceId)?.Attributes
+  ).Instances?.find((i) => i.Id === "clickhouse-node")?.Attributes
     ?.AWS_INSTANCE_IPV4
   // The private IP of each instance, from the SSM agent of the host: the
   // EC2 client would add 27 MB to each `npx ctxpipe`.
@@ -323,12 +300,12 @@ export async function checkHost(
     return {
       id,
       status: "pass",
-      detail: `The ${host.label} ${instance.InstanceId} is in service and healthy, and it registered its address ${registered} after its readiness probe.`,
+      detail: `The knowledge store ${instance.InstanceId} is in service and healthy, and it registered its address ${registered} after its readiness probe.`,
     }
   return {
     id,
     status: "fail",
-    detail: `The ${host.label} ${instance.InstanceId} is in service, but it has not reported ready: the Cloud Map name has ${registered ?? "no address"}, and the instance has ${address ?? "no address in Systems Manager yet"}.`,
+    detail: `The knowledge store ${instance.InstanceId} is in service, but it has not reported ready: the Cloud Map name has ${registered ?? "no address"}, and the instance has ${address ?? "no address in Systems Manager yet"}.`,
     fix,
   }
 }

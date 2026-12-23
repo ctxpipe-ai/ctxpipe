@@ -26,6 +26,8 @@ const server = setupServer(
       if (action === "ListStackResources")
         return xml(
           `<ListStackResourcesResponse><ListStackResourcesResult><StackResourceSummaries>${[
+            // The cluster of the agent tasks: it has no service.
+            ["AWS::ECS::Cluster", "CtxpipeRelease-r1-AgentTasksCluster-GH78"],
             ["AWS::ECS::Cluster", cluster],
             ["AWS::ECS::Service", service],
             ["AWS::ElasticLoadBalancingV2::TargetGroup", targetGroup],
@@ -88,10 +90,7 @@ const server = setupServer(
         tasks: [
           {
             stoppedReason: "Task failed ELB health checks",
-            containers: [
-              { name: "backend", exitCode: 137 },
-              { name: "docker-tls", exitCode: 0 },
-            ],
+            containers: [{ name: "backend", exitCode: 137 }],
           },
         ],
       })
@@ -131,7 +130,7 @@ describe("the record of a failed deploy", () => {
           stoppedTasks: [
             {
               reason: "Task failed ELB health checks",
-              containers: ["backend exit 137", "docker-tls exit 0"],
+              containers: ["backend exit 137"],
             },
           ],
         },

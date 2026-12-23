@@ -56,6 +56,10 @@ export interface World {
   /** The access key id that signed each Route 53 zone list. */
   zoneListKeys: string[]
   vpcs: FakeVpc[]
+  /** The zones that offer the instances of the agent tasks. */
+  agentZones: string[]
+  /** The most subnets in one answer of DescribeSubnets. */
+  subnetPage: number
   /** The network interfaces of each VPC. */
   interfaces: FakeInterface[]
   certificates: FakeCertificate[]
@@ -64,8 +68,16 @@ export interface World {
 export interface FakeVpc {
   id: string
   cidr: string
+  secondaryCidrs?: string[]
   isDefault?: boolean
-  subnets: { id: string; zone: string; cidr: string; free: number }[]
+  subnets: {
+    id: string
+    zone: string
+    cidr: string
+    free: number
+    /** The stack that made the subnet (its tag aws:cloudformation:stack-name). */
+    stack?: string
+  }[]
   /** Each route table: its default route (`igw-…`, `nat-…`, or none), and its subnets. */
   routeTables: {
     id: string
@@ -172,6 +184,14 @@ export function healthyWorld(): World {
     secret: { value: GOOD_KEY, readable: true },
     calls: [],
     zoneListKeys: [],
+    subnetPage: 1000,
+    agentZones: [
+      "us-east-1d",
+      "us-east-1b",
+      "us-east-1f",
+      "us-east-1c",
+      "us-east-1a",
+    ],
     vpcs: [
       {
         id: "vpc-0default",
@@ -538,6 +558,16 @@ export function awsHandlers(world: World) {
             .join("")}</securityGroupInfo>`,
         )
       }
+      // The two zone answers have the form and the values of the answers of
+      // us-east-1, read on 2026-12-22. A test changes `agentZones`.
+      if (action === "DescribeAvailabilityZones")
+        return ec2Xml(
+          `<availabilityZoneInfo>${["a", "b", "c", "d", "e", "f"].map((zone) => `<item><zoneName>us-east-1${zone}</zoneName><zoneState>available</zoneState><zoneType>availability-zone</zoneType></item>`).join("")}</availabilityZoneInfo>`,
+        )
+      if (action === "DescribeInstanceTypeOfferings")
+        return ec2Xml(
+          `<instanceTypeOfferingSet>${world.agentZones.map((zone) => `<item><instanceType>${filter("instance-type")[0]}</instanceType><locationType>availability-zone</locationType><location>${zone}</location></item>`).join("")}</instanceTypeOfferingSet>`,
+        )
       if (action === "DescribeVpcs") {
         const wanted = params.get("VpcId.1")
         const vpcs = wanted
@@ -549,16 +579,29 @@ export function awsHandlers(world: World) {
             400,
           )
         return ec2Xml(
-          `<vpcSet>${vpcs.map((vpc) => `<item><vpcId>${vpc.id}</vpcId><cidrBlock>${vpc.cidr}</cidrBlock><isDefault>${!!vpc.isDefault}</isDefault></item>`).join("")}</vpcSet>`,
+          `<vpcSet>${vpcs.map((vpc) => `<item><vpcId>${vpc.id}</vpcId><cidrBlock>${vpc.cidr}</cidrBlock><cidrBlockAssociationSet>${[vpc.cidr, ...(vpc.secondaryCidrs ?? [])].map((cidr) => `<item><cidrBlock>${cidr}</cidrBlock><cidrBlockState><state>associated</state></cidrBlockState></item>`).join("")}</cidrBlockAssociationSet><isDefault>${!!vpc.isDefault}</isDefault></item>`).join("")}</vpcSet>`,
         )
       }
       const vpc = world.vpcs.find(
         (candidate) => candidate.id === params.get("Filter.1.Value.1"),
       )
-      if (action === "DescribeSubnets")
+      if (action === "DescribeSubnets") {
+        // As EC2: a page has `subnetPage` subnets at most.
+        const start = Number(params.get("NextToken") ?? 0)
+        const end = start + world.subnetPage
+        const more = end < (vpc?.subnets.length ?? 0)
         return ec2Xml(
-          `<subnetSet>${(vpc?.subnets ?? []).map((subnet) => `<item><subnetId>${subnet.id}</subnetId><vpcId>${vpc?.id}</vpcId><availabilityZone>${subnet.zone}</availabilityZone><cidrBlock>${subnet.cidr}</cidrBlock><availableIpAddressCount>${subnet.free}</availableIpAddressCount></item>`).join("")}</subnetSet>`,
+          `<subnetSet>${(vpc?.subnets ?? [])
+            .slice(start, end)
+            .map(
+              (subnet) =>
+                `<item><subnetId>${subnet.id}</subnetId><vpcId>${vpc?.id}</vpcId><availabilityZone>${subnet.zone}</availabilityZone><cidrBlock>${subnet.cidr}</cidrBlock><availableIpAddressCount>${subnet.free}</availableIpAddressCount>${subnet.stack ? `<tagSet><item><key>aws:cloudformation:stack-name</key><value>${subnet.stack}</value></item></tagSet>` : ""}</item>`,
+            )
+            .join(
+              "",
+            )}</subnetSet>${more ? `<nextToken>${end}</nextToken>` : ""}`,
         )
+      }
       return ec2Xml(
         `<routeTableSet>${(vpc?.routeTables ?? [])
           .map(

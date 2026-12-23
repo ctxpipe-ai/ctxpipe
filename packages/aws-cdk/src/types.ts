@@ -156,15 +156,21 @@ export interface CtxPipeNetworkProps {
   readonly publicSubnets?: ec2.SubnetSelection
   /**
    * The subnets of the services, the database, EFS, the knowledge store and
-   * the sandbox host. They need a route to the internet (for example a NAT
-   * gateway): the services pull images and call the model provider. Agent
-   * Vault on the sandbox host may connect to each address in them, so give
+   * the instances of the agent sandboxes. They need a route to the internet
+   * (for example a NAT gateway): the services pull images and call the model
+   * provider. Agent Vault may connect to each address in them, so give
    * subnets that only ctxpipe uses. Each subnet needs its IPv4 CIDR
-   * (`Vpc.fromLookup` gives it). Required while the sandbox host is on; with
-   * `sandboxHost.enabled: false`, the default is the private subnets with
-   * egress of `vpc`.
+   * (`Vpc.fromLookup` gives it). The zone of the first one must have the
+   * instance type `m8g.large`.
    */
-  readonly privateSubnets?: ec2.SubnetSelection
+  readonly privateSubnets: ec2.SubnetSelection
+  /**
+   * A free IPv4 CIDR of `vpc`, from /16 to /26, for example `10.0.80.0/23`.
+   * The stack splits it into two subnets that it makes: one for the agent
+   * sandboxes, with no route to the internet, and one for Agent Vault, with
+   * the route table of the first private subnet.
+   */
+  readonly agentSubnetCidr: string
 }
 
 /** The SES sender of the stack. */
@@ -183,7 +189,12 @@ export interface CtxPipeEmailProps {
   readonly fromAddress?: string
 }
 
-/** Who can reach the public load balancer. */
+/**
+ * Who can reach the public load balancer. Ingestion calls the app domain from
+ * the NAT gateways of the private subnets. With `allowedCidrs` and a new VPC,
+ * the stack admits them. Else admit the public address of each one, also in a
+ * proxy in front of the stack.
+ */
 export interface CtxPipeLoadBalancerProps {
   /**
    * The IPv4 CIDRs that may connect on ports 80 and 443, for example the
@@ -258,40 +269,6 @@ export interface CtxPipeOtelProps {
   readonly resourceAttributes?: string
 }
 
-/**
- * Overrides for the EC2 Docker host that runs Workspace chat sandboxes.
- * The host is on by default. Set `enabled: false` to create no host. Chat
- * then stays off: it answers "sandbox unavailable" (503).
- */
-export interface CtxPipeSandboxHostProps {
-  /**
-   * Create the host. Defaults to `true`. When `false`, the stack has no EC2
-   * host and the services get no sandbox host settings, so Workspace chat
-   * does not work. The other overrides are ignored.
-   */
-  readonly enabled?: boolean
-  /**
-   * Defaults by `size`: `t4g.medium` (small), `t4g.large` (medium),
-   * `t4g.xlarge` (large). Memory is the limit (~0.3–0.5 GiB per active
-   * sandbox). Must be a Graviton (arm64) type.
-   */
-  readonly instanceType?: ec2.InstanceType
-  /**
-   * gp3 volume for `/var/lib/docker`, in GiB. Holds images, running and
-   * stopped sandboxes (kept up to 30 days). Defaults by `size`: 30, 50, 100.
-   */
-  readonly dockerVolumeSizeGiB?: number
-  /**
-   * More private addresses or CIDRs that Agent Vault on the host may dial,
-   * added after the private subnets of the backend. Add the address of a
-   * private git server here, so that ingestion can fetch a plain git source
-   * from it. The host must also have a route to that network (for example
-   * VPC peering or a transit gateway). Defaults to none. An IPv4 or IPv6
-   * address or CIDR only. A cloud metadata or link-local address is refused.
-   */
-  readonly agentVaultNetworkAllowlist?: readonly string[]
-}
-
 export interface CtxPipeProps {
   /**
    * @deprecated Ignored since 4.0.0: only Neptune used it, and the stack has
@@ -323,6 +300,11 @@ export interface CtxPipeProps {
    * Defaults to "small" when omitted.
    */
   readonly size?: CtxPipeSize
-  /** The chat sandbox host: on by default; overrides and an off switch. */
-  readonly sandboxHost?: CtxPipeSandboxHostProps
+  /**
+   * The count of started agent tasks that wait for a chat or ingest session:
+   * a whole number from 0 to 10. Default: 1, which keeps one `m8g.large`
+   * instance on. With 0, no instance runs at rest, and each session waits
+   * until an instance and a task have started.
+   */
+  readonly agentPoolSize?: number
 }

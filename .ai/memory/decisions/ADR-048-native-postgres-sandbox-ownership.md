@@ -1,6 +1,6 @@
 # ADR-048: Conversation sandboxes: stock providers, Postgres ownership, git as durable state
 
-**Status:** Accepted (revised 2026-10-02; amended 2026-10-13 by [ADR-051](ADR-051-mcp-read-surface.md) and [ADR-052](ADR-052-ingestion-sandbox-skills-patches.md); amended 2026-11-10 for AgentCore and 2026-11-12 for the removal of Vercel, see the end; [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) replaces the AgentCore parts, and CTX-2094 deleted their code) | **Date:** 2026-09-09 | **Tags:** tanstack, postgres, sandbox, chat
+**Status:** Accepted (revised 2026-10-02; amended 2026-10-13 by [ADR-051](ADR-051-mcp-read-surface.md) and [ADR-052](ADR-052-ingestion-sandbox-skills-patches.md); amended 2026-11-10 for AgentCore and 2026-11-12 for the removal of Vercel; amended 2026-12-22 for AWS CDK on Nitro, see the end; [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) replaces the AgentCore parts, and CTX-2094 deleted their code) | **Date:** 2026-09-09 | **Tags:** tanstack, postgres, sandbox, chat
 
 ## Context
 
@@ -21,7 +21,7 @@ Every Workspace conversation runs OpenCode in its own sandbox with a checkout of
 | --- | --- |
 | Hosted | `@tanstack/ai-sandbox-vercel` *(ticket 02)* |
 | Self-host (Compose) | stock `dockerSandbox` against a Docker-in-Docker service. See [ADR-049](ADR-049-self-host-chat-sandbox-stock-docker.md). |
-| Self-host (AWS CDK) | stock `dockerSandbox` against an always-created EC2 Graviton Docker host. See [ADR-049](ADR-049-self-host-chat-sandbox-stock-docker.md). |
+| Self-host (AWS CDK) | a Nitro isolated ECS task for each session, from 4.0.0 (amendment 2026-12-22). See [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) decision 14. |
 | Local dev | stock `dockerSandbox` against the developer's Docker |
 | Unsandboxed | explicit `SANDBOX_PROVIDER=unsandboxed` only; never chosen automatically, never recommended |
 
@@ -112,7 +112,7 @@ Hosted needs CPU billed only while busy (an agent mostly waits on the model), a 
 - **Upstash Box.** Rejected: container isolation (shared kernel across tenants), SOC 2 in progress, no custom images, despite the best price and TanStack integration.
 - **E2B, Daytona.** Rejected: CPU and memory billed while reserved, not only while busy. Daytona is also closed source since June 2026, and its lower tiers cannot reach our backend.
 - **Fly.io Sprites.** Fallback: microVM, durable files, idle is free, but no shared snapshot start and concurrency bought by plan.
-- **ECS RunTask per conversation for AWS CDK.** Rejected: start time and per-task cost are worse than one shared Docker host.
+- **ECS RunTask per conversation for AWS CDK.** Rejected at first: start time and per-task cost are worse than one shared Docker host. [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) decision 14 reverses this (amendment 2026-12-22).
 - **sbx.** Parked: it adds a second runtime without a need stock policy leaves unmet. See [ADR-049](ADR-049-self-host-chat-sandbox-stock-docker.md).
 - **Moving a sandbox between SHA-keyed records (the patched transition hooks).** Rejected in favor of option D, which needs no patch.
 - **Pinning a conversation to its start commit.** Rejected: the agent would read stale knowledge.
@@ -135,3 +135,7 @@ Hosted ctxpipe runs every chat and ingest sandbox on AgentCore (ADR-061). The co
 
 - **Old `vercel` rows are retired before this change merges.** ctxpipe cannot reach a Vercel sandbox or snapshot any more. CTX-1220 step 8a (the worker's `conversation-sandbox-sweep`, in the release before this one) deletes the Vercel resources of each `vercel` row and then deletes the row. The backend and the worker refuse to start while a `vercel` row stays (`refuseVercelSandboxRows`, after `initDb` in `server.ts` and in `openworkflow.config.ts`). The refusal is one startup error with the row count only. It tells the operator to run the release before this one until its sandbox sweep brings the count to 0. Thus no delete path, sweep, or cleanup has a `vercel` branch, and a stored `vercel` provider value fails closed in the provider parse. The drain is done: on 2026-11-16 the production sweep retired all 73 `vercel` rows (0 kept, 0 failed). This change also removes the retirement step of the sweep and its S3 bundle path for refused commits (`RETIRED_SANDBOX_BUCKET`).
 - **One person step: the account cleanup.** This is the one exception to "CD applies ops changes". After step 8a leaves no `vercel` rows and before this change merges, an operator deletes the production and preview Vercel projects, revokes the Vercel access tokens, and deletes the `VERCEL_ACCESS_TOKEN` secrets and the GitHub environment `Preview`. A CD job cannot do it: no job holds the right to delete a Vercel project, to revoke its own token, or to delete a GitHub environment. The deletion of a project also deletes each sandbox and snapshot that stays in it. Workspace base snapshots were made with no expiry, so without this step a copy of a Workspace repository stays at Vercel.
+
+## Amendment 2026-12-22: AWS CDK runs its sandboxes on Nitro (CTX-2076)
+
+CTO decision, 2026-12-22: `@ctxpipe/aws-cdk` runs each chat conversation and each ingest shard in a Nitro isolated ECS task of its own, as hosted does. [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) decision 14 gives the design. The EC2 Docker host goes, and no version on npm had it. A pool of started tasks answers the old objection about the start time. Docker Compose and local dev keep the stock `dockerSandbox`. The ownership rules and git as the durable state do not change.
