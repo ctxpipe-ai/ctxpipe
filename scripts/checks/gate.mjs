@@ -839,11 +839,15 @@ export function describe(reason) {
         ? `runner ${reason.inputs?.join(", ")} changed: the canary of job ${reason.job}`
         : `runner ${reason.inputs?.join(", ")} changed: a test of the CI scripts`
     case "definition":
-      return `its definition changed with ${reason.inputs?.join(", ")}`
+      return reason.job
+        ? `${reason.inputs?.join(", ")} changed: the canary of job ${reason.job}`
+        : `its definition changed with ${reason.inputs?.join(", ")}`
     case "added":
       return `added by the LLM: ${reason.why}`
     case "contract":
       return `contract test that executes ${reason.path}`
+    case "quarantined":
+      return "its key is quarantined"
     case "failedWith":
       return `failed ${reason.times} times when ${reason.path} changed`
     case "package":
@@ -1289,7 +1293,11 @@ export function gateText(decision, runUrl) {
   if (decision.definitions)
     lines.push(
       "",
-      `**Definitions of checks changed:** ${decision.definitions.inputs.map((path) => code(path)).join(", ")}. The base revision listed the same tree; ${decision.definitions.changed.length} checks whose definition changed ran without a stored pass.`,
+      `**Definitions of checks changed:** ${decision.definitions.inputs.map((path) => code(path)).join(", ")}. The base revision listed the same tree; ${decision.definitions.changed.length} checks whose definition changed ran without a stored pass. Canaries that the plan added: ${
+        decision.definitions.canaries.length
+          ? decision.definitions.canaries.map((id) => code(id)).join(", ")
+          : "none"
+      }.`,
     )
   const shards = Object.entries(decision.shards ?? {})
   if (shards.length)

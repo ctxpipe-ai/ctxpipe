@@ -433,12 +433,8 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
       ),
     ),
   )
-  // The plan of such a run does not use the LLM stage, so its job does not
-  // run.
-  assert.match(
-    jobs["merge-gate-llm"].if,
-    /needs\.merge-gate-manifest\.outputs\.definitions != 'true'/,
-  )
+  // The LLM stage decides such a run too (ADR-064).
+  assert.doesNotMatch(jobs["merge-gate-llm"].if, /definitions/)
 })
 
 test("a committed node_modules folder gives a full run only in a folder that a gate step can load a package through, and elsewhere the key of each check that can load it holds it", async () => {
