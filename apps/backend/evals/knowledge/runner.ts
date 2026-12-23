@@ -20,6 +20,7 @@ import { followLinksInputShape } from "../../src/mcp/tools/follow-links.js"
 import {
   SEARCH_PAGE_LIMIT,
   searchKnowledgePage,
+  withPageLinks,
 } from "../../src/mcp/tools/search-knowledge.js"
 import {
   getKnowledgeState,
@@ -493,7 +494,14 @@ async function ask(
     const latencyMs = performance.now() - started
     quiet.after()
     const page = searchKnowledgePage({
-      hits: result.hits,
+      hits: await withPageLinks(
+        {
+          orgId: target.org.id,
+          heads: [{ workspaceId: target.workspace.id, ...target.head }],
+        },
+        result.hits,
+        { offset: 0, limit: SEARCH_PAGE_LIMIT },
+      ),
       query: question.text,
       workspace: { ...target.workspace, served: target.served },
       partialReason: result.partialReason,

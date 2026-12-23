@@ -101,10 +101,22 @@ export const linkedSchema = z
         .describe(
           "How the item relates: closed by, closes, links to, linked from, or another relation.",
         ),
+      state: z
+        .enum(["merged", "not merged"])
+        .optional()
+        .describe(
+          "The state of a pull request. not merged: open, or closed without a merge.",
+        ),
+      reason: z
+        .string()
+        .optional()
+        .describe(
+          "Why the two are linked: the sentence that names the other one, from this item (links to, closed by) or from the linked item (linked from, closes). Absent when the text has only a bare reference.",
+        ),
     }),
   )
   .describe(
-    "Items that this one links to or that link to it: refs to open, never their text.",
+    "Items that this one links to or that link to it: refs to open, with the sentence that makes each link.",
   )
 
 /** The first `count` of the ordered `items`, as `linkedSchema` gives them. */
@@ -116,5 +128,64 @@ export function linkedOutput(
     ref: item.path,
     title: item.title && truncateText(item.title, 120),
     relation: item.relation,
+    ...(item.state ? { state: item.state } : {}),
+    ...(item.reason ? { reason: item.reason } : {}),
   }))
+}
+
+/** A part of a result that lists linked items. */
+type Linking = { ref: string; linked?: z.infer<typeof linkedSchema> }
+
+/** `part` with no reason in its linked items. */
+export function withoutReasons<T extends Linking>(part: T): T {
+  return part.linked
+    ? {
+        ...part,
+        linked: part.linked.map(({ reason: _reason, ...item }) => item),
+      }
+    : part
+}
+
+/**
+ * `page` (parts with no reasons) with the reasons of `parts`, in order, while
+ * the page `fits`. A reason takes only the room that is left, so it drops no
+ * part and no text.
+ */
+export function addReasons<T extends Linking>(
+  page: readonly T[],
+  parts: readonly T[],
+  fits: (page: T[]) => boolean,
+): T[] {
+  const reasonOf = new Map(
+    parts.flatMap(({ ref, linked = [] }) =>
+      linked.flatMap((item) =>
+        item.reason
+          ? [[JSON.stringify([ref, item.ref]), item.reason] as const]
+          : [],
+      ),
+    ),
+  )
+  const withFirst = (count: number) => {
+    let left = count
+    return page.map((part) =>
+      part.linked
+        ? {
+            ...part,
+            linked: part.linked.map((item) => {
+              const reason = reasonOf.get(JSON.stringify([part.ref, item.ref]))
+              return reason && left-- > 0 ? { ...item, reason } : item
+            }),
+          }
+        : part,
+    )
+  }
+  // The most reasons that fit; each measure is of a whole page.
+  let low = 0
+  let high = reasonOf.size
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (fits(withFirst(middle))) low = middle
+    else high = middle - 1
+  }
+  return withFirst(low)
 }

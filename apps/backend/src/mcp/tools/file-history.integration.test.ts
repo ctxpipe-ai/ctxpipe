@@ -439,6 +439,7 @@ describe("file_history through the MCP client", () => {
         ref: "slack/C0LIMITS/1767225600-000100.md",
         title: "The limit for large customers",
         relation: "linked from",
+        reason: "We agreed on 500: acme/shop#10",
       },
     ])
     // Pull request 12 links to acme/private, and acme/private links to 10.

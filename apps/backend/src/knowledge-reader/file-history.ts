@@ -9,6 +9,7 @@ import {
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { KnowledgeHead } from "../models/knowledge-state.js"
 import { bodyAfterFrontmatter } from "../services/github/pull-request-mirror/converter.js"
+import { withReasons } from "./link-reasons.js"
 import {
   type LinkedItem,
   linkedItemsByDocument,
@@ -27,7 +28,7 @@ type PullRequestOfPath = PathChange & {
   document: KnowledgeDocument
   /** The start of its description, or empty. */
   passage: string
-  /** The issues, chat threads and docs that it links to or that link to it. */
+  /** The first 5 issues, chat threads and docs that it links to or that link to it. */
   linked: LinkedItem[]
 }
 
@@ -126,7 +127,7 @@ export function fileHistoryReader(input: {
         openings.map(({ docKey, texts }) => [docKey, texts]),
       )
       const linkedOf = linkedItemsByDocument(relations, () => "PullRequest")
-      return changes.flatMap((change) => {
+      const pulls = changes.flatMap((change) => {
         const document = documentOf.get(change.docKey)
         if (!document) return []
         const linked = linkedOf.get(
@@ -137,15 +138,28 @@ export function fileHistoryReader(input: {
             ...change,
             document,
             passage: descriptionOf(textsOf.get(change.docKey) ?? []),
+            // At most 5 for each pull request (ADR-051 section 13).
             linked: orderLinkedItems(
               (linked ?? []).filter((item) => {
                 const repository = githubMirrorRepository(item.path)
                 return !repository || linkedRepositories.has(repository)
               }),
-            ),
+            ).slice(0, 5),
           },
         ]
       })
+      const linked = await withReasons(
+        scope,
+        pulls.map((pull) => ({
+          workspaceId,
+          ...pull.document,
+          linked: pull.linked,
+        })),
+      )
+      return pulls.map((pull, index) => ({
+        ...pull,
+        linked: linked[index] ?? [],
+      }))
     },
   }
 }

@@ -34,6 +34,7 @@ import {
 } from "../framework/org-code.js"
 import { formatRef, parseRef } from "../framework/refs.js"
 import {
+  addReasons,
   documentTimesOutput,
   documentTimesShape,
   excludeRepositoriesSchema,
@@ -41,6 +42,7 @@ import {
   linkedSchema,
   servedSchema,
   branchArgument,
+  withoutReasons,
   workspaceArgument,
 } from "../framework/schemas.js"
 import { McpToolError } from "../framework/tool-errors.js"
@@ -471,7 +473,17 @@ function pageOfFile(
   const atBody = first === lineOffset + 1
   const withoutFrontMatter =
     frontMatter && atBody ? { frontMatterOmitted: true } : {}
-  const linked = atBody && file.linked?.length ? { linked: file.linked } : {}
+  const part = { ref: file.ref, linked: file.linked }
+  const bare = withoutReasons(part)
+  // The reasons take at most a tenth of the budget from the text.
+  const room = measureResult(bare).tokens + budget.maxTokens / 10
+  const [filled = bare] = addReasons(
+    [bare],
+    [part],
+    ([one = bare]) => measureResult(one).tokens <= room,
+  )
+  const linked =
+    atBody && filled.linked?.length ? { linked: filled.linked } : {}
   const withFrontMatter =
     frontMatter &&
     atBody &&
@@ -677,7 +689,7 @@ export const readFileTool = defineMcpReadTool({
   name: "read_file",
   title: "Read file",
   description: [
-    "Open issues, pull requests, chat threads, docs or code files by ref: the rest of a unit that a search found, or a linked item. It returns the full text and, for each knowledge unit, the items that it links to.",
+    "Open issues, pull requests, chat threads, docs or code files by ref: the rest of a unit that a search found, or a linked item. It returns the full text and, for each knowledge unit, its linked items with the reason of each link.",
     "Pass up to 8 refs in refs, in one call: refs from search_knowledge, search_code, follow_links, list_files, or the linked items of a result. A unit ref is its path; a repository file ref is <handle>:<path> of a repository that the Workspace links.",
     "A unit gives its front matter (kind, state, claims) in frontMatter: a pull request is open, merged, or closed (closed without a merge).",
     "A long file comes in pages. startLine and endLine apply only to a call with one ref: send nextStartLine as startLine, with that ref, for the next page.",

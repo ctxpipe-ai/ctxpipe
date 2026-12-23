@@ -75,7 +75,7 @@ function linearIssueKey(identifier: string): string | null {
  * the URL, so that a URL of another Linear workspace names nothing of this
  * Workspace. An unknown URL gives no key.
  */
-function referenceKeysOfUrl(url: string): string[] {
+export function referenceKeysOfUrl(url: string): string[] {
   const keys: string[] = []
   const linearWorkspace = linearWorkspaceOfUrl(url)
   if (linearWorkspace) {

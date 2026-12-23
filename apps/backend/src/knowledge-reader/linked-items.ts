@@ -11,11 +11,12 @@ import {
  * The linked items of a unit (ADR-051 section 12, CTX-1907): the units that
  * it links to and that link to it, as refs with a title and a relation. A
  * search hit and a read unit list them, so the agent can follow the trail
- * with no other tool. A result never holds the text of a linked item.
+ * with no other tool.
  */
 
 /** One unit that a unit links to, or that links to it. */
 export type LinkedItem = {
+  docKey: string
   path: string
   title: string | null
   /** A short phrase: `closed by`, `links to`, `linked from`, `part of`, … */
@@ -28,6 +29,12 @@ export type LinkedItem = {
   confidence: number
   /** Relevance to the query of a search, higher first. 0 in a read. */
   relevance: number
+  /** True when the item states the link, false when the unit states it. */
+  statedByItem: boolean
+  /** The state of a mirrored pull request. */
+  state?: "merged" | "not merged"
+  /** The sentence that makes the link (`withReasons`). */
+  reason?: string
 }
 
 /** The key of a path in a Workspace, for a set or a map. */
@@ -82,10 +89,19 @@ function linkedItem(
   ownKind: string | null | undefined,
 ): LinkedItem {
   const base = {
+    docKey: neighbor.docKey,
     path: neighbor.path,
     title: neighbor.title || null,
     confidence: relation.confidence,
     relevance: 0,
+    statedByItem: direction === "in",
+    // The source type of a pull request that did not merge is `open-pr`,
+    // also after its close.
+    ...(neighbor.sourceType === "merged-pr"
+      ? { state: "merged" as const }
+      : neighbor.sourceType === "open-pr"
+        ? { state: "not merged" as const }
+        : {}),
   }
   if (relation.predicate !== "LINKS_TO")
     // A read takes only the `LINKS_TO` in-relations, so this is an

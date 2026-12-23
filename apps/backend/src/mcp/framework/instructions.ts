@@ -34,7 +34,7 @@ export const INSTRUCTION_RULES = [
   "How:",
   "1. search_knowledge with a short question or the key terms gives hits with the full passages that match. A question that spans sources needs several searches.",
   "2. read_file opens the rest of a long unit, or a linked item (several refs in one call).",
-  "3. Each result lists its linked items. follow_links finds more.",
+  "3. Each result lists its linked items, with the reason of each link. follow_links finds more.",
   "4. search_code finds code in the linked repositories.",
   "5. file_history gives the pull requests and the discussion behind a file. Use it before you change the file.",
   "Read the code of the repository that you have open with your own tools, because ctxpipe serves the default branch. Its issues, pull requests, discussions and decisions are here.",

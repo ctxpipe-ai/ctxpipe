@@ -9,6 +9,7 @@ import {
   needsOpening,
   servedKnowledgeHead,
 } from "../../knowledge-reader/knowledge-reader.js"
+import { withReasons } from "../../knowledge-reader/link-reasons.js"
 import {
   orderLinkedItems,
   pathKey,
@@ -18,9 +19,17 @@ import {
   queryWords,
   wordStart,
 } from "../../knowledge-reader/plane-reader.js"
-import type { ChunkLines } from "../../knowledge-store/knowledge-store.js"
+import type {
+  ChunkLines,
+  KnowledgeReadScope,
+} from "../../knowledge-store/knowledge-store.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
-import { fitPage, truncateText } from "../framework/budget.js"
+import {
+  fitPage,
+  fitsBudget,
+  HARD_CAP_CHARS,
+  truncateText,
+} from "../framework/budget.js"
 import {
   requireServed,
   resolveCallWorkspaceOrOnly,
@@ -32,12 +41,14 @@ import {
   legacyKnowledgeNotices,
 } from "../framework/legacy-knowledge.js"
 import {
+  addReasons,
   branchArgument,
   documentTimesOutput,
   documentTimesShape,
   linkedOutput,
   linkedSchema,
   servedSchema,
+  withoutReasons,
   workspaceArgument,
 } from "../framework/schemas.js"
 import {
@@ -180,12 +191,43 @@ function nextLine(workspace: string, branch: string | undefined): string {
 }
 
 /**
+ * `hits` with the linked items that the page from `offset` shows: at most 3
+ * for each of its hits (ADR-051 section 12), each with its reason.
+ */
+export async function withPageLinks(
+  scope: KnowledgeReadScope,
+  hits: readonly KnowledgeHit[],
+  { offset, limit }: { offset: number; limit: number },
+): Promise<KnowledgeHit[]> {
+  const page = hits.slice(offset, offset + limit)
+  // A linked item that is a hit of the page goes last in its group: the
+  // agent sees that hit already. The page is the hits before the budget
+  // cut, so a hit that the cut leaves out counts as shown too.
+  const shown = new Set(page.map((hit) => pathKey(hit.workspaceId, hit.path)))
+  const linked = await withReasons(
+    scope,
+    page.map((hit) => ({
+      ...hit,
+      docKey: hit.unitId,
+      linked: orderLinkedItems(hit.linked, (item) =>
+        shown.has(pathKey(hit.workspaceId, item.path)),
+      ).slice(0, 3),
+    })),
+  )
+  return hits.map((hit, index) => ({
+    ...hit,
+    linked: linked[index - offset] ?? hit.linked,
+  }))
+}
+
+/**
  * One page of the search hits from `offset`, as the tool gives it: at most
  * `limit` hits that fit the token budget, with the cursor of `cursorOf` when
  * hits are left. The knowledge eval measures the first page with this
  * function too.
  */
 export function searchKnowledgePage(input: {
+  /** The hits of the search, from `withPageLinks`. */
   hits: readonly KnowledgeHit[]
   query: string
   /** The one Workspace that the search read (ADR-051 section 12). */
@@ -206,21 +248,9 @@ export function searchKnowledgePage(input: {
   branch?: string
 }) {
   const pageHits = input.hits.slice(input.offset, input.offset + input.limit)
-  // A linked item that is a hit of the page goes last in its group: the
-  // agent sees that hit already. The page is the hits before the budget
-  // cut, so a hit that the cut leaves out counts as shown too.
-  const shown = new Set(
-    pageHits.map((hit) => pathKey(hit.workspaceId, hit.path)),
-  )
   const texts = pageTexts(pageHits, queryWords(input.query))
   const items = texts.map(({ hit, text, lines }) => {
-    // At most 3 linked items for each hit (ADR-051 section 12).
-    const linked = linkedOutput(
-      orderLinkedItems(hit.linked, (item) =>
-        shown.has(pathKey(hit.workspaceId, item.path)),
-      ),
-      3,
-    )
+    const linked = linkedOutput(hit.linked, 3)
     const times = documentTimesOutput(hit)
     return {
       ref: hit.path,
@@ -257,12 +287,16 @@ export function searchKnowledgePage(input: {
         : {}),
     }
   }
-  const { page, nextOffset, truncated } = fitPage(items, {
+  const { page, nextOffset, truncated } = fitPage(items.map(withoutReasons), {
     limit: input.limit,
     maxTokens: 4_000,
     result: build,
   })
-  const { next, ...fields } = build(page)
+  const { next, ...fields } = build(
+    addReasons(page, items, (filled) =>
+      fitsBudget(build(filled), { maxTokens: 4_000, maxChars: HARD_CAP_CHARS }),
+    ),
+  )
   const end = input.offset + (nextOffset ?? items.length)
   // The cursor and `truncated` come before the last line of the text that
   // the agent reads.
@@ -475,7 +509,11 @@ export const searchKnowledgeTool = defineMcpReadTool({
     const offset = cursor ? decodeCursor(cursor, binding) : 0
     const notices = legacyKnowledgeNotices([workspace])
     return searchKnowledgePage({
-      hits,
+      hits: await withPageLinks(
+        { orgId: org.id, heads: [{ workspaceId: workspace.id, ...head }] },
+        hits,
+        { offset, limit: input.limit },
+      ),
       query: input.query,
       branch: input.branch,
       workspace,

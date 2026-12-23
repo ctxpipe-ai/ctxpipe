@@ -67,6 +67,7 @@ type PlaneUnit = {
   kind?: string
   updatedAt: string
   body: string
+  sourceType?: string
   claims?: Array<{
     to: string
     predicate: string
@@ -92,7 +93,7 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
             kind: unit.kind ?? "",
             title: unit.title,
             path: unit.path,
-            sourceType: "docs",
+            sourceType: unit.sourceType ?? "docs",
             source: "",
             summary: unit.title,
             mime: "",
@@ -426,6 +427,246 @@ describe("search_knowledge through the MCP client", () => {
         linked: [{ ref: "github/pulls/acme/api/9.md", relation: "links to" }],
       },
     ])
+  })
+
+  /** The linked items of the hit `ref` of a search in its folder. */
+  async function linkedOf(ref: string, query: string) {
+    const result = await call({ query, pathPrefix: ref })
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
+    const [hit] = result.structuredContent?.hits as Array<{
+      linked?: Array<{ ref: string; reason?: string; state?: string }>
+    }>
+    return new Map(hit?.linked?.map((item) => [item.ref, item]))
+  }
+
+  it("gives the sentence that makes each link, from the record that states it, and the state of a pull request", async () => {
+    const issue = "github/issues/acme/api/21.md"
+    const pull = "github/pulls/acme/api/31--900.md"
+    const dropped = "github/pulls/acme/api/32--901.md"
+    const links = (...to: string[]) =>
+      to.map((path) => ({ to: path, predicate: "LINKS_TO" }))
+    const updatedAt = "2026-01-01T00:00:00Z"
+    await seedPlaneUnits(workspaceId, [
+      {
+        path: issue,
+        title: "Show pronouns in the autocomplete",
+        kind: "Issue",
+        updatedAt,
+        // The first mention is a bare list item, and the second one is in
+        // another chunk.
+        body: `# Show pronouns in the autocomplete
+
+- #31
+- #310 is a different item with a long text about something else
+
+## Comments
+
+### 2026-01-02T00:00:00Z · dev
+
+Hello. Your first pull request [#31](https://github.com/acme/api/pull/31) is still **open**. Please finish it before you claim this issue. Thanks!
+
+### 2026-01-03T00:00:00Z · dev
+
+Fixes #32.`,
+        claims: links(pull, dropped),
+      },
+      {
+        path: pull,
+        title: "Avatar placeholder",
+        kind: "PullRequest",
+        sourceType: "merged-pr",
+        updatedAt,
+        body: "# Avatar placeholder",
+      },
+      {
+        path: dropped,
+        title: "Pronouns, first attempt",
+        kind: "PullRequest",
+        sourceType: "open-pr",
+        updatedAt,
+        body: "# Pronouns, first attempt",
+      },
+      // `#41` of another repository is another item.
+      {
+        path: "github/issues/acme/web/5.md",
+        title: "Badge",
+        kind: "Issue",
+        updatedAt,
+        body: "# Badge\n\nThe text of #41 is the longest text here, and it is about an item of this repository only.\n\nThe badge needs the field of acme/api#41 first.",
+        claims: links("github/issues/acme/api/41.md"),
+      },
+      {
+        path: "docs/plan.md",
+        title: "Plan",
+        updatedAt,
+        body: "# Plan\n\nWe build the [field](../github/issues/acme/api/41.md) in the first week of March.",
+        claims: links("github/issues/acme/api/41.md"),
+      },
+      {
+        path: "docs/index.md",
+        title: "Index",
+        updatedAt,
+        body: "# Index\n\n- [Add the field](../github/issues/acme/api/41.md)",
+        claims: links("github/issues/acme/api/41.md"),
+      },
+      {
+        path: "github/issues/acme/api/41.md",
+        title: "Add the field",
+        kind: "Issue",
+        updatedAt,
+        body: "# Add the field",
+      },
+    ])
+    const stated = await linkedOf(issue, "pronouns autocomplete")
+    // The mention that says the most, with the next sentence and with no
+    // Markdown marks of its links.
+    expect(stated.get(pull)).toEqual({
+      ref: pull,
+      title: "Avatar placeholder",
+      relation: "links to",
+      state: "merged",
+      reason:
+        "Your first pull request #31 is still **open**. Please finish it before you claim this issue.",
+    })
+    // A bare reference gives no reason.
+    expect(stated.get(dropped)).toEqual({
+      ref: dropped,
+      title: "Pronouns, first attempt",
+      relation: "links to",
+      state: "not merged",
+    })
+    // The other record states a link to this one.
+    const backlinks = await linkedOf("github/issues/acme/api/41.md", "field")
+    expect(backlinks.get("github/issues/acme/web/5.md")).toEqual({
+      ref: "github/issues/acme/web/5.md",
+      title: "Badge",
+      relation: "linked from",
+      reason: "The badge needs the field of acme/api#41 first.",
+    })
+    expect(backlinks.get("docs/plan.md")?.reason).toBe(
+      "We build the field in the first week of March.",
+    )
+    // The title of the item is no reason.
+    expect(backlinks.get("docs/index.md")).not.toHaveProperty("reason")
+  })
+
+  it("finds the reason for a reference to an item of each source", async () => {
+    const page = "0123456789abcdef0123456789abcdef"
+    const references: Array<[string, string, string]> = [
+      ["linear/issues/eng-45--issue-4.md", "ENG-45", "ENG-45"],
+      [
+        "linear/issues/eng-46--issue-5.md",
+        "https://linear.app/acme/issue/ENG-46/set-the-limit",
+        "linear.app",
+      ],
+      [
+        "slack/channels/eng--C0123ABCD/threads/2026/01/1767225600.000100/thread.md",
+        "[the thread](https://acme.slack.com/archives/C0123ABCD/p1767225600000100)",
+        "the thread",
+      ],
+      [
+        "confluence/ENG/design--42.md",
+        "https://acme.atlassian.net/wiki/spaces/ENG/pages/42/Design.",
+        "acme.atlassian.net.",
+      ],
+      [
+        `notion/pages/root--page-1/plan--${page}/index.md`,
+        `[the plan](https://www.notion.so/acme/Plan-${page})`,
+        "the plan",
+      ],
+    ]
+    const updatedAt = "2026-01-01T00:00:00Z"
+    await seedPlaneUnits(
+      workspaceId,
+      references.flatMap(([path, reference], index) => [
+        { path, title: `Target ${index}`, updatedAt, body: "# Target" },
+        {
+          path: `docs/source-${index}.md`,
+          title: `Source ${index}`,
+          updatedAt,
+          body: `# Source ${index}\n\nThe new limit waits for ${reference}`,
+          claims: [{ to: path, predicate: "LINKS_TO" }],
+        },
+      ]),
+    )
+    const reasons = await Promise.all(
+      references.map(async ([path], index) =>
+        (await linkedOf(`docs/source-${index}.md`, "limit")).get(path),
+      ),
+    )
+    expect(reasons.map((item) => item?.reason)).toEqual(
+      references.map(([, , shown]) => `The new limit waits for ${shown}`),
+    )
+  })
+
+  it("cuts a long reason to 200 characters around the reference, and never drops a hit for a reason", async () => {
+    const words = (word: string, count: number) =>
+      Array.from({ length: count }, (_, i) => `${word}${i}`).join(" ")
+    const numbers = Array.from({ length: 20 }, (_, index) => 100 + index)
+    const updatedAt = "2026-01-01T00:00:00Z"
+    const page = async (slug: string, before: string, after: string) => {
+      await seedPlaneWorkspace(slug, [
+        ...numbers.map((number) => ({
+          path: `github/issues/acme/api/${number}.md`,
+          title: `Quota ${number}`,
+          kind: "Issue",
+          updatedAt,
+          body: `# Quota ${number}\n\nquota limit ${words("text", 40)}`,
+        })),
+        // Each of these docs has one paragraph for each issue.
+        ...["a", "b", "c"].map((name) => ({
+          path: `docs/${name}.md`,
+          title: `Doc ${name}`,
+          updatedAt,
+          body: `# Doc ${name}\n\n${numbers.map((number) => `${before}acme/api#${number}${after}.`).join("\n\n")}`,
+          claims: numbers.map((number) => ({
+            to: `github/issues/acme/api/${number}.md`,
+            predicate: "LINKS_TO",
+          })),
+        })),
+      ])
+      const result = await call({
+        workspace: slug,
+        query: "quota limit",
+        limit: 10,
+        pathPrefix: "github/issues/",
+      })
+      expect(JSON.stringify(result).length).toBeLessThan(24_000)
+      return (
+        result.structuredContent?.hits as Array<{
+          ref: string
+          text: string
+          linked?: Array<{ reason?: string }>
+        }>
+      ).map(({ ref, text, linked = [] }) => ({
+        number: /(\d+)\.md$/.exec(ref)?.[1],
+        characters: text.length,
+        links: linked.length,
+        reasons: linked.flatMap(({ reason }) => reason ?? []),
+      }))
+    }
+    const bare = await page("bare", "", "")
+    const long = await page(
+      "long",
+      `${words("before", 40)} `,
+      ` ${words("after", 40)}`,
+    )
+    // The page holds as many hits, texts and links as with no reason, and
+    // the best hits get the reasons.
+    expect(bare).toHaveLength(10)
+    expect(long.map(({ characters, links }) => [characters, links])).toEqual(
+      bare.map(({ characters, links }) => [characters, links]),
+    )
+    expect(bare.flatMap(({ reasons }) => reasons)).toEqual([])
+    const [first] = long
+    expect(first?.reasons).toHaveLength(3)
+    for (const reason of first?.reasons ?? []) {
+      expect(reason.length).toBeLessThanOrEqual(200)
+      expect(reason).toMatch(
+        new RegExp(`^…before.* acme/api#${first?.number} .*…$`),
+      )
+    }
+    expect(long.at(-1)?.reasons).toEqual([])
   })
 
   /** The one hit of a search in the folder `long/`. */

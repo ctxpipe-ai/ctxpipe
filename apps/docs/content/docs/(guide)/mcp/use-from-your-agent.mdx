@@ -43,7 +43,9 @@ time that it connects.
    the rest of a long unit. One call opens up to 8 refs.
 3. **Follow.** Each hit and each opened unit lists its linked items: the
    pull request that closed an issue, the links in both directions, and the
-   other relations. Open them, or call `follow_links` to walk further.
+   other relations. An item also gives the sentence that makes the link, when
+   the text has more than a bare reference. Open the items that matter, or call
+   `follow_links` to walk further.
 
 Code in the linked repositories is a second entry to the same loop: call
 `search_code`, then `read_file`.
@@ -87,10 +89,10 @@ check the cited revision.
 | Tool | What it does | Main arguments |
 | --- | --- | --- |
 | `list_workspaces` | Lists the organizations and Workspaces that the connection can read. With one Workspace, it also gives its repositories, sources, and readiness. | `org`, `workspace` |
-| `search_knowledge` | Searches the issues, pull requests, chat threads, docs, and decisions. Each hit has a ref, the full passages that match, and up to 3 linked items. The best hits get the most room. `[…]` marks text that is left out. | `query` (a short question or the key terms), `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
+| `search_knowledge` | Searches the issues, pull requests, chat threads, docs, and decisions. Each hit has a ref, the full passages that match, and up to 3 linked items, each with the reason of the link. The best hits get the most room. `[…]` marks text that is left out. | `query` (a short question or the key terms), `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
 | `search_code` | Searches the linked repositories in one call. | `query`, `mode` (`literal`, `regex`, or `structural`), `repositories`, `language`, `pathGlob`, `caseSensitive` |
 | `find_symbol` | Finds the definition, references, callers, or callees of a symbol. | `symbol`, `relation`, `filePath`, `language` |
-| `read_file` | Opens up to 8 knowledge files or repository files by ref. Each knowledge file also lists up to 8 linked items. | `refs` (or `ref`), `startLine`, `endLine` (only with one ref) |
+| `read_file` | Opens up to 8 knowledge files or repository files by ref. Each knowledge file also lists up to 8 linked items, each with the reason of the link. | `refs` (or `ref`), `startLine`, `endLine` (only with one ref) |
 | `list_files` | Lists the folders and files of a Workspace repository or a linked repository. | `repository`, `path`, `depth`, `glob` |
 | `follow_links` | From an issue, a pull request, a thread, or a doc, finds what it links to and what links to it, ranked by a question. | `seeds`, `query`, `intent`, `excludePredicates`, `excludeKinds` |
 | `file_history` | Finds the pull requests that changed a file or a folder, merged or closed without a merge, each with its reason and its linked items. | `path`, `repository`, `workspace` |

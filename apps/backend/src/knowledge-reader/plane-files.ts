@@ -23,6 +23,7 @@ import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { KnowledgeHead } from "../models/knowledge-state.js"
 import { log } from "../observability/logger.js"
 import { listMarkdownFilesAtGitSha } from "../services/git/clone-tree.js"
+import { withReasons } from "./link-reasons.js"
 import {
   type LinkedItem,
   linkedItemsByDocument,
@@ -99,7 +100,7 @@ export type PlaneUnit = {
   times: DocumentTimes<Date>
   /** The tip of the read. */
   sha: string
-  /** The linked items of the unit, in the order of a read. */
+  /** The first 8 linked items of the unit, in the order of a read. */
   linked: LinkedItem[]
 }
 
@@ -172,9 +173,26 @@ export async function readPlaneUnits(input: {
   const linked = beforeDeadline(performance.now() + 3_000, () =>
     knowledgeStore().readFrontier(scope, found.map(refOf), "links"),
   )
-    .then((relations) =>
-      linkedItemsByDocument(relations, (key) => kinds.get(key)),
-    )
+    .then(async (relations) => {
+      const linkedOf = linkedItemsByDocument(relations, (key) => kinds.get(key))
+      const units = found.map((read) => {
+        const ref = refOf(read)
+        return {
+          ...ref,
+          path: read.path,
+          title: read.document?.title ?? null,
+          // At most 8 for each unit (ADR-051 section 12).
+          linked: orderLinkedItems(linkedOf.get(documentId(ref)) ?? []).slice(
+            0,
+            8,
+          ),
+        }
+      })
+      const linked = await withReasons(scope, units)
+      return new Map(
+        units.map((unit, index) => [documentId(unit), linked[index] ?? []]),
+      )
+    })
     .catch((error: unknown) => {
       log.warn({
         step: "mcp.read_file.links_failed",
@@ -236,7 +254,7 @@ export async function readPlaneUnits(input: {
         expiresAt: document?.expiresAt ?? null,
       },
       sha,
-      linked: orderLinkedItems(linkedOf.get(documentId(refOf(read))) ?? []),
+      linked: linkedOf.get(documentId(refOf(read))) ?? [],
     }
   })
 }

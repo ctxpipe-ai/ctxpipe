@@ -623,6 +623,16 @@ export type KnowledgeStore = {
     refs: DocumentRef[],
     signal: AbortSignal,
   ): Promise<Map<string, ChunkLines>>
+  /**
+   * The chunks of the documents of `refs` that hold the text `text` of their
+   * ref, in order: at most 20 of each document. The read has the server
+   * limits of a search, and it stops when `signal` aborts.
+   */
+  readChunksWithText(
+    scope: KnowledgeReadScope,
+    refs: (DocumentRef & { text: string })[],
+    signal: AbortSignal,
+  ): Promise<(DocumentRef & { text: string })[]>
   /** The documents `refs` with their chunks closest to `vector`. */
   readEvidence(
     scope: KnowledgeReadScope,
@@ -824,6 +834,35 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
       ),
     readOpenings: (scope, refs, signal) =>
       readOpenings(client, scope, refs, signal),
+    readChunksWithText: async (scope, refs, signal) =>
+      refs.length === 0
+        ? []
+        : selectIn<DocumentRef & { text: string }>(
+            client,
+            scope,
+            "chunks_with_text",
+            `WITH tree_view AS (${treeView(scope)})
+             SELECT workspace_id AS workspaceId, doc_key AS docKey, text
+             FROM chunks WHERE ${inWorkspaces}
+               AND (workspace_id, doc_key, version) IN (
+                 SELECT workspace_id, doc_key, version FROM tree_view
+                 WHERE kind = 'file'
+                   AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))})
+               AND arrayExists(
+                 (workspace, doc, part) -> workspace = workspace_id
+                   AND doc = doc_key AND position(text, part) > 0,
+                 {workspaces:Array(String)}, {docs:Array(String)},
+                 {texts:Array(String)})
+             ORDER BY doc_key, ordinal
+             LIMIT 20 BY workspace_id, doc_key`,
+            {
+              refs: refTuples(refs),
+              workspaces: refs.map(({ workspaceId }) => workspaceId),
+              docs: refs.map(({ docKey }) => docKey),
+              texts: refs.map(({ text }) => text),
+            },
+            { settings: SEARCH_SETTINGS, signal },
+          ),
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),
