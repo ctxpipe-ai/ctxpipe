@@ -5,7 +5,7 @@ description: Health checks, logs, migrations, backups, and recovery for self-hos
 
 - **The app will not open.** Start with [health checks](#health-checks) and [service logs](#logs).
 - **Search is unavailable.** Check [Workspace readiness](/docs/self-hosting/knowledge-plane) and [recovery procedures](#recovery-runbooks).
-- **Chat fails.** Check the sandbox host on [AWS](#chat-sandbox-host-aws) or [Docker Compose](#chat-sandboxes-docker-compose).
+- **Chat fails.** Check the sandboxes on [AWS](#agent-sandboxes-aws) or [Docker Compose](#chat-sandboxes-docker-compose).
 
 These docs assume that you already configured the deployment. Use this page to
 keep a running instance healthy and to diagnose component-level failures.
@@ -210,46 +210,30 @@ changes.
 | `codesearch_data_v3` | Optional but recommended for large/private repositories and large deployments. Rebuildable by recloning and reindexing. |
 | Secrets | Export from your secret manager or platform. Keep historical values needed for rollback. |
 
-## Chat sandbox host (AWS)
+## Agent sandboxes (AWS)
 
-`@ctxpipe/aws-cdk` runs Workspace chat sandboxes on one EC2 Docker host (see
-[AWS: Chat sandbox host](/docs/self-hosting/deployment/aws-operations#chat-sandbox-host)).
-It holds no data that you need to back up. A replaced host starts empty, and
-conversations continue from their git branch.
+`@ctxpipe/aws-cdk` runs each chat conversation and each ingestion shard in an
+ECS task of its own (see
+[AWS: Agent sandboxes](/docs/self-hosting/deployment/aws-operations#agent-sandboxes)).
+The tasks hold no data that you need to back up: conversations continue from
+their git branch.
 
-Find the instance from the `SandboxHostAutoScalingGroupName` stack output and
-open a shell with Session Manager (no SSH key or open port is needed):
+ECS manages the instances, so there is no host to patch and no shell to open.
+The agent tasks write no log, because a log group would hold customer content.
+Look at these places:
 
-```bash
-aws ssm start-session --target <instance-id>
-```
-
-| Check | Command on the host | Expected result |
+| Check | Where | Expected result |
 |---|---|---|
-| Docker is up | `sudo systemctl is-active docker` | `active` |
-| Docker volume | `df -h /var/lib/docker` | Below 80% used. The disk alarm fires at 80%. |
-| What uses the disk | `sudo docker system df` | Images, containers, and build cache sizes |
-| Sandboxes | `sudo docker ps -a` | One container per recent conversation; stopped ones are idle sandboxes |
-| Memory cap | `systemctl status ctxpipe-sandboxes.slice` | Memory in use stays below the slice limit (85% of host memory) |
-| Chat image | `sudo docker image ls ghcr.io/ctxpipe-ai/chat-sandbox` | The tag the backend's `SANDBOX_CHAT_IMAGE` names, after the first chat of a release |
-| Workspace bases | `sudo docker image ls ctxpipe-workspace-base` | At most about one image for each Workspace that had a new conversation in the last 30 days |
-| Boot log | `sudo tail -n 100 /var/log/cloud-init-output.log` | Ends with the CloudFormation success signal |
+| Agent tasks | ECS console, the cluster of the agent tasks, **Tasks** | At least one running task (the one that waits for the next session), unless `agentPoolSize` is 0. At most 10 tasks. |
+| Why a task stopped | The same cluster, **Stopped** tasks, **Stopped reason** | No error about capacity or the image |
+| Instances | The same cluster, **Infrastructure** | One `m8g.large` at rest, at most 5 |
+| Agent Vault | ECS console, the main cluster of the stack, the Agent Vault service | One healthy task |
+| Agent Vault log | CloudWatch Logs, the streams with the prefix `ctxpipe-agent-vault` | No repeated errors |
+| Starts and stops of sessions | The logs of the backend and the worker | No repeated errors about the sandbox |
 
-Sandboxes stop after 5 minutes idle. ctxpipe removes them 30 days after last use.
-An organization runs at most 50 sandboxes at once. A Workspace base is an image
-of the Workspace repository after clone and setup. A new conversation then
-starts without a clone. The periodic sandbox cleanup deletes a base when a newer
-base replaces it. It deletes the current base when no new conversation started
-from it for 30 days. The same cleanup removes objects with ctxpipe labels
-(`ai.ctxpipe.*`) that no database row records. If the volume still fills, check
-`docker system df` to see what grows. Then raise `sandboxHost.dockerVolumeSizeGiB`
-and run `cdk deploy`. The new size replaces the host.
-
-Do not run `docker system prune` or `docker container prune` while
-conversations are active. These commands delete stopped sandboxes that
-conversations would resume. Do not run `docker image prune -a`. It deletes
-Workspace bases. The next new conversation of each Workspace then clones the
-repository again while a new base builds.
+A session stops after 5 minutes without use. When 10 agent tasks run, a new
+session waits or gets an "at capacity" answer. Ingestion uses at most 8 of
+them.
 
 ## Chat sandboxes (Docker Compose)
 
@@ -271,7 +255,14 @@ the repository root:
 | No published data stores | `docker port $(docker compose ps -q postgres clickhouse)` | Prints nothing |
 | No host socket | `docker inspect --format '{{range .Mounts}}{{.Source}} {{end}}' $(docker compose ps -q backend worker)` | No `/var/run/docker.sock` |
 
-ctxpipe removes sandboxes and Workspace bases on the same schedule as on AWS.
+Sandboxes stop after 5 minutes idle. ctxpipe removes them 30 days after last use.
+An organization runs at most 50 sandboxes at once. A Workspace base is an image
+of the Workspace repository after clone and setup. A new conversation then
+starts without a clone. The periodic sandbox cleanup deletes a base when a newer
+base replaces it. It deletes the current base when no new conversation started
+from it for 30 days. The same cleanup removes objects with ctxpipe labels
+(`ai.ctxpipe.*`) that no database row records.
+
 To free disk and keep the sandboxes, remove untagged chat images and build
 cache:
 
@@ -307,15 +298,17 @@ clones the repository again while a new base builds.
 
 ### Workspace chat fails to start on AWS
 
-- Confirm the sandbox host instance is `InService` in its Auto Scaling group.
-- Check backend logs for Docker connection or TLS errors. Backend and worker
-  reach the host at `sandbox-host.ctxpipe.local:2376`. The host registers that
-  name when it finishes booting.
-- If the backend reports that the chat sandbox image is missing, the host
-  could not pull `ghcr.io/ctxpipe-ai/chat-sandbox`. Check the host's outbound
-  access to `ghcr.io` through NAT.
-- Terminate the instance to get a fresh host. The Auto Scaling group replaces
-  it in a few minutes and reuses the stored TLS certificates.
+- Confirm that the Agent Vault service has one healthy task. If it does not
+  answer, chat fails closed. To start again, force a new deployment of the
+  service. Turns that run at that moment fail.
+- Look at the stopped tasks in the cluster of the agent tasks. An image error
+  means that ECS could not pull `ghcr.io/ctxpipe-ai/chat-sandbox-nitro`. Check
+  the outbound access of the private subnets to `ghcr.io` through NAT.
+- If tasks stay in `PROVISIONING`, ECS cannot start an instance. Check the EC2
+  quota "Running On-Demand Standard instances", and check that `m8g.large` is
+  available in the Availability Zone of the first private subnet.
+- Check the backend and worker logs for refused ECS calls. A service control
+  policy of your organization can refuse `ecs:RunTask`.
 
 ### App loads but sign-in fails
 

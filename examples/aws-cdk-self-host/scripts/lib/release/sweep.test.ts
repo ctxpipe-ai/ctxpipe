@@ -20,6 +20,7 @@ import { SESv2Client } from "@aws-sdk/client-sesv2"
 import { HttpResponse, http } from "msw"
 
 import { clientConfig } from "../aws"
+import recorded from "../recorded-compute.json"
 import type { StackInventory } from "../stack"
 import { setupFetchMocks } from "../test-msw"
 import { deleteRecordsUnder, sweep } from "./sweep"
@@ -28,6 +29,12 @@ import { deleteRecordsUnder, sweep } from "./sweep"
  * A fake account at the HTTP level. Each API answers from `account` below;
  * an empty account answers empty lists. The sweep must name each resource
  * of the run that is left, and no resource of another run.
+ *
+ * Hand-written: the resources in `account`. They are what a failed teardown
+ * leaves, and a healthy stack does not show that state. An instance is a
+ * changed copy (its id) of an instance that EC2 returned for a live stack
+ * (recorded-compute.json, see compute.test.ts): a Managed Instance of ECS, or
+ * the host of the knowledge store.
  */
 
 const region = "us-east-1"
@@ -36,10 +43,18 @@ const tag = { key: "ctxpipe:release-test", value: "r1" }
 type Account = {
   stack?: string
   /** EC2 resources with their tag value (the run id). */
-  volumes: { id: string; run: string }[]
+  /** `managed`: ECS manages it, and EC2 names it only when a call asks for it. */
+  instances: {
+    id: string
+    run?: string
+    profile: string
+    vpc: string
+    managed?: boolean
+  }[]
+  volumes: { id: string; run: string; managed?: boolean }[]
   snapshots: { id: string; volume: string; run: string }[]
   addresses: { id: string; run: string }[]
-  interfaces: { id: string; vpc: string }[]
+  interfaces: { id: string; vpc: string; managed?: boolean }[]
   fileSystems: { id: string; run: string }[]
   /** `run`: the tag value of the snapshot, when it has the tag. */
   clusterSnapshots: {
@@ -57,6 +72,7 @@ type Account = {
   logGroups: string[]
 }
 const empty = (): Account => ({
+  instances: [],
   volumes: [],
   snapshots: [],
   addresses: [],
@@ -89,6 +105,29 @@ const filterValues = (form: URLSearchParams, name: string) => {
     .filter(([key]) => key.startsWith(prefix))
     .map(([, value]) => value)
 }
+/** The recorded reservations of the live stack, each with one instance. */
+const reservations = (
+  recorded.calls.find((call) => call.request.includes("Name=vpc-id"))?.body ??
+  ""
+)
+  .replace(/<\/reservationSet>[\s\S]*$/, "")
+  .split(/(?=<item>\s*<reservationId>)/)
+  .slice(1)
+const instanceXml = (id: string, managed = false) => {
+  const copy = reservations.find(
+    (r) => r.includes("<managed>true</managed>") === managed,
+  )
+  if (!copy) throw new Error("no recorded instance")
+  return copy.replace(/<instanceId>[^<]*</, `<instanceId>${id}<`)
+}
+/** As in EC2: a managed resource is hidden unless the call asks for it. */
+const visible = <T extends { managed?: boolean }>(
+  form: URLSearchParams,
+  items: T[],
+) =>
+  items.filter(
+    (item) => !item.managed || form.get("IncludeManagedResources") === "true",
+  )
 const byTagOr = <T extends { run?: string }>(
   form: URLSearchParams,
   items: T[],
@@ -125,11 +164,31 @@ const server = setupFetchMocks(
       xml(
         `<${action}Response xmlns="http://ec2.amazonaws.com/doc/2016-11-15/">${inner}</${action}Response>`,
       )
-    if (action === "DescribeInstances") return wrap("<reservationSet/>")
+    if (action === "DescribeInstances") {
+      const runs = filterValues(form, `tag:${tag.key}`)
+      const profiles = filterValues(form, "iam-instance-profile.arn")
+      const vpcs = filterValues(form, "vpc-id")
+      return wrap(
+        `<reservationSet>${visible(form, account.instances)
+          .filter(
+            (i) =>
+              runs?.includes(i.run ?? "") ||
+              profiles?.includes(`*:instance-profile/${i.profile}`) ||
+              vpcs?.includes(i.vpc),
+          )
+          .map((i) => instanceXml(i.id, i.managed))
+          .join("")}</reservationSet>`,
+      )
+    }
     if (action === "DescribeVpcs") return wrap("<vpcSet/>")
     if (action === "DescribeVolumes")
       return wrap(
-        `<volumeSet>${byTagOr(form, account.volumes, "id", "volume-id")
+        `<volumeSet>${byTagOr(
+          form,
+          visible(form, account.volumes),
+          "id",
+          "volume-id",
+        )
           .map(
             (v) =>
               `<item><volumeId>${v.id}</volumeId><status>available</status></item>`,
@@ -157,7 +216,7 @@ const server = setupFetchMocks(
     if (action === "DescribeNetworkInterfaces") {
       const vpcs = filterValues(form, "vpc-id") ?? []
       return wrap(
-        `<networkInterfaceSet>${account.interfaces
+        `<networkInterfaceSet>${visible(form, account.interfaces)
           .filter((eni) => vpcs.includes(eni.vpc))
           .map(
             (eni) =>
@@ -352,6 +411,7 @@ const inventory: StackInventory = {
   ],
   vpcIds: ["vpc-run"],
   ecsClusterArns: [],
+  instanceProfileNames: ["agents-run"],
 }
 const target = {
   tag,
@@ -372,7 +432,28 @@ describe("the leftover sweep", () => {
   test("names each leftover of the run, by its tag or by the stack's own ids, and nothing of another run", async () => {
     account = {
       ...empty(),
-      volumes: [{ id: "vol-other", run: "r2" }],
+      instances: [
+        // Found by the tag and by the profile, and named once.
+        {
+          id: "i-host",
+          run: "r1",
+          profile: "agents-run",
+          vpc: "vpc-run",
+          managed: true,
+        },
+        // An instance of the agent tasks with no tag, in a VPC of the customer.
+        {
+          id: "i-agents",
+          profile: "agents-run",
+          vpc: "vpc-other",
+          managed: true,
+        },
+        { id: "i-other", run: "r2", profile: "agents-r2", vpc: "vpc-other" },
+      ],
+      volumes: [
+        { id: "vol-agents", run: "r1", managed: true },
+        { id: "vol-other", run: "r2" },
+      ],
       snapshots: [
         { id: "snap-of-clickhouse", volume: "vol-clickhouse", run: "" },
         { id: "snap-other", volume: "vol-other", run: "r2" },
@@ -386,6 +467,7 @@ describe("the leftover sweep", () => {
       ],
       interfaces: [
         { id: "eni-run", vpc: "vpc-run" },
+        { id: "eni-agents", vpc: "vpc-run", managed: true },
         { id: "eni-other", vpc: "vpc-other" },
       ],
       // The file system of the run is on the second page.
@@ -434,10 +516,14 @@ describe("the leftover sweep", () => {
 
     expect((await sweep(clients, target)).sort()).toEqual(
       [
+        "EC2 instance: i-host (running)",
+        "EC2 instance: i-agents (running)",
         "EBS snapshot: snap-of-clickhouse (completed)",
         "EBS snapshot: snap-rolled-back (completed)",
         "Elastic IP: 203.0.113.9 (eipalloc-run)",
+        "EBS volume: vol-agents (available)",
         "Network interface: eni-run (available)",
+        "Network interface: eni-agents (available)",
         "EFS: fs-run (available)",
         "Aurora manual snapshot: aurora-final",
         "Aurora automated snapshot: aurora-daily",

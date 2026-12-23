@@ -768,6 +768,27 @@ describe("ctxpipe aws doctor", () => {
       expect(result.detail).toContain("private subnet subnet-0b2 (it has 4)")
     })
 
+    it("before init, does not count the subnet of Agent Vault of a deployed stack", async () => {
+      const vpc = world.vpcs.at(-1)
+      if (!vpc) throw new Error("no VPC")
+      // A /27 has 27 free addresses at most, fewer than a private subnet needs.
+      const vault = {
+        id: "subnet-0f2",
+        zone: "us-east-1a",
+        cidr: "10.20.255.224/27",
+        free: 26,
+      }
+      vpc.subnets.push(vault)
+      vpc.routeTables
+        .find((table) => table.id === "rtb-0c0c")
+        ?.subnets.push(vault.id)
+      const status = async () =>
+        (await check("network.vpc", { dir: appDir, vpcId: VPC_ID })).status
+      expect(await status()).toBe("fail")
+      Object.assign(vault, { stack: "Ctxpipe" })
+      expect(await status()).toBe("pass")
+    })
+
     it("after init, fails when a subnet of ctxpipe.aws.json is gone from the VPC", async () => {
       const subnet = (id: string, zone: string, table: string) => ({
         id,
@@ -779,6 +800,7 @@ describe("ctxpipe aws doctor", () => {
         network: {
           vpcId: VPC_ID,
           vpcCidr: "10.20.0.0/16",
+          agentSubnetCidr: "10.20.255.192/26",
           publicSubnets: [
             subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
             subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
@@ -795,6 +817,82 @@ describe("ctxpipe aws doctor", () => {
       expect(result.fix?.say).toContain(`--vpc-id ${VPC_ID}`)
     })
 
+    it("after init, fails when the first private subnet has no instances for the agents, or another subnet took their range", async () => {
+      const subnet = (id: string, zone: string, table: string) => ({
+        id,
+        availabilityZone: zone,
+        routeTableId: table,
+        cidr: "10.20.0.0/24",
+      })
+      writeApp(appDir, {
+        network: {
+          vpcId: VPC_ID,
+          vpcCidr: "10.20.0.0/16",
+          agentSubnetCidr: "10.20.255.192/26",
+          publicSubnets: [
+            subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
+            subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
+          ],
+          privateSubnets: [
+            subnet("subnet-0a2", "us-east-1a", "rtb-0c0c"),
+            subnet("subnet-0b2", "us-east-1b", "rtb-0c0c"),
+          ],
+        },
+      })
+      expect((await check("network.vpc")).status).toBe("pass")
+      world.agentZones = ["us-east-1b"]
+      expect((await check("network.vpc")).detail).toContain(
+        "m8g.large in us-east-1a",
+      )
+      world.agentZones = ["us-east-1a"]
+      world.vpcs.at(-1)?.subnets.push({
+        id: "subnet-0e1",
+        zone: "us-east-1a",
+        cidr: "10.20.255.0/24",
+        free: 250,
+      })
+      const result = await check("network.vpc")
+      expect(result.status).toBe("fail")
+      expect(result.detail).toContain("10.20.255.192/26")
+    })
+
+    it("after init, fails when a private subnet has another route table, which the subnet of Agent Vault must share", async () => {
+      const subnet = (id: string, zone: string, table: string) => ({
+        id,
+        availabilityZone: zone,
+        routeTableId: table,
+        cidr: "10.20.0.0/24",
+      })
+      writeApp(appDir, {
+        network: {
+          vpcId: VPC_ID,
+          vpcCidr: "10.20.0.0/16",
+          agentSubnetCidr: "10.20.255.192/26",
+          publicSubnets: [
+            subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
+            subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
+          ],
+          privateSubnets: [
+            subnet("subnet-0a2", "us-east-1a", "rtb-0d0d"),
+            subnet("subnet-0b2", "us-east-1b", "rtb-0c0c"),
+          ],
+        },
+      })
+      const result = await check("network.vpc")
+      expect(result.status).toBe("fail")
+      expect(result.detail).toContain("subnet-0a2")
+      expect(result.detail).not.toContain("subnet-0b2")
+    })
+
+    it("fails for a new VPC when its first zone does not offer the instances of the agent tasks", async () => {
+      const flags = { dir: join(home, "none"), domain: DOMAIN }
+      expect((await check("network.vpc", flags)).status).toBe("skip")
+      world.agentZones = ["us-east-1b"]
+      const result = await check("network.vpc", flags)
+      expect(result.status).toBe("fail")
+      expect(result.detail).toContain("us-east-1a")
+    })
+
     it("after init, fails when a private subnet of ctxpipe.aws.json holds a network interface that is not of the stack", async () => {
       const subnet = (id: string, zone: string, table: string) => ({
         id,
@@ -806,6 +904,7 @@ describe("ctxpipe aws doctor", () => {
         network: {
           vpcId: VPC_ID,
           vpcCidr: "10.20.0.0/16",
+          agentSubnetCidr: "10.20.255.192/26",
           publicSubnets: [
             subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
             subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
@@ -846,6 +945,7 @@ describe("ctxpipe aws doctor", () => {
         network: {
           vpcId: VPC_ID,
           vpcCidr: "10.20.0.0/16",
+          agentSubnetCidr: "10.20.255.192/26",
           publicSubnets: [
             {
               id: "subnet-0a1",

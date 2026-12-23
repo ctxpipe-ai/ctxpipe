@@ -36,14 +36,14 @@ export const movedAwsSections: Record<string, string> = {
     "/docs/self-hosting/deployment/aws-operations#knowledge-store-sizes-and-cost",
   recovery: "/docs/self-hosting/deployment/aws-operations#recovery",
   "chat-sandbox-host":
-    "/docs/self-hosting/deployment/aws-operations#chat-sandbox-host",
+    "/docs/self-hosting/deployment/aws-operations#agent-sandboxes",
   "sizes-and-cost-1":
-    "/docs/self-hosting/deployment/aws-operations#sandbox-sizes-and-cost",
+    "/docs/self-hosting/deployment/aws-operations#sandbox-capacity-and-cost",
   "private-git-servers":
-    "/docs/self-hosting/deployment/aws-operations#private-git-servers",
+    "/docs/self-hosting/deployment/aws-operations#what-works-on-aws",
   "what-it-sets-up-1":
     "/docs/self-hosting/deployment/aws-operations#sandbox-resources",
-  alarms: "/docs/self-hosting/deployment/aws-operations#alarms",
+  alarms: "/docs/self-hosting/deployment/aws-operations#knowledge-store-alarms",
   "what-this-gives-you-by-default":
     "/docs/self-hosting/deployment/aws-operations#what-this-gives-you-by-default",
   "how-to-choose-size":

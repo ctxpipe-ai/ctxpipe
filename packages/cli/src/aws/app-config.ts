@@ -60,7 +60,7 @@ export interface AppSubnet {
   id: string
   availabilityZone: string
   routeTableId: string
-  /** The IPv4 CIDR. The sandbox host needs it for each private subnet. */
+  /** The IPv4 CIDR. Agent Vault needs it for each private subnet. */
   cidr: string
 }
 
@@ -73,10 +73,15 @@ export interface AppNetwork {
   /**
    * The subnets of the tasks, the hosts and the database, which the user
    * selects (`--private-subnet-ids`). Each has another egress route (a NAT
-   * gateway, for example). Agent Vault on the sandbox host may connect to
-   * each address in them, so only ctxpipe uses them.
+   * gateway, for example). Agent Vault may connect to the addresses
+   * in them, and only security groups limit it, so only ctxpipe uses them.
    */
   privateSubnets: AppSubnet[]
+  /**
+   * A free range of the VPC that `init` found. The stack makes the subnets of
+   * the agent sandboxes and of Agent Vault in it.
+   */
+  agentSubnetCidr: string
 }
 
 /**
@@ -305,10 +310,16 @@ function parseNetwork(raw: unknown, source: string): AppNetwork {
   }
   if (typeof value.vpcCidr !== "string" || !isIpv4Cidr(value.vpcCidr))
     throw bad('needs "vpcCidr", the CIDR of the VPC')
-  return {
+  const network = {
     vpcId: id(value.vpcId, "vpc", '"vpcId"'),
     vpcCidr: value.vpcCidr,
     publicSubnets: subnets("publicSubnets"),
     privateSubnets: subnets("privateSubnets"),
   }
+  if (
+    typeof value.agentSubnetCidr !== "string" ||
+    !isIpv4Cidr(value.agentSubnetCidr)
+  )
+    throw bad('needs "agentSubnetCidr", a free IPv4 CIDR of the VPC')
+  return { ...network, agentSubnetCidr: value.agentSubnetCidr }
 }

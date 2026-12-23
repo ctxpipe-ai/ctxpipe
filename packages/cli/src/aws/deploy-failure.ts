@@ -23,6 +23,7 @@ import {
   decisionKeyAdvice,
   decisionKeySecretPlaceholder,
 } from "./app-config.js"
+import { serviceCluster } from "./service-cluster.js"
 
 /*
  * Why a deploy failed. After a rollback, the stack events, the events and
@@ -88,9 +89,9 @@ export async function deployFailure(
     )
 
   const services: DeployFailure["services"] = []
-  const cluster = ids("AWS::ECS::Cluster")[0]
   const serviceArns = ids("AWS::ECS::Service")
-  if (cluster && serviceArns.length > 0) {
+  const cluster = serviceCluster(serviceArns)
+  if (cluster) {
     // DescribeServices takes at most 10 services; the stack has fewer.
     const described = await ecs.send(
       new DescribeServicesCommand({ cluster, services: serviceArns }),

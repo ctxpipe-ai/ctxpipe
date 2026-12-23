@@ -52,6 +52,7 @@ interface AppProps {
         ipv4CidrBlock: string
       }[]
     }
+    agentSubnetCidr: string
   }
   loadBalancer?: { allowedCidrs: string[] }
   modelProvider: { kind: "bedrock" }
@@ -80,6 +81,7 @@ function propsOf(config: AwsAppConfig): AppProps {
                 ipv4CidrBlock: subnet.cidr,
               })),
             },
+            agentSubnetCidr: config.network.agentSubnetCidr,
           },
         }
       : {}),

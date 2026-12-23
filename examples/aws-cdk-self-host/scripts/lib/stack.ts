@@ -32,6 +32,7 @@ const resourceTypes = {
   logGroupNames: "AWS::Logs::LogGroup",
   vpcIds: "AWS::EC2::VPC",
   ecsClusterArns: "AWS::ECS::Cluster",
+  instanceProfileNames: "AWS::IAM::InstanceProfile",
 } as const
 
 export type StackInventory = { [K in keyof typeof resourceTypes]: string[] } & {
