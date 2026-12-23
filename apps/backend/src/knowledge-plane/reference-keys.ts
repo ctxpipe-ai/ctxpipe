@@ -303,15 +303,24 @@ export function textReferences(prose: string, path: string): TextReference[] {
 }
 
 /**
- * Texts of which each reference to `key` in a body holds one, in any case.
- * They find the chunks to look in, and other chunks can hold them too. The
- * keys that only the front matter names have none.
+ * Texts of which each reference to `key` in the file at `path` holds one, in
+ * any case. They find the chunks to look in, and other chunks can hold them
+ * too. The keys that only the front matter names have none.
  */
-export function textsOfKey(key: string): string[] {
+export function textsOfKey(key: string, path: string): string[] {
   if (key.startsWith("changed:") || key.startsWith(LINEAR_ID_KEY_PREFIX))
     return []
-  const number = /^ghn:.*#(\d+)$/.exec(key)?.[1]
-  if (number) return [`#${number}`, `/${number}`, `GH-${number}`]
+  const [, repository, number] = /^ghn:(.*)#(\d+)$/.exec(key) ?? []
+  if (repository && number)
+    return [
+      `${repository}#${number}`,
+      `${repository}/issues/${number}`,
+      `${repository}/pull/${number}`,
+      // A bare number names an item of the repository of its own file.
+      ...(githubRepositoryOfPath(path)?.toLowerCase() === repository
+        ? [`#${number}`, `GH-${number}`]
+        : []),
+    ]
   // A permalink of a reply names the time of its thread in `thread_ts`.
   const thread = /^thr:slack:[^:]+:(\d+)\.(\d+)$/.exec(key)
   if (thread) return [`p${thread[1]}${thread[2]}`, `${thread[1]}.${thread[2]}`]

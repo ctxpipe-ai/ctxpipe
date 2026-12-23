@@ -648,6 +648,12 @@ Fixes #32.`,
       "The limit waits for acme/api#31.",
     ],
     [
+      "an item after 25 chunks that name its number in another repository",
+      githubItem("acme/api", 31, "Target"),
+      `${Array.from({ length: 25 }, (_, i) => `## Part ${i}\n\nThis is about acme/web#31 and https://github.com/acme/web/pull/31.`).join("\n\n")}\n\n## List\n\n- acme/api#31\n\n## End\n\nThe limit waits for https://github.com/acme/api/issues/31.`,
+      "The limit waits for acme/api#31.",
+    ],
+    [
       "a text under a heading of 20,000 characters: none",
       githubItem("acme/api", 31, "Target"),
       `## ${"long ".repeat(4_000)}\n\nThe limit waits for acme/api#31.`,

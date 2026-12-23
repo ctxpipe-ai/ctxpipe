@@ -363,7 +363,8 @@ export type FrontierRelation = {
   statedConfidence: number
   /**
    * The targets that the file states for the relation: a document key, or a
-   * reference key with {@link REFERENCE_TARGET_PREFIX}.
+   * reference key with {@link REFERENCE_TARGET_PREFIX}. A target over 512
+   * bytes is left out.
    */
   targets: string[]
   neighbor: KnowledgeDocument
@@ -629,8 +630,8 @@ export type KnowledgeStore = {
     signal: AbortSignal,
   ): Promise<Map<string, ChunkLines>>
   /**
-   * The chunks that hold one of the `texts` of a ref, in any case and not
-   * before a digit, for each of `refs`: its chunk `ordinal`, then the first
+   * The chunks that hold one of the `texts` of a ref, in any case, not before
+   * a digit, and for a text that starts with `#` not after a name, for each of `refs`: its chunk `ordinal`, then the first
    * others of its document, at most 20 for each ref and 300 in all. A ref
    * with no text gives no chunk. A chunk over 16 KiB does not come: its
    * section is at most 2,048 characters, but its headings have no limit. The read has the server limits of a search,
@@ -860,7 +861,10 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
            arrayFilter(n -> {workspaces:Array(String)}[n] = workspace_id
                AND {docs:Array(String)}[n] = doc_key
                AND positionCaseInsensitive(text, {texts:Array(String)}[n]) > 0
-               AND match(text, concat('(?i)\\\\Q', {texts:Array(String)}[n],
+               AND match(text, concat('(?i)',
+                 if(startsWith({texts:Array(String)}[n], '#'),
+                   '(^|[^\\\\w&./-])', ''),
+                 '\\\\Q', {texts:Array(String)}[n],
                  '\\\\E([^0-9]|$)')),
              range(1, length({docs:Array(String)}) + 1)))) AS ref_index
          WHERE ${inWorkspaces} AND length(text) <= 16384
@@ -3028,10 +3032,10 @@ async function readFrontier(
              SELECT workspace_id, target FROM own_keys))
      ),`
   const inBranches = `UNION ALL
-       SELECT 'in', src_doc, dst_doc, ${edgeColumns}
+       SELECT 'in', src_doc, ${statedTarget("in_edges")}, ${edgeColumns}
        FROM in_edges WHERE ${inRefs("workspace_id, dst_doc")}
        UNION ALL
-       SELECT 'in', i.src_doc, i.dst_doc, i.workspace_id, i.src_doc,
+       SELECT 'in', i.src_doc, ${statedTarget("i")}, i.workspace_id, i.src_doc,
          i.src_chunk, i.predicate, k.doc_key, i.confidence, i.valid_from,
          i.valid_to, i.source, i.alt_text, i.observed_at
        FROM in_edges AS i
@@ -3058,11 +3062,11 @@ async function readFrontier(
          ${direction === "page_links" ? "AND r.predicate = 'LINKS_TO'" : ""}
      ),
 ${direction === "out" ? "" : inCtes}     edges AS (
-       SELECT 'out' AS direction, dst_doc AS neighbor_doc, dst_doc AS target,
+       SELECT 'out' AS direction, dst_doc AS neighbor_doc, ${statedTarget("out_edges")} AS target,
          ${edgeColumns}
        FROM out_edges WHERE NOT ${isKey("dst_doc")}
        UNION ALL
-       SELECT 'out', ${resolvedTarget("o")}, o.dst_doc,
+       SELECT 'out', ${resolvedTarget("o")}, ${statedTarget("o")},
          o.workspace_id, o.src_doc, o.src_chunk, o.predicate,
          ${resolvedTarget("o")}, o.confidence,
          o.valid_from, o.valid_to, o.source, o.alt_text, o.observed_at
@@ -3145,7 +3149,9 @@ ${direction === "out" ? "" : inBranches}
       },
     ])
     const seen = relations.get(id)
-    const targets = [...new Set([...(seen?.targets ?? []), target])]
+    const targets = [
+      ...new Set([...(seen?.targets ?? []), ...(target ? [target] : [])]),
+    ]
     if (seen && seen.relation.confidence >= relation.confidence) {
       seen.targets = targets
       continue
@@ -3175,6 +3181,15 @@ const keyId = (workspaceId: string, target: string) =>
  */
 const optionalTarget = (alias: string) =>
   `(${alias}.predicate = 'MENTIONS' OR startsWith(${alias}.dst_doc, '${REFERENCE_TARGET_PREFIX}${LINEAR_ID_KEY_PREFIX}'))`
+
+/**
+ * The target that the relation `alias` states, or empty for a long one: a
+ * query repeats it for each source and each document of a key, and a file
+ * can state a key of any length. A mention always keeps its key, which its
+ * weight needs.
+ */
+const statedTarget = (alias: string) =>
+  `if(${alias}.predicate = 'MENTIONS' OR length(${alias}.dst_doc) <= 512, ${alias}.dst_doc, '')`
 
 /** The counts that weigh a mention of one key (`mentionConfidence`). */
 type MentionStats = {

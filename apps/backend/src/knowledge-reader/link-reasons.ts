@@ -74,7 +74,10 @@ export async function withReasons(
         ordinal: item.statedIn,
         texts: item.targets.flatMap((target) =>
           target.startsWith(REFERENCE_TARGET_PREFIX)
-            ? textsOfKey(target.slice(REFERENCE_TARGET_PREFIX.length))
+            ? textsOfKey(
+                target.slice(REFERENCE_TARGET_PREFIX.length),
+                from.path,
+              )
             : [to.path.slice(to.path.lastIndexOf("/") + 1)],
         ),
       })),
@@ -252,8 +255,10 @@ function markReferences(
  * references say nothing. The next sentence comes too when both fit.
  */
 function bestReason(lines: readonly string[], title: string): string | null {
+  if (lines.length === 0) return null
   const known = new Set([
-    ...queryWords(title),
+    // A title has no limit of its own.
+    ...queryWords(title.slice(0, 1_000)),
     ..."address addresses also close closed closes cc fix fixed fixes issue part pr pull ref refs related request resolve resolved resolves see".split(
       " ",
     ),
