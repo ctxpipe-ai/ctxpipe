@@ -45,9 +45,9 @@ export type AgentVaultAccess = {
   address: string
   /**
    * The proxy's host that sandboxes connect to, when it is not derived from the
-   * API's host: `AGENT_VAULT_SANDBOX_PROXY_HOST` (on AWS, the Agent Vault
-   * endpoint in the sandbox VPC), or an address on a test network. The port
-   * is the one Agent Vault reports.
+   * API's host: `AGENT_VAULT_SANDBOX_PROXY_HOST` (on hosted, the Agent
+   * Vault endpoint in the subnet of the agent tasks), or an address on a test
+   * network. The port is the one Agent Vault reports.
    */
   proxyHost?: string
   ownerPassword: () => Promise<string>
