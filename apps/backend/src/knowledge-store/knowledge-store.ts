@@ -362,11 +362,11 @@ export type FrontierRelation = {
    */
   statedConfidence: number
   /**
-   * The targets that the file states for the relation: a document key, or a
-   * reference key with {@link REFERENCE_TARGET_PREFIX}. A target over 512
-   * bytes is left out.
+   * The targets that the file states for a `LINKS_TO` relation: a document
+   * key, or a reference key with {@link REFERENCE_TARGET_PREFIX}. A target
+   * over 512 bytes is left out. Empty for each other relation.
    */
-  targets: string[]
+  targets: Set<string>
   neighbor: KnowledgeDocument
 }
 
@@ -630,12 +630,15 @@ export type KnowledgeStore = {
     signal: AbortSignal,
   ): Promise<Map<string, ChunkLines>>
   /**
-   * The chunks that hold one of the `texts` of a ref, in any case, not before
-   * a digit, and for a text that starts with `#` not after a name, for each of `refs`: its chunk `ordinal`, then the first
-   * others of its document, at most 20 for each ref and 300 in all. A ref
-   * with no text gives no chunk. A chunk over 16 KiB does not come: its
-   * section is at most 2,048 characters, but its headings have no limit. The read has the server limits of a search,
-   * and it stops when `signal` aborts.
+   * For each of `refs`, the chunks of its document that hold one of its
+   * `texts`. The match ignores the case. A match in a longer name or number
+   * does not count: `acme/api#31` is not in `my-acme/api#310`. The chunk
+   * `ordinal` comes first, then the others in order. There are at most 20
+   * chunks for each ref and 300 in all.
+   *
+   * A chunk over 16 KiB does not come. Its section has at most 2,048
+   * characters, but its headings have no limit. The read has the server
+   * limits of a search, and it stops when `signal` aborts.
    */
   readChunksWithText(
     scope: KnowledgeReadScope,
@@ -862,8 +865,11 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
                AND {docs:Array(String)}[n] = doc_key
                AND positionCaseInsensitive(text, {texts:Array(String)}[n]) > 0
                AND match(text, concat('(?i)',
-                 if(startsWith({texts:Array(String)}[n], '#'),
-                   '(^|[^\\\\w&./-])', ''),
+                 multiIf(startsWith({texts:Array(String)}[n], '#'),
+                     '(^|[^\\\\w&./-])',
+                   position({texts:Array(String)}[n], '/') > 0,
+                     '(^|[^\\\\w.-])',
+                   '(^|[^\\\\w])'),
                  '\\\\Q', {texts:Array(String)}[n],
                  '\\\\E([^0-9]|$)')),
              range(1, length({docs:Array(String)}) + 1)))) AS ref_index
@@ -3149,13 +3155,9 @@ ${direction === "out" ? "" : inBranches}
       },
     ])
     const seen = relations.get(id)
-    const targets = [
-      ...new Set([...(seen?.targets ?? []), ...(target ? [target] : [])]),
-    ]
-    if (seen && seen.relation.confidence >= relation.confidence) {
-      seen.targets = targets
-      continue
-    }
+    const targets = seen?.targets ?? new Set<string>()
+    if (relation.predicate === "LINKS_TO" && target) targets.add(target)
+    if (seen && seen.relation.confidence >= relation.confidence) continue
     relations.set(id, {
       targets,
       direction,
@@ -3183,13 +3185,14 @@ const optionalTarget = (alias: string) =>
   `(${alias}.predicate = 'MENTIONS' OR startsWith(${alias}.dst_doc, '${REFERENCE_TARGET_PREFIX}${LINEAR_ID_KEY_PREFIX}'))`
 
 /**
- * The target that the relation `alias` states, or empty for a long one: a
- * query repeats it for each source and each document of a key, and a file
- * can state a key of any length. A mention always keeps its key, which its
- * weight needs.
+ * The target that the relation `alias` states, when the reader needs it: the
+ * key of a mention for its weight, and the target of a link for its reason.
+ * The query repeats a target for each source and each document of a key, so
+ * a link target over 512 bytes is empty. Each other relation has an empty
+ * one, so that the many keys of one `CHANGED` relation stay one row.
  */
 const statedTarget = (alias: string) =>
-  `if(${alias}.predicate = 'MENTIONS' OR length(${alias}.dst_doc) <= 512, ${alias}.dst_doc, '')`
+  `if(${alias}.predicate = 'MENTIONS' OR (${alias}.predicate = 'LINKS_TO' AND length(${alias}.dst_doc) <= 512), ${alias}.dst_doc, '')`
 
 /** The counts that weigh a mention of one key (`mentionConfidence`). */
 type MentionStats = {

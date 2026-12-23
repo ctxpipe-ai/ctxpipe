@@ -107,7 +107,7 @@ function linkedItem(
     confidence: relation.confidence,
     relevance: 0,
     statedByItem: direction === "in",
-    targets,
+    targets: [...targets],
     statedIn: relation.srcChunk,
     // The source type of a pull request that did not merge is `open-pr`,
     // also after its close.
