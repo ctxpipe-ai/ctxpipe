@@ -324,4 +324,4 @@ Decided by the CTO, 2026-11-25.
 
 ## Amendment 2026-11-12: no Vercel ingest path (CTX-1220)
 
-Ingest shards run only on Docker and AgentCore. Both use the shard's vault in Agent Vault. The Vercel ingest provider, its firewall policy, and the backend egress proxy (`/api/v1/sandbox-egress`) are removed. The Vercel parts of this ADR above are history.
+Ingest shards run only on Docker and Nitro ([ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) replaced AgentCore). Both use the shard's vault in Agent Vault. The Vercel ingest provider, its firewall policy, and the backend egress proxy (`/api/v1/sandbox-egress`) are removed. The Vercel parts of this ADR above are history.

@@ -18,15 +18,15 @@ This ADR changes other ADRs as follows, from the start of its build:
 
 ## Context
 
-### The agent sandboxes today
+### The agent sandboxes before this ADR
 
-The hosted agent sandboxes run on AgentCore Runtime (ADR-061 decisions 14 to 18). There are three kinds:
+The hosted agent sandboxes ran on AgentCore Runtime (ADR-061 decisions 14 to 18). There were three kinds:
 
-- **Ingest shards.** Each shard of an ingest run gets one session, for at most 60 minutes.
-- **Chat conversations.** Each conversation gets one session. After 5 idle minutes, the sweep pushes the work to git and stops the session.
-- **The Workspace warm pool.** A pool session holds a clone of one Workspace and waits up to 12 minutes for a new conversation.
+- **Ingest shards.** Each shard of an ingest run got one session, for at most 60 minutes.
+- **Chat conversations.** Each conversation got one session. After 5 idle minutes, the sweep pushed the work to git and stopped the session.
+- **The Workspace warm pool.** A pool session held a clone of one Workspace and waited up to 12 minutes for a new conversation.
 
-The backend and the worker reach a session only through the AWS API: `InvokeAgentRuntimeCommand` for a command, and `InvokeAgentRuntime` to a shim in the session, which also carries each HTTP request to OpenCode. The session reaches the internet and the backend only through Agent Vault (ADR-049), with a vault of its own for each run. The vault refuses each host that no rule names. AgentCore serves the credentials of its execution role in each session (CTX-1219). Nothing in the session can close that path.
+The backend and the worker reached a session only through the AWS API: `InvokeAgentRuntimeCommand` for a command, and `InvokeAgentRuntime` to a shim in the session, which also carried each HTTP request to OpenCode. The session reached the internet and the backend only through Agent Vault (ADR-049), with a vault of its own for each run. The vault refused each host that no rule named. AgentCore served the credentials of its execution role in each session (CTX-1219). Nothing in the session could close that path.
 
 ### Production use (2026-11-15 to 2026-12-10, AgentCore metrics)
 
@@ -195,9 +195,9 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 ### 9. The image of the agent tasks
 
-- The agent image (the `agentcore` target of the chat sandbox image today) is 236 MB compressed for arm64. The start-time probe measured a refill of a pool task on the floor (an m8g.large) in about 16 s with a small image. With a 1.5 GB image, it measured 25.5 s on an m8g.xlarge. On the m8g.large, the rate below gives about 36 s for that image (an estimate). On an m8g.large, the image phase is twice as long as on an m8g.xlarge (half the EBS throughput).
+- The agent image is the `nitro` target of the chat sandbox image. The image before it, the `agentcore` target, was 236 MB compressed for arm64. The start-time probe measured a refill of a pool task on the floor (an m8g.large) in about 16 s with a small image. With a 1.5 GB image, it measured 25.5 s on an m8g.xlarge. On the m8g.large, the rate below gives about 36 s for that image (an estimate). On an m8g.large, the image phase is twice as long as on an m8g.xlarge (half the EBS throughput).
 - **The target is 120 MB compressed or less.** It moves the refill toward the 16 s of a small image, and it shortens the first pull after each deploy.
-- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image: 16 s, measured with a 58 MB image on an m8g.large. The image phase there is about 16 s for each GB, so the 236 MB image of today adds about 3 s to each refill. The replay was not run again for the 236 MB image. An earlier replay used another basis: a 4 GiB task, and refills of 14 s and 13 s for the two image sizes. It also started the refill of a waiting claim only when that claim got its task. In that replay, the claims that wait went from 18% to 17%. Their mean wait went from 62 s to 52 s. These figures are indicative only.
+- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image: 16 s, measured with a 58 MB image on an m8g.large. The image phase there is about 16 s for each GB, so the 236 MB image adds about 3 s to each refill. The replay was not run again for the 236 MB image. An earlier replay used another basis: a 4 GiB task, and refills of 14 s and 13 s for the two image sizes. It also started the refill of a waiting claim only when that claim got its task. In that replay, the claims that wait went from 18% to 17%. Their mean wait went from 62 s to 52 s. These figures are indicative only.
 - How: a final stage that copies only what runs (Node, the arm64 binaries of OpenCode and ast-grep, git, ripgrep, curl and the session agent); no npm, no apt lists, no documents; and a check of each tool that no code path uses (for example `gh`).
 - The image cut is a separate PR, after the CTO accepts this ADR, with a low priority.
 
