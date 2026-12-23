@@ -72,7 +72,7 @@ function AuthStatusMessage({ message }: { message: string }) {
  */
 export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
   const { data: session, isPending: sessionPending } = useSession()
-  const { data: authConfig } = useGetAuthConfig()
+  const { data: authConfig, isPending: configPending } = useGetAuthConfig()
   const params = useMemo(
     () =>
       typeof window === "undefined"
@@ -263,7 +263,12 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
     )
   }
 
-  if (invitationEmailQuery.isPending || !invitationEmailQuery.data) {
+  // The config says if the form needs the line with the policies.
+  if (
+    configPending ||
+    invitationEmailQuery.isPending ||
+    !invitationEmailQuery.data
+  ) {
     return <PageBodySkeleton label="Loading invitation" />
   }
 

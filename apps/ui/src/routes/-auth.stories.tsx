@@ -252,8 +252,9 @@ export const InviteAcceptAccountExists = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.type(await canvas.findByLabelText("Name"), "Member")
+    // The form and the policies show at the same time.
     await expect(
-      await canvas.findByRole("link", { name: /^Acceptable Use Policy/ }),
+      canvas.getByRole("link", { name: /^Acceptable Use Policy/ }),
     ).toBeVisible()
     await userEvent.type(canvas.getByLabelText("Password"), "password-1234")
     await userEvent.type(
@@ -425,9 +426,12 @@ export const SignUpHosted = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      await canvas.findByRole("link", { name: /^Terms/ }),
-    ).toHaveAttribute("href", "https://www.ctxpipe.ai/legal/terms")
+    await waitFor(() =>
+      expect(canvas.getByRole("link", { name: /^Terms/ })).toHaveAttribute(
+        "href",
+        "https://www.ctxpipe.ai/legal/terms",
+      ),
+    )
     await expect(
       canvas.getByRole("link", { name: /^Acceptable Use Policy/ }),
     ).toHaveAttribute("href", "https://www.ctxpipe.ai/legal/acceptable-use")
