@@ -313,15 +313,6 @@ it(
           ),
         ).toBe(table)
         expect(show(f, "refs/heads/main", table)).toBe("name,rows\nnew,2")
-        // The pull request merges the edited copies into the lowercase
-        // path, and deletes the other copy.
-        expect(pulls).toHaveLength(1)
-        const branch = pulls[0]?.head ?? ""
-        expect(branch).toMatch(/^ctxpipe\/case-duplicates-/)
-        expect(pulls[0]?.base).toBe("main")
-        expect(treePaths(f, `refs/heads/${branch}`)).toContain(billing)
-        expect(treePaths(f, `refs/heads/${branch}`)).not.toContain(billingCopy)
-        expect(show(f, `refs/heads/${branch}`, billing)).toBe(merged.trimEnd())
         // The tip of the direct commit is on the plane, with one hidden copy.
         await tipCheck(f)
         expect(await plane(f)).toEqual({
@@ -329,6 +320,18 @@ it(
           shown: [api, billingCopy, deploy].sort(),
           caseDuplicates: 1,
         })
+        // The pull request merges the edited copies into the lowercase
+        // path, and deletes the other copy. The runs of the direct commit and
+        // of the pull request work at the same time. When the commit lands
+        // first, the other run ends as stale and opens nothing, and this second
+        // tip check queues it again for the new tip.
+        const pull = pulls.at(-1)
+        const branch = pull?.head ?? ""
+        expect(branch).toMatch(/^ctxpipe\/case-duplicates-/)
+        expect(pull?.base).toBe("main")
+        expect(treePaths(f, `refs/heads/${branch}`)).toContain(billing)
+        expect(treePaths(f, `refs/heads/${branch}`)).not.toContain(billingCopy)
+        expect(show(f, `refs/heads/${branch}`, billing)).toBe(merged.trimEnd())
 
         // A person merges the pull request.
         commitOutside(f, { [billing]: merged, [billingCopy]: null }, [
