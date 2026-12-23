@@ -127,6 +127,9 @@ export function fileHistoryReader(input: {
         openings.map(({ docKey, texts }) => [docKey, texts]),
       )
       const linkedOf = linkedItemsByDocument(relations, () => "PullRequest")
+      const stateOf = new Map(
+        changes.map(({ docKey, state }) => [docKey, state]),
+      )
       const pulls = changes.flatMap((change) => {
         const document = documentOf.get(change.docKey)
         if (!document) return []
@@ -144,7 +147,13 @@ export function fileHistoryReader(input: {
                 const repository = githubMirrorRepository(item.path)
                 return !repository || linkedRepositories.has(repository)
               }),
-            ).slice(0, 5),
+            )
+              .slice(0, 5)
+              // The page has the exact state of its own pull requests.
+              .map((item) => ({
+                ...item,
+                state: stateOf.get(item.docKey) ?? item.state,
+              })),
           },
         ]
       })

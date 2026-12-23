@@ -42,6 +42,9 @@ export type LinkingUnit = {
 /** The most characters of a reason. */
 const REASON_CHARACTERS = 200
 
+/** The time to look for sentences in one call: the parse blocks the process. */
+const PARSE_MS = 150
+
 /** A private character on each side of a reference or a URL in a text. */
 const EDGE = "\uE000"
 
@@ -51,7 +54,7 @@ const HERE = "\uE001"
 /**
  * The linked items of each of `units`, each with its reason when a text says
  * one. The reasons are an extra: a read that fails or takes more than 1 s
- * gives the items without them.
+ * gives the items without them, and so does the end of {@link PARSE_MS}.
  */
 export async function withReasons(
   scope: KnowledgeReadScope,
@@ -71,6 +74,7 @@ export async function withReasons(
       links.map(({ workspaceId, item, from, to }) => ({
         workspaceId,
         docKey: from.docKey,
+        ordinal: item.statedIn,
         texts: item.targets.flatMap((target) =>
           target.startsWith(REFERENCE_TARGET_PREFIX)
             ? textsOfKey(target.slice(REFERENCE_TARGET_PREFIX.length))
@@ -85,27 +89,32 @@ export async function withReasons(
       errorType: readErrorType(error),
     })
   }
-  // Two links of one record often read the same chunk.
-  const parsed = new Map<string, Node>()
-  const parse = (section: string) => {
-    const root = parsed.get(section) ?? fromMarkdown(section)
-    parsed.set(section, root)
-    return root
-  }
+  const end = performance.now() + PARSE_MS
   const items = links.map(({ workspaceId, item, from, to }, index) => {
     const targets = new Set(item.targets)
-    const reason = bestReason(
-      (chunks[index] ?? []).flatMap((text) =>
-        linesOf(parse(chunkSection(text, from.title)), {
-          path: from.path,
-          isTarget: (reference) =>
-            targetsOf(workspaceId, from.path, reference).some((target) =>
-              targets.has(target),
-            ),
-        }),
-      ),
-      to.title ?? "",
-    )
+    const source: Source = {
+      path: from.path,
+      isTarget: (reference) =>
+        targetsOf(workspaceId, from.path, reference).some((target) =>
+          targets.has(target),
+        ),
+    }
+    const lines: string[] = []
+    for (const text of chunks[index] ?? []) {
+      if (performance.now() > end) break
+      try {
+        lines.push(
+          ...linesOf(fromMarkdown(chunkSection(text, from.title)), source),
+        )
+      } catch (error) {
+        // Text that is nested too deep for the parser: it gives no sentence.
+        log.warn({
+          step: "mcp.link_reason_parse_failed",
+          errorType: readErrorType(error),
+        })
+      }
+    }
+    const reason = bestReason(lines, to.title ?? "")
     return reason ? { ...item, reason } : item
   })
   let first = 0
@@ -152,7 +161,7 @@ type Node = { type: string; value?: unknown; url?: unknown; children?: Node[] }
  * code block, image and HTML. {@link EDGE} is around each reference and URL,
  * and {@link HERE} is before each one that names the item. A line of 50
  * characters or more that does not end a sentence is wrapped text, so it
- * goes on in the next line.
+ * goes on in the next line. Only the lines that name the item come.
  */
 function linesOf(node: Node, source: Source): string[] {
   if (node.type !== "paragraph" && node.type !== "heading")
@@ -165,7 +174,7 @@ function linesOf(node: Node, source: Source): string[] {
     else lines.push(line)
     open = line.length >= 50 && !/[.!?:]$/.test(line)
   }
-  return lines
+  return lines.filter((line) => line.includes(HERE))
 }
 
 /** The text of an inline node. In the label of a link, no text names the item. */
@@ -253,7 +262,6 @@ function bestReason(lines: readonly string[], title: string): string | null {
   let best: string | null = null
   let most = 0
   for (const line of lines) {
-    if (!line.includes(HERE)) continue
     const sentences = Array.from(
       new Intl.Segmenter("en", { granularity: "sentence" }).segment(line),
       ({ segment }) => segment.trim(),

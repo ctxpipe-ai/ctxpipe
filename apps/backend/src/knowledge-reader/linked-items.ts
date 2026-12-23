@@ -33,8 +33,14 @@ export type LinkedItem = {
   statedByItem: boolean
   /** How the file that states the link names the other one (`targets` of the relation). */
   targets: string[]
-  /** The state of a mirrored pull request. */
-  state?: "merged" | "not merged"
+  /** The chunk of that file that states the link. */
+  statedIn: number
+  /**
+   * The state of a GitHub item. `not merged`: a pull request that is open, or
+   * closed without a merge. The relations do not say which one, and they do
+   * not have the state of an issue: a caller that knows it sets it.
+   */
+  state?: "merged" | "not merged" | "open" | "closed"
   /** The sentence that makes the link (`withReasons`). */
   reason?: string
 }
@@ -102,6 +108,7 @@ function linkedItem(
     relevance: 0,
     statedByItem: direction === "in",
     targets,
+    statedIn: relation.srcChunk,
     // The source type of a pull request that did not merge is `open-pr`,
     // also after its close.
     ...(neighbor.sourceType === "merged-pr"

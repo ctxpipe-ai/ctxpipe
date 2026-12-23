@@ -451,7 +451,7 @@ function unknownRef(ref: string, notices: KnowledgeNotice[]): McpToolError {
 /**
  * `files` with the reasons of the linked items of each unit that is read
  * from its body: a later page shows no linked items. All units share one
- * read.
+ * read. A linked item that is one of `files` also has its exact state.
  */
 async function withLinkReasons(
   files: readonly LoadedFile[],
@@ -462,9 +462,22 @@ async function withLinkReasons(
   )
   const [one] = shown
   if (!one) return [...files]
+  const known = z.enum(["merged", "open", "closed"])
+  const stateOf = new Map(
+    files.map((file) => [
+      file.linking?.unit.docKey,
+      known.safeParse(file.frontMatter?.state).data,
+    ]),
+  )
   const linked = await withReasons(
     one.scope,
-    shown.map(({ unit }) => unit),
+    shown.map(({ unit }) => ({
+      ...unit,
+      linked: unit.linked.map((item) => ({
+        ...item,
+        state: stateOf.get(item.docKey) ?? item.state,
+      })),
+    })),
   )
   return files.map((file) => {
     const items = file.linking && linked[shown.indexOf(file.linking)]
@@ -614,9 +627,11 @@ export async function readFileByRef(
     READ_DEADLINE_MS,
   )
   if (loaded?.status !== "fulfilled") throw loaded?.reason
-  const [file = loaded.value] = reasons
-    ? await withLinkReasons([loaded.value], input.startLine)
-    : []
+  let file = loaded.value
+  if (reasons) {
+    const [withReason] = await withLinkReasons([file], input.startLine)
+    if (withReason) file = withReason
+  }
   return pageOfFile(file, input, READ_BUDGET)
 }
 

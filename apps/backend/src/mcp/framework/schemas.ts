@@ -102,10 +102,10 @@ export const linkedSchema = z
           "How the item relates: closed by, closes, links to, linked from, or another relation.",
         ),
       state: z
-        .enum(["merged", "not merged"])
+        .enum(["merged", "not merged", "open", "closed"])
         .optional()
         .describe(
-          "The state of a pull request. not merged: open, or closed without a merge.",
+          "The state of a GitHub pull request or issue, when it is known. not merged: a pull request that is open, or closed without a merge.",
         ),
       reason: z
         .string()

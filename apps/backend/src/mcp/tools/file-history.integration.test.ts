@@ -294,6 +294,7 @@ describe("file_history through the MCP client", () => {
       }),
       ...pull("acme/shop", 18, {
         title: "Read the limit from the plan",
+        body: "It takes over from #12, which we dropped.",
         state: "open",
         files: modified(LIMITS),
       }),
@@ -443,9 +444,32 @@ describe("file_history through the MCP client", () => {
       },
     ])
     // Pull request 12 links to acme/private, and acme/private links to 10.
+    // A pull request of the same page has its exact state.
+    const takesOver = {
+      reason: "It takes over from #12, which we dropped.",
+    }
     expect(
-      pullRequests.find(({ ref }) => ref.includes("/12--")),
-    ).not.toHaveProperty("linked")
+      pullRequests.find(({ ref }) => ref.includes("/12--"))?.linked,
+    ).toEqual([
+      {
+        ref: refOf("acme/shop", 18),
+        title: "Read the limit from the plan",
+        relation: "linked from",
+        state: "open",
+        ...takesOver,
+      },
+    ])
+    expect(
+      pullRequests.find(({ ref }) => ref.includes("/18--"))?.linked,
+    ).toEqual([
+      {
+        ref: refOf("acme/shop", 12),
+        title: "Remove the limit",
+        relation: "links to",
+        state: "closed",
+        ...takesOver,
+      },
+    ])
     // A pull request with no description has no passage.
     const rename = pullRequests.find(({ ref }) => ref.includes("/5--"))
     expect(rename).not.toHaveProperty("passage")

@@ -7,6 +7,7 @@ import {
   extractUrls,
   githubIssueOrPullDedupKey,
   issueDedupKey,
+  LINEAR_ID_KEY_PREFIX,
   linearIdDedupKey,
   linearWorkspaceOfUrl,
   normalizeLinearIdentifier,
@@ -234,8 +235,7 @@ function proseOf(text: string): string {
 }
 
 /**
- * The GitHub cross-references of a text with no URLs, as `[text, key]`
- * (CTX-1900): `owner/repo#N` in each file, and `#N` and `GH-N` in a file of
+ * The GitHub cross-references of a text with no URLs (CTX-1900): `owner/repo#N` in each file, and `#N` and `GH-N` in a file of
  * a repository (`owner/repo`). A file with no repository, for example a
  * chat thread, cannot say which repository a bare `#N` names. The key is the
  * key of the URL of the item, so a reference and the URL give one link. Code
@@ -245,11 +245,9 @@ function proseOf(text: string): string {
 function githubReferences(
   text: string,
   repository: string | null,
-): [string, string][] {
+): TextReference[] {
   if (!/#[1-9]|GH-[1-9]/.test(text)) return []
-  return githubReferencesOf(proseOf(text), repository).map(
-    ({ text: reference, key }) => [reference, key],
-  )
+  return githubReferencesOf(proseOf(text), repository)
 }
 
 /** A reference in a text that is no URL and no link. */
@@ -308,9 +306,12 @@ export function textReferences(prose: string, path: string): TextReference[] {
 
 /**
  * Texts of which each reference to `key` in a body holds one, in any case.
- * They find the chunks to look in, and other chunks can hold them too.
+ * They find the chunks to look in, and other chunks can hold them too. The
+ * keys that only the front matter names have none.
  */
 export function textsOfKey(key: string): string[] {
+  if (key.startsWith("changed:") || key.startsWith(LINEAR_ID_KEY_PREFIX))
+    return []
   const number = /^ghn:.*#(\d+)$/.exec(key)?.[1]
   if (number) return [`#${number}`, `/${number}`, `GH-${number}`]
   // A permalink of a reply names the time of its thread in `thread_ts`.
@@ -591,7 +592,7 @@ export function fileReferences(input: {
         ? attributes.repository
         : githubRepositoryOfPath(path)
       : null
-  for (const [reference, key] of githubReferences(text, repository))
+  for (const { text: reference, key } of githubReferences(text, repository))
     linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it

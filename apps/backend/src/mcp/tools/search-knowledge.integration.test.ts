@@ -641,6 +641,12 @@ Fixes #32.`,
       `${Array.from({ length: 25 }, (_, i) => `## Part ${i}\n\nThis is about acme/api#310.`).join("\n\n")}\n\n## End\n\nThe limit waits for acme/api#31.`,
       "The limit waits for acme/api#31.",
     ],
+    [
+      "an item after 25 chunks with its number in a path",
+      githubItem("acme/api", 31, "Target"),
+      `${Array.from({ length: 25 }, (_, i) => `## Part ${i}\n\nThis is a path: builds/31.`).join("\n\n")}\n\n## End\n\nThe limit waits for acme/api#31.`,
+      "The limit waits for acme/api#31.",
+    ],
   ])("finds the reason for %s", async (_, target, body, reason) => {
     await seedPlaneFiles(workspaceId, {
       ...target,
@@ -655,17 +661,30 @@ Fixes #32.`,
   it("reads hostile text in the time of a search", async () => {
     await seedPlaneFiles(workspaceId, {
       ...githubItem("acme/api", 31, "Target"),
-      "docs/source.md": `# Source\n\n${["[](", "<!--", "![", "**a*", "<a ", "`"]
+      "docs/source.md": `# Source\n\n${[
+        "[](",
+        "<!--",
+        "![",
+        "**a*",
+        "<a ",
+        "`",
+        ">",
+        "- ",
+      ]
         .flatMap((part) =>
           Array.from(
             { length: 5 },
             (_, i) =>
-              `## Part ${part.length}${i}\n\nlimit acme/api#31 ${part.repeat(2_000 / part.length)}`,
+              `## Part ${i}\n\n${i % 2 ? "limit acme/api#31 " : ""}${part.repeat(1_900 / part.length)} limit acme/api#31`,
           ),
         )
         .join("\n\n")}\n`,
     })
-    await linkedOf("docs/source.md", "limit")
+    expect(
+      (await linkedOf("docs/source.md", "limit")).has(
+        "github/issues/acme/api/31.md",
+      ),
+    ).toBe(true)
     const started = performance.now()
     await linkedOf("docs/source.md", "limit")
     expect(performance.now() - started).toBeLessThan(2_000)
