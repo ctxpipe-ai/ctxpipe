@@ -1,4 +1,11 @@
 {
   "title": "Deploy",
-  "pages": ["docker", "aws", "aws-network", "aws-reference", "aws-operations"]
+  "pages": [
+    "docker",
+    "aws",
+    "aws-agent",
+    "aws-network",
+    "aws-reference",
+    "aws-operations"
+  ]
 }
