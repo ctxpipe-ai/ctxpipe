@@ -33,6 +33,7 @@ export const changelog = defineCollections({
     // YAML reads an unquoted 2026-12-10 as a Date.
     date: z.coerce.date(),
     summary: z.string(),
+    edition: z.enum(["weekly", "retrospective", "major"]).default("weekly"),
     image: z.string().optional(),
     draft: z.boolean().default(false),
   }),

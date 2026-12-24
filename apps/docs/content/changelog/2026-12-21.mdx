@@ -1,0 +1,38 @@
+---
+title: What should an agent remember?
+date: 2026-12-21
+edition: retrospective
+summary: We started with code search. Then we needed to find the decision behind a change and keep it for the next person. These seven moments shaped ctxpipe in 2026.
+---
+
+We started this changelog in December. The dates below mark the work in our repository. Package releases have their own version numbers.
+
+## February and March · Find the code from your editor
+
+Where does this request go after it leaves the browser? In February we [started work on code search](https://github.com/ctxpipe-ai/ctxpipe/commit/f028abdca17cf5ef5590a5efb9c32eacc476ddd6) to help answer questions like that. In March we [added MCP](https://github.com/ctxpipe-ai/ctxpipe/pull/4) so an agent could ask from the editor where you already worked.
+
+## April · Follow a connection
+
+A list of matches made it hard to see how two results fit together. We [added a graph view](https://github.com/ctxpipe-ai/ctxpipe/pull/112). You could start at one result and follow a connection to the next.
+
+## May · Read the design behind the code
+
+A function can show you how a retry works. A design page can explain why the team chose that limit. We added support for [Confluence](https://github.com/ctxpipe-ai/ctxpipe/pull/132) so teams could bring that explanation into the same search.
+
+## June · Keep a correction for the next session
+
+“Use the test database for this suite” is useful long after a chat ends. On June 3, we released [ctxpipe CLI 0.2.0](https://www.npmjs.com/package/ctxpipe/v/0.2.0). It let you keep project knowledge in local files. You could open a file to check what your agent would read next time.
+
+## August · Save the thread where you decided
+
+Some decisions never reach a design page. We added connectors for [Linear](https://github.com/ctxpipe-ai/ctxpipe/pull/271) and [Notion](https://github.com/ctxpipe-ai/ctxpipe/pull/153). For [Slack](https://github.com/ctxpipe-ai/ctxpipe/pull/267) we chose a smaller unit. [Mention the bot in a thread](/docs/connections/source-connectors/slack) to save the exchange that explains a decision.
+
+## September · Catch the rule you forgot to commit
+
+A correction on one laptop helps one person. We released [CLI 0.5.0](https://www.npmjs.com/package/ctxpipe/v/0.5.0) on September 24. With that release, `ctxpipe memory status` started to list uncommitted memory files. You could include the rule in the same review as the code that needed it.
+
+## December · Keep the reason a check failed
+
+A bot can post a table with hundreds of rows when only one result changed. In December we [changed how we index pull request comments](https://github.com/ctxpipe-ai/ctxpipe/pull/1503). The shorter copy keeps the failure and a link to the original report.
+
+[Try a question in your agent](/docs/mcp/use-from-your-agent) or [see how a correction becomes a project rule](/docs/local-memory/capture).

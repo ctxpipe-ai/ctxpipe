@@ -49,7 +49,7 @@ export function GET() {
       ? [
           "## Changelog",
           "",
-          `- [Changelog](${docsOrigin}/changelog): what shipped, week by week ([RSS](${docsOrigin}/changelog/rss.xml))`,
+          `- [Changelog](${docsOrigin}/changelog): releases, weekly changes and project history ([RSS](${docsOrigin}/changelog/rss.xml))`,
           ...changelogEntries.map(
             (entry) =>
               `- [${entry.isoDate}: ${entry.title}](${docsOrigin}${entry.url}): ${entry.summary}`,

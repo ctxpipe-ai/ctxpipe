@@ -80,17 +80,34 @@ type MdxBody = ComponentType<{
 
 function ChangelogItem({
   entry,
+  latest,
   headingLevel,
 }: {
   entry: ChangelogEntry
+  latest: boolean
   headingLevel: "h1" | "h2"
 }) {
   const Body = entry.body as MdxBody
   const Heading = headingLevel
+  const content = (
+    <Body
+      components={{
+        a: defaultMdxComponents.a,
+        pre: defaultMdxComponents.pre,
+        section: KindSection,
+      }}
+    />
+  )
+  const story = <div className="prose changelog-story">{content}</div>
   return (
-    <li className="changelog-item">
+    <li className="changelog-item" data-edition={entry.edition}>
       <span aria-hidden className="changelog-dot" />
       <div className="changelog-date">
+        {entry.edition !== "weekly" && (
+          <span className="changelog-edition">
+            {entry.edition === "major" ? "Major release" : "Retrospective"}
+          </span>
+        )}
         <time dateTime={entry.isoDate}>{formatChangelogDate(entry)}</time>
         {entry.draft ? <span className="changelog-draft">Draft</span> : null}
       </div>
@@ -108,13 +125,18 @@ function ChangelogItem({
         {entry.image ? (
           <img src={entry.image} alt="" className="changelog-entry-image" />
         ) : null}
-        <Body
-          components={{
-            a: defaultMdxComponents.a,
-            pre: defaultMdxComponents.pre,
-            section: KindSection,
-          }}
-        />
+        {entry.edition === "retrospective" && headingLevel === "h2" ? (
+          <details className="changelog-history" open={latest}>
+            <summary>
+              Read the story <ChevronDown className="changelog-chevron" />
+            </summary>
+            {story}
+          </details>
+        ) : entry.edition === "weekly" ? (
+          content
+        ) : (
+          story
+        )}
       </article>
     </li>
   )
@@ -134,9 +156,10 @@ export function ChangelogTimeline({
 }) {
   return (
     <ol className="changelog-timeline">
-      {entries.map((entry) => (
+      {entries.map((entry, index) => (
         <ChangelogItem
           key={entry.isoDate}
+          latest={index === 0}
           entry={entry}
           headingLevel={headingLevel}
         />
