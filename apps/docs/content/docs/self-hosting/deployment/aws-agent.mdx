@@ -50,7 +50,7 @@ Give `--json` to each command. The command prints progress on stderr, and one JS
 
 For each check:
 
-- `fix.command`: the command of the fix. You run it only for a `fail` or `warn` check, and only when it does not sign in, ask for a key, or delete a resource. Else the user runs it in a terminal of their own.
+- `fix.command`: the command of the fix. You run it only for a `fail` or `warn` check, and only when it does not sign in, ask for a key, delete a resource, or change a stack (never the fix of `stack.state`). Else the user runs it in a terminal of their own.
 - `fix.say`: the words to tell the user. Give them as they are.
 - `fix.url`: the page where the user does the step.
 - `fix.byDeploy: true`: `aws deploy` does this fix after the approval. Do nothing now.
@@ -87,7 +87,7 @@ npx --ignore-scripts ctxpipe@latest aws init --domain ctxpipe.example.com --admi
 npx --ignore-scripts ctxpipe@latest aws doctor --dir ctxpipe-aws --json
 ```
 
-Now it runs each check. When the `detail` of `stack.state` says that a deploy updates a stack, stop: this page makes a new install. Give the user the [upgrade guide](/docs/self-hosting/deployment/aws-operations#upgrade-an-existing-stack), or ask for another `--stack-name`. Fix each `fail` and send each `needs_person` to the user, then run it again until the exit code is `0`. The result holds `monthlyCostUsd`: the cost of the size. Ask the user to approve the deploy at that cost.
+Now it runs each check. This page makes a new install: go on only when `stack.state` is `pass` and its `detail` says that there is no stack of that name yet. Else stop. Give the user the [upgrade guide](/docs/self-hosting/deployment/aws-operations#upgrade-an-existing-stack), or ask for another `--stack-name`. Fix each `fail` and send each `needs_person` to the user, then run it again until the exit code is `0`. The result holds `monthlyCostUsd`: the cost of the size. Ask the user to approve the deploy at that cost.
 
 ### 4. `deploy`, after the approval
 
@@ -137,7 +137,7 @@ It checks the stack (`stack.status`), the ECS services (`ecs.services`), the kno
 | `dns.zone` (`fail`) | More than one public hosted zone has the name, or the zone lookup failed | Give the user `fix.say`, then run `init` again |
 | `dns.record` | A record is at the domain already | Ask for another domain, or the user removes the record |
 | `network.vpc` (`fail`) | The VPC or its subnets cannot hold ctxpipe, or the zone of a new VPC has no agent instance type | Give the user `fix.say`: another VPC, another region, or a new VPC. Then run `init` again with the answer |
-| `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Give the user `fix.say`, and the `fix.command` when there is one. For `ROLLBACK_COMPLETE`, the user checks that it is the failed ctxpipe stack and deletes it in a terminal of their own. For `DELETE_FAILED`, the user removes the resource that blocks the delete (see the stack events), then deletes the stack again |
+| `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Give the user `fix.say`, and the `fix.command` when there is one: the user runs it. For `ROLLBACK_COMPLETE`, the user checks that it is the failed ctxpipe stack and deletes it in a terminal of their own. For `DELETE_FAILED`, the user removes the resource that blocks the delete (see the stack events), then deletes the stack again |
 | `ses.identity` | Another stack owns the SES identity of the sender domain | The user removes that identity, or chooses another domain |
 | `bedrock.models` (`fail`) | The region does not serve a model of the stack | Use `us-east-1`, or a newer `@ctxpipe/aws-cdk` (see `aurora.version`) |
 | `aurora.version` | The region no longer offers the pinned Aurora version | Run the `fix.command` in the app folder. It installs a newer `@ctxpipe/aws-cdk` with `npm install --ignore-scripts --save-exact`: never drop `--ignore-scripts` |
