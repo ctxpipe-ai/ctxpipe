@@ -46,18 +46,13 @@ function questionsTable(): MdastNode {
   }
 }
 
-/** Replaces each `<AwsAllowedQuestions />` with the table of questions.json. */
+/** Replaces each top-level `<AwsAllowedQuestions />` with the table of questions.json. */
 export function remarkAwsQuestions() {
-  const replace = (node: MdastNode) => {
-    if (!node.children) return
-    node.children = node.children.map((child) =>
+  return (tree: MdastNode) => {
+    tree.children = tree.children?.map((child) =>
       child.type === "mdxJsxFlowElement" && child.name === "AwsAllowedQuestions"
         ? questionsTable()
         : child,
     )
-    node.children.forEach(replace)
-  }
-  return (tree: MdastNode) => {
-    replace(tree)
   }
 }

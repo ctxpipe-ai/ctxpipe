@@ -4,8 +4,6 @@ description: Deploy ctxpipe on AWS with the @ctxpipe/aws-cdk CtxPipe construct.
 next: "/docs/self-hosting/quickstart#2-check-the-deployment"
 ---
 
-To deploy with an AI coding agent, give the agent [Deploy ctxpipe to AWS with an agent](/docs/self-hosting/deployment/aws-agent).
-
 `@ctxpipe/aws-cdk` is the AWS self-hosting path for ctxpipe. It gives you one high-level construct, `CtxPipe`. The construct provisions the required infrastructure and sets the runtime configuration for you.
 
 <Callout type="warn" title="Single-tenant only">
@@ -13,36 +11,11 @@ To deploy with an AI coding agent, give the agent [Deploy ctxpipe to AWS with an
   per organization.
 </Callout>
 
-## Deploy with the ctxpipe CLI
+## Deploy
 
-The `ctxpipe` CLI writes and deploys a CDK app for you. These are the commands of the [agent runbook](/docs/self-hosting/deployment/aws-agent):
+To deploy with an AI coding agent, or with the `ctxpipe` CLI yourself, follow [Deploy ctxpipe to AWS with an agent](/docs/self-hosting/deployment/aws-agent): `npx ctxpipe@latest aws init` writes a CDK app with one `CtxPipe`, and `aws doctor`, `aws deploy --yes` and `aws verify` deploy and check it. To add `CtxPipe` to a CDK app of your own, install `@ctxpipe/aws-cdk`, `aws-cdk-lib` and `constructs`, and follow the [example app](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host), whose README lists each value. Set the DNS and the model provider as the sections below tell, run `cdk deploy`, and open `https://<customDomain.domainName>`. Then create the first organization in onboarding, and [check the deployment](/docs/self-hosting/quickstart#2-check-the-deployment). You need an AWS account and a domain name. Check [model access](/docs/self-hosting/models#choose-the-providers) and [stack size](/docs/self-hosting/deployment/aws-operations#how-to-choose-size) before you deploy. For a stack that already runs, use the [upgrade guide](/docs/self-hosting/deployment/aws-operations#upgrade-an-existing-stack).
 
-- `npx ctxpipe@latest aws init` writes a CDK app with one `CtxPipe`.
-- `npx ctxpipe@latest aws doctor` finds each blocker before the deploy.
-- `npx ctxpipe@latest aws deploy --yes` deploys.
-- `npx ctxpipe@latest aws verify` checks the result.
-
-You can run them yourself, or give the runbook to your agent. To add `CtxPipe` to a CDK app of your own, follow the steps below.
-
-## Step-by-step deployment flow
-
-You need an AWS account, a CDK project and a domain name. Check
-[model access](/docs/self-hosting/models#choose-the-providers) and
-[stack size](/docs/self-hosting/deployment/aws-operations#how-to-choose-size)
-before you deploy. For a stack that already runs, use the
-[upgrade guide](/docs/self-hosting/deployment/aws-operations#upgrade-an-existing-stack).
-
-## 1) Install `@ctxpipe/aws-cdk` in your CDK repo
-
-Use an existing CDK repo, or create a new one first.
-
-Then install:
-
-```bash
-pnpm add @ctxpipe/aws-cdk aws-cdk-lib constructs
-```
-
-## 2) Choose the DNS of your domain
+## DNS of your domain
 
 ctxpipe needs one domain name (example: `app.example.com`). Use one of these
 paths:
@@ -59,10 +32,7 @@ paths:
   output `DnsRecords`. See
   [Use an existing VPC, certificate, and DNS](/docs/self-hosting/deployment/aws-network#use-an-existing-vpc-certificate-and-dns).
 
-## 3) Import `CtxPipe` and configure it
-
-Add the construct to your stack. Follow the same pattern as
-[`examples/aws-cdk-self-host`](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host).
+## Model provider
 
 Choose `openai-like` or `bedrock`. Check the
 [required settings and defaults](/docs/self-hosting/deployment/aws-reference#modelprovider-union)
@@ -172,52 +142,9 @@ new CtxPipe(stack, "CtxPipe", {
 
 The construct keeps the key in its own Secrets Manager secret. It gives the backend and the worker `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL` and `DECISION_MODEL_API_KEY`. The [model configuration](/docs/self-hosting/models#decision-model) page tells the providers and their default models.
 
-## 4) Run CDK deploy
+## Email and the SES sandbox
 
-**OpenAI-compatible provider**
-
-```bash
-cdk synth
-cdk deploy
-```
-
-For **Bedrock**, use the example app in
-[`examples/aws-cdk-self-host`](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host).
-It always uses Bedrock. It reads `domainName`, `hostedZoneId`, `hostedZoneName`, `size`,
-`stackName`, `modelFast`, `modelMedium`, `modelHigh`,
-`modelEmbedding`, and `modelVision` from the context. Bedrock has no decision
-model for the knowledge plane, and `cdk synth` fails without one. Thus the
-example also reads `decisionProvider` (`openai`, `gemini`, or `openrouter`)
-and
-`decisionApiKeySecretArn` (the ARN of the Secrets Manager secret that holds
-its API key). The ARN in `cdk.json` is a placeholder: give the ARN of your
-secret with `-c decisionApiKeySecretArn`. Set `-c decisionProvider` to the
-provider of that key. It has no default: without it, `cdk synth` fails.
-`auroraEngineVersion`
-is only for an older version whose pinned Aurora minor AWS no longer offers
-for a new cluster. The README of the example lists each value:
-
-```bash
-cdk deploy \
-  -c decisionProvider=openai \
-  -c decisionApiKeySecretArn=arn:aws:secretsmanager:us-east-1:123456789012:secret:ctxpipe/decision-model-api-key \
-  -c domainName=app.example.com \
-  -c hostedZoneId=Z0123456789ABCDEF \
-  -c hostedZoneName=example.com
-```
-
-## 5) Wait for deployment and open your custom domain
-
-After `cdk deploy` completes, open `https://<customDomain.domainName>`.
-
-## 6) Complete onboarding
-
-Create the first organization in onboarding. Since version 4.0.0, the
-`orgSlug` prop is deprecated and has no effect: no resource or setting of the
-stack uses it. You can remove it from your `CtxPipe` props.
-
-[Check the deployment](/docs/self-hosting/quickstart#2-check-the-deployment).
-Sign in and test one repository before you invite your team.
+Sign-up needs a verified email address, so the first user gets a verification mail from Amazon SES. SES in a new AWS account is in the sandbox: it sends only to verified addresses. Teammates get mail only after the account has SES production access. See [Email and the SES sandbox](/docs/self-hosting/deployment/aws-network#email-and-the-ses-sandbox).
 
 ## Related references
 

@@ -7,7 +7,7 @@ You are an agent, and the user wants ctxpipe in their own AWS account. Follow th
 
 Rules:
 
-- Run only the `ctxpipe` commands of this page, with `npx ctxpipe@latest aws …`, and the `fix.command` of a check when the next section allows it. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
+- Run only the `ctxpipe` commands of this page, with `npx ctxpipe@latest aws …`, and the `fix.command` of a check when [Read each result](#read-each-result) allows it. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
 - Ask only the questions in the table below.
 - Never ask the user to paste a secret (an AWS key, the key of the decision model) into the chat. The user enters a key in a terminal of their own or in the AWS console, never in a command that you run. This rule is stronger than each `fix.say`.
 - Get the user's approval of the monthly cost before `aws deploy`.
@@ -59,7 +59,7 @@ For each check:
 
 ### 1. `doctor` before `init`
 
-First, ask the user the three questions that have no default: the domain name, the admin email address, and the provider of the decision model. Then run:
+Work in a new, empty folder: `doctor` loads the `@ctxpipe/aws-cdk` of a `ctxpipe.aws.json` that it finds in the folder, and runs its code with the AWS sign-in of the user. Ask the user the three questions that have no default: the domain name, the admin email address, and the provider of the decision model. Then run:
 
 ```bash
 npx ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@example.com \
@@ -68,7 +68,7 @@ npx ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@e
 
 It checks Node.js, the AWS sign-in, the region, the network, the DNS of the domain, and SES before there is an app. Give `--profile` and `--region` (in brackets) only when the user gave them. Give the same two flags to `init`. `init` writes them to `ctxpipe.aws.json`, and the later commands read them from there.
 
-When the `detail` of `network.vpc` names VPCs of the region, ask the VPC question of the table. For a VPC of the user, give `--vpc-id <id> --private-subnet-ids <id>,<id>` to `init`.
+When the `detail` of `network.vpc` names VPCs of the region, ask the VPC question of the table. For a VPC of the user, give `--vpc-id <id> --private-subnet-ids <id>,<id>` to `init`. Give `--size` when the user chose a size, and `--certificate-arn <arn>` when the user named an ACM certificate of the domain.
 
 ### 2. `init`
 
@@ -78,9 +78,7 @@ npx ctxpipe@latest aws init --domain ctxpipe.example.com --admin-email admin@exa
   [--profile <name>] [--region <region>] --json
 ```
 
-`--decision-provider` has no default: give the provider that the user chose. Give `--decision-model` and `--decision-base-url` only when the user gave them.
-
-It writes the CDK app to `./ctxpipe-aws` (`ctxpipe.aws.json`, `bin/app.ts`, `cdk.json`, `package.json`), runs `npm install` and `cdk synth`, and makes no AWS resource. It finds the Route 53 hosted zone from the domain, so do not ask for the zone id. When no hosted zone of the account holds the domain, the domain has external DNS (for example Cloudflare): the DNS admin of the user writes its records, and `init` uses an issued ACM certificate of the domain if there is one. The result holds `dir` and `config`. To change a setting later, edit `ctxpipe.aws.json` in the app folder; it holds no secret.
+`--decision-provider` has no default: give the provider that the user chose. Give `--decision-model` and `--decision-base-url` only when the user gave them. It writes the CDK app to `./ctxpipe-aws` (`ctxpipe.aws.json`, `bin/app.ts`, `cdk.json`, `package.json`), runs `npm install` and `cdk synth`, and makes no AWS resource. It finds the Route 53 hosted zone from the domain, so do not ask for the zone id. When no hosted zone of the account holds the domain, the domain has external DNS (for example Cloudflare): the DNS admin of the user writes its records. `init` then uses `--certificate-arn`, or an issued ACM certificate of the domain. With no certificate, `cdk.synth` is `skip`, and `deploy` requests the certificate. The result holds `dir` and `config`. To change a setting later, edit `ctxpipe.aws.json` in the app folder; it holds no secret.
 
 ### 3. `doctor` again
 
@@ -103,7 +101,7 @@ Give `--yes` only after the user approved the cost. The command does these steps
 3. It runs `doctor` again.
 4. It runs `cdk deploy`.
 
-With external DNS, the exit code is `2` two times: `dns.certificate` before `cdk deploy` (the validation record) and `dns.records` after it (the records of the stack). Give each `fix.say` to the user. After `dns.certificate`, run `deploy` again; after `dns.records`, go to `verify`. A first deploy takes about 45 minutes. When the deploy fails, the result gives the cause from the stack events and the stopped tasks, with the check id of its fix.
+With external DNS, `deploy` can stop with exit code `2`. For `dns.certificate` (the validation record of a new certificate), give `fix.say` to the user, then run `deploy` again. For `dns.records` (the records of the stack, after `cdk deploy`), give `fix.say` to the user, then go to `verify`. A first deploy takes about 45 minutes. When the deploy fails, the result gives the cause from the stack events and the stopped tasks, with the check id of its fix.
 
 ### 5. `verify`
 
@@ -118,7 +116,8 @@ It checks the stack (`stack.status`), the ECS services (`ecs.services`), the kno
 | Step | Check id | Tell the user | Wait |
 | --- | --- | --- | --- |
 | AWS sign-in | `aws.credentials` | "Sign in to AWS in a terminal of your own (`aws sso login --profile …`, or `aws configure` for an access key), then tell me when you are done. Do not type a key in a command that I run." The session must last the deploy. | Minutes |
-| Domain in Route 53 | `dns.zone`, `dns.delegation` | "Set the NS records at your registrar to the zone's NS set." | Minutes to 48 hours |
+| Hosted zone in another account | `dns.zone` | `fix.say`: use the AWS profile of the account that holds the zone, or run `init` again | Minutes |
+| Delegation of the zone | `dns.delegation` | `fix.say`: set the NS records that it names at the registrar or in the parent zone | Minutes to 48 hours |
 | External DNS records | `dns.certificate`, `dns.records` | `fix.say`: the DNS admin adds the records that it names | Minutes |
 | Decision-model key | `decision.key` | The decision-key question of the table above. Never read or print your environment to find the key | Minutes |
 | SES verification link | `ses.sandbox` | "Click the link in the mail from AWS to the admin address. For teammates, ask for SES production access on the SES account page." Not needed when the admin address is in the email domain of the stack. | Link: minutes. Production access: about 24 hours |
@@ -136,14 +135,14 @@ It checks the stack (`stack.status`), the ECS services (`ecs.services`), the kno
 | `aws.region` | The region has no SES or no Bedrock | Run `init` again with `--region us-east-1` |
 | `dns.zone` (`fail`) | More than one public hosted zone has the name, or the zone lookup failed | Give the user `fix.say`, then run `init` again |
 | `dns.record` | A record is at the domain already | Ask for another domain, or the user removes the record |
-| `network.vpc` (`fail`) | The VPC or its subnets cannot hold ctxpipe | Give the user `fix.say`. Then run `init` again with the answer, or with no `--vpc-id` for a new VPC |
+| `network.vpc` (`fail`) | The VPC or its subnets cannot hold ctxpipe, or the zone of a new VPC has no agent instance type | Give the user `fix.say`: another VPC, another region, or a new VPC. Then run `init` again with the answer |
 | `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Give the user `fix.say`, and the `fix.command` when there is one. For `ROLLBACK_COMPLETE`, the user checks that it is the failed ctxpipe stack and deletes it in a terminal of their own. For `DELETE_FAILED`, the user removes the resource that blocks the delete (see the stack events), then deletes the stack again |
 | `ses.identity` | Another stack owns the SES identity of the sender domain | The user removes that identity, or chooses another domain |
-| `bedrock.models` (`fail`) | The region does not serve a model of the stack | Use `us-east-1`, or a newer `@ctxpipe/aws-cdk` in the app folder |
-| `aurora.version` | The region no longer offers the pinned Aurora version | Install a newer `@ctxpipe/aws-cdk` in the app folder (`npm install @ctxpipe/aws-cdk@<version>`) |
+| `bedrock.models` (`fail`) | The region does not serve a model of the stack | Use `us-east-1`, or a newer `@ctxpipe/aws-cdk` (see `aurora.version`) |
+| `aurora.version` | The region no longer offers the pinned Aurora version | Run the `fix.command` in the app folder. It installs a newer `@ctxpipe/aws-cdk` with `npm install --ignore-scripts --save-exact`: never drop `--ignore-scripts` |
 | `construct.version` | `init` cannot read `@ctxpipe/aws-cdk` from npm, or npm `latest` is older than 4.0.0 | Check the network and run `init` again. For an old version, give the user `fix.say` |
 | `npm.install` | `npm install` failed in the app folder | Read `detail`, then run the `fix.command` |
 | `cdk.synth` | `cdk synth` failed | Read `detail`, and fix the cause. Then run `init` again with the same flags |
 | `cdk.bootstrap` (`warn`) | No CDK bootstrap, or an old one | Nothing: `aws deploy` runs `cdk bootstrap` |
 
-To remove a deploy, use the [teardown of the example app](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host#teardown): `cdk destroy` keeps the data of the stack on purpose. The [AWS page](/docs/self-hosting/deployment/aws), the [CDK reference](/docs/self-hosting/deployment/aws-reference), and [Operate on AWS](/docs/self-hosting/deployment/aws-operations) describe the construct, the architecture, the sizes, and the costs.
+To remove a deploy, give the user the [teardown of the example app](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host#teardown). It deletes all data of the stack, the snapshots too, so only the user runs it. `cdk destroy` keeps that data on purpose. The [AWS page](/docs/self-hosting/deployment/aws), the [CDK reference](/docs/self-hosting/deployment/aws-reference), and [Operate on AWS](/docs/self-hosting/deployment/aws-operations) describe the construct, the architecture, the sizes, and the costs.
