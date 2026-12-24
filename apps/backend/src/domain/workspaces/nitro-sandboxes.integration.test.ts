@@ -4,7 +4,7 @@ import { createServer, connect, type AddressInfo, type Socket } from "node:net"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import type { SandboxHandle } from "@tanstack/ai-sandbox"
+import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
 import { config } from "dotenv"
 import { eq, inArray, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
@@ -625,6 +625,28 @@ async function tickUntil(
 const readyRows = async () =>
   (await rows()).filter((row) => row.state === "ready")
 
+/** Starts chat `n` of the organization, behind its slots. */
+function limitChat(
+  sessions: SandboxProvider,
+  org: { orgId: string; workspaceId: string },
+  n: number,
+) {
+  return withConversationSandboxSlots(sessions, {
+    ...org,
+    conversationId: `conv_limit_${n}`,
+    provider: "nitro",
+    image: "nitro-agent",
+    revision: {
+      workspaceId: org.workspaceId,
+      remote: { url: "https://example.test/context.git", connectionId: null },
+      sha: "a".repeat(40),
+      generation: 1,
+      defaultBranch: "main",
+      access: "read",
+    },
+  }).create({ id: `chat-limit-${org.orgId}-${n}` })
+}
+
 /** An organization with one Workspace. */
 async function limitOrg() {
   const orgId = generateObjectId("org")
@@ -645,6 +667,11 @@ async function limitOrg() {
     }),
   )
   return { orgId, workspaceId }
+}
+
+async function deleteOrgs(orgs: readonly { orgId: string }[]) {
+  for (const { orgId } of orgs)
+    await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
 }
 
 /** Runs the pool loop in the background while `work` runs. */
@@ -1463,6 +1490,42 @@ describe("nitro sandbox provider (Postgres)", () => {
     expect(await rows()).toHaveLength(10)
   })
 
+  it("runs at most 5 chats of one organization, and another organization still starts one", async () => {
+    const orgs = [await limitOrg(), await limitOrg()] as const
+    const sessions = provider(fakeChannel())
+    const chat = (org: (typeof orgs)[number], n: number) =>
+      limitChat(sessions, org, n)
+    try {
+      await withPoolLoop(async () => {
+        const started = await Promise.allSettled(
+          Array.from({ length: 7 }, (_, n) => chat(orgs[0], n)),
+        )
+        const refused = started.flatMap((start) =>
+          start.status === "rejected" ? [start.reason] : [],
+        )
+        expect(refused).toHaveLength(2)
+        for (const error of refused) {
+          expect(error).toBeInstanceOf(SandboxCapacityError)
+          expect(error).toMatchObject({
+            message:
+              "All chat sandboxes are in use right now. Try again in a few minutes.",
+          })
+        }
+        await chat(orgs[1], 0)
+
+        // A chat that ends gives its place to the next one.
+        const ended = started.find((start) => start.status === "fulfilled")
+        await ended?.value.destroy()
+        await chat(orgs[0], 7)
+        await expect(chat(orgs[0], 8)).rejects.toBeInstanceOf(
+          SandboxCapacityError,
+        )
+      })
+    } finally {
+      await deleteOrgs(orgs)
+    }
+  })
+
   it("runs 33 ingest shards of two organizations on two brokers, at most 8 at a time, while a chat and another workflow run", async () => {
     const url = process.env.DATABASE_URL ?? ""
     const namespaceId = `agent-task-limit-${randomUUID()}`
@@ -1557,23 +1620,7 @@ describe("nitro sandbox provider (Postgres)", () => {
           // Two chats start in the places that ingest leaves. A third one
           // is refused, and its message does not blame its organization.
           const chat = (n: number) =>
-            withConversationSandboxSlots(at(brokers, n).chat, {
-              ...at(orgs, n),
-              conversationId: `conv_limit_${n}`,
-              provider: "nitro",
-              image: "nitro-agent",
-              revision: {
-                workspaceId: at(orgs, n).workspaceId,
-                remote: {
-                  url: "https://example.test/context.git",
-                  connectionId: null,
-                },
-                sha: "a".repeat(40),
-                generation: 1,
-                defaultBranch: "main",
-                access: "read",
-              },
-            }).create({ id: `chat-limit-${at(orgs, n).orgId}-${n}` })
+            limitChat(at(brokers, n).chat, at(orgs, n), n)
           const chats = await Promise.all([chat(0), chat(1)])
           const refused = await chat(2).catch((error: unknown) => error)
           expect(refused).toBeInstanceOf(SandboxCapacityError)
@@ -1622,10 +1669,7 @@ describe("nitro sandbox provider (Postgres)", () => {
       await worker.stop()
       await backend.stop()
       await closeOpenWorkflowClient()
-      for (const { orgId } of orgs)
-        await getSystemDb()
-          .delete(organizations)
-          .where(eq(organizations.id, orgId))
+      await deleteOrgs(orgs)
     }
   })
 

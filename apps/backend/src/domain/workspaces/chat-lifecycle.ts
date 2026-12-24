@@ -25,6 +25,11 @@ export const ORG_INGEST_SANDBOX_LIMIT = 40
 export const AGENT_TASK_LIMIT = 10
 /** The agent tasks that ingest can use, so that chat keeps 2. */
 export const INGEST_AGENT_TASK_LIMIT = 8
+/**
+ * The agent tasks that the chats of one organization can use, so that one
+ * organization never takes each place of the deploy.
+ */
+export const ORG_CHAT_AGENT_TASK_LIMIT = 5
 /** The deploy has no agent task for one more session of this kind now. */
 export class AgentTaskLimitError extends Error {
   constructor() {
