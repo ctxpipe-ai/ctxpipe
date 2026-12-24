@@ -118,8 +118,8 @@ It checks the stack (`stack.status`), the ECS services (`ecs.services`), the kno
 | --- | --- | --- | --- |
 | AWS sign-in | `aws.credentials` | "Sign in to AWS in a terminal of your own (`aws sso login --profile …`, or `aws configure` for an access key), then tell me when you are done. Do not type a key in a command that I run." The session must last the deploy. | Minutes |
 | Hosted zone in another account | `dns.zone` | `fix.say`: use the AWS profile of the account that holds the zone, or run `init` again | Minutes |
-| Delegation of the zone | `dns.delegation` | `fix.say`: set the NS records that it names at the registrar or in the parent zone | Minutes to 48 hours |
-| External DNS records | `dns.certificate`, `dns.records` | `fix.say`: the DNS admin adds the records that it names | Minutes |
+| Delegation of the zone | `dns.delegation` | `fix.say`: set the NS records that it names at the registrar or in the parent zone. Also tell the user to first make sure that this Route 53 zone (its name in `detail`) is the zone that they want for the domain: the change moves the DNS of that zone name to Route 53 | Minutes to 48 hours |
+| External DNS records | `dns.certificate`, `dns.records` | `fix.say`: the DNS admin adds the records that it names. For `dns.certificate`, also tell the DNS admin to first check in ACM that the certificate request names only the ctxpipe domain | Minutes |
 | Decision-model key | `decision.key` | The decision-key question of the table above. Never read or print your environment to find the key | Minutes |
 | SES verification link | `ses.sandbox` | "Click the link in the mail from AWS to the admin address. For teammates, ask for SES production access on the SES account page." Not needed when the admin address is in the email domain of the stack. | Link: minutes. Production access: about 24 hours |
 | Bedrock model access | `bedrock.models` | Normally none: the defaults are models that a new account can call. For an "explicit deny", the admin of the AWS Organization must allow the model. | Minutes to days |
