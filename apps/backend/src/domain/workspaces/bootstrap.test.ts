@@ -87,8 +87,7 @@ describe("bootstrapWorkspaceFiles", () => {
     const text = skill?.content ?? ""
     expect(text).toContain("## Extracted files")
     expect(text).toContain("generated_by: ctxpipe-extract")
-    expect(text).toContain("<!-- ctxpipe:human -->")
-    expect(text).toContain("<!-- /ctxpipe:human -->")
+    expect(text).not.toContain("<!--")
     expect(text).toContain("## Related")
     expect(text).toContain("knowledge/instructions/")
     expect(text).toContain("`FOLLOWS`")

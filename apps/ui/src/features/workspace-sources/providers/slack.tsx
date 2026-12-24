@@ -9,6 +9,7 @@ import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
 import { SearchField } from "@/components/ui/SearchField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   fetchSlackChannels,
   type SlackChannel,
@@ -89,16 +90,14 @@ export function SlackScopeEditor(props: SourceScopeEditorProps) {
     (channel) => !query || channel.name.toLowerCase().includes(query),
   )
   return (
-    <div className="flex flex-col gap-3">
-      <div>
-        <p className="text-sm font-medium text-foreground">{pickerLabel}</p>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Mention the ctxpipe bot in a thread of a selected channel to save that
-          thread. Private channels show only when the bot is in them.
-        </p>
-      </div>
+    <div className="flex flex-col gap-related">
+      <TitleBlock
+        size="step"
+        title={pickerLabel}
+        description="Mention the ctxpipe bot in a thread of a selected channel to save that thread. Private channels show only when the bot is in them."
+      />
       {truncated ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Showing the first 2000 channels. Search finds channels in this list
           only.
         </p>
@@ -116,7 +115,7 @@ export function SlackScopeEditor(props: SourceScopeEditorProps) {
         className="max-h-[min(48vh,28rem)] gap-0 overflow-y-auto rounded-md border border-border"
       >
         {rows.length === 0 ? (
-          <p className="px-3 py-2 text-sm text-muted-foreground">
+          <p className="p-3 type-body text-muted-foreground">
             No channel matches “{search}”.
           </p>
         ) : null}
@@ -152,7 +151,7 @@ export function SlackScopeEditor(props: SourceScopeEditorProps) {
           )
         })}
       </CheckboxGroup>
-      <p className="text-sm text-muted-foreground">
+      <p className="type-body text-muted-foreground">
         {selected.length
           ? `${selected.length} ${selected.length === 1 ? "channel" : "channels"} selected.`
           : "Select at least one channel."}

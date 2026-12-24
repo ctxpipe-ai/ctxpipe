@@ -42,7 +42,7 @@ import {
 } from "./sync.js"
 
 /** The webhook event that the Notion route fans out to sources. */
-export const notionSourceEventSchema = z.object({
+const notionSourceEventSchema = z.object({
   entityType: z.enum(["page", "database", "data_source"]),
   externalId: z.string().min(1),
   action: z.enum(["upsert", "delete"]),

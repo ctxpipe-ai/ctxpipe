@@ -60,7 +60,9 @@ else
 fi
 CONTAINER_NAME="ctxpipe-codesearch-${_HASH}"
 
-CODESEARCH_DATA="$REPO_ROOT/apps/codesearch/.data"
+# v3: a new folder for the cache layout of the checkout sandbox (ADR-079,
+# decision 9). No run of an older codesearch mounted it.
+CODESEARCH_DATA="$REPO_ROOT/apps/codesearch/.data/v3"
 mkdir -p "$CODESEARCH_DATA/zoekt-index" "$CODESEARCH_DATA/repo-cache"
 
 ENV_FILE="$REPO_ROOT/apps/backend/.env.local"
@@ -97,8 +99,15 @@ DOCKER_ARGS=(
   -e AUTH_SECRET
   -e "ZOEKT_WEBSERVER_URL=http://127.0.0.1:6070"
   -e "PORT=3001"
+  -e "CODESEARCH_DATA_TOKEN=docker-dev"
   -e "NODE_ENV=development"
 )
+# codesearch gets only the public key of the backend's token key.
+if [[ -n "${CODESEARCH_TOKEN_PRIVATE_KEY:-}" ]]; then
+  CODESEARCH_TOKEN_PUBLIC_KEYS="$(printf '%b' "$CODESEARCH_TOKEN_PRIVATE_KEY" | openssl pkey -pubout)"
+  export CODESEARCH_TOKEN_PUBLIC_KEYS
+  DOCKER_ARGS+=(-e CODESEARCH_TOKEN_PUBLIC_KEYS)
+fi
 if [[ -n "${AUTH_ISSUER:-}" ]]; then
   DOCKER_ARGS+=(-e "AUTH_ISSUER=$AUTH_ISSUER")
 fi

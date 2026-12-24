@@ -5,7 +5,8 @@ import {
   composeRenderProps,
   type ListBoxItemProps,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
+
+import { tv } from "@/lib/utils"
 
 const dropdownItemStyles = tv({
   base: "group flex items-center gap-4 cursor-default select-none py-2 pl-3 pr-3 selected:pr-1 rounded-md outline outline-0 text-sm forced-color-adjust-none no-underline [&[href]]:cursor-pointer [-webkit-tap-highlight-color:transparent]",

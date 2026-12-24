@@ -387,13 +387,14 @@ async function withFetchedGitSha<T>(
 }
 
 /**
- * The entries of the fetched tree. After a tree-only fetch (`prefix`), a blob
- * is not on disk, and `ls-tree -l` would need it for its size: the entries
- * then have no size.
+ * The entries of the fetched tree, or only those under `paths` (folders with
+ * a trailing `/`, or files). After a tree-only fetch, a blob is not on disk,
+ * and `ls-tree -l` would need it for its size: with `paths`, the entries
+ * have no size.
  */
 async function listTreeEntries(
   dir: string,
-  prefix?: string,
+  paths?: readonly string[],
 ): Promise<
   Array<{
     mode: string
@@ -410,11 +411,13 @@ async function listTreeEntries(
       // No lazy fetch: the temporary copy has no credential, so the fetches
       // with one are the only network reads.
       "--no-lazy-fetch",
+      // A path is a path, not a pattern.
+      "--literal-pathspecs",
       "ls-tree",
-      prefix ? "-rz" : "-rlz",
+      paths ? "-rz" : "-rlz",
       "--full-tree",
       "FETCH_HEAD",
-      ...(prefix ? ["--", prefix] : []),
+      ...(paths ? ["--", ...paths] : []),
     ],
     60_000,
   )
@@ -464,7 +467,7 @@ async function gitShowBytes(
 ): Promise<GitShaFile> {
   if (!isSafeGitPath(path)) return { kind: "missing" }
   const entry = (
-    await listTreeEntries(dir, fetchBlobs ? path : undefined)
+    await listTreeEntries(dir, fetchBlobs ? [path] : undefined)
   ).find((candidate) => isRegularFile(candidate) && candidate.path === path)
   if (!entry) return { kind: "missing" }
   await fetchBlobs?.([entry.sha])
@@ -555,6 +558,12 @@ export async function listMarkdownFilesAtGitSha(input: {
    */
   prefix?: string
   /**
+   * Also read these files (relative to `root`), in the same fetch as the
+   * files under `prefix`. The fetch then gets the trees and only the blobs
+   * to read.
+   */
+  readPaths?: readonly string[]
+  /**
    * Read only these Markdown paths (relative to `root`). The fetch then gets
    * the trees and only their blobs.
    */
@@ -575,23 +584,34 @@ export async function listMarkdownFilesAtGitSha(input: {
   }>
 > {
   const { prefix, onlyPaths } = input
+  const paths = new Set(input.readPaths?.filter(isSafeGitPath))
+  const scoped = !!prefix || paths.size > 0
   return withFetchedGitSha(
-    { ...input, treesOnly: !!prefix || !!onlyPaths },
+    { ...input, treesOnly: scoped || !!onlyPaths },
     async (dir, fetchBlobs) => {
+      // A file of `paths` is read in full, also in an extra folder.
       const inFolder = (path: string) =>
-        input.extraFolders?.some((folder) => path.startsWith(folder)) ?? false
+        !paths.has(path) &&
+        (input.extraFolders?.some((folder) => path.startsWith(folder)) ?? false)
       const listed = (
         await listTreeEntries(
           dir,
-          prefix ? `${input.root ? `${input.root}/` : ""}${prefix}` : undefined,
+          scoped
+            ? [...(prefix ? [prefix] : []), ...paths].map(
+                (path) => `${input.root ? `${input.root}/` : ""}${path}`,
+              )
+            : undefined,
         )
       ).flatMap((entry) => {
         const path = workspaceRelativePath(input.root ?? "", entry.path)
         return path !== null &&
           isRegularFile(entry) &&
-          (!prefix || path.startsWith(prefix)) &&
+          (!scoped ||
+            (!!prefix && path.startsWith(prefix)) ||
+            paths.has(path)) &&
           (!onlyPaths || onlyPaths.has(path)) &&
-          (isMarkdownPath(path, { anyCase: input.anyCase }) ||
+          (paths.has(path) ||
+            isMarkdownPath(path, { anyCase: input.anyCase }) ||
             input.extraPaths?.includes(path) ||
             inFolder(path))
           ? [{ ...entry, repositoryPath: entry.path, path }]

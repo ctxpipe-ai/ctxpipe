@@ -1,0 +1,3 @@
+Emoji glyphs protrude above and below the standard text em-box, and the sidebar topic name's `overflow: hidden` (required for `-webkit-line-clamp`) hard-clips at the content box. Why is the extra breathing room added by scaling the existing spacing token with `calc(... + 2px)` on both padding-top and margin-bottom, and what earlier attempts at this emoji clipping in the left sidebar led to that choice?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

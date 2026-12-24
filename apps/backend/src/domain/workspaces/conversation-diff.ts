@@ -5,10 +5,10 @@ import {
 } from "./conversation-files.js"
 import type { JobSandboxHandle } from "./job-worktree.js"
 
-export type ChangedFileStatus = "added" | "modified" | "deleted" | "renamed"
+type ChangedFileStatus = "added" | "modified" | "deleted" | "renamed"
 
 /** Why a changed file has no bodies: the UI shows this in place of a diff. */
-export type ChangedFileOmitted = "binary" | "too_large" | "not_a_file"
+type ChangedFileOmitted = "binary" | "too_large" | "not_a_file"
 
 export type ChangedFile = {
   path: string

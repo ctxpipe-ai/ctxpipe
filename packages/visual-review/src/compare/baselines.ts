@@ -47,7 +47,7 @@ export type IndexStory = {
  * The screenshot options of a story, from `parameters.visual` and the
  * `snapshot()` calls of its play (scripts/checks/visual.mjs, visualOptions).
  */
-export type VisualOptions = {
+type VisualOptions = {
   /** The count of pixels that may differ. Default 10. */
   maxDiffPixels?: number
   /** Default desktop, and mobile too for a story with the `page` tag. */

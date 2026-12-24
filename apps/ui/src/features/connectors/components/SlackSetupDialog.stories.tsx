@@ -167,7 +167,9 @@ export const ChooseWorkspaces = meta.story({
     await userEvent.click(
       await body.findByRole("checkbox", { name: docsWorkspace.displayName }),
     )
-    await expect(body.getByText(CHOOSE_WORKSPACES_HINT)).toBeVisible()
+    await waitFor(() =>
+      expect(body.getByText(CHOOSE_WORKSPACES_HINT)).toBeVisible(),
+    )
     const add = body.getByRole("button", { name: "Add to Workspaces" })
     await expect(add).toBeDisabled()
     await userEvent.click(
@@ -286,7 +288,7 @@ export const ManageKeepsTheCurrentScope = meta.story({
 
     manageCalls.length = 0
   },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, msw }) => {
     const body = within(canvasElement.ownerDocument.body)
     await waitFor(() =>
       expect(
@@ -299,6 +301,8 @@ export const ManageKeepsTheCurrentScope = meta.story({
     const save = body.getByRole("button", { name: "Save changes" })
     await expect(save).toBeDisabled()
     await userEvent.click(body.getByRole("checkbox", { name: /incidents/ }))
+    // The cached list predates the save. Hold the next read until the story ends.
+    msw.use(workspaceSourcesHandler("loading"))
     await userEvent.click(save)
     await waitFor(() => expect(manageCalls).toHaveLength(1))
     await expect(manageCalls[0]).toMatchObject({

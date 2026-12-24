@@ -1,0 +1,103 @@
+{
+  "task": "flink-t5-jira-flink-40932",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=353601981",
+      "aliases": [
+        "wiki:353601981",
+        "wiki-title:FLIP-527: State Schema Evolution for RowData"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40298",
+      "aliases": ["jira:FLINK-40298"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40120",
+      "aliases": ["jira:FLINK-40120"]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/kmljnfhnjc863cngs7mqgwhsnq0js8r3",
+      "aliases": [
+        "mail:kmljnfhnjc863cngs7mqgwhsnq0js8r3",
+        "mail:womybf7x73v5hl0vrtftbf2bnb1h784r",
+        "mail:tz884h6jvd2877kk5fovo98ppdzv2p3x",
+        "mail:8ctqr0z8x95t64h6np33rv66ths83smp",
+        "mail:pjbr5srppfhsq14qlxvsb2vyw07ofcpw",
+        "mail:gy5rcqsly0tc84o8q12vmlfrp8xpz75o",
+        "mail:v4810dzv0403xgk1cmf9sd3d4gqqbrsz",
+        "mail:wf0nfrs7g0b5kjd4s5828pf2g9pwgrdd",
+        "mail:57s395g52148frhp64nb6mdlr23kr195",
+        "mail:919qf05vcbct7n2sg72owr4g2t03rfod",
+        "mail:lloc2fgs0ch7j4nl1gct8y77bxmhlc2m",
+        "mail:xobfzlk8ffb6tfq97yrwl8s7342ry9fy",
+        "mail:btyqdl2r812b8q176rrb0x3jnp26pfs9",
+        "mail:72g6lf62bsh89pxfd21kjq7jnncy4mt8",
+        "mail:89d3z3bskvobf6mlybm3gc9fl173toyz",
+        "mail:b8mktvmgg5x610dzsq5o7zd113rwk9dc",
+        "mail:mp39t25hytz0ct2f8o3ldvtyok8k5g4w",
+        "mail:kkp8mopvqmrbq28q8v6syr22cc5jo47m",
+        "mail:jv5hwj3gy4b8h5doc0zsbro8l5lbn2ch",
+        "mail:fl13pf3gl0qzp9npjpnvv8ywtjn00nlg",
+        "mail-ts:1745646332000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The earlier core sub-task arms only a state's own value serializer, using an in-memory, non-persisted flag set when the state descriptor initializes the serializer; a RowData serializer below a composite (List or Tuple, as in interval and outer join buffers) or one an operator pre-builds never carries the flag.",
+    "Such nested shapes are rejected on restore rather than migrated because composite snapshots do not propagate migration into nested serializers, so they must fail closed; a test asserts this rejection.",
+    "The accepted FLIP proposes an opt-in, name-based, backward-compatible schema-evolution path for RowData state, so that restores no longer abort with a StateMigrationException after changes such as adding nullable fields, reordering fields, or evolving nested ROWs.",
+    "Name-based matching depends on a separate prerequisite change that persists the RowData field names in the serializer snapshot (version bumped from V3 to V4, names written unconditionally, V3 snapshots still readable with names absent); that change added no migration behavior, and snapshots without names are rejected.",
+    "In the discussion thread a reviewer pointed out that no new TypeSerializerSnapshot methods were needed: implementing resolveSchemaCompatibility for the RowData snapshot reuses the existing state-migration procedure, which deserializes with the old serializer and serializes with the new one, so this work only extends arming rather than adding a migration path.",
+    "Evolution rules in the core sub-task: added fields must be nullable, removed fields and changed leaf types are rejected, and nested ROW fields are validated recursively."
+  ],
+  "reference": "Per the core sub-task (linear/teams/FLINK/issues/flink-40298--13660327.md), only a state's own value serializer is armed via a non-persisted in-memory flag, and RowData serializers nested under composite serializers (List/Tuple) are rejected on restore because composite snapshots do not propagate migration, so they fail closed; evolution allows only nullable added fields and rejects removed fields and changed leaf types. The accepted FLIP (confluence/FLINK/page--65145551/flip-527-state-schema-evolution-for-row-data--353601981.md) defines an opt-in, name-based, backward-compatible evolution path for RowData state. It relies on the persisted field names introduced in linear/teams/FLINK/issues/flink-40120--13657526.md (snapshot V3 to V4, names written unconditionally, no change to compatibility resolution). The discussion thread (slack/channels/flink-dev--C538F125044/threads/2025/04/1745646332.000000/thread.md) established that the existing state migration procedure can be reused by implementing resolveSchemaCompatibility in the RowData snapshot, with no new snapshot methods. That is why list-element and map-value support is just an arming extension of one structural level, and why deeper shapes stay unarmed.",
+  "calibration": {
+    "gold": "Per the core sub-task (linear/teams/FLINK/issues/flink-40298--13660327.md), only a state's own value serializer is armed via a non-persisted in-memory flag, and RowData serializers nested under composite serializers (List/Tuple) are rejected on restore because composite snapshots do not propagate migration, so they fail closed; evolution allows only nullable added fields and rejects removed fields and changed leaf types. The accepted FLIP (confluence/FLINK/page--65145551/flip-527-state-schema-evolution-for-row-data--353601981.md) defines an opt-in, name-based, backward-compatible evolution path for RowData state. It relies on the persisted field names introduced in linear/teams/FLINK/issues/flink-40120--13657526.md (snapshot V3 to V4, names written unconditionally, no change to compatibility resolution). The discussion thread (slack/channels/flink-dev--C538F125044/threads/2025/04/1745646332.000000/thread.md) established that the existing state migration procedure can be reused by implementing resolveSchemaCompatibility in the RowData snapshot, with no new snapshot methods. That is why list-element and map-value support is just an arming extension of one structural level, and why deeper shapes stay unarmed.\n\n- The earlier core sub-task arms only a state's own value serializer, using an in-memory, non-persisted flag set when the state descriptor initializes the serializer; a RowData serializer below a composite (List or Tuple, as in interval and outer join buffers) or one an operator pre-builds never carries the flag.\n- Such nested shapes are rejected on restore rather than migrated because composite snapshots do not propagate migration into nested serializers, so they must fail closed; a test asserts this rejection.\n- The accepted FLIP proposes an opt-in, name-based, backward-compatible schema-evolution path for RowData state, so that restores no longer abort with a StateMigrationException after changes such as adding nullable fields, reordering fields, or evolving nested ROWs.\n- Name-based matching depends on a separate prerequisite change that persists the RowData field names in the serializer snapshot (version bumped from V3 to V4, names written unconditionally, V3 snapshots still readable with names absent); that change added no migration behavior, and snapshots without names are rejected.\n- In the discussion thread a reviewer pointed out that no new TypeSerializerSnapshot methods were needed: implementing resolveSchemaCompatibility for the RowData snapshot reuses the existing state-migration procedure, which deserializes with the old serializer and serializes with the new one, so this work only extends arming rather than adding a migration path.\n- Evolution rules in the core sub-task: added fields must be nullable, removed fields and changed leaf types are rejected, and nested ROW fields are validated recursively.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=353601981, https://issues.apache.org/jira/browse/FLINK-40298, https://issues.apache.org/jira/browse/FLINK-40120, https://lists.apache.org/thread/kmljnfhnjc863cngs7mqgwhsnq0js8r3",
+    "dump": "abort absent accepted added adding after allows armed arming asserts backward-compatible because behavior below buffers bumped carries change changed changes channels closed compatibility composite confluence deeper defines depends descriptor deserializes discussion earlier established evolution evolving existing extends extension field fields flink flink-40120--13657526 flink-40298--13660327 flink-dev--c538f125044 flip-527-state-schema-evolution-for-row-data--353601981 implementing in-memory initializes interval introduced issues level linear list-element longer map-value matching methods migrated migration name-based names needed nested never non-persisted nullable operator opt-in outer page--65145551 persisted persists pointed pre-builds prerequisite procedure propagate proposes rather readable recursively rejected rejection rejects relies removed reordering resolution resolveschemacompatibility restore restores reused reuses reviewer rowdata rules schema-evolution separate serializer serializers serializes shapes slack snapshot snapshots state state-migration statemigrationexception still structural sub-task support teams thread threads tuple types typeserializersnapshot unarmed unconditionally under using validated value version which without written\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=353601981\nhttps://issues.apache.org/jira/browse/FLINK-40298\nhttps://issues.apache.org/jira/browse/FLINK-40120\nhttps://lists.apache.org/thread/kmljnfhnjc863cngs7mqgwhsnq0js8r3\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=353601981\nhttps://lists.apache.org/thread/kmljnfhnjc863cngs7mqgwhsnq0js8r3\nhttps://lists.apache.org/thread/xhojhcr0pkg7j8dblnt2crrdkkjz76vo\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=115511380\nhttps://issues.apache.org/jira/browse/FLINK-40298\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=438009922"
+  }
+}

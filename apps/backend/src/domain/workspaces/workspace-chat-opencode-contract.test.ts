@@ -27,8 +27,9 @@ describe("workspaceChatOpenCodeContract", () => {
   })
 
   it("with no MODEL_*_NAME set, picks the model that modelProvider defaults to for each tier", () => {
+    // Only OpenRouter and Bedrock have default tier models (CTX-2079).
     const env = {
-      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER: "openrouter",
       MODEL_PROVIDER_API_KEY: "sk-test",
     }
     for (const tier of ["fast", "medium", "high"] as const) {
@@ -54,12 +55,13 @@ describe("workspaceChatOpenCodeContract", () => {
 
   it("treats an empty MODEL_*_NAME as unset, as modelProvider does", () => {
     const result = workspaceChatOpenCodeContract({
-      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER: "openrouter",
       MODEL_PROVIDER_API_KEY: "sk-test",
       MODEL_FAST_NAME: "  ",
     })
     process.env = {
       ...saved,
+      MODEL_PROVIDER: "openrouter",
       MODEL_PROVIDER_API_KEY: "sk-test",
       MODEL_FAST_NAME: "  ",
     }
@@ -294,7 +296,7 @@ describe("workspaceChatOpenCodeContract", () => {
   })
 
   it("pins the OpenCode CLI", () => {
-    expect(WORKSPACE_CHAT_OPENCODE_CLI).toBe("opencode-ai@1.19.5")
+    expect(WORKSPACE_CHAT_OPENCODE_CLI).toBe("opencode-ai@1.19.6")
   })
 
   it("isolates OpenCode HOME away from the host config dir", () => {
@@ -377,6 +379,21 @@ describe("workspaceChatOpenCodeContract", () => {
     expect(permission("unsandboxed").webfetch).toBe("deny")
   })
 
+  it("gives the docs address in the agent prompt only when the sandbox cannot read the docs", () => {
+    const prompt = (isolation: "docker" | "nitro") =>
+      JSON.parse(
+        writeWorkspaceChatOpenCodeConfig({
+          conversationId: "conv_docs",
+          modelBase: "m",
+          isolation,
+        }).configJson,
+      ).agent.build.prompt
+    expect(prompt("docker")).toBe(WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT)
+    expect(prompt("nitro")).toBe(
+      `${WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT} For a question about ctxpipe itself, give the user https://docs.ctxpipe.ai.`,
+    )
+  })
+
   it("writes OpenCode config next to that home, not as cwd opencode.json", () => {
     const written = writeWorkspaceChatOpenCodeConfig({
       conversationId: "conv_cfg",
@@ -391,7 +408,7 @@ describe("workspaceChatOpenCodeContract", () => {
 
   it("never returns a Claude or Anthropic model id", () => {
     const result = workspaceChatOpenCodeContract({
-      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER: "openrouter",
       MODEL_PROVIDER_API_KEY: "sk-test",
     })
     expect(result.ok).toBe(true)

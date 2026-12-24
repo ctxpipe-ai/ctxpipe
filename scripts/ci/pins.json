@@ -26,7 +26,7 @@
       "files": [
         "package.json"
       ],
-      "reason": "knip.json names this version in its $schema URL, so the version lives in two files: a range would let a lockfile update move knip without its schema. Knip 6 is held back (CTX-1610): it reports about 60 new issues on this repo."
+      "reason": "knip.json names this version in its $schema URL, so the version lives in two files: a range would let a lockfile update move knip without its schema."
     },
     {
       "package": "@anthropic-ai/claude-code",
@@ -55,7 +55,7 @@
       "files": [
         "apps/backend/package.json"
       ],
-      "reason": "Patched: patches/openworkflow@0.10.1.patch is keyed by this version (pnpm-workspace.yaml patchedDependencies). A range lets the weekly batch's fresh lockfile resolve move past the patch, which pnpm then rejects (ERR_PNPM_UNUSED_PATCH). Bump the version and port the patch together."
+      "reason": "Patched: patches/openworkflow@<version>.patch is keyed by this version (pnpm-workspace.yaml patchedDependencies). A range lets the weekly batch's fresh lockfile resolve move past the patch, which pnpm then rejects (ERR_PNPM_UNUSED_PATCH). Bump the version and port the patch together."
     },
     {
       "package": "@ctxpipe/aws-cdk-baseline",

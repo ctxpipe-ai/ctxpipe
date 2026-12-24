@@ -22,9 +22,13 @@ import { isKnowledgePath } from "./parse-file.js"
  * duplicate counts of each head (CTX-1697). 14: the Linear id keys, and the
  * `PART_OF` and `HAS_LABEL` relations of a Linear issue (CTX-1716). 15: a
  * `.md` extension in any case is a knowledge file (CTX-1730). 16: the chunk
- * count of each file version and tree row (CTX-1773).
+ * count of each file version and tree row (CTX-1773). 17: the `LINKS_TO`
+ * links of the GitHub cross-references `#N`, `GH-N` and `owner/repo#N`
+ * (CTX-1900). 18: the changed files of each pull request (`file_changes`),
+ * for `file_history`. 19: the `LINKS_TO` links of the GitHub
+ * cross-references in the label of a link.
  */
-export const KNOWLEDGE_PROJECTION_CODE_VERSION = 16
+export const KNOWLEDGE_PROJECTION_CODE_VERSION = 19
 
 /**
  * The projection version of the knowledge plane (ADR-067 decision 4): the
@@ -101,6 +105,18 @@ export function otherVectorSpace(
     parsed?.embeddingModel !== embedding.model ||
     parsed.dimensions !== embedding.dimensions
   )
+}
+
+/**
+ * True when an earlier code version than `code` wrote a head of the
+ * projection `version`: its rows do not have what `code` added.
+ */
+export function olderProjectionCode(
+  version: string | null,
+  code: number = KNOWLEDGE_PROJECTION_CODE_VERSION,
+): boolean {
+  const parsed = version ? parseKnowledgeProjectionVersion(version) : null
+  return parsed !== null && parsed.code < code
 }
 
 /** The reasons for a full rebuild instead of a delta. */

@@ -23,7 +23,6 @@ describe("Agent Vault's pre-auth gate, as ctxpipe deploys it", () => {
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules: ingestCredentialRules(
             {
               repositories: [

@@ -1,0 +1,173 @@
+{
+  "task": "gitlab-t5-omnibus-gitlab-mr9959",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/gitlab-org/omnibus-gitlab/pull/9798",
+      "aliases": ["gh:omnibus-gitlab#9798"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/omnibus-gitlab/pull/9604",
+      "aliases": ["gh:omnibus-gitlab#9604"]
+    },
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6193808197",
+      "aliases": ["wiki:6193808197"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "An earlier bump moved BUILDER_IMAGE_REVISION from 5.67.0 to 5.68.0 on 19-4-stable because Debian 11 (bullseye) is EOL: its apt repos moved to archive.debian.org and bullseye-security is gone, so the Debian 11 builder images failed to build.",
+    "That 5.68.0 bump was chosen instead of a 5-67-stable backport branch because 5.68.0 is exactly 5.67.0 plus the single builder fix, so it carries no extra risk and avoids a new stable branch for a one-commit delta.",
+    "Another bump pinned 5.57.2 on 19-0-stable as a minimal patch of 5.57.1 that backports only the golang-fips hkdf-expandlabel-read fix, avoiding unrelated builder master changes.",
+    "That 5.57.2 bump could not be merged until the builder MR was merged and the 5.57.2 tag was cut and its image published, which is why such bump pipelines fail until the tag/image exists.",
+    "The backport MR template points to the issue triage page for the severity label: type::bug issues get a severity label, and severity::1 or severity::2 requires mentioning the PM/EM."
+  ],
+  "reference": "Bumping the builder image on stable branches follows a pattern set by earlier MRs. In the 19-4-stable bump (github/pulls/gitlab-org/omnibus-gitlab/9798--532788161.md), 5.67.0 was bumped to 5.68.0 because Debian 11 is EOL (apt moved to archive.debian.org, bullseye-security removed), which broke the Debian 11 builder images. A direct bump was chosen over a 5-67-stable backport because 5.68.0 is 5.67.0 plus one fix. In the 19-0-stable bump (github/pulls/gitlab-org/omnibus-gitlab/9604--506987455.md), 5.57.2 was a minimal patch of 5.57.1 backporting only the golang-fips fix, and the MR could not merge until the builder MR was merged and the tag/image published, so pipelines fail until the tag exists. Both backport MRs link their severity label guidance to the Issue Triage page (confluence/HB/issue-triage--6193808197.md), which says type::bug issues get a severity label and severity::1/2 involves the PM/EM.",
+  "calibration": {
+    "gold": "Bumping the builder image on stable branches follows a pattern set by earlier MRs. In the 19-4-stable bump (github/pulls/gitlab-org/omnibus-gitlab/9798--532788161.md), 5.67.0 was bumped to 5.68.0 because Debian 11 is EOL (apt moved to archive.debian.org, bullseye-security removed), which broke the Debian 11 builder images. A direct bump was chosen over a 5-67-stable backport because 5.68.0 is 5.67.0 plus one fix. In the 19-0-stable bump (github/pulls/gitlab-org/omnibus-gitlab/9604--506987455.md), 5.57.2 was a minimal patch of 5.57.1 backporting only the golang-fips fix, and the MR could not merge until the builder MR was merged and the tag/image published, so pipelines fail until the tag exists. Both backport MRs link their severity label guidance to the Issue Triage page (confluence/HB/issue-triage--6193808197.md), which says type::bug issues get a severity label and severity::1/2 involves the PM/EM.\n\n- An earlier bump moved BUILDER_IMAGE_REVISION from 5.67.0 to 5.68.0 on 19-4-stable because Debian 11 (bullseye) is EOL: its apt repos moved to archive.debian.org and bullseye-security is gone, so the Debian 11 builder images failed to build.\n- That 5.68.0 bump was chosen instead of a 5-67-stable backport branch because 5.68.0 is exactly 5.67.0 plus the single builder fix, so it carries no extra risk and avoids a new stable branch for a one-commit delta.\n- Another bump pinned 5.57.2 on 19-0-stable as a minimal patch of 5.57.1 that backports only the golang-fips hkdf-expandlabel-read fix, avoiding unrelated builder master changes.\n- That 5.57.2 bump could not be merged until the builder MR was merged and the 5.57.2 tag was cut and its image published, which is why such bump pipelines fail until the tag/image exists.\n- The backport MR template points to the issue triage page for the severity label: type::bug issues get a severity label, and severity::1 or severity::2 requires mentioning the PM/EM.\n\nSources: https://github.com/gitlab-org/omnibus-gitlab/pull/9798, https://github.com/gitlab-org/omnibus-gitlab/pull/9604, https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6193808197",
+    "dump": "another archive avoiding avoids backport backporting backports because branch branches broke build builder builder_image_revision bullseye bullseye-security bumped bumping carries changes chosen confluence could debian delta direct earlier exactly exists extra failed follows github gitlab-org golang-fips guidance hkdf-expandlabel-read image images instead involves issue issue-triage--6193808197 issues label master mentioning merge merged minimal moved omnibus-gitlab one-commit patch pattern pinned pipelines points published pulls removed repos requires severity single stable template their triage unrelated until which\n\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9798\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9604\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6193808197\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9862\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9790\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9657"
+  }
+}

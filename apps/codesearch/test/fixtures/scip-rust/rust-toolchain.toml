@@ -1,0 +1,3 @@
+# This toolchain is not installed: the indexer must use the one of the image.
+[toolchain]
+channel = "ctxpipe-not-installed"

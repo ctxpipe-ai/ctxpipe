@@ -25,6 +25,7 @@ import { Route as DotauthSignInRouteImport } from './routes/[.]auth.sign-in'
 import { Route as DotgithubSetupRouteImport } from './routes/[.]github.setup'
 import { Route as DotnotionSetupRouteImport } from './routes/[.]notion.setup'
 import { Route as DotslackSetupRouteImport } from './routes/[.]slack.setup'
+import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OrgSlugChatSplatRouteImport } from './routes/$orgSlug.chat.$'
 import { Route as OrgSlugGithubSetupRouteImport } from './routes/$orgSlug.github.setup'
 import { Route as OrgSlugOrganizationOrganizationViewRouteImport } from './routes/$orgSlug.organization.$organizationView'
@@ -119,6 +120,11 @@ const DotslackSetupRoute = DotslackSetupRouteImport.update({
   path: '/.slack/setup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const InviteTokenRoute = InviteTokenRouteImport.update({
+  id: '/invite/$token',
+  path: '/invite/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OrgSlugChatSplatRoute = OrgSlugChatSplatRouteImport.update({
   id: '/chat/$',
   path: '/chat/$',
@@ -202,6 +208,7 @@ export interface FileRoutesByFullPath {
   '/.github/setup': typeof DotgithubSetupRoute
   '/.notion/setup': typeof DotnotionSetupRoute
   '/.slack/setup': typeof DotslackSetupRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/$orgSlug/': typeof OrgSlugIndexRoute
   '/$orgSlug/chat/$': typeof OrgSlugChatSplatRoute
   '/$orgSlug/github/setup': typeof OrgSlugGithubSetupRoute
@@ -230,6 +237,7 @@ export interface FileRoutesByTo {
   '/.github/setup': typeof DotgithubSetupRoute
   '/.notion/setup': typeof DotnotionSetupRoute
   '/.slack/setup': typeof DotslackSetupRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/$orgSlug': typeof OrgSlugIndexRoute
   '/$orgSlug/chat/$': typeof OrgSlugChatSplatRoute
   '/$orgSlug/github/setup': typeof OrgSlugGithubSetupRoute
@@ -260,6 +268,7 @@ export interface FileRoutesById {
   '/.github/setup': typeof DotgithubSetupRoute
   '/.notion/setup': typeof DotnotionSetupRoute
   '/.slack/setup': typeof DotslackSetupRoute
+  '/invite/$token': typeof InviteTokenRoute
   '/$orgSlug/': typeof OrgSlugIndexRoute
   '/$orgSlug/chat/$': typeof OrgSlugChatSplatRoute
   '/$orgSlug/github/setup': typeof OrgSlugGithubSetupRoute
@@ -292,6 +301,7 @@ export interface FileRouteTypes {
     | '/.github/setup'
     | '/.notion/setup'
     | '/.slack/setup'
+    | '/invite/$token'
     | '/$orgSlug/'
     | '/$orgSlug/chat/$'
     | '/$orgSlug/github/setup'
@@ -320,6 +330,7 @@ export interface FileRouteTypes {
     | '/.github/setup'
     | '/.notion/setup'
     | '/.slack/setup'
+    | '/invite/$token'
     | '/$orgSlug'
     | '/$orgSlug/chat/$'
     | '/$orgSlug/github/setup'
@@ -349,6 +360,7 @@ export interface FileRouteTypes {
     | '/.github/setup'
     | '/.notion/setup'
     | '/.slack/setup'
+    | '/invite/$token'
     | '/$orgSlug/'
     | '/$orgSlug/chat/$'
     | '/$orgSlug/github/setup'
@@ -378,6 +390,7 @@ export interface RootRouteChildren {
   DotgithubSetupRoute: typeof DotgithubSetupRoute
   DotnotionSetupRoute: typeof DotnotionSetupRoute
   DotslackSetupRoute: typeof DotslackSetupRoute
+  InviteTokenRoute: typeof InviteTokenRoute
   DotauthOrganizationOrganizationViewRoute: typeof DotauthOrganizationOrganizationViewRoute
   DototelV1SignalRoute: typeof DototelV1SignalRoute
 }
@@ -494,6 +507,13 @@ declare module '@tanstack/react-router' {
       path: '/.slack/setup'
       fullPath: '/.slack/setup'
       preLoaderRoute: typeof DotslackSetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite/$token': {
+      id: '/invite/$token'
+      path: '/invite/$token'
+      fullPath: '/invite/$token'
+      preLoaderRoute: typeof InviteTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/$orgSlug/chat/$': {
@@ -656,6 +676,7 @@ const rootRouteChildren: RootRouteChildren = {
   DotgithubSetupRoute: DotgithubSetupRoute,
   DotnotionSetupRoute: DotnotionSetupRoute,
   DotslackSetupRoute: DotslackSetupRoute,
+  InviteTokenRoute: InviteTokenRoute,
   DotauthOrganizationOrganizationViewRoute:
     DotauthOrganizationOrganizationViewRoute,
   DototelV1SignalRoute: DototelV1SignalRoute,

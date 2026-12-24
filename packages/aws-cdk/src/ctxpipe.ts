@@ -1,4 +1,4 @@
-import { BlockList, isIP } from "node:net"
+import { isIP } from "node:net"
 
 import * as cdk from "aws-cdk-lib"
 import * as acm from "aws-cdk-lib/aws-certificatemanager"
@@ -6,9 +6,19 @@ import type * as cloudwatch from "aws-cdk-lib/aws-cloudwatch"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import type * as ecs from "aws-cdk-lib/aws-ecs"
 import type * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
+import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import { Construct } from "constructs"
 
+import { grantAgentBroker } from "./internal/agent-broker-rights"
+import {
+  addAgentBrokerSettings,
+  AgentTasksConstruct,
+} from "./internal/agent-sandbox-construct"
+import { AgentSandboxNetworkConstruct } from "./internal/agent-sandbox-network"
+import { AgentVaultConstruct } from "./internal/agent-vault-construct"
+import { AGENT_TASK_LIMIT } from "./internal/agent-vault-limits"
+import { CodesearchOldDataConstruct } from "./internal/codesearch-old-data-construct"
 import type {
   CtxPipeResolvedDefaults,
   CtxPipeSizeProfile,
@@ -21,7 +31,6 @@ import { KnowledgeStoreConstruct } from "./internal/knowledge-store-construct"
 import { MigrateOnDeployConstruct } from "./internal/migrate-on-deploy-construct"
 import { NetworkingConstruct } from "./internal/networking-construct"
 import { OutputsConstruct } from "./internal/outputs-construct"
-import { SandboxHostConstruct } from "./internal/sandbox-host-construct"
 import { SecretsConstruct } from "./internal/secrets-construct"
 import { ServicesConstruct } from "./internal/services-construct"
 import { TaskDefinitionsConstruct } from "./internal/task-definitions-construct"
@@ -47,9 +56,12 @@ export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
       auroraInstanceClass: ec2.InstanceClass.T4G,
       auroraInstanceSize: ec2.InstanceSize.MEDIUM,
     },
+    // Backend and worker memory: measured on hosted with the knowledge plane
+    // (CTX-1739). The backend reached about 1.2 GiB in a peak of chat model
+    // calls, and the worker about 1.8 GiB with two workflows.
     tasks: {
-      backend: { cpu: 256, memoryLimitMiB: 512 },
-      worker: { cpu: 512, memoryLimitMiB: 1024 },
+      backend: { cpu: 256, memoryLimitMiB: 2048 },
+      worker: { cpu: 512, memoryLimitMiB: 2048 },
       ui: { cpu: 256, memoryLimitMiB: 512 },
       codesearch: { cpu: 512, memoryLimitMiB: 4096 },
       migrate: { cpu: 256, memoryLimitMiB: 512 },
@@ -66,13 +78,6 @@ export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
       codesearchIndexPipelineConcurrency: 1,
     },
     backupRetentionDays: DEFAULT_BACKUP_RETENTION_DAYS,
-    sandboxHost: {
-      instanceType: ec2.InstanceType.of(
-        ec2.InstanceClass.T4G,
-        ec2.InstanceSize.MEDIUM,
-      ),
-      dockerVolumeSizeGiB: 30,
-    },
     knowledgeStore: {
       instanceType: ec2.InstanceType.of(
         ec2.InstanceClass.T4G,
@@ -92,8 +97,8 @@ export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
       auroraInstanceSize: ec2.InstanceSize.LARGE,
     },
     tasks: {
-      backend: { cpu: 512, memoryLimitMiB: 1024 },
-      worker: { cpu: 1024, memoryLimitMiB: 2048 },
+      backend: { cpu: 512, memoryLimitMiB: 2048 },
+      worker: { cpu: 1024, memoryLimitMiB: 4096 },
       ui: { cpu: 256, memoryLimitMiB: 512 },
       codesearch: { cpu: 1024, memoryLimitMiB: 8192 },
       migrate: { cpu: 512, memoryLimitMiB: 1024 },
@@ -110,13 +115,6 @@ export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
       codesearchIndexPipelineConcurrency: 2,
     },
     backupRetentionDays: DEFAULT_BACKUP_RETENTION_DAYS,
-    sandboxHost: {
-      instanceType: ec2.InstanceType.of(
-        ec2.InstanceClass.T4G,
-        ec2.InstanceSize.LARGE,
-      ),
-      dockerVolumeSizeGiB: 50,
-    },
     knowledgeStore: {
       instanceType: ec2.InstanceType.of(
         ec2.InstanceClass.R7G,
@@ -154,13 +152,6 @@ export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
       codesearchIndexPipelineConcurrency: 2,
     },
     backupRetentionDays: 14,
-    sandboxHost: {
-      instanceType: ec2.InstanceType.of(
-        ec2.InstanceClass.T4G,
-        ec2.InstanceSize.XLARGE,
-      ),
-      dockerVolumeSizeGiB: 100,
-    },
     knowledgeStore: {
       instanceType: ec2.InstanceType.of(
         ec2.InstanceClass.R7G,
@@ -186,13 +177,9 @@ export class CtxPipe extends Construct {
   public readonly modelProviderSecret?: secretsmanager.ISecret
   public readonly connectorSecret?: secretsmanager.ISecret
   /**
-   * Disk and memory alarms for the chat sandbox host. They have no actions;
-   * add your own (for example an SNS topic) with `addAlarmAction`.
-   */
-  public readonly sandboxHostAlarms: readonly cloudwatch.IAlarm[]
-  /**
-   * The status check alarm of the ClickHouse knowledge store host. It has no
-   * actions; add your own with `addAlarmAction`.
+   * The alarms of the ClickHouse knowledge store: its host failed the EC2
+   * status checks, and a mutation has been pending for an hour or more. They
+   * have no actions; add your own with `addAlarmAction`.
    */
   public readonly knowledgeStoreAlarms: readonly cloudwatch.IAlarm[]
 
@@ -204,7 +191,7 @@ export class CtxPipe extends Construct {
     const resolvedDecisionModel =
       props.decisionModel && resolveDecisionModel(props.decisionModel)
     const sizeProfile = this.resolveSizeProfile(props)
-    const sandboxHostProfile = resolveSandboxHost(props, sizeProfile)
+    const agentSandboxes = resolveAgentSandboxes(props)
     const resolvedCustomDomain = this.resolveCustomDomain(props)
     const email = resolveEmail(props)
 
@@ -232,18 +219,11 @@ export class CtxPipe extends Construct {
       dataPlane: dataPlane.resources,
       databaseName: defaults.databaseName,
       modelProviderApiKey: resolvedModel.consumerApiKey,
-      decisionModelApiKey: props.decisionModel?.apiKey,
+      decisionModel: props.decisionModel,
       email,
       connectorSecrets: props.connectorSecrets,
       knowledgeStore: knowledgeStore.resources,
     })
-
-    const sandboxHost = sandboxHostProfile
-      ? new SandboxHostConstruct(this, "SandboxHost", {
-          networking: networking.resources,
-          ...sandboxHostProfile,
-        })
-      : undefined
 
     const taskDefinitions = new TaskDefinitionsConstruct(
       this,
@@ -259,10 +239,48 @@ export class CtxPipe extends Construct {
         defaultImageTag: defaults.defaultImageTag,
         sizeProfile,
         otel: props.otel,
-        sandboxHost: sandboxHost?.resources,
+        githubAppSlug: props.connectorSecrets?.githubAppSlug,
         knowledgeStore: knowledgeStore.resources,
       },
     )
+
+    // The agent sandboxes (ADR-082). The backend and the worker are the
+    // brokers: they start and stop the agent tasks.
+    const brokers = [
+      taskDefinitions.resources.backendTask,
+      taskDefinitions.resources.workerTask,
+    ]
+    const sandboxNetwork = new AgentSandboxNetworkConstruct(
+      this,
+      "AgentSandboxNetwork",
+      {
+        networking: networking.resources,
+        brokerRoles: brokers.map((task) => task.taskRole),
+        taskSubnetCidr: agentSandboxes.taskSubnetCidr,
+        vaultSubnetCidr: agentSandboxes.vaultSubnetCidr,
+      },
+    )
+    const agentVault = new AgentVaultConstruct(this, "AgentVault", {
+      networking: networking.resources,
+      sandboxNetwork: sandboxNetwork.resources,
+    })
+    const agentTasks = new AgentTasksConstruct(this, "AgentTasks", {
+      networking: networking.resources,
+      sandboxNetwork: sandboxNetwork.resources,
+      defaultImageTag: defaults.defaultImageTag,
+    })
+    for (const task of brokers) {
+      grantAgentBroker(task.taskRole, {
+        tasks: agentTasks.resources,
+        network: sandboxNetwork.resources,
+      })
+      addAgentBrokerSettings(task, {
+        tasks: agentTasks.resources,
+        network: sandboxNetwork.resources,
+        vault: agentVault.resources,
+        poolSize: agentSandboxes.poolSize,
+      })
+    }
 
     new MigrateOnDeployConstruct(this, "MigrateOnDeploy", {
       networking: networking.resources,
@@ -279,9 +297,58 @@ export class CtxPipe extends Construct {
       migrateDependency: secrets.resources.runtimeDatabaseUrlWriter,
       codesearchEfsMountDependency:
         dataPlane.resources.codesearchFileSystem.mountTargetsAvailable,
-      sandboxHost: sandboxHost?.resources,
+      agentVault: agentVault.resources,
+      agentTasks: agentTasks.resources,
       knowledgeStore: knowledgeStore.resources,
     })
+
+    const codesearchOldData = new CodesearchOldDataConstruct(
+      this,
+      "CodesearchOldData",
+      {
+        networking: networking.resources,
+        fileSystem: dataPlane.resources.codesearchFileSystem,
+        image: `ghcr.io/ctxpipe-ai/codesearch:${defaults.defaultImageTag}`,
+      },
+    )
+    // Only the codesearch task of this release and the removal of the old
+    // root can mount the file system (CTX-1898).
+    dataPlane.resources.codesearchFileSystem.addToResourcePolicy(
+      new iam.PolicyStatement({
+        effect: iam.Effect.DENY,
+        principals: [new iam.AnyPrincipal()],
+        actions: [
+          "elasticfilesystem:ClientMount",
+          "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess",
+        ],
+        conditions: {
+          ArnNotEquals: {
+            "aws:PrincipalArn": [
+              taskDefinitions.resources.codesearchTask.taskRole.roleArn,
+              codesearchOldData.taskRole.roleArn,
+            ],
+          },
+        },
+      }),
+    )
+    // No principal can mount the root of the file system: each mount goes
+    // through an access point. The codesearch role may use only its own
+    // access point (its allow in the task definitions).
+    dataPlane.resources.codesearchFileSystem.addToResourcePolicy(
+      new iam.PolicyStatement({
+        effect: iam.Effect.DENY,
+        principals: [new iam.AnyPrincipal()],
+        actions: [
+          "elasticfilesystem:ClientMount",
+          "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess",
+        ],
+        conditions: {
+          Null: { "elasticfilesystem:AccessPointArn": "true" },
+        },
+      }),
+    )
 
     const ingress = new IngressConstruct(this, "Ingress", {
       networking: networking.resources,
@@ -296,7 +363,6 @@ export class CtxPipe extends Construct {
     this.cluster = networking.resources.cluster
     this.connectorSecret = secrets.resources.connectorSecret
     this.appUrl = ingress.resources.appUrl
-    this.sandboxHostAlarms = sandboxHost?.resources.alarms ?? []
     this.knowledgeStoreAlarms = knowledgeStore.resources.alarms
 
     new OutputsConstruct(this, "Outputs", {
@@ -318,10 +384,27 @@ export class CtxPipe extends Construct {
             ]),
         ...secrets.resources.externalDkimRecords,
       ],
-      sandboxHostAutoScalingGroupName:
-        sandboxHost?.resources.autoScalingGroup.autoScalingGroupName,
       knowledgeStoreAutoScalingGroupName:
         knowledgeStore.resources.autoScalingGroup.autoScalingGroupName,
+    })
+
+    // The removal of the old codesearch data comes last: no resource of the
+    // stack that can fail comes after it, so no rollback brings back a task
+    // that mounts the old root while the removal runs. The dependencies are
+    // added at synthesis, so they also hold the resources that the stack gets
+    // after this construct.
+    const stack = cdk.Stack.of(this)
+    const dependOnAllBut = (scope: Construct): void => {
+      for (const child of scope.node.children)
+        if (child === codesearchOldData) continue
+        else if (codesearchOldData.node.scopes.includes(child))
+          dependOnAllBut(child)
+        else codesearchOldData.run.node.addDependency(child)
+    }
+    cdk.Aspects.of(stack).add({
+      visit: (node) => {
+        if (node === stack) dependOnAllBut(stack)
+      },
     })
   }
 
@@ -361,45 +444,65 @@ export class CtxPipe extends Construct {
 }
 
 /**
- * The sandbox host of `props` on `sizeProfile`, or undefined when the props
- * turn it off. It throws for settings that the construct refuses. The
- * construct and `deploymentNeeds` both use it.
+ * The agent settings of `props`. It throws for settings that the construct
+ * refuses. The construct and `deploymentNeeds` both use it.
  */
-export function resolveSandboxHost(
-  props: CtxPipeProps,
-  sizeProfile: CtxPipeSizeProfile,
-): CtxPipeSizeProfile["sandboxHost"] | undefined {
-  if (props.sandboxHost?.enabled === false) return undefined
-  // Agent Vault on the host may connect to each address of the private
-  // subnets. In a VPC of the customer, the customer selects them on purpose.
+export function resolveAgentSandboxes(props: CtxPipeProps): {
+  taskSubnetCidr: string
+  vaultSubnetCidr: string
+  poolSize: number
+} {
+  // Agent Vault may connect to each address of the private subnets. In a VPC
+  // of the customer, the customer selects them on purpose.
   if (props.network && !props.network.privateSubnets)
     throw new Error(
-      "network.privateSubnets: select the subnets of the stack. Agent Vault on the sandbox host may connect to each address in them, so give subnets that only ctxpipe uses, or set sandboxHost.enabled to false.",
+      "network.privateSubnets: select the subnets of the stack. Agent Vault may connect to each address in them, so give subnets that only ctxpipe uses.",
     )
-  const dockerVolumeSizeGiB =
-    props.sandboxHost?.dockerVolumeSizeGiB ??
-    sizeProfile.sandboxHost.dockerVolumeSizeGiB
-  if (!Number.isInteger(dockerVolumeSizeGiB) || dockerVolumeSizeGiB < 20) {
+  if (props.network && !props.network.agentSubnetCidr)
     throw new Error(
-      "sandboxHost.dockerVolumeSizeGiB must be a whole number of at least 20",
+      "network.agentSubnetCidr: give a free IPv4 CIDR of the VPC, for example 10.0.80.0/23. The stack makes the subnets of the agent sandboxes and of Agent Vault there.",
     )
-  }
-  const instanceType =
-    props.sandboxHost?.instanceType ?? sizeProfile.sandboxHost.instanceType
-  if (instanceType.architecture !== ec2.InstanceArchitecture.ARM_64) {
+  const poolSize = props.agentPoolSize ?? 1
+  if (
+    !Number.isInteger(poolSize) ||
+    poolSize < 0 ||
+    poolSize > AGENT_TASK_LIMIT
+  )
     throw new Error(
-      `sandboxHost.instanceType must be a Graviton (arm64) type such as t4g.xlarge or m7g.large; got ${instanceType}`,
+      `agentPoolSize must be a whole number from 0 to ${AGENT_TASK_LIMIT}`,
     )
+  // A new VPC is 10.0.0.0/16, and its other subnets start at 10.0.0.0.
+  const [taskSubnetCidr, vaultSubnetCidr] = halves(
+    props.network?.agentSubnetCidr ?? "10.0.80.0/23",
+  )
+  return {
+    taskSubnetCidr,
+    vaultSubnetCidr,
+    poolSize,
   }
-  const agentVaultNetworkAllowlist = [
-    ...(props.sandboxHost?.agentVaultNetworkAllowlist ?? []),
-  ]
-  for (const entry of agentVaultNetworkAllowlist)
-    if (!agentVaultAllowlistEntryOk(entry))
-      throw new Error(
-        `sandboxHost.agentVaultNetworkAllowlist must hold IPv4 or IPv6 addresses or CIDRs with no cloud metadata, link-local, loopback, or unspecified address; got ${JSON.stringify(entry)}`,
-      )
-  return { instanceType, dockerVolumeSizeGiB, agentVaultNetworkAllowlist }
+}
+
+/** The two halves of an IPv4 CIDR: a /27 holds the 10 agent tasks and their replacements. */
+function halves(cidr: string): [string, string] {
+  const [address = "", length = "", ...rest] = cidr.split("/")
+  const prefix = Number(length)
+  const start = address
+    .split(".")
+    .reduce((sum, octet) => sum * 256 + Number(octet), 0)
+  if (
+    isIP(address) !== 4 ||
+    rest.length > 0 ||
+    !/^\d+$/.test(length) ||
+    prefix < 16 ||
+    prefix > 26 ||
+    start % 2 ** (32 - prefix) !== 0
+  )
+    throw new Error(
+      `network.agentSubnetCidr must be an IPv4 CIDR from /16 to /26, such as 10.0.80.0/23; got ${JSON.stringify(cidr)}`,
+    )
+  const half = (from: number) =>
+    `${[24, 16, 8, 0].map((bits) => Math.floor(from / 2 ** bits) % 256).join(".")}/${prefix + 1}`
+  return [half(start), half(start + 2 ** (31 - prefix))]
 }
 
 /**
@@ -430,45 +533,4 @@ export function resolveEmail(
     zoneName !== undefined &&
     (domain === zoneName || domain.endsWith(`.${zoneName}`))
   return { domain, fromAddress, hostedZone: inZone ? zone : undefined }
-}
-
-/**
- * True when `entry` is an IPv4 or IPv6 address or CIDR that holds no cloud
- * metadata, link-local, loopback, or unspecified address. The entry goes into
- * the host boot script, so only these characters can get through.
- */
-function agentVaultAllowlistEntryOk(entry: string): boolean {
-  const [address = "", prefix, ...rest] = entry.split("/")
-  const family = isIP(address)
-  if (!family || rest.length) return false
-  const type = family === 4 ? "ipv4" : "ipv6"
-  const bits = prefix === undefined ? (family === 4 ? 32 : 128) : Number(prefix)
-  if (
-    (prefix !== undefined && !/^\d{1,3}$/.test(prefix)) ||
-    bits > (family === 4 ? 32 : 128)
-  )
-    return false
-  const range = new BlockList()
-  range.addSubnet(address, bits, type)
-  const denied = new BlockList()
-  const deniedSubnets = [
-    ["169.254.0.0", 16, "ipv4"],
-    ["fe80::", 10, "ipv6"],
-    ["127.0.0.0", 8, "ipv4"],
-    ["::1", 128, "ipv6"],
-    ["0.0.0.0", 32, "ipv4"],
-    ["::", 128, "ipv6"],
-    ["169.254.169.254", 32, "ipv4"],
-    ["169.254.170.2", 32, "ipv4"],
-    ["fd00:ec2::254", 128, "ipv6"],
-  ] as const
-  for (const [network, length, networkType] of deniedSubnets)
-    denied.addSubnet(network, length, networkType)
-  // Reject an entry that is inside a denied range or that covers one.
-  return (
-    !denied.check(address, type) &&
-    !deniedSubnets.some(([network, , networkType]) =>
-      range.check(network, networkType),
-    )
-  )
 }

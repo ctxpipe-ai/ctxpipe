@@ -1,0 +1,3 @@
+Adding object storage configuration for duo_session_capsules to Omnibus, following the agent_plan_content and ci_catalog_bundles precedents. The pre-upgrade backup SKIP= list is left unchanged, because GitLab has no backup task for duo_session_capsules. Why did the two precedents handle that SKIP= list and backup coverage differently, what was decided about backups for these storage types, and what is still open for capsules?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

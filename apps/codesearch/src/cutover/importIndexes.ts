@@ -93,7 +93,7 @@ async function extract(
   dir: string,
 ) {
   const start = Date.now()
-  const tar = startTar(["-xvf", "-", "-C", dir], "stdout")
+  const tar = startTar(["-xvf", "-"], dir, "stdout")
   const stdin = tar.child.stdin
   try {
     await downloadChecked(transfer, archive, stdin, tar.done)

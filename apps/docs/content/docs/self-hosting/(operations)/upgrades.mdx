@@ -3,15 +3,22 @@ title: Upgrades
 description: Upgrade and rollback process for self-hosted ctxpipe deployments.
 ---
 
+For version 3.2.0, follow the [version-specific procedure](/docs/self-hosting/upgrade-from-3-2).
+For other versions, complete the [upgrade checklist](#upgrade-checklist).
+Then select [AWS CDK](#aws-cdk-flow), [Docker Compose](#docker-compose-flow)
+or [your own images](#image-based-flow). Check the [rollback procedure](#rollback)
+before you deploy.
+
 An upgrade is an operational change. Back up state. Run migrations once. Deploy
 compatible services together. Validate product workflows before you invite users
 back in.
 
 ## Upgrade checklist
 
-1. Read release notes or the relevant pull request.
+1. Read the release notes. To upgrade from 3.2.0, follow
+   [Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2).
 2. Back up Postgres. A ClickHouse backup is optional: see
-   [Recover the knowledge store](/docs/self-hosting/configuration#recover-the-knowledge-store).
+   [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
 3. Keep the current deployment secrets and image tags or commit SHA.
 4. Confirm that no connector or ingestion job that runs for a long time must finish first.
 5. Run migrations against the target database (AWS CDK: this is part of
@@ -19,48 +26,22 @@ back in.
 6. Deploy backend, worker, UI, and codesearch from the same commit or release.
 7. Validate health, sign-in, repository indexing, Chat/MCP, and connectors.
 
-## Upgrade from main to Workspaces
+## Upgrade to Workspaces
 
-This release is a minor upgrade. You change the version number and deploy. The SQL only
-adds to your database, with one exception. The migration deletes orphan rows
+Workspaces come with version 4.0.0 of `@ctxpipe/aws-cdk`, and with the
+Docker Compose checkout of that release. This section tells what changes.
+The SQL of Workspaces only adds to your database,
+with one exception. The migration deletes orphan rows
 that have no organization (see [What the SQL changes](#what-the-sql-changes)).
 Nothing runs on its own after the deploy. Each change to a Workspace
 repository and each paid run waits for a click in the UI. Hosted and
 self-hosted deployments use the same UI workflow.
 
-### Before you start
+### Steps
 
-1. **Take a database snapshot.** The upgrade deletes orphan rows. A
-   schema rollback is possible only from a snapshot. Take the snapshot of
-   Postgres before you deploy.
-2. **Check the GitHub App permissions.** Workspace writes need **Contents:
-   Read and write** and **Pull requests: Read and write**. Without them, a
-   Workspace shows `blocked: write_access`. The upgrade pull request
-   then cannot open. Update the permissions in the GitHub App settings. Then
-   accept the change for each installation.
-3. **Note your current image tag or release.** You need it for a rollback.
-
-### Deploy
-
-Use the flow for your platform below. Every platform runs the same single
-migrate command, `bun run apps/backend/src/db/migrate.ts`.
-
-- **Docker Compose:** pull the new release, then run
-  `docker compose --profile deploy build` and
-  `docker compose --profile deploy up -d`. The `migrate` service runs before
-  the app services. `chat-sandbox-image` builds the new chat image in
-  `dind`. Set `POSTGRES_PASSWORD` in your `.env` (Compose sends it to migrate
-  as the `ctxpipe_app` password). Check `docker compose logs migrate`.
-  Before the Workspaces release, the deploy profile published Postgres on host
-  port 5433 (`CTXPIPE_POSTGRES_HOST_PORT`). From the Workspaces release, it
-  publishes no Postgres port. If a backup job or a tool on the host uses port
-  5433, change it to
-  `docker compose exec postgres pg_dump -U ctxpipe ctxpipe > backup.sql`.
-- **AWS CDK:** run `pnpm update @ctxpipe/aws-cdk`, then `cdk deploy`. See
-  [the sandbox host](#aws-cdk-sandbox-host) for the cost of the new host.
-- **Image-based:** run migrate once with the owner `DATABASE_URL`. Pass the
-  app password as `DATABASE_APP_PASSWORD`, or make sure the `ctxpipe_app`
-  role exists. Then start the new images with the `ctxpipe_app` URL.
+Follow [Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2) for each
+step on AWS CDK and Docker Compose. With images of your own, see
+[Image-based flow](#image-based-flow).
 
 ### What the SQL changes
 
@@ -292,73 +273,77 @@ the re-ingestion makes the knowledge of each source repository again. Then the
 Workspace repository holds the knowledge, and the warning goes away after the
 next hydrate.
 
-When a Workspace still has such files, MCP tells the agent. `search_knowledge`, `list_files`, and `get_related` add a
-`notices` entry with the count and the action. `read_file`, `list_files`, and `get_related` add the same text to an
+When a Workspace still has such files, MCP tells the agent. `search_knowledge`, `list_files`, and `follow_links` add a
+`notices` entry with the count and the action. `read_file`, `list_files`, and `follow_links` add the same text to an
 `unknown_ref` error.
 
-### AWS CDK sandbox host
+### AWS CDK agent sandboxes
 
-The chat sandbox host is **on by default**. A deploy of this release adds one
-EC2 host. The default instance for `size: "small"` is `t4g.medium`
-(2 vCPU, 4 GiB, 30 GB Docker volume). It costs about **$28 a month** in
-us-east-1. That is the bottom of the $28 to $107 range of the three `size`
-profiles. It runs about 6 active sandboxes at once, which is the smallest
-instance that meets the sandbox needs. See
-[the sandbox host](/docs/self-hosting/deployment/aws#chat-sandbox-host) for
-the larger sizes.
+The first deploy of 4.0.0 adds the agent sandboxes and Agent Vault. At rest,
+they cost about **$80 a month** for one `m8g.large` instance and about
+**$14 a month** for the Agent Vault task, in us-east-1. The cost is the same for
+each `size`. With `agentPoolSize: 0`, no instance runs at rest. See
+[Agent sandboxes](/docs/self-hosting/deployment/aws-operations#agent-sandboxes)
+for the capacity and the Regions.
 
-To turn the host off, set `sandboxHost: { enabled: false }` on `CtxPipe`. The
-deploy then adds no EC2 host and gives the services no sandbox host settings.
-Without the host, chat is off. It answers "sandbox unavailable" (503).
+- The package needs `aws-cdk-lib` 2.278.0 or later.
+- If you set `network`, also set `network.agentSubnetCidr`.
 
-## The switch to the new knowledge store
+### New codesearch data location
 
-The release with the new knowledge store turns it on for each organization.
-You do not do a step for this.
+The release with the checkout sandbox moves the codesearch data to a new,
+empty location. You do not do a step for the move:
 
-1. The deploy runs the migrations. Then it queues one index run for each
-   Workspace that has a commit.
-2. The worker runs these index runs. Each run reads the files of the
-   Workspace, embeds them, and writes them to ClickHouse.
-3. When the run of a Workspace is complete, chat and MCP read that Workspace
-   from the new knowledge store. Before 4.0.0, the old knowledge store
-   answers for a Workspace until its run is complete. From 4.0.0, there is
-   no old knowledge store: until the run is complete, the knowledge tools
-   give `workspace_not_ready`.
+- AWS CDK: the codesearch EFS access point gets the new root directory
+  `/codesearch-v3`. The file system stays.
+- Docker Compose: codesearch uses the new volume `codesearch_data_v3`.
 
-On our hosted service, the first index run of a Workspace took about
-3 minutes at the median, and up to about 30 minutes for a large Workspace. The
-worker runs other jobs at the same time. A Workspace with no commit yet gets
-its index run after its first hydrate.
+After the deploy, codesearch clones and indexes each repository again. Until
+the index of a repository ends, its code search and code graph are empty.
 
-The index runs and the searches send content to three models: the text of
-each Workspace file to the embedding model, each image to the image model
-(`MODEL_VISION_NAME`), and the questions and candidate text to the decision
-model (Jev by default; see
-[Model configuration](/docs/self-hosting/models#the-knowledge-store)). Each
-call to OpenRouter asks for an endpoint with zero data retention. On
-Docker Compose, set `MODEL_PROVIDER_ALLOWLIST` before the deploy to limit the
-upstream providers that OpenRouter can use (see
-[Model configuration](/docs/self-hosting/models)).
+The old data:
 
-Before you deploy, make sure that:
+- AWS CDK: the deploy removes the data in the old folder `/codesearch` of
+  the codesearch EFS file system. A task empties it after the new codesearch
+  service is stable. The deploy waits up to 45 minutes for it; with more old
+  data, the task goes on after the deploy. You do not do a step.
+- Docker Compose: the old data stays until you remove it, and it uses
+  storage. Remove the volumes `repo_cache`, `zoekt_index_deploy` and
+  `indexer_cache` with `docker volume rm` (`docker volume ls` shows their
+  names with the project prefix).
 
-- the model settings can serve the new knowledge store
-  ([Model configuration](/docs/self-hosting/models#the-knowledge-store)). If
-  they do not, the worker logs `knowledge_plane.model_settings`, and no
-  Workspace becomes ready. Before 4.0.0, the old knowledge store continues to
-  answer. From 4.0.0, the knowledge tools give `workspace_not_ready`;
-- ClickHouse has disk space for the content of each Workspace. Docker Compose
-  generates the ClickHouse passwords at the first deploy (see
-  [Docker Compose](/docs/self-hosting/deployment/docker#clickhouse-users)).
+codesearch needs `CODESEARCH_DATA_TOKEN`, a random value of the deploy:
 
-A failed index run is queued again at the next deploy, and at the next commit
-of the Workspace. The migrate log has `knowledge_plane.backfill` with the
-queued Workspace ids.
+- AWS CDK: the construct sets it. You do not do a step.
+- Docker Compose: `node scripts/ensure-codesearch-data-token.mjs` writes one
+  into `.env` when it has none, and never changes it. `pnpm start` and the
+  upgrade steps run it.
+- Each other deploy, and each deploy that sets `REPO_CACHE_DIR` or
+  `ZOEKT_INDEX_DIR`: do these steps before you upgrade.
+
+1. Make a new random value, for example with `openssl rand -hex 16`.
+2. Set `CODESEARCH_DATA_TOKEN` to this value in the codesearch environment.
+   Keep the same value for each later deploy.
+
+codesearch does not start without `CODESEARCH_DATA_TOKEN`. At the first
+start with the token, codesearch empties its data folders: data that an
+indexer wrote there before the checkout sandbox is not trusted. If you
+change the token, codesearch empties them again. Give new, empty paths if you can. Set each path to the
+folder itself, not to a symlink: codesearch does not start when a data
+folder is a symlink.
+
+## The switch to the knowledge plane
+
+From 4.0.0, the knowledge plane serves each organization. You do not do a
+step for this. After each deploy, migrate queues the first projection of each
+Workspace. See [Knowledge plane](/docs/self-hosting/knowledge-plane) for what
+it needs, how long the first projection takes, and what goes to the models.
 
 ## AWS CDK flow
 
-To upgrade a self-hosted AWS stack, update `@ctxpipe/aws-cdk` and deploy again. The published package pins the backend, worker, UI, codesearch, and migrate images to the same git SHA. It also applies the Fargate size profiles of that release.
+After this procedure, [validate the deployment](#validation). If a check fails, review [rollback](#rollback).
+
+To upgrade a self-hosted AWS stack, update `@ctxpipe/aws-cdk` and deploy again. The published package pins the backend, worker, UI, codesearch, and migrate images to the same git SHA. It also applies the Fargate size profiles of that release. `pnpm update` stays in the major version of your `package.json` range: to move to a new major version, name it, for example `pnpm add @ctxpipe/aws-cdk@^4.0.0`.
 
 Before the first deploy of a new version, read the Aurora PostgreSQL minor
 version of your cluster. CloudFormation cannot move a cluster to a lower minor
@@ -399,47 +384,18 @@ you go back.
 The first upgrade to a version with the knowledge store adds one EC2 host for
 ClickHouse, an EBS data volume, and an S3 bucket. The host is always on: no
 prop turns it off. At `size: "small"` it is a `t4g.large` with a 50 GB volume,
-for about **$55 a month** in us-east-1. The deploy waits until ClickHouse
+for about **$54 a month** in us-east-1. The deploy waits until ClickHouse
 answers. Then the migrate task makes its tables and its two users, before the
 services roll. See
-[the knowledge store](/docs/self-hosting/deployment/aws#knowledge-store) for
+[the knowledge store](/docs/self-hosting/deployment/aws-operations#knowledge-store) for
 the larger sizes and for recovery.
 
-### Upgrade to 4.0.0: the old knowledge stack is removed
+### Upgrade to 4.0.0
 
-Version 4.0.0 is a major release. The knowledge plane (ClickHouse) now serves
-all knowledge, and the old knowledge stack is removed.
-
-Before you deploy, make sure that the model settings can serve the knowledge
-plane (see [Model configuration](/docs/self-hosting/models#the-knowledge-store)).
-With `azure`, with `bedrock` and no AWS region, with `openrouter` or
-`openai-like` and no model provider key, or with no decision model key (when
-the provider is not OpenRouter), no Workspace becomes ready, and knowledge
-search, related-item lookups, and the graph stop working. The worker log
-`knowledge_plane.model_settings` names the problem.
-
-1. Change `customDomain.hostedZoneId` to `customDomain.hostedZone` in your
-   app: one line, `HostedZone.fromHostedZoneAttributes(stack, "Zone", {
-   hostedZoneId, zoneName })`. Without it, `cdk synth` fails. See
-   [Upgrade an existing stack](/docs/self-hosting/deployment/aws#upgrade-an-existing-stack).
-2. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
-   and AWS keeps a final snapshot of the cluster. It also deletes the SES SMTP
-   IAM user, its access key, and the SMTP secret: the backend sends mail
-   through the SES API with its task role. The `orgSlug` prop is
-   deprecated and has no effect: you can remove it from your props.
-3. The migrate task drops the Postgres knowledge chunk tables. A rollback to
-   3.x after this step needs the database backup.
-4. Until the knowledge projection of a Workspace ends, its knowledge tools give
-   `workspace_not_ready`, and the graph view shows that the graph is building.
-   The knowledge from before Workspaces comes back only with the re-ingestion
-   of the Workspace (see [Re-ingestion](#re-ingestion)).
-5. When the plane serves each Workspace, delete the final Neptune snapshot. It
-   holds a copy of the old knowledge graph of each organization, also of an
-   organization that you delete later, and nothing removes that copy for you.
-
-On Docker Compose, the release has no FalkorDB service. When your
-`docker-compose.override.yml` adds a `falkordb` service or volume, remove it.
-Then remove the old FalkorDB container and its volume.
+Version 4.0.0 is a major release. The knowledge plane (ClickHouse) serves all
+knowledge, and 4.0.0 removes the old knowledge stack (Neptune, FalkorDB). Follow
+[Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2): it holds each
+step of this upgrade, for AWS CDK and for Docker Compose.
 
 #### Bedrock model defaults in 4.0.0
 
@@ -465,12 +421,32 @@ Do these steps before you deploy:
 
 ## Docker Compose flow
 
+After this procedure, [validate the deployment](#validation). If a check fails, review [rollback](#rollback).
+
 For source-based Compose deployments, keep your `docker-compose.override.yml`
-(named volumes, extra environment variables, port bindings) in place, then run:
+(named volumes, extra environment variables, port bindings) in place.
+Check out the target release:
 
 ```bash
 git fetch origin
 git checkout <target-ref>
+```
+
+The first upgrade to a version with the code indexer sandbox needs Linux 5.19
+or later on the Docker host, with `landlock` in the active LSM list. Check the
+host before you upgrade: see
+[Host kernel](/docs/self-hosting/deployment/docker#host-kernel). On an older
+kernel, `codesearch` does not start. The AWS CDK self-host needs no action:
+see
+[Upgrade an existing stack](/docs/self-hosting/deployment/aws-operations#upgrade-an-existing-stack).
+
+If the Postgres data of your deployment is on an anonymous volume, copy it to
+`postgres_data` now, before you start the stack: see
+[Move the Postgres data to the named volume](/docs/self-hosting/deployment/docker#move-the-postgres-data-to-the-named-volume).
+Then build the images and start the stack:
+
+```bash
+node scripts/ensure-codesearch-data-token.mjs
 docker compose --profile deploy build
 docker compose --profile deploy up -d
 ```
@@ -479,6 +455,13 @@ docker compose --profile deploy up -d
 If the chat image changed, it builds the new image inside `dind`. Then each
 conversation gets a new sandbox at its next turn, and continues from its git
 branch.
+
+Before you upgrade, set `CODESEARCH_TOKEN_PRIVATE_KEY` and
+`CODESEARCH_TOKEN_PUBLIC_KEYS` in `.env` (see
+[Docker deployment](/docs/self-hosting/deployment/docker)). Without them,
+the backend signs its codesearch tokens with `AUTH_SECRET`. A later release
+requires the key pair and removes `AUTH_SECRET` from codesearch. AWS CDK
+makes the key pair at `cdk deploy`.
 
 The `deploy` profile runs the `migrate` service before app services. Migrate
 connects as the Postgres owner (`ctxpipe` by default) and provisions
@@ -492,13 +475,17 @@ docker compose logs backend worker codesearch
 
 ## Image-based flow
 
+After this procedure, [validate the deployment](#validation). If a check fails, review [rollback](#rollback).
+
 For platforms that run prebuilt images:
 
 1. Build images for backend, worker, UI, and codesearch from the same commit.
 2. Push images with an immutable tag, such as a commit SHA.
 3. Run migrations using the backend image for that same commit, with the
-   **owner** Postgres URL. Then point backend, worker, and codesearch at the
-   `ctxpipe_app` URL (AWS CDK does this inside `cdk deploy`).
+   **owner** Postgres URL. Pass the app password as `DATABASE_APP_PASSWORD`,
+   or make sure that the `ctxpipe_app` role exists. Then point backend,
+   worker, and codesearch at the `ctxpipe_app` URL (AWS CDK does this inside
+   `cdk deploy`).
 4. Update all app services to the new image tags.
 5. Keep the previous image tags available until validation completes.
 
@@ -511,11 +498,11 @@ After deployment:
 | Backend | `GET /.status` returns `status: "ok"` |
 | Auth | Sign in with the configured provider |
 | UI | Open app through `AUTH_BASE_URL`; do not bypass backend proxy |
-| Repositories | Existing repository list loads; new or reindexed repository succeeds |
+| Repositories | A repository that a Workspace links reaches **Indexed**; a reindex succeeds |
 | Codesearch | Search and file retrieval work for an indexed repository |
-| Graph | Knowledge graph page loads for an organization with indexed data |
+| Knowledge plane | After the first projection, `search_knowledge` returns results, and the graph of the Workspace loads |
 | MCP | MCP client connects using OAuth |
-| Workspace chat | A conversation answers, and its sandbox shows on the Docker daemon (see [Operations](/docs/self-hosting/operations)) |
+| Workspace chat | A conversation answers, and its sandbox shows on the Docker daemon, or as an ECS task on AWS (see [Operations](/docs/self-hosting/operations)) |
 | Connectors | GitHub webhooks, scoped mirrors, and Slack thread capture still work |
 | Observability | Logs and traces continue to reach your configured sinks |
 
@@ -529,20 +516,20 @@ Rollback depends on whether the upgrade ran database migrations.
 | Forward-compatible migrations ran | Revert services only if the previous version can tolerate the new schema. |
 | Breaking migrations ran | Restore Postgres from backup, then redeploy the previous version. |
 
-### Roll back from Workspaces to main
+### Roll back from Workspaces
 
-The SQL of this release is expand-only, so the previous (`main`) image can run
-on the upgraded database. Do all of these steps:
+The SQL of Workspaces is expand-only, so the image of the previous release can
+run on the upgraded database. Do all of these steps:
 
 1. Put back the previous image tag on every runtime service.
-2. **Put back the owner `DATABASE_URL`** on every runtime service. The `main`
-   image does not set `app.organization_id`. On the `ctxpipe_app` role,
+2. **Put back the owner `DATABASE_URL`** on every runtime service. An image
+   from before Workspaces does not set `app.organization_id`. On the `ctxpipe_app` role,
    row-level security hides all organization rows, so the app sees no data.
    On AWS CDK, deploy the previous `@ctxpipe/aws-cdk` version and restore the
    previous runtime secret.
 3. Start the services.
 
-After a rollback, the `main` image writes `repository_checkouts`,
+After a rollback, the previous image writes `repository_checkouts`,
 `confluence_spaces`, and `claim_evidence` rows with no `org_id`. A trigger
 fills `org_id` from the parent row, and the next migrate run repairs the
 rest. You do not need to do anything for these rows.
@@ -553,6 +540,40 @@ the upgrade holds them. It is also the only way to roll back the schema.
 A Workspace that you upgraded keeps its new format.
 A release that knows only older formats shows that Workspace as read-only
 (`format_ahead`).
+
+### Roll back to a release before the account classification
+
+A release before the account classification makes the views
+`console_read.users` and `console_read.organizations` with fewer columns.
+Postgres cannot remove a column from a view, so the migrate of that release
+stops with `cannot drop columns from view`. Do these steps:
+
+1. As the migrate role, drop the two views:
+
+   ```sql
+   DROP VIEW console_read.users, console_read.organizations;
+   ```
+
+2. Deploy the earlier release. Its migrate makes the two views again.
+
+Until the migrate runs, an operator console cannot read users and
+organizations. The tables `user_classifications` and
+`organization_classifications` stay. The next upgrade adds the columns back,
+with the overrides.
+
+### Roll back codesearch to a release before the checkout sandbox
+
+A release before the checkout sandbox runs indexers that can write all of
+the codesearch data. After a rollback to such a release, that release empties
+its cache at its first start, and the next upgrade empties the data again.
+Before you upgrade again, also give codesearch a new, empty data location:
+
+- Docker Compose: change the name of the codesearch data volume (for
+  example `codesearch_data_v3` to `codesearch_data_v3b`).
+- Set a new `CODESEARCH_DATA_TOKEN`. If you set `REPO_CACHE_DIR` or
+  `ZOEKT_INDEX_DIR`, also set new, empty paths.
+- AWS CDK: you do not do a step. The previous `@ctxpipe/aws-cdk` version
+  mounts the old EFS folder, not the new one.
 
 <Callout type="warn" title="Backups define rollback quality">
   A code rollback without a database restore is not always safe. Take a backup
@@ -568,7 +589,7 @@ A release that knows only older formats shows that Workspace as read-only
 | Worker | Workflow compatibility, connector job changes, Forge provisioning changes |
 | UI | Build-time public URL values, connector wizard behavior |
 | Codesearch | Index format or clone/cache behavior |
-| Chat sandboxes | Chat image changes, Docker daemon and TLS settings, sandbox host size (AWS) |
+| Agent sandboxes | Image changes; Docker daemon and TLS settings (Docker Compose); the EC2 quota and the subnet of the agent tasks (AWS) |
 | Knowledge store | ClickHouse migrations, and full rebuilds of the knowledge store after an index format change |
 | Model provider | Default model names, embedding dimensions, provider-specific auth |
 

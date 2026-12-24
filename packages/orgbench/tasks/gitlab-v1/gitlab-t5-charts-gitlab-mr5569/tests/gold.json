@@ -1,0 +1,177 @@
+{
+  "task": "gitlab-t5-charts-gitlab-mr5569",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/CHARTS-6701",
+      "aliases": ["jira:CHARTS-6701"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/OMNIBUS-8559",
+      "aliases": ["jira:OMNIBUS-8559"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/OMNIBUS-9996",
+      "aliases": ["jira:OMNIBUS-9996"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/omnibus-gitlab/pull/9579",
+      "aliases": ["gh:omnibus-gitlab#9579"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "Before this change, the chart's `sentinelAuth` exposed only `enabled`, `secret` and `key`; the Rails Redis config files rendered only `sentinel_password`, and the Workhorse Sentinel branch emitted no credentials beyond the URL, so there was no Sentinel username value anywhere in the chart.",
+    "The gap was chart rendering only: Rails (`sentinel_username` via the Redis wrapper), Workhorse (`SentinelUsername`) and mail_room already accepted a Sentinel username, and the chart issue blocked users migrating from the Bitnami Redis chart to Valkey with Sentinel, where the expected Sentinel username is `sentinel`.",
+    "The upstream Omnibus request asked for a `sentinel_username` option in addition to `sentinel_password`, because Redis Sentinels support ACLs with custom usernames while only passwords set via `requirepass` were supported.",
+    "The Omnibus Workhorse change added `redis_sentinels_username`, rendered as `SentinelUsername` in the Workhorse `config.toml`, and deliberately did not embed it in the Sentinel URLs because the main Redis username is not the right value for Sentinel auth.",
+    "The Omnibus follow-up for Rails noted that its resque.yml and cable.yml templates rendered only the Sentinel password. It proposed a `redis_sentinels_username` rendered as `sentinel_username`, and listed the Helm chart issue as the same feature for the chart."
+  ],
+  "reference": "The chart only sent a Sentinel password because `global.redis.sentinelAuth` had just enabled/secret/key, and the Rails and Workhorse templates rendered only `sentinel_password` and no credentials. Rails, Workhorse and mail_room already supported a Sentinel username, so the gap was chart rendering only, and it blocked the Bitnami-to-Valkey Sentinel migration where the username is `sentinel` (charts-6701). The idea originated in the Omnibus request to support `sentinel_username` next to `sentinel_password` for Sentinel ACLs (omnibus-8559). Omnibus then added the Workhorse `redis_sentinels_username`, rendered as `SentinelUsername` and deliberately not embedded in the Sentinel URLs (omnibus-gitlab PR 9579). The Rails counterpart was tracked as a follow-up that also pointed to the Helm chart feature (omnibus-9996).",
+  "calibration": {
+    "gold": "The chart only sent a Sentinel password because `global.redis.sentinelAuth` had just enabled/secret/key, and the Rails and Workhorse templates rendered only `sentinel_password` and no credentials. Rails, Workhorse and mail_room already supported a Sentinel username, so the gap was chart rendering only, and it blocked the Bitnami-to-Valkey Sentinel migration where the username is `sentinel` (charts-6701). The idea originated in the Omnibus request to support `sentinel_username` next to `sentinel_password` for Sentinel ACLs (omnibus-8559). Omnibus then added the Workhorse `redis_sentinels_username`, rendered as `SentinelUsername` and deliberately not embedded in the Sentinel URLs (omnibus-gitlab PR 9579). The Rails counterpart was tracked as a follow-up that also pointed to the Helm chart feature (omnibus-9996).\n\n- Before this change, the chart's `sentinelAuth` exposed only `enabled`, `secret` and `key`; the Rails Redis config files rendered only `sentinel_password`, and the Workhorse Sentinel branch emitted no credentials beyond the URL, so there was no Sentinel username value anywhere in the chart.\n- The gap was chart rendering only: Rails (`sentinel_username` via the Redis wrapper), Workhorse (`SentinelUsername`) and mail_room already accepted a Sentinel username, and the chart issue blocked users migrating from the Bitnami Redis chart to Valkey with Sentinel, where the expected Sentinel username is `sentinel`.\n- The upstream Omnibus request asked for a `sentinel_username` option in addition to `sentinel_password`, because Redis Sentinels support ACLs with custom usernames while only passwords set via `requirepass` were supported.\n- The Omnibus Workhorse change added `redis_sentinels_username`, rendered as `SentinelUsername` in the Workhorse `config.toml`, and deliberately did not embed it in the Sentinel URLs because the main Redis username is not the right value for Sentinel auth.\n- The Omnibus follow-up for Rails noted that its resque.yml and cable.yml templates rendered only the Sentinel password. It proposed a `redis_sentinels_username` rendered as `sentinel_username`, and listed the Helm chart issue as the same feature for the chart.\n\nSources: https://jira.gitlab-twin.example/browse/CHARTS-6701, https://jira.gitlab-twin.example/browse/OMNIBUS-8559, https://jira.gitlab-twin.example/browse/OMNIBUS-9996, https://github.com/gitlab-org/omnibus-gitlab/pull/9579",
+    "dump": "accepted added addition already anywhere asked because before beyond bitnami bitnami-to-valkey blocked branch cable change chart charts-6701 config counterpart credentials custom deliberately embed embedded emitted enabled expected exposed feature files follow-up global issue listed mail_room migrating migration noted omnibus omnibus-8559 omnibus-9996 omnibus-gitlab option originated password passwords pointed proposed rails redis redis_sentinels_username rendered rendering request requirepass resque right secret sentinel sentinel_password sentinel_username sentinelauth sentinels sentinelusername support supported templates there tracked upstream username usernames users valkey value where while workhorse wrapper\n\nhttps://jira.gitlab-twin.example/browse/CHARTS-6701\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-8559\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-9996\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9579\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9579\nhttps://github.com/gitlab-org/charts-gitlab/pull/5384\nhttps://jira.gitlab-twin.example/browse/CHARTS-6701\nhttps://github.com/gitlab-org/charts-gitlab/pull/5029"
+  }
+}

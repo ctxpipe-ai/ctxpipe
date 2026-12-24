@@ -114,9 +114,9 @@ export const listFilesTool = defineMcpReadTool({
     "List a folder tree of the Workspace repository (knowledge units) or of a linked repository, two levels deep by default. A unit folder shows how many units it holds.",
     "Without repository, it lists the Workspace repository. With repository (handle or git URL), it lists that linked repository.",
     "Each file has a ref for read_file. Send path to go into a folder, and cursor for the next page.",
-    "Do not list the repository you have open locally: pass it in excludeRepositories.",
+    "List the repository that you have open with your own tools.",
   ].join(" "),
-  org: "required",
+  org: "one",
   inputShape: {
     workspace: workspaceArgument
       .optional()

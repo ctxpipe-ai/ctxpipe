@@ -1,0 +1,75 @@
+{
+  "task": "flink-t5-mail-c9yb5hdy3rpng04ntywo8x46r2mm3xzl",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=95653746",
+      "aliases": [
+        "wiki:95653746",
+        "wiki-title:FLIP-27: Refactor Source Interface"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39754",
+      "aliases": ["jira:FLINK-39754"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39775",
+      "aliases": ["jira:FLINK-39775"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "FLIP-27 split sources into a SplitEnumerator, which discovers and assigns splits, runs once and not in parallel, and may run on the JobManager or in a single TaskManager task, and readers. Splits became explicit in the interface, so the enumerator's state grows with the number of splits it tracks.",
+    "An Iceberg enumerator state with about 1.87M IcebergSourceSplit entries is serialized by IcebergEnumeratorStateSerializer into a single DataOutputSerializer buffer, which crosses 1 GB when checkpointing.",
+    "DataOutputSerializer.resize() has an int overflow once the buffer exceeds about 1.07 GB. buffer.length * 2 turns negative, so the buffer grows only by minCapacityAdd and every call copies the whole buffer, an O(n^2) loop that looks like a hang and eventually ends in an IOException. The issue is still open.",
+    "In Flink CDC incremental snapshot, a 2.5B-row table with the default chunk size yields about 300K snapshot splits. The snapshot split metadata stays in the source coordinator state after the switch to the stream phase, so each checkpoint serializes it again, JobManager memory stays high and the job can fail with OOM. This issue is also still open."
+  ],
+  "reference": "Enumerator state is large because FLIP-27 made the SplitEnumerator the single place that tracks all splits (confluence/FLINK/page--65145551/flip-27-refactor-source-interface--95653746.md). Sources with very many splits then produce very large state. An Iceberg enumerator with about 1.87M splits is serialized into one DataOutputSerializer buffer, and resize() overflows past about 1.07 GB and degrades to O(n^2) copying, which is still open (linear/teams/FLINK/issues/flink-39754--13652303.md). The Flink CDC source keeps heavyweight snapshot split metadata in coordinator state after entering the stream phase, with about 300K splits per large table. Every checkpoint carries it, which leads to JobManager OOM, and this is also still open (linear/teams/FLINK/issues/flink-39775--13652486.md).",
+  "calibration": {
+    "gold": "Enumerator state is large because FLIP-27 made the SplitEnumerator the single place that tracks all splits (confluence/FLINK/page--65145551/flip-27-refactor-source-interface--95653746.md). Sources with very many splits then produce very large state. An Iceberg enumerator with about 1.87M splits is serialized into one DataOutputSerializer buffer, and resize() overflows past about 1.07 GB and degrades to O(n^2) copying, which is still open (linear/teams/FLINK/issues/flink-39754--13652303.md). The Flink CDC source keeps heavyweight snapshot split metadata in coordinator state after entering the stream phase, with about 300K splits per large table. Every checkpoint carries it, which leads to JobManager OOM, and this is also still open (linear/teams/FLINK/issues/flink-39775--13652486.md).\n\n- FLIP-27 split sources into a SplitEnumerator, which discovers and assigns splits, runs once and not in parallel, and may run on the JobManager or in a single TaskManager task, and readers. Splits became explicit in the interface, so the enumerator's state grows with the number of splits it tracks.\n- An Iceberg enumerator state with about 1.87M IcebergSourceSplit entries is serialized by IcebergEnumeratorStateSerializer into a single DataOutputSerializer buffer, which crosses 1 GB when checkpointing.\n- DataOutputSerializer.resize() has an int overflow once the buffer exceeds about 1.07 GB. buffer.length * 2 turns negative, so the buffer grows only by minCapacityAdd and every call copies the whole buffer, an O(n^2) loop that looks like a hang and eventually ends in an IOException. The issue is still open.\n- In Flink CDC incremental snapshot, a 2.5B-row table with the default chunk size yields about 300K snapshot splits. The snapshot split metadata stays in the source coordinator state after the switch to the stream phase, so each checkpoint serializes it again, JobManager memory stays high and the job can fail with OOM. This issue is also still open.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=95653746, https://issues.apache.org/jira/browse/FLINK-39754, https://issues.apache.org/jira/browse/FLINK-39775",
+    "dump": "about after again assigns b-row became because buffer carries checkpoint checkpointing chunk confluence coordinator copies copying crosses dataoutputserializer default degrades discovers entering entries enumerator eventually every exceeds explicit flink flink-39754--13652303 flink-39775--13652486 flip-27 flip-27-refactor-source-interface--95653746 grows heavyweight iceberg icebergenumeratorstateserializer icebergsourcesplit incremental interface ioexception issue issues jobmanager keeps large leads length linear looks memory metadata mincapacityadd negative number overflow overflows page--65145551 parallel phase place produce readers resize serialized serializes single snapshot source sources split splitenumerator splits state stays still stream switch table taskmanager teams tracks turns which whole yields\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=95653746\nhttps://issues.apache.org/jira/browse/FLINK-39754\nhttps://issues.apache.org/jira/browse/FLINK-39775\nhttps://issues.apache.org/jira/browse/FLINK-39775\nhttps://lists.apache.org/thread/qpztk0jdpcmhomszjx63l53xv26xnmwf\nhttps://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods"
+  }
+}

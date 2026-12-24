@@ -1,0 +1,47 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "pytest-dev-v1"
+snapshot = "2026-09-01T00:00:00Z"
+family = "T5"
+split = "dev"
+base_time = "2026-09-13T08:05:42Z"
+sources_needed = ["tracker:pytest"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 0
+repos = ["pytest-dev/pytest"]
+gold_context = [
+  "github/issues/pytest-dev/pytest/13530.md",
+  "github/pulls/pytest-dev/pytest/13543--2602307608.md",
+  "github/pulls/pytest-dev/pytest/13542--2602079794.md",
+  "github/issues/pytest-dev/pytest/13010.md",
+]
+gold_urls = [
+  "https://github.com/pytest-dev/pytest/issues/13530",
+  "https://github.com/pytest-dev/pytest/pull/13543",
+  "https://github.com/pytest-dev/pytest/pull/13542",
+  "https://github.com/pytest-dev/pytest/issues/13010",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://github.com/pytest-dev/pytest/issues/15010"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

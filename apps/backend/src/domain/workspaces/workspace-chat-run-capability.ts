@@ -230,7 +230,7 @@ const IngestCapabilityClaimsSchema = z.object({
  * the published checkout of the repository. The capability length cap
  * limits the number of checkouts; the mint fails above it.
  */
-export const WorkspaceIngestToolsClaimsSchema = z.object({
+const WorkspaceIngestToolsClaimsSchema = z.object({
   ...ingestShardClaims,
   purpose: z.literal("workspace-ingest-tools"),
   checkouts: z

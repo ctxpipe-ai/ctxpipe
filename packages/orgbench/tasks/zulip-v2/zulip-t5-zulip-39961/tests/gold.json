@@ -1,0 +1,38 @@
+{
+  "task": "zulip-t5-zulip-39961",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip/issues/38844",
+      "aliases": ["gh:zulip#38844"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/pull/39221",
+      "aliases": ["gh:zulip#39221"]
+    }
+  ],
+  "claims": [
+    "The issue asks for `zulip-icon-expand` on \"show more\" and `zulip-icon-collapse` on \"show less\" buttons, placed before the text label, so users can see what clicking will do.",
+    "The issue notes that aligning the icons with the all-small-caps \"show more\"/\"show less\" text has been difficult, and asks contributors to check their PR in Zulip's supported browsers (using BrowserStack or similar); the issue is still open.",
+    "An earlier PR for the same issue only changed `message_length_toggle.hbs` to add the two icons, was tested only as a template change with no screenshots, and was closed without being merged.",
+    "The supported-browsers policy says the latest stable Chrome, Firefox, Edge and Safari are recommended and that support is guaranteed for browser versions covered by Web Platform Baseline \"widely available\", which is why alignment must be checked across browsers.",
+    "The later PR was closed because another PR is further along and also fixes the icon click target, and the alignment is still being worked out in the #design discussion."
+  ],
+  "reference": "The icons were requested in the issue (github/issues/zulip/zulip/38844.md), which says that aligning them with the small-caps text has been hard and that the result must look right in all supported browsers; the issue remains open. An earlier attempt (github/pulls/zulip/zulip/39221--3627459065.md) just added the two icons in the message_length_toggle template with minimal testing and was closed unmerged. The browser requirement comes from the supported-browsers policy (zulip/zulip:starlight_help/src/content/docs/supported-browsers.mdx): the latest Chrome, Firefox, Edge and Safari, plus anything meeting Baseline widely-available. The later PR was closed because another PR is further along, also fixes the icon click target, and the alignment is still being discussed in #design.",
+  "calibration": {
+    "gold": "The icons were requested in the issue (github/issues/zulip/zulip/38844.md), which says that aligning them with the small-caps text has been hard and that the result must look right in all supported browsers; the issue remains open. An earlier attempt (github/pulls/zulip/zulip/39221--3627459065.md) just added the two icons in the message_length_toggle template with minimal testing and was closed unmerged. The browser requirement comes from the supported-browsers policy (zulip/zulip:starlight_help/src/content/docs/supported-browsers.mdx): the latest Chrome, Firefox, Edge and Safari, plus anything meeting Baseline widely-available. The later PR was closed because another PR is further along, also fixes the icon click target, and the alignment is still being discussed in #design.\n\n- The issue asks for `zulip-icon-expand` on \"show more\" and `zulip-icon-collapse` on \"show less\" buttons, placed before the text label, so users can see what clicking will do.\n- The issue notes that aligning the icons with the all-small-caps \"show more\"/\"show less\" text has been difficult, and asks contributors to check their PR in Zulip's supported browsers (using BrowserStack or similar); the issue is still open.\n- An earlier PR for the same issue only changed `message_length_toggle.hbs` to add the two icons, was tested only as a template change with no screenshots, and was closed without being merged.\n- The supported-browsers policy says the latest stable Chrome, Firefox, Edge and Safari are recommended and that support is guaranteed for browser versions covered by Web Platform Baseline \"widely available\", which is why alignment must be checked across browsers.\n- The later PR was closed because another PR is further along and also fixes the icon click target, and the alignment is still being worked out in the #design discussion.\n\nSources: https://github.com/zulip/zulip/issues/38844, https://github.com/zulip/zulip/pull/39221, https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/supported-browsers.mdx",
+    "dump": "across added aligning alignment all-small-caps along another anything attempt available baseline because before being browser browsers browserstack buttons change changed check checked chrome click clicking closed comes content contributors covered design difficult discussed discussion earlier firefox fixes further github guaranteed icons issue issues label later latest meeting merged message_length_toggle minimal notes placed platform policy pulls recommended remains requested requirement result right safari screenshots similar small-caps stable starlight_help still support supported supported-browsers target template tested testing their unmerged users using versions which widely widely-available without worked zulip zulip-icon-collapse zulip-icon-expand\n\nhttps://github.com/zulip/zulip/issues/38844\nhttps://github.com/zulip/zulip/pull/39221\nhttps://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/supported-browsers.mdx\nhttps://github.com/zulip/zulip/issues/38844\nhttps://github.com/zulip/zulip/pull/37686\nhttps://github.com/zulip/zulip/pull/39018\nhttps://github.com/zulip/zulip/pull/37488"
+  }
+}

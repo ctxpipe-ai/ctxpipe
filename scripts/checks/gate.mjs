@@ -196,23 +196,79 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // the runner files, the definitions of checks, and a ci.yaml change only
   // in the steps of check jobs, of `offPullRequestJobs` and of
   // `sameInEachRunJobs`.
-  let inputs = changed.filter((path) =>
-    [
-      /^\.github\/workflows\/ci\.yaml$/,
-      /^\.github\/actions\//,
-      /^\.github\/merge-gate\.json$/,
-      /^scripts\/checks\/(?:schema\/[^/]+\.json|[^/]+\.(?:mjs|json))$/,
-      /^scripts\/ci\/(?:vitest-launch|test-suite|prerequisites|storybook-play|check-pins)\.mjs$/,
-      /^scripts\/ci\/(?!(?:module-scope-values-baseline|page-story-exemptions|component-descriptions-allowlist)\.json$)[^/]+\.json$/,
-      /^\.npmrc$/,
-      /^patches\//,
-      // A committed package folder, or a link with that name: Node loads a
-      // package from the nearest node_modules, also in the steps that must
-      // not run PR code.
-      /(?:^|\/)node_modules(?:\/|$)/,
-      /^apps\/ui\/\.storybook\/(?:check-modules\.mjs|main\.ts)$/,
-      /^apps\/codesearch\/scripts\/run-vitest-contracts\.mjs$/,
-    ].some((input) => input.test(path)),
+  // A committed package folder (a node_modules folder, or a link with that
+  // name) is a gate input in a gate folder. Node loads a bare import only
+  // from the node_modules folder of the folder of the importing file, and of
+  // each parent folder. A gate step runs code of the checkout only from the
+  // folders that hold a gate input, such as the listing of the manifest job
+  // (the plan trusts it when no definition changed), toolchain.mjs and the
+  // local actions. Thus the gate folders are those folders and their
+  // parents, and a test derives them from the tree. The files of
+  // .github/actions and patches are gate inputs at any depth.
+  const gateFolders = [
+    "",
+    ".github",
+    ".github/workflows",
+    ".github/actions",
+    "apps",
+    "apps/codesearch",
+    "apps/codesearch/scripts",
+    "apps/ui",
+    "apps/ui/.storybook",
+    "patches",
+    "scripts",
+    "scripts/checks",
+    "scripts/checks/prerequisites",
+    "scripts/checks/schema",
+    "scripts/ci",
+  ]
+  // A package folder elsewhere, such as a test fixture, is a lane input when
+  // the base revision has it as a folder too: no gate step loads a package
+  // through it. A test keeps each such folder of main in the key of the
+  // checks that can load it, and a new file in it matches the same inputs. A
+  // new package folder, also one in another package folder, gives the full
+  // run once: no key holds it yet, and the selector widens no lane for a code
+  // file that no check reaches.
+  const known = new Map()
+  const packageInput = (path) => {
+    const parts = path.split("/")
+    const folders = parts.flatMap((part, i) =>
+      part === "node_modules" ? [parts.slice(0, i + 1).join("/")] : [],
+    )
+    if (!folders.length) return false
+    if (
+      gateFolders.includes(
+        parts.slice(0, parts.indexOf("node_modules")).join("/"),
+      )
+    )
+      return true
+    return folders.some((folder) => {
+      if (!known.has(folder)) {
+        let base = ""
+        try {
+          base = read(folder, "base")
+        } catch {
+          // No such path in the base revision.
+        }
+        known.set(folder, !base.startsWith("tree "))
+      }
+      return known.get(folder)
+    })
+  }
+  let inputs = changed.filter(
+    (path) =>
+      [
+        /^\.github\/workflows\/ci\.yaml$/,
+        /^\.github\/actions\//,
+        /^\.github\/merge-gate\.json$/,
+        /^scripts\/checks\/(?:schema\/[^/]+\.json|prerequisites\/[^/]+\.mjs|[^/]+\.(?:mjs|json))$/,
+        /^scripts\/ci\/(?:vitest-launch|test-suite|prerequisites|storybook-play|check-pins|deploy-images)\.mjs$/,
+        /^scripts\/ci\/(?!(?:module-scope-values-baseline|page-story-exemptions|component-descriptions-allowlist)\.json$)[^/]+\.json$/,
+        /^\.npmrc$/,
+        /^patches\//,
+        /^apps\/ui\/\.storybook\/(?:check-modules\.mjs|main\.ts)$/,
+        /^apps\/codesearch\/scripts\/run-vitest-contracts\.mjs$/,
+      ].some((input) => input.test(path)) || packageInput(path),
   )
   // The gate inputs whose PR version no job of a PR run executes: the gate
   // jobs of ci.yaml run the gate code and read the pin of the base revision
@@ -228,7 +284,9 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   )
   inputs = inputs.filter((path) => !decided.includes(path))
   // The runner files: they run the checks of every family, but no code that
-  // lists checks imports them (a test keeps this true). Thus they cannot
+  // lists checks imports them (a test keeps this true). The module of each
+  // prerequisite in scripts/checks/prerequisites/ is one too: the runner
+  // starts it before the checks of each family that need it. Thus they cannot
   // change which checks exist, or the key of an entry. The selector selects
   // each check whose key holds the changed file, and the LLM stage keeps the
   // checks that the change can break. The plan adds a floor that the LLM
@@ -236,32 +294,34 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // stored pass in each job that runs checks through the runner
   // (withRunnerFloor in plan.mjs).
   const runner = inputs.filter((path) =>
-    /^scripts\/checks\/(?:run|selected|rerun-failed)\.mjs$|^scripts\/ci\/prerequisites\.mjs$/.test(
+    /^scripts\/checks\/(?:run|selected|rerun-failed)\.mjs$|^scripts\/checks\/prerequisites\/[^/]+\.mjs$|^scripts\/ci\/prerequisites\.mjs$/.test(
       path,
     ),
   )
   inputs = inputs.filter((path) => !runner.includes(path))
-  // The files that define how the checks of a family are listed and run.
-  // The key of each check that one can change holds it: a Vitest or
-  // Storybook key holds run.mjs and so its import closure, a project key
-  // holds projects.mjs, and each data file is an input of the checks that
-  // read it. Thus a change misses each stored pass of the old definition.
-  // The job Merge gate base listing lists the same tree with the code and
-  // the dependencies of the base revision, and runs no PR code. The plan
-  // compares the two listings (definitionChanges in plan.mjs). The files
-  // that the listing imports and that run the checks of every family stay
-  // full-run inputs: families.mjs, the prerequisites and the host pins of
-  // the runner, and toolchain.mjs, whose record is part of each key. A
-  // project key does not hold them. A patch is a definition too: the base
-  // listing installs without the patches of the PR, so a patch to a package
-  // that the listing loads (Vitest, Storybook) changes the comparison. The
-  // lockfile records a patch_hash for each patched package, and each key
-  // holds the lockfile, so a patch change misses each stored pass of a check
-  // that can load the package.
+  // The files that define how the checks of a family are listed and run. The
+  // key of each check that one can change holds it: a Vitest or Storybook key
+  // holds run.mjs and so its import closure, a project key holds
+  // projects.mjs, and each data file is an input of the checks that read it.
+  // Thus a change misses each stored pass of the old definition. The job
+  // Merge gate base listing lists the same tree with the code and the
+  // dependencies of the base revision, and runs no PR code. The plan compares
+  // the two listings (definitionChanges in plan.mjs). prerequisites.mjs is a
+  // definition too: it names the prerequisites and their needs, and the key
+  // of each check that has a prerequisite holds it (prerequisiteInputs). The
+  // code of each prerequisite is a runner file (above). The files that the
+  // listing imports and that run the checks of every family stay full-run
+  // inputs: families.mjs, the host pins of the runner, and toolchain.mjs,
+  // whose record is part of each key. A project key does not hold them. A
+  // patch is a definition too: the base listing installs without the patches
+  // of the PR, so a patch to a package that the listing loads (Vitest,
+  // Storybook) changes the comparison. The lockfile records a patch_hash for
+  // each patched package, and each key holds the lockfile, so a patch change
+  // misses each stored pass of a check that can load the package.
   const definitions = inputs.filter(
     (path) =>
       !/(?:^|\/)node_modules(?:\/|$)/.test(path) &&
-      !/^scripts\/checks\/(?:families|prerequisites|toolchain)\.mjs$|^scripts\/ci\/vitest-launch\.mjs$/.test(
+      !/^scripts\/checks\/(?:families|toolchain)\.mjs$|^scripts\/ci\/vitest-launch\.mjs$/.test(
         path,
       ) &&
       [/^scripts\/checks\//, /^scripts\/ci\//, /^apps\//, /^patches\//].some(
@@ -353,12 +413,7 @@ export function fullVerdict(needs) {
 // What a gated run would decide on the same results. Each selected check needs
 // one accepted result: an accepted hit, or its result in the full run (the
 // gated run would run it).
-export function gatedVerdict({
-  selection,
-  config,
-  result,
-  needs,
-}) {
+export function gatedVerdict({ selection, config, result, needs }) {
   const hits = new Map(
     (selection.cache?.hits ?? []).map((hit) => [hit.id, hit]),
   )
@@ -383,11 +438,9 @@ export function gatedVerdict({
       })
   }
   // The jobs that run whatever the selection is.
-  const failedAlwaysRun = [
-    "production-builds",
-    "packages",
-    "migrate",
-  ].filter((job) => ["failure", "cancelled"].includes(needs[job]?.result))
+  const failedAlwaysRun = ["production-builds", "packages", "migrate"].filter(
+    (job) => ["failure", "cancelled"].includes(needs[job]?.result),
+  )
   const failedChecks = ran.some(
     (item) =>
       ["failed", "error"].includes(item.result) ||
@@ -786,11 +839,15 @@ export function describe(reason) {
         ? `runner ${reason.inputs?.join(", ")} changed: the canary of job ${reason.job}`
         : `runner ${reason.inputs?.join(", ")} changed: a test of the CI scripts`
     case "definition":
-      return `its definition changed with ${reason.inputs?.join(", ")}`
+      return reason.job
+        ? `${reason.inputs?.join(", ")} changed: the canary of job ${reason.job}`
+        : `its definition changed with ${reason.inputs?.join(", ")}`
     case "added":
       return `added by the LLM: ${reason.why}`
     case "contract":
       return `contract test that executes ${reason.path}`
+    case "quarantined":
+      return "its key is quarantined"
     case "failedWith":
       return `failed ${reason.times} times when ${reason.path} changed`
     case "package":
@@ -848,15 +905,7 @@ export function flakyJobs(jobs, earlier) {
   ].sort()
 }
 
-export function shadow({
-  config,
-  inputs,
-  records,
-  needs,
-  jobs,
-  earlier,
-  run,
-}) {
+export function shadow({ config, inputs, records, needs, jobs, earlier, run }) {
   const full = fullVerdict(needs)
   const steps = stepResults(jobs)
   const result = fullRunResults(records, needs, steps)
@@ -1063,9 +1112,13 @@ export function gateDecision({
       run,
       gatedRun: {
         verdict:
-          failedChecks.length || failedAlwaysRun.length ? "fail" : "pass",
+          failedChecks.length || failedAlwaysRun.length || selection.llmFailure
+            ? "fail"
+            : "pass",
         failedChecks: failedChecks.map((item) => item.id),
         failedAlwaysRun,
+        // The LLM stage had to decide and did not (combine in plan.mjs).
+        ...(selection.llmFailure && { llmFailure: selection.llmFailure }),
       },
       selection: {
         variant: selection.variant,
@@ -1240,13 +1293,22 @@ export function gateText(decision, runUrl) {
   if (decision.definitions)
     lines.push(
       "",
-      `**Definitions of checks changed:** ${decision.definitions.inputs.map((path) => code(path)).join(", ")}. The base revision listed the same tree; ${decision.definitions.changed.length} checks whose definition changed ran without a stored pass.`,
+      `**Definitions of checks changed:** ${decision.definitions.inputs.map((path) => code(path)).join(", ")}. The base revision listed the same tree; ${decision.definitions.changed.length} checks whose definition changed ran without a stored pass. Canaries that the plan added: ${
+        decision.definitions.canaries.length
+          ? decision.definitions.canaries.map((id) => code(id)).join(", ")
+          : "none"
+      }.`,
     )
   const shards = Object.entries(decision.shards ?? {})
   if (shards.length)
     lines.push(
       "",
       `**Shards:** ${shards.map(([job, item]) => `${code(job)} ${item.shards} of ${item.fullShards} (about ${item.minutes} min of tests, longest shard ${item.longestMinutes} min)`).join("; ")}.`,
+    )
+  if (decision.gatedRun?.llmFailure)
+    lines.push(
+      "",
+      `**LLM stage failed:** ${decision.gatedRun.llmFailure}. The gate fails, also when each check passes: run the failed jobs again once the model key or the provider works.`,
     )
   const llm = s.llm
   if (llm)

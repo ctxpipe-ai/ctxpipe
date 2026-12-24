@@ -3,9 +3,6 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "imports": {
-    "#/*": "./src/*"
-  },
   "scripts": {
     "dev": "portless ui.ctxpipe vite dev --host 0.0.0.0",
     "build": "vite build",
@@ -87,6 +84,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "axe-core": "^4.14.1",
+    "jsdom": "^27.4.0",
     "msw": "^3.0.7",
     "msw-storybook-addon": "^3.0.3",
     "playwright": "~1.65.1",

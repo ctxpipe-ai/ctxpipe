@@ -42,7 +42,7 @@ import { capturePagerdutyIncidentAssets } from "./sync-assets.js"
 import { resolveFreshAccessToken } from "./sync.js"
 
 /** The webhook event that the PagerDuty route fans out to sources. */
-export const pagerdutySourceEventSchema = z.object({
+const pagerdutySourceEventSchema = z.object({
   incidentId: z.string().min(1),
   serviceId: z.string().min(1),
 })

@@ -1,16 +1,20 @@
 import { z } from "zod"
 
 import {
-  type ModelParams,
-  mergeModelParams,
+  missingModelSettings,
+  modelProviderUrl,
+} from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
+import {
+  type ReasoningEffort,
   restrictModelParamsForProvider,
+  withCallEffort,
 } from "./modelParams.js"
 import {
   dropEmptyEnvValues,
   modelNameShape,
+  tierModelNames,
   tierModelSpec,
 } from "./modelTierSpecs.js"
-import { DEFAULT_OPENROUTER_BASE } from "./openRouterProvider.js"
 import { modelParamsFromSpec, modelSpecBase } from "./parseModelSpec.js"
 import { azureModelProvider } from "./providers/azureModelProvider.js"
 import { bedrockModelProvider } from "./providers/bedrockModelProvider.js"
@@ -19,33 +23,32 @@ import { openrouterModelProvider } from "./providers/openrouterModelProvider.js"
 import type { ModelTier, ProviderCallOpts } from "./providers/providerTypes.js"
 
 /**
- * The OpenRouter base URL and key of the backend model settings, or null
- * when the settings do not point at OpenRouter. A model that is only on
- * OpenRouter (Jev, the vision model) gets null for a deployment with
- * `MODEL_PROVIDER` `bedrock` or `azure`: its content must not go to a
- * provider that the operator did not choose.
+ * The base URL and key of OpenAI-compatible model settings (`openrouter` or
+ * `openai-like`), or null when the settings have none. A deployment with
+ * `MODEL_PROVIDER` `bedrock` or `azure`, or with no `MODEL_PROVIDER`, gets
+ * null: its content must not go to a provider that the operator did not
+ * choose.
  */
-export function openRouterSettings(): { base: string; apiKey: string } | null {
+export function openAiCompatibleSettings(): {
+  base: string
+  apiKey: string
+} | null {
   const settings = z
     .preprocess(
       dropEmptyEnvValues,
       z.object({
-        MODEL_PROVIDER: z.string().default("openai-like"),
-        MODEL_PROVIDER_API_KEY: z.string().optional(),
-        MODEL_PROVIDER_URL: z.string().url().default(DEFAULT_OPENROUTER_BASE),
+        MODEL_PROVIDER: z.enum(["openrouter", "openai-like"]),
+        MODEL_PROVIDER_API_KEY: z.string(),
+        MODEL_PROVIDER_URL: z.string().url().optional(),
       }),
     )
     .safeParse(process.env)
-  if (
-    !settings.success ||
-    !["openrouter", "openai-like"].includes(settings.data.MODEL_PROVIDER) ||
-    !settings.data.MODEL_PROVIDER_API_KEY
+  if (!settings.success) return null
+  const base = modelProviderUrl(
+    settings.data.MODEL_PROVIDER,
+    settings.data.MODEL_PROVIDER_URL,
   )
-    return null
-  return {
-    base: settings.data.MODEL_PROVIDER_URL,
-    apiKey: settings.data.MODEL_PROVIDER_API_KEY,
-  }
+  return base ? { base, apiKey: settings.data.MODEL_PROVIDER_API_KEY } : null
 }
 
 const modelProviderSchema = z.enum([
@@ -59,33 +62,36 @@ const modelEnvSchema = z.preprocess(
   dropEmptyEnvValues,
   z
     .object({
-      MODEL_PROVIDER: modelProviderSchema.default("openai-like"),
+      MODEL_PROVIDER: modelProviderSchema.optional(),
       MODEL_PROVIDER_API_KEY: z.string().optional(),
       MODEL_PROVIDER_URL: z.string().url().optional(),
       MODEL_BEDROCK_AWS_REGION: z.string().optional(),
       ...modelNameShape,
     })
-    .superRefine((data, ctx) => {
-      if (data.MODEL_PROVIDER === "azure") {
-        if (!data.MODEL_PROVIDER_URL?.trim()) {
-          ctx.addIssue({
-            code: "custom",
-            message: `MODEL_PROVIDER_URL is required when MODEL_PROVIDER is ${data.MODEL_PROVIDER}`,
-            path: ["MODEL_PROVIDER_URL"],
-          })
-        }
-      }
-
-      if (
+    // One rule for the settings that a provider must set
+    // (`missingModelSettings`): the env contract and the start log apply it
+    // too. The result carries the tier models with the provider defaults.
+    .transform((data, ctx) => {
+      const missing = missingModelSettings(data)
+      for (const name of missing)
+        ctx.addIssue({
+          code: "custom",
+          message: `${name} is required: MODEL_PROVIDER ${data.MODEL_PROVIDER ?? "(unset)"} has no default for it`,
+          path: [name],
+        })
+      const keyMissing =
         data.MODEL_PROVIDER !== "bedrock" &&
         !data.MODEL_PROVIDER_API_KEY?.trim()
-      ) {
+      if (keyMissing)
         ctx.addIssue({
           code: "custom",
           message: "MODEL_PROVIDER_API_KEY is required for LLM operations",
           path: ["MODEL_PROVIDER_API_KEY"],
         })
-      }
+      const names = tierModelNames(data)
+      if (missing.length > 0 || keyMissing || !data.MODEL_PROVIDER || !names)
+        return z.NEVER
+      return { ...data, MODEL_PROVIDER: data.MODEL_PROVIDER, ...names }
     }),
 )
 
@@ -98,8 +104,13 @@ type GetModelOptions = {
   /** Fixed-purpose model selection; bypasses the configurable tier fallback chain. */
   model?: string
   temperature?: number
-  /** When false, merges reasoning.effort=none over the tier model spec. */
-  reasoning?: boolean
+  /**
+   * The reasoning effort of this call, over the effort of the tier model
+   * spec. A call that answers one word or one boolean needs little reasoning
+   * (CTX-2112). It only lowers an effort that the spec sets
+   * (`withCallEffort`).
+   */
+  effort?: ReasoningEffort
   /** The generation span name of host calls. */
   name?: string
   /** Name of the forced structured output tool. */
@@ -119,17 +130,6 @@ function uniqueModelChain(ids: string[]): string[] {
   return out
 }
 
-function buildModelParamsForSpec(
-  spec: string,
-  reasoningOverride?: boolean,
-): ModelParams | undefined {
-  let params = modelParamsFromSpec(spec)
-  if (reasoningOverride === false) {
-    params = mergeModelParams(params, { reasoning: { effort: "none" } })
-  }
-  return Object.keys(params).length > 0 ? params : undefined
-}
-
 /** Resolve the shared deployment settings for host and legacy calls. */
 export function modelCallSettings(tier: ModelTier, options?: GetModelOptions) {
   const env = modelEnvSchema.parse(process.env)
@@ -147,7 +147,7 @@ export function modelCallSettings(tier: ModelTier, options?: GetModelOptions) {
   const models = uniqueModelChain(rawModels)
 
   const modelParams = restrictModelParamsForProvider(
-    buildModelParamsForSpec(primarySpec, options?.reasoning),
+    withCallEffort(modelParamsFromSpec(primarySpec), options?.effort),
     env.MODEL_PROVIDER,
   )
 

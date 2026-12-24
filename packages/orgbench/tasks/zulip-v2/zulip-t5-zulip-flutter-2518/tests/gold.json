@@ -1,0 +1,46 @@
+{
+  "task": "zulip-t5-zulip-flutter-2518",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/issues/2400",
+      "aliases": ["gh:zulip-flutter#2400"]
+    },
+    {
+      "ref": "https://chat.zulip.org/#narrow/channel/48/near/2502039",
+      "aliases": [
+        "czo:48/2502039",
+        "czo-msg:2502039",
+        "czo-topic:48/deleting messages breaks notifications on android"
+      ]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/issues/341",
+      "aliases": ["gh:zulip-flutter#341"]
+    }
+  ],
+  "claims": [
+    "The original Android removal was built for the \"remove notifications when messages are read\" feature by mirroring the legacy zulip-mobile approach: each notification carries the last Zulip message ID in its extras, and a remove payload cancels the whole conversation notification only if its message IDs include that latest message, otherwise it does nothing.",
+    "The server sends the same remove payload through do_clear_mobile_push_notifications_for_ids whenever a message stops warranting a notification (reading, e.g. mark-all-as-read, but also message deletion and edits that remove a triggering mention), so the app's read-only assumption was too narrow.",
+    "A chat report showed the visible symptoms: deleting the latest message removes the entire notification with all previous messages, while deleting an older message leaves it showing in the notification.",
+    "The follow-up issue calls for removing just the affected messages from a conversation's notification, cancelling it when none are left and the group summary when no conversations remain. Android's MessagingStyle cannot remove a single message, so this requires reposting the notification without re-alerting (sound or vibration).",
+    "Once individual messages are filtered by ID, the last-message-ID extra (kExtraLastMessageId) becomes unused and can be removed, which is why it only matters for old notifications posted without message IDs."
+  ],
+  "reference": "The old Android behavior came from the feature built in github/issues/zulip/zulip-flutter/341.md, which copied the zulip-mobile approach of storing the last message ID in the notification extras and cancelling the conversation's notification when that message was in the remove payload. The server (zulip/zulip:zerver/actions/message_flags.py, e.g. do_mark_all_as_read calling do_clear_mobile_push_notifications_for_ids) sends the same remove payload for any message that stops warranting a notification, not just for reads. A user report in chat/zulip/48/2502039.md showed the resulting bugs: deleting the latest message wipes the whole notification, and deleting an older one leaves it in place. That led to github/issues/zulip/zulip-flutter/2400.md, which asks to filter out individual messages by ID, repost the notification without re-alerting because MessagingStyle can't remove one message, cancel when none remain, and then drop the unused kExtraLastMessageId.",
+  "calibration": {
+    "gold": "The old Android behavior came from the feature built in github/issues/zulip/zulip-flutter/341.md, which copied the zulip-mobile approach of storing the last message ID in the notification extras and cancelling the conversation's notification when that message was in the remove payload. The server (zulip/zulip:zerver/actions/message_flags.py, e.g. do_mark_all_as_read calling do_clear_mobile_push_notifications_for_ids) sends the same remove payload for any message that stops warranting a notification, not just for reads. A user report in chat/zulip/48/2502039.md showed the resulting bugs: deleting the latest message wipes the whole notification, and deleting an older one leaves it in place. That led to github/issues/zulip/zulip-flutter/2400.md, which asks to filter out individual messages by ID, repost the notification without re-alerting because MessagingStyle can't remove one message, cancel when none remain, and then drop the unused kExtraLastMessageId.\n\n- The original Android removal was built for the \"remove notifications when messages are read\" feature by mirroring the legacy zulip-mobile approach: each notification carries the last Zulip message ID in its extras, and a remove payload cancels the whole conversation notification only if its message IDs include that latest message, otherwise it does nothing.\n- The server sends the same remove payload through do_clear_mobile_push_notifications_for_ids whenever a message stops warranting a notification (reading, e.g. mark-all-as-read, but also message deletion and edits that remove a triggering mention), so the app's read-only assumption was too narrow.\n- A chat report showed the visible symptoms: deleting the latest message removes the entire notification with all previous messages, while deleting an older message leaves it showing in the notification.\n- The follow-up issue calls for removing just the affected messages from a conversation's notification, cancelling it when none are left and the group summary when no conversations remain. Android's MessagingStyle cannot remove a single message, so this requires reposting the notification without re-alerting (sound or vibration).\n- Once individual messages are filtered by ID, the last-message-ID extra (kExtraLastMessageId) becomes unused and can be removed, which is why it only matters for old notifications posted without message IDs.\n\nSources: https://github.com/zulip/zulip-flutter/issues/2400, https://chat.zulip.org/#narrow/channel/48/near/2502039, https://github.com/zulip/zulip-flutter/issues/341, https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/actions/message_flags.py",
+    "dump": "actions affected android approach assumption because becomes behavior built calling calls cancel cancelling cancels cannot carries conversation conversations copied deleting deletion do_clear_mobile_push_notifications_for_ids do_mark_all_as_read edits entire extra extras feature filter filtered follow-up github group include individual issue issues kextralastmessageid last-message-id latest leaves legacy mark-all-as-read matters mention message message_flags messages messagingstyle mirroring narrow nothing notification notifications older original otherwise payload place posted previous re-alerting read-only reading reads remain removal remove removed removes removing report repost reposting requires resulting sends server showed showing single sound stops storing summary symptoms through triggering unused vibration visible warranting whenever which while whole wipes without zerver zulip zulip-flutter zulip-mobile\n\nhttps://github.com/zulip/zulip-flutter/issues/2400\nhttps://chat.zulip.org/#narrow/channel/48/near/2502039\nhttps://github.com/zulip/zulip-flutter/issues/341\nhttps://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/actions/message_flags.py\nhttps://github.com/zulip/zulip-flutter/pull/718\nhttps://github.com/zulip/zulip-flutter/pull/856\nhttps://github.com/zulip/zulip-flutter/pull/2043"
+  }
+}

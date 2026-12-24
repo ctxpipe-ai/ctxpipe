@@ -290,3 +290,157 @@ describe("issue mentions in code and plain product names (CTX-1579)", () => {
     ).toEqual([])
   })
 })
+
+/** The `LINKS_TO` keys of a file to a GitHub issue or pull request. */
+function githubLinkKeys(path: string, content: string) {
+  return referencesOf(path, content)
+    .links.filter(
+      (link) => link.predicate === "LINKS_TO" && link.key.startsWith("ghn:"),
+    )
+    .map((link) => link.key)
+}
+
+describe("GitHub cross-references in the text (CTX-1900)", () => {
+  it("#N and GH-N name an issue or a pull request of the repository of the file, and owner/repo#N one of any repository", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "This may depend on elements of #1164, see also (#12).",
+        "Upstream: zulip/zulip#24044 and Acme/Docs.Site#3.",
+        "Reported first as GH-77.",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content).sort()).toEqual([
+      "ghn:acme/docs.site#3",
+      "ghn:acme/shop#1164",
+      "ghn:acme/shop#12",
+      "ghn:acme/shop#77",
+      "ghn:zulip/zulip#24044",
+    ])
+  })
+
+  it("#N, owner/repo#N and the full URL of one item give one link", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "See #9, acme/shop#9, GH-9 and https://github.com/acme/shop/pull/9.",
+        "The issue itself, #5, is not a link.",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content)).toEqual(["ghn:acme/shop#9"])
+  })
+
+  it("code, a hex color, a heading, an HTML entity and a URL fragment make no link", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "## 12 steps",
+        "The color #fff, #a1b2c3 or #12abef is wrong, and #0 is no issue.",
+        "In code: `fix #33` and `acme/shop#34`.",
+        "An entity &#35; and C#7 and issue#8.",
+        "The page https://example.com/docs and its anchor https://example.com/docs#41 name no issue.",
+        "```",
+        "see #44 and GH-45 and acme/shop#46",
+        "```",
+        "A span over two lines: ``fix",
+        "#47 `here` `` and a link [#48](#48-steps) or [guide](docs/setup.md#49).",
+        "",
+        "> ```",
+        "> see #50",
+        "> ```",
+        "",
+        "```",
+        "a fence with no end: #51",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content)).toEqual([])
+  })
+
+  it("a GitHub mirror file with no valid repository in its front matter takes it from its path", () => {
+    expect(
+      githubLinkKeys(
+        "github/issues/acme/shop/5.md",
+        "---\ntitle: Totals\n---\n\nSee #1164 and GH-77.\n",
+      ).sort(),
+    ).toEqual(["ghn:acme/shop#1164", "ghn:acme/shop#77"])
+    expect(
+      githubLinkKeys(
+        "github/pulls/acme/shop/6--PR_x.md",
+        "---\nrepository: 7\n---\n\nFixes #5.\n",
+      ),
+    ).toEqual(["ghn:acme/shop#5"])
+  })
+
+  it("a chat thread has no repository, so only owner/repo#N names an item", () => {
+    expect(
+      githubLinkKeys(
+        "slack/channels/eng--C1/threads/2026/09/1700000000.000100/thread.md",
+        "# Thread\n\nIs #1164 fixed? It blocks zulip/zulip#24044.\n",
+      ),
+    ).toEqual(["ghn:zulip/zulip#24044"])
+  })
+
+  it("a reference in the label of a link to a page with no key names an item", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "As suggested at [#design > Add a filter #34 @ 💬](https://chat.example.com/#narrow/channel/101-design/topic/Add.20a.20filter.20.2334/near/21),",
+        "and in [**GH-35** and `#36`](https://chat.example.com/#narrow/topic/x) and [zulip/zulip#37](http://forum.example.com/t/x).",
+        "Also [#38 and its friends]( https://chat.example.com/#narrow/channel/38/topic/x), and [#39][topic], and [#41](https://chat.example.com/?channel=41).",
+        `A long name: [#40 ${"word ".repeat(100)}](https://chat.example.com/a).`,
+        "The channel [#design](https://chat.example.com/#narrow/channel/101-design) and the issue [#5](https://chat.example.com/a).",
+        "",
+        "[topic]: https://chat.example.com/#narrow/topic/y",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content).sort()).toEqual([
+      "ghn:acme/shop#34",
+      "ghn:acme/shop#35",
+      "ghn:acme/shop#38",
+      "ghn:acme/shop#39",
+      "ghn:acme/shop#40",
+      "ghn:acme/shop#41",
+      "ghn:zulip/zulip#37",
+    ])
+  })
+
+  it("a reference in the label of a link that names an item of its own gives no more links", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "- [cart #61](https://github.com/acme/cart/issues/7)",
+        "- [#62](https://linear.app/acme/issue/ENG-1/totals)",
+        "- [#63](https://acme.slack.com/archives/C1/p1700000000000100)",
+        // The page of an item with this number in another tracker.
+        "- [Bug #64](https://bugs.example.com/show_bug.cgi?id=64)",
+        "- [#65](https://gitlab.example.com/acme/shop/-/issues/65#note_1)",
+        "- [#71](https://bugs.example.com/+bug/71/)",
+        // A path, and a URL as the label.
+        "- [#66](../cart/66.md) and [#67]()",
+        "- [https://example.com/?q=#68](https://example.com/?q=#68)",
+        "- `[#69](https://chat.example.com/a)`",
+        "- [#70][cart]",
+        "",
+        "[cart]: https://github.com/acme/cart/issues/8",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content)).toEqual([
+      "ghn:acme/cart#7",
+      "ghn:acme/cart#8",
+    ])
+  })
+
+  it("only a GitHub issue or pull request takes a reference from the label of a link", () => {
+    expect(
+      githubLinkKeys(
+        "slack/channels/eng--C1/threads/2026/09/1700000000.000100/thread.md",
+        "# Thread\n\nSee [zulip/zulip#24044](https://chat.example.com/a).\n",
+      ),
+    ).toEqual([])
+  })
+})

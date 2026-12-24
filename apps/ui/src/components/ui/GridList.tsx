@@ -7,11 +7,10 @@ import {
   type GridListItemProps,
   type GridListProps,
 } from "react-aria-components"
-import { twMerge } from "tailwind-merge"
-import { tv } from "tailwind-variants"
 
 import { Checkbox } from "@/components/ui/Checkbox"
 import { composeTailwindRenderProps, focusRing } from "@/lib/react-aria-utils"
+import { tv, twMerge } from "@/lib/utils"
 
 /**
  * A bordered list of rows that the keyboard moves through, where each row can

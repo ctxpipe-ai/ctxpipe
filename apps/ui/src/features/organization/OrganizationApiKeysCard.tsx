@@ -23,18 +23,12 @@ import { Button } from "@/components/ui/Button"
 import {
   Card,
   CardContent,
-  CardDescription,
+  CardEmpty,
   CardFooter,
   CardHeader,
-  CardTitle,
 } from "@/components/ui/Card"
 import { CopyableBlock } from "@/components/ui/CopyableBlock"
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/Dialog"
+import { Dialog } from "@/components/ui/Dialog"
 import { Form } from "@/components/ui/Form"
 import { GridList, GridListItem } from "@/components/ui/GridList"
 import { InlineAlert } from "@/components/ui/InlineAlert"
@@ -47,8 +41,12 @@ import {
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { betterAuthShellClassNames } from "@/features/auth/betterAuthShellClassNames"
-import { OrganizationPicker } from "@/features/auth/OrganizationPicker"
+import {
+  OrganizationPicker,
+  OrganizationPickerSkeleton,
+} from "@/features/auth/OrganizationPicker"
 import {
   organizationApiKeyLocalization,
   personalApiKeyLocalization,
@@ -265,7 +263,7 @@ function ApiKeysCard(props: ApiKeysCardProps) {
 
   const keysLoading = useSkeletonHold(keysQuery.isPending)
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
+    <div className="flex w-full min-w-0 flex-col gap-related">
       <Card
         className={cn(
           apiKeysCardClassNames?.base,
@@ -273,41 +271,43 @@ function ApiKeysCard(props: ApiKeysCardProps) {
           "ring-0 [&>span[aria-hidden]]:hidden",
         )}
       >
-        <CardHeader>
-          <CardTitle>API keys</CardTitle>
-          <CardDescription className="max-w-prose space-y-2">
-            <p>{localization.API_KEYS_DESCRIPTION}</p>
-            <p>
-              Send it as{" "}
-              <code className="font-mono text-xs text-foreground/80">
-                x-api-key
-              </code>
-              , or{" "}
-              <code className="font-mono text-xs text-foreground/80">
-                Bearer
-              </code>{" "}
-              to MCP.{" "}
-              {isOrganization ? (
-                <Link
-                  to="/.auth/account/$accountView"
-                  params={{ accountView: "api-keys" }}
-                  className="font-medium text-teal-400 underline-offset-4 hover:underline"
-                >
-                  Use a personal key instead.
-                </Link>
-              ) : (
-                <Link
-                  to="/.auth/organization/$organizationView"
-                  params={{ organizationView: "api-keys" }}
-                  className="font-medium text-teal-400 underline-offset-4 hover:underline"
-                >
-                  Use an organization key instead.
-                </Link>
-              )}
-            </p>
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+        <CardHeader
+          title="API keys"
+          description={
+            <div className="space-y-related">
+              <p className="type-body">{localization.API_KEYS_DESCRIPTION}</p>
+              <p className="type-body">
+                Send it as{" "}
+                <code className="font-mono text-xs text-foreground/80">
+                  x-api-key
+                </code>
+                , or{" "}
+                <code className="font-mono text-xs text-foreground/80">
+                  Bearer
+                </code>{" "}
+                to MCP.{" "}
+                {isOrganization ? (
+                  <Link
+                    to="/.auth/account/$accountView"
+                    params={{ accountView: "api-keys" }}
+                    className="font-medium text-teal-400 underline-offset-4 hover:underline"
+                  >
+                    Use a personal key instead.
+                  </Link>
+                ) : (
+                  <Link
+                    to="/.auth/organization/$organizationView"
+                    params={{ organizationView: "api-keys" }}
+                    className="font-medium text-teal-400 underline-offset-4 hover:underline"
+                  >
+                    Use an organization key instead.
+                  </Link>
+                )}
+              </p>
+            </div>
+          }
+        />
+        <CardContent>
           {keysLoading ? (
             // The box of the key list: the same border, row padding and row height.
             <div
@@ -349,21 +349,15 @@ function ApiKeysCard(props: ApiKeysCardProps) {
               {errorMessage(keysQuery.error)}. Refresh the page and try again.
             </InlineAlert>
           ) : keys.length === 0 ? (
-            <div className="flex max-w-prose items-start gap-3">
-              <span className="ctx-node h-9 w-9 shrink-0">
-                <IconKey className="size-4 text-muted-foreground" aria-hidden />
-              </span>
-              <div>
-                <p className="text-sm font-medium text-foreground">
-                  No {isOrganization ? "organization" : "personal"} keys
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {isOrganization
-                    ? "Create one for CI or a shared agent."
-                    : "Create one for your own scripts or agents."}
-                </p>
-              </div>
-            </div>
+            <CardEmpty
+              icon={IconKey}
+              title={`No ${isOrganization ? "organization" : "personal"} keys`}
+              description={
+                isOrganization
+                  ? "Create one for CI or a shared agent."
+                  : "Create one for your own scripts or agents."
+              }
+            />
           ) : (
             <GridList
               aria-label={
@@ -386,16 +380,16 @@ function ApiKeysCard(props: ApiKeysCardProps) {
                     aria-hidden
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-sm">
+                    <p className="truncate type-label trim-none">
                       {apiKey.name || "Unnamed key"}
                     </p>
-                    <p className="truncate font-mono text-xs tabular-nums text-muted-foreground">
+                    <p className="truncate type-meta trim-none font-mono tabular-nums text-muted-foreground">
                       {apiKey.start ? `${apiKey.start}******` : "Prefix hidden"}
                       <span className="mx-1.5 text-zinc-600">·</span>
                       {formatExpiry(apiKey.expiresAt)}
                     </p>
                     {isOrganization ? null : (
-                      <p className="truncate font-mono text-xs text-muted-foreground">
+                      <p className="truncate type-meta trim-none font-mono text-muted-foreground">
                         {keyOrganizationsSummary(
                           keyOrganizationsQuery.data?.get(apiKey.id),
                         )}
@@ -598,7 +592,7 @@ function CreateApiKeyModal(props: {
     >
       <Dialog>
         <Form
-          className="gap-5 p-0"
+          className="p-0"
           onSubmit={(event) => {
             event.preventDefault()
             setTouched(true)
@@ -611,14 +605,15 @@ function CreateApiKeyModal(props: {
             })
           }}
         >
-          <DialogHeader>
-            <DialogTitle>Create API key</DialogTitle>
-            <DialogDescription>
-              {pickOrganizations
+          <TitleBlock
+            size="dialog"
+            title="Create API key"
+            description={
+              pickOrganizations
                 ? "Name the key, select its organizations, and choose an expiry. The secret is shown once."
-                : "Name the key and choose an expiry. The secret is shown once."}
-            </DialogDescription>
-          </DialogHeader>
+                : "Name the key and choose an expiry. The secret is shown once."
+            }
+          />
           {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
           <TextField
             label="Name"
@@ -714,13 +709,12 @@ function CreatedSecretDialog(props: {
 
   return (
     <Dialog>
-      <DialogHeader>
-        <DialogTitle>API key created</DialogTitle>
-        <DialogDescription>
-          Copy the key now. ctxpipe shows it only one time.
-        </DialogDescription>
-      </DialogHeader>
-      <div className="mt-4">
+      <TitleBlock
+        size="dialog"
+        title="API key created"
+        description="Copy the key now. ctxpipe shows it only one time."
+      />
+      <div className="mt-group">
         <CopyableBlock
           value={secret}
           copyAriaLabel="Copy API key"
@@ -730,12 +724,12 @@ function CreatedSecretDialog(props: {
           onCopyFailed={onCopyFailed}
         />
       </div>
-      <p className="mt-3 text-sm text-zinc-400">
+      <p className="mt-related type-body text-zinc-400">
         Keep it in a secret manager, or set it as{" "}
         <code className="font-mono text-xs text-zinc-300">CTXPIPE_API_KEY</code>{" "}
         in your environment. Do not commit it to Git.
       </p>
-      <div className="mt-6 flex justify-end">
+      <div className="mt-related flex justify-end">
         <Button variant="primary" onPress={onDone}>
           Done
         </Button>
@@ -758,24 +752,6 @@ function keyOrganizationsSummary(
   if (organizations === null) return "All your organizations"
   if (organizations.length === 0) return "No organizations"
   return organizations.map((org) => org.slug).join(", ")
-}
-
-/** The box of `OrganizationPicker`: a check box and two text lines per row. */
-function OrganizationPickerSkeleton() {
-  return (
-    <div aria-hidden className="flex flex-col gap-2">
-      <SkeletonText className="text-sm" boneClassName="h-3.5 w-24" />
-      {[0, 1].map((row) => (
-        <div key={row} className="flex items-center gap-2">
-          <Skeleton className="size-4.5 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <SkeletonText className="text-sm" boneClassName="w-40" />
-            <SkeletonText className="text-xs" boneClassName="w-24" />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
 }
 
 /**
@@ -804,14 +780,12 @@ function EditKeyOrganizationsModal(props: {
       }}
     >
       <Dialog>
-        <div className="flex flex-col gap-5">
-          <DialogHeader>
-            <DialogTitle>Organizations for {keyName}</DialogTitle>
-            <DialogDescription>
-              The key can reach only the organizations you select. The change
-              applies to its next call.
-            </DialogDescription>
-          </DialogHeader>
+        <div className="flex flex-col gap-group">
+          <TitleBlock
+            size="dialog"
+            title={<>Organizations for {keyName}</>}
+            description="The key can reach only the organizations you select. The change applies to its next call."
+          />
           {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
           {organizationsPending ? (
             <OrganizationPickerSkeleton />

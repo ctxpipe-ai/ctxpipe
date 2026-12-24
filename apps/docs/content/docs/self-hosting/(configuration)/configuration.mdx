@@ -1,7 +1,9 @@
 ---
-title: Configuration
+title: Environment variables
 description: Set up Docker Compose, environment variables, and connector secrets for self-hosted ctxpipe.
 ---
+
+<VariableFinder />
 
 Environment variables control the configuration. Set only the values that your
 deployment needs. Treat the required auth, database, model, and public-origin
@@ -14,14 +16,15 @@ values as production secrets.
   uses Aurora PostgreSQL 16.
 - ClickHouse 26.10 for the knowledge store. Compose and AWS CDK both deploy
   ClickHouse.
-- A model provider: OpenRouter, Azure OpenAI, Amazon Bedrock, or another
-  OpenAI-compatible API.
+- A model provider: Amazon Bedrock, an OpenAI-compatible API, or
+  OpenRouter. There is no default provider.
 - A public HTTPS origin for auth callbacks, webhooks, MCP, and Forge.
 - Optional: an SMTP provider for email.
 
-On Docker Compose, set the values in `.env`. Compose passes only some of them
-to the services. See
-[Settings that need an override file](/docs/self-hosting/deployment/docker#settings-that-need-an-override-file).
+On Docker Compose, set the values in `.env`. Compose passes most of them to
+the services. See
+[Settings that need an override file](/docs/self-hosting/deployment/docker#settings-that-need-an-override-file)
+for the others.
 
 ## Required variables
 
@@ -40,6 +43,9 @@ Set these too for a deployment that people use:
 | `CTXPIPE_PUBLIC_APP_URL` | The public backend URL in the UI image, at build time. Usually the same as `AUTH_BASE_URL`. Compose and AWS CDK read it. |
 | `MODEL_PROVIDER_API_KEY` | The API key of your model provider. Required for each provider except `bedrock`. |
 | `CODESEARCH_URL` | The URL of codesearch. Repository search and indexing need it. The backend and the worker must both reach it. Compose and AWS CDK set it. |
+| `CODESEARCH_DATA_TOKEN` | Required for codesearch to start. [Docker Compose setup](/docs/self-hosting/deployment/docker#start-the-stack) explains how `pnpm start` creates it and how to set it if you start Compose directly. Keep the value for later deployments. |
+| `CODESEARCH_TOKEN_PRIVATE_KEY` | The Ed25519 private key (PKCS8 PEM) of the backend and the worker. They sign their codesearch tokens with it. Make it with `openssl genpkey -algorithm ed25519`. AWS CDK makes it. In a one-line value, write `\n` for each line break. A later release requires it. |
+| `CODESEARCH_TOKEN_PUBLIC_KEYS` | The public key of `CODESEARCH_TOKEN_PRIVATE_KEY` (SPKI PEM), for codesearch only: `openssl pkey -in <private key file> -pubout`. To change the key, give codesearch the old and the new public key, then give the backend and the worker the new private key. codesearch never needs the private key. This release still gives codesearch `AUTH_SECRET` for the older HS256 tokens; a later release removes it. |
 
 ## Email
 
@@ -74,13 +80,15 @@ behavior.
 
 | Variable | Description |
 |---|---|
-| `MODEL_PROVIDER` | Optional. `openai-like` default, `openrouter`, `azure`, or `bedrock`. |
+| `MODEL_PROVIDER` | Required. `openai-like`, `bedrock` or `openrouter`; there is no default. [Azure only works with the model proxy](/docs/self-hosting/models#azure-openai). |
 | `MODEL_PROVIDER_API_KEY` | API key for OpenAI-compatible providers. Omit for native Bedrock IAM. |
-| `MODEL_PROVIDER_URL` | Optional for `openai-like` and `openrouter`; required for Azure; not used by native Bedrock. |
+| `MODEL_PROVIDER_URL` | Required for `openai-like` and Azure; optional for `openrouter`; not used by native Bedrock. |
 | `MODEL_BEDROCK_AWS_REGION` | Optional explicit region for native Bedrock; otherwise use the AWS runtime region. |
-| `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME` | Optional model names per tier. |
+| `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME` | The model names per tier. `MODEL_FAST_NAME` is required for `openai-like` and Azure; `bedrock` and `openrouter` have defaults. See [LLM tiers](/docs/self-hosting/models#llm-tiers). |
 | `MODEL_EMBEDDING_NAME` | Optional embedding model ID. |
-| `MODEL_VISION_NAME` | Optional. The one OpenRouter model that reads images for the knowledge plane (default `openai/gpt-6.1-terra`). It must take image input and have a ZDR endpoint on OpenRouter. |
+| `MODEL_VISION_NAME` | Optional. The image model of the knowledge plane, on your model provider. It must take image input. The default depends on the provider: see [Model configuration](/docs/self-hosting/models#the-knowledge-store). |
+| `MODEL_PROVIDER_ALLOWLIST` | Optional. The OpenRouter providers that a model call can go to, separated by commas. When the decision model is Jev, the list must include `typesafe`. A bad value stops the backend at start. See [Model configuration](/docs/self-hosting/models#environment-variables). |
+| `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY` | The decision model of the knowledge plane. Required, except when the model provider is on OpenRouter: then the decision model can be Jev with the same key. See [Decision model](/docs/self-hosting/models#decision-model). |
 
 See [Model configuration](/docs/self-hosting/models) for provider-specific
 examples and embedding requirements.
@@ -94,18 +102,19 @@ the graph in the app read only from this store. ctxpipe has no separate graph
 database.
 
 Each organization uses the knowledge store. You do not turn it on. After a deploy, the worker builds the knowledge store of
-each Workspace (see [The switch to the new knowledge store](/docs/self-hosting/upgrades#the-switch-to-the-new-knowledge-store)).
-Until a Workspace is ready, the knowledge tools say that its knowledge is still building.
+each Workspace. Until a Workspace is ready, the knowledge tools say that its knowledge is still building.
+See [Knowledge plane](/docs/self-hosting/knowledge-plane) for what it needs, the
+first projection, and the readiness of each Workspace.
 
 The knowledge store needs:
 
 - ClickHouse. Docker Compose and `@ctxpipe/aws-cdk` include it.
-- A model provider for the embedding model and the image model: `openrouter`
-  or `openai-like` with `MODEL_PROVIDER_API_KEY`, or `bedrock` with an AWS
-  region. Azure is not supported.
-- A decision model. It is Jev on OpenRouter by default. With a model provider
-  that is not OpenRouter, set `DECISION_MODEL_PROVIDER` and
-  `DECISION_MODEL_API_KEY`. See
+- A model provider for the embedding model and the image model: `bedrock`
+  with an AWS region, or `openai-like` or `openrouter` with
+  `MODEL_PROVIDER_API_KEY`. Azure is not supported.
+- A decision model: set `DECISION_MODEL_PROVIDER` and
+  `DECISION_MODEL_API_KEY`. When the model provider is on OpenRouter, they are
+  optional: then the decision model is Jev with the same key. See
   [Model configuration](/docs/self-hosting/models#the-knowledge-store).
 
 | Variable | Description |
@@ -215,51 +224,34 @@ start. A part that is already on the local volume `cold` does not move to S3.
 ### Recover the knowledge store
 
 ClickHouse holds only content that ctxpipe makes from the Workspace
-repositories. If you lose the ClickHouse data:
-
-1. Restore a ClickHouse backup, if you have one.
-2. Run the migrations again, also after a restore. They make each missing
-   table and the users `ctxpipe_reader` and `ctxpipe_writer`. On Compose, set
-   the reader and writer passwords in `.env`, then run:
-
-   ```bash
-   docker compose --profile deploy run --rm migrate
-   ```
-
-3. Delete the index state of the knowledge store in Postgres. Do this also
-   after a restore: the backup can be older than the index state, and the
-   next run then does not apply the commits between them.
-
-   ```bash
-   docker compose exec postgres psql -U ctxpipe -c "DELETE FROM knowledge_state"
-   ```
-
-The next hydrate of each Workspace is a full rebuild. Until a Workspace
-completes its full rebuild, knowledge search for that Workspace returns a "not
-ready" error, and the graph in the app shows that it is building.
+repositories. If you lose the ClickHouse data, restore a backup or rebuild
+the content from Git: see
+[Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
 
 ## Chat sandboxes
 
-Workspace chat runs each conversation's agent in a sandbox. Docker Compose and
-AWS CDK set these values for you. On other platforms, set them on the backend and
-the worker.
+Workspace chat and ingestion run each agent in a sandbox: in Docker on Docker
+Compose, and in Nitro isolated tasks on AWS CDK. Both set these values for you.
+On other platforms, set them on the backend and the worker.
 
 | Variable | Description |
 |---|---|
-| `SANDBOX_PROVIDER` | `docker`, `agentcore`, or `unsandboxed`. Set it to `docker` on a self-hosted deployment; Docker Compose and AWS CDK set it. Without a value, chat uses Docker, but the plain git rules then use the strict hosted rule: they use the self-host rule only when the value is exactly `docker` (see below). If the Docker daemon does not answer, chat returns 503. The backend and worker images refuse `unsandboxed`: it is only for local development. |
+| `SANDBOX_PROVIDER` | `docker`, `nitro`, or `unsandboxed`. Docker Compose sets `docker`, and AWS CDK sets `nitro`. On another platform, set it to `docker`. Without a value, chat uses Docker, but the plain git rules then use the strict hosted rule: they use the self-host rule only when the value is exactly `docker` (see below). If the Docker daemon does not answer, chat returns 503. The backend and worker images refuse `unsandboxed`: it is only for local development. |
 | `DOCKER_HOST` | Docker API address, for example `tcp://dind:2376`. If you do not set it, the backend uses the local Docker socket. |
 | `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` | Mutual TLS to the Docker API. Set `DOCKER_TLS_VERIFY=1`. `DOCKER_CERT_PATH` is a directory with `ca.pem`, `cert.pem`, and `key.pem`. |
-| `SANDBOX_CHAT_IMAGE` | Chat sandbox image on that daemon. The default is `ctxpipe-chat-sandbox:opencode-<version>`, which is in no registry. On other platforms, build `scripts/chat-sandbox` on that daemon, or use `ghcr.io/ctxpipe-ai/chat-sandbox:<backend commit SHA>` once that package is public. Compose builds `ctxpipe-chat-sandbox:local`. AWS CDK uses `ghcr.io/ctxpipe-ai/chat-sandbox` at the commit SHA tag that the package pins. |
+| `SANDBOX_CHAT_IMAGE` | Chat sandbox image on that daemon. The default is `ctxpipe-chat-sandbox:opencode-<version>`, which is in no registry. On other platforms, build `scripts/chat-sandbox` on that daemon, or use `ghcr.io/ctxpipe-ai/chat-sandbox:<backend commit SHA>`, a public image. Compose builds `ctxpipe-chat-sandbox:local`. AWS CDK does not set it. |
 | `SANDBOX_CALLBACK_HOST` | Optional. Host name that sandboxes use to send requests to the backend, through Agent Vault. It must be a host name with a dot (for example `backend.sandbox.ctxpipe.internal`), not an IP address: Agent Vault rules take host names. If you do not set it and `DOCKER_HOST` is remote, the backend uses its own address on the route to the Docker daemon, which works only with `SANDBOX_CALLBACK_DNS_SUFFIX`. Compose sets it. |
 | `SANDBOX_CALLBACK_DNS_SUFFIX` | Optional. With it, that derived address becomes the name `ip-<a>-<b>-<c>-<d>.<suffix>`, for example the VPC DNS name on AWS. AWS CDK sets it. |
-| `AGENT_VAULT_ADDR` | Required for Docker sandboxes. The Agent Vault API, for example `http://agent-vault:14321`. Without it, or when Agent Vault does not answer, Docker chat returns 503. Compose and AWS CDK set it. |
+| `AGENT_VAULT_ADDR` | Required for Docker and Nitro sandboxes. The Agent Vault API, for example `http://agent-vault:14321`. Without it, or when Agent Vault does not answer, chat returns 503. Compose and AWS CDK set it. |
 | `AGENT_VAULT_OWNER_PASSWORD`, `AGENT_VAULT_OWNER_PASSWORD_FILE` | The Agent Vault owner password, as a value or as a file. Compose and AWS CDK generate it; do not set it there. On other platforms, generate one and keep it: the backend registers it on its first login, and an Agent Vault with an owner refuses another password. |
-| `AGENT_VAULT_SANDBOX_PROXY_HOST` | Optional. The host name that sandboxes use to connect to the Agent Vault proxy, when sandboxes cannot use the host of `AGENT_VAULT_ADDR`. Give only a host name: no scheme, no port, and no path. The port is the proxy port that Agent Vault reports (`14322`). Hosted ctxpipe on AWS sets it to the DNS name of the Agent Vault endpoint in the sandbox VPC, because AgentCore sandboxes cannot connect to the private name of the API. That endpoint must forward only the proxy port, never the API port (`14321`): code in a sandbox must not get access to the Agent Vault API. If you do not set it, sandboxes use the address of the `AGENT_VAULT_ADDR` host. Docker Compose and AWS CDK do not set it. |
-| `AGENTCORE_RUNTIME_ARN`, `AGENTCORE_RUNTIME_QUALIFIER` | Required when `SANDBOX_PROVIDER=agentcore`. Hosted ctxpipe uses this provider; AWS CDK does not support it yet. The ARN of the Amazon Bedrock AgentCore runtime that runs the `agentcore` target of the chat sandbox image, and its endpoint name (default `DEFAULT`). The backend also needs Agent Vault, `AGENT_VAULT_SANDBOX_PROXY_HOST` when the sandboxes are in a different VPC, and `SANDBOX_CALLBACK_DNS_SUFFIX` or `SANDBOX_CALLBACK_HOST`. Each process in the sandbox can read the credentials of the runtime's execution role at `169.254.169.254`. Thus that role must allow only the pull from the sandbox image's repository. It must also allow log group creation and log writes, only on the runtime's own log group. It must refuse each request that does not come through the sandbox VPC endpoints. AgentCore's own `BedrockAgentCore-*` sessions are the exception: AgentCore creates the log group from its own network. The ingest check allows that address because of this rule. |
+| `AGENT_VAULT_SANDBOX_PROXY_HOST` | Optional. The host name that sandboxes use to connect to the Agent Vault proxy, when sandboxes cannot use the host of `AGENT_VAULT_ADDR`. Give only a host name: no scheme, no port, and no path. The port is the proxy port that Agent Vault reports (`14322`). AWS CDK sets it to the private name of the Agent Vault task. The sandboxes must reach only the proxy port on that name, never the API port (`14321`): code in a sandbox must not get access to the Agent Vault API. If you do not set it, sandboxes use the address of the `AGENT_VAULT_ADDR` host. Docker Compose does not set it. |
+| `AGENT_SANDBOX_CLUSTER`, `AGENT_SANDBOX_TASK_DEFINITION`, `AGENT_SANDBOX_BUCKET` | Required when `SANDBOX_PROVIDER=nitro`. AWS CDK sets them, and hosted ctxpipe uses the same provider. Each agent session runs in an ECS task of the task family, on the cluster, from a pool of started tasks. `AGENT_SANDBOX_TASK_DEFINITION` is the ARN of the task definition with its revision: each release runs only its own revision. The bucket holds the config of each task for a short time. The backend and the worker keep the pool and stop the tasks that no session uses. They also need Agent Vault, `AUTH_SECRET`, and `SANDBOX_CALLBACK_DNS_SUFFIX` or `SANDBOX_CALLBACK_HOST`, and they listen on port 14330 for the command channel of the tasks. |
+| `AGENT_SANDBOX_POOL_SIZE` | Optional, with `SANDBOX_PROVIDER=nitro`. The number of started tasks that wait for a session. The default is 1. |
+| `AGENT_SANDBOX_CAPACITY_PROVIDER`, `AGENT_SANDBOX_SUBNET`, `AGENT_SANDBOX_SECURITY_GROUP` | Required when `SANDBOX_PROVIDER=nitro`. The backend and the worker start each task with this capacity provider, in this subnet, with this security group. |
 
-### Agent Vault rules on AgentCore
+### Agent Vault rules on nitro
 
-With `SANDBOX_PROVIDER=agentcore`, the Agent Vault network allowlist
+With `SANDBOX_PROVIDER=nitro`, the Agent Vault network allowlist
 (`AGENT_VAULT_NETWORK_ALLOWLIST`) holds the backend's own subnets. Thus a
 sandbox can send requests to the backend task that runs its turn: to the
 model proxy on `PORT`, and to the tool bridge on a port that the kernel
@@ -272,8 +264,8 @@ resolved to a public address at the time when the backend wrote the rule.
 The backend uses the port to keep these rules away from the backend's ports:
 
 - Only a callback rule can use a port other than 443. A callback rule is a
-  model proxy or tool bridge rule that the backend makes, and its host is
-  the backend's own callback name: `SANDBOX_CALLBACK_HOST`, or
+  model proxy, tool bridge, or command channel rule that the backend makes,
+  and its host is the backend's own callback name: `SANDBOX_CALLBACK_HOST`, or
   `ip-<a>-<b>-<c>-<d>.<SANDBOX_CALLBACK_DNS_SUFFIX>` for an address of the
   backend. Each other rule gets port 443.
 - The backend refuses each other rule that names another port, for example
@@ -291,27 +283,30 @@ each address in the allowlist. Do not run a service that listens on port
 443 in the backend's subnets, and do not add other subnets to the
 allowlist. Agent Vault 0.40.2 has no network allowlist for each rule, and no
 way to pin a rule to the addresses that the backend checked. With the other
-values of `SANDBOX_PROVIDER`, the backend writes the rules as they are.
+values of `SANDBOX_PROVIDER` (`docker` and `unsandboxed`), the backend writes
+the rules as they are.
 
 ### Plain git repositories
 
 A plain git repository is a repository that ctxpipe reads with no credential
 (see [Linked repositories](/docs/workspaces/linked-repositories#plain-git-repositories)).
-With `SANDBOX_PROVIDER=docker`, its URL can use `https://` or `http://`,
-another port, an IP address, or an internal host name. ssh (`git@…` or
-`ssh://`), `git://`, and `file://` URLs are not supported. ctxpipe never reads a
-host that resolves to a cloud metadata or link-local address
-(`169.254.0.0/16`, `fe80::/10`, or `fd00:ec2::254`). With each other value
-of `SANDBOX_PROVIDER`, or with no value, the URL must use `https://` on the
+With `SANDBOX_PROVIDER=docker`, as on Docker Compose, its URL can use `https://`
+or `http://`, another port, an IP address, or an internal host name. ssh
+(`git@…` or `ssh://`), `git://`, and `file://` URLs are not supported. ctxpipe
+never reads a host that resolves to a cloud metadata or link-local address
+(`169.254.0.0/16`, `fe80::/10`, or `fd00:ec2::254`). With each other
+value, as on AWS CDK, or with no value, the URL must use `https://` on the
 default port, and each address of its host must be public. The backend and
 codesearch read the repository through the proxy of their environment
 (`HTTPS_PROXY`, `NO_PROXY`), if you set one.
 
 | Variable | Description |
 |---|---|
-| `AGENT_VAULT_NETWORK_ALLOWLIST` | Docker Compose only (`.env`). Optional. The private addresses and CIDRs that Agent Vault may connect to, separated by commas. Compose always allows `172.30.99.10`, the backend, and adds your entries after it. To ingest a plain git repository on a private git server, add only the single host address of your git server, for example `10.20.0.15`. Without it, the ingestion sandbox cannot fetch the repository. Chat-sandbox vaults forward each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server, never a whole subnet. Never add a range that covers `172.30.99.0/24`, and never add a link-local (`169.254.0.0/16`), loopback, or cloud metadata range. On AWS CDK, use `sandboxHost.agentVaultNetworkAllowlist` (see [AWS](/docs/self-hosting/deployment/aws#chat-sandbox-host)). |
+| `AGENT_VAULT_NETWORK_ALLOWLIST` | Docker Compose only (`.env`). Optional. The private addresses and CIDRs that Agent Vault may connect to, separated by commas. Compose always allows `172.30.99.10`, the backend, and adds your entries after it. To ingest a plain git repository on a private git server, add only the single host address of your git server, for example `10.20.0.15`. Without it, the ingestion sandbox cannot fetch the repository. Chat-sandbox vaults forward each host that no rule matches. An address or CIDR in this list therefore lets every chat agent reach every port and path at that address. Add only the single host address of the git server, never a whole subnet. Never add a range that covers `172.30.99.0/24`, and never add a link-local (`169.254.0.0/16`), loopback, or cloud metadata range. |
 
-## GitHub App connector
+## Connector settings
+
+### GitHub App connector
 
 Repository connectors use a GitHub App that your deployment owns. The in-product
 wizard stores the ID, the PEM private key, and the webhook secret of the App,
@@ -322,7 +317,7 @@ encrypted, for the connection.
 | `GITHUB_APP_ID` | Optional after migrations. GitHub App numeric ID. |
 | `GITHUB_PRIVATE_KEY` | Optional after migrations. PEM private key for the App. |
 | `GITHUB_WEBHOOK_SECRET` | Optional after migrations. Also used for the legacy webhook route. |
-| `GITHUB_APP_SLUG` | Optional. Public app slug used for default install URLs. |
+| `GITHUB_APP_SLUG` | Optional. The slug of the GitHub App, for the install links: the last part of `https://github.com/apps/<slug>`. Default: `ctxpipe-agent`, the app of hosted ctxpipe. Set it when you use your own app. On AWS CDK, set `connectorSecrets.githubAppSlug`. |
 | `CONNECTION_SECRETS_ENCRYPTION_KEY` | Optional 64-character hex key. When unset, encryption derives from `AUTH_SECRET`. |
 
 The wizard reserves the connection-specific webhook URL and gives the exact
@@ -338,7 +333,7 @@ value to paste into GitHub.
 See [GitHub](/docs/self-hosting/github) for App registration, permissions,
 events, credentials, installation, and end-to-end verification.
 
-## Atlassian and Confluence
+### Atlassian and Confluence
 
 Self-hosted Confluence uses the same product wizard as hosted ctxpipe. But
 your deployment or organization must first provide the Atlassian and Forge
@@ -352,7 +347,7 @@ settings.
 See [Confluence & Atlassian](/docs/self-hosting/confluence-atlassian) for the
 full operator flow.
 
-## Slack
+### Slack
 
 Self-hosted Slack uses one Slack app that your deployment owns. Organizations
 authorize that app. They do not create per-tenant Slack apps or Event
@@ -378,7 +373,7 @@ https://<public-origin>/api/v1/webhook/slack
 See [Slack](/docs/self-hosting/slack) for scopes, `app_mention` Events, and
 intent-based thread capture.
 
-## Linear
+### Linear
 
 ctxpipe can store the Linear OAuth application and the webhook signing secret
 on the connection (Register in the product UI). `LINEAR_*` is an optional
@@ -393,7 +388,7 @@ deployment-wide fallback.
 See [Linear](/docs/self-hosting/linear) for application registration, webhook
 subscriptions, preview limitations, and troubleshooting.
 
-## Notion
+### Notion
 
 Notion uses one public integration and one webhook subscription. Your
 deployment owns both.
@@ -408,7 +403,7 @@ Put the OAuth credentials on every service that refreshes tokens or does
 connector work. Then register the single deployment webhook.
 See [Notion](/docs/self-hosting/notion) for provisioning and verification.
 
-## PagerDuty
+### PagerDuty
 
 PagerDuty can use an OAuth application that your deployment owns. After a user
 authorizes an account, ctxpipe creates the signed webhook subscription. These
@@ -487,8 +482,10 @@ endpoint is unset returns `204`.
 
 | Variable | Description |
 |---|---|
+| `OPENAI_APPS_CHALLENGE` | Hosted ctxpipe uses this optional public token for OpenAI domain verification. The default Compose and AWS CDK deployments do not pass this setting to the backend. `GET /.well-known/openai-apps-challenge` returns the token as plain text. An unset or blank value gives HTTP 404. |
 | `AUTH_ISSUER` | Override the OAuth issuer claim. Defaults to `AUTH_BASE_URL`. |
 | `AUTH_ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins for auth endpoints. |
+| `BETTER_AUTH_API_KEY` | Leave it unset on a self-hosted install. When you set it, the backend sends auth events to the Better Auth dashboard (`dash.better-auth.com`). |
 | `OPENWORKFLOW_CONCURRENCY` | In-flight OpenWorkflow runs per worker process. Default `4` when unset. Compose sets `6`. AWS CDK sets a value for each size. |
 | `AUTH_TOKEN_AUDIENCE_CODESEARCH` | Optional. The audience of the tokens that the backend sends to codesearch. If you set it, set the same value on the backend, the worker, and codesearch. |
 | `CODESEARCH_INDEXER_CONCURRENCY` | Max concurrent Zoekt/SCIP child processes on codesearch, and SCIP HTTP batch size on the worker. Default `2`. At most one of them runs a SCIP indexer at a time. |

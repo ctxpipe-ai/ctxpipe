@@ -146,7 +146,6 @@ export function sourceChanges(repoRoot: string, sha: string): string[] {
           readFileSync(join(__dirname, "deployed-code.json"), "utf8"),
         ) as { paths: string[] }
       ).paths,
-      ":(exclude)apps/docs",
       ...["**/*.test.*", "**/*.stories.*", "**/screenshots/**"].map(
         (glob) => `:(exclude,glob)${glob}`,
       ),
@@ -157,5 +156,14 @@ export function sourceChanges(repoRoot: string, sha: string): string[] {
     throw new Error(
       `git diff ${sha} HEAD failed: ${result.stderr.trim()}. Fetch main, so that the checkout has the candidate's commit.`,
     )
-  return result.stdout.split("\n").filter(Boolean)
+  // The docs app is not deployed, but the UI image copies its changelog
+  // entries (apps/ui/Dockerfile).
+  return result.stdout
+    .split("\n")
+    .filter(Boolean)
+    .filter(
+      (path) =>
+        !path.startsWith("apps/docs/") ||
+        path.startsWith("apps/docs/content/changelog/"),
+    )
 }

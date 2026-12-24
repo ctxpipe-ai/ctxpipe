@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -36,27 +36,38 @@ const openLog = (log, command, args) => {
 const timeLimit = (timeout) =>
   `it did not end within its time limit of ${timeout / 1000} seconds`
 
-// Runs a command with its output in the log, and returns the spawnSync result.
-// When the command passes its `timeout`, the error message names the time
-// limit: spawnSync gives only the code ETIMEDOUT.
-export function logged(log, command, args, options = {}) {
-  const fd = openLog(log, command, args)
+// The number of checks that a runner runs at the same time: the CPUs of one
+// host slot (VITEST_MAX_WORKERS, which factory check sets), else 1, as in CI.
+export const hostWorkers = () =>
+  Math.max(Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10) || 1, 1)
+
+let running = 0
+const waiting = []
+
+// Runs `task` when one of the `hostWorkers()` slots of this runner is free.
+// All families of a run share the slots (run.mjs), so a run starts no more
+// checks, Vitest shards or container runs at a time than its host slot has
+// CPUs. Without a host cap, the tasks run one at a time, in the order of the
+// calls.
+export async function withSlot(task) {
+  if (running < hostWorkers()) running++
+  else await new Promise((resolve) => waiting.push(resolve))
   try {
-    const run = spawnSync(command, args, {
-      stdio: ["ignore", fd, fd],
-      ...options,
-    })
-    if (run.error?.code === "ETIMEDOUT")
-      run.error.message = timeLimit(options.timeout)
-    return run
+    return await task()
   } finally {
-    closeSync(fd)
+    // A waiting task takes the slot over; else the slot is free.
+    const next = waiting.shift()
+    if (next) next()
+    else running--
   }
 }
 
-// As `logged`, but the command runs while the caller continues. The runner
-// starts the shards of a serial lane at the same time (lanes.mjs). Returns a
-// promise of { status, signal, error }, as spawnSync gives them.
+// Runs a command with its output in the log, while the caller continues: the
+// runner runs check families and the shards of a serial lane at the same time
+// (run.mjs, lanes.mjs), so a runner waits in no blocking call (except the
+// OrgBench smoke tier, which run.mjs runs alone). Returns a
+// promise of { status, signal, error }, as spawnSync gives them. When the
+// command passes its `timeout`, the error message names the time limit.
 export function loggedAsync(log, command, args, options = {}) {
   const fd = openLog(log, command, args)
   const { timeout, ...rest } = options

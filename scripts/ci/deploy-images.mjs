@@ -96,6 +96,8 @@ export const images = [
       "apps/backend/src",
       // The `ui-imports` stage of the UI runs it to pick the backend files.
       "scripts/checks/ui-bundled-imports.mjs",
+      // The build reads the date of the newest changelog entry (vite.config.ts).
+      "apps/docs/content/changelog",
     ],
   },
   {
@@ -112,6 +114,11 @@ export const images = [
       "apps/codesearch/start.sh",
       "apps/codesearch/release-assets.txt",
       "apps/backend/certs/rds-global-bundle.pem",
+      // The `checkout-sandbox` stage builds the wrapper (ADR-079).
+      "packages/checkout-sandbox/Cargo.toml",
+      "packages/checkout-sandbox/Cargo.lock",
+      "packages/checkout-sandbox/rust-toolchain.toml",
+      "packages/checkout-sandbox/src",
     ],
   },
   // Workspace chat sandboxes.
@@ -121,16 +128,17 @@ export const images = [
     context: "scripts/chat-sandbox",
     inputs: ["scripts/chat-sandbox/node-http-proxy.cjs"],
   },
-  // The AgentCore Runtime image of the chat sandbox: the `agentcore` target
-  // of the same Dockerfile, with the shim as its entry point (CTX-1219).
+  // The image of an agent session in a Nitro isolated task: the `nitro`
+  // target, with the session agent as its entry point (ADR-082). Hosted runs
+  // it (factory machines/hosted, CTX-2092).
   {
-    image: "chat-sandbox-agentcore",
+    image: "chat-sandbox-nitro",
     dockerfile: "scripts/chat-sandbox/Dockerfile",
     context: "scripts/chat-sandbox",
-    target: "agentcore",
+    target: "nitro",
     inputs: [
       "scripts/chat-sandbox/node-http-proxy.cjs",
-      "scripts/chat-sandbox/agentcore-shim.mjs",
+      "scripts/chat-sandbox/session-agent.mjs",
     ],
   },
   // The hourly cost job of the observability stack (ops/observability). Its

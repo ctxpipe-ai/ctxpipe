@@ -1,0 +1,106 @@
+---
+title: AWS CDK reference
+description: Check the required and optional properties of the CtxPipe construct.
+---
+
+[Deploy a new AWS stack](/docs/self-hosting/deployment/aws) · [Check the deployment](/docs/self-hosting/quickstart#2-check-the-deployment)
+
+## Why each prop exists
+
+### Required props
+
+| Prop | Why it is required |
+|---|---|
+| `customDomain` | ctxpipe needs one stable public HTTPS origin for browser traffic, auth, API routes, connector callbacks, and MCP. The construct uses this to configure TLS and the ALB listeners, and the DNS records when you give a hosted zone. |
+| `modelProvider` | Backend and worker need model IDs and either an OpenAI-compatible endpoint + API key, or Bedrock via ECS task role. See union below. |
+
+### Optional props
+
+| Prop | Behavior |
+|---|---|
+| `size` | Capacity profile for single-tenant deployments. Valid values: `small`, `medium`, `large`. Defaults to `small` when omitted. |
+| `otel` | Optional OTLP export. Omit it and the tasks export nothing. The construct does not deploy a collector or ClickStack. |
+| `agentPoolSize` | The number of started agent tasks that wait for a session: a whole number from 0 to 10. Default: 1. With 0, no instance runs at rest, and each session waits longer for its start. See [Sandbox capacity and cost](/docs/self-hosting/deployment/aws-operations#sandbox-capacity-and-cost). |
+| `connectorSecrets` | Deployment-wide connector credentials. See [Optional connector secrets](/docs/self-hosting/deployment/aws-reference#optional-connector-secrets). |
+| `decisionModel` | The decision model of the knowledge plane: `provider`, `apiKey`, and optional `model` and `baseUrl`. Required with Bedrock, and with an `openai-like` `baseUrl` that is not on `openrouter.ai`: else `cdk synth` fails. See [Decision model of the knowledge plane](/docs/self-hosting/deployment/aws#decision-model-of-the-knowledge-plane). |
+| `network` | A VPC that you have, and its subnets. Default: a new VPC. See [Use an existing VPC, certificate, and DNS](/docs/self-hosting/deployment/aws-network#use-an-existing-vpc-certificate-and-dns). |
+| `email` | The SES domain and the sender address. |
+| `loadBalancer` | The CIDRs or the security group that can reach the load balancer. Default: all addresses. |
+
+### `modelProvider` union
+
+| Variant | `kind` | Required nested fields | Runtime auth |
+|---|---|---|---|
+| OpenAI-compatible | omitted or `openai-like` | `baseUrl`, `apiKey`, `models.fast` | `MODEL_PROVIDER_API_KEY` in Secrets Manager |
+| Amazon Bedrock | `bedrock` | none | ECS task role → native Bedrock Runtime (SigV4); no model API key secret |
+
+Optional on both variants: `models.medium`, `models.high`, `models.embedding`, and `models.vision`. Optional on `openai-like` with a `baseUrl` on `openrouter.ai`: `providerAllowlist`, the OpenRouter provider slugs that each model call may go to (`MODEL_PROVIDER_ALLOWLIST`). With Jev as the decision model, the list must hold `typesafe`. `cdk synth` fails for an empty list, for an entry that is not a provider slug, and for a `baseUrl` that is not on `openrouter.ai`.
+
+On Bedrock, each model is optional. The defaults are models that a new AWS account can call. The chat tiers default to `openai.gpt-oss-120b-1:0`. In a US or EU region, the embedding model defaults to `us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`, and the image model of the knowledge plane defaults to `us.amazon.nova-2-lite-v1:0` or `eu.amazon.nova-2-lite-v1:0`. In another region, the embedding model defaults to `cohere.embed-v4:0`, and the image model defaults to GPT-6.1 Terra. Enable the models in the Amazon Bedrock console before you deploy.
+
+Omitted tier IDs cascade: **medium** → **fast**, **high** → **medium**. The construct maps them to `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME`, and `MODEL_EMBEDDING_NAME`. See [Model configuration](/docs/self-hosting/models) for what each tier is used for.
+
+For **bedrock**, `modelProviderSecret` / `modelProviderSecretArn` stack outputs are omitted.
+
+### Upgrading from older `@ctxpipe/aws-cdk` versions
+
+| Removed | Replacement |
+|---|---|
+| `modelProvider.defaultModel` | `modelProvider.models.fast` (required) |
+| `customDomain.hostedZoneId` (4.0.0) | `customDomain.hostedZone`: `HostedZone.fromHostedZoneAttributes(stack, "Zone", { hostedZoneId, zoneName })` |
+| `smtpSecret`, output `SmtpSecretArn` (4.0.0) | None: the backend sends mail through the SES API with its task role |
+
+Replace `defaultModel: "gpt-4.1-mini"` with `models: { fast: "gpt-4.1-mini" }`.
+
+### Required nested fields (openai-like)
+
+| Field | Why it is required |
+|---|---|
+| `customDomain.domainName` | Becomes the public app origin (`AUTH_BASE_URL` / `CTXPIPE_PUBLIC_APP_URL`) served over HTTPS. This is the URL users visit for sign-in and onboarding. |
+| `customDomain.hostedZone` or `customDomain.certificate` | With `hostedZone`, the stack writes the Route 53 records for ACM certificate validation, the ALB alias records, and the SES DKIM records. With only `certificate`, the output `DnsRecords` gives the records. |
+| `modelProvider.baseUrl` | Endpoint for OpenAI-compatible model APIs used by backend and worker. |
+| `modelProvider.apiKey` | Secret used to authenticate model API requests at runtime. |
+| `modelProvider.models.fast` | Model ID for the fast tier (`MODEL_FAST_NAME`). |
+
+### Required nested fields (bedrock)
+
+| Field | Why it is required |
+|---|---|
+| `customDomain.domainName` | Same as openai-like — public HTTPS origin. |
+| `customDomain.hostedZone` or `customDomain.certificate` | Same as openai-like — DNS/TLS/SES records. |
+
+### Optional connector secrets
+
+Pass deployment-wide connector credentials through `connectorSecrets`. Each
+value is a `cdk.SecretValue`. The construct stores them in Secrets Manager and
+gives them to the ECS tasks that need them. Most connectors can also take their
+credentials in the setup wizard of the product, so these are optional.
+
+| Connector | Keys |
+|---|---|
+| GitHub App | `githubAppId`, `githubPrivateKey`, `githubWebhookSecret`, `githubClientId`, `githubClientSecret`, `githubAppSlug` (a plain string, see below) |
+| Atlassian | `atlassianClientId`, `atlassianClientSecret` |
+| Slack | `slackClientId`, `slackClientSecret`, `slackSigningSecret` (set all three) |
+| Linear | `linearClientId`, `linearClientSecret`, `linearRedirectUri`, `linearWebhookSecret` |
+| Notion | `notionClientId`, `notionClientSecret`, `notionWebhookSecret` |
+| PagerDuty | `pagerdutyClientId`, `pagerdutyClientSecret`, `pagerdutyRedirectUri`. There is no shared webhook secret. |
+
+With your own GitHub App, also set `githubAppSlug`: the last part of
+`https://github.com/apps/<slug>`. It is a plain string, not a secret. The
+backend gets it as `GITHUB_APP_SLUG`, and the install links of the product open
+your app. Without it, the install links open the app of hosted ctxpipe.
+
+See
+[Self-host Slack](/docs/self-hosting/slack) and
+[Self-host PagerDuty](/docs/self-hosting/pagerduty) for callback and webhook
+settings.
+
+## Observability
+
+| Prop | Env on backend, worker, UI, and codesearch |
+|---|---|
+| `endpoint` | `OTEL_EXPORTER_OTLP_{TRACES,LOGS,METRICS}_ENDPOINT` |
+| `headers` | `OTEL_EXPORTER_OTLP_HEADERS` (Secrets Manager) |
+| `resourceAttributes` | `OTEL_RESOURCE_ATTRIBUTES` |
+
+[Configuration](/docs/self-hosting/configuration) describes browser telemetry and the signal URLs that the apps read. For the prop reference, see the [package README](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md#observability).

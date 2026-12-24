@@ -76,13 +76,13 @@ export function OrgOutletError(props: {
           ) : undefined
         }
       >
-        <p>{errorSummary(props.error)}</p>
+        <p className="type-body">{errorSummary(props.error)}</p>
         {reason ? (
-          <TechnicalDetail tone="error" className="mt-2">
+          <TechnicalDetail tone="error" className="mt-pair">
             {reason}
           </TechnicalDetail>
         ) : null}
-        <p className="mt-1 text-red-200">
+        <p className="mt-related type-body text-red-200">
           {props.reset ? "Try again in a moment." : "Reload the page."}
           {requestId
             ? " If the error stays, give this request ID to the ctxpipe team:"
@@ -91,7 +91,7 @@ export function OrgOutletError(props: {
               : null}
         </p>
         {requestId ? (
-          <p className="mt-2">
+          <p className="mt-pair type-body">
             <code className="font-mono text-xs text-red-50">{requestId}</code>
           </p>
         ) : null}

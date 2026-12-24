@@ -32,7 +32,7 @@ export function WorkspaceGraphPane(props: {
         onOpenSource={props.onOpenSource}
       />
       {noEdges ? (
-        <p className="pointer-events-none absolute inset-x-4 top-14 z-10 mx-auto max-w-md rounded-md border border-border bg-zinc-900 px-3 py-2 text-sm text-muted-foreground">
+        <p className="pointer-events-none absolute inset-x-4 top-14 z-10 mx-auto max-w-md rounded-md border border-border bg-zinc-900 p-4 text-sm trim-cap text-muted-foreground">
           This graph has {nodeCount.toLocaleString()}{" "}
           {nodeCount === 1 ? "node" : "nodes"} but no edges yet. Edges appear
           when knowledge files link to each other.

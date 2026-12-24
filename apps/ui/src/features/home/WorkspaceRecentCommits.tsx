@@ -31,7 +31,7 @@ export function WorkspaceRecentCommits(props: {
 }) {
   if (props.commits.length === 0) {
     return (
-      <p className="text-sm text-muted-foreground">
+      <p className="type-body text-muted-foreground">
         {props.emptyText ?? "No commits on the default branch yet."}
       </p>
     )
@@ -151,11 +151,11 @@ function CommitRow({
     <div className="flex min-w-0 flex-1 items-center gap-3 py-2 text-sm">
       <AuthorAvatar name={commit.authorName} login={commit.authorLogin} />
       <span className="sr-only">{commit.authorName}:</span>
-      <span className="min-w-0 flex-1 truncate text-foreground">
+      <span className="min-w-0 flex-1 truncate type-body trim-none text-foreground">
         {commit.subject}
       </span>
       {showWorkspace ? (
-        <span className="max-w-32 shrink-0 truncate text-xs text-muted-foreground">
+        <span className="max-w-32 shrink-0 truncate type-meta trim-none text-muted-foreground">
           {commit.workspaceName}
         </span>
       ) : null}

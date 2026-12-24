@@ -1,0 +1,9 @@
+# The image needs only the source of the crate and the bench scripts.
+*
+!rust-toolchain.toml
+!Cargo.toml
+!Cargo.lock
+!src
+!bench/measure.py
+!bench/count.py
+!bench/report.py

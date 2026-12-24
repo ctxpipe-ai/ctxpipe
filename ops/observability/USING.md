@@ -2,7 +2,7 @@
 
 How to read hosted telemetry and how to send a laptop into it. What runs and how it is deployed: factory `machines/observability`. Agents: [observability skill](../../.agents/skills/observability/SKILL.md).
 
-HyperDX: https://hyperdx.ctxpipe.dev, behind Cloudflare Access (factory `machines/observability`, CTX-1216). Spans keep the prompt text; Langfuse is gone. OTLP: https://otel.ctxpipe.dev with `OTEL_EXPORTER_OTLP_HEADERS=CF-Access-Client-Id=<id>,CF-Access-Client-Secret=<secret>`: a Cloudflare Access service token, one for each kind of sender, so a leaked one can be revoked alone. Production sends with `telemetry` (the GitHub secret `OBSERVABILITY_OTLP_HEADERS` of the environment `production`), previews with `telemetry-preview` (the same secret name in the environment `Preview`), laptops with `telemetry-local`. The values are in production Secrets Manager at `cloudflare/access/<name>`.
+HyperDX: https://hyperdx.ctxpipe.dev, behind Cloudflare Access (factory `machines/observability`, CTX-1216). Spans keep the prompt text. OTLP: https://otel.ctxpipe.dev with `OTEL_EXPORTER_OTLP_HEADERS=CF-Access-Client-Id=<id>,CF-Access-Client-Secret=<secret>`: a Cloudflare Access service token, one for each kind of sender, so a leaked one can be revoked alone. Production sends with `telemetry` (the GitHub secret `OBSERVABILITY_OTLP_HEADERS` of the environment `production`), previews with `telemetry-preview` (the same secret name in the environment `Preview`), laptops with `telemetry-local`. The values are in production Secrets Manager at `cloudflare/access/<name>`.
 
 ## Accounts
 
@@ -13,7 +13,7 @@ HyperDX: open https://hyperdx.ctxpipe.dev, pass Access with your `ctxpipe.ai` Go
 1. Copy `x-request-id`, or the time, user, and org.
 2. Set the environment. Hosted apps use `production` or `pr-<digits>`. This stack uses `observability`. A laptop opt-in is `local-<name>`. Dashboards that default to `production` are listed below. Clear that chip to see a preview or a local run.
 3. Open saved search **Request by id** (logs) or **Request by id (traces)** and set the where clause to `LogAttributes['request.id'] = '<id>'` or `SpanAttributes['request.id'] = '<id>'`. Read `TraceId` and open the trace.
-4. LLM prompt and completion text is on the gen_ai span in HyperDX (`SpanAttributes['gen_ai.prompt']` and the other `gen_ai.*` keys). Traces stay 30 days.
+4. LLM prompt and completion text is on the gen_ai span in HyperDX (`SpanAttributes['gen_ai.input.messages']`, `SpanAttributes['gen_ai.output.messages']`, and the other `gen_ai.*` keys). An `ingestion.model_call` span keeps no prompt text. Traces stay 30 days.
 5. If the window is empty, check the environment chip and the service (`backend`, `openworkflow`, `codesearch`, `ui`). Stdout of a process that never exported: on AWS, `service.name=cloudwatch:<log group>` in HyperDX, or CloudWatch through the audit role ([Agent hosts](#agent-hosts)); on Railway, until the cutover, the Railway MCP.
 
 ## Dashboards
@@ -24,10 +24,25 @@ Connection **ctxpipe ClickHouse**. The dashboards, the saved searches and the de
 | --- | --- |
 | ctxpipe Services | Request rate, error rate, p95, slowest routes, log volume, recent errors |
 | LLM (gen_ai) | Call count, error rate, tokens, latency by model |
-| AWS Infrastructure | ECS, Aurora, AgentCore, the NAT status check, and host disk and memory |
+| AWS Infrastructure | ECS, Aurora, the NAT status check, and host disk and memory |
 | Product usage | DAU/WAU/MAU, MCP, stickiness |
 
 Sessions charts stay empty while browser replay is off.
+
+A false alert is a defect. When an alert fires on a normal event (a scale-up, a Spot replacement, a deploy restart, a preview clone), do not call it expected. Fix the alert at once (its threshold, its scope, or its filter), and prove the fix on recent data: it must not fire on the normal events and must still fire on a real failure. A watch also checks that production deploys land: the newest result of the factory `hosted` workflow, the migrate errors, and a running backend image from a recent `main`. Feature telemetry alone stays green while production runs old code.
+
+### Codesearch SCIP indexers
+
+The alert **SCIP indexer failing** (ctxpipe Services, factory `machines/observability/hyperdx`) is one alert for all SCIP indexers. Its series is the indexer, from the phase `scip:<indexer>` of `codesearch.index.phase.end`. It pages when a repository had 2 or more runs of an indexer in 24 hours and every run failed. The page names the error classes, not the error text. A new indexer needs no change. The page goes to the HyperDX webhook `slack-alerts`, the Slack alerts channel of all HyperDX alerts.
+
+A skip is not a failure. The phase ends with no error. A skip of code that the indexer cannot index (for example a build that cannot download its plugins) gives the phase an issue, so the repository is `complete_with_issues`. A clean skip (nothing to index) gives no issue. Codesearch logs `codesearch.index.scip.skipped` with these fields:
+
+- `indexerId`: the indexer.
+- `reason`: a code of the `SkipReason` type in `apps/codesearch/src/domain/indexing/scipIndexers.ts`.
+- `root`: the root, when the skip is about one root.
+- `error`: the tail of the output, for a root.
+
+The tile **SCIP indexer runs, failures and clean skips** shows the three counts for each indexer.
 
 ## MCP
 
@@ -73,7 +88,7 @@ Never print, paste, or commit the values. Put them here:
 
 Check: `claude mcp list` (or `codex mcp list`) shows `hyperdx` as connected. The full check of a host, HyperDX and the audit role, is in the factory repo: `node machines/observability/scripts/agent-access-check.ts`.
 
-**AWS reads.** The `factory-audit` role of each account reads CloudWatch Logs and metrics, ECS, RDS, EC2 and AgentCore state, and no secret, object or log-unmask (factory `machines/aws-core/stacks/baseline/README.md`). Only the `factory-auditor` role of an agent host can assume it, so a laptop where agents run is an agent host too: `factory agent-host install` (factory `machines/cli`) gives it a certificate and the profile `ctxpipe-factory-auditor`, the same as a factory host. An agent never uses a person's SSO session: in production that is an admin session. A person on a laptop reads AWS with their own SSO profile (`aws sso login`); `factory-audit` trusts only `factory-auditor` (factory `machines/aws-core/stacks/baseline/audit-role.ts`), so the agents on that laptop read through the agent host profile below. On each agent host, add to `~/.aws/config` (the account IDs are in factory `machines/aws-core/stacks/org/config.ts`):
+**AWS reads.** The `factory-audit` role of each account reads CloudWatch Logs and metrics, ECS, RDS and EC2 state, and no secret, object or log-unmask (factory `machines/aws-core/stacks/baseline/README.md`). Only the `factory-auditor` role of an agent host can assume it, so a laptop where agents run is an agent host too: `factory agent-host install` (factory `machines/cli`) gives it a certificate and the profile `ctxpipe-factory-auditor`, the same as a factory host. An agent never uses a person's SSO session: in production that is an admin session. A person on a laptop reads AWS with their own SSO profile (`aws sso login`); `factory-audit` trusts only `factory-auditor` (factory `machines/aws-core/stacks/baseline/audit-role.ts`), so the agents on that laptop read through the agent host profile below. On each agent host, add to `~/.aws/config` (the account IDs are in factory `machines/aws-core/stacks/org/config.ts`):
 
 ```ini
 [profile ctxpipe-production-audit]

@@ -1,0 +1,30 @@
+---
+title: The new knowledge store is on for every organization
+date: 2026-11-30
+summary: Search and get_related now read one knowledge store for each Workspace, renamed GitHub repositories keep their mirrors, and API keys get a fair hourly limit.
+draft: true
+---
+
+## Features
+
+- The new knowledge store is on for each organization. Search and `get_related` read the Workspace repository, and no setting is necessary.
+- A plain git source can pin a full commit SHA with the key `commit`. Each ingestion of that repository then reads that commit, not the tip of a branch.
+- When you rename a linked GitHub repository or move it to another owner, ctxpipe moves its pull request and issue mirrors to the new name.
+- When you delete an organization or a Workspace, ctxpipe also deletes its rows in the knowledge store.
+
+## Improvements
+
+- `search_knowledge` also gives the documents that its best hits name.
+- `get_related` shows the claims between the top results: each stored relation with its predicate, its source and its date.
+- Each Linear issue is part of its parent issue, its project and its team, and has each of its labels. `get_related` from a label finds its issues.
+- A large backlog of one organization no longer holds back the workflow runs of other organizations.
+- Workspace chat runs on TanStack AI 1.x. Stored chats load and continue as before.
+
+## Fixes
+
+- The rate limit of an API key is now 5,000 requests each hour. Before, a key with steady traffic stopped after 1,000 requests.
+- Two paths of a Workspace that differ only in case, such as `Billing.md` and `billing.md`, are now one document in search.
+- The knowledge store reads a file that ends in `.md` in any case (`.MD`, `.Md`) as a knowledge file.
+- The first hydrate of a large Workspace no longer stalls when it activates its knowledge chunks.
+- The `updatedAt` of a connector mirror file is now the time of the last change in the source.
+- Tab labels stay on one line on narrow screens.

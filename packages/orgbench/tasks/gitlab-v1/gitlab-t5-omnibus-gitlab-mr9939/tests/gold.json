@@ -1,0 +1,178 @@
+{
+  "task": "gitlab-t5-omnibus-gitlab-mr9939",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/OMNIBUS-9775",
+      "aliases": ["jira:OMNIBUS-9775"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/OMNIBUS-10019",
+      "aliases": ["jira:OMNIBUS-10019"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/OMNIBUS-9653",
+      "aliases": ["jira:OMNIBUS-9653"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/omnibus-gitlab/pull/9190",
+      "aliases": ["gh:omnibus-gitlab#9190"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "Fresh installs were changed to default to PostgreSQL 18, overridable with postgresql['version']=17, and existing installations are not upgraded automatically; this also lets pg-upgrade work without --target-version.",
+    "The Patroni upgrade test was added as a lightweight HA test that upgrades an older PG to a newer one with one primary, one replica and a coordination service, using pgbench data to verify nothing is lost. It was a follow-up of the spike on lightweight tests for HA components.",
+    "The single node PG upgrade test was requested to facilitate the yearly PG upgrade effort and remove the manual validation of installs and upgrades, modelled on the approach used for the HA tests.",
+    "The request said the test should build a single node setup, upgrade to the next PG version and validate the auto-upgrade that happens at .11.",
+    "The request asked to revisit whether the cluster could default to PG version-1, so that test coverage continues between the new default install version (possibly as early as .5) and .11; this is the gap the Patroni SKIP would otherwise open.",
+    "The spike on lightweight HA tests ended with Patroni, PG HA upgrade and Redis/Valkey tests in the main Omnibus pipeline."
+  ],
+  "reference": "The single node test comes from the issue asking for an automated single node PG upgrade test (omnibus-9775). It was meant to remove manual validation, follow the lightweight HA test approach from the spike (omnibus-9653), validate the .11 auto-upgrade, and keep coverage in the window between the new default version and .11. The Patroni upgrade test was added in PR 9190 as a result of that spike (github/pulls/gitlab-org/omnibus-gitlab/9190--461684368.md). Making PG18 the default for fresh installs (omnibus-10019) is why that test would hit \"already running PG18\", skip and exit 0 without pins, and it is why pg-upgrade works with no target version. So the tests now pin the old major first so the upgrade tests keep running while both PGs are bundled.",
+  "calibration": {
+    "gold": "The single node test comes from the issue asking for an automated single node PG upgrade test (omnibus-9775). It was meant to remove manual validation, follow the lightweight HA test approach from the spike (omnibus-9653), validate the .11 auto-upgrade, and keep coverage in the window between the new default version and .11. The Patroni upgrade test was added in PR 9190 as a result of that spike (github/pulls/gitlab-org/omnibus-gitlab/9190--461684368.md). Making PG18 the default for fresh installs (omnibus-10019) is why that test would hit \"already running PG18\", skip and exit 0 without pins, and it is why pg-upgrade works with no target version. So the tests now pin the old major first so the upgrade tests keep running while both PGs are bundled.\n\n- Fresh installs were changed to default to PostgreSQL 18, overridable with postgresql['version']=17, and existing installations are not upgraded automatically; this also lets pg-upgrade work without --target-version.\n- The Patroni upgrade test was added as a lightweight HA test that upgrades an older PG to a newer one with one primary, one replica and a coordination service, using pgbench data to verify nothing is lost. It was a follow-up of the spike on lightweight tests for HA components.\n- The single node PG upgrade test was requested to facilitate the yearly PG upgrade effort and remove the manual validation of installs and upgrades, modelled on the approach used for the HA tests.\n- The request said the test should build a single node setup, upgrade to the next PG version and validate the auto-upgrade that happens at .11.\n- The request asked to revisit whether the cluster could default to PG version-1, so that test coverage continues between the new default install version (possibly as early as .5) and .11; this is the gap the Patroni SKIP would otherwise open.\n- The spike on lightweight HA tests ended with Patroni, PG HA upgrade and Redis/Valkey tests in the main Omnibus pipeline.\n\nSources: https://jira.gitlab-twin.example/browse/OMNIBUS-9775, https://jira.gitlab-twin.example/browse/OMNIBUS-10019, https://jira.gitlab-twin.example/browse/OMNIBUS-9653, https://github.com/gitlab-org/omnibus-gitlab/pull/9190",
+    "dump": "added already approach asked asking auto-upgrade automated automatically between build bundled changed cluster comes components continues coordination could coverage default early effort ended existing facilitate first follow follow-up fresh github gitlab-org happens install installations installs issue lightweight major making manual meant modelled newer nothing older omnibus omnibus-10019 omnibus-9653 omnibus-9775 omnibus-gitlab otherwise overridable patroni pg-upgrade pgbench pipeline possibly postgresql primary pulls redis remove replica request requested result revisit running service setup should single spike target target-version tests upgrade upgraded upgrades using validate validation valkey verify version version-1 whether while window without works would yearly\n\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-9775\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-10019\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-9653\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9190\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9487\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9190\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9738"
+  }
+}

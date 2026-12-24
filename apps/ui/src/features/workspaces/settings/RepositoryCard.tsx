@@ -6,13 +6,13 @@ import {
 } from "@tabler/icons-react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { Heading } from "react-aria-components"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { Dialog } from "@/components/ui/Dialog"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Modal } from "@/components/ui/Modal"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   githubRepoFullNameFromGitUrl,
   githubWebUrl,
@@ -151,7 +151,7 @@ export function RepositoryCard(props: {
         </Button>
       }
     >
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-related">
         <div className="flex items-center gap-3">
           <span
             className="ctx-node size-8 shrink-0 rounded-md text-muted-foreground"
@@ -160,21 +160,23 @@ export function RepositoryCard(props: {
             <IconGitBranch className="size-4" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm text-foreground">{repoTitle}</p>
+            <p className="truncate type-body trim-none text-foreground">
+              {repoTitle}
+            </p>
             {repoWebUrl ? (
               <a
                 href={repoWebUrl}
                 target="_blank"
                 rel="noreferrer"
                 className={cn(
-                  "block truncate rounded-md text-xs text-muted-foreground hover:text-foreground",
+                  "block truncate rounded-md type-meta trim-none text-muted-foreground hover:text-foreground",
                   focusVisibleClassName,
                 )}
               >
                 {workspace.workspaceRepositoryUrl}
               </a>
             ) : (
-              <p className="truncate font-mono text-xs text-muted-foreground">
+              <p className="truncate font-mono type-meta trim-none text-muted-foreground">
                 {workspace.workspaceRepositoryUrl}
               </p>
             )}
@@ -182,6 +184,7 @@ export function RepositoryCard(props: {
           <Button
             variant="quiet"
             size="sm"
+            edge="end"
             className="shrink-0"
             aria-label="Change the context repository"
             onPress={openRelink}
@@ -233,17 +236,12 @@ export function RepositoryCard(props: {
         placement="top"
       >
         <Dialog>
-          <Heading
-            slot="title"
-            className="my-0 text-lg font-medium leading-6 text-foreground"
-          >
-            Context repository
-          </Heading>
-          <p className="mt-1 text-sm text-muted-foreground">
-            You keep this Workspace and its conversations. Files in the old
-            repository stay where they are.
-          </p>
-          <div className="mt-5">
+          <TitleBlock
+            size="dialog"
+            title="Context repository"
+            description="You keep this Workspace and its conversations. Files in the old repository stay where they are."
+          />
+          <div className="mt-group">
             <WorkspaceRepositoryPicker
               orgSlug={orgSlug}
               currentUrl={workspace.workspaceRepositoryUrl}
@@ -335,38 +333,32 @@ function WriteAccessLine(props: {
   return (
     <div
       role={access.stalled ? "status" : undefined}
-      className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 rounded-md bg-white/[0.03] px-3 py-2.5"
+      className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 rounded-md bg-white/[0.03] p-3"
     >
       <div className="flex min-w-0 flex-1 basis-64 items-start gap-2">
         {access.stalled ? (
-          <IconClock
-            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-            aria-hidden
-          />
+          <IconClock className="cap-icon text-muted-foreground" aria-hidden />
         ) : access.tone === "pull_request" ? (
           <IconGitPullRequest
-            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+            className="cap-icon text-muted-foreground"
             aria-hidden
           />
         ) : access.tone === "pending" ? (
           <span
             aria-hidden
-            className="flex size-5 shrink-0 items-center justify-center"
+            className="cap-icon flex items-center justify-center"
           >
             <span className="ctx-status-pulse size-1.5 rounded-full bg-zinc-400" />
           </span>
         ) : (
-          <IconCircleCheck
-            className="mt-0.5 size-4 shrink-0 text-teal-300"
-            aria-hidden
-          />
+          <IconCircleCheck className="cap-icon text-teal-300" aria-hidden />
         )}
-        <p className="text-sm text-muted-foreground">
+        <p className="flex flex-col gap-pair text-muted-foreground">
           <span className="sr-only">Write access: </span>
           {title ? (
-            <span className="block text-foreground">{title}</span>
+            <span className="type-body text-foreground">{title}</span>
           ) : null}
-          <span>{text}</span>
+          <span className="type-body">{text}</span>
         </p>
       </div>
       {fix}

@@ -26,10 +26,10 @@
 //   `environment: workbench`. To add a paid or outside check, put the job in
 //   `workbench`: this guard enforces it.
 // - RAILWAY_WORKSPACE_TOKEN and NEON_API_KEY never go to a job in `workbench`.
-// - A sticky disk or an actions/cache key that a job with a secret mounts or
-//   restores is not written by a job that runs untrusted code. The check
-//   reads each `${{ … }}` part of a key as "any text", and a `restore-keys`
-//   entry as a prefix. This rule also reads deploy.yaml. (setup-node `cache:`
+// - An actions/cache key that a job with a secret restores is not written
+//   by a job that runs untrusted code. The check reads each `${{ … }}` part
+//   of a key as "any text", and a `restore-keys` entry as a prefix. This
+//   rule also reads deploy.yaml. (setup-node `cache:`
 //   entries are GitHub caches, scoped to the branch of the run: a PR run
 //   cannot write to the scope of main.)
 // Untrusted code: a package manager, npm (use a pinned release binary with a
@@ -64,8 +64,10 @@
 //   apply.
 //   It may add a worktree of HEAD^2, the PR head (untrustedOf below).
 // - The merge gate LLM job (ci.yaml merge-gate-llm) holds the model key of
-//   `workbench` and no cloud role. It runs only the selector release that
-//   the select job downloaded, after it checks the pinned SHA-256 again.
+//   `workbench` and the read-only OIDC role of the result store, which trusts
+//   only a pull request run of ci.yaml in `workbench`. It runs only the
+//   selector release that the select job downloaded, after it checks the
+//   pinned SHA-256 again.
 // - A step that lists the checks holds no secret and is in no job with an
 //   OIDC token: list.mjs or
 //   `checks:list`; run.mjs or `checks:run` without `--manifest`; and
@@ -108,6 +110,8 @@ const checkSecrets = /(?<![\w./-])secrets\s*\.\s*(MODEL_PROVIDER_API_KEY)\b/
 // manager; the check reads each one to keep that true.
 const reviewedScripts = new Set([
   "scripts/ci/nightly.mjs",
+  // Calls only the GitHub REST API with the token of the plugin mirror.
+  "scripts/ci/sync-plugin-mirror.mjs",
 ])
 
 // Jobs that run untrusted code with a secret, by design, until each one moves
@@ -244,10 +248,10 @@ function parse(text) {
   return { workflowEnv, workflowPermissions, jobs }
 }
 
-// What a cache step does with its key: a sticky disk and actions/cache read
-// and write, actions/cache/restore reads, actions/cache/save writes.
+// What a cache step does with its key: actions/cache reads and writes,
+// actions/cache/restore reads, actions/cache/save writes.
 function cacheAccess(uses) {
-  if (/^(useblacksmith\/stickydisk|actions\/cache)@/.test(uses))
+  if (/^actions\/cache@/.test(uses))
     return { read: true, write: true }
   if (/^actions\/cache\/restore@/.test(uses))
     return { read: true, write: false }

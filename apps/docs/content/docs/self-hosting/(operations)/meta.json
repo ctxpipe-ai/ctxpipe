@@ -1,4 +1,10 @@
 {
   "title": "Operations",
-  "pages": ["production-readiness", "operations", "upgrades"]
+  "pages": [
+    "production-readiness",
+    "operations",
+    "knowledge-store-backups",
+    "upgrades",
+    "upgrade-from-3-2"
+  ]
 }

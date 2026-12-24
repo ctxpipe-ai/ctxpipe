@@ -25,8 +25,11 @@ hour. On `/mcp`, a key at its limit gets HTTP 429 with a `Retry-After` header.
 You can create a key that never expires, but treat it as a long-lived secret.
 ctxpipe shows the secret one time only. Give each key a name.
 
-To rotate a key, create a new key, change `CTXPIPE_API_KEY` to it, then revoke
-the old key.
+### Rotate a key
+
+1. Create a new key and update `CTXPIPE_API_KEY`.
+2. Run `list_workspaces` with the new key. [Check a failed request](#troubleshooting) before you continue.
+3. Revoke the old key.
 
 ## Send the key
 
@@ -57,9 +60,14 @@ and add the header entry for your client:
 | Codex | `.codex/config.toml` or `~/.codex/config.toml` | `env_http_headers = { "x-api-key" = "CTXPIPE_API_KEY" }` |
 | OpenCode | `opencode.json` or `~/.config/opencode/opencode.json` | `"headers": { "x-api-key": "{env:CTXPIPE_API_KEY}" }`, and `"oauth": false` |
 | VS Code / Copilot | `.vscode/mcp.json` | `"headers": { "x-api-key": "${env:CTXPIPE_API_KEY}" }` |
+| Gemini CLI | `.gemini/settings.json` or `~/.gemini/settings.json` | `"headers": { "x-api-key": "${CTXPIPE_API_KEY}" }` |
+| Cline | The MCP settings of Cline (**MCP Servers** > **Configure** > **Configure MCP Servers**) | `"headers": { "x-api-key": "<your key>" }` |
+| Antigravity | `~/.gemini/config/mcp_config.json`, never the `.agents/mcp_config.json` of the repository | `"headers": { "x-api-key": "<your key>" }` |
 
 Each client uses its own syntax for the variable. Codex needs the name of the
-variable, not `$VAR` and not the secret. In OpenCode, `"oauth": false` stops
+variable, not `$VAR` and not the secret. The docs of Cline and Antigravity
+name no syntax for a variable, so put the key itself in their user settings,
+outside the repository. In OpenCode, `"oauth": false` stops
 the client from opening the browser after a `401`.
 
 For example, a Claude Code `.mcp.json` with an API key:

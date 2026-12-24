@@ -1,0 +1,3 @@
+The one place worth a second look is the `time-mode` option of the `EARLY_FIRE` hint. In `proctime` mode on an event-time join, the delay is measured from processing time rather than from the row's time attribute, while matching and cleanup still follow event time and the join keeps extra per-input schedule state. Why does `time-mode` work this way for interval joins, and what earlier decisions and changes led to this behavior?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

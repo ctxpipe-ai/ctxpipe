@@ -47,3 +47,28 @@ it.each([
 ])("renders the %s email with its link", async (_, template, link) => {
   expect(await render(template)).toContain(link)
 })
+
+// The logo is "ctx" in the dark body text color with only the "|" in teal,
+// as in the app logo.
+it.each([
+  [
+    "verify email",
+    VerifyEmail({
+      url: "https://app.example.com/verify",
+      userEmail: "ada@example.com",
+    }),
+  ],
+  [
+    "account-exists",
+    AccountExistsEmail({
+      signInUrl: "https://app.example.com/sign-in",
+      resetUrl: "https://app.example.com/forgot",
+      userEmail: "ada@example.com",
+    }),
+  ],
+])("renders the %s logo as dark ctx and a teal bar", async (_, template) => {
+  const html = await render(template)
+  expect(html).toMatch(
+    /<p style="[^"]*color:#1a1a1a[^"]*">ctx<span style="color:#40e0d0">\|<\/span><\/p>/,
+  )
+})

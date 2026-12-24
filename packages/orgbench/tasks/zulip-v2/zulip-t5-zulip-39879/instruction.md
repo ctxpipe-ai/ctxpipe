@@ -1,0 +1,3 @@
+The `retry-after` value in rate limit errors is the rate limiter's raw float, e.g. `0.008374929428100586` - more precise than anything useful for scheduling a retry, and short enough that the wait has already elapsed by the time the response reaches the client. What was decided about this value and about requests that arrive slightly early, and where is the rate-limit response documented for clients?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

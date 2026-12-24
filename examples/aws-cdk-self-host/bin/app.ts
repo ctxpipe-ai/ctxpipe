@@ -26,9 +26,10 @@ const models = {
       ? String(ctx("modelVision"))
       : undefined,
 }
-// Bedrock has no decision model for the knowledge plane. With
-// `decisionProvider`, the plane's decisions go to that provider, with the key
-// of the Secrets Manager secret `decisionApiKeySecretArn`.
+// Bedrock has no decision model for the knowledge plane, so the construct
+// requires one: synth fails without it. The plane's decisions go to
+// `decisionProvider`, with the key of the Secrets Manager secret
+// `decisionApiKeySecretArn`.
 const decisionProvider = ctx("decisionProvider")
 const decisionModel: CtxPipeProps["decisionModel"] =
   typeof decisionProvider === "string" && decisionProvider.length > 0

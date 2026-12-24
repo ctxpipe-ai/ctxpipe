@@ -94,10 +94,7 @@ function CatalogContent(
   return (
     <Dialog className="flex h-[min(80vh,36rem)] flex-col outline-0">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-white/[0.06] px-5 py-4">
-        <Heading
-          slot="title"
-          className="text-lg font-medium tracking-tight text-foreground"
-        >
+        <Heading slot="title" className="type-heading text-foreground">
           Add connection
         </Heading>
         <SearchField
@@ -116,6 +113,7 @@ function CatalogContent(
         <Button
           variant="quiet"
           size="sm"
+          edge="end"
           aria-label="Close"
           className="ml-auto sm:ml-0"
           onPress={props.onClose}
@@ -163,12 +161,12 @@ function CatalogContent(
             className="min-h-0 flex-1 overflow-y-auto px-5 py-2 outline-0"
           >
             {view === "coming_soon" && !searching ? (
-              <p className="py-2 text-sm text-muted-foreground">
+              <p className="py-2 type-body text-muted-foreground">
                 Tell us which one you need first.
               </p>
             ) : null}
             {shown.length === 0 ? (
-              <p className="py-4 text-sm text-muted-foreground">
+              <p className="py-4 type-body text-muted-foreground">
                 {searching
                   ? `No connector matches “${query.trim()}”.`
                   : "Nothing is connected yet."}
@@ -221,22 +219,20 @@ function CatalogRowItem({
           className={`size-5 ${soon ? "text-muted-foreground" : "text-foreground"}`}
         />
       </span>
-      <div className="min-w-0 flex-1">
-        <p className="flex items-baseline gap-3 text-sm">
+      <div className="flex min-w-0 flex-1 flex-col gap-pair">
+        <p className="flex items-baseline gap-3">
           <span
-            className={`font-medium ${soon ? "text-muted-foreground" : "text-foreground"}`}
+            className={`type-label ${soon ? "text-muted-foreground" : "text-foreground"}`}
           >
             {entry.name}
           </span>
           {showGroup ? (
-            <span className="text-xs text-muted-foreground">
+            <span className="type-meta text-muted-foreground">
               {groupName(entry.group)}
             </span>
           ) : null}
         </p>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          {entry.description}
-        </p>
+        <p className="type-body text-muted-foreground">{entry.description}</p>
       </div>
       <RowStateAndActions
         row={row}
@@ -284,6 +280,7 @@ function RowStateAndActions({
             <Button
               variant="quiet"
               size="sm"
+              edge="start"
               aria-label={`Ask for ${row.entry.name}`}
               onPress={() => askFor(row.entry.id, row.entry.name)}
             >

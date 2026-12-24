@@ -1,0 +1,43 @@
+{
+  "task": "zulip-t5-zulip-flutter-2527",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/issues/313",
+      "aliases": ["gh:zulip-flutter#313"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/issues/127",
+      "aliases": ["gh:zulip-flutter#127"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/pull/1882",
+      "aliases": ["gh:zulip-flutter#1882"]
+    }
+  ],
+  "claims": [
+    "The zulip-flutter issue asked to match the upcoming Zulip web feature of showing pronouns in the @-mention autocomplete.",
+    "The zulip-flutter issue deferred the New DM list part: because there was no UI for starting a DM when it was written, that part would become part of the new-DM issue unless that issue was done first.",
+    "The new-DM issue (support starting a new DM conversation) was later closed as completed in June 2025, which created the New DM list where pronouns could be shown.",
+    "The zulip/zulip issue specified the rules: nothing is shown if the user has no non-empty pronoun-type custom profile field; pronouns go in parentheses after the status emoji and before the email; with multiple pronoun fields, the one earlier in the custom profile field order is used, and nothing is shown if that field is empty.",
+    "The zulip/zulip issue said pronouns could also be shown in the DM addressee typeahead, which is the origin of the New DM list behavior.",
+    "An earlier contributor was told to finish their still-open first PR (the avatar placeholder PR, which touched the New DM sheet test) before claiming the pronoun issue; that PR was merged in February 2026."
+  ],
+  "reference": "The behavior follows the zulip/zulip issue (github/issues/zulip/zulip/26924.md): show pronouns in parentheses after the status emoji and before the email, show nothing if the user has no non-empty pronoun custom profile field, and if there are several pronoun fields use the earliest one, showing nothing if that one is empty. The zulip-flutter issue (github/issues/zulip/zulip-flutter/313.md) adopted this for the @-mention autocomplete and deferred the DM-addressee part to the new-DM issue (github/issues/zulip/zulip-flutter/127.md), which added the New DM UI and was closed as completed in June 2025, so pronouns could then also appear in the New DM list. The 313 thread also told an earlier claimant to first finish their open avatar-placeholder PR (github/pulls/zulip/zulip-flutter/1882--2874995427.md), which touched the New DM sheet test and was merged in February 2026.",
+  "calibration": {
+    "gold": "The behavior follows the zulip/zulip issue (github/issues/zulip/zulip/26924.md): show pronouns in parentheses after the status emoji and before the email, show nothing if the user has no non-empty pronoun custom profile field, and if there are several pronoun fields use the earliest one, showing nothing if that one is empty. The zulip-flutter issue (github/issues/zulip/zulip-flutter/313.md) adopted this for the @-mention autocomplete and deferred the DM-addressee part to the new-DM issue (github/issues/zulip/zulip-flutter/127.md), which added the New DM UI and was closed as completed in June 2025, so pronouns could then also appear in the New DM list. The 313 thread also told an earlier claimant to first finish their open avatar-placeholder PR (github/pulls/zulip/zulip-flutter/1882--2874995427.md), which touched the New DM sheet test and was merged in February 2026.\n\n- The zulip-flutter issue asked to match the upcoming Zulip web feature of showing pronouns in the @-mention autocomplete.\n- The zulip-flutter issue deferred the New DM list part: because there was no UI for starting a DM when it was written, that part would become part of the new-DM issue unless that issue was done first.\n- The new-DM issue (support starting a new DM conversation) was later closed as completed in June 2025, which created the New DM list where pronouns could be shown.\n- The zulip/zulip issue specified the rules: nothing is shown if the user has no non-empty pronoun-type custom profile field; pronouns go in parentheses after the status emoji and before the email; with multiple pronoun fields, the one earlier in the custom profile field order is used, and nothing is shown if that field is empty.\n- The zulip/zulip issue said pronouns could also be shown in the DM addressee typeahead, which is the origin of the New DM list behavior.\n- An earlier contributor was told to finish their still-open first PR (the avatar placeholder PR, which touched the New DM sheet test) before claiming the pronoun issue; that PR was merged in February 2026.\n\nSources: https://github.com/zulip/zulip-flutter/issues/313, https://github.com/zulip/zulip-flutter/issues/127, https://github.com/zulip/zulip-flutter/pull/1882",
+    "dump": "added addressee adopted after appear asked autocomplete avatar avatar-placeholder because become before behavior claimant claiming closed completed contributor conversation could created custom deferred dm-addressee earlier earliest email emoji empty feature february field fields finish first follows github issue issues later match mention merged multiple new-dm non-empty nothing order origin parentheses placeholder profile pronoun pronoun-type pronouns pulls rules several sheet showing shown specified starting status still-open support their there thread touched typeahead unless upcoming where which would written zulip zulip-flutter\n\nhttps://github.com/zulip/zulip-flutter/issues/313\nhttps://github.com/zulip/zulip-flutter/issues/127\nhttps://github.com/zulip/zulip-flutter/pull/1882\nhttps://github.com/zulip/zulip-flutter/pull/1702\nhttps://github.com/zulip/zulip-flutter/pull/1629\nhttps://github.com/zulip/zulip-flutter/pull/2019\nhttps://github.com/zulip/zulip-flutter/pull/1882"
+  }
+}

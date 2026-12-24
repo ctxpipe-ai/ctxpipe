@@ -5,9 +5,11 @@ import type { AppEnv } from "../app/env.js"
 import { checkoutKeyFromAuth } from "../auth/jwt.js"
 import { repoCheckoutPath } from "../domain/repositories/paths.js"
 import { getAccessibleRepository } from "../domain/repositories/service.js"
+import { JobUidPoolFullError } from "../domain/sandbox/jobUidPool.js"
 import {
   resolveStructuralSearchPaths,
   runStructuralSearch,
+  StructuralSearchInputError,
 } from "../domain/search/structuralSearch.js"
 import {
   repositoryNotFoundBody,
@@ -77,6 +79,10 @@ const structuralSearchRoute = createRoute({
     400: { description: "Invalid request or repository path" },
     401: { description: "Unauthorized" },
     404: repositoryNotFoundResponse,
+    429: {
+      description:
+        "Too many structural searches of the organization run at once",
+    },
     500: { description: "ast-grep execution failed" },
     503: { description: "Database not available" },
   },
@@ -113,6 +119,8 @@ export function registerStructuralSearchRoutes(app: OpenAPIHono<AppEnv>) {
 
     try {
       const matches = await runStructuralSearch({
+        orgId: repo.orgId,
+        repoId: repo.id,
         checkoutPath: resolvedSearchPaths.checkoutPath,
         pattern: body.pattern,
         lang: body.lang,
@@ -122,6 +130,13 @@ export function registerStructuralSearchRoutes(app: OpenAPIHono<AppEnv>) {
       })
       return c.json({ matches }, 200)
     } catch (error) {
+      if (error instanceof StructuralSearchInputError)
+        return c.json({ error: error.message }, 400)
+      if (error instanceof JobUidPoolFullError)
+        return c.json(
+          { error: "Too many structural searches run at once. Try again." },
+          429,
+        )
       const message =
         error instanceof Error ? error.message : "ast-grep execution failed"
       return c.json({ error: message }, 500)

@@ -143,8 +143,8 @@ export function PagerdutySetupDialog({
     }
     if (statusQuery.isError || !status) {
       return (
-        <div className="space-y-3 text-sm">
-          <p className="text-destructive">
+        <div className="space-y-related">
+          <p className="type-body text-destructive">
             Could not load PagerDuty connector status.
           </p>
           <Button

@@ -22,6 +22,10 @@ Fake the **environment** at system boundaries; keep every module we own real.
 
 `vi.mock` of a repo module is reserved for an import-time side effect that cannot be configured, with a one-line comment naming it. Mocking our own env, db client, logger, or retry helper tests the mock: the test keeps passing when behavior breaks and fails when a refactor keeps it.
 
+## New test files
+
+The test policy check (`scripts/ci/check-test-policy.mjs`) treats each new test file as proof. A new test file must not call `vi.mock`, `vi.doMock` or `vi.spyOn` on code of this repository, a request logger included. `vi.spyOn` is permitted only on `Date`, `Math`, `globalThis` and `console`. The context of an evlog `createLogger()` stays empty under the backend Vitest setup, so a log event is not a usable end point either. Assert a real result: a database row, a git commit, or an HTTP call that msw records.
+
 `vi.mock` of `warmTanstackWorkspaceChat`, `exec`, or `conversation-files` is not _proof_. Green on that mock is not a passing product test.
 
 MSW in Storybook paints chrome. It is not _proof_ that a server listing is correct.

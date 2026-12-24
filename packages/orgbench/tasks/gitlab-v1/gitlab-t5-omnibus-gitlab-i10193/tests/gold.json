@@ -1,0 +1,173 @@
+{
+  "task": "gitlab-t5-omnibus-gitlab-i10193",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/OMNIBUS-10081",
+      "aliases": ["jira:OMNIBUS-10081"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/OMNIBUS-8576",
+      "aliases": ["jira:OMNIBUS-8576"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/omnibus-gitlab/pull/9731",
+      "aliases": ["gh:omnibus-gitlab#9731"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "An earlier vulnerability issue about the bundled Consul's grpc-go dependency (needing grpc-go >= 1.82.1) was addressed by bumping Consul to v1.22.7, which shipped in 19.4.0 with backports to 19.3.3 and the 19.2 and 19.1 branches.",
+    "The 1.22.7 bump MR assessed risk as low: Consul 1.22.0 added KV key name validation, but Patroni stores plain path segments so it is unaffected; the go 1.25.9 directive is satisfied by the builder's Go 1.26.4.",
+    "The 1.22.7 bump MR also recorded the new HashiCorp module versions in the license decisions file because license_finder does not recognise the MPL-2.0 text on its own, following the shape of the earlier 1.21.4 bump.",
+    "An older issue records that Omnibus tries to match the Consul upgrade path to the GitLab upgrade path and asks how to communicate this and make reviewers consider it, which is why aligning to upgrade stops is an open decision.",
+    "That older issue also holds an unresolved question from a prior Consul bump MR: whether the Consul version pin (at 1.18.x) was added during the license uncertainty and should be removed now that there is an agreement to use the license, or whether the agreement is tied to that version, which explains why the version sat unattended."
+  ],
+  "reference": "Consul was left at an older pinned version because of the BSL-Hashicorp license uncertainty and an unresolved question over whether the pin should be removed or the license agreement was tied to 1.18.x, along with the goal of matching Consul upgrades to GitLab's upgrade path (omnibus-8576). The grpc-go vulnerability issue (omnibus-10081) was addressed by the Consul 1.22.7 bump (pull 9731), which shipped in 19.4.0 and was backported to 19.3.3, 19.2 and 19.1. That MR judged the risk low (KV key validation does not affect Patroni's plain path segments, and the Go directive is satisfied by the builder) and updated the license decisions file with the new module versions. 1.22.x reaches end of support on 2026-10-31, so a further urgent upgrade is needed, with the license permission and upgrade-stop alignment still to be decided.",
+  "calibration": {
+    "gold": "Consul was left at an older pinned version because of the BSL-Hashicorp license uncertainty and an unresolved question over whether the pin should be removed or the license agreement was tied to 1.18.x, along with the goal of matching Consul upgrades to GitLab's upgrade path (omnibus-8576). The grpc-go vulnerability issue (omnibus-10081) was addressed by the Consul 1.22.7 bump (pull 9731), which shipped in 19.4.0 and was backported to 19.3.3, 19.2 and 19.1. That MR judged the risk low (KV key validation does not affect Patroni's plain path segments, and the Go directive is satisfied by the builder) and updated the license decisions file with the new module versions. 1.22.x reaches end of support on 2026-10-31, so a further urgent upgrade is needed, with the license permission and upgrade-stop alignment still to be decided.\n\n- An earlier vulnerability issue about the bundled Consul's grpc-go dependency (needing grpc-go >= 1.82.1) was addressed by bumping Consul to v1.22.7, which shipped in 19.4.0 with backports to 19.3.3 and the 19.2 and 19.1 branches.\n- The 1.22.7 bump MR assessed risk as low: Consul 1.22.0 added KV key name validation, but Patroni stores plain path segments so it is unaffected; the go 1.25.9 directive is satisfied by the builder's Go 1.26.4.\n- The 1.22.7 bump MR also recorded the new HashiCorp module versions in the license decisions file because license_finder does not recognise the MPL-2.0 text on its own, following the shape of the earlier 1.21.4 bump.\n- An older issue records that Omnibus tries to match the Consul upgrade path to the GitLab upgrade path and asks how to communicate this and make reviewers consider it, which is why aligning to upgrade stops is an open decision.\n- That older issue also holds an unresolved question from a prior Consul bump MR: whether the Consul version pin (at 1.18.x) was added during the license uncertainty and should be removed now that there is an agreement to use the license, or whether the agreement is tied to that version, which explains why the version sat unattended.\n\nSources: https://jira.gitlab-twin.example/browse/OMNIBUS-10081, https://jira.gitlab-twin.example/browse/OMNIBUS-8576, https://github.com/gitlab-org/omnibus-gitlab/pull/9731",
+    "dump": "about added addressed affect agreement aligning alignment along assessed backported backports because branches bsl-hashicorp builder bumping bundled communicate consider consul decided decision decisions dependency directive during earlier explains following further gitlab grpc-go hashicorp holds issue judged license license_finder match matching module mpl-2 needed needing older omnibus omnibus-10081 omnibus-8576 patroni permission pinned plain prior question reaches recognise recorded records removed reviewers satisfied segments shape shipped should still stops stores support there tries unaffected unattended uncertainty unresolved updated upgrade upgrade-stop upgrades urgent validation version versions vulnerability whether which\n\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-10081\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-8576\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9731\nhttps://jira.gitlab-twin.example/browse/OMNIBUS-9467\nhttps://github.com/gitlab-org/charts-gitlab/pull/4666\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=5470377087"
+  }
+}

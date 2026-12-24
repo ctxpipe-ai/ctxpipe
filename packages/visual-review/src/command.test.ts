@@ -218,7 +218,7 @@ describe("visual:review --judge model", () => {
 
     expect(code).toBe(1)
     expect(chats.map(({ model }) => model)).toEqual([
-      "anthropic/claude-sonnet-5.5",
+      "anthropic/claude-sonnet-5.6",
     ])
     const text = output.join("\n")
     expect(text).toContain(

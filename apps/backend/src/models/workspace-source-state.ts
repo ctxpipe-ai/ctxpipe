@@ -48,7 +48,7 @@ export type GithubRepositoryPin = z.infer<typeof githubRepositoryPinSchema>
  * git source pins its one repository the same way as a GitHub source
  * (CTX-893).
  */
-export const sourceStateSchema = z.discriminatedUnion("provider", [
+const sourceStateSchema = z.discriminatedUnion("provider", [
   z.object({
     provider: z.literal("github"),
     repositories: z.array(githubRepositoryPinSchema),

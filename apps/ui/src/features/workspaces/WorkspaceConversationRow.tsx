@@ -77,6 +77,8 @@ export function WorkspaceConversationRow(props: {
   paneSearch: ReturnType<typeof paneSearchForOtherConversation>
   prefetchConversation: (conversationId: string) => void
   onSelectNav: (next: SideNavLocation) => void
+  /** The chat is deleted, and it was not the open chat. */
+  onDeleted: () => void
 }) {
   const {
     orgSlug,
@@ -88,6 +90,7 @@ export function WorkspaceConversationRow(props: {
     paneSearch,
     prefetchConversation,
     onSelectNav,
+    onDeleted,
   } = props
   const router = useRouter()
   const queryClient = useQueryClient()
@@ -128,22 +131,10 @@ export function WorkspaceConversationRow(props: {
   const remove = useMutation({
     mutationFn: () => deleteConversation(orgSlug, item.id),
     onSuccess: async () => {
-      // The row unmounts, so move focus to a neighbor first: the next chat, or
-      // the previous one when this was the last. The open chat is different:
-      // the Workspace start page takes focus in its composer.
-      if (!active) {
-        const row = linkRef.current?.closest("li")
-        for (const neighbor of [
-          row?.nextElementSibling,
-          row?.previousElementSibling,
-        ]) {
-          const link = neighbor?.querySelector("a")
-          if (link) {
-            link.focus()
-            break
-          }
-        }
-      }
+      // The row unmounts, and the list moves focus to a neighbor after that.
+      // The open chat is different: the Workspace start page takes focus in
+      // its composer.
+      if (!active) onDeleted()
       queryClient.setQueryData<InfiniteData<ConversationPage>>(
         listKey,
         (data) =>
@@ -232,6 +223,7 @@ export function WorkspaceConversationRow(props: {
       <SideNavTooltip label={item.name} enabled={!navExpanded}>
         <Link
           ref={linkRef}
+          data-conversation-id={item.id}
           href={href}
           onHoverStart={() => prefetchConversation(item.id)}
           onPress={() => {

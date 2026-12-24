@@ -16,10 +16,11 @@ import { ORCHESTRATOR_DEFAULTS } from "../../src/knowledge-reader/orchestrator.j
 import { planeKnowledgeReader } from "../../src/knowledge-reader/plane-reader.js"
 import { resolveCallWorkspace } from "../../src/mcp/framework/call-workspace.js"
 import { McpToolError } from "../../src/mcp/framework/tool-errors.js"
-import { getRelatedInputShape } from "../../src/mcp/tools/get-related.js"
+import { followLinksInputShape } from "../../src/mcp/tools/follow-links.js"
 import {
   SEARCH_PAGE_LIMIT,
   searchKnowledgePage,
+  pageHits,
 } from "../../src/mcp/tools/search-knowledge.js"
 import {
   getKnowledgeState,
@@ -128,7 +129,7 @@ const rankedSchema = z.object({
   latencyMs: z.number(),
   /**
    * The quiet time before the call, in ms: only on the first search and the
-   * first `get_related` of each arm (check 7). Absent in a run from before
+   * first `follow_links` of each arm (check 7). Absent in a run from before
    * CTX-1518.
    */
   quietMs: z.number().optional(),
@@ -144,8 +145,8 @@ const searchPageSchema = z.looseObject({
     z.looseObject({
       ref: z.string(),
       title: z.string().nullable(),
-      source: z.string(),
-      snippet: z.string(),
+      /** The best chunk, only in a run from before the full passages. */
+      snippet: z.string().optional(),
     }),
   ),
 })
@@ -156,7 +157,14 @@ const armAnswerSchema = z.object({
   arm: z.enum(ARMS),
   question: z.string(),
   search: z.union([
-    rankedSchema.extend({ page: searchPageSchema.optional() }),
+    rankedSchema.extend({
+      page: searchPageSchema.optional(),
+      /**
+       * The stored text of the best chunk of each hit of `page`. Absent in a
+       * run whose page has it as `snippet`.
+       */
+      bestChunks: z.array(z.string()).optional(),
+    }),
     callFailureSchema,
   ]),
   /** Only for a question with seeds. */
@@ -215,7 +223,7 @@ const manifestSchema = z.object({
   productBudgetMs: z.number().optional(),
   /**
    * The quiet time that the run waits before the first search and the first
-   * `get_related` of each arm, in ms (check 7). Absent in a run from before
+   * `follow_links` of each arm, in ms (check 7). Absent in a run from before
    * CTX-1518.
    */
   quietMs: z.number().optional(),
@@ -255,7 +263,7 @@ function failure(error: unknown): string {
   return error instanceof Error ? error.name : "unknown"
 }
 
-const relatedInput = z.object(getRelatedInputShape)
+const relatedInput = z.object(followLinksInputShape)
 
 /**
  * The org and the Workspace of a corpus, the SHA that the hydrate publishes
@@ -434,7 +442,7 @@ export async function runEval(input: {
 /**
  * The quiet time of check 7 (CTX-1043: a first call after a quiet time took
  * 40 s on the old stack). Before the first search and the first
- * `get_related` of each arm, `before` waits until no call of the run has
+ * `follow_links` of each arm, `before` waits until no call of the run has
  * ended for `quietMs`, and gives the quiet time. Then the Postgres pool
  * closes its idle connections (30 s, `src/db/client.ts`), and the next call
  * opens them again, as after a quiet time in production. The caches of the
@@ -461,7 +469,7 @@ function quietTimer(quietMs: number) {
   }
 }
 
-/** The search, then `get_related` from the seeds, of one question. */
+/** The search, then `follow_links` from the seeds, of one question. */
 async function ask(
   reader: ReturnType<typeof planeKnowledgeReader>,
   question: Question,
@@ -478,19 +486,28 @@ async function ask(
       query: question.text,
       // The most that a search gives: search recall@50 reads all of it.
       limit: 50,
+      openings: true,
       ...(question.updatedAfter
         ? { updatedAfter: new Date(question.updatedAfter) }
         : {}),
     })
+    const hits = await pageHits(
+      {
+        orgId: target.org.id,
+        heads: [{ workspaceId: target.workspace.id, ...target.head }],
+      },
+      result.hits,
+      { offset: 0, limit: SEARCH_PAGE_LIMIT },
+    )
     const latencyMs = performance.now() - started
     quiet.after()
-    const { page } = searchKnowledgePage({
-      hits: result.hits,
-      workspaces: [{ ...target.workspace, served: target.served }],
-      skipped: [],
+    const page = searchKnowledgePage({
+      hits,
+      total: result.hits.length,
+      query: question.text,
+      workspace: { ...target.workspace, served: target.served },
       partialReason: result.partialReason,
       offset: 0,
-      limit: SEARCH_PAGE_LIMIT,
     })
     search = {
       refs: result.hits.map((hit) => hit.path),
@@ -499,6 +516,10 @@ async function ask(
       latencyMs,
       ...quietBefore,
       page,
+      bestChunks: page.hits.map(
+        ({ ref }) =>
+          result.hits.find((hit) => hit.path === ref)?.passages[0].text ?? "",
+      ),
     }
   } catch (error) {
     search = {
@@ -509,7 +530,7 @@ async function ask(
     quiet.after()
   }
   if (!question.seeds) return { search }
-  quietBefore = await quiet.before("plane get_related")
+  quietBefore = await quiet.before("plane follow_links")
   started = performance.now()
   let related: ArmAnswer["related"]
   try {

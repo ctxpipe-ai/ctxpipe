@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, renameSync } from "node:fs"
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import {
   mkdir,
   mkdtemp,
@@ -21,11 +21,16 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
-import { startGitHttpServer } from "../test/gitHttpServer.js"
+import {
+  processesWith,
+  redirectToDotGit,
+  startGitHttpServer,
+} from "../test/gitHttpServer.js"
 
 // config/paths.js reads these variables when it loads.
 const { cacheRoot } = await vi.hoisted(async () => {
@@ -51,7 +56,12 @@ vi.mock("../domain/repositories/service.js", () => ({
   getIndexableRepository: getIndexableRepositoryMock,
 }))
 
+import { repositoryScopeDir } from "../config/paths.js"
 import { withRepositoryIndexOperation } from "../domain/indexing/indexConcurrency.js"
+import {
+  checkoutFolderName,
+  repoCheckoutPath,
+} from "../domain/repositories/paths.js"
 import {
   zoektRepositoryName,
   zoektShardFilePrefix,
@@ -96,6 +106,7 @@ const MOCK_REPO = {
 function createTreeTestApp() {
   const app = new OpenAPIHono<AppEnv>()
   app.use("*", async (c, next) => {
+    c.set("db", {} as AppEnv["Variables"]["db"])
     c.set("env", { NODE_ENV: "test", PORT: 3001 } as AppEnv["Variables"]["env"])
     c.set("log", {
       error: (error: Error | string) => loggedErrors.push(String(error)),
@@ -142,9 +153,7 @@ describe("GET /{repoId}/files", () => {
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "list-files-test-"))
     checkoutDir = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       "default",
     )
@@ -197,9 +206,7 @@ describe("GET /{repoId}/files/{path}", () => {
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "get-file-test-"))
     checkoutDir = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       "default",
     )
@@ -302,7 +309,13 @@ describe("POST /{repoId}/resolve-ref", () => {
       remoteDir,
       join(remoteRoot, "team", "app.git"),
     )
-    server = await startGitHttpServer(remoteRoot)
+    server = await startGitHttpServer(
+      remoteRoot,
+      (request, response) =>
+        redirectToDotGit("/team/app", request, response) ||
+        // A host that never answers.
+        Boolean(request.url?.startsWith("/team/stalled.git/")),
+    )
   })
 
   beforeEach(() => {
@@ -336,6 +349,94 @@ describe("POST /{repoId}/resolve-ref", () => {
 
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ branch: "main", hash: mainHash })
+  })
+
+  it("reads the URL with `.git` when the URL with no `.git` redirects", async () => {
+    const res = await resolveRef({
+      branch: "main",
+      plainGit: { ...plainGit(), url: plainGit().url.replace(/\.git$/, "") },
+    })
+
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ branch: "main", hash: mainHash })
+  })
+
+  // Bun closes a request that gets no answer in 10 s (CTX-2068).
+  it("stops git when the request closes", async () => {
+    const before = server.requests.length
+    const close = new AbortController()
+    const url = `http://127.0.0.1:${server.port}/team/stalled.git`
+    const res = createTestApp().request("/repo_abcdef27/resolve-ref", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ branch: "main", plainGit: { url, http: true } }),
+      signal: close.signal,
+    })
+    await vi.waitFor(
+      () => expect(server.requests.length).toBeGreaterThan(before),
+      { timeout: 10_000 },
+    )
+    expect(await processesWith("/team/stalled.git")).not.toEqual([])
+    close.abort()
+    await vi.waitFor(
+      async () => expect(await processesWith("/team/stalled.git")).toEqual([]),
+      { timeout: 5_000 },
+    )
+    expect((await res).status).toBe(500)
+  }, 30_000)
+
+  // `ls-remote` can wait minutes for the git network gate (CTX-2068).
+  describe("a ref read that the backend reads back", () => {
+    const start = (branch: string, url: string) =>
+      createTestApp().request("/repo_abcdef27/resolve-ref", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          prefer: "respond-async",
+        },
+        body: JSON.stringify({ branch, plainGit: { url, http: true } }),
+      })
+    const read = async (branch: string) =>
+      (
+        await createTestApp().request(
+          `/repo_abcdef27/resolve-ref?branch=${branch}`,
+        )
+      ).json()
+
+    it("gives the hash on the read back", async () => {
+      expect((await start("main", plainGit().url)).status).toBe(202)
+      await vi.waitFor(async () =>
+        expect(await read("main")).toEqual({
+          status: "succeeded",
+          branch: "main",
+          hash: mainHash,
+        }),
+      )
+    })
+
+    it("stops git when no caller reads it", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setInterval"] })
+      onTestFinished(() => {
+        vi.useRealTimers()
+      })
+      const url = `http://127.0.0.1:${server.port}/team/stalled.git`
+      expect((await start("stalled", url)).status).toBe(202)
+      await vi.waitFor(
+        async () =>
+          expect(await processesWith("/team/stalled.git")).not.toEqual([]),
+        { timeout: 10_000 },
+      )
+      await vi.advanceTimersByTimeAsync(65_000)
+      await vi.waitFor(
+        async () =>
+          expect(await processesWith("/team/stalled.git")).toEqual([]),
+        { timeout: 5_000 },
+      )
+      // The stopped read has no caller: it leaves its key.
+      expect(await read("stalled")).toEqual({
+        error: "Ref read has not been started",
+      })
+    }, 30_000)
   })
 
   it("resolves the remote default branch when the body has no branch", async () => {
@@ -395,12 +496,12 @@ describe("GET /{repoId}/tree", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks()
+    // The token of an ingestion run needs the row in its organization too.
+    getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "list-tree-route-"))
-    checkoutDir = join(
-      repoCacheDir,
+    checkoutDir = repoCheckoutPath(
       "org_mock123",
       "repo_abcdef27",
-      "checkouts",
       `rev:${"a".repeat(40)}`,
     )
   })
@@ -409,7 +510,7 @@ describe("GET /{repoId}/tree", () => {
     await rm(tmpDir, { recursive: true, force: true })
   })
 
-  it("lists captured revision files without querying Postgres", async () => {
+  it("lists the files of a captured revision", async () => {
     await mkdir(join(checkoutDir, ".git", "objects"), { recursive: true })
     await mkdir(join(checkoutDir, "src"), { recursive: true })
     await writeFile(join(checkoutDir, "README.md"), "# root\n")
@@ -421,7 +522,20 @@ describe("GET /{repoId}/tree", () => {
     expect(res.status).toBe(200)
     const body = (await res.json()) as { paths: string[] }
     expect(body.paths.sort()).toEqual(["README.md", "src/a.ts"])
-    expect(getAccessibleRepositoryMock).not.toHaveBeenCalled()
+    expect(getAccessibleRepositoryMock).toHaveBeenCalledWith(
+      expect.anything(),
+      "repo_abcdef27",
+      "org_mock123",
+    )
+  })
+
+  it("refuses the token of an ingestion run when the repository is not in its organization", async () => {
+    await mkdir(checkoutDir, { recursive: true })
+    await writeFile(join(checkoutDir, "README.md"), "# root\n")
+    getAccessibleRepositoryMock.mockResolvedValue(null)
+
+    const res = await createTreeTestApp().request("/repo_abcdef27/tree")
+    expect(res.status).toBe(404)
   })
 
   it("returns a fixed message for a failed listing and logs the detail", async () => {
@@ -445,7 +559,6 @@ describe("GET /{repoId}/tree", () => {
     const res = await app.request("/repo_abcdef27/tree")
     expect(res.status).toBe(404)
     expect(performance.now() - started).toBeLessThan(200)
-    expect(getAccessibleRepositoryMock).not.toHaveBeenCalled()
   })
 })
 
@@ -462,9 +575,7 @@ describe("POST /{repoId}/glob", () => {
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "glob-route-test-"))
     checkoutDir = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       "default",
     )
@@ -580,10 +691,15 @@ describe("POST /{repoId}/glob", () => {
 })
 
 describe("POST /{repoId}/purge", () => {
-  const repoRoot = join(repoCacheDir, "org_mock123", "repo_abcdef27")
+  const repoRoot = repositoryScopeDir("org_mock123", "repo_abcdef27")
 
   beforeEach(async () => {
     vi.clearAllMocks()
+    // The backend marks the row `unindexing` before it purges.
+    getAccessibleRepositoryMock.mockResolvedValue({
+      ...MOCK_REPO,
+      indexingStatus: "unindexing",
+    })
     await mkdir(join(repoRoot, "checkouts", "default"), { recursive: true })
     await writeFile(join(repoRoot, "checkouts", "default", "a.ts"), "a\n")
   })
@@ -613,58 +729,27 @@ describe("POST /{repoId}/purge", () => {
     return app
   }
 
-  const purge = (app: OpenAPIHono<AppEnv>, body: Record<string, unknown>) =>
-    app.request("/repo_abcdef27/purge", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    })
+  const purge = (app: OpenAPIHono<AppEnv>) =>
+    app.request("/repo_abcdef27/purge", { method: "POST" })
 
-  it("purges from the accessible repository row when present", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue({
-      ...MOCK_REPO,
-      name: "ctxpipe",
-    })
-
-    const res = await purge(createTestApp(), { zoektRepoId: 7 })
+  it("purges the repository with the bound purge token", async () => {
+    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"))
 
     expect(res.status).toBe(200)
     expect(await exists(repoRoot)).toBe(false)
   })
 
-  it("allows service principal purge when the row is already gone", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue(null)
+  it("rejects a user principal purge", async () => {
+    const res = await purge(createTestApp())
 
-    const res = await purge(createServiceApp("repo-purge:repo_abcdef27"), {
-      zoektRepoId: 7,
-      repoName: "ctxpipe",
-    })
-
-    expect(res.status).toBe(200)
-    expect(await exists(repoRoot)).toBe(false)
-  })
-
-  it("rejects user principal purge when the row is gone even with repoName", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue(null)
-
-    const res = await purge(createTestApp(), {
-      zoektRepoId: 7,
-      repoName: "ctxpipe",
-    })
-
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
   })
 
-  it("rejects service principal when JWT sub does not match path repoId", async () => {
-    getAccessibleRepositoryMock.mockResolvedValue(null)
+  it("rejects a purge token of another repository", async () => {
+    const res = await purge(createServiceApp("repo-purge:repo_other"))
 
-    const res = await purge(createServiceApp("repo-purge:repo_other"), {
-      zoektRepoId: 7,
-      repoName: "ctxpipe",
-    })
-
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(403)
     expect(await exists(repoRoot)).toBe(true)
   })
 })
@@ -678,9 +763,7 @@ describe("reads stay inside the checkout", () => {
     getAccessibleRepositoryMock.mockResolvedValue(MOCK_REPO)
     tmpDir = await mkdtemp(join(tmpdir(), "contained-read-test-"))
     checkoutDir = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
       "default",
     )
@@ -894,7 +977,7 @@ describe("reads stay inside the checkout", () => {
 describe("POST /{repoId}/checkouts/delete", () => {
   const ORG = MOCK_REPO.orgId
   const REPO = MOCK_REPO.id
-  const checkoutsDir = join(repoCacheDir, ORG, REPO, "checkouts")
+  const checkoutsDir = join(repositoryScopeDir(ORG, REPO), "checkouts")
   const coldDir = join(cacheRoot, "zoekt-index")
   const published = `rev:${"a".repeat(40)}`
   const old = `rev:${"b".repeat(40)}`
@@ -911,17 +994,16 @@ describe("POST /{repoId}/checkouts/delete", () => {
       zoektRepositoryName({ orgId: ORG, repoId: REPO, checkoutKey }),
     )}v16.00000.zoekt`
 
+  // The folder of a key in `checkouts/` (the production name), and a file
+  // beside it.
+  const at = (checkoutKey: string, suffix = "") =>
+    join(checkoutsDir, `${checkoutFolderName(checkoutKey)}${suffix}`)
+
   async function writeCheckout(checkoutKey: string) {
-    await mkdir(join(checkoutsDir, checkoutKey, "src"), { recursive: true })
-    await writeFile(
-      join(checkoutsDir, checkoutKey, "src", "a.ts"),
-      "x".repeat(100),
-    )
-    await writeFile(join(checkoutsDir, `${checkoutKey}.scip`), "s".repeat(10))
-    await writeFile(
-      join(checkoutsDir, `${checkoutKey}.go.scip`),
-      "g".repeat(10),
-    )
+    await mkdir(join(at(checkoutKey), "src"), { recursive: true })
+    await writeFile(join(at(checkoutKey), "src", "a.ts"), "x".repeat(100))
+    await writeFile(at(checkoutKey, ".scip"), "s".repeat(10))
+    await writeFile(at(checkoutKey, ".go.scip"), "g".repeat(10))
     await writeFile(join(coldDir, shardName(checkoutKey)), "z".repeat(1000))
   }
 
@@ -986,9 +1068,9 @@ describe("POST /{repoId}/checkouts/delete", () => {
         "default",
         "default.go.scip",
         "default.scip",
-        published,
-        `${published}.go.scip`,
-        `${published}.scip`,
+        checkoutFolderName(published),
+        `${checkoutFolderName(published)}.go.scip`,
+        `${checkoutFolderName(published)}.scip`,
       ].sort(),
     )
     expect((await readdir(coldDir)).sort()).toEqual(
@@ -1008,7 +1090,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
       deleted: [],
       skipped: [{ checkoutKey: old, reason: "recent" }],
     })
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
     expect(await exists(join(coldDir, shardName(old)))).toBe(true)
   })
 
@@ -1025,7 +1107,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
       deleted: [{ checkoutKey: old }],
       skipped: [],
     })
-    expect(await exists(join(checkoutsDir, old))).toBe(false)
+    expect(await exists(at(old))).toBe(false)
   })
 
   it("keeps the key of an ended run when a run used it after the run ended", async () => {
@@ -1041,7 +1123,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
       deleted: [],
       skipped: [{ checkoutKey: old, reason: "recent" }],
     })
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
   })
 
   it("keeps the files of a longer key and of a repository whose id starts with this id", async () => {
@@ -1049,27 +1131,25 @@ describe("POST /{repoId}/checkouts/delete", () => {
     // repo_abcdef27.
     const longKey = `rev:${"b".repeat(64)}`
     const otherRepo = `${REPO}1`
-    await mkdir(join(checkoutsDir, longKey), { recursive: true })
-    await writeFile(join(checkoutsDir, `${longKey}.scip`), "s")
+    await mkdir(at(longKey), { recursive: true })
+    await writeFile(at(longKey, ".scip"), "s")
     await writeFile(join(coldDir, shardName(longKey)), "z")
     const otherShard = `${zoektShardFilePrefix(
       zoektRepositoryName({ orgId: ORG, repoId: otherRepo, checkoutKey: old }),
     )}v16.00000.zoekt`
-    await mkdir(join(repoCacheDir, ORG, otherRepo, "checkouts", old), {
-      recursive: true,
-    })
+    await mkdir(repoCheckoutPath(ORG, otherRepo, old), { recursive: true })
     await writeFile(join(coldDir, otherShard), "z")
 
     const res = await deleteKeys([old])
 
     expect(await res.json()).toMatchObject({ deleted: [{ checkoutKey: old }] })
-    expect(await exists(join(checkoutsDir, old))).toBe(false)
+    expect(await exists(at(old))).toBe(false)
     expect(await exists(join(coldDir, shardName(old)))).toBe(false)
     for (const path of [
-      join(checkoutsDir, longKey),
-      join(checkoutsDir, `${longKey}.scip`),
+      at(longKey),
+      at(longKey, ".scip"),
       join(coldDir, shardName(longKey)),
-      join(repoCacheDir, ORG, otherRepo, "checkouts", old),
+      repoCheckoutPath(ORG, otherRepo, old),
       join(coldDir, otherShard),
     ])
       expect(await exists(path)).toBe(true)
@@ -1084,7 +1164,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
       deleted: [],
       skipped: [{ checkoutKey: old, reason: "not_found" }],
     })
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
   })
 
   it("deletes nothing while an index job holds the repository", async () => {
@@ -1099,7 +1179,7 @@ describe("POST /{repoId}/checkouts/delete", () => {
     await held
 
     expect(res.status).toBe(409)
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
     expect(await exists(join(coldDir, shardName(old)))).toBe(true)
   })
 
@@ -1114,14 +1194,14 @@ describe("POST /{repoId}/checkouts/delete", () => {
       const res = await deleteKeys([key])
       expect(res.status).toBe(400)
     }
-    expect(await exists(join(checkoutsDir, "default"))).toBe(true)
+    expect(await exists(at("default"))).toBe(true)
   })
 
   it("refuses a caller that has no collection token for the repository", async () => {
     const res = await deleteKeys([old], `repo-purge:${REPO}`)
 
     expect(res.status).toBe(403)
-    expect(await exists(join(checkoutsDir, old))).toBe(true)
+    expect(await exists(at(old))).toBe(true)
   })
 })
 
@@ -1160,18 +1240,18 @@ describe("Workspace token reads", () => {
       publishedCheckoutKey: published,
     })
     const checkouts = join(
-      repoCacheDir,
-      "org_mock123",
-      "repo_abcdef27",
+      repositoryScopeDir("org_mock123", "repo_abcdef27"),
       "checkouts",
     )
-    await mkdir(join(checkouts, published), { recursive: true })
-    await writeFile(join(checkouts, published, "a.txt"), "published\n")
-    await mkdir(join(checkouts, `ws:ws_alpha:${pinned}`), { recursive: true })
-    await writeFile(
-      join(checkouts, `ws:ws_alpha:${pinned}`, "a.txt"),
-      "workspace copy\n",
+    const publishedDir = join(checkouts, checkoutFolderName(published))
+    await mkdir(publishedDir, { recursive: true })
+    await writeFile(join(publishedDir, "a.txt"), "published\n")
+    const pinnedDir = join(
+      checkouts,
+      checkoutFolderName(`ws:ws_alpha:${pinned}`),
     )
+    await mkdir(pinnedDir, { recursive: true })
+    await writeFile(join(pinnedDir, "a.txt"), "workspace copy\n")
   })
 
   it("reads the published checkout of a linked repository, not the pinned copy", async () => {
@@ -1203,5 +1283,49 @@ describe("Workspace token reads", () => {
     )
     expect(res.status).toBe(403)
     expect(getIndexableRepositoryMock).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /{repoId}/index, a failed run", () => {
+  it("answers with no path in the data of codesearch", async () => {
+    getIndexableRepositoryMock.mockResolvedValue({
+      ...MOCK_REPO,
+      name: "ctxpipe",
+      zoektRepoId: 7,
+    })
+    // A file where the scope folder of the repository goes: the clone fails
+    // with an error that names a path in the data.
+    const scope = repositoryScopeDir("org_mock123", "repo_abcdef27")
+    rmSync(scope, { recursive: true, force: true })
+    mkdirSync(join(scope, ".."), { recursive: true })
+    writeFileSync(scope, "not a folder")
+    try {
+      // The index token of the backend for the repository.
+      const app = new OpenAPIHono<AppEnv>()
+      app.use("*", async (c, next) => {
+        c.set("db", {} as AppEnv["Variables"]["db"])
+        c.set("auth", {
+          sub: "repo-index:repo_abcdef27",
+          orgId: "org_mock123",
+          principal: "service",
+        } as AppEnv["Variables"]["auth"])
+        await next()
+      })
+      registerRepoRoutes(app)
+      const res = await app.request("/repo_abcdef27/index", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          targetHash: "a".repeat(40),
+          githubToken: "test-token",
+        }),
+      })
+      expect(res.status).toBe(500)
+      const body = JSON.stringify(await res.json())
+      expect(body).toContain("<data>")
+      expect(body).not.toContain(cacheRoot)
+    } finally {
+      rmSync(scope, { force: true })
+    }
   })
 })

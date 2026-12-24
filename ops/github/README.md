@@ -10,13 +10,16 @@ An environment's secrets are not in the files: set them in Settings > Environmen
 - A pull request into `main` must have a passing `Merge gate` check from GitHub Actions (`.github/workflows/ci.yaml`,
   [`scripts/checks/README.md`](../../scripts/checks/README.md)). The job runs on each pull request into `main`, also on
   a fork pull request and on a pull request that changes no code.
-- A repository admin can bypass the rule, but only when they merge a pull request. The release pull request
-  (`changeset-release/main`) needs this: the changesets action opens it with `GITHUB_TOKEN`, so GitHub starts no
-  workflow on it and it gets no `Merge gate` check.
+- The release pull request (`changeset-release/main`) gets no ci.yaml run: the changesets action opens it with
+  `GITHUB_TOKEN`, so GitHub starts no workflow on it. The job `version_pr_gate` of `.github/workflows/deploy.yaml`
+  writes its `Merge gate` check ([`scripts/ci/version-pr-gate.mjs`](../../scripts/ci/version-pr-gate.mjs),
+  [CTX-1736](https://linear.app/ctxpipe/issue/CTX-1736)).
+- A repository admin can bypass the rule, but only when they merge a pull request.
 
 ## `workbench-main`
 
 Only `main` can deploy to it (a custom branch policy, not "Protected branches only": that setting counts classic branch
 protection rules, and `main` is protected by a ruleset). It holds the keys of the jobs that run only from main: the
-Linear key of Nightly tickets, and the GitHub App, repositories and model key of the ingestion v2 proof. A workflow on a
-pushed branch cannot read them. `workbench` keeps the spend-capped and test-scoped keys that pull request jobs need.
+Linear key of Nightly tickets, the GitHub App, repositories and model key of the ingestion v2 proof, and `PLUGIN_MIRROR_TOKEN`. That is a
+fine-grained token of a repository admin with Contents write on only the read-only mirror `ctxpipe-ai/claude-plugin`;
+the deploy job `plugin_mirror` syncs the Claude plugin to it. A workflow on a pushed branch cannot read them. `workbench` keeps the spend-capped and test-scoped keys that pull request jobs need.

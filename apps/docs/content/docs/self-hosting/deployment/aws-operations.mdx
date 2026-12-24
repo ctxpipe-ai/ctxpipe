@@ -1,0 +1,242 @@
+---
+title: Operate on AWS
+description: Choose capacity, monitor the stack, recover the knowledge store and upgrade ctxpipe.
+---
+
+[Deploy a new AWS stack](/docs/self-hosting/deployment/aws) · [Check the deployment](/docs/self-hosting/quickstart#2-check-the-deployment)
+
+## High-level architecture
+
+`CtxPipe` provisions a single AWS stack with these layers:
+
+| Layer | What is provisioned | Purpose |
+|---|---|---|
+| Network | VPC with public/private subnets, NAT egress, and an S3 gateway endpoint, or the VPC of `network` | Isolates internal services while allowing controlled outbound access. S3 traffic does not go through the NAT gateway. |
+| Edge + ingress | Public ALB + ACM certificate + Route 53 records (with a hosted zone) | Exposes one HTTPS origin and routes public traffic to backend. |
+| Compute | ECS cluster + Fargate services (`backend`, `worker`, `ui`, `codesearch`) | Runs application APIs, background jobs, UI, and code indexing/search workloads. |
+| Agent sandboxes | ECS Managed Instances with a subnet and an S3 bucket of their own, and one Agent Vault task | Runs the agent of each chat conversation and ingestion shard in its own Nitro isolated sandbox. |
+| Stateful data | Aurora PostgreSQL 16, EFS for `/data` | Persists relational state and codesearch cache/indexes. |
+| Knowledge store | One EC2 ClickHouse host in an Auto Scaling group, an EBS data volume, an S3 bucket for old parts | Holds the content of the [knowledge store](/docs/self-hosting/configuration#knowledge-store): knowledge search, related items, and the graph. |
+| Secrets + identity | Secrets Manager secrets, generated `AUTH_SECRET`, optional connector secrets | Stores runtime credentials and injects them into tasks securely. |
+| Email delivery | SES domain identity and DKIM; the backend task role sends through the SES API | Enables transactional email from the backend (`ctxpipe-noreply@<email domain>`). No IAM user. |
+| Deploy safety | Migration custom resource (one-off ECS task) + ECS deployment rollback controls | Runs migrations during deploy and prevents partial/broken rollouts. |
+
+Only the backend is public. UI and codesearch stay internal and are reached
+through backend routing.
+
+## Knowledge store
+
+`CtxPipe` deploys ClickHouse 26.10 for the
+[knowledge store](/docs/self-hosting/configuration#knowledge-store). The stack
+has no other graph or knowledge database. The knowledge store needs a
+decision model: see
+[Decision model of the knowledge plane](/docs/self-hosting/deployment/aws#decision-model-of-the-knowledge-plane).
+See [Knowledge plane](/docs/self-hosting/knowledge-plane) for the first
+projection, and
+[Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
+
+### Knowledge store resources
+
+| Area | What the construct does |
+|---|---|
+| Host | One Graviton EC2 instance in an Auto Scaling group of one, in the first private subnet. ClickHouse runs in Docker on the host network. The image is the same pinned image as in Docker Compose. |
+| Data | An encrypted gp3 EBS volume holds the new parts and the cache of the old parts. The volume is not part of the instance: each new host attaches it again. When you delete the stack, CloudFormation keeps a snapshot of the volume. |
+| Old parts | The knowledge tables move a part to the volume `cold` when its newest row is 30 days old. On AWS, `cold` is an S3 bucket of the stack behind a cache on the EBS volume (a fifth of the volume). The bucket blocks public access, is encrypted, and stays when you delete the stack. When the volume has less than 20% free space, ClickHouse also moves its largest parts to the bucket. The VPC has an S3 gateway endpoint, so this traffic does not go through the NAT gateway. |
+| Network | Only the backend, the worker, and the migrate task reach ClickHouse, on port 8123 (HTTP), at `clickhouse.ctxpipe.local`. The host registers this Cloud Map name when it boots. There is no public listener and no SSH key. |
+| Users | The stack generates three passwords in Secrets Manager. The migrate task gets the admin user and the two other passwords, and makes the users `ctxpipe_reader` and `ctxpipe_writer`. The backend gets `ctxpipe_reader` (read only). The worker gets `ctxpipe_writer`. Each task gets its own `CLICKHOUSE_URL`. |
+| Credentials | ClickHouse reads and writes the bucket with the instance role. The role reaches only the prefix `clickhouse/` of the bucket. |
+| Memory | ClickHouse may use at most 70% of the host memory, and its caches are smaller than the ClickHouse defaults. Thus ClickHouse refuses a query before the kernel stops the server. The limits are those of the hosted knowledge store. |
+| Logs | ClickHouse logs to CloudWatch Logs (14 days). Of the server's own log tables, only `system.query_log` and `system.error_log` stay, for 7 days. |
+
+The output `KnowledgeStoreAutoScalingGroupName` names the group. Open a shell
+on its instance with Session Manager for checks.
+
+### Knowledge store alarms
+
+| Alarm | Fires when | What to do |
+|---|---|---|
+| Status check | The ClickHouse host fails its EC2 status checks for 2 minutes | The Auto Scaling group replaces the host, and the new host attaches the same data volume. If the alarm stays on, look at the group's activity history and the ClickHouse log group. |
+| Mutations stuck | A ClickHouse mutation is pending for an hour or more. Each delete of the knowledge projection is a mutation, and new mutations wait behind a stuck one | Open a Session Manager shell on the host. Run `docker exec ctxpipe-clickhouse clickhouse-client` and read the rows of `system.mutations` with `is_done = 0` (`latest_fail_reason`, `parts_to_do`). Fix the cause, or stop the mutation with `KILL MUTATION`. |
+
+Each minute, the host publishes the age of its oldest pending mutation as the
+metric `MutationsPendingOldestSeconds` in the namespace
+`ctxpipe/KnowledgeStore`, by `VolumeId`. When the host or ClickHouse is down,
+the metric has no data, and the alarm shows insufficient data. The status
+check alarm covers the host.
+
+The alarms have no actions. Subscribe them to your own topic through the
+construct:
+
+```ts
+import * as actions from "aws-cdk-lib/aws-cloudwatch-actions";
+
+const ctxPipe = new CtxPipe(stack, "CtxPipe", { /* ... */ });
+for (const alarm of ctxPipe.knowledgeStoreAlarms) {
+  alarm.addAlarmAction(new actions.SnsAction(opsTopic));
+}
+```
+
+The host has EC2 detailed monitoring, because EC2 publishes the status checks
+by Auto Scaling group only with it.
+
+### Knowledge store sizes and cost
+
+| `size` | Instance | vCPU / RAM | Data volume (gp3) | ~Cost/month |
+|---|---|---|---|---|
+| `small` (default) | `t4g.large` | 2 / 8 GiB | 50 GB | ~$54 |
+| `medium` | `r7g.large` | 2 / 16 GiB | 100 GB | ~$87 |
+| `large` | `r7g.xlarge` | 4 / 32 GiB | 200 GB | ~$174 |
+
+Costs are us-east-1 on-demand prices for the instance, the data volume, and a
+16 GB root volume. The S3 storage of the old parts adds to this. The detailed
+monitoring of the host costs a few dollars a month, for the status check
+alarm. The mutation metric costs less than $1 a month. A move to a
+larger `size` replaces the host and makes the volume larger. Do not move to a
+smaller `size`: EBS cannot make a volume smaller, and the deploy fails.
+
+### Recovery
+
+ClickHouse holds only content that ctxpipe makes from the Workspace
+repositories. A replacement host attaches the same volume, so it keeps the
+data. If the volume is lost, follow
+[Rebuild on AWS](/docs/self-hosting/knowledge-store-backups#rebuild-on-aws).
+
+A single host is a single point of failure: while it is replaced, the
+knowledge store does not answer.
+
+## Agent sandboxes
+
+The agent of each Workspace chat conversation and of each ingestion shard runs
+in an ECS task of its own. The task is a Nitro isolated sandbox on ECS Managed
+Instances: it has its own kernel, and it shares memory with no other task. This
+keeps the commands of an agent away from the backend, your data stores and the
+other sessions.
+
+ctxpipe tested the sandboxes in `us-east-1` and `us-west-2`. AWS decides which
+other Regions have Nitro isolated sandboxes. The Availability Zone of the first private subnet must
+offer `m8g.large` (for example, `us-east-1e` does not). Check this when you give
+your own VPC:
+
+```bash
+aws ec2 describe-instance-type-offerings --location-type availability-zone \
+  --filters Name=instance-type,Values=m8g.large --region <region>
+```
+
+### Sandbox capacity and cost
+
+The numbers are the same for each `size`:
+
+| | Value |
+|---|---|
+| Instance | `m8g.large` (2 vCPU, 8 GiB), which holds 2 agent tasks |
+| Agent task | 1 vCPU, 2 GiB |
+| At rest | One instance, because one started task waits for the next session (`agentPoolSize`) |
+| At the peak | 10 agent tasks on 5 instances. Ingestion uses at most 8 of the tasks, so chat always has 2. |
+| Cost at rest | ~$80 a month for the instance with its 80 GiB volume, and ~$14 a month for Agent Vault |
+| Cost of an added instance | ~$0.10 an hour, while sessions use it |
+
+Costs are us-east-1 on-demand prices. The price of the instance includes the
+fee of ECS Managed Instances.
+
+The prop `agentPoolSize` sets the number of started tasks that wait for a
+session, from 0 to 10 (default 1). With `agentPoolSize: 0`, no instance runs at
+rest, and each session first waits for an instance and a task (about 46 s, an
+estimate). A larger pool keeps more instances on: each one holds 2 tasks.
+
+The peak uses 10 vCPUs of the EC2 quota "Running On-Demand Standard
+instances", in addition to the ClickHouse host. If the quota is too low, new
+sessions wait or fail.
+
+A session stops after 5 minutes without use. Before it stops, ctxpipe pushes
+its commits, and the next message starts a new session from the git branch of
+the conversation. Changes that nobody committed are deleted. A session runs for
+at most 8 hours.
+
+### What works on AWS
+
+The rules are those of hosted ctxpipe. Docker Compose has fewer limits:
+
+| | AWS CDK | Docker Compose |
+|---|---|---|
+| Chat | The Workspace repository must be on GitHub, with a GitHub connection. A Workspace on a plain git host has no chat in 4.0.0. | Works also without a GitHub connection. |
+| [Plain git sources](/docs/workspaces/linked-repositories#plain-git-repositories) | Only a public host, with `https://` on the default port. | Also a private git server, `http://` and another port. |
+| Hosts that a chat agent reaches | GitHub, the model proxy and its tools. It cannot install packages or call other sites. | Also each other HTTP or HTTPS host. |
+
+In a VPC with a range that is not private, Agent Vault treats the internal hosts
+of that range as public. Then a plain git URL can name such a host on port 443,
+and only its security groups limit it.
+
+### Sandbox resources
+
+| Piece | Behavior |
+|---|---|
+| Instances | An ECS cluster and a Managed Instances capacity provider for the agent tasks only, in the first private subnet. ECS starts, patches and replaces the instances. You cannot open a shell on them. |
+| Agent task | No task role, no secret, no volume and no log group. Thus nothing in a session has AWS rights. ECS pulls the image `ghcr.io/ctxpipe-ai/chat-sandbox-nitro` at the release tag of the service images. |
+| Pool | `agentPoolSize` started tasks wait for the next sessions, so most sessions do not wait for a start. A task serves one session, and then it stops. |
+| Network | The agent tasks have a subnet of their own with no route to the internet. A sandbox reaches the Agent Vault proxy (port 14322), and the config bucket through an S3 endpoint of the subnet. It accepts no connection. Postgres, ClickHouse, EFS, codesearch and the UI do not accept a connection from it or from Agent Vault. See the [sandbox network policy](/docs/self-hosting/architecture#sandbox-network-policy). |
+| Config bucket | A private S3 bucket that holds the config of each task for a short time. A sandbox opens its own object with a presigned URL, which works only from the subnet of the agent tasks. |
+| Agent Vault | One Fargate task (0.25 vCPU, 2 GiB) in a private subnet of its own, at `agent-vault.ctxpipe.local`. It runs `infisical/agent-vault`, pinned to a version and its digest. It adds the GitHub token and the backend credentials to the requests of each sandbox, so a sandbox holds none of them. Only the backend and the worker reach its API (port 14321). It keeps no data. Its owner password is a generated secret in Secrets Manager. If it does not answer, chat fails closed. |
+| Backend and worker | They start and stop the agent tasks. They get `SANDBOX_PROVIDER=nitro` and the names of the resources above (see [Agent sandboxes](/docs/self-hosting/configuration#chat-sandboxes)). A sandbox calls back the task that runs its turn, at its VPC DNS name (`ip-….compute.internal`). The VPC must have DNS host names and DNS resolution on; a VPC that the stack makes has both. |
+
+When ECS replaces the Agent Vault task, each chat turn and ingestion step that
+runs at that moment fails; run it again.
+
+<Callout type="warn" title="Chat needs a sandbox">
+  The backend and worker images refuse `SANDBOX_PROVIDER=unsandboxed`. An
+  agent without a sandbox would run with the backend's credentials.
+</Callout>
+
+## What this gives you by default
+
+- Internal service routing (`UI_PROXY_URL`, `CODESEARCH_URL`) so only backend is public
+- Generated `AUTH_SECRET` and managed `DATABASE_URL` (runtime `ctxpipe_app`) secrets
+- A generated Ed25519 key pair for the codesearch tokens: the backend and the worker get the private key, and codesearch gets only the public key
+- A `CLICKHOUSE_URL` for each of backend, worker, and migrate, each with its own ClickHouse user
+- Public app URL output and secret ARN outputs for operations
+
+## How to choose `size`
+
+Use `size` to tune compute and database capacity for your single-tenant workload:
+
+- `small` (default): for pilot and small-team deployments with moderate repository churn and cost sensitivity. Aurora uses `db.t4g.medium`. This is the minimum burstable size that AWS supports for this engine (for dev and test). Codesearch is 4 GiB (ingest peak, not idle RSS).
+- `medium`: for sustained ingestion and reindex workloads where the worker and codesearch need more headroom. Codesearch is 8 GiB. Aurora uses `db.t4g.large`.
+- `large`: for high ingestion and lower latency. It has bigger tasks, scaled backend and worker replicas, and `db.r6g.xlarge` for Aurora. Codesearch is 12 GiB and still **one task**. The two workers each get `OPENWORKFLOW_CONCURRENCY=8`, so the cluster cannot overload codesearch. Extra workers help extract and connectors. They do not help clone or SCIP parallelism.
+
+See the [package README sizing table](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md#sizing-profiles) for the full preset matrix.
+
+Do **not** raise the desired count of codesearch. Ingest throughput grows with codesearch memory (4 / 8 / 12 GiB) and the environment variables that the construct injects (`OPENWORKFLOW_CONCURRENCY`, `CODESEARCH_INDEXER_CONCURRENCY`, `CODESEARCH_INDEX_PIPELINE_CONCURRENCY`).
+
+Signals that you should move up a size:
+
+- ingestion jobs queueing up or taking too long,
+- frequent codesearch reindex delays,
+- higher p95 response latency during active sync/index windows.
+
+`@ctxpipe/aws-cdk` keeps services in private subnets for every size. You still need NAT, because the backend, worker, and codesearch need outbound access to model providers and to the GitHub, Atlassian, and Linear APIs.
+
+## Upgrade an existing stack
+
+Use the [AWS CDK upgrade procedure](/docs/self-hosting/upgrades#aws-cdk-flow).
+It covers the package, database migrations and service updates. Upgrade the
+package as a unit so that the container images and task sizes stay compatible.
+Check the [Aurora minor version](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md#aurora-postgresql-minor-version)
+before deployment.
+
+Check the changes that apply to your starting version.
+
+- [From 3.2.0 to 4.0.0](/docs/self-hosting/upgrade-from-3-2) covers the domain,
+  email and knowledge store migration.
+- [New codesearch data location](/docs/self-hosting/upgrades#new-codesearch-data-location)
+  explains when a deployment must index the repositories again.
+- [Agent sandboxes](#agent-sandboxes) and [knowledge store](#knowledge-store)
+  describe the new resources. For Bedrock, configure a
+  [decision model](/docs/self-hosting/deployment/aws#decision-model-of-the-knowledge-plane)
+  before you upgrade.
+
+The first upgrade to a version with the code indexer sandbox runs the
+codesearch task as root, and gives only the codesearch task role EFS root
+access. CloudFormation replaces the codesearch EFS access point, because it
+has no fixed POSIX user now. The file system stays. You do not need to do
+anything. From this version, each deploy stops the old codesearch task before
+it starts the new one, so two codesearch tasks never share the volume. Code
+search and indexing are down for a short time at each deploy.

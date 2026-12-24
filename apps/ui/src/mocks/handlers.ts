@@ -73,6 +73,13 @@ export const sessionSignedInOnboardingHandler = sessionSignedInHandler({
   onboardingCompletedAt: null,
 })
 
+/** `GET /api/v1/onboarding/user`: if a user with no organization can create one. */
+export function userOnboardingHandler(canCreateOrganization: boolean) {
+  return http.get("*/api/v1/onboarding/user", () =>
+    HttpResponse.json({ canCreateOrganization }),
+  )
+}
+
 /** `POST /.auth/api/v1/auth/organization/create` — success (Better Auth shape). */
 export function organizationCreateSuccessHandler() {
   return http.post(`${authBase}/organization/create`, async ({ request }) => {
@@ -224,8 +231,11 @@ export function organizationMembersHandler(count: MockState<number>) {
           createdAt: "2026-10-01T00:00:00.000Z",
           user: {
             id: index === 0 ? "user_storybook" : `user_story_${index}`,
-            name: "Storybook User",
-            email: `member${index}@story.example`,
+            name: index === 0 ? "Alex Morgan" : "Sam Rivera",
+            email:
+              index === 0
+                ? "alex.morgan@example.com"
+                : `sam.rivera${index}@example.com`,
             image: null,
           },
         })),

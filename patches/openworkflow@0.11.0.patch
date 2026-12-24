@@ -1,0 +1,537 @@
+diff --git a/dist/client/client.d.ts b/dist/client/client.d.ts
+index 1dbcdb3272e06fc610343617d533c531cc72f4bf..cc1792f20d5f2e3d1664f068e9ea2ff379c2b8e2 100644
+--- a/dist/client/client.d.ts
++++ b/dist/client/client.d.ts
+@@ -1,8 +1,7 @@
+-import type { Backend, PaginatedResponse, PaginationOptions, SendSignalResult } from "../core/backend.js";
++import type { Backend, SendSignalResult } from "../core/backend.js";
+ import type { DurationString } from "../core/duration.js";
+ import type { JsonValue } from "../core/json.js";
+ import type { Logger } from "../core/logger.js";
+-import { type WorkflowSchedule, type WorkflowScheduleOptions } from "../core/schedule.js";
+ import type { StandardSchemaV1 } from "../core/standard-schema.js";
+ import { type Workflow, type WorkflowSpec } from "../core/workflow-definition.js";
+ import type { WorkflowFunction } from "../core/workflow-function.js";
+@@ -25,19 +24,10 @@ export interface OpenWorkflowOptions {
+  * Client used to register workflows and start runs.
+  */
+ export declare class OpenWorkflow {
+-    readonly schedules: ScheduleManager;
+     private backend;
+     private logger;
+     private registry;
+     constructor(options: OpenWorkflowOptions);
+-    /**
+-     * Register or replace a recurring schedule. The last declaration for its ID wins.
+-     * @param spec - Target workflow specification
+-     * @param input - Workflow input, validated and transformed once
+-     * @param options - Schedule declaration; omitted ID defaults to the workflow name
+-     * @returns Persisted schedule, preserving administrative pause state
+-     */
+-    scheduleWorkflow<Input, Output, RunInput = Input>(spec: WorkflowSpec<Input, Output, RunInput>, input: RunInput | undefined, options: WorkflowScheduleOptions): Promise<WorkflowSchedule>;
+     /**
+      * Create a new Worker with this client's backend and workflows.
+      * @param options - Worker options
+@@ -142,23 +132,6 @@ declare class RunnableWorkflow<Input, Output, RunInput = Input> {
+      * @returns Workflow run handle
+      */
+     run(input?: RunInput, options?: WorkflowRunOptions): Promise<WorkflowRunHandle<Output>>;
+-    /**
+-     * Register or replace a recurring schedule for this workflow.
+-     * @param input - Workflow input
+-     * @param options - Schedule declaration
+-     * @returns Persisted schedule
+-     */
+-    schedule(input: RunInput | undefined, options: WorkflowScheduleOptions): Promise<WorkflowSchedule>;
+-}
+-/** Inspect and manage schedules in this client's backend namespace. */
+-declare class ScheduleManager {
+-    private readonly backend;
+-    constructor(backend: Backend);
+-    get(id: string): Promise<WorkflowSchedule | null>;
+-    list(options?: PaginationOptions): Promise<PaginatedResponse<WorkflowSchedule>>;
+-    pause(id: string): Promise<WorkflowSchedule>;
+-    resume(id: string): Promise<WorkflowSchedule>;
+-    delete(id: string): Promise<void>;
+ }
+ /**
+  * Options for creating a new workflow run from a runnable workflow when calling
+diff --git a/dist/client/client.js b/dist/client/client.js
+index 4d455b47eee5b503564c6eb04e3a853990d56fe5..0a7373db20956e37687b0ebd085abce6e5c22915 100644
+--- a/dist/client/client.js
++++ b/dist/client/client.js
+@@ -1,4 +1,3 @@
+-import { prepareWorkflowSchedule, validateWorkflowScheduleId, } from "../core/schedule.js";
+ import { calculateDateFromDuration } from "../core/step-attempt.js";
+ import { defineWorkflow, } from "../core/workflow-definition.js";
+ import { WorkflowRegistry } from "../core/workflow-registry.js";
+@@ -12,25 +11,12 @@ const DEFAULT_RESULT_TIMEOUT_MS = 5 * 60 * 1000; // 5m
+  * Client used to register workflows and start runs.
+  */
+ export class OpenWorkflow {
+-    schedules;
+     backend;
+     logger;
+     registry = new WorkflowRegistry();
+     constructor(options) {
+         this.backend = options.backend;
+         this.logger = options.logger;
+-        this.schedules = new ScheduleManager(options.backend);
+-    }
+-    /**
+-     * Register or replace a recurring schedule. The last declaration for its ID wins.
+-     * @param spec - Target workflow specification
+-     * @param input - Workflow input, validated and transformed once
+-     * @param options - Schedule declaration; omitted ID defaults to the workflow name
+-     * @returns Persisted schedule, preserving administrative pause state
+-     */
+-    async scheduleWorkflow(spec, input, options) {
+-        const definition = await prepareWorkflowSchedule(spec, input, options);
+-        return this.backend.upsertWorkflowSchedule(definition);
+     }
+     /**
+      * Create a new Worker with this client's backend and workflows.
+@@ -203,47 +189,6 @@ class RunnableWorkflow {
+     async run(input, options) {
+         return this.ow.runWorkflow(this.workflow.spec, input, options);
+     }
+-    /**
+-     * Register or replace a recurring schedule for this workflow.
+-     * @param input - Workflow input
+-     * @param options - Schedule declaration
+-     * @returns Persisted schedule
+-     */
+-    schedule(input, options) {
+-        return this.ow.scheduleWorkflow(this.workflow.spec, input, options);
+-    }
+-}
+-/** Inspect and manage schedules in this client's backend namespace. */
+-class ScheduleManager {
+-    backend;
+-    constructor(backend) {
+-        this.backend = backend;
+-    }
+-    get(id) {
+-        validateWorkflowScheduleId(id);
+-        return this.backend.getWorkflowSchedule({ workflowScheduleId: id });
+-    }
+-    list(options = {}) {
+-        return this.backend.listWorkflowSchedules(options);
+-    }
+-    pause(id) {
+-        validateWorkflowScheduleId(id);
+-        return this.backend.pauseWorkflowSchedule({
+-            workflowScheduleId: id,
+-            paused: true,
+-        });
+-    }
+-    resume(id) {
+-        validateWorkflowScheduleId(id);
+-        return this.backend.pauseWorkflowSchedule({
+-            workflowScheduleId: id,
+-            paused: false,
+-        });
+-    }
+-    delete(id) {
+-        validateWorkflowScheduleId(id);
+-        return this.backend.deleteWorkflowSchedule({ workflowScheduleId: id });
+-    }
+ }
+ /**
+  * Resolve availableAt to an absolute Date or null.
+diff --git a/dist/core/backend.d.ts b/dist/core/backend.d.ts
+index 0b63e767614022f27c786d78e245b2f7a450316c..42973e595fca6fab3067f6921bdf3387fdd412ef 100644
+--- a/dist/core/backend.d.ts
++++ b/dist/core/backend.d.ts
+@@ -1,6 +1,5 @@
+ import type { SerializedError } from "./error.js";
+ import { JsonValue } from "./json.js";
+-import type { WorkflowSchedule, WorkflowScheduleDefinition } from "./schedule.js";
+ import type { StepAttempt, StepAttemptContext, StepKind } from "./step-attempt.js";
+ import type { RetryPolicy } from "./workflow-definition.js";
+ import type { WorkflowRun, WorkflowRunStatus } from "./workflow-run.js";
+@@ -10,14 +9,6 @@ export declare const DEFAULT_RUN_IDEMPOTENCY_PERIOD_MS: number;
+  * Backend is the interface for backend providers to implement.
+  */
+ export interface Backend {
+-    upsertWorkflowSchedule(params: Readonly<WorkflowScheduleDefinition>): Promise<WorkflowSchedule>;
+-    getWorkflowSchedule(params: Readonly<WorkflowScheduleIdParams>): Promise<WorkflowSchedule | null>;
+-    listWorkflowSchedules(params: Readonly<PaginationOptions>): Promise<PaginatedResponse<WorkflowSchedule>>;
+-    pauseWorkflowSchedule(params: Readonly<WorkflowScheduleIdParams & {
+-        paused: boolean;
+-    }>): Promise<WorkflowSchedule>;
+-    deleteWorkflowSchedule(params: Readonly<WorkflowScheduleIdParams>): Promise<void>;
+-    enqueueScheduledRuns(params: Readonly<EnqueueScheduledRunsParams>): Promise<number>;
+     createWorkflowRun(params: Readonly<CreateWorkflowRunParams>): Promise<WorkflowRun>;
+     rerunWorkflowRun(params: Readonly<RerunWorkflowRunParams>): Promise<WorkflowRun>;
+     getWorkflowRun(params: Readonly<GetWorkflowRunParams>): Promise<WorkflowRun | null>;
+@@ -74,6 +65,15 @@ export interface ListWorkflowRunsParams extends PaginationOptions {
+ export interface ClaimWorkflowRunParams {
+     workerId: string;
+     leaseDurationMs: number;
++    /**
++     * ctxpipe patch (CTX-1634): claim no run of `workflowName` while the
++     * `workerIds` run `max` runs of it with a live lease.
++     */
++    workflowSlotLimit?: {
++        workflowName: string;
++        workerIds: readonly string[];
++        max: number;
++    };
+ }
+ export interface ExtendWorkflowRunLeaseParams {
+     workflowRunId: string;
+diff --git a/dist/core/workflow-definition.d.ts b/dist/core/workflow-definition.d.ts
+index 8e3b51283f1ebcd45deedcb6e3c412c2f947de53..54b77d4fc09e8161066203af65c5c94a8eb43b16 100644
+--- a/dist/core/workflow-definition.d.ts
++++ b/dist/core/workflow-definition.d.ts
+@@ -1,6 +1,5 @@
+ import { type BackoffPolicy } from "./backoff.js";
+ import type { SerializedError } from "./error.js";
+-import type { WorkflowScheduleOptions } from "./schedule.js";
+ import type { StandardSchemaV1 } from "./standard-schema.js";
+ import type { WorkflowFunction } from "./workflow-function.js";
+ /**
+@@ -15,10 +14,6 @@ export interface WorkflowSpec<Input, Output, RawInput> {
+     readonly schema?: StandardSchemaV1<RawInput, Input>;
+     /** The retry policy for the workflow. */
+     readonly retryPolicy?: Partial<RetryPolicy>;
+-    /** Persist these schedules when a worker starts; the last declaration wins. */
+-    readonly schedules?: readonly (WorkflowScheduleOptions & {
+-        input?: RawInput;
+-    })[];
+     /** Phantom type carrier - won't exist at runtime. */
+     readonly __types?: {
+         output: Output;
+diff --git a/dist/postgres/backend.d.ts b/dist/postgres/backend.d.ts
+index 78f16a8a5176f80a8e6d17f9ea39280556a223b3..dfc64a817aebd299b77ab98d2ea8530d597a5709 100644
+--- a/dist/postgres/backend.d.ts
++++ b/dist/postgres/backend.d.ts
+@@ -1,6 +1,5 @@
+-import { Backend, WorkflowRunCounts, CancelWorkflowRunParams, ClaimWorkflowRunParams, CreateStepAttemptParams, CreateWorkflowRunParams, RerunWorkflowRunParams, GetStepAttemptParams, GetWorkflowRunParams, ExtendWorkflowRunLeaseParams, ListStepAttemptsParams, ListWorkflowRunsParams, PaginatedResponse, FailStepAttemptParams, CompleteStepAttemptParams, SetStepAttemptChildWorkflowRunParams, FailWorkflowRunParams, RescheduleWorkflowRunAfterFailedStepAttemptParams, CompleteWorkflowRunParams, SleepWorkflowRunParams, SendSignalParams, SendSignalResult, GetSignalDeliveryParams, type EnqueueScheduledRunsParams, type PaginationOptions, type WorkflowScheduleIdParams } from "../core/backend.js";
++import { Backend, WorkflowRunCounts, CancelWorkflowRunParams, ClaimWorkflowRunParams, CreateStepAttemptParams, CreateWorkflowRunParams, RerunWorkflowRunParams, GetStepAttemptParams, GetWorkflowRunParams, ExtendWorkflowRunLeaseParams, ListStepAttemptsParams, ListWorkflowRunsParams, PaginatedResponse, FailStepAttemptParams, CompleteStepAttemptParams, SetStepAttemptChildWorkflowRunParams, FailWorkflowRunParams, RescheduleWorkflowRunAfterFailedStepAttemptParams, CompleteWorkflowRunParams, SleepWorkflowRunParams, SendSignalParams, SendSignalResult, GetSignalDeliveryParams } from "../core/backend.js";
+ import { JsonValue } from "../core/json.js";
+-import { type WorkflowSchedule, type WorkflowScheduleDefinition } from "../core/schedule.js";
+ import { StepAttempt } from "../core/step-attempt.js";
+ import { WorkflowRun } from "../core/workflow-run.js";
+ import { Postgres } from "./postgres.js";
+@@ -58,14 +57,6 @@ export declare class BackendPostgres implements Backend {
+      * @returns Callback result after the transaction commits
+      */
+     private withTransaction;
+-    upsertWorkflowSchedule(params: WorkflowScheduleDefinition): Promise<WorkflowSchedule>;
+-    getWorkflowSchedule(params: WorkflowScheduleIdParams): Promise<WorkflowSchedule | null>;
+-    listWorkflowSchedules(params: PaginationOptions): Promise<PaginatedResponse<WorkflowSchedule>>;
+-    pauseWorkflowSchedule(params: WorkflowScheduleIdParams & {
+-        paused: boolean;
+-    }): Promise<WorkflowSchedule>;
+-    deleteWorkflowSchedule(params: WorkflowScheduleIdParams): Promise<void>;
+-    enqueueScheduledRuns(params: EnqueueScheduledRunsParams): Promise<number>;
+     createWorkflowRun(params: CreateWorkflowRunParams): Promise<WorkflowRun>;
+     rerunWorkflowRun(request: RerunWorkflowRunParams): Promise<WorkflowRun>;
+     private insertWorkflowRun;
+diff --git a/dist/postgres/backend.js b/dist/postgres/backend.js
+index 32c4d35e4031aeb539045a4000a55a8f6a997c81..f3a06f262afca6b23a9fc247398e46d893e70399 100644
+--- a/dist/postgres/backend.js
++++ b/dist/postgres/backend.js
+@@ -2,7 +2,6 @@ import { toWorkflowRunCounts, DEFAULT_NAMESPACE_ID, DEFAULT_RUN_IDEMPOTENCY_PERI
+ import { buildPaginatedResponse, DEFAULT_PAGINATION_PAGE_SIZE, decodeListCursor, } from "../core/cursor.js";
+ import { requireRow, wrapError } from "../core/error.js";
+ import { prepareWorkflowRerun } from "../core/rerun.js";
+-import { nextScheduleOccurrence, } from "../core/schedule.js";
+ import { computeFailedWorkflowRunUpdate } from "../core/workflow-definition.js";
+ import { resolveCancelWorkflowRunConflict, } from "../core/workflow-run.js";
+ import { newPostgres, migrate, DEFAULT_SCHEMA, assertValidSchemaName, } from "./postgres.js";
+@@ -160,101 +159,6 @@ export class BackendPostgres {
+             }
+         }
+     }
+-    async upsertWorkflowSchedule(params) {
+-        const pg = this.pg;
+-        const now = new Date();
+-        const [row] = await pg `
+-      INSERT INTO ${pg(this.schema)}."workflow_schedules" AS s
+-        (namespace_id,id,workflow_name,input,cron,timezone,next_run_at,created_at,updated_at)
+-      VALUES (${this.namespaceId},${params.id},${params.workflowName},${pg.json(params.input)},
+-        ${params.cron},${params.timezone},${nextScheduleOccurrence(params, now)},${now},${now})
+-      ON CONFLICT(namespace_id,id) DO UPDATE SET
+-        workflow_name=excluded.workflow_name, input=excluded.input,
+-        cron=excluded.cron, timezone=excluded.timezone, updated_at=excluded.updated_at,
+-        next_run_at=CASE WHEN s.next_run_at IS NOT NULL
+-          AND (s.cron<>excluded.cron OR s.timezone<>excluded.timezone)
+-          THEN excluded.next_run_at ELSE s.next_run_at END
+-      RETURNING *
+-    `;
+-        requireRow(row, "register schedule");
+-        return row;
+-    }
+-    async getWorkflowSchedule(params) {
+-        const pg = this.pg;
+-        const [row] = await pg `
+-      SELECT * FROM ${pg(this.schema)}."workflow_schedules"
+-      WHERE namespace_id=${this.namespaceId} AND id=${params.workflowScheduleId}`;
+-        return row ?? null;
+-    }
+-    async listWorkflowSchedules(params) {
+-        const pg = this.pg;
+-        const cursor = decodeListCursor(params);
+-        const limit = params.limit ?? DEFAULT_PAGINATION_PAGE_SIZE;
+-        const where = cursor
+-            ? pg `AND (created_at,id) ${params.before ? pg `<` : pg `>`} (${cursor.createdAt},${cursor.id})`
+-            : pg ``;
+-        const order = params.before ? pg `DESC` : pg `ASC`;
+-        const rows = await pg `
+-      SELECT * FROM ${pg(this.schema)}."workflow_schedules"
+-      WHERE namespace_id=${this.namespaceId} ${where}
+-      ORDER BY created_at ${order},id ${order} LIMIT ${limit + 1}`;
+-        return buildPaginatedResponse(rows, limit, !!params.after, !!params.before);
+-    }
+-    async pauseWorkflowSchedule(params) {
+-        return await this.withTransaction(async (tx) => {
+-            const [schedule] = await tx `
+-        SELECT * FROM ${tx(this.schema)}."workflow_schedules"
+-        WHERE namespace_id=${this.namespaceId} AND id=${params.workflowScheduleId} FOR UPDATE`;
+-            requireRow(schedule, "change schedule pause state");
+-            if ((schedule.nextRunAt === null) === params.paused)
+-                return schedule;
+-            const now = new Date();
+-            const next = params.paused ? null : nextScheduleOccurrence(schedule, now);
+-            const [updated] = await tx `
+-        UPDATE ${tx(this.schema)}."workflow_schedules"
+-        SET next_run_at=${next},updated_at=${now}
+-        WHERE namespace_id=${this.namespaceId} AND id=${params.workflowScheduleId} RETURNING *`;
+-            requireRow(updated, "read updated schedule");
+-            return updated;
+-        });
+-    }
+-    async deleteWorkflowSchedule(params) {
+-        const pg = this.pg;
+-        await pg `DELETE FROM ${pg(this.schema)}."workflow_schedules"
+-      WHERE namespace_id=${this.namespaceId} AND id=${params.workflowScheduleId}`;
+-    }
+-    async enqueueScheduledRuns(params) {
+-        return await this.withTransaction(async (tx) => {
+-            const schedules = await tx `
+-        SELECT id,cron,timezone FROM ${tx(this.schema)}."workflow_schedules"
+-        WHERE namespace_id=${this.namespaceId} AND next_run_at<=${params.before}
+-        ORDER BY next_run_at,id LIMIT ${params.limit} FOR UPDATE SKIP LOCKED`;
+-            if (schedules.length === 0)
+-                return 0;
+-            const advances = schedules.map((schedule) => ({
+-                id: schedule.id,
+-                next_run_at: nextScheduleOccurrence(schedule, params.before).toISOString(),
+-            }));
+-            await tx `
+-        WITH advances AS (
+-          SELECT * FROM jsonb_to_recordset(${tx.json(advances)})
+-            AS a(id TEXT,next_run_at TIMESTAMPTZ)
+-        ), advanced AS (
+-          UPDATE ${tx(this.schema)}."workflow_schedules" s
+-          SET next_run_at=a.next_run_at,updated_at=${params.before}
+-          FROM advances a WHERE s.namespace_id=${this.namespaceId} AND s.id=a.id
+-          RETURNING s.namespace_id,s.id,s.workflow_name,s.input
+-        )
+-        INSERT INTO ${tx(this.schema)}."workflow_runs"
+-          (namespace_id,id,workflow_name,status,config,input,attempts,
+-           workflow_schedule_id,available_at,created_at,updated_at)
+-        SELECT namespace_id,gen_random_uuid(),workflow_name,'pending','{}'::jsonb,input,0,
+-          id,${params.before},date_trunc('milliseconds',clock_timestamp()),clock_timestamp()
+-        FROM advanced
+-      `;
+-            return schedules.length;
+-        });
+-    }
+     async createWorkflowRun(params) {
+         if (params.idempotencyKey === null) {
+             return await this.insertWorkflowRun(this.pg, params);
+@@ -313,7 +217,27 @@ export class BackendPostgres {
+         const workflowRunsTable = this.workflowRunsTable(pg);
+         const parentStepAttemptNamespaceId = params.parentStepAttemptNamespaceId ?? null;
+         const parentStepAttemptId = params.parentStepAttemptId ?? null;
++        // ctxpipe patch (CTX-1507): a child run is created only while its
++        // parent run is 'running'. The worker creates the step attempt, and
++        // then the child in a second statement, so a cancel of the parent
++        // between the two left a child that ran with no parent. The lock on
++        // the parent row orders the insert and a cancel: after a cancel, no
++        // child of the parent can appear.
++        const parentRunning = parentStepAttemptId === null
++            ? pg `SELECT 1`
++            : pg `
++          SELECT 1
++          FROM ${this.stepAttemptsTable(pg)} sa
++          JOIN ${workflowRunsTable} parent
++            ON parent."namespace_id" = sa."namespace_id"
++            AND parent."id" = sa."workflow_run_id"
++          WHERE sa."namespace_id" = ${parentStepAttemptNamespaceId}
++            AND sa."id" = ${parentStepAttemptId}
++            AND parent."status" = 'running'
++          FOR SHARE OF parent
++        `;
+         const [workflowRun] = await pg `
++      WITH parent_running AS (${parentRunning})
+       INSERT INTO ${workflowRunsTable} (
+         "namespace_id",
+         "id",
+@@ -332,7 +256,7 @@ export class BackendPostgres {
+         "created_at",
+         "updated_at"
+       )
+-      VALUES (
++      SELECT
+         ${this.namespaceId},
+         gen_random_uuid(),
+         ${params.workflowName},
+@@ -349,7 +273,7 @@ export class BackendPostgres {
+         ${params.deadlineAt},
+         date_trunc('milliseconds', NOW()),
+         NOW()
+-      )
++      FROM parent_running
+       RETURNING ${pg(workflowRunColumns)}
+     `;
+         requireRow(workflowRun, "create workflow run");
+@@ -519,6 +443,25 @@ export class BackendPostgres {
+         // 2. find an available workflow run to claim
+         // 3. claim the workflow run
+         const workflowRunsTable = this.workflowRunsTable();
++        // ctxpipe patch (CTX-1634): claim no run of a workflow while the
++        // given worker ids (the slots of one worker) run its maximum of it.
++        // Only a live lease counts: a run whose lease ended runs in no slot.
++        const limit = params.workflowSlotLimit;
++        const limitWorkflowSlots = limit === undefined
++            ? this.pg ``
++            : this.pg `
++          AND NOT (
++            "workflow_name" = ${limit.workflowName}
++            AND (
++              SELECT COUNT(*)
++              FROM ${workflowRunsTable} held
++              WHERE held."namespace_id" = ${this.namespaceId}
++                AND held."workflow_name" = ${limit.workflowName}
++                AND held."status" = 'running'
++                AND held."worker_id" = ANY(${limit.workerIds}::text[])
++                AND held."available_at" > NOW()
++            ) >= ${limit.max}
++          )`;
+         const [claimed] = await this.pg `
+       WITH expired AS (
+         UPDATE ${workflowRunsTable}
+@@ -535,15 +478,39 @@ export class BackendPostgres {
+           AND "deadline_at" <= NOW()
+         RETURNING "id"
+       ),
++      -- ctxpipe patch (CTX-1707): the runs that each org runs now (a live
++      -- lease, in all workers). The org of a run is its input "orgId"; the
++      -- runs with no org are one group. MATERIALIZED counts them one time,
++      -- not one time for each run that waits.
++      org_runs AS MATERIALIZED (
++        SELECT "input"->>'orgId' AS "org_id", COUNT(*) AS "runs"
++        FROM ${workflowRunsTable}
++        WHERE "namespace_id" = ${this.namespaceId}
++          AND "status" = 'running'
++          AND "available_at" > NOW()
++        GROUP BY 1
++      ),
+       candidate AS (
+         SELECT "id"
+-        FROM ${workflowRunsTable}
++        FROM ${workflowRunsTable} run
+         WHERE "namespace_id" = ${this.namespaceId}
+           AND "status" IN ('pending', 'running', 'sleeping')
+           AND "available_at" <= NOW()
+           AND ("deadline_at" IS NULL OR "deadline_at" > NOW())
++          ${limitWorkflowSlots}
++        -- ctxpipe patch (CTX-1707): a fair share by org. The next run comes
++        -- from the org that runs the fewest runs now, so the backlog of one
++        -- org does not hold back the runs of another org. One org alone
++        -- still gets each free slot.
++        -- ctxpipe patch (CTX-1478): in an org, first available, first
++        -- claimed. A woken parent is 'running', so a 'pending'-first order
++        -- let each newer pending run take the free slot before it.
+         ORDER BY
+-          CASE WHEN "status" = 'pending' THEN 0 ELSE 1 END,
++          COALESCE((
++            SELECT org_runs."runs"
++            FROM org_runs
++            WHERE org_runs."org_id" IS NOT DISTINCT FROM run."input"->>'orgId'
++          ), 0),
+           "available_at",
+           "created_at"
+         LIMIT 1
+diff --git a/dist/worker/worker.d.ts b/dist/worker/worker.d.ts
+index 6a461f732be12042c00f071454bf92b47d9618fb..961c640432f911a170ebf5212fa33591d6ac2cc1 100644
+--- a/dist/worker/worker.d.ts
++++ b/dist/worker/worker.d.ts
+@@ -53,7 +53,6 @@ export declare class Worker {
+      */
+     stop(): Promise<void>;
+     private stopWorker;
+-    private runScheduleLoop;
+     /**
+      * Processes one round of work claims and execution. Exposed for testing.
+      * Returns the number of workflow runs claimed.
+diff --git a/dist/worker/worker.js b/dist/worker/worker.js
+index 1e8074d49ef35b7b0ba0cbbd2ce5fe51aefa8139..74984d85ce0bad332658f8f7549e16dd1bd7fb3d 100644
+--- a/dist/worker/worker.js
++++ b/dist/worker/worker.js
+@@ -1,7 +1,6 @@
+ import { computeBackoffDelayMs } from "../core/backoff.js";
+ import { parseDuration } from "../core/duration.js";
+ import { consoleLogger } from "../core/logger.js";
+-import { prepareWorkflowSchedule, } from "../core/schedule.js";
+ import { DEFAULT_WORKFLOW_RETRY_POLICY } from "../core/workflow-definition.js";
+ import { WorkflowRegistry } from "../core/workflow-registry.js";
+ import { bindActiveTraceContext, withoutActiveSpan } from "../telemetry.js";
+@@ -66,22 +65,11 @@ export class Worker {
+         this.running = true;
+         this.backoffAttempts = 0;
+         try {
+-            const schedules = new Map();
+-            for (const workflow of this.registry.getAll()) {
+-                for (const declaration of workflow.spec.schedules ?? []) {
+-                    const schedule = await prepareWorkflowSchedule(workflow.spec, declaration.input, declaration);
+-                    schedules.set(schedule.id, schedule);
+-                }
+-            }
+-            for (const schedule of schedules.values()) {
+-                await this.backend.upsertWorkflowSchedule(schedule);
+-            }
+-            // oxlint-disable-next-line typescript/no-unnecessary-condition -- stop() can cancel startup while declarations are being persisted.
+-            if (!this.running)
+-                return;
+             // Background polls should not accumulate in the trace that started the worker.
+             this.loopPromise = withoutActiveSpan(async () => {
+-                await Promise.all([this.runLoop(), this.runScheduleLoop()]);
++                // ctxpipe patch (CTX-2129): no schedule loop. ctxpipe has no
++                // OpenWorkflow schedule, and the loop sent a query each second.
++                await this.runLoop();
+             });
+         }
+         catch (error) {
+@@ -112,26 +100,6 @@ export class Worker {
+             this.stopPromise = null;
+         }
+     }
+-    async runScheduleLoop() {
+-        const batchSize = 100;
+-        while (this.running) {
+-            let hasMore = false;
+-            try {
+-                const inserted = await this.backend.enqueueScheduledRuns({
+-                    before: new Date(),
+-                    limit: batchSize,
+-                });
+-                hasMore = inserted === batchSize;
+-            }
+-            catch (error) {
+-                logError(this.logger, "Worker schedule tick failed:", error);
+-            }
+-            // Yield between full batches so scheduling does not monopolize the event loop.
+-            // oxlint-disable-next-line typescript/no-unnecessary-condition -- stop() can change running during the awaited tick.
+-            if (this.running)
+-                await sleep(hasMore ? 0 : 1000);
+-        }
+-    }
+     /**
+      * Processes one round of work claims and execution. Exposed for testing.
+      * Returns the number of workflow runs claimed.

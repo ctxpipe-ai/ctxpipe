@@ -6,7 +6,8 @@ import {
   ToggleButtonGroupContext,
   type ToolbarProps,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
+
+import { tv } from "@/lib/utils"
 
 const styles = tv({
   base: "flex flex-wrap gap-2",

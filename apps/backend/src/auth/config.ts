@@ -4,7 +4,7 @@ import { oauthProvider } from "@better-auth/oauth-provider"
 import { passkey } from "@better-auth/passkey"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
-import { APIError, createAuthMiddleware } from "better-auth/api"
+import { APIError, createAuthMiddleware, getOAuthState } from "better-auth/api"
 import {
   bearer,
   deviceAuthorization,
@@ -38,9 +38,24 @@ import {
   refuseBannedOAuthSubjects,
   refuseSessionOfBannedUser,
 } from "./ban.js"
+import {
+  earlyAccessKeys,
+  earlyAccessUserCreateBefore,
+  guardEmailSignUp,
+  keepGoogleHostedDomain,
+  guardOrganizationCreate,
+} from "./early-access.js"
 import { githubOAuthUrls } from "./github-oauth-urls.js"
+import {
+  countAtSend,
+  countInvitationEmail,
+  countResentInvitation,
+  refuseOverLimit,
+} from "./invitation-email-limit.js"
 import { invitationEmailLink } from "./invitation-email-url.js"
+import { recordExtendedSessionPlace, recordLastSignIn } from "./last-sign-in.js"
 import { MCP_READ_SCOPE, MCP_WRITE_SCOPE } from "./mcp-scopes.js"
+import { assertNameLength, newUserName } from "./name-limit.js"
 import { resolveOAuthGrantReference } from "./oauth-grants.js"
 import {
   getOAuthConsentOrganizationIds,
@@ -50,8 +65,8 @@ import {
   selectOAuthOrganizationBinding,
 } from "./oauth-organization.js"
 import {
+  finishNewApiKey,
   guardApiKeySession,
-  personalApiKeyOrganizationsHook,
 } from "./personal-api-key-organizations.js"
 import {
   clearUnverifiedSessionCookie,
@@ -168,6 +183,13 @@ export function createBetterAuth() {
   const canSendEmail = emailTransport(env) !== undefined
   const requireEmailVerification =
     canSendEmail && !isPreviewDeployment(process.env)
+  // The early-access gate of hosted production (src/auth/early-access.ts).
+  const inviteKeys = earlyAccessKeys(env)
+  const gateNewUser = inviteKeys && earlyAccessUserCreateBefore(inviteKeys)
+  // Only a hosted deployment sets its name. Self-host has no limit.
+  const limitInvitationEmails = Boolean(
+    process.env.DEPLOYMENT_ENVIRONMENT?.trim(),
+  )
   if (!canSendEmail && !isPreviewDeployment(process.env)) {
     log.warn({
       step: "auth.email_verification",
@@ -189,9 +211,27 @@ export function createBetterAuth() {
       before: createAuthMiddleware(async (ctx) => {
         guardApiKeySession(ctx)
         await limitApiKeyHeader(ctx)
+        // Before Better Auth looks for the account, so that the answer is the
+        // same for an address that has one.
+        if (ctx.path === "/sign-up/email")
+          assertNameLength("user", ctx.body?.name)
+        if (inviteKeys) await guardEmailSignUp(ctx, inviteKeys)
+        const organizationId =
+          limitInvitationEmails && (await countResentInvitation(ctx))
+        return organizationId
+          ? { context: { body: { ...ctx.body, organizationId } } }
+          : undefined
       }),
-      after: personalApiKeyOrganizationsHook,
+      after: createAuthMiddleware(async (ctx) => {
+        await refuseOverLimit()
+        await finishNewApiKey(ctx)
+      }),
     },
+    // This resend of the Better Auth dashboard extends an invitation before the
+    // daily limit can refuse it. An operator cancels and invites again there.
+    disabledPaths: limitInvitationEmails
+      ? ["/dash/organization/resend-invitation"]
+      : [],
     trustedOrigins: trustedOrigins.length > 0 ? trustedOrigins : undefined,
     database: drizzleAdapter(db, {
       provider: "pg",
@@ -221,14 +261,29 @@ export function createBetterAuth() {
       session: {
         create: {
           before: refuseSessionOfBannedUser,
-          after: endSessionOfBannedUser,
+          // A banned user's session ends here, before its place is kept.
+          after: async (session, context) => {
+            await endSessionOfBannedUser(session)
+            await recordLastSignIn(session, context)
+          },
         },
+        update: { after: recordExtendedSessionPlace },
       },
       // Only hosted production records each sign-up for the CRM
-      // (src/domain/crm-intake.ts).
-      user: crmIntakeRecords(process.env)
-        ? { create: { after: recordSignupForCrm } }
-        : undefined,
+      // (src/domain/crm-intake.ts) and gates new accounts.
+      user: {
+        create: {
+          before: async (user, context) => {
+            const name = newUserName(user.name, context?.path)
+            const gated = await gateNewUser?.(user, context)
+            return { data: { ...gated?.data, name } }
+          },
+          after: crmIntakeRecords(process.env) ? recordSignupForCrm : undefined,
+        },
+        update: {
+          before: async (user) => assertNameLength("user", user.name),
+        },
+      },
     },
     /** Web cookie + DB session: keep users signed in across days (MCP OAuth access JWT TTL is separate; see oauthProvider). */
     session: {
@@ -331,7 +386,8 @@ export function createBetterAuth() {
     },
     account: {
       accountLinking: {
-        trustedProviders: ["atlassian", "github", "google", "microsoft"],
+        // No `trustedProviders`: a social sign-in links to the user with the same
+        // email only when the provider says that the email is verified.
         allowDifferentEmails: true,
       },
     },
@@ -350,6 +406,8 @@ export function createBetterAuth() {
           ? {
               clientId: env.GOOGLE_CLIENT_ID,
               clientSecret: env.GOOGLE_CLIENT_SECRET,
+              // The early-access gate lets the team's Workspace accounts in.
+              mapProfileToUser: inviteKeys ? keepGoogleHostedDomain : undefined,
             }
           : undefined,
       microsoft:
@@ -357,6 +415,18 @@ export function createBetterAuth() {
           ? {
               clientId: env.MICROSOFT_CLIENT_ID,
               clientSecret: env.MICROSOFT_CLIENT_SECRET,
+              // Microsoft issues these two optional claims. It does not issue
+              // `email_verified`, and a tenant can add a claim with that name.
+              // The link that a signed-in user starts needs no verified email.
+              mapProfileToUser: async (profile) => ({
+                emailVerified:
+                  Boolean((await getOAuthState())?.link) ||
+                  (profile.email !== undefined &&
+                    [
+                      ...(profile.verified_primary_email ?? []),
+                      ...(profile.verified_secondary_email ?? []),
+                    ].includes(profile.email)),
+              }),
             }
           : undefined,
       atlassian:
@@ -371,6 +441,13 @@ export function createBetterAuth() {
                 "read:me",
                 "read:account",
               ],
+              // Better Auth reports each Atlassian email as not verified, and
+              // Atlassian does not document this field.
+              mapProfileToUser: (profile) => ({
+                emailVerified:
+                  "email_verified" in profile &&
+                  profile.email_verified === true,
+              }),
             }
           : undefined,
     },
@@ -390,11 +467,18 @@ export function createBetterAuth() {
         organizationHooks: {
           // The MCP server instructions show org slugs to the model, so a
           // slug must not carry line breaks or other text (ADR-051 §5).
-          async beforeCreateOrganization({ organization }) {
+          async beforeCreateOrganization({ organization, user }) {
             assertOrganizationSlug(organization.slug)
+            assertNameLength("organization", organization.name)
+            if (inviteKeys) await guardOrganizationCreate(user)
           },
           async beforeUpdateOrganization({ organization }) {
             assertOrganizationSlug(organization.slug)
+            assertNameLength("organization", organization.name)
+          },
+          async beforeCreateInvitation({ organization }) {
+            if (limitInvitationEmails)
+              await countInvitationEmail(organization.id)
           },
           async beforeDeleteOrganization({ organization }) {
             const { purgeOrgDataBeforeAuthDelete } =
@@ -403,6 +487,7 @@ export function createBetterAuth() {
           },
         },
         async sendInvitationEmail(data) {
+          if (limitInvitationEmails) await countAtSend(data.invitation)
           const inviteLink = invitationEmailLink(
             env.AUTH_BASE_URL,
             data.id,

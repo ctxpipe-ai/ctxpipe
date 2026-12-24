@@ -44,7 +44,7 @@ jobs:
     timeout-minutes: 5
     name: Nightly change
     if: github.event_name == 'schedule'
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -77,8 +77,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.lint != '')
-    # github-hosted: no Docker and no host program in a key (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,11 +91,15 @@ jobs:
       # The trace tests start a Bun child process.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       # The output of each check is in .ci-results/checks (the last step
       # prints it).
       - name: Every lint and policy check
         if: needs.merge-gate-plan.outputs.mode != 'gate'
+        # The policy check release-assets-age reads GitHub releases. GH_TOKEN,
+        # not GITHUB_TOKEN: a lane key holds the presence of GITHUB_TOKEN.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           mkdir -p .ci-results/lint
@@ -122,6 +125,10 @@ jobs:
           path: ${{ runner.temp }}/plan
       - name: Selected lint and policy checks (merge gate)
         if: needs.merge-gate-plan.outputs.mode == 'gate'
+        # The policy check release-assets-age reads GitHub releases. GH_TOKEN,
+        # not GITHUB_TOKEN: a lane key holds the presence of GITHUB_TOKEN.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/checks/selected.mjs .ci-results/lint "$RUNNER_TEMP/plan/plan.json" lint
       - name: Lint and policy output
         if: always()
@@ -147,8 +154,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.typecheck != '')
-    # github-hosted: no Docker; Bun is pinned (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,7 +169,7 @@ jobs:
       # version is the TypeScript 7 version that it matches.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       # The check runner runs each project with its diagnostic allowance and
       # writes one result record for each, for the merge gate. The output of
       # each project is in .ci-results/checks (the next step prints it).
@@ -218,8 +224,7 @@ jobs:
       github.event_name == 'schedule' ||
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.test-shards != '')
-    # github-hosted: free for a public repository; Docker and service containers run there too (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     strategy:
       fail-fast: false
       matrix:
@@ -246,7 +251,7 @@ jobs:
       postgres:
         # Same pgvector image as the migrate job so default-suite persist tests
         # hit the live unique index instead of a dummy DATABASE_URL.
-        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:7d0a41464797aeb9862dfdc0bbf1526b82cfd324cdd8036df19e3545f4a9ccb8
+        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
         env:
           POSTGRES_USER: ctxpipe
           POSTGRES_PASSWORD: ctxpipe
@@ -271,7 +276,7 @@ jobs:
       # image cache (ADR-065). The step "Required test container images and
       # chat sandbox image" waits for them. Each background task writes its
       # output to <name>.log and its exit code to <name>.status.
-      - uses: ./.github/actions/setup-buildx
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Start the image pulls and the chat sandbox build
         env:
           LANE: ${{ matrix.lane }}
@@ -308,7 +313,7 @@ jobs:
           # This job reads the layer cache without a login. The layer-cache
           # job writes it (see the comment there).
           start_background chat-sandbox docker buildx build --load \
-            --tag ctxpipe-chat-sandbox:opencode-1.19.5-r1 \
+            --tag ctxpipe-chat-sandbox:opencode-1.19.6-r1 \
             --cache-from type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:chat-sandbox-arm64 \
             scripts/chat-sandbox
           if [ "$LANE" != backend ]; then
@@ -328,7 +333,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       # OpenCode and ast-grep are root devDependencies (pnpm install), at the
       # pins of the lockfile.
       - name: Required chat engine binary
@@ -338,11 +343,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/bin
-          key: zoekt-${{ runner.os }}-${{ runner.arch }}-go1.25.12-${{ hashFiles('scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+          key: zoekt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.go-version', 'scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.zoekt.outputs.cache-hit != 'true'
         with:
-          go-version: 1.25.12
+          go-version-file: .go-version
           cache: false
       # The pinned zoekt of scripts/zoekt (go.mod and go.sum). ast-grep is a
       # root devDependency.
@@ -431,8 +436,7 @@ jobs:
       github.event_name == 'schedule' ||
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.package-tests != '')
-    # github-hosted: no Docker; the CLI tests use the pinned git (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     env:
       EVENT: ${{ github.event_name }}
     steps:
@@ -449,7 +453,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - name: UI tests
         if: needs.merge-gate-plan.outputs.mode != 'gate'
         run: node scripts/ci/test-suite.mjs ui $([ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] && echo --trace)
@@ -462,6 +466,9 @@ jobs:
       - name: Visual review tests
         if: needs.merge-gate-plan.outputs.mode != 'gate'
         run: node scripts/ci/test-suite.mjs visual-review $([ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] && echo --trace)
+      - name: OrgBench tests
+        if: needs.merge-gate-plan.outputs.mode != 'gate'
+        run: node scripts/ci/test-suite.mjs orgbench $([ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ] && echo --trace)
       # The plan job gives the check ids of this job in plan.json, by the
       # artifact id of its upload (scripts/checks/README.md, Merge gate).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -506,8 +513,7 @@ jobs:
       github.event_name == 'schedule' ||
       github.event_name == 'pull_request') &&
       needs.merge-gate-plan.outputs.mode != 'gate'
-    # github-hosted: the Vitest reports of the shards hold absolute paths of the GitHub-hosted workspace (/home/runner/work), so this job runs where the shards run (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - name: Require every test job
         env:
@@ -561,7 +567,7 @@ jobs:
     if: |
       always() && needs.nightly-change.outputs.run != 'false' &&
       (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -637,7 +643,7 @@ jobs:
       !cancelled() && needs.nightly-change.outputs.run != 'false' &&
       (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.project-checks != '')
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -651,7 +657,7 @@ jobs:
       # The typecheck checks run `bun check`.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.merge-gate-plan.outputs.mode == 'gate' && needs.merge-gate-plan.outputs.artifact-id != ''
         with:
@@ -661,6 +667,9 @@ jobs:
       - name: Project checks through the check runner
         env:
           MODE: ${{ needs.merge-gate-plan.outputs.mode }}
+          # The policy check release-assets-age reads GitHub releases. GH_TOKEN,
+          # not GITHUB_TOKEN: a lane key holds the presence of GITHUB_TOKEN.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           if [ "$MODE" != gate ]; then
@@ -682,6 +691,8 @@ jobs:
         if: failure()
         continue-on-error: true
         timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/checks/rerun-failed.mjs "$RUNNER_TEMP/project-trace"
       - name: Preserve the project check trace and results
         if: always()
@@ -701,9 +712,9 @@ jobs:
     # In gate mode it builds only the selected images. A person asks for
     # every build with Run workflow (workflow_dispatch) on the PR branch.
     # A full nightly run (by hand, or each 7 days) builds every image: it is
-    # the safety net of the gate. An image build has no cache key, so an
-    # incremental nightly run does not build it (scripts/checks/README.md,
-    # Traces).
+    # the safety net of the gate. This job writes no result record, so the
+    # Nightly plan job leaves the image lanes out of an incremental nightly
+    # run (scripts/checks/README.md, Traces).
     needs: [merge-gate-plan, nightly-change]
     if: |
       !cancelled() && needs.nightly-change.outputs.run != 'false' &&
@@ -712,10 +723,8 @@ jobs:
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.production-builds != '')
     # The images build for linux/arm64, the platform of the AWS hosts
-    # (Graviton). deploy.yaml publishes each image for amd64 and arm64. The
-    # short builds (about 20 s to 35 s on 4 vCPU) use 2 vCPU; the backend,
-    # worker, UI and docs builds take 50 s to 190 s and keep 4 vCPU.
-    runs-on: ${{ contains(fromJSON('["chat-sandbox", "codesearch", "cost-telemetry"]'), matrix.name) && 'blacksmith-2vcpu-ubuntu-2404-arm' || 'blacksmith-4vcpu-ubuntu-2404-arm' }}
+    # (Graviton). deploy.yaml publishes each image for amd64 and arm64.
+    runs-on: ubuntu-26.04-arm
     strategy:
       fail-fast: false
       matrix:
@@ -738,7 +747,7 @@ jobs:
           ]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-buildx
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Each image reads the layer cache of main. This job reads it without a
       # login. The layer-cache job writes it (see the comment there). The
       # chat sandbox shares the cache of test-shards. A BuildKit cache mount
@@ -777,10 +786,7 @@ jobs:
       contents: read
       packages: write
     # The caches are for linux/arm64, the platform of the jobs that read them.
-    # The short builds (about 20 s on 4 vCPU, at most 36 s in 9 of 10 runs)
-    # use 2 vCPU. Blacksmith bills each started minute, so a build of more
-    # than 30 s on 4 vCPU costs no less on 2 vCPU.
-    runs-on: ${{ contains(fromJSON('["chat-sandbox", "codesearch", "cost-telemetry"]'), matrix.name) && 'blacksmith-2vcpu-ubuntu-2404-arm' || 'blacksmith-4vcpu-ubuntu-2404-arm' }}
+    runs-on: ubuntu-26.04-arm
     strategy:
       fail-fast: false
       matrix:
@@ -846,8 +852,7 @@ jobs:
       github.event_name == 'schedule' ||
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.packages != '')
-    # github-hosted: package builds without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: corepack enable
@@ -857,7 +862,7 @@ jobs:
           cache: pnpm
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - run: pnpm install --frozen-lockfile
       # Each package build is one check of the manifest. The record goes to
       # the merge gate.
@@ -906,8 +911,7 @@ jobs:
       github.event_name == 'schedule' ||
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.cargo != '')
-    # github-hosted: Cargo builds without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # Build scripts and procedural macros of the crates run in this job, so it
     # has no secret and only reads the repository (ADR-077, decision 2).
     permissions:
@@ -991,8 +995,7 @@ jobs:
       github.event_name == 'pull_request') &&
       ((needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.storybook-build != '') ||
       needs.merge-gate-plan.outputs.storybook-preview == 'build')
-    # github-hosted: a static build without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The Storybook preview job downloads the build by this id.
     outputs:
       storybook-static-id: ${{ steps.preserve.outputs.artifact-id }}
@@ -1041,8 +1044,7 @@ jobs:
     env:
       # `cache` or `build` from the selection, else `build` in a full run.
       PREVIEW: ${{ needs.merge-gate-select.outputs.storybook-preview || (needs.merge-gate-manifest.outputs.mode == 'full' && 'build') || '' }}
-    # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       # The GitHub Deployment of the preview (environment `storybook`).
@@ -1152,8 +1154,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request') &&
       needs.merge-gate-plan.outputs.mode != 'gate'
-    # github-hosted: Playwright runs on the runner, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1198,8 +1199,7 @@ jobs:
       github.event_name == 'schedule' ||
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.storybook-plays != '')
-    # github-hosted: Playwright runs on the runner, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The id of the result artifact of each shard: the job Nightly tickets
     # downloads only these, not an artifact of another job with the same name.
     outputs:
@@ -1323,8 +1323,7 @@ jobs:
       github.event_name == 'schedule' ||
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.storybook-visual != '')
-    # github-hosted: the capture runs in the pinned Playwright image, so the runner does not change a screenshot (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # The id of the result artifact of each shard: the job Nightly tickets
     # downloads only these, not an artifact of another job with the same name.
     outputs:
@@ -1430,7 +1429,7 @@ jobs:
     # contracts jobs and the Merge gate manifest job (which records the
     # container platform in the toolchain record) all run on arm64, so the
     # keys of the container lanes name the platform the tests ran on.
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: corepack enable
@@ -1515,11 +1514,11 @@ jobs:
     if: |
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request'
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     services:
       postgres:
         # Matches local Compose (pgvector); plain postgres:16 lacks the vector extension.
-        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:7d0a41464797aeb9862dfdc0bbf1526b82cfd324cdd8036df19e3545f4a9ccb8
+        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
         env:
           POSTGRES_USER: ctxpipe
           POSTGRES_PASSWORD: ctxpipe
@@ -1575,10 +1574,10 @@ jobs:
       github.event_name == 'schedule' ||
       github.event_name == 'pull_request') &&
       (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.upgrade-from-previous-release != '')
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:7d0a41464797aeb9862dfdc0bbf1526b82cfd324cdd8036df19e3545f4a9ccb8
+        image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
         env:
           POSTGRES_USER: ctxpipe
           POSTGRES_PASSWORD: ctxpipe
@@ -1606,7 +1605,7 @@ jobs:
       - uses: ./.github/actions/converter
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       - name: Checkout of the previous release with its dependencies
         run: |
           # The release that operators run now, not main. Main holds the new
@@ -1622,11 +1621,11 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/bin
-          key: zoekt-${{ runner.os }}-${{ runner.arch }}-go1.25.12-${{ hashFiles('scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+          key: zoekt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.go-version', 'scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.zoekt.outputs.cache-hit != 'true'
         with:
-          go-version: 1.25.12
+          go-version-file: .go-version
           cache: false
       # The pinned zoekt of scripts/zoekt (go.mod and go.sum), and the ast-grep
       # of the root devDependencies.
@@ -1732,8 +1731,7 @@ jobs:
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request')
     continue-on-error: true
-    # github-hosted: a short job; it uses the pinned git (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
       record: ${{ steps.mode.outputs.record }}
@@ -1793,7 +1791,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
         with:
-          bun-version: 1.4.4
+          bun-version: 1.4.5
       # The manifest needs only the root scripts and the packages that
       # scripts/checks/list.mjs loads: the root, and apps/ui for Storybook
       # (apps/ui/.storybook/check-modules.mjs). The listing is the same as
@@ -1804,31 +1802,27 @@ jobs:
       # check declares (scripts/checks/toolchain.mjs), so this job has the
       # same zoekt and ast-grep as the test jobs: the build of scripts/zoekt
       # (Go reads the zoekt module version) and the root devDependency
-      # @ast-grep/cli. Go comes from a pinned download that the SHA-256
-      # checks: setup-go takes about 5 s because it copies Go into the tool
-      # cache. When the Go version changes, change the URL, the hash, and the
-      # zoekt cache key. When the runner architecture changes, change the URL
-      # and the hash.
+      # @ast-grep/cli. Go is the one of .go-version, as in the test jobs, and
+      # this job always needs it: the toolchain record reads the zoekt module
+      # version with `go version -m`.
       - name: Restore native revision index tools
         id: zoekt
         if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools/bin
-          key: zoekt-${{ runner.os }}-${{ runner.arch }}-go1.25.12-${{ hashFiles('scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+          key: zoekt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.go-version', 'scripts/zoekt/go.mod', 'scripts/zoekt/go.sum', 'scripts/zoekt/build.sh') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
+        with:
+          go-version-file: .go-version
+          cache: false
       - name: Host programs of the checks
         if: steps.mode.outputs.mode == 'select' || github.event_name != 'pull_request'
         run: |
-          mkdir -p "$RUNNER_TEMP/host-programs/go"
-          curl -fsSL -o "$RUNNER_TEMP/host-programs/go.tar.gz" https://go.dev/dl/go1.25.12.linux-arm64.tar.gz
-          echo "8b5884aef89600aef5b0b051fb971f11f49bb996521e911f30f02a66884f7bd2  $RUNNER_TEMP/host-programs/go.tar.gz" | sha256sum --check --strict
-          tar -xzf "$RUNNER_TEMP/host-programs/go.tar.gz" -C "$RUNNER_TEMP/host-programs/go"
-          # GITHUB_PATH reaches the next steps only; the build below needs Go now.
-          export PATH="$RUNNER_TEMP/host-programs/go/go/bin:$PATH"
           # The cache key is the one of the test jobs, which need zoekt-index
-          # too. This job saves the GitHub cache, and the test jobs use the
-          # Blacksmith cache. The nightly run on main fills the GitHub cache
-          # that a pull request restores (ADR-065).
+          # too. The nightly run on main fills the GitHub cache that a pull
+          # request restores (ADR-065).
           if [ ! -x .tools/bin/zoekt-webserver ] || [ ! -x .tools/bin/zoekt-index ]; then
             scripts/zoekt/build.sh
           fi
@@ -1865,8 +1859,7 @@ jobs:
       !cancelled() &&
       needs.merge-gate-manifest.outputs.definitions == 'true'
     continue-on-error: true
-    # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
     outputs:
@@ -1928,8 +1921,7 @@ jobs:
       !cancelled() &&
       needs.merge-gate-manifest.outputs.mode == 'select'
     continue-on-error: true
-    # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -1972,7 +1964,7 @@ jobs:
           path: ${{ runner.temp }}/inputs
       - name: Next cause
         run: echo "the read-only role of the result store was not assumed" > "$RUNNER_TEMP/out/select-cause.txt"
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::134416647419:role/check-results-gate-reader
           aws-region: us-west-2
@@ -2030,6 +2022,8 @@ jobs:
           # The plan compares the manifest that the selector keyed with the
           # listing of the base revision.
           cp "$RUNNER_TEMP/inputs/manifest.json" "$out/manifest.json"
+          # The LLM job takes both from this artifact.
+          cp "$RUNNER_TEMP/inputs/toolchain.json" "$out/toolchain.json"
           rm "$out/select-cause.txt"
           find "$XDG_CACHE_HOME/factory/traces" -name '*.json.gz' -exec cp {} "$out/trace.json.gz" \; -quit || true
       # Main-delta carry (scripts/checks/README.md, Main-delta carry). When
@@ -2040,8 +2034,8 @@ jobs:
       # main's delta, and the plan joins the two. When this step fails, no
       # pass carries, and the checks run.
       - name: Look up the passes of the PR head
-        # A change to a definition of checks gets no carry: its plan does not
-        # use the LLM job.
+        # A change to a definition of checks gets no carry: the base listing
+        # covers only the merge revision, not the PR head (ADR-064).
         if: needs.merge-gate-manifest.outputs.definitions != 'true'
         timeout-minutes: 2
         continue-on-error: true
@@ -2173,8 +2167,7 @@ jobs:
     if: |
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       id-token: write
@@ -2201,7 +2194,7 @@ jobs:
           git show HEAD^1:.github/merge-gate.json > "$RUNNER_TEMP/gate/.github/merge-gate.json"
       - name: Next cause
         run: echo "the read-only role of the result store was not assumed" > "$RUNNER_TEMP/out/critics-cause.txt"
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::134416647419:role/check-results-gate-reader
           aws-region: us-west-2
@@ -2305,30 +2298,32 @@ jobs:
 
   # The LLM stage of the selection (`factory check` with a model, Claude
   # Haiku 5.5 through OpenRouter) for the select job's run. It holds the
-  # model key of the workbench environment and no cloud role. It runs only
-  # the selector release of the select job, after it checks the pinned
-  # SHA-256 again, on a checkout without credentials. It runs no package
-  # manager and no repository script. It makes no cache lookup (the select
-  # job did that), so a check that only it selects runs. When it fails, the
-  # deterministic selection of the select job stays, and the plan says why.
+  # model key of the workbench environment and the read-only role of the
+  # result store, from which the selector takes the answer that an agent host
+  # stored for the same prompt (only when the base revision accepts agent
+  # results). It runs only the selector release of the
+  # select job, after it checks the pinned SHA-256 again, on a checkout
+  # without credentials. It runs no package manager and no repository script.
+  # The select job looked up the passes of its own selection, so this job looks
+  # up only the passes of the checks that it adds. Such a check runs when it
+  # has no pass or when that lookup fails. When the stage fails, the job fails, the plan keeps
+  # the deterministic selection, and the gate fails with the cause (ADR-064).
   merge-gate-llm:
-    timeout-minutes: 5
+    timeout-minutes: 8
     name: Merge gate LLM selection
     needs: [merge-gate-manifest, merge-gate-select]
     # !cancelled(): the Nightly change job is skipped on a PR (see the select job).
-    # The plan of a change to a definition of checks does not use the LLM
-    # stage, so the job does not run for it.
     if: |
       !cancelled() &&
-      needs.merge-gate-select.result == 'success' &&
-      needs.merge-gate-manifest.outputs.definitions != 'true'
-    continue-on-error: true
+      needs.merge-gate-select.result == 'success'
     environment: workbench
-    # github-hosted: a short job without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
+      # The read-only role of the result store: the selector reads the
+      # answer that an agent host stored for the same prompt (ADR-064).
+      id-token: write
     outputs:
       artifact-id: ${{ steps.preserve.outputs.artifact-id }}
     steps:
@@ -2350,10 +2345,9 @@ jobs:
           git show HEAD^1:.github/merge-gate.json > "$RUNNER_TEMP/gate/.github/merge-gate.json"
       - name: Next cause
         run: echo "the inputs of the select job did not download" > "$RUNNER_TEMP/out/llm-cause.txt"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: merge-gate-inputs
-          path: ${{ runner.temp }}/inputs
+      # The manifest and the toolchain record are those of the select job, by
+      # its artifact id: a job that runs PR code can upload an artifact with
+      # the name of the manifest job.
       - if: needs.merge-gate-select.outputs.artifact-id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2371,9 +2365,15 @@ jobs:
           echo "$sha256  $RUNNER_TEMP/release/factory.tar.gz" | sha256sum --check --strict
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/release/factory.tar.gz" -C "$RUNNER_TEMP/bin" factory
+      - name: Next cause
+        run: echo "the read-only role of the result store was not assumed" > "$RUNNER_TEMP/out/llm-cause.txt"
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: arn:aws:iam::134416647419:role/check-results-gate-reader
+          aws-region: us-west-2
       # A slow model call delays every check job, so the selector has 170
-      # seconds (150 for the model). The plan keeps the deterministic selection when this step
-      # fails or times out.
+      # seconds (150 for the model). A missing key or a failed model call is
+      # a failure: the gate fails with the cause.
       # When the select job looked up the passes of the PR head (main-delta
       # carry, scripts/checks/README.md), the same release selects on main's
       # delta beside it: the merge revision against the PR head, with the LLM
@@ -2386,16 +2386,33 @@ jobs:
           XDG_CACHE_HOME: ${{ runner.temp }}/cache
         run: |
           out="$RUNNER_TEMP/out"
+          # No URL or credential-like text of the stderr reaches the log or the
+          # gate report: the same function as the critics job (a test checks
+          # that both are equal).
+          redact() {
+            local name='["'\'']?[A-Za-z_]*([Kk][Ee][Yy]|[Tt][Oo][Kk][Ee][Nn]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]|[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn])[A-Za-z_]*["'\'']?[[:space:]]*[=:][[:space:]]*'
+            sed -E \
+              -e "s#(${name})(\"([^\"\\\\]|\\\\.)*\\\\?(\"|\$)|'([^'\\\\]|\\\\.)*\\\\?('|\$))#\\1[REDACTED]#g" \
+              -e 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]+#[REDACTED-URL]#g' \
+              -e 's#(^|[^A-Za-z0-9_])(Basic|basic|Bearer|bearer|token|Token)[[:space:]]+[^[:space:]]+#\1\2 [REDACTED]#g' \
+              -e 's#(AKIA|ASIA|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|sk-|xox[abpr]-|AIza|eyJ)[A-Za-z0-9._/+=-]*#[REDACTED]#g' \
+              -e "s#(${name})[^[:space:]\"',}]+#\\1[REDACTED]#g" \
+              -e 's#[A-Za-z0-9/+_=-]{32,}#[REDACTED]#g'
+          }
           echo "the selector did not finish in 3 minutes" > "$out/llm-cause.txt"
           trace=()
           [ ! -f "$RUNNER_TEMP/selection/trace.json.gz" ] || trace=(--trace "$RUNNER_TEMP/selection/trace.json.gz")
+          # The stage takes the answer that an agent host stored for the same prompt only when
+          # the pin of the base revision accepts agent results; else it asks the model.
+          stored=()
+          jq -e '.acceptAgentResults == true' "$RUNNER_TEMP/gate/.github/merge-gate.json" > /dev/null || stored=(--no-stored-answers)
           if [ -f "$RUNNER_TEMP/selection/head-lookup.json" ]; then
             (
               echo "the selection of main's delta did not finish in 170 seconds" > "$out/main-delta-cause.txt"
               code=0
               timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^2 --k 3 \
-                --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
-                --include-stochastic --llm-provider openrouter \
+                --manifest "$RUNNER_TEMP/selection/manifest.json" "${trace[@]}" \
+                --include-stochastic --llm-provider openrouter "${stored[@]}" \
                 --dry-run --json > "$RUNNER_TEMP/main-delta-raw.json" || code=$?
               [ "$code" != 124 ] || exit 1
               if [ "$code" -gt 1 ]; then
@@ -2412,15 +2429,17 @@ jobs:
           fi
           code=0
           timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
-            --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
-            --include-stochastic --llm-provider openrouter \
-            --dry-run --json > "$RUNNER_TEMP/raw.json" || code=$?
+            --manifest "$RUNNER_TEMP/selection/manifest.json" "${trace[@]}" \
+            --include-stochastic --llm-provider openrouter "${stored[@]}" \
+            --dry-run --json > "$RUNNER_TEMP/raw.json" 2> "$RUNNER_TEMP/llm.err" || code=$?
+          redact < "$RUNNER_TEMP/llm.err" >&2
           if [ "$code" = 124 ]; then
             echo "the selector did not finish in 170 seconds" > "$out/llm-cause.txt"
             exit 1
           fi
           if [ "$code" -gt 1 ]; then
-            echo "the selector failed with exit code $code" > "$out/llm-cause.txt"
+            # The last line names the missing key or the failed model call.
+            echo "the selector failed with exit code $code: $(tail -n 1 "$RUNNER_TEMP/llm.err" | redact | tr -cd '[:print:]' | cut -c1-300)" > "$out/llm-cause.txt"
             exit 1
           fi
           # The audit field is a path on this runner.
@@ -2428,7 +2447,47 @@ jobs:
           head -n 1 "$RUNNER_TEMP/raw.json" | jq -c 'del(.llm.audit)' > "$RUNNER_TEMP/llm-selection.json"
           mv "$RUNNER_TEMP/llm-selection.json" "$out/llm-selection.json"
           rm "$out/llm-cause.txt"
-          jq -c '.llm | {fallback, cached, latencyMs, usage, kept: (.kept | length), dropped: (.dropped | length), added: (.added | length)}' "$out/llm-selection.json"
+          # provider: the model, or `stored:<writer>,...` when the stage took the answer that an
+          # agent host stored for the same prompt. Each writer is the first 16 hex characters of
+          # the SHA-256 of its `aws:userid` (factory store.rs `writer_hash`), never the raw name.
+          jq -c '.llm | {provider, fallback, cached, latencyMs, usage, kept: (.kept | length), dropped: (.dropped | length), added: (.added | length)}' "$out/llm-selection.json"
+      # The select job made its lookup before this job, so a check that only
+      # the LLM stage selected has none. The same release keys these checks
+      # with the same rules, manifest, trace and toolchain record, and looks
+      # up their passes: a pass that the author's `factory check` stored
+      # counts here too (scripts/checks/README.md, Merge gate). When this step
+      # fails, these checks run.
+      - name: Look up the passes of the checks that the LLM stage added
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/cache
+        run: |
+          out="$RUNNER_TEMP/out"
+          echo "the lookup of the added checks did not finish in 2 minutes" > "$out/added-lookup-cause.txt"
+          jq -r --slurpfile select "$RUNNER_TEMP/selection/selection.json" \
+            '([.selected[].id] - [$select[0].selected[].id])[]' "$out/llm-selection.json" > "$RUNNER_TEMP/added.txt"
+          if [ ! -s "$RUNNER_TEMP/added.txt" ]; then
+            rm "$out/added-lookup-cause.txt"
+            exit 0
+          fi
+          trace=()
+          [ ! -f "$RUNNER_TEMP/selection/trace.json.gz" ] || trace=(--trace "$RUNNER_TEMP/selection/trace.json.gz")
+          code=0
+          "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
+            --manifest "$RUNNER_TEMP/selection/manifest.json" \
+            --toolchain "$RUNNER_TEMP/selection/toolchain.json" "${trace[@]}" \
+            --added "$RUNNER_TEMP/added.txt" \
+            --include-stochastic --cache-only --llm-provider none --json > "$RUNNER_TEMP/added-raw.json" || code=$?
+          if [ "$code" -gt 1 ]; then
+            echo "the lookup of the added checks failed with exit code $code" > "$out/added-lookup-cause.txt"
+            exit 1
+          fi
+          echo "the lookup of the added checks did not parse" > "$out/added-lookup-cause.txt"
+          # The record is public: it keeps no self-reported writer of a hit.
+          head -n 1 "$RUNNER_TEMP/added-raw.json" | jq -c 'del(.cache.hits[]?.provenance.who)' > "$RUNNER_TEMP/added-lookup.json"
+          mv "$RUNNER_TEMP/added-lookup.json" "$out/added-lookup.json"
+          rm "$out/added-lookup-cause.txt"
       - name: Preserve the LLM selection
         id: preserve
         if: always()
@@ -2437,6 +2496,16 @@ jobs:
           name: merge-gate-llm
           path: ${{ runner.temp }}/out/
           if-no-files-found: ignore
+      # A model step that did not decide fails the job too (the plan says why), so
+      # that a rerun of the failed jobs runs this job, the plan and the gate
+      # again.
+      - name: The LLM stage decided
+        run: |
+          sel="$RUNNER_TEMP/out/llm-selection.json"
+          if [ -f "$RUNNER_TEMP/out/llm-cause.txt" ] || ! jq -e '.llm and (.llm.fallback == null) and ((.packageIntent.fallback == null) or ((.packageIntent.groups // 0) == 0))' "$sel" > /dev/null; then
+            echo "::error::The LLM stage did not decide (the Merge gate report says why). Rerun the failed jobs when the key or the provider works."
+            exit 1
+          fi
 
   # What the nightly run of main runs (CTX-1246, scripts/checks/README.md,
   # Traces): `factory nightly plan` gives the checks whose inputs changed
@@ -2456,7 +2525,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.merge-gate-manifest.result == 'success'
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -2472,7 +2541,7 @@ jobs:
         with:
           name: merge-gate-inputs
           path: ${{ runner.temp }}/inputs
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::134416647419:role/check-results-ci-writer
           aws-region: us-west-2
@@ -2510,6 +2579,11 @@ jobs:
           if [ -f "$RUNNER_TEMP/nightly/previous.json.gz" ]; then
             args+=(--trace "$RUNNER_TEMP/nightly/previous.json.gz")
           fi
+          # The Production build job writes no result record, so the run can
+          # neither trace nor audit an image build.
+          for lane in $(jq -r '[.checks[].lane | select(startswith("image-"))] | unique[]' "$RUNNER_TEMP/inputs/manifest.json"); do
+            args+=(--exclude-lane "$lane")
+          done
           # A run by hand is full.
           if [ "$EVENT" = workflow_dispatch ]; then args+=(--full); fi
           "$RUNNER_TEMP/bin/factory" nightly plan "${args[@]}" | tee "$RUNNER_TEMP/nightly/plan.txt"
@@ -2576,8 +2650,7 @@ jobs:
       !cancelled() &&
       (github.event_name == 'pull_request' || needs.nightly-plan.result == 'success')
     continue-on-error: true
-    # github-hosted: a short job; it shares the merge-gate-pr cache with Merge gate (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -2655,6 +2728,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/inputs"
           [ -z "$MODE" ] || printf '%s\n' "$MODE" > "$RUNNER_TEMP/inputs/mode.json"
+      # After a cache miss, a store file that the PR commits must not count as
+      # the store. Keep the path: it is a part of the version of the cache, and
+      # with another path an open PR loses its store and its quarantined keys.
+      - name: Remove a committed PR store
+        if: github.event_name == 'pull_request'
+        run: rm -rf .merge-gate-store
       - name: Restore the PR store
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2743,8 +2822,7 @@ jobs:
     # the newest "Merge gate" check of a commit, so a newer run decides.
     if: |
       always() && github.event_name == 'pull_request'
-    # github-hosted: a short job; it shares the merge-gate-pr cache with Merge gate plan (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -2861,6 +2939,9 @@ jobs:
             gh_retry api "repos/$REPO/actions/runs/$RUN/attempts/$attempt/jobs?per_page=100" --paginate \
               --jq '.jobs[]'
           done | jq -s '{jobs: .}' > "$RUNNER_TEMP/earlier.json"
+      # As in the plan job.
+      - name: Remove a committed PR store
+        run: rm -rf .merge-gate-store
       - name: Restore the PR store
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -2957,7 +3038,7 @@ jobs:
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
       needs.merge-gate-manifest.result == 'success' && needs.trace.result == 'success'
     continue-on-error: true
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       id-token: write
@@ -3010,7 +3091,7 @@ jobs:
           artifact-ids: ${{ needs.nightly-plan.outputs.artifact-id }}
           merge-multiple: true
           path: ${{ runner.temp }}/nightly
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: steps.pin.outputs.pinned == 'true'
         with:
           role-to-assume: arn:aws:iam::134416647419:role/check-results-ci-writer
@@ -3103,7 +3184,7 @@ jobs:
     name: Non-portable checks
     needs: [results-writer]
     if: always() && needs.results-writer.outputs.non_portable != '' && needs.results-writer.outputs.non_portable != '[]'
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: write
       pull-requests: write
@@ -3181,7 +3262,7 @@ jobs:
         non-portable-checks,
       ]
     if: always() && github.event_name == 'schedule' && needs.nightly-change.outputs.run != 'false'
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     environment: workbench-main
     permissions:
       contents: read
@@ -3235,7 +3316,7 @@ jobs:
     name: Unstable screenshots
     needs: [nightly-tickets]
     if: always() && github.ref == 'refs/heads/main' && needs.nightly-tickets.outputs.unstable != '' && needs.nightly-tickets.outputs.unstable != '[]'
-    runs-on: blacksmith-2vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: write
       pull-requests: write

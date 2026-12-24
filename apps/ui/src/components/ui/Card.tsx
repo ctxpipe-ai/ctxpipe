@@ -1,28 +1,24 @@
-import type { ComponentProps } from "react"
-import { twMerge } from "tailwind-merge"
+import type { TablerIcon } from "@tabler/icons-react"
+import type { ComponentProps, ReactNode } from "react"
+
+import { TitleBlock } from "@/components/ui/TitleBlock"
+import { twMerge } from "@/lib/utils"
 
 /**
  * A tile on a page that holds one subject, such as the API keys of an
  * organization: a lighter surface with a hairline edge. Compose it from
- * `CardHeader`, `CardContent` and `CardFooter`; `size="sm"` gives less space.
- * In the Workspace settings, use `SettingsCard`, which adds the state edge and
- * the status word.
+ * `CardHeader`, `CardContent` and `CardFooter`. In the Workspace settings, use
+ * `SettingsCard`, which adds the state edge and the status word.
  */
-function Card({
-  className,
-  size = "default",
-  children,
-  ...props
-}: ComponentProps<"div"> & { size?: "default" | "sm" }) {
+function Card({ className, children, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card"
-      data-size={size}
       className={twMerge(
         // In the dark theme `--card` is the page color, so the card has its own
         // lighter surface and a clear edge: a tile is a visible area, not a
-        // wireframe.
-        "relative wrap-anywhere ring-zinc-700/70 ring-1 bg-zinc-900/60 text-card-foreground gap-7 text-sm has-[>img:first-child]:pt-0 data-[size=sm]:gap-5 data-[size=sm]:py-4 *:[img:first-child]:rounded-t-md *:[img:last-child]:rounded-b-md group/card flex flex-col rounded-md",
+        // wireframe. The header introduces the parts below it (`gap-related`).
+        "relative wrap-anywhere ring-zinc-700/70 ring-1 bg-zinc-900/60 text-card-foreground gap-related text-sm flex flex-col rounded-md",
         className,
       )}
       {...props}
@@ -33,61 +29,58 @@ function Card({
 }
 
 /**
- * The top part of a `Card`: a `CardTitle` and an optional `CardDescription`,
- * with the padding of the card.
+ * The top part of a `Card`: its title and an optional description, with the
+ * padding of the card.
  */
-function CardHeader({ className, ...props }: ComponentProps<"div">) {
+function CardHeader(props: { title: ReactNode; description?: ReactNode }) {
   return (
-    <div
-      data-slot="card-header"
-      className={twMerge(
-        "gap-1 rounded-t-md px-6 pt-6 group-data-[size=sm]/card:px-5 [.border-b]:pb-6 group-data-[size=sm]/card:[.border-b]:pb-4 group/card-header @container/card-header grid auto-rows-min items-start has-data-[slot=card-action]:grid-cols-[1fr_auto] has-data-[slot=card-description]:grid-rows-[auto_auto]",
-        className,
-      )}
-      {...props}
-    />
-  )
-}
-
-/** The title of a `Card`, in medium text. Put it in a `CardHeader`. */
-function CardTitle({ className, ...props }: ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-title"
-      className={twMerge(
-        "text-base leading-normal font-medium group-data-[size=sm]/card:text-sm",
-        className,
-      )}
-      {...props}
-    />
-  )
-}
-
-/**
- * One muted sentence below the `CardTitle` that says what the card is for. Put
- * it in a `CardHeader`.
- */
-function CardDescription({ className, ...props }: ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-description"
-      className={twMerge("text-muted-foreground text-sm", className)}
-      {...props}
+    <TitleBlock
+      size="section"
+      title={props.title}
+      description={props.description}
+      className="px-5 pt-5"
     />
   )
 }
 
 /**
  * The body of a `Card`, with the side padding of the card. Put the main content
- * of the card in it.
+ * of the card in it. The body has the cap trim at its top: when it starts with
+ * a text block, that text starts at the `related` gap below the header. A
+ * flex or a grid child stops the trim, so give the text in it a `type-*` role
+ * (as `CardEmpty` does).
  */
 function CardContent({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card-content"
-      className={twMerge("px-6 py-5 group-data-[size=sm]/card:px-5", className)}
+      className={twMerge("px-5 last:pb-5 trim-cap-start", className)}
       {...props}
     />
+  )
+}
+
+/**
+ * The empty state of a `Card` body: an icon, a title and one line that tells
+ * how the first item comes. Put it in `CardContent`. The texts have their roles
+ * with the cap trim, so the space above the title is the gap of the card.
+ */
+function CardEmpty(props: {
+  icon: TablerIcon
+  title: ReactNode
+  description: ReactNode
+}) {
+  const Icon = props.icon
+  return (
+    <div className="flex max-w-prose items-start gap-3">
+      <span className="ctx-node h-9 w-9 shrink-0">
+        <Icon className="size-4 text-muted-foreground" aria-hidden />
+      </span>
+      <div className="flex min-w-0 flex-col gap-pair">
+        <p className="type-label text-foreground">{props.title}</p>
+        <p className="type-body text-muted-foreground">{props.description}</p>
+      </div>
+    </div>
   )
 }
 
@@ -100,7 +93,7 @@ function CardFooter({ className, ...props }: ComponentProps<"div">) {
     <div
       data-slot="card-footer"
       className={twMerge(
-        "rounded-b-md px-6 pb-6 pt-0 group-data-[size=sm]/card:px-5 [.border-t]:pt-6 group-data-[size=sm]/card:[.border-t]:pt-4 flex items-center",
+        "rounded-b-md px-5 pb-5 [.border-t]:pt-5 flex items-center",
         className,
       )}
       {...props}
@@ -108,4 +101,4 @@ function CardFooter({ className, ...props }: ComponentProps<"div">) {
   )
 }
 
-export { Card, CardHeader, CardFooter, CardTitle, CardDescription, CardContent }
+export { Card, CardHeader, CardFooter, CardContent, CardEmpty }

@@ -41,7 +41,7 @@ const V2_KEYS = new Set([
  *   (`to`) cannot stay, because hydrate cannot read it either.
  *   `onDroppedClaim` gets each such claim and the reason.
  *
- * The body stays byte for byte, so human sections and human text stay. A
+ * The body stays byte for byte, so human text stays. A
  * file with no `generated_by: ctxpipe` (a human took it over, or ingestion v2
  * already owns it) does not change. A file with no absolute source URL, or
  * with the Workspace repository as its source, does not change either: no

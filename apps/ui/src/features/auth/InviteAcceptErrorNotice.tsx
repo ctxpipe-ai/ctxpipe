@@ -26,7 +26,7 @@ export function InviteAcceptErrorNotice({
 }) {
   if (error.kind === "account-exists") {
     return (
-      <div className="grid gap-4">
+      <div className="grid gap-related">
         <InlineAlert variant="warning" title="You already have an account">
           <p>
             This email already has a ctxpipe account. Sign in to accept the
@@ -45,7 +45,7 @@ export function InviteAcceptErrorNotice({
   }
   if (error.kind === "invitation-unavailable") {
     return (
-      <div className="grid gap-4">
+      <div className="grid gap-related">
         <InlineAlert variant="warning" title="This invitation is not available">
           <p>
             The invitation expired, was already used, or was canceled. Ask an
@@ -74,7 +74,7 @@ export function InviteAcceptErrorNotice({
   }
   if (error.kind !== "failed") {
     return (
-      <div className="grid gap-4">
+      <div className="grid gap-related">
         <InlineAlert
           variant="warning"
           title="We could not accept this invitation"
@@ -94,7 +94,7 @@ export function InviteAcceptErrorNotice({
     )
   }
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-related">
       <InlineAlert variant="error" title="We could not accept the invitation">
         <p>
           The connection or our server had a problem. Try again in a moment.

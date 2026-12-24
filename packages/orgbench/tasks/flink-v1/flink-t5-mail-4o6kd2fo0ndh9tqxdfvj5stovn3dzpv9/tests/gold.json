@@ -1,0 +1,92 @@
+{
+  "task": "flink-t5-mail-4o6kd2fo0ndh9tqxdfvj5stovn3dzpv9",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449282641",
+      "aliases": [
+        "wiki:449282641",
+        "wiki-title:FLIP-607 Migrate Flink off end-of-life OkHttp; keep it off the core classpath"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/srfmq8z2kfjpcbgvq1btcd48mnrry415",
+      "aliases": [
+        "mail:srfmq8z2kfjpcbgvq1btcd48mnrry415",
+        "mail:6okx27xxp45dyhljvyqssh6drflf2ccd",
+        "mail:dvgv1j3wb2hgp79nyjdy3jvsfs6g1333",
+        "mail:4p8g0w3ddbg575p90rxobssfdc3ornng",
+        "mail:1pzl5bk2jc7nqdc23mzfb9wkmwb5rgnf",
+        "mail:37zh5l66xwvwlbcrp9hswq9sp36xpm6z",
+        "mail-ts:1787126390000000"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/3mfvlvc87kl4m1btc8pygz0db77qhg3b",
+      "aliases": [
+        "mail:3mfvlvc87kl4m1btc8pygz0db77qhg3b",
+        "mail-ts:1789390084000000"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-38253",
+      "aliases": ["jira:FLINK-38253"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "Flink was pinned on OkHttp 3.14.9, the last 3.x release from 2020. It is end-of-life and bundles okio 1.17.2, which carries CVE-2023-3635 and flags on security scanners and SBOMs.",
+    "The pin blocked the Fabric8 Kubernetes client from going past 7.5, because from 7.6.0 its OkHttp adapter is compiled against the OkHttp 5 API. flink-kubernetes was therefore stuck on Fabric8 7.3.1.",
+    "Decision: flink-kubernetes switches from kubernetes-httpclient-okhttp to kubernetes-httpclient-jdk and bumps Fabric8 to 7.8.0. This removes OkHttp, okio and Kotlin from the distribution, and the JDK client becomes the HA/watch/informer transport.",
+    "Decision: a policy and Maven enforcer rules forbid OkHttp on the core/flink-dist classpath and ban EOL OkHttp 3.x. A maintained OkHttp is allowed only when isolated in a plugin classloader or a standalone connector uber-jar.",
+    "The FLIP revives the mechanism proposed in the earlier FLINK-38253 (a build-time fabric8.httpclient.impl selector for choosing the Fabric8 HTTP client, mirroring flink-kubernetes-operator).",
+    "The discussion flagged a JDK HttpClient WebSocket limitation, which is why a minimum of Java 11.0.19 is proposed. The vote was started on 2026-09-14 and the FLIP was then accepted."
+  ],
+  "reference": "The FLIP page [confluence/FLINK/page--65145551/flip-607-...--449282641.md] gives the motivation (EOL OkHttp 3.14.9, okio CVE-2023-3635, Fabric8 blocked at 7.5) and the decision (switch to the JDK HTTP client, Fabric8 7.8.0, keep OkHttp off the core classpath). It says this revives the FLINK-38253 mechanism. The discussion thread [slack/channels/flink-dev--C538F125044/threads/2026/08/1787126390.000000/thread.md] summarizes the Fabric8 7.3.1 stuck state, the enforcer rules, and the JDK WebSocket limitation behind the Java 11.0.19 floor. The vote thread [slack/channels/flink-dev--C538F125044/threads/2026/09/1789390084.000000/thread.md] shows the vote was opened on 2026-09-14. The Jira issue [linear/teams/FLINK/issues/flink-38253--13626452.md] is the earlier proposal to allow selecting vertx/jdk/jetty/okhttp clients in Fabric8 in flink-kubernetes, to sync with the operator's build options.",
+  "calibration": {
+    "gold": "The FLIP page [confluence/FLINK/page--65145551/flip-607-...--449282641.md] gives the motivation (EOL OkHttp 3.14.9, okio CVE-2023-3635, Fabric8 blocked at 7.5) and the decision (switch to the JDK HTTP client, Fabric8 7.8.0, keep OkHttp off the core classpath). It says this revives the FLINK-38253 mechanism. The discussion thread [slack/channels/flink-dev--C538F125044/threads/2026/08/1787126390.000000/thread.md] summarizes the Fabric8 7.3.1 stuck state, the enforcer rules, and the JDK WebSocket limitation behind the Java 11.0.19 floor. The vote thread [slack/channels/flink-dev--C538F125044/threads/2026/09/1789390084.000000/thread.md] shows the vote was opened on 2026-09-14. The Jira issue [linear/teams/FLINK/issues/flink-38253--13626452.md] is the earlier proposal to allow selecting vertx/jdk/jetty/okhttp clients in Fabric8 in flink-kubernetes, to sync with the operator's build options.\n\n- Flink was pinned on OkHttp 3.14.9, the last 3.x release from 2020. It is end-of-life and bundles okio 1.17.2, which carries CVE-2023-3635 and flags on security scanners and SBOMs.\n- The pin blocked the Fabric8 Kubernetes client from going past 7.5, because from 7.6.0 its OkHttp adapter is compiled against the OkHttp 5 API. flink-kubernetes was therefore stuck on Fabric8 7.3.1.\n- Decision: flink-kubernetes switches from kubernetes-httpclient-okhttp to kubernetes-httpclient-jdk and bumps Fabric8 to 7.8.0. This removes OkHttp, okio and Kotlin from the distribution, and the JDK client becomes the HA/watch/informer transport.\n- Decision: a policy and Maven enforcer rules forbid OkHttp on the core/flink-dist classpath and ban EOL OkHttp 3.x. A maintained OkHttp is allowed only when isolated in a plugin classloader or a standalone connector uber-jar.\n- The FLIP revives the mechanism proposed in the earlier FLINK-38253 (a build-time fabric8.httpclient.impl selector for choosing the Fabric8 HTTP client, mirroring flink-kubernetes-operator).\n- The discussion flagged a JDK HttpClient WebSocket limitation, which is why a minimum of Java 11.0.19 is proposed. The vote was started on 2026-09-14 and the FLIP was then accepted.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449282641, https://lists.apache.org/thread/srfmq8z2kfjpcbgvq1btcd48mnrry415, https://lists.apache.org/thread/3mfvlvc87kl4m1btc8pygz0db77qhg3b, https://issues.apache.org/jira/browse/FLINK-38253",
+    "dump": "accepted adapter against allow allowed because becomes behind blocked build build-time bumps bundles carries channels choosing classloader classpath client clients compiled confluence connector cve-2023-3635 decision discussion distribution earlier end-of-life enforcer fabric8 flagged flags flink flink-38253 flink-38253--13626452 flink-dev--c538f125044 flink-dist flink-kubernetes flink-kubernetes-operator flip-607- floor forbid gives going httpclient informer isolated issue issues jetty kotlin kubernetes kubernetes-httpclient-jdk kubernetes-httpclient-okhttp limitation linear maintained maven mechanism minimum mirroring motivation okhttp opened operator options page--65145551 pinned plugin policy proposal proposed release removes revives rules sboms scanners security selecting selector shows slack standalone started state stuck summarizes switch switches teams therefore thread threads transport uber-jar vertx watch websocket which\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449282641\nhttps://lists.apache.org/thread/srfmq8z2kfjpcbgvq1btcd48mnrry415\nhttps://lists.apache.org/thread/3mfvlvc87kl4m1btc8pygz0db77qhg3b\nhttps://issues.apache.org/jira/browse/FLINK-38253\nhttps://lists.apache.org/thread/t5vbq3vdvq25f279rgq7pgkt4vbv6rll\nhttps://lists.apache.org/thread/fcbyrdsbqt5hc5xgy484pzk765678zwj\nhttps://lists.apache.org/thread/xp8xnsc2hk04v8onh9r57pot1rc20qnd"
+  }
+}

@@ -19,6 +19,7 @@ import { withTestAgentVaultEnv } from "../../test/agent-vault-fixture.js"
 import { withNativeChatFixture } from "../../test/native-chat-fixture.js"
 import { withNativeHttpsGitFixture } from "../../test/native-https-git-fixture.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
+import { stubNitroEnv } from "../../test/nitro-env.js"
 import { withTestLogger } from "../../test/with-test-logger.js"
 import { CHAT_SANDBOX_IDLE_STOP_MS } from "./chat-lifecycle.js"
 import { workspaceChatRuntimeConfig } from "./chat-runtime.js"
@@ -73,58 +74,18 @@ it(
   },
 )
 
-it(
-  "fails closed on AgentCore for a Workspace repository that is not on GitHub",
-  { timeout: 30_000 },
-  async () => {
-    await withNativeChatFixture(async (f) => {
-      vi.stubEnv("SANDBOX_PROVIDER", "agentcore")
-      vi.stubEnv(
-        "AGENTCORE_RUNTIME_ARN",
-        "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/ctxpipe-abc",
-      )
-      try {
-        const result = await warmTanstackWorkspaceChat({
-          conversationId: f.conversationId,
-          orgId: f.orgId,
-          orgSlug: f.orgSlug,
-          workspaceId: f.workspaceId,
-          desiredUrl: f.directory,
-          desiredSha: f.sha,
-          defaultBranch: "main",
-          writeStatus: "read_only",
-          prompt: "prepare",
-        })
-        expect(result).toEqual({
-          ok: false,
-          status: 503,
-          error:
-            "AgentCore sandboxes need a GitHub Workspace repository with a GitHub connection: their proxy reaches only GitHub, the model proxy and the tool bridge",
-        })
-        expect(f.modelRequests).toHaveLength(0)
-        expect(
-          await withOrgDbContext(f.orgId, () =>
-            listSandboxInstances({
-              conversationId: f.conversationId,
-              kind: "chat",
-            }),
-          ),
-        ).toEqual([])
-      } finally {
-        vi.unstubAllEnvs()
-      }
-    })
-  },
-)
-
-it.each(["agentcore", "docker"] as const)(
+it.each(["nitro", "docker"] as const)(
   "fails closed for unavailable locked %s without sandbox allocation",
   { timeout: 30_000 },
   async (provider) => {
     await withNativeChatFixture(async (f) => {
-      const previousImage = process.env.SANDBOX_CHAT_IMAGE
-      process.env.SANDBOX_PROVIDER = provider
-      process.env.SANDBOX_CHAT_IMAGE = `ctxpipe-missing-${f.orgId}:unavailable`
+      vi.stubEnv("SANDBOX_PROVIDER", provider)
+      if (provider === "docker")
+        vi.stubEnv(
+          "SANDBOX_CHAT_IMAGE",
+          `ctxpipe-missing-${f.orgId}:unavailable`,
+        )
+      else vi.stubEnv("AGENT_SANDBOX_CLUSTER", undefined)
       try {
         const result = await warmTanstackWorkspaceChat({
           conversationId: f.conversationId,
@@ -148,8 +109,44 @@ it.each(["agentcore", "docker"] as const)(
           ),
         ).toEqual([])
       } finally {
-        if (previousImage === undefined) delete process.env.SANDBOX_CHAT_IMAGE
-        else process.env.SANDBOX_CHAT_IMAGE = previousImage
+        vi.unstubAllEnvs()
+      }
+    })
+  },
+)
+
+it(
+  "fails closed on nitro for a Workspace repository that is not on GitHub",
+  { timeout: 30_000 },
+  async () => {
+    await withNativeChatFixture(async (f) => {
+      stubNitroEnv("http://agent-vault.test")
+      try {
+        const response = await f.request(
+          `/conversations/${f.conversationId}/prepare`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ workspaceId: f.workspaceId }),
+          },
+        )
+        expect(response.status).toBe(503)
+        expect(await response.json()).toEqual({
+          code: "github_connection_required",
+          error:
+            "Chat needs a Workspace repository on GitHub and a GitHub connection. Connect GitHub under Connectors.",
+        })
+        expect(f.modelRequests).toHaveLength(0)
+        expect(
+          await withOrgDbContext(f.orgId, () =>
+            listSandboxInstances({
+              conversationId: f.conversationId,
+              kind: "chat",
+            }),
+          ),
+        ).toEqual([])
+      } finally {
+        vi.unstubAllEnvs()
       }
     })
   },
@@ -412,7 +409,7 @@ it(
         {
           baseImage:
             process.env.CTXPIPE_TEST_CHAT_SANDBOX_IMAGE?.trim() ||
-            "ctxpipe-chat-sandbox:opencode-1.19.5-r1",
+            "ctxpipe-chat-sandbox:opencode-1.19.6-r1",
           docker,
         },
         async (gitFixture) =>
@@ -574,7 +571,7 @@ it(
         {
           baseImage:
             process.env.CTXPIPE_TEST_CHAT_SANDBOX_IMAGE?.trim() ||
-            "ctxpipe-chat-sandbox:opencode-1.19.5-r1",
+            "ctxpipe-chat-sandbox:opencode-1.19.6-r1",
           docker,
         },
         async (gitFixture) =>
@@ -1190,41 +1187,51 @@ it(
   },
 )
 
+/**
+ * One event of a Bedrock gpt-oss stream with `include_reasoning: false`: each
+ * hidden reasoning token is an empty delta, and each event has an
+ * `obfuscation` field. A null delta gives the closing usage event.
+ */
+function bedrockShapeEvent(
+  delta: Record<string, unknown> | null,
+  finish?: string,
+) {
+  return {
+    id: "chatcmpl-bedrock-shape",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: "openai.gpt-oss-120b-1:0",
+    service_tier: "default",
+    obfuscation: "x7Qp",
+    choices: delta
+      ? [
+          {
+            index: 0,
+            delta,
+            finish_reason: finish ?? null,
+            obfuscation: "Nq3h",
+          },
+        ]
+      : [],
+    ...(delta
+      ? {}
+      : {
+          usage: {
+            completion_tokens: 71,
+            prompt_tokens: 17385,
+            total_tokens: 17456,
+          },
+        }),
+  }
+}
+
 it(
   "sends each text delta of a Bedrock gpt-oss stream to the chat (CTX-1786)",
   { timeout: 60_000 },
   async () => {
-    // The shape of a captured Bedrock answer: `include_reasoning: false`
-    // sends each hidden reasoning token as an empty delta, and each event has
-    // an `obfuscation` field. The text reaches the chat through the model
-    // proxy and OpenCode, so a turn with no text had no content delta.
-    const event = (delta: Record<string, unknown> | null, finish?: string) => ({
-      id: "chatcmpl-bedrock-shape",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: "openai.gpt-oss-120b-1:0",
-      service_tier: "default",
-      obfuscation: "x7Qp",
-      choices: delta
-        ? [
-            {
-              index: 0,
-              delta,
-              finish_reason: finish ?? null,
-              obfuscation: "Nq3h",
-            },
-          ]
-        : [],
-      ...(delta
-        ? {}
-        : {
-            usage: {
-              completion_tokens: 71,
-              prompt_tokens: 17385,
-              total_tokens: 17456,
-            },
-          }),
-    })
+    // The text of a captured Bedrock answer shape reaches the chat through
+    // the model proxy and OpenCode, so a turn with no text had no content
+    // delta.
     const pieces = ["The backend uses ", "the beta dist-tag."]
     await withNativeChatFixture(
       async (f) => {
@@ -1251,11 +1258,58 @@ it(
       undefined,
       {
         replyChunks: [
-          event({ content: "", role: "assistant" }),
-          ...Array.from({ length: 12 }, () => event({})),
-          ...pieces.map((content) => event({ content })),
-          event({}, "stop"),
-          event(null),
+          bedrockShapeEvent({ content: "", role: "assistant" }),
+          ...Array.from({ length: 12 }, () => bedrockShapeEvent({})),
+          ...pieces.map((content) => bedrockShapeEvent({ content })),
+          bedrockShapeEvent({}, "stop"),
+          bedrockShapeEvent(null),
+        ],
+      },
+    )
+  },
+)
+
+it(
+  "answers when the model provider loses a generation with no output (CTX-1866)",
+  { timeout: 60_000 },
+  async () => {
+    // gpt-oss on Bedrock can announce a tool call in its hidden reasoning,
+    // and Bedrock then sends only empty deltas and `stop`. The model proxy
+    // asks again, so the turn gets the next generation's answer.
+    const answer = "The backend uses the beta dist-tag."
+    await withNativeChatFixture(
+      async (f) => {
+        let text = ""
+        const types: string[] = []
+        for await (const chunk of streamTanstackWorkspaceChat({
+          conversationId: f.conversationId,
+          orgId: f.orgId,
+          orgSlug: f.orgSlug,
+          workspaceId: f.workspaceId,
+          desiredUrl: f.directory,
+          desiredSha: f.sha,
+          defaultBranch: "main",
+          writeStatus: "read_only",
+          runId: `${f.conversationId}-lost-generation`,
+          prompt: "Which dist-tag does the backend use?",
+        })) {
+          types.push(chunk.type)
+          if (chunk.type === "TEXT_MESSAGE_CONTENT") text += chunk.delta
+        }
+        expect(text).toBe(answer)
+        expect(types.at(-1)).toBe("RUN_FINISHED")
+        expect(f.modelRequests).toHaveLength(2)
+      },
+      undefined,
+      {
+        replyChunks: (requestNumber) => [
+          bedrockShapeEvent({ content: "", role: "assistant" }),
+          ...Array.from({ length: 12 }, () => bedrockShapeEvent({})),
+          ...(requestNumber === 1
+            ? []
+            : [bedrockShapeEvent({ content: answer })]),
+          bedrockShapeEvent({}, "stop"),
+          bedrockShapeEvent(null),
         ],
       },
     )
@@ -1271,8 +1325,12 @@ it.each([
   async ({ toolCalls }) => {
     // gpt-oss on Bedrock can end a generation with `stop` after hidden
     // reasoning only: the answer has no content delta.
+    let fixture:
+      | { orgId: string; conversationId: string; modelRequests: unknown[] }
+      | undefined
     await withNativeChatFixture(
       async (f) => {
+        fixture = f
         const runId = `${f.conversationId}-empty-answer`
         const chunks: Array<{ type: string; message?: string }> = []
         for await (const chunk of streamTanstackWorkspaceChat({
@@ -1288,7 +1346,9 @@ it.each([
           prompt: "Which dist-tag does the backend use?",
         }))
           chunks.push(chunk as { type: string; message?: string })
-        expect(f.modelRequests).toHaveLength(toolCalls + 1)
+        // The model proxy asks three times for a generation with no output
+        // (CTX-1866).
+        expect(f.modelRequests).toHaveLength(toolCalls + 3)
         expect(chunks.map((chunk) => chunk.type)).not.toContain("RUN_FINISHED")
         const message =
           "The model ended its turn without an answer. Send a message to continue."
@@ -1297,7 +1357,28 @@ it.each([
           await workspaceChatPersistence().stores.runs.get(runId),
         ).toMatchObject({ status: "failed", error: { message } })
       },
-      undefined,
+      // A file of the sandbox changes during the last model call. The
+      // sandbox watcher sees the change before the turn fails, and the chat
+      // engine sends that file event after the RUN_ERROR of the turn.
+      async () => {
+        const f = fixture
+        if (!f || f.modelRequests.length !== toolCalls + 3) return
+        const [instance] = await withOrgDbContext(f.orgId, () =>
+          listSandboxInstances({ conversationId: f.conversationId }),
+        )
+        if (!instance?.providerSandboxId)
+          throw new Error("The folder of the native sandbox is missing")
+        await writeFile(
+          join(instance.providerSandboxId, "late-change.md"),
+          "A change at the end of the turn.\n",
+        )
+        // The watcher of a Linux sandbox looks for changes each 700 ms; the
+        // macOS watcher sees a change at once. The engine gives no signal
+        // when the watcher sees the change, so the test waits for three
+        // polls. A watcher that misses all three makes this run prove
+        // nothing, but it cannot make the test fail.
+        await new Promise((resolve) => setTimeout(resolve, 2_000))
+      },
       {
         reply: "",
         toolCall: (request) =>

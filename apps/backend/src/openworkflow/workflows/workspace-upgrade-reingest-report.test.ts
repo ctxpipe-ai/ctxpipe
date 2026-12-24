@@ -24,7 +24,7 @@ describe("runReport", () => {
             { path: "knowledge/services/a.md", rules: ["suspected_injection"] },
             {
               path: "knowledge/services/b.md",
-              rules: ["human_section", "suspected_injection"],
+              rules: ["content", "suspected_injection"],
             },
           ],
         }),
@@ -33,7 +33,7 @@ describe("runReport", () => {
     ).toEqual({
       status: "partial",
       report: [
-        "2 files were withheld at publish because they failed the patch validator (rules: human_section, suspected_injection).",
+        "2 files were withheld at publish because they failed the patch validator (rules: content, suspected_injection).",
       ],
     })
   })
@@ -43,14 +43,12 @@ describe("runReport", () => {
       runReport(
         completed({
           partial: 1,
-          withheld: [
-            { path: "knowledge/services/a.md", rules: ["human_section"] },
-          ],
+          withheld: [{ path: "knowledge/services/a.md", rules: ["content"] }],
         }),
         "ws_a",
       ).report,
     ).toEqual([
-      "1 file was withheld at publish because it failed the patch validator (rules: human_section).",
+      "1 file was withheld at publish because it failed the patch validator (rules: content).",
     ])
   })
 

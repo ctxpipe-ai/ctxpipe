@@ -87,13 +87,13 @@ async function publish(repoId: string, checkoutKey: string) {
 
 const keysOf = async (repoId: string) =>
   (await server.keys()).filter((key) =>
-    key.startsWith(`prod/v1/${ORG}/${repoId}/`),
+    key.startsWith(`prod/v2/${ORG}/${repoId}/`),
   )
 const checkoutKeysOf = async (repoId: string) =>
   [
     ...new Set(
       (await keysOf(repoId)).map(
-        (key) => key.slice(`prod/v1/${ORG}/${repoId}/`.length).split("/")[0],
+        (key) => key.slice(`prod/v2/${ORG}/${repoId}/`.length).split("/")[0],
       ),
     ),
   ].sort()
@@ -115,8 +115,6 @@ describe("purgeRepositoryFromDisk with a shard store", () => {
     await purgeRepositoryFromDisk({
       orgId: ORG,
       repoId: "repo_p",
-      repoName: "team/app",
-      zoektRepoId: 1,
     })
 
     expect(await keysOf("repo_p")).toEqual([])
@@ -133,8 +131,6 @@ describe("purgeRepositoryFromDisk with a shard store", () => {
       purgeRepositoryFromDisk({
         orgId: ORG,
         repoId: "repo_down",
-        repoName: "team/app",
-        zoektRepoId: 2,
       }),
     ).rejects.toThrow()
 
@@ -151,7 +147,6 @@ describe("deleteCheckoutFromDisk with a shard store", () => {
       orgId: ORG,
       repoId: "repo_gc",
       checkoutKey: revA,
-      zoektRepoId: 3,
     })
 
     expect(await checkoutKeysOf("repo_gc")).toEqual([revB])
@@ -217,7 +212,6 @@ describe("read-only shard store (a preview)", () => {
       orgId: ORG,
       repoId: "repo_ro",
       checkoutKey: revA,
-      zoektRepoId: 4,
     })
     const result = await sweepRepositoryDisk({
       orgId: ORG,
@@ -229,8 +223,6 @@ describe("read-only shard store (a preview)", () => {
     await purgeRepositoryFromDisk({
       orgId: ORG,
       repoId: "repo_ro",
-      repoName: "team/app",
-      zoektRepoId: 4,
     })
 
     expect(await server.keys()).toEqual(before)

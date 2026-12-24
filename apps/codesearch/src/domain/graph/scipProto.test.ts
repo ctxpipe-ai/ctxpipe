@@ -12,10 +12,17 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import {
+  definitionsDocument,
+  emptyOccurrencesDocument,
+} from "../../test/scipFixtures.js"
+import { executeScipGraphQuery } from "./executeGraphPrimitive.js"
+import {
   assertScipIndex,
   decodeScipIndex,
   encodeScipIndex,
   mergeScipShardFiles,
+  prefixScipDocumentPaths,
+  SCIP_LIMITS,
 } from "./scipProto.js"
 
 describe("SCIP protobuf helpers", () => {
@@ -180,6 +187,195 @@ describe("SCIP protobuf helpers", () => {
           (document) => (document as { relativePath: string }).relativePath,
         ),
       ).toEqual(["src/main.ts"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("drops a document with more than one path, so the graph reads only checked paths", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-paths-"))
+    try {
+      const checkoutPath = join(directory, "checkout")
+      await mkdir(join(checkoutPath, "src"), { recursive: true })
+      await mkdir(join(checkoutPath, ".git"))
+      await writeFile(join(checkoutPath, "src", "main.ts"), "export {}\n")
+      // A safe first path, then an unsafe last path, which the decoder keeps.
+      const shardPath = join(directory, "go.scip")
+      await writeFile(
+        shardPath,
+        Buffer.concat([
+          definitionsDocument("src/main.ts", 1),
+          definitionsDocument("src/main.ts", 1, "/etc/passwd"),
+          definitionsDocument("src/main.ts", 1, "../outside/data.ts"),
+          definitionsDocument("src/main.ts", 1, ".git/config"),
+        ]),
+      )
+      const outputPath = join(directory, "index.scip")
+      const filePaths = async (scipIndexPath: string) =>
+        (
+          await executeScipGraphQuery({
+            primitive: "find_symbol",
+            scipIndexPath,
+            repoPath: checkoutPath,
+          })
+        ).results.map((result) => result.file_path)
+
+      const { droppedEntries } = await mergeScipShardFiles(
+        [shardPath],
+        outputPath,
+        { dedupe: false, checkoutPath },
+      )
+
+      expect(droppedEntries).toBe(3)
+      expect(await filePaths(outputPath)).toEqual(["src/main.ts"])
+      // The graph read refuses the same documents in a shard that no merge read.
+      expect(await filePaths(shardPath)).toEqual(["src/main.ts"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("drops a document above the decode budget and keeps the others", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-budget-"))
+    try {
+      const shardPath = join(directory, "go.scip")
+      await writeFile(
+        shardPath,
+        Buffer.concat([
+          definitionsDocument("src/main.ts", 1),
+          // About 154 MB of decode estimate: above the 128 MiB of an entry.
+          emptyOccurrencesDocument("src/large.ts", 600_000),
+        ]),
+      )
+      const outputPath = join(directory, "index.scip")
+
+      const { droppedEntries } = await mergeScipShardFiles(
+        [shardPath],
+        outputPath,
+        { dedupe: false },
+      )
+
+      expect(droppedEntries).toBe(1)
+      expect(
+        decodeScipIndex(await readFile(outputPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["src/main.ts"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("keeps the fields that fit in the read limit of a merged index, in order", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-merged-size-"))
+    try {
+      const shardPaths = [
+        join(directory, "go.scip"),
+        join(directory, "rust.scip"),
+      ]
+      const first = definitionsDocument("cmd/main.go", 2)
+      const second = definitionsDocument("src/lib.rs", 2)
+      await writeFile(shardPaths[0] ?? "", first)
+      await writeFile(shardPaths[1] ?? "", second)
+      const outputPath = join(directory, "index.scip")
+
+      // A read limit that holds one shard, and not both.
+      const { droppedEntries } = await mergeScipShardFiles(
+        shardPaths,
+        outputPath,
+        {
+          dedupe: false,
+          limits: {
+            ...SCIP_LIMITS,
+            fileBytes: first.byteLength + second.byteLength - 1,
+          },
+        },
+      )
+
+      expect(droppedEntries).toBe(1)
+      expect(
+        decodeScipIndex(await readFile(outputPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["cmd/main.go"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("prefixes the path of each kept document, and drops a document with two paths", () => {
+    const prefixed = prefixScipDocumentPaths(
+      Buffer.concat([
+        definitionsDocument("src/lib.rs", 1),
+        definitionsDocument("src/main.rs", 1, "../../etc/passwd"),
+      ]),
+      "crates/core",
+    )
+
+    expect(prefixed.droppedEntries).toBe(1)
+    expect(decodeScipIndex(prefixed.bytes).documents).toEqual([
+      expect.objectContaining({
+        relativePath: "crates/core/src/lib.rs",
+        occurrences: [expect.objectContaining({ range: [0, 4, 20] })],
+      }),
+    ])
+  })
+
+  it("keeps the prefixed documents that fit in the read limit, in order", () => {
+    const shard = Buffer.concat(
+      Array.from({ length: 100 }, (_, at) => definitionsDocument(`${at}`, 0)),
+    )
+    const prefix = "p".repeat(1024)
+    // The input holds 100 short paths; the output holds 9 long ones.
+    const fileBytes = 9 * 1040
+
+    const prefixed = prefixScipDocumentPaths(shard, prefix, {
+      ...SCIP_LIMITS,
+      fileBytes,
+    })
+
+    expect(prefixed.bytes.byteLength).toBeLessThanOrEqual(fileBytes)
+    expect(prefixed.droppedEntries).toBe(91)
+    expect(
+      decodeScipIndex(prefixed.bytes).documents?.map(
+        (document) => (document as { relativePath: string }).relativePath,
+      ),
+    ).toEqual(Array.from({ length: 9 }, (_, at) => `${prefix}/${at}`))
+  })
+
+  it("counts in the budget only the fields that the merge writes, not a duplicate", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-merge-dedupe-"))
+    try {
+      const shared = definitionsDocument("packages/core/a.ts", 2)
+      const own = definitionsDocument("packages/app/b.ts", 2)
+      const shardPaths = [
+        join(directory, "core.scip"),
+        join(directory, "app.scip"),
+      ]
+      await writeFile(shardPaths[0] ?? "", shared)
+      // The second project indexes the project that it references again.
+      await writeFile(shardPaths[1] ?? "", Buffer.concat([shared, own]))
+      const outputPath = join(directory, "index.scip")
+
+      // A read limit that holds each document once.
+      const { droppedEntries } = await mergeScipShardFiles(
+        shardPaths,
+        outputPath,
+        {
+          dedupe: true,
+          limits: {
+            ...SCIP_LIMITS,
+            fileBytes: shared.byteLength + own.byteLength,
+          },
+        },
+      )
+
+      expect(droppedEntries).toBe(0)
+      expect(
+        decodeScipIndex(await readFile(outputPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["packages/core/a.ts", "packages/app/b.ts"])
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

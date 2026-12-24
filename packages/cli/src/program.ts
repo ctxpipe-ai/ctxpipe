@@ -11,6 +11,7 @@ import {
   runMcpDoctor,
 } from "./commands.js"
 import {
+  CLIENTS,
   DEFAULT_BASE_URL,
   MCP_API_KEY_MINT_HINT,
   MCP_AUTH_MODES,
@@ -21,7 +22,8 @@ import {
   runMemoryCaptureFinalize,
   runMemoryCaptureObserve,
   runMemoryCapturePromote,
-  runMemoryCaptureSummary,
+  runMemoryCaptureJudge,
+  runMemoryCaptureDigest,
   runMemoryDoctor,
   runMemoryInit,
   runMemoryStatus,
@@ -108,7 +110,7 @@ Examples (non-interactive):
         )
         .option(
           "--agents <names>",
-          "Comma-separated client ids (cursor, claude, codex, opencode, vscode). Repeatable; merged with --agent and --client.",
+          `Comma-separated client ids (${CLIENTS.join(", ")}). Repeatable; merged with --agent and --client.`,
           collectList,
           [] as string[],
         )
@@ -146,6 +148,14 @@ Examples (non-interactive):
           "--no-memory",
           "Skip local memory setup even if interactive selection would suggest it",
         )
+        .option(
+          "--keep-host-memory",
+          "With --memory: keep Claude Code auto memory and Codex memories on (in this repo, and in your user settings at user or both scope)",
+        )
+        .option(
+          "--keep-claude-instruction-files",
+          "With --memory at user scope: leave the Claude Code setting that loads AGENTS.md beside CLAUDE.md as it is",
+        )
         .addHelpText(
           "after",
           `
@@ -169,6 +179,8 @@ MCP auth:
       json: boolean
       mcp: boolean
       memory?: boolean
+      keepHostMemory?: boolean
+      keepClaudeInstructionFiles?: boolean
       auth?: string
     }
     const agents = [
@@ -186,6 +198,8 @@ MCP auth:
       nonInteractive: resolveNonInteractive(rawOpts),
       mcp: opts.mcp,
       memory: opts.memory,
+      keepHostMemory: opts.keepHostMemory,
+      keepClaudeInstructionFiles: opts.keepClaudeInstructionFiles,
       auth: opts.auth,
     })
   })
@@ -418,6 +432,14 @@ MCP auth:
         "--capture-script <path>",
         "A script of the repository that runs the CLI for the hooks and the capture commands (for example to pin its version); stored in .ctxpipe/config.json",
       )
+      .option(
+        "--keep-host-memory",
+        "Keep Claude Code auto memory and Codex memories on, in this repo and at user or both scope in your user settings (by default init turns them off, so that .ai/memory is the one agent memory)",
+      )
+      .option(
+        "--keep-claude-instruction-files",
+        "At user scope: leave the Claude Code setting that loads AGENTS.md beside CLAUDE.md as it is (by default init sets it in ~/.claude/settings.json)",
+      )
       .option("--dry-run", "Print planned changes without writing files", false)
       .option(
         "--json",
@@ -430,6 +452,8 @@ MCP auth:
       baseUrl: string
       scope?: string
       captureScript?: string
+      keepHostMemory?: boolean
+      keepClaudeInstructionFiles?: boolean
       agents: string[]
       agent: string[]
       client: string[]
@@ -446,6 +470,8 @@ MCP auth:
       org: opts.org,
       scope: opts.scope,
       captureScript: opts.captureScript,
+      keepHostMemory: opts.keepHostMemory,
+      keepClaudeInstructionFiles: opts.keepClaudeInstructionFiles,
       agents,
       dryRun: opts.dryRun,
       json: opts.json,
@@ -456,7 +482,7 @@ MCP auth:
   const capture = memory
     .command("capture")
     .description(
-      "Candidate capture pipeline invoked by host hooks (observe/summary).",
+      "Candidate capture: the host hooks run observe and judge; a person or a scheduled review job runs digest.",
     )
 
   capture
@@ -464,10 +490,7 @@ MCP auth:
     .description(
       "Classify stdin JSON from a host hook and append candidates under .ai/memory/events/ (fail-open).",
     )
-    .requiredOption(
-      "--host <name>",
-      "Host id: cursor | claude | codex | opencode | vscode",
-    )
+    .requiredOption("--host <name>", `Host id: ${CLIENTS.join(" | ")}`)
     .option("--event <type>", "Host event type", "unknown")
     .action(async (rawOpts: Record<string, unknown>) => {
       const opts = rawOpts as { host: string; event: string }
@@ -475,27 +498,46 @@ MCP auth:
     })
 
   capture
-    .command("summary")
+    .command("judge")
     .description(
-      "Print the open memory candidates for a review (does not write durable Markdown).",
+      "Judge the capture events of one Claude Code or Codex session with a small model of the host, after the turn (started detached by the observe hook; fail-open).",
+    )
+    .addOption(
+      new Option("--host <host>", "The host of the session")
+        .choices(["claude", "codex"])
+        .makeOptionMandatory(),
+    )
+    .requiredOption("--session <id>", "The session id of the hook payload")
+    .action(async (rawOpts: Record<string, unknown>) => {
+      const opts = rawOpts as { host: string; session: string }
+      await runMemoryCaptureJudge(opts)
+    })
+
+  capture
+    .command("digest")
+    .description(
+      "Print each open memory candidate as one ready line for an agent's review (does not write durable Markdown).",
     )
     .action(async () => {
-      await runMemoryCaptureSummary()
+      await runMemoryCaptureDigest()
+    })
+
+  capture
+    .command("summary")
+    .description("Print the same digest as `memory capture digest`.")
+    .action(async () => {
+      await runMemoryCaptureDigest()
     })
 
   capture
     .command("finalize")
     .description(
-      "Stop hook: observe stdin JSON, then print {} so that the turn ends.",
+      "Retired Stop hook of an older memory init: prints {} so that the turn ends.",
     )
-    .requiredOption(
-      "--host <name>",
-      "Host id: cursor | claude | codex | opencode | vscode",
-    )
-    .option("--event <type>", "Host event type", "Stop")
-    .action(async (rawOpts: Record<string, unknown>) => {
-      const opts = rawOpts as { host: string; event: string }
-      await runMemoryCaptureFinalize({ host: opts.host, event: opts.event })
+    .option("--host <name>", "Ignored")
+    .option("--event <type>", "Ignored")
+    .action(async () => {
+      await runMemoryCaptureFinalize()
     })
 
   capture
@@ -503,7 +545,7 @@ MCP auth:
     .description(
       "Mark candidate ids as promoted into durable Markdown (open → promoted).",
     )
-    .argument("<ids...>", "Candidate ids from capture summary")
+    .argument("<ids...>", "Candidate ids from capture digest")
     .action(async (ids: string[]) => {
       await runMemoryCapturePromote(ids)
     })
@@ -513,7 +555,7 @@ MCP auth:
     .description(
       "Mark candidate ids as dismissed without promoting (open → dismissed).",
     )
-    .argument("<ids...>", "Candidate ids from capture summary")
+    .argument("<ids...>", "Candidate ids from capture digest")
     .action(async (ids: string[]) => {
       await runMemoryCaptureDismiss(ids)
     })

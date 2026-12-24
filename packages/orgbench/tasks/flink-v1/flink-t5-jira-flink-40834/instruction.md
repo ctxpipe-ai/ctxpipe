@@ -1,0 +1,3 @@
+put_yarn_logs_to_artifacts maps each container file to its artifact path with grep -Eo "container_[0-9_]+/(.*).[a-z]{3}", which turns jobmanager.log.1 into jobmanager.log. When a container log has been rolled, only the file that is copied last ends up in the artifact. This hid the cause of a flaky YARN Kerberos test failure in every uploaded run. Which earlier change caused that later flaky failure, and what was it about?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

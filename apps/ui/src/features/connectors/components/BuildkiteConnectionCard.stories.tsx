@@ -210,9 +210,10 @@ export const Remove = meta.story({
     deleted.mockClear()
     const canvas = within(canvasElement)
     await canvas.findByText("Connected")
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Buildkite connector actions" }),
-    )
+    const actions = canvas.getByRole("button", {
+      name: "Buildkite connector actions",
+    })
+    await userEvent.click(actions)
     const body = within(canvasElement.ownerDocument.body)
     await userEvent.click(
       await body.findByRole("menuitem", { name: "Remove connector" }),
@@ -222,6 +223,9 @@ export const Remove = meta.story({
       within(dialog).getByRole("button", { name: "Remove connector" }),
     )
     await waitFor(() => expect(deleted).toHaveBeenCalledWith(connectionId))
+    // When the dialog closes, the focus goes back to the actions button.
+    await waitFor(() => expect(body.queryByRole("alertdialog")).toBeNull())
+    await waitFor(() => expect(actions).toHaveFocus())
   },
 })
 

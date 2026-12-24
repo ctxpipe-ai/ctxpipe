@@ -107,7 +107,7 @@ export function fileType(path: string): FileType | null {
 }
 
 /** Why a file gives no text. The writer records it on a `failed` document. */
-export type ConversionFailure =
+type ConversionFailure =
   /** A file of more than 64 MiB, or a text of more than 16 MiB. */
   | "too-large"
   /** A PDF of more than 2,000 pages. */
@@ -167,15 +167,21 @@ const outputSchema = z.union([
 ])
 
 /**
- * The CLI: the build of this checkout when it exists (local development and
- * tests), else the copy of the worker image (`Dockerfile.worker`). The path
- * is absolute, because the process gets no PATH.
+ * The CLI: the copy of the worker image (`Dockerfile.worker`) when it exists,
+ * else the build of this checkout (local development and tests). With
+ * neither, the error of the start names the file to build. The path is
+ * absolute, because the process gets no PATH.
  */
 export function converterBinary(): string {
-  const local = fileURLToPath(
-    new URL("../../converter/target/release/ctxpipe-convert", import.meta.url),
-  )
-  return existsSync(local) ? local : "/usr/local/bin/ctxpipe-convert"
+  const image = "/usr/local/bin/ctxpipe-convert"
+  return existsSync(image)
+    ? image
+    : fileURLToPath(
+        new URL(
+          "../../converter/target/release/ctxpipe-convert",
+          import.meta.url,
+        ),
+      )
 }
 
 /**

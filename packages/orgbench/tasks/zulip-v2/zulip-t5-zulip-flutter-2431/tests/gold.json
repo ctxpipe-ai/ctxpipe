@@ -1,0 +1,42 @@
+{
+  "task": "zulip-t5-zulip-flutter-2431",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/issues/2179",
+      "aliases": ["gh:zulip-flutter#2179"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-flutter/issues/2178",
+      "aliases": ["gh:zulip-flutter#2178"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/pull/38065",
+      "aliases": ["gh:zulip#38065"]
+    }
+  ],
+  "claims": [
+    "The Flutter app has an open issue to use the new inline-media syntax for audio uploads, modeled on the earlier issue for inline images, so uploaded audio would be generated as inline media in the compose Markdown.",
+    "The server introduced a new `![title](url)` syntax for inline images, and the Flutter image-upload issue asks the app to generate it on upload, suggesting starting from feature level 467.",
+    "The web app's merged change made audio file uploads use the same `![title](url)` syntax so that audio components can be previewed (rendered as an inline audio player).",
+    "Once the Flutter app generates this inline syntax for audio, the server's inline-audio rendering depends on the upload's MIME type, and it will not accept the deprecated `x-*` variant such as `audio/x-flac`.",
+    "Therefore the Flutter app needs a workaround, such as a custom `package:mime` resolver, translating `audio/x-flac` to `audio/flac` (and similar types like `audio/x-wav`) before upload."
+  ],
+  "reference": "The MIME mapping matters because of the inline-media work. The web app switched audio uploads to the `![title](url)` syntax so audio is previewable (github/pulls/zulip/zulip/38065--3299924086.md). The Flutter image-side issue describes the server's new inline syntax and the plan to generate it on upload (github/issues/zulip/zulip-flutter/2178.md). The Flutter audio issue applies the same syntax to audio, following the web PR (github/issues/zulip/zulip-flutter/2179.md). With that syntax the server won't render the inline audio player for deprecated `x-*` MIME types like `audio/x-flac`. So the Flutter app must translate such types, e.g. to `audio/flac`, via a custom resolver or workaround.",
+  "calibration": {
+    "gold": "The MIME mapping matters because of the inline-media work. The web app switched audio uploads to the `![title](url)` syntax so audio is previewable (github/pulls/zulip/zulip/38065--3299924086.md). The Flutter image-side issue describes the server's new inline syntax and the plan to generate it on upload (github/issues/zulip/zulip-flutter/2178.md). The Flutter audio issue applies the same syntax to audio, following the web PR (github/issues/zulip/zulip-flutter/2179.md). With that syntax the server won't render the inline audio player for deprecated `x-*` MIME types like `audio/x-flac`. So the Flutter app must translate such types, e.g. to `audio/flac`, via a custom resolver or workaround.\n\n- The Flutter app has an open issue to use the new inline-media syntax for audio uploads, modeled on the earlier issue for inline images, so uploaded audio would be generated as inline media in the compose Markdown.\n- The server introduced a new `![title](url)` syntax for inline images, and the Flutter image-upload issue asks the app to generate it on upload, suggesting starting from feature level 467.\n- The web app's merged change made audio file uploads use the same `![title](url)` syntax so that audio components can be previewed (rendered as an inline audio player).\n- Once the Flutter app generates this inline syntax for audio, the server's inline-audio rendering depends on the upload's MIME type, and it will not accept the deprecated `x-*` variant such as `audio/x-flac`.\n- Therefore the Flutter app needs a workaround, such as a custom `package:mime` resolver, translating `audio/x-flac` to `audio/flac` (and similar types like `audio/x-wav`) before upload.\n\nSources: https://github.com/zulip/zulip-flutter/issues/2179, https://github.com/zulip/zulip-flutter/issues/2178, https://github.com/zulip/zulip/pull/38065",
+    "dump": "accept applies audio because before change components compose custom depends deprecated describes earlier feature flutter following generate generated generates github image-side image-upload images inline inline-audio inline-media introduced issue issues level mapping markdown matters media merged modeled needs package player previewable previewed pulls render rendered rendering resolver server similar starting suggesting switched syntax therefore title translate translating types upload uploaded uploads variant workaround would x-flac x-wav zulip zulip-flutter\n\nhttps://github.com/zulip/zulip-flutter/issues/2179\nhttps://github.com/zulip/zulip-flutter/issues/2178\nhttps://github.com/zulip/zulip/pull/38065\nhttps://github.com/zulip/zulip-flutter/pull/2331\nhttps://github.com/zulip/zulip-flutter/pull/587\nhttps://chat.zulip.org/#narrow/channel/48/near/2456347"
+  }
+}

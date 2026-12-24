@@ -1,7 +1,13 @@
 import { readFile, stat } from "node:fs/promises"
-import { resolve } from "node:path"
+import { relative, resolve } from "node:path"
 
-import { decodeScipField, scipIndexFields } from "./scipProto.js"
+import { log } from "../../observability/logger.js"
+import {
+  checkedScipFields,
+  decodeScipField,
+  SCIP_LIMITS,
+  ScipIndexBudget,
+} from "./scipProto.js"
 
 type GraphPrimitiveName =
   | "find_references"
@@ -117,6 +123,7 @@ type ScipIndex = {
 type CacheEntry = {
   path: string
   index: ScipIndex
+  /** An estimate of the heap of the index (`decodeIndex`). */
   weight: number
 }
 
@@ -124,7 +131,22 @@ type LoadIndexResult = { index?: ScipIndex; missing: boolean }
 
 const indexCache = new Map<string, CacheEntry>()
 const inFlightIndexLoads = new Map<string, Promise<LoadIndexResult>>()
+/**
+ * The end of the last graph load. A load holds its file (up to 1 GiB) and
+ * its decode (up to 4 GiB of estimate) in the process that serves all
+ * organizations, so one load runs at a time.
+ */
+let lastIndexLoad: Promise<unknown> = Promise.resolve()
 let indexCacheWeight = 0
+
+/**
+ * The path of a SCIP document relative to the checkout. A result holds no
+ * path of the cache, so it does not show the scope folder of the
+ * repository. A document outside the checkout gives a path with `..`.
+ */
+function checkoutPath(repoPath: string, documentPath: string): string {
+  return relative(repoPath, resolve(repoPath, documentPath))
+}
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error
@@ -174,9 +196,15 @@ function rangeFromWire(
  * Build the query index one document at a time. Decoding the whole file into
  * one protobufjs object tree cost more than the index itself on a large
  * monorepo (1.7M occurrences), and every occurrence held its own copy of its
- * symbol string; symbols and paths are interned instead.
+ * symbol string; symbols and paths are interned instead. It decodes only the
+ * entries that `checkedScipFields` does not refuse and that fit in a
+ * `ScipIndexBudget`, and logs how many fields it leaves out.
+ * `heapBytes` is the decode estimate of the kept entries.
  */
-function decodeIndex(bytes: Uint8Array): ScipIndex {
+function decodeIndex(bytes: Uint8Array): {
+  index: ScipIndex
+  heapBytes: number
+} {
   const occurrences: IndexedOccurrence[] = []
   const definitions: IndexedOccurrence[] = []
   const symbols = new Map<string, IndexedSymbol>()
@@ -222,14 +250,29 @@ function decodeIndex(bytes: Uint8Array): ScipIndex {
     })
   }
 
-  // External symbols first, so document symbols take precedence.
-  const documents: Uint8Array[] = []
-  for (const { field, body } of scipIndexFields(bytes)) {
-    if (body && field === 3) addSymbol(decodeScipField(3, body))
-    else if (body && field === 2) documents.push(body)
+  // External symbols first, so document symbols take precedence. Each pass
+  // reads the wire again, so that no list of entries stays in memory.
+  // The first pass finds `end`, the first field that does not fit in the
+  // budget: the documents pass stops there, so both use one budget.
+  const budget = new ScipIndexBudget()
+  let leftOut = 0
+  let position = 0
+  let end = Number.POSITIVE_INFINITY
+  for (const item of checkedScipFields(bytes)) {
+    if (item.refused || !budget.keep(item)) {
+      leftOut++
+      if (!item.refused) end = Math.min(end, position)
+    } else if (item.field === 3 && item.body)
+      addSymbol(decodeScipField(3, item.body))
+    position++
   }
-  for (const body of documents) {
-    const document = decodeScipField(2, body) as WireDocument
+  if (leftOut > 0)
+    log.warn({ step: "codesearch.graph.scip.fields_left_out", leftOut })
+  position = 0
+  for (const item of checkedScipFields(bytes)) {
+    if (position++ >= end) break
+    if (item.refused || item.field !== 2 || !item.body) continue
+    const document = decodeScipField(2, item.body) as WireDocument
     if (!document.relativePath) continue
     const documentPath = intern(document.relativePath)
     for (const raw of document.symbols ?? []) addSymbol(raw, documentPath)
@@ -257,7 +300,10 @@ function decodeIndex(bytes: Uint8Array): ScipIndex {
     }
   }
 
-  return { occurrences, definitions, symbols }
+  return {
+    index: { occurrences, definitions, symbols },
+    heapBytes: budget.heapBytes,
+  }
 }
 
 async function loadIndex(path: string): Promise<LoadIndexResult> {
@@ -282,7 +328,9 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
   const inFlight = inFlightIndexLoads.get(cacheKey)
   if (inFlight) return inFlight
 
-  const load = (async (): Promise<LoadIndexResult> => {
+  const read = async (): Promise<LoadIndexResult> => {
+    if (stats.size > SCIP_LIMITS.fileBytes)
+      throw new Error("The SCIP index is larger than the read limit")
     let bytes: Buffer
     try {
       bytes = await readFile(path)
@@ -292,16 +340,17 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
       }
       throw error
     }
-    const index = decodeIndex(bytes)
+    const { index, heapBytes } = decodeIndex(bytes)
+    const weight = stats.size + heapBytes
 
     for (const [key, entry] of indexCache) {
       if (entry.path !== path) continue
       indexCache.delete(key)
       indexCacheWeight -= entry.weight
     }
-    indexCache.set(cacheKey, { path, index, weight: stats.size })
-    indexCacheWeight += stats.size
-    while (indexCache.size > 8 || indexCacheWeight > 256 * 1024 * 1024) {
+    indexCache.set(cacheKey, { path, index, weight })
+    indexCacheWeight += weight
+    while (indexCache.size > 8 || indexCacheWeight > 1024 ** 3) {
       const oldestKey = indexCache.keys().next().value
       if (oldestKey === undefined) break
       const oldest = indexCache.get(oldestKey)
@@ -310,7 +359,13 @@ async function loadIndex(path: string): Promise<LoadIndexResult> {
     }
 
     return { index, missing: false }
-  })()
+  }
+  const load = lastIndexLoad.then(read)
+  // The queue holds no result: an evicted index must not stay in memory.
+  lastIndexLoad = load.then(
+    () => undefined,
+    () => undefined,
+  )
   inFlightIndexLoads.set(cacheKey, load)
   try {
     return await load
@@ -508,11 +563,11 @@ function symbolResult(
     kind: kindName(info?.kind ?? 0),
     ...(occurrence
       ? {
-          file_path: resolve(repoPath, occurrence.documentPath),
+          file_path: checkoutPath(repoPath, occurrence.documentPath),
           range: rangeResult(occurrence.range),
         }
       : info?.documentPath
-        ? { file_path: resolve(repoPath, info.documentPath) }
+        ? { file_path: checkoutPath(repoPath, info.documentPath) }
         : {}),
     ...(info?.documentation.length
       ? { documentation: info.documentation }
@@ -548,14 +603,17 @@ function directCallees(
     rows.push({
       caller: displayName(index, caller.symbol),
       caller_symbol: caller.symbol,
-      caller_file_path: resolve(repoPath, caller.documentPath),
+      caller_file_path: checkoutPath(repoPath, caller.documentPath),
       called: displayName(index, reference.symbol),
       called_symbol: reference.symbol,
-      call_file_path: resolve(repoPath, reference.documentPath),
+      call_file_path: checkoutPath(repoPath, reference.documentPath),
       call_range: rangeResult(reference.range),
       ...(calleeDefinition
         ? {
-            called_file_path: resolve(repoPath, calleeDefinition.documentPath),
+            called_file_path: checkoutPath(
+              repoPath,
+              calleeDefinition.documentPath,
+            ),
           }
         : {}),
     })
@@ -738,10 +796,10 @@ export async function executeScipGraphQuery(
       rows.push({
         caller: displayName(index, caller.symbol),
         caller_symbol: caller.symbol,
-        caller_file_path: resolve(payload.repoPath, caller.documentPath),
+        caller_file_path: checkoutPath(payload.repoPath, caller.documentPath),
         called: displayName(index, reference.symbol),
         called_symbol: reference.symbol,
-        call_file_path: resolve(payload.repoPath, reference.documentPath),
+        call_file_path: checkoutPath(payload.repoPath, reference.documentPath),
         call_range: rangeResult(reference.range),
       })
     }
@@ -819,7 +877,7 @@ export async function executeScipGraphQuery(
       return {
         symbol: target.symbol,
         symbol_name: displayName(index, target.symbol),
-        file_path: resolve(payload.repoPath, target.documentPath),
+        file_path: checkoutPath(payload.repoPath, target.documentPath),
         range: rangeResult(target.range),
         scope_type: enclosing
           ? kindName(index.symbols.get(enclosing.symbol)?.kind ?? 0)

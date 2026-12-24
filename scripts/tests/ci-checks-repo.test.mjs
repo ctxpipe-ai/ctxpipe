@@ -7,7 +7,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -26,6 +25,7 @@ import { listProjects, projectCommands } from "../checks/projects.mjs"
 import { laneRunnerInputs, runnerFiles } from "../checks/runner-inputs.mjs"
 import { runsInOf } from "../checks/shard.mjs"
 import { uiBundledImports } from "../checks/ui-bundled-imports.mjs"
+import { uncoveredSources } from "../ci/deploy-images.mjs"
 import { vitestCommand } from "../ci/vitest-launch.mjs"
 
 // The tests of the check manifest and runner that read the whole repository:
@@ -111,6 +111,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     "cli",
     "aws-cdk",
     "visual-review",
+    "orgbench",
   ]) {
     const inventory = node([
       join(root, "scripts/ci/test-suite.mjs"),
@@ -145,11 +146,20 @@ test("the manifest matches its schema and lists each check of each family", asyn
       assert.ok(
         (rust &&
           /(^|\/)(\.cargo\/\*\*|Cargo\.toml|Cargo\.lock)$/.test(input)) ||
+          // Also an ignore file of one Dockerfile, which BuildKit reads when
+          // someone adds it.
+          input === `${check.file}.dockerignore` ||
           existsSync(join(root, input.replace(/\/\*\*$/, ""))),
         `${check.lane}: ${input}`,
       )
     for (const name of check.prerequisites ?? [])
       assert.ok(prerequisites[name], `${check.id}: prerequisite ${name}`)
+    // Built once, before the shards (prerequisites/converter.mjs).
+    if (
+      check.family === "vitest" &&
+      ["backend", "contracts"].includes(check.lane)
+    )
+      assert.ok(check.prerequisites.includes("converter"), check.id)
   }
   // Each family lists itself; each project of projects.json has a typecheck.
   const count = (family, lane) =>
@@ -170,7 +180,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     )
   assert.equal(count("lint"), 3)
   assert.ok(count("policy") >= 8)
-  assert.equal(count("vitest", "latency"), 1)
+  assert.equal(count("vitest", "latency"), 2)
   assert.equal(count("vitest", "upgrade"), 1)
   assert.ok(count("storybook", "required") > 0)
   assert.ok(count("storybook", "plays") > 0)
@@ -194,9 +204,17 @@ test("the manifest matches its schema and lists each check of each family", asyn
       check.lane === "visual",
       `${check.id}: selectAll`,
     )
+  // Only the CI job upgrade-from-previous-release makes the checkout of the
+  // previous release, so a host leaves the upgrade check to CI.
+  for (const check of manifest.checks)
+    assert.equal(
+      check.ciOnly ?? false,
+      check.lane === "upgrade",
+      `${check.id}: ciOnly`,
+    )
   // An expensive check states its intent in under about 40 words. A check
   // that calls a model or a wall clock is stochastic; a check that reads
-  // remote state or base images by tag is not cacheable.
+  // remote state is not cacheable.
   for (const check of manifest.checks) {
     const expensive =
       check.lane === "required" ||
@@ -216,9 +234,10 @@ test("the manifest matches its schema and lists each check of each family", asyn
       check.lane === "latency" || check.family === "eval",
       check.id,
     )
+    // release-assets-age reads the current release assets of GitHub.
     assert.equal(
       check.cacheable ?? true,
-      !check.lane.startsWith("image-"),
+      check.lane !== "release-assets-age",
       check.id,
     )
   }
@@ -404,12 +423,18 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
   const { checks } = JSON.parse(result.stdout)
-  // The checks with the path guard: the only eval check, and the release
-  // test on AWS, which only the changelog of a release selects.
+  // The checks with the path guard: the only eval check, the release test
+  // on AWS, which only the changelog of a release selects, the pyrefly
+  // accuracy harness, which needs Docker and large checkouts on a host,
+  // the parity harness of scip-tsrs, which only the indexer and its
+  // harness select, and the Codex judge canary, which needs a Codex login.
   const guarded = checks.filter((check) => check.selectBy)
   assert.deepEqual(guarded.map(({ id }) => id).sort(), [
+    "build:codex-judge-canary:packages/cli/test/memory/judge-codex.canary.ts",
+    "build:pyrefly-accuracy:apps/codesearch/src/scipAccuracy/harness.ts",
+    "build:scip-tsrs-parity:packages/scip-tsrs/bench/run.sh",
     "build:selfhost-release:packages/aws-cdk/CHANGELOG.md",
-    "eval:bench:apps/backend/evals/bench/tiers.json#smoke",
+    "eval:bench:packages/orgbench/runner/tiers.json#smoke",
   ])
   const evals = checks.filter((check) => check.family === "eval")
   assert.deepEqual(
@@ -427,7 +452,7 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
       "ls-files",
       "apps/backend/src/mcp",
       "plugins/ctxpipe",
-      "apps/backend/evals/bench",
+      "packages/orgbench/runner",
     ],
     { cwd: root, encoding: "utf8" },
   )
@@ -459,11 +484,11 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   // No other change selects it: a test of a tool, the transport, the bench
   // harness and its tiers, the plugin config, a backend service.
   for (const path of [
-    "apps/backend/src/mcp/tools/get-related.test.ts",
-    "apps/backend/src/mcp/tools/get-related.latency.ts",
+    "apps/backend/src/mcp/tools/follow-links.test.ts",
+    "apps/backend/src/mcp/tools/follow-links.latency.ts",
     "apps/backend/src/mcp/transport.ts",
-    "apps/backend/evals/bench/run.py",
-    "apps/backend/evals/bench/tiers.json",
+    "packages/orgbench/runner/run.py",
+    "packages/orgbench/runner/tiers.json",
     "plugins/ctxpipe/.mcp.json",
     "apps/backend/src/server.ts",
     "scripts/checks/evals.mjs",
@@ -533,7 +558,11 @@ case "$*" in
 esac
 `,
   curl: `#!/bin/sh
-[ -f "$HOME/backend-up" ]
+case "$*" in
+  # ClickHouse of the stack: the copy of a knowledge plane (stack.sh).
+  *127.0.0.1:8660*) echo "$*" >> "$HOME/clickhouse.log" ;;
+  *) [ -f "$HOME/backend-up" ] ;;
+esac
 `,
   cargo: `#!/bin/sh
 echo "$PWD $*" >> "$HOME/cargo.log"
@@ -561,7 +590,7 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
   // The bench stack holds the twin of the smoke tier, the org key of its
   // volume, and the code index of its volumes (stack.sh up wrote this state).
   const twin = JSON.parse(
-    readFileSync(join(root, "apps/backend/evals/bench/arms.json"), "utf8"),
+    readFileSync(join(root, "packages/orgbench/runner/arms.json"), "utf8"),
   ).twins["zulip-v2"]
   mkdirSync(join(bench, "stack"), { recursive: true })
   writeFileSync(join(home, "stack-sha"), `${twin.workspaceSha}\n`)
@@ -569,16 +598,36 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     join(bench, "stack", "state"),
     `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1 volume-1\nkey=${twin.ctxOrg} volume-1\nindexed=${twin.ctxOrg} volume-1 volume-1 volume-1\n`,
   )
-  // The Harbor environment of the host: a Python 3.11 or newer, and the
-  // stand-in harbor next to it (run.py starts the harbor of its Python).
-  const bin = join(bench, "venv", "bin")
-  mkdirSync(bin, { recursive: true })
-  const python = spawnSync(
-    "python3",
-    ["-c", "import sys; print(sys.executable)"],
-    { encoding: "utf8" },
+  // The Harbor environment of the host: a venv of a Python 3.11 or newer,
+  // like the uv venv that evals.mjs makes on a host, and the stand-in harbor
+  // in it. run.py starts the
+  // harbor next to sys.executable. Only a venv keeps sys.executable in its
+  // bin folder: a framework Python (Homebrew) resolves a bare link to its
+  // own folder.
+  const venv = join(bench, "venv")
+  const made = spawnSync("python3", ["-m", "venv", "--without-pip", venv], {
+    encoding: "utf8",
+  })
+  assert.equal(made.status, 0, made.stderr)
+  const bin = join(venv, "bin")
+  const python = join(bin, "python")
+  // The corpus view of the twin (corpus.py): the CTX arm mounts the
+  // checkouts of each question from it, so the smoke tier fetches no
+  // repository.
+  const view = spawnSync(
+    python,
+    [
+      "-c",
+      "import json, corpus; print(corpus.view_of(json.load(open('arms.json'))['twins']['zulip-v2'])[0])",
+    ],
+    {
+      cwd: join(root, "packages/orgbench/runner"),
+      encoding: "utf8",
+      env: { ...process.env, HOME: home },
+    },
   ).stdout.trim()
-  symlinkSync(python, join(bin, "python"))
+  assert.match(view, /\/corpus\/views\/r\d+-[0-9a-f]{16}$/)
+  mkdirSync(view, { recursive: true })
   writeFileSync(join(bin, "harbor"), standInHarbor, { mode: 0o755 })
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -595,7 +644,7 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
       {
         cwd: root,
         encoding: "utf8",
-        input: "eval:bench:apps/backend/evals/bench/tiers.json#smoke\n",
+        input: "eval:bench:packages/orgbench/runner/tiers.json#smoke\n",
         env: {
           ...env,
           HOME: home,
@@ -737,7 +786,14 @@ test("the manifest marks exactly the platform-independent checks portable", () =
   assert.deepEqual(
     notPortable,
     [
-      "build:image",
+      // The Codex judge canary runs the codex of the host.
+      "build:codex",
+      // The pyrefly accuracy harness measures memory and time in a container
+      // of the host.
+      "build:pyrefly",
+      // The parity harness of scip-tsrs runs Linux containers of the CPU of
+      // the host.
+      "build:scip",
       // Cargo builds native code for the host.
       "cargo:test",
       // The files of the denylist: one contracts file, and the backend
@@ -754,6 +810,7 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     "vitest:cli",
     "vitest:aws-cdk",
     "vitest:visual-review",
+    "vitest:orgbench",
     "storybook:required",
     "storybook:plays",
     "storybook:visual",
@@ -1468,8 +1525,12 @@ test("the runner inputs of a check of a selectAll lane are its runner files and 
   // A selector keeps a screenshot check (`selectAll`) only when an input
   // other than a runner input reached it. The factory reads the lane inputs
   // from one check of each lane name, and it treats a runner file that
-  // another input also matches as a normal lane input.
+  // another input also matches as a normal lane input. A prerequisite module
+  // is a runner file of gate.mjs, but no runner input: a screenshot check
+  // keeps a change to its own prerequisite (visual-container,
+  // storybook-build).
   const isRunnerFile = (path) =>
+    !path.startsWith("scripts/checks/prerequisites/") &&
     decideMode({
       config: {
         mode: "gate",
@@ -1626,13 +1687,14 @@ test("the manifest lists a build check for each production image and package of 
   assert.ok(job("packages").includes("pnpm --reporter=silent checks:run"))
   const expected = {
     "build:image-backend:apps/backend/Dockerfile": [
-      "apps/backend/**",
+      "apps/backend/src/**",
+      "apps/backend/migrations/**",
       "shared/**",
       "patches/**",
       ".dockerignore",
     ],
     "build:image-worker:apps/backend/Dockerfile.worker": [
-      "apps/backend/**",
+      "apps/backend/src/**",
       "shared/**",
     ],
     "build:image-ui:apps/ui/Dockerfile": [
@@ -1640,7 +1702,7 @@ test("the manifest lists a build check for each production image and package of 
       "apps/backend/package.json",
     ],
     "build:image-codesearch:apps/codesearch/Dockerfile": [
-      "apps/codesearch/**",
+      "apps/codesearch/src/**",
       "shared/**",
     ],
     "build:image-docs:apps/docs/Dockerfile": ["apps/docs/**"],
@@ -1671,9 +1733,14 @@ test("the manifest lists a build check for each production image and package of 
       assert.ok(check.inputs.includes(input), `${id} lacks input ${input}`)
     assert.ok(check.intent, id)
     const image = check.lane.startsWith("image-")
-    // An image pulls base images by tag, so a result cache never reuses it;
-    // a package build is a function of its inputs.
-    assert.equal(check.cacheable ?? true, !image, id)
+    // A pass of an agent host counts in CI: a key holds the platform that the
+    // image builds for, not the OS of the host.
+    assert.equal(check.portable, true, id)
+    assert.deepEqual(
+      check.programs ?? [],
+      image ? ["container-platform"] : [],
+      id,
+    )
     assert.deepEqual(runsInOf(id), {
       job: image ? "production-builds" : "packages",
     })
@@ -1704,6 +1771,15 @@ test("the UI image selects on the backend files that the UI build bundles, not o
   const selects = (path) => ui.inputs.some((input) => matchesInput(input, path))
   for (const file of [...uiBundledImports(), "apps/backend/package.json"])
     assert.ok(ui.inputs.includes(file), file)
+  // The stage `ui-imports` copies two directories whole, and gives the build
+  // only the files above. The inputs cover each other path that is copied.
+  assert.deepEqual(
+    uncoveredSources(root, {
+      dockerfile: ui.file,
+      inputs: ui.inputs.map((input) => input.replace(/\/\*\*$/, "")),
+    }).sort(),
+    ["apps/backend/src", "shared"],
+  )
   // apps/ui/src/components/onboarding/org-name.ts imports it as a value.
   assert.ok(selects("apps/backend/src/domain/workspaces/slug.ts"))
   // No UI file imports it, but sources-file.ts and providers/git.ts, which
@@ -1955,4 +2031,104 @@ test("a planned job traces its checks when TRACE names a folder", () => {
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+// The order in which the runner starts and ends the commands of the checks,
+// with stand-ins of `pnpm`, `docker` and `bash` (the codesearch lane starts
+// `bash run-vitest-docker.sh`) first on PATH. Each stand-in writes
+// "start <command>" to one log, and "end <command>" when it ends. With
+// `together`, a stand-in (not the package build) ends only when that many
+// commands started since the last end before its own start, or after 20
+// seconds, so the order of the
+// lines shows which commands ran at the same time and does not depend on how
+// fast the host is. The stand-ins write no result, so a check of the
+// codesearch lane does not pass.
+function commandOrder(ids, env, together) {
+  const directory = mkdtempSync(join(tmpdir(), "ctxpipe-order-"))
+  try {
+    const bin = join(directory, "bin")
+    mkdirSync(bin)
+    const log = join(directory, "order.log")
+    const wait = together
+      ? `[ "$1" = --filter ] || for _ in $(seq 200); do
+  [ $(( $(grep -c '^start' "${log}") - ended )) -ge ${together} ] && break
+  sleep 0.1
+done`
+      : ""
+    for (const name of ["pnpm", "docker", "bash"])
+      writeFileSync(
+        join(bin, name),
+        `#!/bin/sh
+[ "$1" = info ] && exit 0
+ended=$(grep -c '^end' "${log}" 2>/dev/null)
+echo "start ${name} \${1##*/}" >> "${log}"
+${wait}
+echo "end ${name} \${1##*/}" >> "${log}"
+`,
+        { mode: 0o755 },
+      )
+    const result = spawnSync(
+      process.execPath,
+      [join(root, "scripts/checks/run.mjs"), "--logs", join(directory, "logs")],
+      {
+        cwd: root,
+        encoding: "utf8",
+        input: `${ids.join("\n")}\n`,
+        env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+      },
+    )
+    assert.ok(existsSync(log), result.stdout + result.stderr)
+    return readFileSync(log, "utf8").trim().split("\n")
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+// The Vitest lane comes before the image build: a runner that waits on its
+// command in a blocking call would hold back the families after it.
+const orderIds = [
+  "build:package-cli:packages/cli/package.json",
+  "vitest:codesearch:apps/codesearch/src/auth/jwt.test.ts",
+  "build:image-backend:apps/backend/Dockerfile",
+  "lint:oxlint:.oxlintrc.json",
+  "lint:format:.oxfmtrc.json",
+]
+
+test("with a host cap of workers, the runner runs a package build alone, then the checks of the other families together", () => {
+  // factory check sets VITEST_MAX_WORKERS to the CPUs of a host slot. A
+  // package build writes its output into the checkout, so no other check
+  // runs beside it.
+  const order = commandOrder(
+    orderIds,
+    { ...process.env, VITEST_MAX_WORKERS: "4" },
+    4,
+  )
+  assert.deepEqual(
+    order.slice(0, 2),
+    ["start pnpm --filter", "end pnpm --filter"],
+    order.join("\n"),
+  )
+  assert.deepEqual(
+    order.slice(2, 6).sort(),
+    [
+      "start bash run-vitest-docker.sh",
+      "start docker buildx",
+      "start pnpm format:check",
+      "start pnpm lint",
+    ],
+    order.join("\n"),
+  )
+  assert.equal(order.length, 10)
+})
+
+test("without a host cap of workers, as in CI, the runner runs one check at a time", () => {
+  const { VITEST_MAX_WORKERS: _cap, ...env } = process.env
+  const order = commandOrder(orderIds, env, 0)
+  assert.equal(order.length, 10)
+  for (let index = 0; index < order.length; index += 2)
+    assert.equal(
+      order[index + 1],
+      order[index].replace("start", "end"),
+      order.join("\n"),
+    )
 })

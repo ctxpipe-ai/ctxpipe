@@ -80,11 +80,11 @@
     "src/domain/workspaces/workspace-sandbox-base-native.contract.test.ts",
     "src/domain/workspaces/workspace-chat-run-capability-native.contract.test.ts",
     "src/domain/workspaces/agent-vault-native.contract.test.ts",
+    "src/domain/workspaces/nitro-turn-vault-native.contract.test.ts",
     "src/domain/workspaces/agent-vault-auth-gate.contract.test.ts",
-    "src/domain/workspaces/agent-vault-session-expiry.contract.test.ts",
+    "src/domain/workspaces/agent-vault-proxy-token.contract.test.ts",
     "src/domain/workspaces/ingest-sandbox-egress-native.contract.test.ts",
     "src/domain/workspaces/sandbox-dind-egress-native.contract.test.ts",
-    "src/domain/workspaces/sandbox-host-network.contract.test.ts",
     "src/domain/workspaces/sandbox-replica-native.contract.test.ts",
     "src/domain/workspaces/workspace-chat-prepare-native.contract.test.ts",
     "src/domain/workspaces/native-https-git-github-auth.contract.test.ts"
@@ -118,6 +118,9 @@
     "src/test/docker-outside-msw.test.ts",
     "src/db/copy-database.contract.test.ts",
     "src/config/deploy-env.contract.test.ts",
-    "src/test/test-containers.contract.test.ts"
+    "src/test/test-containers.contract.test.ts",
+    "src/domain/workspaces/hosted-size-cap-native.contract.test.ts",
+    "src/domain/workspaces/nitro-channel-credential-native.contract.test.ts",
+    "src/domain/workspaces/nitro-channel-native.contract.test.ts"
   ]
 }

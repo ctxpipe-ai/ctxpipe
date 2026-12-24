@@ -3,7 +3,7 @@
 
 import { type Command, type CommanderError, Option } from "commander"
 
-import { sizes } from "./app-config.js"
+import { decisionProviders, sizes } from "./app-config.js"
 import type { DeployFlags } from "./deploy.js"
 import { addDoctorCommand } from "./doctor/command.js"
 import type { InitFlags } from "./init.js"
@@ -81,7 +81,21 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
     )
     .option(
       "--allowed-cidrs <list>",
-      "IPv4 CIDRs that the load balancer admits, separated by commas; the word cloudflare gives the Cloudflare IPv4 ranges, which each Cloudflare account shares, so they do not prove that a request came through your zone (default: all)",
+      "IPv4 CIDRs that the load balancer admits, separated by commas (default: all). With --vpc-id, include the public address of the NAT gateway of each private subnet of the stack: ingestion needs it",
+    )
+    .addOption(
+      new Option(
+        "--decision-provider <provider>",
+        "Provider of the decision model of the knowledge plane (required; no default)",
+      ).choices(decisionProviders),
+    )
+    .option(
+      "--decision-model <id>",
+      "Decision model ID (default: the default model of the provider)",
+    )
+    .option(
+      "--decision-base-url <url>",
+      "Base URL of the decision model, for example of an OpenAI-compatible server",
     )
     .option("--json", "Print one JSON result object on stdout", false)
     .action(async (opts: InitFlags & { json: boolean }) => {

@@ -1,0 +1,95 @@
+{
+  "task": "flink-t5-jira-flink-41468",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958318",
+      "aliases": [
+        "wiki:421958318",
+        "wiki-title:FLIP-578: In-place Table to Materialized Table conversion"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/4qt89030x5fxm69yzjf93h91j428cqxo",
+      "aliases": [
+        "mail:4qt89030x5fxm69yzjf93h91j428cqxo",
+        "mail:zhfxhy905nk3pkt69qbtos8pkotd85l6",
+        "mail:m1r23dskdzx90rnnh625cgqcpc1tdx53",
+        "mail:dl075v3b5dv0cxlokzpmtx1v4zn9c7bb",
+        "mail:24098y32ohpq913cmdks8fbprckxs3j0",
+        "mail:hgv342lvmvrmlkggwxsbpbj5ho7kn8bt",
+        "mail:j1y67y8bgtx941dytb7hszr8cl04gr0f",
+        "mail-ts:1778669828000000"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=383191507",
+      "aliases": [
+        "wiki:383191507",
+        "wiki-title:FLIP-546: Introduce CREATE OR ALTER for Materialized Tables"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760393",
+      "aliases": [
+        "wiki:334760393",
+        "wiki-title:FLIP-492: Support Query Modifications for Materialized Tables"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The in-place conversion of a regular table into a materialized table was proposed as a design that preserves the table's identity and storage, and its status is Accepted for release 2.4.",
+    "The converter previously rejected the TABLE case with the error that the table is not a materialized table; the design relaxes that check behind an opt-in option, table.materialized-table.conversion-from-table.enabled, which defaults to false.",
+    "The discussion thread says that validation for the conversion reuses the existing ALTER MATERIALIZED TABLE machinery (schema reconciliation, options merge, freshness/refresh-mode), and a new Catalog method convertTableToMaterializedTable(...) throws UnsupportedOperationException by default.",
+    "The conversion is built on CREATE OR ALTER MATERIALIZED TABLE, which is an idempotent wrapper around the existing CREATE and ALTER logic and was introduced for declarative, automated deployments.",
+    "The conversion inherits query evolution from the earlier work on query modifications for materialized tables, where ALTER ... AS adjusts the table schema and creates a new refresh task."
+  ],
+  "reference": "The in-place conversion was designed as an opt-in feature (default false) that keeps the table's identity and storage, and the converter's old rejection of regular tables is relaxed behind that option (confluence/FLINK/page--65145551/flip-578-in-place-table-to-materialized-table-conversion--421958318.md). In the discussion, the author said the conversion reuses the ALTER MATERIALIZED TABLE validation (schema reconciliation, options merge, freshness/refresh-mode), adds a Catalog method that throws UnsupportedOperationException by default, and inherits CREATE OR ALTER and query evolution (slack/channels/flink-dev--C538F125044/threads/2026/05/1778669828.000000/thread.md). CREATE OR ALTER is an idempotent wrapper over CREATE and ALTER (confluence/FLINK/page--65145551/flip-546-introduce-create-or-alter-for-materialized-tables--383191507.md), and query modification via ALTER adjusts the schema and creates a new refresh task (confluence/FLINK/page--65145551/flip-492-support-query-modifications-for-materialized-tables--334760393.md). Because validation was reused from this ALTER path, the partition keys of the old table were not carried over, which is what the bug report shows.",
+  "calibration": {
+    "gold": "The in-place conversion was designed as an opt-in feature (default false) that keeps the table's identity and storage, and the converter's old rejection of regular tables is relaxed behind that option (confluence/FLINK/page--65145551/flip-578-in-place-table-to-materialized-table-conversion--421958318.md). In the discussion, the author said the conversion reuses the ALTER MATERIALIZED TABLE validation (schema reconciliation, options merge, freshness/refresh-mode), adds a Catalog method that throws UnsupportedOperationException by default, and inherits CREATE OR ALTER and query evolution (slack/channels/flink-dev--C538F125044/threads/2026/05/1778669828.000000/thread.md). CREATE OR ALTER is an idempotent wrapper over CREATE and ALTER (confluence/FLINK/page--65145551/flip-546-introduce-create-or-alter-for-materialized-tables--383191507.md), and query modification via ALTER adjusts the schema and creates a new refresh task (confluence/FLINK/page--65145551/flip-492-support-query-modifications-for-materialized-tables--334760393.md). Because validation was reused from this ALTER path, the partition keys of the old table were not carried over, which is what the bug report shows.\n\n- The in-place conversion of a regular table into a materialized table was proposed as a design that preserves the table's identity and storage, and its status is Accepted for release 2.4.\n- The converter previously rejected the TABLE case with the error that the table is not a materialized table; the design relaxes that check behind an opt-in option, table.materialized-table.conversion-from-table.enabled, which defaults to false.\n- The discussion thread says that validation for the conversion reuses the existing ALTER MATERIALIZED TABLE machinery (schema reconciliation, options merge, freshness/refresh-mode), and a new Catalog method convertTableToMaterializedTable(...) throws UnsupportedOperationException by default.\n- The conversion is built on CREATE OR ALTER MATERIALIZED TABLE, which is an idempotent wrapper around the existing CREATE and ALTER logic and was introduced for declarative, automated deployments.\n- The conversion inherits query evolution from the earlier work on query modifications for materialized tables, where ALTER ... AS adjusts the table schema and creates a new refresh task.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958318, https://lists.apache.org/thread/4qt89030x5fxm69yzjf93h91j428cqxo, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=383191507, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760393",
+    "dump": "accepted adjusts alter around author automated because behind built carried catalog channels check confluence conversion conversion-from-table converter converttabletomaterializedtable create creates declarative default defaults deployments design designed discussion earlier enabled error evolution existing false feature flink flink-dev--c538f125044 flip-492-support-query-modifications-for-materialized-tables--334760393 flip-546-introduce-create-or-alter-for-materialized-tables--383191507 flip-578-in-place-table-to-materialized-table-conversion--421958318 freshness idempotent identity in-place inherits introduced keeps logic machinery materialized materialized-table merge method modification modifications opt-in option options page--65145551 partition preserves previously proposed query reconciliation refresh refresh-mode regular rejected rejection relaxed relaxes release report reused reuses schema shows slack status storage table tables thread threads throws unsupportedoperationexception validation where which wrapper\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958318\nhttps://lists.apache.org/thread/4qt89030x5fxm69yzjf93h91j428cqxo\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=383191507\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760393\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=421958318\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=148639969\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=294816797\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=353601981"
+  }
+}

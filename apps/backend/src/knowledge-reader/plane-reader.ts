@@ -22,6 +22,7 @@ import {
   workspaceGraphFromSignals,
 } from "../domain/workspaces/workspace-graph.js"
 import {
+  type ChunkLines,
   createKnowledgeStore,
   type DocumentRef,
   documentId,
@@ -45,16 +46,18 @@ import {
   readDisagreements,
 } from "../retrieval/jev/disagreement.js"
 import { BudgetSpentError } from "./failure.js"
-import type {
-  ExpandRequest,
-  ExpandedEdge,
-  ExpandedNode,
-  GraphExpansion,
-  KnowledgeHit,
-  RelatedRequest,
-  SearchRequest,
-  SearchResult,
+import {
+  type ExpandRequest,
+  type ExpandedEdge,
+  type ExpandedNode,
+  type GraphExpansion,
+  type KnowledgeHit,
+  type RelatedRequest,
+  type SearchRequest,
+  type SearchResult,
+  needsOpening,
 } from "./knowledge-reader.js"
+import { linkedItemsByDocument, pathKey } from "./linked-items.js"
 import {
   beforeDeadline,
   callTimeLimitMs,
@@ -236,9 +239,11 @@ async function search(
   // while the embedding call is on its way (CTX-1576). The neighbors of the
   // best hits take the last places of the hits (CTX-1605). When the time
   // budget ends during the read of the neighbors only, the hits stay
-  // without them.
+  // without them. When it ends before the search ends, the search stops its
+  // ClickHouse queries (CTX-1909).
   let found: SearchHits
   const neighborsEnd = new AbortController()
+  const searchEnd = new AbortController()
   try {
     found = await beforeDeadline(
       deadline,
@@ -256,10 +261,12 @@ async function search(
             places: ORCHESTRATOR_DEFAULTS.searchNeighbors,
             signal: neighborsEnd.signal,
           },
+          signal: searchEnd.signal,
         }),
       () => neighborsEnd.abort(),
     )
   } catch (error) {
+    searchEnd.abort()
     if (!isBudgetSpent(error, deadline)) throw error
     return { hits: [], partialReason: "total_timeout" }
   }
@@ -271,7 +278,22 @@ async function search(
   }))
   // A Jev failure or the end of the time budget keeps the search order.
   let unjudged: SearchResult["partialReason"]
-  const [judged, relations] = await Promise.all([
+  // A read for the hits that ends with the time budget: then the hits have
+  // `none` of it, and the read stops its ClickHouse queries (CTX-1909).
+  const beforeEnd = <T>(
+    read: (signal: AbortSignal) => Promise<T>,
+    none: T,
+  ): Promise<T> => {
+    const end = new AbortController()
+    return beforeDeadline(deadline, () => read(end.signal)).catch(
+      (error: unknown) => {
+        end.abort()
+        if (!isBudgetSpent(error, deadline)) throw error
+        return none
+      },
+    )
+  }
+  const [judged, relations, openings] = await Promise.all([
     judge(inputs, query, "search", deadline).catch((error: unknown) => {
       // A Jev timeout is the end of the budget: Jev gets the rest of it.
       if (isBudgetSpent(error, deadline)) unjudged = "total_timeout"
@@ -279,25 +301,47 @@ async function search(
       else throw error
       return null
     }),
-    // The claims of the hits: their out-relations only (CTX-1688). With no
-    // time left, the hits have none.
-    beforeDeadline(deadline, () =>
-      store.readFrontier(
-        scope,
-        inputs.map((input) => input.ref),
-        "out",
-      ),
-    ).catch((error: unknown) => {
-      if (!isBudgetSpent(error, deadline)) throw error
-      return []
-    }),
+    // The claims of the hits are their out-relations. The linked items
+    // also take the `LINKS_TO` in-relations, not each in-relation of a hub
+    // (CTX-1688, CTX-1907).
+    beforeEnd(
+      (signal) =>
+        store.readFrontier(
+          scope,
+          inputs.map((input) => input.ref),
+          "links",
+          signal,
+        ),
+      [],
+    ),
+    beforeEnd(
+      (signal) =>
+        store.readOpenings(
+          scope,
+          (request.openings ? found : [])
+            .filter(
+              ({ chunks: [best, ...others], document }) =>
+                best &&
+                needsOpening(best, document.title) &&
+                [best, ...others].every((chunk) => chunk.ordinal > 0),
+            )
+            .map(refOf),
+          signal,
+        ),
+      new Map<string, ChunkLines>(),
+    ),
   ])
   const claimsOf = claimsByDocument(relations)
+  const kinds = new Map(
+    inputs.map((input) => [documentId(input.ref), input.document.kind]),
+  )
+  const linkedOf = linkedItemsByDocument(relations, (key) => kinds.get(key))
   const hits = found.flatMap(
     (hit, index): (KnowledgeHit & { order: number })[] => {
-      const chunk = hit.chunks[0]
+      const [chunk, ...others] = hit.chunks
       const sha = heads.get(hit.workspaceId)?.sha
       if (!chunk || !sha) return []
+      const opening = openings.get(documentId(refOf(hit)))
       return [
         {
           order: index,
@@ -310,11 +354,10 @@ async function search(
           createdAt: hit.document.createdAt,
           updatedAt: hit.document.updatedAt,
           expiresAt: hit.document.expiresAt,
-          projectionSha: sha,
-          startLine: chunk.startLine,
-          endLine: chunk.endLine,
-          text: chunk.text,
+          passages: [chunk, ...(opening ? [opening] : []), ...others],
+          chunkCount: hit.chunkCount,
           claims: claimsOf.get(documentId(refOf(hit))) ?? [],
+          linked: linkedOf.get(documentId(refOf(hit))) ?? [],
           score: judged ? (judged[index]?.pAnswers ?? 0) : chunk.score,
         },
       ]
@@ -322,10 +365,62 @@ async function search(
   )
   // Jev's order, with the search order between equal probabilities.
   hits.sort((a, b) => b.score - a.score || a.order - b.order)
+  // The relevance of a linked item: its score when the search scored it,
+  // else the share of the query words in its title.
+  const scoreOf = new Map(
+    hits.map((hit) => [pathKey(hit.workspaceId, hit.path), hit.score]),
+  )
+  const words = queryWords(query)
+  const titleShare = (title: string | null) => {
+    const text = title?.toLowerCase() ?? ""
+    return words.length
+      ? words.filter((word) => wordStart(text, word) >= 0).length / words.length
+      : 0
+  }
   return {
-    hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => hit),
+    hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => ({
+      ...hit,
+      linked: hit.linked.map((item) => ({
+        ...item,
+        relevance:
+          scoreOf.get(pathKey(hit.workspaceId, item.path)) ??
+          titleShare(item.title),
+      })),
+    })),
     ...(unjudged ? { partialReason: unjudged } : {}),
   }
+}
+
+/**
+ * The words of a query in lower case, each one time: letters and digits of
+ * at least two characters, with no stop word. They place the cut of a long
+ * passage and rank linked items.
+ */
+export function queryWords(query: string): string[] {
+  // Words that a question has with no meaning of its own.
+  const stop = new Set(
+    "a an and are as at be by can did do does for from has have how in is it of on or the this that to was were what when where which who why with".split(
+      " ",
+    ),
+  )
+  return [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((word) => word.length > 1 && !stop.has(word)),
+    ),
+  ]
+}
+
+/**
+ * The first index in `lower` (text in lower case) where `word` starts a
+ * word of the text, else -1. `ci` is in "CI runs", not in "Decision".
+ */
+export function wordStart(lower: string, word: string): number {
+  for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + 1))
+    if (at === 0 || !/[\p{L}\p{N}]/u.test(lower.charAt(at - 1))) return at
+  return -1
 }
 
 type SearchHits = Awaited<ReturnType<KnowledgeStore["search"]>>
@@ -354,7 +449,7 @@ function claimsByDocument(
 }
 
 /**
- * `get_related`: layer 0 judges the seeds, then up to D layers of the loop.
+ * `follow_links`: layer 0 judges the seeds, then up to D layers of the loop.
  * A result is a judged document with p(answers) of at least the `keepAt`
  * setting (a seed only with `includeSeeds`), or a step: a document on the
  * "why" path of such a result, or one with p(explore) of at least the
@@ -506,7 +601,7 @@ async function related(
     if (!(error instanceof JevError)) throw error
     throw new McpToolError(
       "judge_unavailable",
-      "The relevance judge did not answer, so get_related has no ranking. Try again later, or use search_knowledge.",
+      "The relevance judge did not answer, so follow_links has no ranking. Try again later, or use search_knowledge.",
       { cause: error },
     )
   }

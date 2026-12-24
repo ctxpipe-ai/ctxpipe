@@ -1,11 +1,10 @@
 {
-  "title": "ctxpipe MCP",
+  "title": "Connect an agent",
   "pages": [
     "mcp-docs",
     "use-from-your-agent",
     "connected-apps",
     "api-keys",
-    "claude-plugin",
-    "local-memory"
+    "claude-plugin"
   ]
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  observeCompletionUsage,
   observeWorkspaceChatCompletionStream,
   workspaceChatCompletionsBaseUrl,
   workspaceChatModelProxyAdvertisedHost,
@@ -84,6 +85,31 @@ describe("observeWorkspaceChatCompletionStream cost", () => {
         cost_details: { upstream_inference_cost: null },
       })?.cost,
     ).toBe(0.0021)
+  })
+})
+
+describe("observeCompletionUsage", () => {
+  const data = [{ embedding: Array.from({ length: 50_000 }, () => 0.123) }]
+  const usage = { prompt_tokens: 7, cost_details: { x: 1 }, cost: 0.5 }
+
+  it.each([
+    { where: "after the vectors", answer: { data, usage, id: "gen-1" } },
+    { where: "before the vectors", answer: { usage, data } },
+    { where: "in a short answer", answer: { data: [], usage } },
+  ])("reads the usage $where", ({ answer }) => {
+    const observer = observeCompletionUsage()
+    const bytes = new TextEncoder().encode(JSON.stringify(answer))
+    for (let at = 0; at < bytes.length; at += 1_000)
+      observer.push(bytes.subarray(at, at + 1_000))
+    observer.end()
+    expect(observer.usage).toMatchObject({ inputTokens: 7, cost: 0.5 })
+  })
+
+  it("has no usage when the answer has none", () => {
+    const observer = observeCompletionUsage()
+    observer.push(new TextEncoder().encode('{"error":{"message":"no"}}'))
+    observer.end()
+    expect(observer.usage).toBeNull()
   })
 })
 

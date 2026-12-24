@@ -38,7 +38,7 @@ import { cn } from "@/lib/utils"
 import { scrollToLinkedSource } from "./source-provider-ui"
 
 /** One run of a source: its stage, how far it is, and why it waits. */
-export type SourceLiveRun = {
+type SourceLiveRun = {
   key: string
   /** The stage as a sentence, for example "Reading the code". */
   label: string

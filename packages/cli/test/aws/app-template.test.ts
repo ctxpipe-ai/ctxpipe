@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
+import { decisionKeySecretName } from "../../src/aws/app-config.js"
 import { appTs } from "../../src/aws/app-template.js"
 
 /*
@@ -40,8 +41,12 @@ exports.CtxPipe = class CtxPipe {
       vpc: network && [network.vpc.vpcId, network.vpc.vpcCidrBlock, network.vpc.availabilityZones],
       publicSubnets: network && subnets(network.publicSubnets),
       privateSubnets: network && subnets(network.privateSubnets),
+      agentSubnetCidr: network?.agentSubnetCidr,
       allowedCidrs: loadBalancer?.allowedCidrs,
       size: props.size,
+      decisionModel: [props.decisionModel.provider, props.decisionModel.model, props.decisionModel.baseUrl],
+      decisionKey: require("aws-cdk-lib").Stack.of(scope).resolve(props.decisionModel.apiKey),
+      modelProvider: props.modelProvider.kind,
     }))
   }
 }
@@ -53,6 +58,9 @@ const base = {
   domain: "ctxpipe.example.com",
   adminEmail: "admin@example.com",
   size: "small",
+  decisionModel: {
+    provider: "gemini",
+  },
 }
 
 function synthProps(config: Record<string, unknown>) {
@@ -107,7 +115,34 @@ describe("bin/app.ts of ctxpipe aws init", () => {
       domainName: "ctxpipe.example.com",
       hostedZone: ["Z0FAKEZONE", "example.com"],
       size: "small",
+      decisionModel: ["gemini", null, null],
+      decisionKey:
+        "{{resolve:secretsmanager:ctxpipe/Ctxpipe/decision-model-api-key/gemini:SecretString:::}}",
+      modelProvider: "bedrock",
     })
+  })
+
+  // CTX-2079: the app writes the decision model that the user chose, not a
+  // default provider.
+  it("gives the decision model of the config", () => {
+    const props = synthProps({
+      ...base,
+      hostedZoneId: "Z0FAKEZONE",
+      hostedZoneName: "example.com",
+      decisionModel: {
+        provider: "openai",
+        model: "gpt-6-luna",
+        baseUrl: "https://models.example.com/v1",
+      },
+    })
+    expect(props.decisionModel).toEqual([
+      "openai",
+      "gpt-6-luna",
+      "https://models.example.com/v1",
+    ])
+    expect(props.decisionKey).toContain(
+      `secretsmanager:${decisionKeySecretName("Ctxpipe", { provider: "openai" })}:`,
+    )
   })
 
   it("gives the VPC, its subnets with their CIDRs, the certificate and the CIDRs of a bring-your-own config, with no zone", () => {
@@ -133,8 +168,9 @@ describe("bin/app.ts of ctxpipe aws init", () => {
           subnet("subnet-0b2", "us-east-1b", "rtb-0c0c", "10.20.32.0/20"),
           subnet("subnet-0c2", "us-east-1c", "rtb-0d0d", "10.20.48.0/20"),
         ],
+        agentSubnetCidr: "10.20.255.192/26",
       },
-      allowedCidrs: ["173.245.48.0/20", "103.21.244.0/22"],
+      allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"],
     })
     expect(props).toEqual({
       domainName: "ctxpipe.example.com",
@@ -154,8 +190,13 @@ describe("bin/app.ts of ctxpipe aws init", () => {
         ["subnet-0b2", "us-east-1b", "rtb-0c0c", "10.20.32.0/20"],
         ["subnet-0c2", "us-east-1c", "rtb-0d0d", "10.20.48.0/20"],
       ],
-      allowedCidrs: ["173.245.48.0/20", "103.21.244.0/22"],
+      agentSubnetCidr: "10.20.255.192/26",
+      allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"],
       size: "small",
+      decisionModel: ["gemini", null, null],
+      decisionKey:
+        "{{resolve:secretsmanager:ctxpipe/Ctxpipe/decision-model-api-key/gemini:SecretString:::}}",
+      modelProvider: "bedrock",
     })
   })
 })

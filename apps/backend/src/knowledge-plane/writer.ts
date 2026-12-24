@@ -979,15 +979,16 @@ async function projectFiles(input: {
       })
       if (parsed.kind === "failed") fail(path, parsed.error)
       if (parsed.kind === "unit")
-        documents.push(
-          knowledgeRows({
+        documents.push({
+          ...knowledgeRows({
             workspaceId,
             unit: parsed.unit,
             references: parsed.references,
             blobPath,
             observedAt,
           }),
-        )
+          fileChanges: parsed.fileChanges,
+        })
     } catch (error) {
       fail(path, error instanceof Error ? error.message : String(error))
     }
@@ -1165,16 +1166,9 @@ async function embedDocuments(
   // The key hashes the scrubbed text, which is the text that the model gets.
   const inputs = await scrubForModel(
     documents.flatMap(({ document, chunks }) =>
-      chunks.flatMap((chunk, index) =>
+      chunks.flatMap((chunk) =>
         chunk.text.trim()
-          ? [
-              {
-                text: chunk.text,
-                documentTitle: document.title,
-                chunkIndex: index,
-                chunkCount: chunks.length,
-              },
-            ]
+          ? [{ text: chunk.text, documentTitle: document.title }]
           : [],
       ),
     ),

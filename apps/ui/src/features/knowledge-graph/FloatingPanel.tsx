@@ -40,7 +40,7 @@ export function PanelLabel({
   className?: string
 }) {
   return (
-    <p className={cn("ctx-label text-muted-foreground", className)}>
+    <p className={cn("ctx-label trim-cap text-muted-foreground", className)}>
       {children}
     </p>
   )

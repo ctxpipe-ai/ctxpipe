@@ -4,7 +4,7 @@ description: How hosted ctxpipe processes your data, what you control, its sub-p
 ---
 
 This page is about **hosted ctxpipe**. On a self-hosted deployment, you choose
-the providers and the retention. The model calls go from your deployment to the
+the [model providers](/docs/self-hosting/models#choose-the-providers) and the retention. The model calls go from your deployment to the
 provider that you configure. The ctxpipe team never sees your prompts or your
 model traffic.
 
@@ -57,14 +57,19 @@ ctxpipe reads nothing that you did not connect.
   linked repositories, in a sandbox with a closed network. See
   [Where extraction runs](/docs/workspaces/indexing#where-extraction-runs).
 - **MCP tools.** The tools search and read your data. They do not write an
-  answer. `search_knowledge` and `get_related` send the query text to an
+  answer. `search_knowledge` and `follow_links` send the query text to an
   embedding model. Both tools also send the query, and the title, passages,
   dates, status, and source type of each document that they rank, to a ranking
-  model. `get_related` also embeds a question built from the
+  model. `follow_links` also embeds a question built from the
   seed paths. Your coding agent uses its own model.
 
 ctxpipe does not send a whole repository to a model in one request. Retrieval
 and tools select the context.
+
+Before each model call, ctxpipe finds the secrets in the text with the
+open-source scanner Kingfisher, and replaces each one with a placeholder,
+for example `[REDACTED:betterleaks.github-pat]`. When the scan cannot run,
+the call fails. The scan does not read images.
 
 On hosted ctxpipe, each model call goes through OpenRouter to
 [zero data retention (ZDR)](https://openrouter.ai/docs/guides/features/zdr)

@@ -1,0 +1,2 @@
+ALTER TABLE "agent_sandbox_pool_tasks" ADD COLUMN "recorded_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "sandbox_channels" ADD COLUMN "created_at" timestamp with time zone DEFAULT now() NOT NULL;

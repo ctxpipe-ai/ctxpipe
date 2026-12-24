@@ -3,6 +3,10 @@ title: Authentication
 description: Set the public auth origin, protect signing secrets, and choose sign-in methods for self-hosted ctxpipe.
 ---
 
+For the first sign-in, check the [public origin](#required-auth-boundary)
+and [email and password](#email-and-password). For agent access, see
+[MCP authorization](#mcp-oauth-and-api-keys).
+
 ctxpipe uses [Better Auth](https://www.better-auth.com) for identity management.
 All browser sign-in, provider callbacks, sessions, and MCP OAuth go through the
 same public backend origin.
@@ -59,8 +63,35 @@ environment. Then the sign-in option shows.
   gives access to repositories and writes connector content.
 </Callout>
 
+On Docker Compose, set these variables in `.env`. The deploy profile passes
+them to the `backend` service.
+On AWS CDK, only GitHub has props (`connectorSecrets.githubClientId` and
+`githubClientSecret`). The construct cannot set Google or Microsoft sign-in.
+
 Register each provider callback under `AUTH_BASE_URL`. Test sign-in through the
 same public origin that users use in production.
+
+### When a user already has an account
+
+A user can have a ctxpipe account before the first social sign-in. ctxpipe then
+links the provider to that account only when both of these conditions are true:
+
+- The provider says that the email is verified.
+- The email of the ctxpipe account is verified.
+
+If not, ctxpipe does not sign the user in. The browser goes back to the sign-in
+page, and the page shows no message. The user must sign in with the method that
+they used before, for example email and password.
+
+Microsoft does not send verified emails by default. ctxpipe reads them from the
+optional claims `verified_primary_email` and `verified_secondary_email`, which
+you can add to the ID token in the Microsoft app registration. Without them, a
+Microsoft sign-in does not link to an account that the user made with another
+method. The same applies to an Atlassian sign-in when Atlassian does not say
+that the email is verified.
+
+A signed-in user can link a Microsoft or Atlassian account without a verified
+email. A provider that is already linked to the account continues to work.
 
 ## Passkeys and two-factor authentication
 

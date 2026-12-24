@@ -45,7 +45,7 @@ export const CHECK_INFO: Record<
     unit: "share",
   },
   headingOnlyHits: {
-    name: "2. first-page hits whose snippet holds only headings",
+    name: "2. first-page hits whose best chunk holds only headings",
     better: "lower",
     unit: "count",
   },
@@ -55,7 +55,7 @@ export const CHECK_INFO: Record<
     unit: "share",
   },
   hubSlots: {
-    name: "4. get_related top-10 slots that hold a hub with no gold label (share)",
+    name: "4. follow_links top-10 slots that hold a hub with no gold label (share)",
     better: "lower",
     unit: "share",
   },
@@ -75,7 +75,7 @@ export const CHECK_INFO: Record<
     unit: "ms",
   },
   coldRelatedMs: {
-    name: "7. cold first get_related",
+    name: "7. cold first follow_links",
     better: "lower",
     unit: "ms",
   },
@@ -85,7 +85,7 @@ export const CHECK_INFO: Record<
     unit: "bytes",
   },
   claimWindows: {
-    name: "9. expected claims that get_related shows with their time window (share)",
+    name: "9. expected claims that follow_links shows with their time window (share)",
     better: "higher",
     unit: "share",
   },
@@ -114,11 +114,11 @@ export function itemKey(ref: string): string {
 }
 
 /**
- * The section lines of a snippet. A chunk text starts with the title and
+ * The section lines of a chunk. A chunk text starts with the title and
  * the heading path on one line, then a blank line (`documentChunks`).
  */
-function sectionLines(snippet: string) {
-  const lines = markdownLines(snippet)
+function sectionLines(chunk: string) {
+  const lines = markdownLines(chunk)
   const context =
     lines[0]?.heading === null &&
     lines[1] !== undefined &&
@@ -127,8 +127,8 @@ function sectionLines(snippet: string) {
 }
 
 /** Check 2 (CTX-1133): each line of the section is a heading. */
-export function isHeadingOnly(snippet: string): boolean {
-  return sectionLines(snippet).every(({ heading }) => heading !== null)
+export function isHeadingOnly(chunk: string): boolean {
+  return sectionLines(chunk).every(({ heading }) => heading !== null)
 }
 
 /**
@@ -136,8 +136,8 @@ export function isHeadingOnly(snippet: string): boolean {
  * of a bot. The GitHub mirrors write `<time> · <login> (bot)` for a comment
  * and `<login> (bot) — <state>` for a review (`actorLine`).
  */
-export function isBotComment(snippet: string): boolean {
-  const context = snippet.split("\n", 1)[0] ?? ""
+export function isBotComment(chunk: string): boolean {
+  const context = chunk.split("\n", 1)[0] ?? ""
   return /(?:^|> |· )\S+ \(bot\)(?: — \S+)?$/.test(context)
 }
 
@@ -163,7 +163,7 @@ function separation(
 }
 
 /**
- * Check 4 (CTX-1135): the share of the top-10 `get_related` slots (without
+ * Check 4 (CTX-1135): the share of the top-10 `follow_links` slots (without
  * the seeds of the question) that hold a high-degree unit of the corpus that
  * is not gold for the question. The run marks the high-degree results
  * (`hubs`). A node that links to almost every service has a high degree, and
@@ -189,7 +189,7 @@ const sameTime = (a: string | null | undefined, b: string | null) =>
 
 /**
  * Check 9 (CTX-1754): the share of the expected claims of the questions
- * (`claims`) that `get_related` shows as a stored claim with the same ends,
+ * (`claims`) that `follow_links` shows as a stored claim with the same ends,
  * predicate and time window. The old stack gives no claims, so it has no
  * value. The plane gives no claims when its walk fails, is partial or has
  * an empty top, so for the plane such an answer misses each expected claim.
@@ -230,7 +230,7 @@ function claimWindows(
 /**
  * The checks of each arm. `scored` are the answers that the report scores.
  * Check 7 reads the calls of `answers` with a quiet time before them
- * (`quietTimer` of the run): the first search and the first `get_related`
+ * (`quietTimer` of the run): the first search and the first `follow_links`
  * of each arm.
  */
 export function regressionChecks(input: {
@@ -252,7 +252,12 @@ export function regressionChecks(input: {
     const pages = searches.flatMap(({ search }) =>
       search.page ? [search.page] : [],
     )
-    const hits = pages.flatMap((page) => page.hits)
+    const hits = searches.flatMap(({ search }) =>
+      (search.page?.hits ?? []).map(({ ref, snippet }, index) => ({
+        ref,
+        bestChunk: search.bestChunks?.[index] ?? snippet ?? "",
+      })),
+    )
     const github = hits.filter(
       (hit) => connectorMirrorRoot(hit.ref) === "github",
     )
@@ -296,10 +301,10 @@ export function regressionChecks(input: {
     result[arm] = {
       duplicateSlots: ratio(duplicates.length, hits.length),
       headingOnlyHits: pages.length
-        ? hits.filter((hit) => isHeadingOnly(hit.snippet)).length
+        ? hits.filter((hit) => isHeadingOnly(hit.bestChunk)).length
         : null,
       botBestChunk: ratio(
-        github.filter((hit) => isBotComment(hit.snippet)).length,
+        github.filter((hit) => isBotComment(hit.bestChunk)).length,
         github.length,
       ),
       hubSlots: hubSlots(related),

@@ -1,0 +1,3 @@
+The burnett01/rsync-deployments 8.0.5 pin that an earlier fix introduced expired from the ASF allow list on 2026-09-17. Every scheduled "Build documentation" run since then ends in startup_failure, and the flink-docs-master nightlies site has not been updated since 2026-09-17. The same happened to the 8.0.2 pin in June. The allow list now has 9.0.1 without an expiry date, and the legacy docs workflow has the same 8.0.5 pin. Why does the docs build keep breaking this way, and which earlier changes led to the current pin?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

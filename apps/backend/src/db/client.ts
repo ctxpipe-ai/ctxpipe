@@ -71,7 +71,12 @@ function createDrizzleDb(connectionString: string) {
 type AppDb = ReturnType<typeof createDrizzleDb>
 export type Db = Omit<AppDb, "$client">
 
-type OrgDbStore = { db: Db; orgId: string }
+type OrgDbStore = {
+  db: Db
+  orgId: string
+  /** The work that runs after the outermost transaction commits. */
+  afterCommit: (() => Promise<void>)[]
+}
 
 const systemDbStorage = new AsyncLocalStorage<Db>()
 const orgDbStorage = new AsyncLocalStorage<OrgDbStore>()
@@ -115,6 +120,21 @@ export function tryGetOrgDbOrgId(): string | undefined {
 }
 
 /**
+ * Runs `work` after the open org transaction commits, or at once when no org
+ * transaction is open. A rollback drops it. An independent commit (a write
+ * through `getSystemDb()`) must not run inside an org transaction; this is
+ * the way to run one after it. `work` must not throw: it runs after the
+ * commit, when the caller can no longer undo the transaction.
+ */
+export async function afterOrgDbCommit(
+  work: () => Promise<void>,
+): Promise<void> {
+  const store = orgDbStorage.getStore()
+  if (store) store.afterCommit.push(work)
+  else await work()
+}
+
+/**
  * Throws if an org SQL transaction is open. Call at HTTP/enqueue/graph
  * gateways so I/O cannot run inside `BEGIN`.
  */
@@ -135,7 +155,8 @@ export type OrgDbContextOptions = {
  * Short org SQL transaction (`SET LOCAL app.organization_id`).
  * Nested same-org calls reuse this transaction (no second pool checkout).
  * Nested different-org calls throw. Inner throw aborts the outer transaction
- * (no savepoints); independent commits must run after this handler returns.
+ * (no savepoints); independent commits must run after this handler returns
+ * (`afterOrgDbCommit`).
  */
 export async function withOrgDbContext<T>(
   orgId: string,
@@ -162,6 +183,7 @@ export async function withOrgDbContext<T>(
   const started = Date.now()
   let setMs = 0
   let handlerMs = 0
+  const afterCommit: OrgDbStore["afterCommit"] = []
   const result = await db.transaction(
     async (tx) => {
       const idleTimeout = options?.idleInTransactionSessionTimeout
@@ -177,8 +199,9 @@ export async function withOrgDbContext<T>(
       try {
         // Explicit `async` wrapper: some runtimes (e.g. Bun inside OpenWorkflow steps)
         // drop AsyncLocalStorage across `() => handler(tx)` when `handler` is async.
-        return await orgDbStorage.run({ db: tx, orgId }, async () =>
-          handler(tx),
+        return await orgDbStorage.run(
+          { db: tx, orgId, afterCommit },
+          async () => handler(tx),
         )
       } catch (err) {
         log.error({
@@ -198,6 +221,7 @@ export async function withOrgDbContext<T>(
       : undefined,
   )
   const totalMs = Date.now() - started
+  for (const work of afterCommit) await work()
   if (totalMs >= 50) {
     log.info({
       step: "db.org_tx",

@@ -3,7 +3,7 @@ import { Match, Template } from "aws-cdk-lib/assertions"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
-import { testDomain } from "./test-fixtures"
+import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 
 function synth(
   otel?: ConstructorParameters<typeof CtxPipe>[2]["otel"],
@@ -18,6 +18,7 @@ function synth(
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },
     },
+    decisionModel: TEST_DECISION_MODEL,
     ...(otel ? { otel } : {}),
   })
   return Template.fromStack(stack)

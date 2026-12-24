@@ -424,9 +424,15 @@ export const AddRepositories = meta.story({
     await userEvent.keyboard("{Escape}")
     await waitFor(() => expect(body.queryByRole("dialog")).toBeNull())
 
-    await userEvent.click(
-      await canvas.findByRole("button", { name: /add repositories/i }),
-    )
+    // The focus of the click scrolls the pane to the button. The browser
+    // centers a button that is out of view, but only reveals the edge of a
+    // button that shows by one pixel, so the page behind the dialog would
+    // depend on single pixels. Center the button first. A cap trim takes its
+    // height from the font, so wait for the fonts before the scroll.
+    const add = await canvas.findByRole("button", { name: /add repositories/i })
+    await canvasElement.ownerDocument.fonts.ready
+    add.scrollIntoView({ block: "center" })
+    await userEvent.click(add)
     const dialog = await body.findByRole("dialog", {
       name: /add repositories/i,
     })
@@ -494,6 +500,13 @@ export const HydrateFailedWithReadyGraph = meta.story({
     const retry = canvas.getByRole("button", { name: "Try again" })
     await expect(retry).toBeVisible()
     // The card sits below the fold of the pane: show it in the screenshot.
+    // The cards above it and the fonts set where it is, so wait until the
+    // cards have loaded and the fonts are ready before the scroll.
+    await canvas.findByRole("button", { name: /add repositories/i })
+    await waitFor(() =>
+      expect(canvasElement.querySelector("[aria-busy=true]")).toBeNull(),
+    )
+    await canvasElement.ownerDocument.fonts.ready
     retry.scrollIntoView({ block: "center" })
   },
 })
@@ -579,6 +592,20 @@ const busyIngestion = workspaceIngestionHandlers({
 })
 
 /**
+ * Stops the clock at the time that `busyIngestion` counts from. Each run shows
+ * its seconds, so with a clock that runs, the screenshot shows the time that
+ * the play took. Returns the function that starts the clock again.
+ */
+const busyIngestionNow = Date.now()
+function stopClockOfBusyIngestion() {
+  const realDateNow = Date.now
+  Date.now = () => busyIngestionNow
+  return () => {
+    Date.now = realDateNow
+  }
+}
+
+/**
  * Settings pane of a Workspace. Each source shows its live work in its own row:
  * the word of the run that is the furthest, and its time. The "3 runs" list of
  * one source is open, with the stage, the count, and the wait reason of each
@@ -621,6 +648,7 @@ export const LiveWorkInSources = meta.story({
         { id: "con_li", type: "linear", displayName: "Acme Linear" },
       ]),
     )
+    return stopClockOfBusyIngestion()
   },
 })
 
@@ -659,6 +687,7 @@ export const SourceProblemsNeedYou = meta.story({
         { id: "con_li", type: "linear", displayName: "Acme Linear" },
       ]),
     )
+    return stopClockOfBusyIngestion()
   },
 })
 
@@ -1073,7 +1102,9 @@ export const DeleteLastWorkspaceEmptiesHome = meta.story({
     // The composer takes the focus when the list loads, and the pane scrolls
     // to it. Where it scrolls depends on which parts of the page have loaded
     // at that time. Scroll to the empty Home, so that the end is the same on
-    // each host.
+    // each host. A cap trim takes its height from the font, so wait for the
+    // fonts before the scroll.
+    await canvasElement.ownerDocument.fonts.ready
     canvas
       .getByRole("button", { name: "Create Workspace" })
       .scrollIntoView({ block: "center" })

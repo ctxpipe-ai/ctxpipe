@@ -1,0 +1,83 @@
+{
+  "task": "flink-t5-jira-flink-41101",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-25421",
+      "aliases": ["jira:FLINK-25421"]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=158876200",
+      "aliases": ["wiki:158876200", "wiki-title:FLIP-143: Unified Sink API"]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=217386271",
+      "aliases": [
+        "wiki:217386271",
+        "wiki-title:FLIP-239: Port JDBC Connector to FLIP-27&FLIP-143"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=240880853",
+      "aliases": [
+        "wiki:240880853",
+        "wiki-title:FLIP-287: Extend Sink#InitContext to expose TypeSerializer, ObjectReuse and JobID"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The JDBC sink was moved from the old SinkFunction interface to the new Unified Sink API (FLIP-143) in a ticket fixed in jdbc-3.2.0, the release from which the restore failure is reported.",
+    "FLIP-143 defines the unified sink API so that one sink can give exactly-once semantics in both batch and streaming, splitting the responsibilities between the sink developer and Flink.",
+    "FLIP-239 proposed porting the JDBC connector to FLIP-27 and FLIP-143, and said that SinkV2#InitContext had to change so the existing JDBC functionality (such as object-reuse handling in JdbcOutputFormat) could be reused.",
+    "FLIP-287 extended Sink#InitContext to expose a TypeSerializer, the object-reuse flag and the JobID, and was a precondition for the JDBC port (released in 1.18.0).",
+    "FLIP-287 gives the reason for exposing the JobID: the SemanticXidGenerator of the XA sink needs it to create the Xid."
+  ],
+  "reference": "The JDBC sink was ported to the Unified Sink API under FLINK-25421 (fixed in jdbc-3.2.0), based on FLIP-143, which defines a sink API that gives exactly-once semantics in batch and streaming. FLIP-239 describes the port of the JDBC connector to FLIP-27 and FLIP-143 and notes that SinkV2#InitContext must change so the old functionality, such as object reuse, can be reused. FLIP-287 is the precondition that added the TypeSerializer, the object-reuse flag and the JobID to Sink#InitContext; the JobID is needed so the SemanticXidGenerator of the XA sink can create the Xid.",
+  "calibration": {
+    "gold": "The JDBC sink was ported to the Unified Sink API under FLINK-25421 (fixed in jdbc-3.2.0), based on FLIP-143, which defines a sink API that gives exactly-once semantics in batch and streaming. FLIP-239 describes the port of the JDBC connector to FLIP-27 and FLIP-143 and notes that SinkV2#InitContext must change so the old functionality, such as object reuse, can be reused. FLIP-287 is the precondition that added the TypeSerializer, the object-reuse flag and the JobID to Sink#InitContext; the JobID is needed so the SemanticXidGenerator of the XA sink can create the Xid.\n\n- The JDBC sink was moved from the old SinkFunction interface to the new Unified Sink API (FLIP-143) in a ticket fixed in jdbc-3.2.0, the release from which the restore failure is reported.\n- FLIP-143 defines the unified sink API so that one sink can give exactly-once semantics in both batch and streaming, splitting the responsibilities between the sink developer and Flink.\n- FLIP-239 proposed porting the JDBC connector to FLIP-27 and FLIP-143, and said that SinkV2#InitContext had to change so the existing JDBC functionality (such as object-reuse handling in JdbcOutputFormat) could be reused.\n- FLIP-287 extended Sink#InitContext to expose a TypeSerializer, the object-reuse flag and the JobID, and was a precondition for the JDBC port (released in 1.18.0).\n- FLIP-287 gives the reason for exposing the JobID: the SemanticXidGenerator of the XA sink needs it to create the Xid.\n\nSources: https://issues.apache.org/jira/browse/FLINK-25421, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=158876200, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=217386271, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=240880853",
+    "dump": "added based batch between change connector could create defines describes developer exactly-once existing expose exposing extended failure fixed flink flink-25421 flip-143 flip-239 flip-27 flip-287 functionality gives handling initcontext interface jdbc-3 jdbcoutputformat jobid moved needed needs notes object object-reuse ported porting precondition proposed reason release released reported responsibilities restore reuse reused semantics semanticxidgenerator sinkfunction sinkv2 splitting streaming ticket typeserializer under unified which\n\nhttps://issues.apache.org/jira/browse/FLINK-25421\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=158876200\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=217386271\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=240880853\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=255071710\nhttps://issues.apache.org/jira/browse/FLINK-16419\nhttps://lists.apache.org/thread/qpztk0jdpcmhomszjx63l53xv26xnmwf"
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "task": "flink-t5-pulls-flink-29342",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39600",
+      "aliases": ["jira:FLINK-39600"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39623",
+      "aliases": ["jira:FLINK-39623"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/28125",
+      "aliases": ["gh:flink#28125"]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/wxwm52fr98ryckp0wwjbpy0v46j6omhr",
+      "aliases": [
+        "mail:wxwm52fr98ryckp0wwjbpy0v46j6omhr",
+        "mail:thhymvf948xpmhfw9gzcrjngj8p99wtw",
+        "mail:k6l0gyz675zh8jl9zwxc1ogw0rot61y5",
+        "mail:c1xm8cyqsh2kv3lbs1blqpwhw87rrssw",
+        "mail:pgtpm502mscdslmpwvphfdf4wyrc3f6t",
+        "mail:f0xo4bwnx3c6vl214lck0b58x8qttbwo",
+        "mail:90zbf4yn1l3x14j3b3xhvn94kn1m4cmk",
+        "mail:drg088t5h49fksqdr8q6t94p7pk38l0y",
+        "mail-ts:1773930183000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The old CAST(bytes AS STRING) silently replaced invalid UTF-8 with U+FFFD. The substitution was irreversible and gave no warning, so data was permanently corrupted downstream while pipelines kept running.",
+    "The substitution also made BYTES -> STRING -> BYTES non-idempotent, which blocked engine optimizations that need injective guarantees, such as preserving upsert keys through the cast.",
+    "The proposal was FLIP-568, started on the dev list on 2026-03-19 by Gustavo de Morais. Timo Walther and Xuyang supported it, and Xuyang's review points concerned StringData.fromUtf8Bytes overloads and call sites such as ColumnarRowData#getString.",
+    "The decision was that CAST throws on invalid UTF-8, TRY_CAST returns NULL, and a migration flag restores the legacy behavior. FLIP-568 also adds IS_VALID_UTF8, MAKE_VALID_UTF8 and a validating StringData.fromUtf8Bytes connector API.",
+    "The CAST change was implemented in the sub-task FLINK-39623 with these migration paths: MAKE_VALID_UTF8 for lenient decode, TRY_CAST for NULL on failure, and table.exec.legacy-bytes-to-string-cast=true to restore the old behavior.",
+    "The pull request for FLINK-39623 added the ExecutionConfigOptions option TABLE_EXEC_LEGACY_BYTES_TO_STRING_CAST (default false) and updated BinaryToStringCastRule with strict UTF-8 handling. It was merged on 2026-05-11 for 2.4."
+  ],
+  "reference": "CAST(BYTES AS STRING) became strict because of FLIP-568. The parent issue FLINK-39600 gives the rationale: the old cast silently substituted U+FFFD, which was irreversible, corrupted data without warning, and blocked injective-cast optimizations such as upsert key propagation. The decision was that CAST throws, TRY_CAST returns NULL, a legacy flag restores the old behavior, and IS_VALID_UTF8, MAKE_VALID_UTF8 and StringData.fromUtf8Bytes are added (FLINK-39600). The dev mailing list discussion thread started on 2026-03-19 by Gustavo de Morais drew support from Timo Walther and review points from Xuyang about the StringData overloads and call sites. The CAST change itself was delivered in sub-task FLINK-39623, with migration paths MAKE_VALID_UTF8, TRY_CAST and table.exec.legacy-bytes-to-string-cast=true. Pull request 28125 implemented it with the new TABLE_EXEC_LEGACY_BYTES_TO_STRING_CAST option (default false) and a strict BinaryToStringCastRule, and was merged on 2026-05-11.",
+  "calibration": {
+    "gold": "CAST(BYTES AS STRING) became strict because of FLIP-568. The parent issue FLINK-39600 gives the rationale: the old cast silently substituted U+FFFD, which was irreversible, corrupted data without warning, and blocked injective-cast optimizations such as upsert key propagation. The decision was that CAST throws, TRY_CAST returns NULL, a legacy flag restores the old behavior, and IS_VALID_UTF8, MAKE_VALID_UTF8 and StringData.fromUtf8Bytes are added (FLINK-39600). The dev mailing list discussion thread started on 2026-03-19 by Gustavo de Morais drew support from Timo Walther and review points from Xuyang about the StringData overloads and call sites. The CAST change itself was delivered in sub-task FLINK-39623, with migration paths MAKE_VALID_UTF8, TRY_CAST and table.exec.legacy-bytes-to-string-cast=true. Pull request 28125 implemented it with the new TABLE_EXEC_LEGACY_BYTES_TO_STRING_CAST option (default false) and a strict BinaryToStringCastRule, and was merged on 2026-05-11.\n\n- The old CAST(bytes AS STRING) silently replaced invalid UTF-8 with U+FFFD. The substitution was irreversible and gave no warning, so data was permanently corrupted downstream while pipelines kept running.\n- The substitution also made BYTES -> STRING -> BYTES non-idempotent, which blocked engine optimizations that need injective guarantees, such as preserving upsert keys through the cast.\n- The proposal was FLIP-568, started on the dev list on 2026-03-19 by Gustavo de Morais. Timo Walther and Xuyang supported it, and Xuyang's review points concerned StringData.fromUtf8Bytes overloads and call sites such as ColumnarRowData#getString.\n- The decision was that CAST throws on invalid UTF-8, TRY_CAST returns NULL, and a migration flag restores the legacy behavior. FLIP-568 also adds IS_VALID_UTF8, MAKE_VALID_UTF8 and a validating StringData.fromUtf8Bytes connector API.\n- The CAST change was implemented in the sub-task FLINK-39623 with these migration paths: MAKE_VALID_UTF8 for lenient decode, TRY_CAST for NULL on failure, and table.exec.legacy-bytes-to-string-cast=true to restore the old behavior.\n- The pull request for FLINK-39623 added the ExecutionConfigOptions option TABLE_EXEC_LEGACY_BYTES_TO_STRING_CAST (default false) and updated BinaryToStringCastRule with strict UTF-8 handling. It was merged on 2026-05-11 for 2.4.\n\nSources: https://issues.apache.org/jira/browse/FLINK-39600, https://issues.apache.org/jira/browse/FLINK-39623, https://github.com/apache/flink/pull/28125, https://lists.apache.org/thread/wxwm52fr98ryckp0wwjbpy0v46j6omhr",
+    "dump": "about added became because behavior binarytostringcastrule blocked bytes change columnarrowdata concerned connector corrupted decision decode default delivered discussion downstream engine executionconfigoptions failure false flink-39600 flink-39623 flip-568 fromutf8bytes getstring gives guarantees gustavo handling implemented injective injective-cast invalid irreversible is_valid_utf8 issue itself legacy legacy-bytes-to-string-cast lenient mailing make_valid_utf8 merged migration morais non-idempotent optimizations option overloads parent paths permanently pipelines points preserving propagation proposal rationale replaced request restore restores returns review running silently sites started strict string stringdata sub-task substituted substitution support supported table table_exec_legacy_bytes_to_string_cast these thread through throws try_cast updated upsert utf-8 validating walther warning which while without xuyang\n\nhttps://issues.apache.org/jira/browse/FLINK-39600\nhttps://issues.apache.org/jira/browse/FLINK-39623\nhttps://github.com/apache/flink/pull/28125\nhttps://lists.apache.org/thread/wxwm52fr98ryckp0wwjbpy0v46j6omhr\nhttps://issues.apache.org/jira/browse/FLINK-40218\nhttps://issues.apache.org/jira/browse/FLINK-40241\nhttps://github.com/apache/flink/pull/28758"
+  }
+}

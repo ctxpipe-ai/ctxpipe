@@ -2,13 +2,13 @@ import { IconAlertCircle } from "@tabler/icons-react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
-import { Heading } from "react-aria-components"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { Dialog } from "@/components/ui/Dialog"
 import { Modal } from "@/components/ui/Modal"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import {
   deleteWorkspace,
@@ -77,9 +77,9 @@ export function DangerCard(props: {
   return (
     <SettingsCard part="danger" danger>
       <section className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h3 className="text-sm text-foreground">Delete this Workspace</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
+        <div className="flex flex-col gap-pair">
+          <h3 className="type-label text-foreground">Delete this Workspace</h3>
+          <p className="type-meta text-muted-foreground">
             Deletes this Workspace and its conversations. Your GitHub repository
             and its files stay.
           </p>
@@ -107,25 +107,28 @@ export function DangerCard(props: {
         <Dialog role="alertdialog">
           {({ close }) => (
             <>
-              <Heading
-                slot="title"
-                className="my-0 text-lg font-medium leading-6 text-foreground"
-              >
-                Delete Workspace?
-              </Heading>
-              <div className="absolute right-6 top-6 size-6 text-destructive">
+              {/* The space on the right keeps the title clear of the icon. */}
+              <TitleBlock
+                size="dialog"
+                title="Delete Workspace?"
+                className="pr-8"
+                description={
+                  <>
+                    Type{" "}
+                    <strong className="font-medium text-foreground">
+                      {workspace.displayName}
+                    </strong>{" "}
+                    to confirm. This deletes the Workspace and its
+                    conversations. Your GitHub repository stays.
+                  </>
+                }
+              />
+              {/* The icon centers on the cap height of the trimmed title. */}
+              <div className="absolute right-6 top-4.5 size-6 text-destructive">
                 <IconAlertCircle aria-hidden className="size-6 stroke-2" />
               </div>
-              <p className="mt-3 text-sm text-muted-foreground">
-                Type{" "}
-                <strong className="font-medium text-foreground">
-                  {workspace.displayName}
-                </strong>{" "}
-                to confirm. This deletes the Workspace and its conversations.
-                Your GitHub repository stays.
-              </p>
               <form
-                className="mt-4"
+                className="mt-related"
                 onSubmit={(event) => {
                   event.preventDefault()
                   if (deleteMutation.isPending || !nameMatches) return
@@ -139,7 +142,7 @@ export function DangerCard(props: {
                   onChange={setConfirmName}
                   autoFocus
                 />
-                <div className="mt-6 flex justify-end gap-2">
+                <div className="mt-group flex justify-end gap-2">
                   <Button
                     type="button"
                     variant="quiet"

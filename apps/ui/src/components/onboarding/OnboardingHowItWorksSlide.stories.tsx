@@ -40,7 +40,9 @@ function slideRows(canvasElement: HTMLElement) {
     (title) => canvas.getByText(title).closest("li") as HTMLElement,
   )
   const action = canvas.getByRole("button").parentElement as HTMLElement
-  return [welcome.parentElement as HTMLElement, ...steps, action]
+  // The title row is the fading block around the TitleBlock.
+  const titleRow = welcome.closest(".animate-in") as HTMLElement
+  return [titleRow, ...steps, action]
 }
 
 /**

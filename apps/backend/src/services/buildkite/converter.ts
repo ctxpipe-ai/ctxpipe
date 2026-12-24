@@ -12,7 +12,7 @@ export type BuildkitePipelineForMirror = {
   defaultBranch: string | null
 }
 
-export type BuildkiteJobForMirror = {
+type BuildkiteJobForMirror = {
   name: string
   state: string
   softFailed: boolean

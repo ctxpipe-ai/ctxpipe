@@ -9,6 +9,12 @@ export const GITHUB_PR_FILE_STATUSES = [
   "changed",
 ] as const
 
+/**
+ * The most files, reviews or comments of one pull request that the mirror
+ * reads: 20 REST pages of 100.
+ */
+export const GITHUB_PR_LIST_MAX = 2_000
+
 export type GithubPrFileStatus = (typeof GITHUB_PR_FILE_STATUSES)[number]
 
 export type GithubPrFileChange = {
@@ -22,6 +28,10 @@ export type GithubPrReview = {
   author: GithubActor
   state: string
   body: string
+  /** The page of the review on GitHub. */
+  url: string
+  /** The text of a bot review in the mirror (`reduceBotComment` when absent). */
+  shortened?: string
   submittedAt: string | null
 }
 
@@ -30,6 +40,10 @@ export type GithubPrComment = {
   kind: "conversation" | "review"
   author: GithubActor
   body: string
+  /** The page of the comment on GitHub. */
+  url: string
+  /** The text of a bot comment in the mirror (`reduceBotComment` when absent). */
+  shortened?: string
   createdAt: string
   path?: string
   line?: number | null
@@ -63,4 +77,6 @@ export type GithubPullRequestSnapshot = {
   reviews: GithubPrReview[]
   comments: GithubPrComment[]
   requiredChecks: GithubPrRequiredCheck[]
+  /** The model summaries of its long bot comments, by the hash of the comment. */
+  botSummaries?: Record<string, string>
 }

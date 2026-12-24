@@ -1,4 +1,4 @@
-import { tv } from "tailwind-variants"
+import { tv } from "@/lib/utils"
 
 /**
  * Product focus-visible ring utilities (Operate UI).

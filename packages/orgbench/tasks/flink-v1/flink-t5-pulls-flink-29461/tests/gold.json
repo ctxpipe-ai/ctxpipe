@@ -1,0 +1,76 @@
+{
+  "task": "flink-t5-pulls-flink-29461",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-33373",
+      "aliases": ["jira:FLINK-33373"]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=278466632",
+      "aliases": [
+        "wiki:278466632",
+        "wiki-title:FLIP-396: Trial to test GitHub Actions as an alternative for Flink's current Azure CI infrastructure"
+      ]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-27075",
+      "aliases": ["jira:FLINK-27075"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The original request for publishing Build Scans to the ASF Develocity instance was opened in October 2023 and is still open.",
+    "In that request, Matthias Pohl asked whether the planned Azure CI to GitHub Actions migration would affect the integration, and whether history from Azure runs could be kept.",
+    "FLIP-396 only set up a trial of GitHub Actions as an alternative to the Azure CI infrastructure. It was explicitly not a final decision to move away from Azure, which was to be revisited after the trial run.",
+    "The migration issue from Azure to GitHub Actions is still open. In July 2026 Dale Lane reported that the Azure Pipelines and GitHub Actions setups are very close, with a few loose ends left to align.",
+    "Because both CI systems still exist side by side and the migration is unfinished, the Develocity change targets GitHub Actions first and leaves Azure Pipelines for a separate follow-up."
+  ],
+  "reference": "The Develocity request (linear/teams/FLINK/issues/flink-33373--13555662.md) was raised in 2023, and Matthias Pohl asked there how the planned Azure to GitHub Actions move (FLINK-27075) would interact with it. FLIP-396 (confluence/FLINK/page--65145551/flip-396-trial-to-test-git-hub-actions-as-an-alternative-for-flinks-current-azure-ci-infrastructure--278466632.md) set up GitHub Actions only as a trial alternative to Azure CI. It was not a final decision, which was left for the end of the trial. The migration issue (linear/teams/FLINK/issues/flink-27075--13438065.md) is still open, and in July 2026 Dale Lane found the Azure and GitHub Actions pipelines very close, with a few loose ends. So GitHub Actions is the target platform, Azure remains in use, and Azure support for Develocity can follow separately.",
+  "calibration": {
+    "gold": "The Develocity request (linear/teams/FLINK/issues/flink-33373--13555662.md) was raised in 2023, and Matthias Pohl asked there how the planned Azure to GitHub Actions move (FLINK-27075) would interact with it. FLIP-396 (confluence/FLINK/page--65145551/flip-396-trial-to-test-git-hub-actions-as-an-alternative-for-flinks-current-azure-ci-infrastructure--278466632.md) set up GitHub Actions only as a trial alternative to Azure CI. It was not a final decision, which was left for the end of the trial. The migration issue (linear/teams/FLINK/issues/flink-27075--13438065.md) is still open, and in July 2026 Dale Lane found the Azure and GitHub Actions pipelines very close, with a few loose ends. So GitHub Actions is the target platform, Azure remains in use, and Azure support for Develocity can follow separately.\n\n- The original request for publishing Build Scans to the ASF Develocity instance was opened in October 2023 and is still open.\n- In that request, Matthias Pohl asked whether the planned Azure CI to GitHub Actions migration would affect the integration, and whether history from Azure runs could be kept.\n- FLIP-396 only set up a trial of GitHub Actions as an alternative to the Azure CI infrastructure. It was explicitly not a final decision to move away from Azure, which was to be revisited after the trial run.\n- The migration issue from Azure to GitHub Actions is still open. In July 2026 Dale Lane reported that the Azure Pipelines and GitHub Actions setups are very close, with a few loose ends left to align.\n- Because both CI systems still exist side by side and the migration is unfinished, the Develocity change targets GitHub Actions first and leaves Azure Pipelines for a separate follow-up.\n\nSources: https://issues.apache.org/jira/browse/FLINK-33373, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=278466632, https://issues.apache.org/jira/browse/FLINK-27075",
+    "dump": "actions affect after align alternative asked azure because build change close confluence could decision develocity exist explicitly final first flink flink-27075 flink-27075--13438065 flink-33373--13555662 flip-396 flip-396-trial-to-test-git-hub-actions-as-an-alternative-for-flinks-current-azure-ci-infrastructure--278466632 follow follow-up found github history infrastructure instance integration interact issue issues leaves linear loose matthias migration october opened original page--65145551 pipelines planned platform publishing raised remains reported request revisited scans separate separately setups still support systems target targets teams there trial unfinished whether which would\n\nhttps://issues.apache.org/jira/browse/FLINK-33373\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=278466632\nhttps://issues.apache.org/jira/browse/FLINK-27075\nhttps://github.com/apache/flink/pull/28938\nhttps://github.com/apache/flink/pull/28192\nhttps://github.com/apache/flink/pull/28844"
+  }
+}

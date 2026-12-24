@@ -62,7 +62,7 @@ export const EXPLORER_GIT_STATUSES = [
   "untracked",
 ] as const
 
-export type ExplorerGitStatus = (typeof EXPLORER_GIT_STATUSES)[number]
+type ExplorerGitStatus = (typeof EXPLORER_GIT_STATUSES)[number]
 
 export type ExplorerGitStatusEntry = {
   path: string

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Heading } from "react-aria-components"
-import { expect, userEvent, waitFor, within } from "storybook/test"
+import { expect, userEvent, within } from "storybook/test"
 
 import preview from "../../../.storybook/preview"
 import { Button } from "./Button"
@@ -8,35 +8,26 @@ import { Dialog } from "./Dialog"
 import { Modal } from "./Modal"
 
 /**
- * The page grows while the modal closes, as Home does when a block opens
- * behind a closing dialog. The overlay takes the page height when it renders,
- * so each growth is a new height on the overlay one render later:
- * 1. Close grows the page. The next render closes the modal, and the overlay
- *    height changes at the start of its exit.
- * 2. The exit animation starts and the page grows again. The overlay height
- *    changes again while the exit runs.
+ * A modal dialog over a tall page. Close also makes the page taller, as Home
+ * does when a block opens behind a closing dialog, so the overlay gets a new
+ * height in the same render.
  */
-function PageGrowsDuringExit() {
+function PageGrowsOnClose() {
   const [isOpen, setOpen] = useState(true)
-  const [growth, setGrowth] = useState(0)
-  useEffect(() => {
-    if (growth === 1) setOpen(false)
-    if (growth === 2) setGrowth(3)
-  }, [growth])
-  useEffect(() => {
-    if (isOpen) return
-    const grow = (event: AnimationEvent) => {
-      if (event.animationName === "exit") setGrowth(2)
-    }
-    document.addEventListener("animationstart", grow, true)
-    return () => document.removeEventListener("animationstart", grow, true)
-  }, [isOpen])
+  const [grown, setGrown] = useState(false)
   return (
-    <div style={{ height: 2000 + growth * 1000 }}>
+    <div style={{ height: grown ? 3000 : 2000 }}>
       <Modal isOpen={isOpen} onOpenChange={setOpen}>
         <Dialog>
           <Heading slot="title">Page grows</Heading>
-          <Button onPress={() => setGrowth(1)}>Close</Button>
+          <Button
+            onPress={() => {
+              setGrown(true)
+              setOpen(false)
+            }}
+          >
+            Close
+          </Button>
         </Dialog>
       </Modal>
     </div>
@@ -45,15 +36,16 @@ function PageGrowsDuringExit() {
 
 const meta = preview.meta({
   title: "Components/Modal",
-  component: PageGrowsDuringExit,
+  component: PageGrowsOnClose,
 })
 
 /**
- * Modal dialog over a tall test page: the user closed it while the page grew,
- * and the modal is gone. A height transition on the overlay would get a cancel
- * from the next change, and React Aria then waits for it without end.
+ * Modal dialog over a tall test page: the user closed it right after it opened,
+ * and the page grew. The modal left the page in the render of the close.
+ * An exit animation kept the modal until the browser drew its frames, and on a
+ * busy CI runner that took more than 1 second (CTX-1931).
  */
-export const LeavesWhenThePageGrowsDuringExit = meta.story({
+export const LeavesAtOnceOnClose = meta.story({
   parameters: {
     visual: {
       skip: "Behavior test: it ends on an empty test page after the modal closes.",
@@ -65,13 +57,13 @@ export const LeavesWhenThePageGrowsDuringExit = meta.story({
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body)
     const dialog = await body.findByRole("dialog", { name: "Page grows" })
-    // The enter animation ends first, so only the exit is left.
-    await waitFor(() => expect(dialog.closest("[data-entering]")).toBeNull())
+    // Close at once, while the enter animation can still run. This play does
+    // not use waitFor, as an exception to the "Play timing" rule of the
+    // Storybook skill: a waitFor waits out an exit and hides the bug. The
+    // modal must be gone in the render of the close, not after frames.
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }))
-    await waitFor(() =>
-      expect(
-        body.queryByRole("dialog", { name: "Page grows" }),
-      ).not.toBeInTheDocument(),
-    )
+    await expect(
+      body.queryByRole("dialog", { name: "Page grows" }),
+    ).not.toBeInTheDocument()
   },
 })

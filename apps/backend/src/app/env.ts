@@ -5,7 +5,7 @@ import type { RequestSession } from "../auth/withAuth.js"
 import type { Env } from "../config/env.js"
 
 /** Org-owned MCP API key. No user session — `orgId` is the key's `referenceId`. */
-export type OrgApiKeyPrincipal = {
+type OrgApiKeyPrincipal = {
   id: string
   orgId: string
   configId: string

@@ -10,7 +10,7 @@ import {
 const createOrGetRepositoryMock = vi.hoisted(() => vi.fn())
 const getRepositoryMock = vi.hoisted(() => vi.fn())
 const enqueueIngestionMock = vi.hoisted(() =>
-  vi.fn().mockResolvedValue(undefined),
+  vi.fn().mockResolvedValue({ workflowRunId: "run_1" }),
 )
 const enqueueDeletionMock = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ jobId: "run_1", status: "queued" }),
@@ -80,7 +80,7 @@ const createdRepository = {
 describe("POST /api/v1/repositories", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    enqueueIngestionMock.mockResolvedValue(undefined)
+    enqueueIngestionMock.mockResolvedValue({ workflowRunId: "run_1" })
     getRepositoryMock.mockResolvedValue(null)
   })
 
@@ -193,7 +193,7 @@ describe("POST /api/v1/repositories", () => {
     )
   })
 
-  it("returns 409 when the existing repository is being deleted", async () => {
+  it("returns 409 when the admission finds the repository being deleted", async () => {
     createOrGetRepositoryMock.mockResolvedValue({
       repository: {
         ...createdRepository,
@@ -201,6 +201,8 @@ describe("POST /api/v1/repositories", () => {
       },
       created: false,
     })
+    // The admission refuses the row under its lock.
+    enqueueIngestionMock.mockResolvedValueOnce(null)
 
     const app = appWithAuth()
     const res = await app.request("/repositories", {
@@ -214,14 +216,13 @@ describe("POST /api/v1/repositories", () => {
 
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({ error: "Repository is being deleted" })
-    expect(enqueueIngestionMock).not.toHaveBeenCalled()
   })
 })
 
 describe("POST /api/v1/repositories/:id/reindex", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    enqueueIngestionMock.mockResolvedValue(undefined)
+    enqueueIngestionMock.mockResolvedValue({ workflowRunId: "run_1" })
   })
 
   it("enqueues manual reindex for an existing repository", async () => {
@@ -250,6 +251,22 @@ describe("POST /api/v1/repositories/:id/reindex", () => {
       expect.any(Object),
     )
   })
+
+  it("returns 409 when the admission finds the repository being deleted", async () => {
+    getRepositoryMock.mockResolvedValue({
+      ...createdRepository,
+      indexingStatus: "unindexing",
+    })
+    // The admission refuses the row under its lock.
+    enqueueIngestionMock.mockResolvedValueOnce(null)
+
+    const res = await appWithAuth().request("/repositories/repo_ABC/reindex", {
+      method: "POST",
+    })
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: "Repository is being deleted" })
+  })
 })
 
 describe("DELETE /api/v1/repositories/:id", () => {
@@ -276,8 +293,6 @@ describe("DELETE /api/v1/repositories/:id", () => {
       {
         repositoryId: "repo_ABC",
         orgId: "org_mock123",
-        repoName: "ctxpipe",
-        zoektRepoId: 123,
       },
       expect.any(Object),
     )

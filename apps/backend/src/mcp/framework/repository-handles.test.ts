@@ -38,6 +38,39 @@ describe("RepositoryHandles", () => {
     ])
   })
 
+  it("never gives one handle to two repositories, also when a path is the host/owner/name of another", () => {
+    const urls = [
+      "https://github.com/acme/shop",
+      "https://git.example.test/acme/shop",
+      "https://git.example.test/github.com/acme/shop",
+    ]
+    const handles = RepositoryHandles.from(urls)
+    expect(handles.list().map(({ handle }) => handle)).toEqual([
+      "github.com/acme/shop",
+      "git.example.test/acme/shop",
+      "git.example.test/github.com/acme/shop",
+    ])
+    // Each handle and each URL names its own repository.
+    for (const { handle, url } of handles.list()) {
+      expect(handles.resolve(handle)).toEqual({ handle, url })
+      expect(handles.resolve(url)).toEqual({ handle, url })
+    }
+  })
+
+  it("gives each repository its own handle also in a chain of such paths", () => {
+    const urls = [
+      "https://git.example.test/github.com/shop",
+      "https://github.com/shop",
+      "https://other.example.test/git.example.test/github.com/shop",
+    ]
+    const handles = RepositoryHandles.from(urls).list()
+    expect(handles.map(({ handle }) => handle)).toEqual([
+      "git.example.test/github.com/shop",
+      "shop",
+      "other.example.test/git.example.test/github.com/shop",
+    ])
+  })
+
   it("keeps subgroup paths in the handle", () => {
     const handles = RepositoryHandles.from([
       "https://gitlab.example.com/group/sub/name.git",

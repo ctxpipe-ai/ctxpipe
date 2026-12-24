@@ -59,7 +59,7 @@ permissions: {}
 jobs:
   proof:
     name: Ingestion v2 proof (Docker)
-    runs-on: blacksmith-8vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 360
     # GH_APP_ID, GH_PRIVATE_KEY and MODEL_PROVIDER_API_KEY are secrets
     # of the workbench-main environment, which only main reaches.
@@ -80,7 +80,7 @@ jobs:
             exit 1
           }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-buildx
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Write the Compose settings
         env:
           RUNNER_TEMP_DIR: ${{ runner.temp }}
@@ -90,9 +90,11 @@ jobs:
           MODEL_MEDIUM_NAME: ${{ vars.MODEL_MEDIUM_NAME }}
           MODEL_HIGH_NAME: ${{ vars.MODEL_HIGH_NAME }}
         run: |
-          # A random secret for this run only. Mask it before any step prints it.
+          # Random secrets for this run only. Mask each one before any step prints it.
           run_auth_key=$(openssl rand -hex 32)
           echo "::add-mask::$run_auth_key"
+          run_data_token="$(openssl rand -hex 16)"
+          echo "::add-mask::$run_data_token"
           # The compose file gives the backend and the worker the GitHub App
           # settings. Compose reads the values from its own environment.
           cat > "$RUNNER_TEMP_DIR/proof.compose.yaml" <<'YAML'
@@ -109,6 +111,7 @@ jobs:
           {
             echo "COMPOSE_FILE=docker-compose.yml:$RUNNER_TEMP_DIR/proof.compose.yaml"
             echo "AUTH_SECRET=$run_auth_key"
+            echo "CODESEARCH_DATA_TOKEN=$run_data_token"
             echo "MODEL_PROVIDER=$MODEL_PROVIDER"
             echo "MODEL_PROVIDER_URL=$MODEL_PROVIDER_URL"
             echo "MODEL_FAST_NAME=$MODEL_FAST_NAME"

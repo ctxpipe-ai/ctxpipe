@@ -16,6 +16,7 @@ import {
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   notionConnectorKeys,
   searchNotionResources,
@@ -121,12 +122,12 @@ export function NotionScopeEditor(props: SourceScopeEditorProps) {
     : "Notion pages and databases"
 
   return (
-    <section aria-label={heading} className="flex flex-col gap-3">
-      <h3 className="text-sm font-medium text-foreground">{heading}</h3>
-      <p className="text-sm text-muted-foreground">
-        A page syncs with all its child pages. A database syncs with all its
-        rows.
-      </p>
+    <section aria-label={heading} className="flex flex-col gap-related">
+      <TitleBlock
+        size="step"
+        title={heading}
+        description="A page syncs with all its child pages. A database syncs with all its rows."
+      />
       <SearchField
         aria-label={`Search Notion for ${label ?? "this source"}`}
         placeholder="Search Notion pages and databases"
@@ -152,7 +153,7 @@ export function NotionScopeEditor(props: SourceScopeEditorProps) {
             Could not search Notion. Try again.
           </InlineAlert>
         ) : listed.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             No pages or databases found. Share them with the ctxpipe integration
             in Notion, then search again.
           </p>
@@ -177,7 +178,7 @@ export function NotionScopeEditor(props: SourceScopeEditorProps) {
       </div>
       {/* A failed search shows its error alone: the user cannot select now. */}
       {items.length === 0 && !resultsQuery.isError ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Select at least one page or database.
         </p>
       ) : null}

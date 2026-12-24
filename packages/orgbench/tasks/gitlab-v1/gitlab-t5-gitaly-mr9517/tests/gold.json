@@ -1,0 +1,177 @@
+{
+  "task": "gitlab-t5-gitaly-mr9517",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EPIC-23203",
+      "aliases": ["jira:EPIC-23203"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-6845",
+      "aliases": ["jira:GITALY-6845"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/gitaly/pull/9086",
+      "aliases": ["gh:gitaly#9086"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITLAB-612708",
+      "aliases": ["jira:GITLAB-612708"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The deprecation effort aims to replace FindCommits (and FindAllCommits) with ListCommits (and ListAllCommits) in Rails and Sidekiq, the only two clients seen calling these RPCs in the last 21 days.",
+    "On the Gitaly side, ListCommits had to be updated to support features that only the deprecated RPC offered, so that Rails could switch over transparently.",
+    "One of those gaps was closed by adding a `follow` flag to ListCommits, implemented by falling back to git-log(1) with `--format=%H`; `follow` with multiple paths or reverse-chronological order is rejected with InvalidArgument.",
+    "The Gitaly deprecation checklist still has open items: update all client-side uses, wait for a GitLab release in which the RPC no longer occurs in client code, then delete the server-side implementation.",
+    "The Rails clean-up issue is the final step: it removes the FindCommits client code, its fallback and the FindCommitsError branch, and it is gated on the ListCommits migration being enabled and verified, and on ListCommits supporting `follow`."
+  ],
+  "reference": "The change belongs to the deprecation of FindCommits tracked in EPIC-23203: Rails and Sidekiq are the only clients, and Gitaly must first make ListCommits cover the missing features (EPIC-23203). GITALY-6845 lists the deprecation steps: migrate clients, wait for a release, then delete the server-side RPC (still open). The `follow` gap was closed by a Gitaly change that adds a `follow` flag to ListCommits through a git-log(1) fallback, rejecting multiple paths and reverse order with InvalidArgument (pull 9086). GITLAB-612708 is the final Rails clean-up that removes the FindCommits client code, the fallback and the FindCommitsError branch once the migration is verified and `follow` is supported.",
+  "calibration": {
+    "gold": "The change belongs to the deprecation of FindCommits tracked in EPIC-23203: Rails and Sidekiq are the only clients, and Gitaly must first make ListCommits cover the missing features (EPIC-23203). GITALY-6845 lists the deprecation steps: migrate clients, wait for a release, then delete the server-side RPC (still open). The `follow` gap was closed by a Gitaly change that adds a `follow` flag to ListCommits through a git-log(1) fallback, rejecting multiple paths and reverse order with InvalidArgument (pull 9086). GITLAB-612708 is the final Rails clean-up that removes the FindCommits client code, the fallback and the FindCommitsError branch once the migration is verified and `follow` is supported.\n\n- The deprecation effort aims to replace FindCommits (and FindAllCommits) with ListCommits (and ListAllCommits) in Rails and Sidekiq, the only two clients seen calling these RPCs in the last 21 days.\n- On the Gitaly side, ListCommits had to be updated to support features that only the deprecated RPC offered, so that Rails could switch over transparently.\n- One of those gaps was closed by adding a `follow` flag to ListCommits, implemented by falling back to git-log(1) with `--format=%H`; `follow` with multiple paths or reverse-chronological order is rejected with InvalidArgument.\n- The Gitaly deprecation checklist still has open items: update all client-side uses, wait for a GitLab release in which the RPC no longer occurs in client code, then delete the server-side implementation.\n- The Rails clean-up issue is the final step: it removes the FindCommits client code, its fallback and the FindCommitsError branch, and it is gated on the ListCommits migration being enabled and verified, and on ListCommits supporting `follow`.\n\nSources: https://jira.gitlab-twin.example/browse/EPIC-23203, https://jira.gitlab-twin.example/browse/GITALY-6845, https://github.com/gitlab-org/gitaly/pull/9086, https://jira.gitlab-twin.example/browse/GITLAB-612708",
+    "dump": "adding being belongs branch calling change checklist clean-up client client-side clients closed could cover delete deprecated deprecation effort enabled epic-23203 fallback falling features final findallcommits findcommits findcommitserror first follow format gated git-log gitaly gitaly-6845 gitlab gitlab-612708 implementation implemented invalidargument issue items listallcommits listcommits lists longer migrate migration missing multiple occurs offered order paths rails rejected rejecting release removes replace reverse reverse-chronological server-side sidekiq steps still support supported supporting switch these those through tracked transparently update updated verified which\n\nhttps://jira.gitlab-twin.example/browse/EPIC-23203\nhttps://jira.gitlab-twin.example/browse/GITALY-6845\nhttps://github.com/gitlab-org/gitaly/pull/9086\nhttps://jira.gitlab-twin.example/browse/GITLAB-612708\nhttps://jira.gitlab-twin.example/browse/GITLAB-612659\nhttps://github.com/gitlab-org/gitlab/pull/249841\nhttps://jira.gitlab-twin.example/browse/EPIC-20030\nhttps://github.com/gitlab-org/gitaly/pull/9086"
+  }
+}

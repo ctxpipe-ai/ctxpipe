@@ -4,7 +4,7 @@ import {
   type GraphqlActor,
 } from "../github-mirror.js"
 import type { GithubPrFileStatus, GithubPullRequestSnapshot } from "./types.js"
-import { GITHUB_PR_FILE_STATUSES } from "./types.js"
+import { GITHUB_PR_FILE_STATUSES, GITHUB_PR_LIST_MAX } from "./types.js"
 
 type RestClient = {
   rest: {
@@ -71,7 +71,7 @@ async function paginate<T extends Record<string, unknown>>(
   fetchPage: (page: number) => Promise<T[]>,
 ): Promise<T[]> {
   const all: T[] = []
-  for (let page = 1; page <= 20; page += 1) {
+  for (let page = 1; page <= GITHUB_PR_LIST_MAX / 100; page += 1) {
     const batch = await fetchPage(page)
     all.push(...batch)
     if (batch.length < 100) break
@@ -183,6 +183,7 @@ async function fetchGithubPullRequestSnapshot(input: {
   const comments = [
     ...moreIssueComments.map((comment) => ({
       id: typeof comment.id === "number" ? comment.id : 0,
+      url: asString(comment.html_url) ?? htmlUrl,
       kind: "conversation" as const,
       author: actorFromUser(comment.user),
       body: asString(comment.body) ?? "",
@@ -190,6 +191,7 @@ async function fetchGithubPullRequestSnapshot(input: {
     })),
     ...reviewComments.map((comment) => ({
       id: typeof comment.id === "number" ? comment.id : 0,
+      url: asString(comment.html_url) ?? htmlUrl,
       kind: "review" as const,
       author: actorFromUser(comment.user),
       body: asString(comment.body) ?? "",
@@ -253,6 +255,7 @@ async function fetchGithubPullRequestSnapshot(input: {
     }),
     reviews: reviews.map((review) => ({
       id: typeof review.id === "number" ? review.id : 0,
+      url: asString(review.html_url) ?? htmlUrl,
       author: actorFromUser(review.user),
       state: asString(review.state) ?? "COMMENTED",
       body: asString(review.body) ?? "",
@@ -276,6 +279,7 @@ type Connection<T> = {
 
 type GraphqlComment = {
   databaseId?: number
+  url?: string
   author?: GraphqlActor
   body?: string
   createdAt?: string
@@ -303,6 +307,7 @@ type GraphqlPullRequest = {
   files?: Connection<{ path?: string; changeType?: string }>
   reviews?: Connection<{
     databaseId?: number
+    url?: string
     author?: GraphqlActor
     state?: string
     body?: string
@@ -338,18 +343,18 @@ const PULL_REQUEST_FIELDS = `
   files(first: 100) { pageInfo { hasNextPage } nodes { path changeType } }
   reviews(first: 100) {
     pageInfo { hasNextPage }
-    nodes { databaseId author { login __typename } state body submittedAt }
+    nodes { databaseId url author { login __typename } state body submittedAt }
   }
   comments(first: 100) {
     pageInfo { hasNextPage }
-    nodes { databaseId author { login __typename } body createdAt }
+    nodes { databaseId url author { login __typename } body createdAt }
   }
   reviewThreads(first: 50) {
     pageInfo { hasNextPage }
     nodes {
       comments(first: 50) {
         pageInfo { hasNextPage }
-        nodes { databaseId author { login __typename } body createdAt path line originalLine }
+        nodes { databaseId url author { login __typename } body createdAt path line originalLine }
       }
     }
   }
@@ -428,6 +433,7 @@ function snapshotFromGraphql(
     ),
     reviews: nodesOf(pull.reviews).map((review) => ({
       id: review.databaseId ?? 0,
+      url: review.url ?? pull.url ?? "",
       author: actorFromGraphql(review.author),
       state: review.state ?? "COMMENTED",
       body: review.body ?? "",
@@ -436,6 +442,7 @@ function snapshotFromGraphql(
     comments: [
       ...nodesOf(pull.comments).map((comment) => ({
         id: comment.databaseId ?? 0,
+        url: comment.url ?? pull.url ?? "",
         kind: "conversation" as const,
         author: actorFromGraphql(comment.author),
         body: comment.body ?? "",
@@ -444,6 +451,7 @@ function snapshotFromGraphql(
       ...threads.flatMap((thread) =>
         nodesOf(thread.comments).map((comment) => ({
           id: comment.databaseId ?? 0,
+          url: comment.url ?? pull.url ?? "",
           kind: "review" as const,
           author: actorFromGraphql(comment.author),
           body: comment.body ?? "",

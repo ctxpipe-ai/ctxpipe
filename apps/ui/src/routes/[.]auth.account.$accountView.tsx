@@ -2,6 +2,7 @@ import { AccountView } from "@daveyplate/better-auth-ui"
 import { createFileRoute, Navigate } from "@tanstack/react-router"
 
 import { AppShell } from "@/components/AppShell"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { AccountSettingsNav } from "@/features/auth/AccountSettingsNav"
 import { betterAuthShellClassNames } from "@/features/auth/betterAuthShellClassNames"
 import { ConnectedAppsCard } from "@/features/auth/ConnectedAppsCard"
@@ -45,9 +46,7 @@ export function AccountSettingsBody(props: { accountView: string }) {
 
   return (
     <main className="mx-auto max-w-4xl px-2 py-2 text-zinc-100 sm:py-10 sm:pl-9 sm:pr-6">
-      <h1 className="mb-6 text-xl font-medium text-foreground sm:mb-8">
-        User account
-      </h1>
+      <TitleBlock size="page" title="User account" className="mb-group" />
       {/* One local nav for every view, also the views of better-auth-ui:
           its own nav does not list Connected apps. */}
       <div className="flex w-full grow flex-col gap-4 md:flex-row md:gap-12">

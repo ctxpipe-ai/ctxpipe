@@ -1,0 +1,3 @@
+The Debian 12 row copied Debian 11's proposed last supported version (19.3.0). Following the table's own convention (monthly minors from 19.5 in Oct 2026 to the OS EOL month, as verified against the Debian 11/13, AlmaLinux 8/9/10 and Amazon Linux rows), Debian 12's June 2028 EOL maps to 21.1.0. Why was the Debian 12 row wrong in the first place, what was agreed about it, and how was the report routed and labeled through the contributor and triage processes?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

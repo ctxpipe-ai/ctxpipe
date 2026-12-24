@@ -5,37 +5,68 @@ description: Common questions about ctxpipe, connections, MCP, accounts, and sel
 
 ## Product
 
+<details>
+<summary>
+
 ### What is ctxpipe?
 
-Context management for software factories: the coding agents, and the
-harnesses that run them, that a team uses to write software. ctxpipe keeps
-your code, decisions, tickets, docs, and incidents as Markdown in a git
-repository that you own. It keeps the repository current with background jobs.
-It serves the repository to each coding agent through one MCP endpoint. See
-[Getting started](/docs/getting-started).
+</summary>
+
+ctxpipe provides knowledge management for software factories. It turns code,
+tickets and docs into linked Markdown in a Git repository you own. Your agents
+read it through MCP. Your team can review each change in Git.
+See [Get started](/docs/getting-started).
+
+</details>
+
+<details>
+<summary>
 
 ### How is ctxpipe different from giving an agent more MCP servers?
+
+</summary>
 
 More servers give an agent more to read, not a way to tell what is true.
 ctxpipe gives each agent the same reviewed context: files in git with sources,
 history, and links to the code. Your agent cites the files that it used. See
 [Use ctxpipe from your agent](/docs/mcp/use-from-your-agent).
 
+</details>
+
+<details>
+<summary>
+
 ### Does ctxpipe train on my code?
+
+</summary>
 
 No. On hosted ctxpipe, each model call goes only to zero data retention
 endpoints. See [Data and privacy](/docs/resources/data-processing).
 
+</details>
+
 ## Connections
 
+<details>
+<summary>
+
 ### Which sources can I connect?
+
+</summary>
 
 GitHub, Linear, Notion, Confluence, PagerDuty, Buildkite, Plain, and Slack, plus
 public repositories on any git host. Linear, Notion, Confluence, PagerDuty,
 Buildkite, and Plain mirror the scope that you approve. Slack captures one
 thread when someone mentions the bot. See [Connections](/docs/connections).
 
+</details>
+
+<details>
+<summary>
+
 ### Is ctxpipe only for GitHub?
+
+</summary>
 
 ctxpipe writes Workspace repositories through the GitHub App, and reads private
 code through it. Other git hosts work as read-only sources: ctxpipe reads a
@@ -43,27 +74,69 @@ public repository on any host with no credential. A private repository on
 another host does not work yet. See
 [Plain git repositories](/docs/workspaces/linked-repositories#plain-git-repositories).
 
+</details>
+
+<details>
+<summary>
+
 ### What is the difference between a connection and a source?
+
+</summary>
 
 A connection is the authorization for one tool. A source is a file in a
 Workspace that names the connection and the scope. One connection can feed many
 Workspaces.
 
+</details>
+
+<details>
+<summary>
+
 ### Does ctxpipe scan my laptop?
 
-No. ctxpipe reads only the repositories and tools that you connect. It installs
-nothing on developer machines. [Local memory](/docs/mcp/local-memory) is
-Markdown in your repository, and it leaves your machine only when you push it.
+</summary>
+
+No. A Workspace reads the sources that you connect. You can also choose to
+install [local memory](/docs/mcp/local-memory) in a checkout. It uses agent
+hooks and Markdown files. Some hooks can send prompt excerpts to your
+coding agent's provider. See [when a model sees a prompt](/docs/local-memory/capture#when-a-model-sees-a-prompt).
+
+</details>
+
+<details>
+<summary>
+
+### Can I use local memory on its own?
+
+</summary>
+
+Yes. Run `npx ctxpipe memory init` in a Git repository. You can keep project
+rules and decisions there without a ctxpipe account or an MCP connection.
+[Try one rule in two sessions](/docs/mcp/local-memory#try-it-in-two-sessions).
+
+</details>
+
+<details>
+<summary>
 
 ### Does ctxpipe write to my code repositories?
+
+</summary>
 
 No. ctxpipe only reads linked code repositories, and writes only to Workspace
 repositories. See
 [Code repositories stay read-only](/docs/workspaces#code-repositories-stay-read-only).
 
+</details>
+
 ## MCP
 
+<details>
+<summary>
+
 ### How does a tool call choose the organization?
+
+</summary>
 
 The `/mcp` URL is the same for each organization. Each tool call names one
 organization in the `org` argument. ctxpipe allows the call only when the
@@ -71,46 +144,107 @@ organization is in the set that you selected for the client, and you are still
 a member. The tools have no organization id that an agent can change. See
 [Use ctxpipe from your agent](/docs/mcp/use-from-your-agent).
 
+</details>
+
+<details>
+<summary>
+
 ### Which transport does the MCP use?
+
+</summary>
 
 Streamable HTTP. A client that supports only the old SSE transport can fail.
 
+</details>
+
+<details>
+<summary>
+
 ### Can an agent change data through the MCP?
 
-No. All seven tools are read-only.
+</summary>
+
+No. All eight tools are read-only.
+
+</details>
 
 ## Account and organization
 
+<details>
+<summary>
+
 ### How do invitations work?
+
+</summary>
 
 An owner or admin sends an email invitation from **Organization settings →
 Members**. See [Invite by email](/docs/managing-organization#invite-by-email).
 
+</details>
+
+<details>
+<summary>
+
 ### Can one person belong to many organizations?
+
+</summary>
 
 Yes. Switch with the organization switcher. The URL always names the
 organization. An MCP client can read each organization that you select for it.
 
+</details>
+
+<details>
+<summary>
+
 ### Can I verify my company domain?
+
+</summary>
 
 Not yet. Access to an organization comes from invitations and roles. If you need
 domain verification, [get in touch](/docs/getting-started/get-in-touch).
 
+</details>
+
 ## Self-hosting
 
+<details>
+<summary>
+
 ### What is the fastest way to evaluate a self-hosted deployment?
+
+</summary>
 
 Docker Compose: `pnpm start` runs the `deploy` profile. See
 [Docker](/docs/self-hosting/deployment/docker).
 
+</details>
+
+<details>
+<summary>
+
 ### Which databases does ctxpipe need?
+
+</summary>
 
 PostgreSQL with pgvector, and ClickHouse. ClickHouse is the knowledge store:
 knowledge search, related items, and the graph read from it. ctxpipe needs no
 separate graph database. See
 [Knowledge store](/docs/self-hosting/configuration#knowledge-store).
 
+</details>
+
+<details>
+<summary>
+
 ### Which model providers work?
 
-Each OpenAI-compatible provider, for example OpenRouter, Azure OpenAI, or
-Ollama. Amazon Bedrock also works. See [Models](/docs/self-hosting/models).
+</summary>
+
+Each OpenAI-compatible provider, for example OpenAI, Azure OpenAI, Ollama, or
+OpenRouter. Amazon Bedrock also works. You choose the provider: there is no
+default. The knowledge plane also needs a decision model of OpenAI, Gemini or
+OpenRouter. Azure has no models for the knowledge
+plane. See [Models](/docs/self-hosting/models).
+
+</details>

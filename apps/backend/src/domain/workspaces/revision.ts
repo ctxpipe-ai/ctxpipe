@@ -59,7 +59,7 @@ export type DerivedStoreResult =
   | { kind: "ready" }
   | { kind: "failed"; message: string }
 
-export type StoreFreshness = {
+type StoreFreshness = {
   index: DerivedStoreResult & { published?: WorkspaceRevision | null }
 }
 

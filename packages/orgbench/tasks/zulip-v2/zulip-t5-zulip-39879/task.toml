@@ -1,0 +1,46 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "zulip-v2"
+snapshot = "2026-08-01T00:00:00Z"
+family = "T5"
+split = "holdout"
+base_time = "2026-08-04T06:12:09Z"
+sources_needed = ["chat", "repo:zulip", "tracker:zulip"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = true
+unlinked_hops = 1
+one_tracker = false
+repos = ["zulip/zulip"]
+gold_context = [
+  "chat/zulip/378/2456589.md",
+  "github/issues/zulip/zulip/39213.md",
+  "repos/zulip/api_docs/http-headers.md",
+]
+gold_urls = [
+  "https://chat.zulip.org/#narrow/channel/378/near/2456589",
+  "https://github.com/zulip/zulip/issues/39213",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/http-headers.md",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://github.com/zulip/zulip/pull/39879"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

@@ -52,10 +52,10 @@ interface AppProps {
         ipv4CidrBlock: string
       }[]
     }
+    agentSubnetCidr: string
   }
   loadBalancer?: { allowedCidrs: string[] }
   modelProvider: { kind: "bedrock" }
-  decisionModel: { provider: "openrouter" }
 }
 
 function propsOf(config: AwsAppConfig): AppProps {
@@ -81,6 +81,7 @@ function propsOf(config: AwsAppConfig): AppProps {
                 ipv4CidrBlock: subnet.cidr,
               })),
             },
+            agentSubnetCidr: config.network.agentSubnetCidr,
           },
         }
       : {}),
@@ -88,7 +89,6 @@ function propsOf(config: AwsAppConfig): AppProps {
       ? { loadBalancer: { allowedCidrs: config.allowedCidrs } }
       : {}),
     modelProvider: { kind: "bedrock" },
-    decisionModel: { provider: "openrouter" },
   }
 }
 
@@ -126,7 +126,9 @@ export async function loadNeeds(
     )
   }
   try {
-    const construct = (await import(pathToFileURL(entry).href)) as {
+    const construct = (await import(
+      /* checks: loads no file of the repository */ pathToFileURL(entry).href
+    )) as {
       deploymentNeeds?: DeploymentNeedsFunction
       default?: { deploymentNeeds?: DeploymentNeedsFunction }
     }

@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs"
+import { lstatSync, readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
@@ -11,15 +11,19 @@ import {
 } from "../memory/capture-runner.js"
 import { resolveRepoRoot } from "../memory/paths.js"
 import {
-  AI_MEMORY_RULE,
   AI_MEMORY_RULE_BODY,
   DECISIONS_INDEX_SEED,
   GLOSSARY_SEED,
   LESSONS_SEED,
+  LESSONS_SEED_0_3,
   MEMORY_INDEX_SEED,
   MEMORY_README_SEED,
   MEMORY_RULE_PATH,
+  MEMORY_INDEX_SEED_0_3,
+  MEMORY_README_SEED_0_3,
+  MEMORY_README_SEED_0_5,
   mergeGitignoreForMemory,
+  SESSIONS_INDEX_SEED_0_3,
   PRDS_INDEX_SEED,
   PRODUCT_CONTEXT_SEED,
   SESSIONS_INDEX_SEED,
@@ -40,7 +44,7 @@ export type WriteJsonOperation = {
   content: (existing?: JsonObject) => JsonObject
 }
 
-export type RunOperation = {
+type RunOperation = {
   type: "run"
   command: string[]
   description: string
@@ -48,7 +52,7 @@ export type RunOperation = {
   env?: Record<string, string>
 }
 
-export type ManualOperation = {
+type ManualOperation = {
   type: "manual"
   description: string
   detail: string
@@ -60,23 +64,27 @@ export type WriteTextOperation = {
   description: string
   /** If true, never overwrite an existing file. */
   skipIfExists?: boolean
+  /** A new file is a program that the host runs (a Cline hook). */
+  executable?: boolean
   content: (existing?: string | null) => string
 }
 
-export type MkdirOperation = {
+type MkdirOperation = {
   type: "mkdir"
   path: string
   description: string
 }
 
-export type RemovePathOperation = {
+type RemovePathOperation = {
   type: "remove-path"
   path: string
   description: string
+  /** Checked as the removal runs; false leaves the path. */
+  onlyIf?: () => boolean
 }
 
 /** A relative symlink at `path` that points to `target`. */
-export type SymlinkOperation = {
+type SymlinkOperation = {
   type: "symlink"
   path: string
   target: string
@@ -193,17 +201,23 @@ export function buildMemoryConfigOperation({
   }
 }
 
+/**
+ * A seed file: written when it is absent, or when it still holds the seed of
+ * an older CLI (`olderSeeds`) with no change. A file that a person changed
+ * stays.
+ */
 function seedText(
   path: string,
   cwd: string,
   content: string,
+  olderSeeds: string[] = [],
 ): WriteTextOperation {
   return {
     type: "write-text",
     path,
-    description: `seed ${relativePath(path, cwd)} (only if absent)`,
-    skipIfExists: true,
-    content: () => content,
+    description: `seed ${relativePath(path, cwd)} (${olderSeeds.length > 0 ? "if absent or an unchanged older seed" : "only if absent"})`,
+    content: (existing) =>
+      existing == null || olderSeeds.includes(existing) ? content : existing,
   }
 }
 
@@ -217,7 +231,6 @@ export function buildMemoryArtifactOperations({
   const sessions = resolve(memoryRoot, "sessions")
   const prds = resolve(memoryRoot, "PRDs")
   const events = resolve(memoryRoot, "events")
-  const rulesRoot = resolve(context.cwd, ".cursor", "rules")
   const gitignore = resolve(context.cwd, ".gitignore")
 
   return [
@@ -230,12 +243,20 @@ export function buildMemoryArtifactOperations({
     { type: "mkdir", path: sessions, description: "create sessions/" },
     { type: "mkdir", path: prds, description: "create PRDs/" },
     { type: "mkdir", path: events, description: "create events/" },
-    seedText(resolve(memoryRoot, "README.md"), context.cwd, MEMORY_README_SEED),
-    seedText(resolve(memoryRoot, "index.md"), context.cwd, MEMORY_INDEX_SEED),
+    seedText(
+      resolve(memoryRoot, "README.md"),
+      context.cwd,
+      MEMORY_README_SEED,
+      [MEMORY_README_SEED_0_3, MEMORY_README_SEED_0_5],
+    ),
+    seedText(resolve(memoryRoot, "index.md"), context.cwd, MEMORY_INDEX_SEED, [
+      MEMORY_INDEX_SEED_0_3,
+    ]),
     seedText(
       resolve(memoryRoot, "lessons-learned.md"),
       context.cwd,
       LESSONS_SEED,
+      [LESSONS_SEED_0_3],
     ),
     seedText(resolve(memoryRoot, "glossary.md"), context.cwd, GLOSSARY_SEED),
     seedText(
@@ -244,7 +265,9 @@ export function buildMemoryArtifactOperations({
       PRODUCT_CONTEXT_SEED,
     ),
     seedText(resolve(decisions, "index.md"), context.cwd, DECISIONS_INDEX_SEED),
-    seedText(resolve(sessions, "index.md"), context.cwd, SESSIONS_INDEX_SEED),
+    seedText(resolve(sessions, "index.md"), context.cwd, SESSIONS_INDEX_SEED, [
+      SESSIONS_INDEX_SEED_0_3,
+    ]),
     seedText(resolve(prds, "index.md"), context.cwd, PRDS_INDEX_SEED),
     {
       type: "write-text",
@@ -260,22 +283,11 @@ export function buildMemoryArtifactOperations({
       content: (existing) => mergeGitignoreForMemory(existing ?? null),
     },
     {
-      type: "mkdir",
-      path: rulesRoot,
-      description: "create .cursor/rules",
-    },
-    {
       type: "write-text",
       path: resolve(context.cwd, MEMORY_RULE_PATH),
       description: `install the memory instructions at ${MEMORY_RULE_PATH}`,
       content: () =>
         withCaptureRunner(AI_MEMORY_RULE_BODY, context.captureScript),
-    },
-    {
-      type: "write-text",
-      path: resolve(rulesRoot, "ai-memory.mdc"),
-      description: "install alwaysApply ai-memory rule",
-      content: () => AI_MEMORY_RULE,
     },
     ...buildMemorySkillOperations(sharedSkillsRoot(context), context),
     ...buildHostSkillOperations(
@@ -304,13 +316,26 @@ export function buildHostSkillOperations(
   context: OperationContext,
 ): Operation[] {
   const shared = sharedSkillsRoot(context)
-  if (!entryExists(hostSkills)) {
+  if (sameFolder(hostSkills, shared)) return []
+  // A folder from an older CLI that holds only the memory skills becomes the
+  // link too; a folder with any other skill keeps copies.
+  const onlyMemorySkills = holdsOnlyMemorySkills(hostSkills)
+  if (!entryExists(hostSkills) || onlyMemorySkills) {
     // A Windows symlink needs extra rights, so Windows keeps copies.
     if (process.platform === "win32") {
       return buildMemorySkillOperations(hostSkills, context)
     }
     const target = relative(dirname(hostSkills), shared)
     return [
+      ...(onlyMemorySkills
+        ? [
+            {
+              type: "remove-path",
+              path: hostSkills,
+              description: `remove the memory skill copies in ${relativePath(hostSkills, context.cwd)}`,
+            } satisfies Operation,
+          ]
+        : []),
       {
         type: "symlink",
         path: hostSkills,
@@ -319,8 +344,31 @@ export function buildHostSkillOperations(
       },
     ]
   }
-  if (sameFolder(hostSkills, shared)) return []
   return buildMemorySkillOperations(hostSkills, context)
+}
+
+/** The memory skills, by folder name. */
+const MEMORY_SKILLS: Array<[string, string]> = [
+  ["capture-adr", SKILL_CAPTURE_ADR],
+  ["capture-lesson", SKILL_CAPTURE_LESSON],
+  ["capture-glossary", SKILL_CAPTURE_GLOSSARY],
+  ["capture-decision", SKILL_CAPTURE_DECISION],
+  ["memory-search", SKILL_MEMORY_SEARCH],
+]
+
+/** A real folder whose entries are only memory skill folders, each with only its SKILL.md. */
+function holdsOnlyMemorySkills(dir: string): boolean {
+  try {
+    if (!lstatSync(dir).isDirectory()) return false
+    return readdirSync(dir).every(
+      (name) =>
+        MEMORY_SKILLS.some(([skill]) => skill === name) &&
+        lstatSync(join(dir, name)).isDirectory() &&
+        readdirSync(join(dir, name)).join() === "SKILL.md",
+    )
+  } catch {
+    return false
+  }
 }
 
 function sameFolder(a: string, b: string): boolean {
@@ -336,14 +384,7 @@ export function buildMemorySkillOperations(
   skillsRoot: string,
   context: OperationContext,
 ): WriteTextOperation[] {
-  const skills: Array<[string, string]> = [
-    ["capture-adr", SKILL_CAPTURE_ADR],
-    ["capture-lesson", SKILL_CAPTURE_LESSON],
-    ["capture-glossary", SKILL_CAPTURE_GLOSSARY],
-    ["capture-decision", SKILL_CAPTURE_DECISION],
-    ["memory-search", SKILL_MEMORY_SEARCH],
-  ]
-  return skills.map(([name, content]) => {
+  return MEMORY_SKILLS.map(([name, content]) => {
     const path = resolve(skillsRoot, name, "SKILL.md")
     return {
       type: "write-text",
@@ -359,10 +400,13 @@ const API_KEY_ENV = "CTXPIPE_API_KEY"
 function interpolateApiKeyEnv(client: Client): string {
   switch (client) {
     case "claude":
+    case "gemini":
       return `\${${API_KEY_ENV}}`
     case "opencode":
       return `{env:${API_KEY_ENV}}`
     case "codex":
+    case "cline":
+    case "antigravity":
       return API_KEY_ENV
     case "cursor":
     case "vscode":
@@ -426,6 +470,70 @@ export function buildClientOperations({
   const url = mcpUrl({ baseUrl })
   const headerValue = mcpHeaderValue(client, auth)
   switch (client) {
+    case "antigravity": {
+      const path =
+        scope === "user"
+          ? join(context.homeDir, ".gemini", "config", "mcp_config.json")
+          : join(context.cwd, ".agents", "mcp_config.json")
+      // The docs of Antigravity name no syntax for a variable in a header, so
+      // the key itself goes, by hand, into the user file: never into a file
+      // of the repository.
+      if (headerValue) {
+        return [
+          {
+            type: "manual",
+            description: "show the Antigravity MCP steps",
+            detail: [
+              "In Antigravity, add to mcpServers in ~/.gemini/config/mcp_config.json (not in a file of the repository):",
+              `"ctxpipe": { "serverUrl": "${url}", "headers": { "x-api-key": "<the value of ${headerValue}>" } }`,
+            ].join("\n"),
+          },
+        ]
+      }
+      return [
+        writeMcpServersOperation({
+          path,
+          url,
+          label: "Antigravity",
+          cwd: context.cwd,
+          urlKey: "serverUrl",
+        }),
+      ]
+    }
+    case "cline":
+      // Cline keeps its MCP servers in the storage of its host, not in a
+      // file of the repository or the home directory.
+      return [
+        {
+          type: "manual",
+          description: "show the Cline MCP steps",
+          // The Remote Servers form has no field for a header.
+          detail: headerValue
+            ? [
+                "In Cline, open MCP Servers > Configure > Configure MCP Servers, and add to mcpServers:",
+                `"ctxpipe": { "type": "streamableHttp", "url": "${url}", "headers": { "x-api-key": "<the value of ${headerValue}>" } }`,
+              ].join("\n")
+            : [
+                "In Cline, open MCP Servers > Remote Servers, and add:",
+                `Server Name: ctxpipe; Server URL: ${url}; Transport Type: Streamable HTTP`,
+              ].join("\n"),
+        },
+      ]
+    case "gemini":
+      return [
+        writeMcpServersOperation({
+          path: join(
+            scope === "user" ? context.homeDir : context.cwd,
+            ".gemini",
+            "settings.json",
+          ),
+          url,
+          label: "Gemini CLI",
+          cwd: context.cwd,
+          apiKeyHeaderValue: headerValue,
+          urlKey: "httpUrl",
+        }),
+      ]
     case "cursor":
       return [
         writeMcpServersOperation({
@@ -559,12 +667,18 @@ function writeMcpServersOperation({
   label,
   cwd,
   apiKeyHeaderValue,
+  urlKey,
 }: {
   path: string
   url: string
   label: string
   cwd: string
   apiKeyHeaderValue?: string
+  /**
+   * The key of the server URL in a client that names it its own way: Gemini
+   * CLI `httpUrl`, Antigravity `serverUrl`. Both take streamable HTTP.
+   */
+  urlKey?: "httpUrl" | "serverUrl"
 }): WriteJsonOperation {
   return {
     type: "write-json",
@@ -575,8 +689,7 @@ function writeMcpServersOperation({
         ...(isObject(existing.mcpServers) ? existing.mcpServers : {}),
       }
       servers.ctxpipe = {
-        type: "http",
-        url,
+        ...(urlKey ? { [urlKey]: url } : { type: "http", url }),
         ...optionalApiKeyHeaders(apiKeyHeaderValue),
       }
       return {

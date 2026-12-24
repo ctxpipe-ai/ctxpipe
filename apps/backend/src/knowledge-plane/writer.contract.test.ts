@@ -1388,9 +1388,7 @@ describe("projectKnowledgePlane", () => {
       ).toBeGreaterThan(textEmbeddingConfig.maxBatchBytes)
       // Each input is the chunk text after its context line.
       expect(embeddings.inputs.flat()).toContainEqual(
-        expect.stringMatching(
-          /^Note 7 \(part 1 of 1\)\n\n[^]*Text of note 7\./,
-        ),
+        expect.stringMatching(/^Note 7\n\n[^]*Text of note 7\./),
       )
     } finally {
       await remote.remove()
@@ -1668,6 +1666,47 @@ describe("reference keys (CTX-1400)", () => {
       ).toEqual(
         [key(workspaceId, issue.path), key(workspaceId, copy.path)].sort(),
       )
+    } finally {
+      await remote.remove()
+    }
+  })
+
+  it("a bare #N in a GitHub issue links to the pull request N of its repository, and a #N in code or a chat thread links to nothing (CTX-1900)", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      const target = mergedPull(7, "Change the checkout.")
+      const source = shopIssue({
+        number: 5,
+        title: "Checkout totals",
+        body: "This may depend on elements of #7 and `#8`.",
+      })
+      const other = mergedPull(8, "Change the cart.")
+      const thread = {
+        path: "slack/channels/eng--C1/threads/2026/09/1700000000.000100/thread.md",
+        content: "# Thread\n\nIs #8 merged?\n",
+      }
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          [target.path]: target.content,
+          [source.path]: source.content,
+          [other.path]: other.content,
+          [thread.path]: thread.content,
+        }),
+      )
+      expect(await frontierOf(workspaceId, source.path)).toContainEqual({
+        direction: "out",
+        predicate: "LINKS_TO",
+        neighbor: target.path,
+        status: "active",
+      })
+      expect(
+        (await frontierOf(workspaceId, other.path)).filter(
+          ({ predicate }) => predicate === "LINKS_TO",
+        ),
+      ).toEqual([])
     } finally {
       await remote.remove()
     }
@@ -2018,7 +2057,7 @@ describe("issue mentions (CTX-1502)", () => {
           [LIBRARY, 0.9],
         ].sort(),
       )
-      // The back-links of a unit, for `get_related` from the unit.
+      // The back-links of a unit, for `follow_links` from the unit.
       expect(await mentionsOf(workspaceId, LIBRARY)).toEqual([
         {
           direction: "in",
@@ -2286,6 +2325,37 @@ describe("vector reuse (CTX-1428)", () => {
       })
     } finally {
       textEmbeddingConfig.model = model
+      await remote.remove()
+    }
+  })
+
+  it("a new section in a document embeds only the new chunk: the key holds no chunk count or position (CTX-2111)", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          "long.md": "# Long\n\n## One\n\nFirst.\n\n## Three\n\nThird.\n",
+        }),
+      )
+      embeddings.inputs = []
+      spans.reset()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          "long.md":
+            "# Long\n\n## One\n\nFirst.\n\n## Two\n\nSecond.\n\n## Three\n\nThird.\n",
+        }),
+      )
+      expect(sentTexts()).toEqual([expect.stringContaining("Second.")])
+      expect(embeddingOf()).toMatchObject({
+        "ctxpipe.knowledge.embedding_hits": 2,
+        "ctxpipe.knowledge.embedding_misses": 1,
+      })
+    } finally {
       await remote.remove()
     }
   })

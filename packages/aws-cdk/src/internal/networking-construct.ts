@@ -1,3 +1,4 @@
+import * as cdk from "aws-cdk-lib"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
@@ -41,9 +42,14 @@ export class NetworkingConstruct extends Construct {
     const publicSubnets = props.network?.publicSubnets ?? {
       subnetType: ec2.SubnetType.PUBLIC,
     }
-    const privateSubnets = props.network?.privateSubnets ?? {
+    const selected = props.network?.privateSubnets ?? {
       subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
     }
+    // The first synth with `Vpc.fromLookup` has a stand-in VPC, without the
+    // groups and ids of the real one. The CDK then looks it up and synths again.
+    const privateSubnets = vpc.selectSubnets(selected).isPendingLookup
+      ? { subnets: vpc.privateSubnets }
+      : selected
 
     const appSecurityGroup = new ec2.SecurityGroup(this, "AppSecurityGroup", {
       vpc,
@@ -115,6 +121,10 @@ export class NetworkingConstruct extends Construct {
       internetFacing: true,
       vpcSubnets: publicSubnets,
       securityGroup,
+      // A chat stream can send no bytes for more than the AWS default of
+      // 60 s during a model step or a tool run (CTX-1926). The backend
+      // closes an idle connection after 255 s, so this stays below that.
+      idleTimeout: cdk.Duration.seconds(240),
     })
     // Without allowedCidrs and securityGroup, the listeners admit all
     // addresses (`open`).
@@ -126,6 +136,19 @@ export class NetworkingConstruct extends Construct {
           ec2.Port.tcp(port),
           `Allow ${port} from ${peer.uniqueId}`,
         )
+
+    // Ingestion calls the app domain through the NAT gateway. In a VPC of the
+    // customer, the customer admits its address.
+    if (peers && !props.network)
+      for (const subnet of vpc.publicSubnets) {
+        const address = subnet.node.tryFindChild("EIP")
+        if (address instanceof ec2.CfnEIP)
+          alb.connections.allowFrom(
+            ec2.Peer.ipv4(`${address.ref}/32`),
+            ec2.Port.tcp(443),
+            "Ingestion through the NAT gateway",
+          )
+      }
 
     const httpListener = alb.addListener("HttpListener", {
       port: 80,

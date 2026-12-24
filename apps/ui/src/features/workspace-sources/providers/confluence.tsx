@@ -54,8 +54,8 @@ export function ConfluenceScopeEditor(props: SourceScopeEditorProps) {
   const missing =
     !items.length || items.some((item) => item.selectedPageIds?.length === 0)
   return (
-    <section aria-label={heading} className="flex flex-col gap-2">
-      <h3 className="text-sm font-medium text-foreground">{heading}</h3>
+    <section aria-label={heading} className="flex flex-col gap-pair">
+      <h3 className="type-label text-foreground">{heading}</h3>
       <div className="flex max-h-[min(360px,calc(var(--visual-viewport-height)*0.5))] min-h-0 flex-col">
         <SpacePageTree
           orgSlug={orgSlug}
@@ -68,7 +68,7 @@ export function ConfluenceScopeEditor(props: SourceScopeEditorProps) {
         />
       </div>
       {missing ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Select at least one space, or one page in each selected space.
         </p>
       ) : null}

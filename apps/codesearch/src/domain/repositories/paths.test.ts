@@ -1,6 +1,9 @@
 import {
+  link,
   mkdir,
   mkdtemp,
+  readdir,
+  readFile,
   realpath,
   rm,
   symlink,
@@ -12,10 +15,17 @@ import { join, relative } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
+  checkoutFolderName,
+  findSymlinksOutsideCheckout,
+  inCheckoutFolder,
   readContainedDirectory,
   readContainedFile,
+  readJobOutputFile,
+  repoCheckoutPath,
+  replaceCheckoutFile,
   resolveContainedRealPath,
   resolveSafePath,
+  repoCheckoutsDir,
   resolveSafeReadableFilePath,
   scipIndexPath,
   scipLangShardPath,
@@ -23,15 +33,52 @@ import {
 
 describe("SCIP repository paths", () => {
   it("places the merged index beside the default checkout", () => {
-    expect(scipIndexPath("org_1", "repo_1")).toMatch(
-      /\/org_1\/repo_1\/checkouts\/default\.scip$/,
+    expect(scipIndexPath("org_1", "repo_1")).toBe(
+      join(repoCheckoutsDir("org_1", "repo_1"), "default.scip"),
     )
   })
 
   it("places language shards beside a named checkout", () => {
     expect(
       scipLangShardPath("org_1", "repo_1", "typescript", "checkout_1"),
-    ).toMatch(/\/org_1\/repo_1\/checkouts\/checkout_1\.typescript\.scip$/)
+    ).toBe(
+      join(repoCheckoutsDir("org_1", "repo_1"), "checkout_1.typescript.scip"),
+    )
+  })
+})
+
+// Java splits a classpath at each `:`, so no folder of a checkout, and no
+// file beside it, has a `:` in its name (CTX-1929).
+describe("checkout folder names", () => {
+  const sha = "a".repeat(40)
+
+  it("names the folder of a revision key with no colon, and keeps the default key", () => {
+    expect(checkoutFolderName(`rev:${sha}`)).toBe(`rev-${sha}`)
+    expect(checkoutFolderName("default")).toBe("default")
+    for (const path of [
+      repoCheckoutPath("org_1", "repo_1", `rev:${sha}`),
+      scipIndexPath("org_1", "repo_1", `rev:${sha}`),
+      scipLangShardPath("org_1", "repo_1", "java", `rev:${sha}`),
+    ]) {
+      const checkouts = repoCheckoutsDir("org_1", "repo_1")
+      expect(path.startsWith(`${checkouts}/rev-${sha}`)).toBe(true)
+      expect(path.slice(checkouts.length)).not.toContain(":")
+    }
+  })
+
+  it("refuses a key that is not a safe folder name, so that no two keys share a folder", () => {
+    for (const key of [
+      "",
+      "rev:../x",
+      "a/b",
+      "a.b",
+      `rev-${sha}`,
+      "a;b",
+      "a b",
+    ])
+      expect(() => checkoutFolderName(key)).toThrow(
+        "Checkout key is not a safe folder name",
+      )
   })
 })
 
@@ -103,6 +150,23 @@ describe("paths inside the checkout", () => {
       (await readContainedFile(checkout, "in-dir/inner.txt")).toString(),
     ).toBe("inside\n")
     await expect(readContainedFile(checkout, "sub")).rejects.toThrow()
+  })
+
+  it("refuses a file with a second hard link, like a missing path", async () => {
+    // A hard link names the same file from another folder.
+    await link(join(tmpDir, "outside", "data.txt"), join(checkout, "hard.txt"))
+    await expect(readContainedFile(checkout, "hard.txt")).rejects.toMatchObject(
+      { code: "ENOENT" },
+    )
+    await expect(
+      readContainedFile(checkout, "hard.txt", "", 1024),
+    ).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(
+      readJobOutputFile(join(checkout, "hard.txt")),
+    ).rejects.toMatchObject({ code: "ENOTREG" })
+    expect(
+      (await readJobOutputFile(join(checkout, "inside.txt"))).toString(),
+    ).toBe("inside\n")
   })
 
   it("reads at most one byte past the limit into a fixed buffer", async () => {
@@ -236,6 +300,91 @@ describe("paths inside the checkout", () => {
       await expect(listing).rejects.toMatchObject({ code: "ENOENT" })
     } else {
       expect(await listing).toEqual([])
+    }
+  })
+})
+
+describe("findSymlinksOutsideCheckout", () => {
+  it("finds each symlink whose target is outside the checkout", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ctxpipe-symlinks-"))
+    const checkout = join(directory, "checkout")
+    try {
+      await mkdir(join(checkout, "src/nested"), { recursive: true })
+      await mkdir(join(checkout, ".git"))
+      await mkdir(join(directory, "other"))
+      await writeFile(join(directory, "secret.py"), "TOKEN = 1\n")
+      await writeFile(join(checkout, "src/main.py"), "x = 1\n")
+      await symlink(join(directory, "secret.py"), join(checkout, "file.py"))
+      await symlink("../../other", join(checkout, "src/dir"))
+      // The target does not exist yet: the literal target is checked.
+      await symlink("../../../later.py", join(checkout, "src/nested/gone.py"))
+      await symlink("../main.py", join(checkout, "src/nested/inside.py"))
+      await symlink("missing.py", join(checkout, "src/dangling.py"))
+      await symlink(join(directory, "secret.py"), join(checkout, ".git/hook"))
+      // `d` is the checkout root, so the kernel reads `d/../x.py` above the
+      // checkout. The text of the target alone points inside.
+      await mkdir(join(checkout, "a/b"), { recursive: true })
+      await symlink("../..", join(checkout, "a/b/d"))
+      await symlink("d/../later.py", join(checkout, "a/b/e.py"))
+      // `m` does not exist yet: a link that appears later decides where
+      // `m/../..` goes, so it counts as outside.
+      await symlink("m/../../x.py", join(checkout, "a/b/f.py"))
+      // Only the `.git` folder is skipped, not a name that holds `.git`.
+      await mkdir(join(checkout, "pkg\\.git\\assets"))
+      await symlink(
+        join(directory, "secret.py"),
+        join(checkout, "pkg\\.git\\assets/link.py"),
+      )
+
+      expect(await findSymlinksOutsideCheckout(checkout)).toEqual([
+        "a/b/e.py",
+        "a/b/f.py",
+        "file.py",
+        "pkg\\.git\\assets/link.py",
+        "src/dir",
+        "src/nested/gone.py",
+      ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+// The root broker writes, links and removes in a checkout that a job can
+// change (ADR-079, decision 4): no change follows a symlink out of it.
+describe("inCheckoutFolder", () => {
+  it("makes and changes a folder of the checkout, and never goes through a symlink at a segment", async () => {
+    const directory = await realpath(
+      await mkdtemp(join(tmpdir(), "in-checkout-folder-")),
+    )
+    const checkout = join(directory, "checkout")
+    const outside = join(directory, "outside")
+    try {
+      await mkdir(join(checkout, "b"), { recursive: true })
+      await mkdir(join(outside, "x"), { recursive: true })
+      await symlink(outside, join(checkout, "a"))
+      await symlink(outside, join(checkout, "b", "c"))
+      const write = (dir: string) => writeFile(join(dir, "f"), "root\n")
+
+      for (const folder of ["a", "a/x", "b/c", "b/c/new"])
+        await expect(
+          inCheckoutFolder(checkout, folder, write, { create: true }),
+        ).rejects.toMatchObject({ code: "ENOENT" })
+      await expect(
+        replaceCheckoutFile(checkout, "a/x/f", "root\n"),
+      ).rejects.toMatchObject({ code: "ENOENT" })
+      await expect(
+        inCheckoutFolder(checkout, "../outside", write),
+      ).rejects.toThrow("Path traversal is not allowed")
+
+      expect(await readdir(outside, { recursive: true })).toEqual(["x"])
+
+      await inCheckoutFolder(checkout, "n/m", write, { create: true })
+      await replaceCheckoutFile(checkout, "b/g", "root\n")
+      expect(await readFile(join(checkout, "n/m/f"), "utf8")).toBe("root\n")
+      expect(await readFile(join(checkout, "b/g"), "utf8")).toBe("root\n")
+    } finally {
+      await rm(directory, { recursive: true, force: true })
     }
   })
 })

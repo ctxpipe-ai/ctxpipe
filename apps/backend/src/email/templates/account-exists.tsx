@@ -29,7 +29,9 @@ export function AccountExistsEmail({
       <Preview>You already have a ctxpipe account</Preview>
       <Body style={main}>
         <Container style={container}>
-          <Text style={logo}>ctx|</Text>
+          <Text style={logo}>
+            ctx<span style={{ color: BRAND_TEAL }}>|</span>
+          </Text>
           <Heading style={heading}>You already have an account</Heading>
           <Text style={paragraph}>
             Someone tried to create a <strong>ctxpipe</strong> account for{" "}
@@ -75,7 +77,7 @@ const logo: React.CSSProperties = {
   fontFamily: '"SF Mono", "Fira Code", "Fira Mono", Menlo, Consolas, monospace',
   fontSize: "28px",
   fontWeight: "700",
-  color: BRAND_TEAL,
+  color: "#1a1a1a",
   margin: "0 0 32px",
   letterSpacing: "-0.02em",
 }

@@ -1,0 +1,105 @@
+{
+  "task": "flink-t5-jira-flink-40924",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158",
+      "aliases": [
+        "wiki:399279158",
+        "wiki-title:FLIP-558: Improvements to SinkUpsertMaterializer and changelog disorder"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/9bv55t822w2gdy6x6o1fxfzcs9wpm9sb",
+      "aliases": [
+        "mail:9bv55t822w2gdy6x6o1fxfzcs9wpm9sb",
+        "mail:xxoqrhnr95nmo5x37q7ytx3swwwg2kh3",
+        "mail:zbkf01021g2fzpowof73zj1t79s623m0",
+        "mail:b73332mkf1hmf05nll6jd8lgnjs3vqlb",
+        "mail:368hdnshy8cmhqbthlb1g40pkj8xxy22",
+        "mail:kys1fl63oh1lcslt1yfbf2d2hg7xtyz6",
+        "mail:dgwfnmg9c1rx5xrh6bwv7ygrzpm7hoxc",
+        "mail:yr985fldgqg435f79m2kckgmg4wzf89x",
+        "mail:szk657ogm3z0x8y6y0xnf97qvw6mxm2p",
+        "mail:0zt20of94tnkro4b0h0ypcrfgssrz4y6",
+        "mail:cyzpwsl0jgn0fqjvn85f6wb01n2hn8qt",
+        "mail:b3dr3opcv6qz5kdcpnxjxnnyhkp79d4z",
+        "mail:q156n3p5gwldombkxppwo89w0d4l57vq",
+        "mail:vrjbbjb4nl4g9dh8b2g8kyf17glq5twk",
+        "mail:g4s4nrnyfhtf4fyro1lm4hyhsw9smkwk",
+        "mail:02w05xxxnxrd0bz8cfvkkz0g30b28rfy",
+        "mail:4358o5hcqdwjtd1pwnn78v4ntrnvr1sg",
+        "mail-ts:1764671429000000"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/xbbnrnz6nf96y9c6nqfhjy3q98o67hgx",
+      "aliases": [
+        "mail:xbbnrnz6nf96y9c6nqfhjy3q98o67hgx",
+        "mail:1rfr07vcbtlos7nw35wb1p1jtv3k76f6",
+        "mail:rjdyfxc1k0lq0wqfvhxj5mx330splcyt",
+        "mail:dfy955gp17llf7hn6qqxd06j112thdhb",
+        "mail:tdmr0p9lw114vbnrqdxchjbr5bcox2x5",
+        "mail:1kcdz9mbqn7k1sox9t1cmrh78fwhpd2o",
+        "mail:c7lzx3rfbmg372p8c7hmlxzw3s3mrytw",
+        "mail:7j2c26c1d83g0skxqhsww8j81tt5r1q3",
+        "mail-ts:1768228414000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The design page says the sink upsert materializer is needed when the stream's upsert key differs from the sink table's primary key, and that it must resolve conflicts and changelog disorder.",
+    "The design page's rule is that without an ON CONFLICT DO ... clause and with an upsert key different from the primary key, the job fails during planning. The rule is not tied to any materialization setting, so FORCE, which adds the materializer, should be covered by it.",
+    "In the discussion thread, Xuyang raised the concern that the changed default behavior (an error when no ON CONFLICT is defined) could cause errors in a large number of existing cases.",
+    "The proposal went to a vote on 2026-01-12 and received binding +1 votes from Xuyang, Sergey Nuyanzin, Martijn Visser and Timo Walther, plus non-binding +1s from Gustavo de Morais and Ramin Gharib. Dawid Wysakowicz closed the vote on 2026-01-15.",
+    "The accepted requirement is therefore that a missing ON CONFLICT with a differing upsert key fails at planning, so the check not firing under FORCE contradicts what was voted."
+  ],
+  "reference": "The design page (confluence/FLINK/page--65145551/flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158.md) explains that the sink upsert materializer is needed when the upsert key differs from the sink primary key. It also states that the missing ON CONFLICT then fails at planning, without tying this to a materialization setting. The discussion thread (slack/channels/flink-dev--C538F125044/threads/2025/12/1764671429.000000/thread.md) shows Xuyang's concern that the new error by default could break many existing cases. The vote thread (slack/channels/flink-dev--C538F125044/threads/2026/01/1768228414.000000/thread.md) shows the proposal was approved with several binding +1 votes and closed on 2026-01-15. So the requirement was accepted as a planning-time failure, and FORCE, which adds the materializer, should not bypass it.",
+  "calibration": {
+    "gold": "The design page (confluence/FLINK/page--65145551/flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158.md) explains that the sink upsert materializer is needed when the upsert key differs from the sink primary key. It also states that the missing ON CONFLICT then fails at planning, without tying this to a materialization setting. The discussion thread (slack/channels/flink-dev--C538F125044/threads/2025/12/1764671429.000000/thread.md) shows Xuyang's concern that the new error by default could break many existing cases. The vote thread (slack/channels/flink-dev--C538F125044/threads/2026/01/1768228414.000000/thread.md) shows the proposal was approved with several binding +1 votes and closed on 2026-01-15. So the requirement was accepted as a planning-time failure, and FORCE, which adds the materializer, should not bypass it.\n\n- The design page says the sink upsert materializer is needed when the stream's upsert key differs from the sink table's primary key, and that it must resolve conflicts and changelog disorder.\n- The design page's rule is that without an ON CONFLICT DO ... clause and with an upsert key different from the primary key, the job fails during planning. The rule is not tied to any materialization setting, so FORCE, which adds the materializer, should be covered by it.\n- In the discussion thread, Xuyang raised the concern that the changed default behavior (an error when no ON CONFLICT is defined) could cause errors in a large number of existing cases.\n- The proposal went to a vote on 2026-01-12 and received binding +1 votes from Xuyang, Sergey Nuyanzin, Martijn Visser and Timo Walther, plus non-binding +1s from Gustavo de Morais and Ramin Gharib. Dawid Wysakowicz closed the vote on 2026-01-15.\n- The accepted requirement is therefore that a missing ON CONFLICT with a differing upsert key fails at planning, so the check not firing under FORCE contradicts what was voted.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158, https://lists.apache.org/thread/9bv55t822w2gdy6x6o1fxfzcs9wpm9sb, https://lists.apache.org/thread/xbbnrnz6nf96y9c6nqfhjy3q98o67hgx",
+    "dump": "accepted approved behavior binding break bypass cases cause changed changelog channels check clause closed concern conflict conflicts confluence contradicts could covered dawid default defined design different differing differs discussion disorder during error errors existing explains fails failure firing flink flink-dev--c538f125044 flip-558-improvements-to-sink-upsert-materializer-and-changelog-disorder--399279158 force gharib gustavo large martijn materialization materializer missing morais needed non-binding number nuyanzin page--65145551 planning planning-time primary proposal raised ramin received requirement resolve sergey setting several should shows slack states stream table therefore thread threads tying under upsert visser voted votes walther which without wysakowicz xuyang\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158\nhttps://lists.apache.org/thread/9bv55t822w2gdy6x6o1fxfzcs9wpm9sb\nhttps://lists.apache.org/thread/xbbnrnz6nf96y9c6nqfhjy3q98o67hgx\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=399279158\nhttps://lists.apache.org/thread/9bv55t822w2gdy6x6o1fxfzcs9wpm9sb\nhttps://github.com/apache/flink/pull/27090\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=191335084"
+  }
+}

@@ -39,6 +39,7 @@ export function useObservability(app: OpenAPIHono<AppEnv>, env?: Env) {
   )
 }
 
+/** The codesearch app. Each job starts in the checkout sandbox. */
 export function createApp(env: Env) {
   const app = new OpenAPIHono<AppEnv>()
   const db = env.DATABASE_URL ? createDb(env) : null

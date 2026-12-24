@@ -31,7 +31,7 @@ under the MIT License.
   internal ClickStack (not a product runtime). The stack runs in the production
   AWS account (factory `machines/observability`, ADR-061 decision 25). The
   collector is `otel.ctxpipe.dev` and HyperDX is `hyperdx.ctxpipe.dev`, both
-  behind Cloudflare Access. Langfuse is gone.
+  behind Cloudflare Access.
 - **`apps/otel-collector`** — laptop OTLP debug sink for `pnpm dev:infra` (stdout only). Hosted ingest is the collector on AWS (factory `machines/observability`); see [USING.md](../../ops/observability/USING.md).
 - **`apps/forge-ctxpipe-agent`** — Atlassian Forge app for Confluence.
 - **`packages/cli`** — the `ctxpipe` CLI, including `npx ctxpipe init` and local
@@ -48,7 +48,7 @@ Workspace chat is stock TanStack (`useChat` + persistence + sandbox) against git
   `apps/backend`.
 - ClickHouse holds the knowledge content: the documents, their chunks, and
   their relations ([ADR-066](decisions/ADR-066-knowledge-content-in-clickhouse.md)).
-  The knowledge plane reads it for `search_knowledge`, `get_related`, the chat
+  The knowledge plane reads it for `search_knowledge`, `follow_links`, the chat
   search and graph tools, and the Graph pane. ctxpipe has no graph database.
 - Organization DB context uses AsyncLocalStorage with
   `withSystemDbContext(...)` and `withOrgDbContext(orgId, ...)`.
@@ -76,12 +76,13 @@ Workspace chat is stock TanStack (`useChat` + persistence + sandbox) against git
 ## MCP and product interfaces
 
 - REST routes are organization-scoped under `/:orgSlug/api/v1`.
-- The product MCP is a Streamable HTTP endpoint at `/mcp`. It has seven
+- The product MCP is a Streamable HTTP endpoint at `/mcp`. It has eight
   read-only tools (`list_workspaces`, `search_knowledge`, `search_code`,
-  `find_symbol`, `read_file`, `list_files`, `get_related`); `ctx_advisor` is
-  removed. Humans default to OAuth: a grant holds a set of organizations that
-  the user ticks at consent and edits on Connected apps. Each call names one
-  organization with the `org` argument; the `?orgSlug=` URL parameter is
+  `find_symbol`, `read_file`, `list_files`, `follow_links`, `file_history`);
+  `ctx_advisor` is removed. Humans default to OAuth: a grant holds a set of organizations that
+  the user ticks at consent and edits on Connected apps. Each call reads one
+  organization: it names it with the `org` argument, or leaves `org` out
+  when the connection has one organization; the `?orgSlug=` URL parameter is
   ignored. Organization-owned API keys (`x-api-key`) are the non-interactive
   twin of that binding: one org per key, no user session, MCP-only. Personal
   user keys remain and read every organization that the user is a member of. See [ADR-051](decisions/ADR-051-mcp-read-surface.md), [ADR-026](decisions/ADR-026-claude-plugin-mcp-distribution.md)

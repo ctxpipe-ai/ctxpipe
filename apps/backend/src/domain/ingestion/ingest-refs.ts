@@ -1070,7 +1070,7 @@ async function tipTimes(
 
 /** Changed paths from `from` to `to`, as `update-index -z --index-info` lines. */
 /** One path that two shards change, as the semantic merge gets it. */
-export type IngestMergeConflict = {
+type IngestMergeConflict = {
   path: string
   base: string | null
   current: string | null

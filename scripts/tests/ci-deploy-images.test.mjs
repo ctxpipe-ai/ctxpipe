@@ -47,6 +47,32 @@ test("each deploy image declares every path that its Dockerfile copies", () => {
     assert.deepEqual(uncoveredSources(root, image), [], image.image)
 })
 
+// The key of an image check holds the Dockerfile and what it copies
+// (scripts/checks/projects.mjs). Without a digest, a tag can give another image
+// for the same key.
+test("each image that a Dockerfile starts from or copies from has a digest", () => {
+  for (const { dockerfile } of images) {
+    const text = readFileSync(join(root, dockerfile), "utf8")
+    const froms = [
+      ...text.matchAll(/^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/gim),
+    ]
+    const stages = froms.map(([, , stage]) => stage)
+    const copied = [
+      ...text.matchAll(/^COPY\s.*?--from=(\S+)|--mount=\S*?\bfrom=([^,\s]+)/gim),
+    ]
+    for (const from of [
+      ...froms.map(([, base]) => base),
+      ...copied.map(([, copy, mount]) => copy ?? mount),
+    ])
+      assert.ok(
+        from === "scratch" ||
+          stages.includes(from) ||
+          /@sha256:[0-9a-f]{64}$/.test(from),
+        `${dockerfile}: ${from} has no digest`,
+      )
+  }
+})
+
 test("a copied path that the declared inputs do not cover is reported", () => {
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-deploy-images-"))
   mkdirSync(join(dir, "ctx"))
@@ -240,12 +266,12 @@ test("a change to the lockfile or the chat sandbox files builds the images that 
   server.use(...github({ base: proxy.base }))
   assert.deepEqual(built(await plan(proxy.dir)), [
     "chat-sandbox",
-    "chat-sandbox-agentcore",
+    "chat-sandbox-nitro",
   ])
-  // Only the agentcore target copies the shim.
-  const shim = repository({ "scripts/chat-sandbox/agentcore-shim.mjs": "x\n" })
-  server.use(...github({ base: shim.base }))
-  assert.deepEqual(built(await plan(shim.dir)), ["chat-sandbox-agentcore"])
+  // Only the nitro target copies the session agent.
+  const agent = repository({ "scripts/chat-sandbox/session-agent.mjs": "x\n" })
+  server.use(...github({ base: agent.base }))
+  assert.deepEqual(built(await plan(agent.dir)), ["chat-sandbox-nitro"])
 })
 
 test("a change to the cost job's source builds only its image", async () => {
@@ -262,11 +288,19 @@ test("a change to the cost job's source builds only its image", async () => {
   })
 })
 
+// The leading YAML document of this repo's pnpm 12 lockfile, with the pnpm of
+// packageManager (packageManagerDependencies). The second document is the
+// dependency graph.
+const rootLockfile = readFileSync(join(root, "pnpm-lock.yaml"), "utf8")
+const envDocument = /^---\n[\s\S]*?\n---\n/.exec(rootLockfile)?.[0]
+
 // A pnpm workspace with the image packages, each with one dependency, and its
-// lockfile with the given integrity of codesearch's dependency.
+// lockfile with the given integrity of codesearch's dependency. The lockfile
+// starts with the env document of this repo's lockfile, as pnpm 12 writes it.
 function workspace(codesearchIntegrity) {
   const apps = ["backend", "codesearch", "docs", "ui"]
   const lockfile = [
+    envDocument.trimEnd(),
     "lockfileVersion: '9.0'",
     "",
     "settings:",
@@ -300,7 +334,9 @@ function workspace(codesearchIntegrity) {
     "package.json": JSON.stringify({
       name: "fixture",
       private: true,
-      packageManager: "pnpm@10.12.1",
+      packageManager: JSON.parse(
+        readFileSync(join(root, "package.json"), "utf8"),
+      ).packageManager,
     }),
     "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
     "turbo.json": "{}\n",
@@ -357,16 +393,32 @@ test("without a working turbo, a lockfile change builds every image that install
   }
 })
 
-test("turbo is the lockfile's platform binary, checked against its sha512 integrity", async () => {
+// The turbo platform package of this host: its folder name and package name.
+function turboPackage() {
   const os = { darwin: "darwin", linux: "linux", win32: "windows" }[
     process.platform
   ]
   const arch = { arm64: "arm64", x64: "64" }[process.arch]
-  const name = `@turbo/${os}-${arch}`
+  return { platform: `${os}-${arch}`, name: `@turbo/${os}-${arch}` }
+}
+
+// Runs `run` with no TURBO_BIN, so that turboBinary downloads turbo.
+async function withoutTurboBin(run) {
+  const turbo = process.env.TURBO_BIN
+  delete process.env.TURBO_BIN
+  try {
+    await run()
+  } finally {
+    process.env.TURBO_BIN = turbo
+  }
+}
+
+test("turbo is the lockfile's platform binary, checked against its sha512 integrity", async () => {
+  const { platform, name } = turboPackage()
   const dir = mkdtempSync(join(tmpdir(), "turbo-registry-"))
-  mkdirSync(join(dir, `${os}-${arch}`, "bin"), { recursive: true })
-  writeFileSync(join(dir, `${os}-${arch}`, "bin", "turbo"), "#!/bin/sh\n")
-  execFileSync("tar", ["-czf", "turbo.tgz", `${os}-${arch}`], { cwd: dir })
+  mkdirSync(join(dir, platform, "bin"), { recursive: true })
+  writeFileSync(join(dir, platform, "bin", "turbo"), "#!/bin/sh\n")
+  execFileSync("tar", ["-czf", "turbo.tgz", platform], { cwd: dir })
   const tarball = readFileSync(join(dir, "turbo.tgz"))
   const integrity = `sha512-${createHash("sha512").update(tarball).digest("base64")}`
   const lockfile = (entry) =>
@@ -376,14 +428,12 @@ test("turbo is the lockfile's platform binary, checked against its sha512 integr
     )
   server.use(
     http.get(
-      `https://registry.npmjs.org/${name}/-/${os}-${arch}-9.9.9.tgz`,
+      `https://registry.npmjs.org/${name}/-/${platform}-9.9.9.tgz`,
       () => HttpResponse.arrayBuffer(tarball),
     ),
   )
   const work = () => mkdtempSync(join(tmpdir(), "turbo-work-"))
-  const turbo = process.env.TURBO_BIN
-  delete process.env.TURBO_BIN
-  try {
+  await withoutTurboBin(async () => {
     lockfile(
       `\n  '${name}@9.9.9':\n    resolution: {integrity: ${integrity}}\n`,
     )
@@ -395,9 +445,28 @@ test("turbo is the lockfile's platform binary, checked against its sha512 integr
     await assert.rejects(turboBinary(dir, work()), /integrity/)
     lockfile("")
     await assert.rejects(turboBinary(dir, work()), /resolves no/)
-  } finally {
-    process.env.TURBO_BIN = turbo
-  }
+  })
+})
+
+test("turbo comes from the dependency graph of this repo's pnpm 12 lockfile, after its env document", async () => {
+  const { platform, name } = turboPackage()
+  const version = new RegExp(`^ {2}'${name}@(\\d+\\.\\d+\\.\\d+)':$`, "m").exec(
+    rootLockfile.slice(envDocument.length),
+  )?.[1]
+  assert.ok(version, `the dependency graph resolves ${name}`)
+  server.use(
+    http.get(
+      `https://registry.npmjs.org/${name}/-/${platform}-${version}.tgz`,
+      () => HttpResponse.arrayBuffer(Buffer.from("not the tarball")),
+    ),
+  )
+  // The entry is found and its integrity is checked: a wrong tarball fails.
+  await withoutTurboBin(() =>
+    assert.rejects(
+      turboBinary(root, mkdtempSync(join(tmpdir(), "turbo-work-"))),
+      /integrity/,
+    ),
+  )
 })
 
 test("a change to the deploy workflow or to this plan builds every image", async () => {
@@ -462,7 +531,7 @@ test("an image without exactly one valid digest notice in the base run builds", 
   assert.deepEqual(built(result), ["backend", "worker", "ui", "codesearch"])
   assert.deepEqual(Object.keys(result.reuse), [
     "chat-sandbox",
-    "chat-sandbox-agentcore",
+    "chat-sandbox-nitro",
     "cost-telemetry",
     "docs",
   ])
@@ -542,13 +611,16 @@ test("a deploy dispatch is a base, and a prerelease dispatch is not", async () =
 // with GitHub's rules: a condition without a status function also needs
 // success(), and success() and failure() look at every job before the job.
 // Each job that runs succeeds, except the jobs in `broken`. `canary` is the
-// output `publish` of canary_plan.
+// output `publish` of canary_plan. `versionPr` is the output `version-pr` of
+// release: the number of the version PR that the changesets action opened or
+// updated, empty when it published (GitHub gives '' for an unset output).
 function jobsThatRun({
   event,
   ref = "refs/heads/main",
   deploy,
   build,
   canary = "false",
+  versionPr = "",
   broken = [],
 }) {
   const { jobs } = parse(
@@ -584,9 +656,11 @@ function jobsThatRun({
           {
             result: results[need],
             outputs:
-              { image_plan: { build }, canary_plan: { publish: canary } }[
-                need
-              ] ?? {},
+              {
+                image_plan: { build },
+                canary_plan: { publish: canary },
+                release: { "version-pr": versionPr },
+              }[need] ?? {},
           },
         ]),
       ),
@@ -662,7 +736,8 @@ const deployJobs = [
 const sorted = (names) => [...names].sort()
 
 test("a push to main runs the deploy, also when no image builds", () => {
-  const pushJobs = [...deployJobs, "release", "canary_plan"]
+  // plugin_mirror syncs the Claude plugin on each push, without the images.
+  const pushJobs = [...deployJobs, "release", "canary_plan", "plugin_mirror"]
   assert.deepEqual(
     sorted(jobsThatRun({ event: "push", build: '[{"image":"ui"}]' })),
     sorted(pushJobs),
@@ -674,8 +749,32 @@ test("a push to main runs the deploy, also when no image builds", () => {
   )
 })
 
+test("a push to main checks the version PR only when release opened or updated it (CTX-1736)", () => {
+  const run = (options) =>
+    jobsThatRun({ event: "push", build: '[{"image":"ui"}]', ...options })
+  const gate = (jobs) => jobs.includes("version_pr_gate")
+  assert.equal(gate(run({ versionPr: "432" })), true)
+  // A push that builds no image skips the build jobs before Release.
+  assert.equal(gate(run({ versionPr: "432", build: "[]" })), true)
+  // A run that published has no version PR.
+  assert.equal(gate(run({})), false)
+  assert.equal(gate(run({ versionPr: "432", broken: ["release"] })), false)
+  // A dispatch runs no release job.
+  assert.equal(
+    gate(
+      jobsThatRun({
+        event: "workflow_dispatch",
+        deploy: true,
+        build: "[]",
+        versionPr: "432",
+      }),
+    ),
+    false,
+  )
+})
+
 test("a push to main publishes a canary only when canary_plan says so, after release and ecr_digests", () => {
-  const pushJobs = [...deployJobs, "release", "canary_plan"]
+  const pushJobs = [...deployJobs, "release", "canary_plan", "plugin_mirror"]
   assert.deepEqual(
     sorted(
       jobsThatRun({ event: "push", build: '[{"image":"ui"}]', canary: "true" }),
@@ -715,6 +814,7 @@ test("a failed build stops the publish and every job after it", () => {
       "build_images_amd64",
       "build_images_arm64",
       "canary_plan",
+      "plugin_mirror",
     ]),
   )
 })

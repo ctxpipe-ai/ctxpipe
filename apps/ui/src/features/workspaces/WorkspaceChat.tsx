@@ -9,6 +9,7 @@ import { type ReactNode, useEffect, useState } from "react"
 import { useSelectNav } from "@/components/ShellLayoutContext"
 import { Button } from "@/components/ui/Button"
 import { SkeletonSuspense, SkeletonText } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { chatColumnClassName } from "@/features/chat/chat-column"
 import { chatDraftKey } from "@/features/chat/chat-draft"
 import { ConversationThreadSkeleton } from "@/features/chat/components/ConversationThreadSkeleton"
@@ -137,16 +138,17 @@ function WorkspaceComposeChat(props: {
       headerExtra={props.headerExtra}
     >
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10">
-        <div className={cn("w-full space-y-5", chatColumnClassName)}>
-          <div>
-            <h1 className="text-lg font-medium tracking-tight">
-              {props.workspace.displayName}
-            </h1>
-            <p className="mt-1.5 text-sm text-muted-foreground">
-              Give ctxpipe a task: find a decision, explain part of the system,
-              or record a lesson. Your first message starts the conversation.
-            </p>
-          </div>
+        <div
+          className={cn(
+            "flex w-full flex-col gap-related",
+            chatColumnClassName,
+          )}
+        >
+          <TitleBlock
+            size="page"
+            title={props.workspace.displayName}
+            description="Give ctxpipe a task: find a decision, explain part of the system, or record a lesson. Your first message starts the conversation."
+          />
           <MessageInputBox
             layout="empty"
             draftKey={chatDraftKey(props.orgSlug, props.workspace.id)}
@@ -256,15 +258,12 @@ function ConversationNotFound(props: {
       headerExtra={props.headerExtra}
     >
       <div className="flex min-h-0 flex-1 items-center justify-center px-6 py-10">
-        <div className="w-full max-w-sm space-y-5">
-          <div>
-            <h1 className="text-lg font-medium tracking-tight">
-              Conversation not found
-            </h1>
-            <p className="mt-1.5 text-sm text-muted-foreground">
-              That conversation is not in this Workspace. Start a new one.
-            </p>
-          </div>
+        <div className="flex w-full max-w-sm flex-col items-start gap-related">
+          <TitleBlock
+            size="page"
+            title="Conversation not found"
+            description="That conversation is not in this Workspace. Start a new one."
+          />
           <Button
             variant="primary"
             onPress={() => {

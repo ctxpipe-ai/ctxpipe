@@ -1,0 +1,105 @@
+{
+  "tasks": [
+    {
+      "attachments": [
+        {
+          "id": "00000000-0000-0000-0000-000000000001",
+          "type": "ElasticNetworkInterface",
+          "status": "DELETED",
+          "details": [
+            {
+              "name": "subnetId",
+              "value": "subnet-00000001"
+            },
+            {
+              "name": "networkInterfaceId",
+              "value": "eni-00000000000000001"
+            },
+            {
+              "name": "macAddress",
+              "value": "02:00:00:00:00:01"
+            },
+            {
+              "name": "privateDnsName",
+              "value": "ip-10-0-0-1.us-west-2.compute.internal"
+            },
+            {
+              "name": "privateIPv4Address",
+              "value": "10.0.0.1"
+            }
+          ]
+        }
+      ],
+      "attributes": [
+        {
+          "name": "ecs.cpu-architecture",
+          "value": "x86_64"
+        }
+      ],
+      "availabilityZone": "us-west-2b",
+      "clusterArn": "arn:aws:ecs:us-west-2:123456789012:cluster/ctx1898-recording",
+      "connectivity": "CONNECTED",
+      "connectivityAt": "2026-12-02T14:47:21.152000+11:00",
+      "containers": [
+        {
+          "containerArn": "arn:aws:ecs:us-west-2:123456789012:container/ctx1898-recording/00000000000000000000000000000001/00000000-0000-0000-0000-000000000002",
+          "taskArn": "arn:aws:ecs:us-west-2:123456789012:task/ctx1898-recording/00000000000000000000000000000001",
+          "name": "probe",
+          "image": "public.ecr.aws/docker/library/busybox:1.36",
+          "imageDigest": "sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
+          "runtimeId": "00000000000000000000000000000001-0000000000",
+          "lastStatus": "STOPPED",
+          "exitCode": 0,
+          "networkBindings": [],
+          "networkInterfaces": [
+            {
+              "attachmentId": "00000000-0000-0000-0000-000000000001",
+              "privateIpv4Address": "10.0.0.1"
+            }
+          ],
+          "healthStatus": "UNKNOWN",
+          "cpu": "0"
+        }
+      ],
+      "cpu": "256",
+      "createdAt": "2026-12-02T14:47:17.200000+11:00",
+      "desiredStatus": "STOPPED",
+      "enableExecuteCommand": false,
+      "executionStoppedAt": "2026-12-02T14:47:33.589000+11:00",
+      "group": "family:ctx1898-recording",
+      "healthStatus": "UNKNOWN",
+      "lastStatus": "STOPPED",
+      "launchType": "FARGATE",
+      "memory": "512",
+      "overrides": {
+        "containerOverrides": [
+          {
+            "name": "probe",
+            "command": ["sh", "-c", "exit 0"]
+          }
+        ],
+        "inferenceAcceleratorOverrides": []
+      },
+      "platformVersion": "1.4.0",
+      "platformFamily": "Linux",
+      "pullStartedAt": "2026-12-02T14:47:27.762000+11:00",
+      "pullStoppedAt": "2026-12-02T14:47:33.698000+11:00",
+      "startedAt": "2026-12-02T14:47:33.624000+11:00",
+      "stopCode": "EssentialContainerExited",
+      "stoppedAt": "2026-12-02T14:47:58.578000+11:00",
+      "stoppedReason": "Essential container in task exited",
+      "stoppingAt": "2026-12-02T14:47:43.661000+11:00",
+      "tags": [],
+      "taskArn": "arn:aws:ecs:us-west-2:123456789012:task/ctx1898-recording/00000000000000000000000000000001",
+      "taskDefinitionArn": "arn:aws:ecs:us-west-2:123456789012:task-definition/ctx1898-recording:1",
+      "version": 5,
+      "ephemeralStorage": {
+        "sizeInGiB": 20
+      },
+      "fargateEphemeralStorage": {
+        "sizeInGiB": 20
+      }
+    }
+  ],
+  "failures": []
+}

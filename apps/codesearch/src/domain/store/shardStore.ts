@@ -23,16 +23,18 @@ import { mapLimit } from "../../utils/mapLimit.js"
  * tier for codesearch" on CTX-1215). The
  * local disk is a cache of it. Keys:
  *
- *   <prefix>/v1/<orgId>/<repoId>/<checkoutKey>/<kind>/manifest.json
- *   <prefix>/v1/<orgId>/<repoId>/<checkoutKey>/<kind>/<gen>/<file>
+ *   <prefix>/v2/<orgId>/<repoId>/<checkoutKey>/<kind>/manifest.json
+ *   <prefix>/v2/<orgId>/<repoId>/<checkoutKey>/<kind>/<gen>/<file>
  *
  * The manifest PUT is the commit point of a publish. A change of the key
- * layout must change `v1`.
+ * layout must change the version. `v2` came with the cache layout 3 (the
+ * checkout sandbox, CTX-1898): codesearch reads no artifact that an indexer
+ * wrote before the sandbox, and it deletes none of them.
  */
 type ShardStore = {
   client: S3Client
   bucket: string
-  /** `<prefix>/v1`, or `v1` when the URL has no prefix. */
+  /** `<prefix>/v2`, or `v2` when the URL has no prefix. */
   root: string
 }
 
@@ -123,7 +125,7 @@ function storeFromUrl(url: string, endpoint: string | undefined): ShardStore {
   return {
     client: s3Client(endpoint),
     bucket: location.bucket,
-    root: location.prefix ? `${location.prefix}/v1` : "v1",
+    root: location.prefix ? `${location.prefix}/v2` : "v2",
   }
 }
 

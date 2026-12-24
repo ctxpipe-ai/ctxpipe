@@ -1,0 +1,90 @@
+{
+  "task": "flink-t5-jira-flink-40708",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=298781093",
+      "aliases": [
+        "wiki:298781093",
+        "wiki-title:FLIP-440: User-defined SQL operators / ProcessTableFunction (PTF)"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840",
+      "aliases": [
+        "wiki:406620840",
+        "wiki-title:FLIP-565: Improve ProcessTableFunctions for late data handling and state access"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9",
+      "aliases": [
+        "mail:j98dc6oylo9rl7wnz2fk7vrx3szfczx9",
+        "mail:n8qt95rmp43rx8d0k26b1dm5t0sck7og",
+        "mail:4wzqfyroypkp5p4x0125rs9201567dcv",
+        "mail:pz4jcgd85mb92v7y928vomo02z7rb70q",
+        "mail:p7c1g1yz0sfw1f39lbhy7z7kvgcdbx13",
+        "mail:55mobr52sx5298m35my7sc3qg05nmn7v",
+        "mail:jcffkxzcoc2dctktgb154lwsvby8vo4g",
+        "mail:x5h20vfrcw6fx5m6cm443hk2209skmn0",
+        "mail:5lvhfq6r1pwzxms8d2pqgg2pbz3z25nq",
+        "mail-ts:1771230912000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The original PTF FLIP (FLIP-440) introduced a state API that makes declaring and using value state easy, including a default initial value.",
+    "That design gave plain value state, but not every state entry needs to be read or updated, so it blocks optimizations such as lazy deserialization and avoiding no-op serialization.",
+    "FLIP-565 later proposed ValueView, with value(), update(), isEmpty() and clear(), to enable a \"supplier\" pattern for state access similar to MapView and ListView.",
+    "FLIP-565 frames ValueView as one of three smaller adjustments to FLIP-440 design decisions, alongside not dropping late data and adding BROADCAST_SEMANTIC_TABLE.",
+    "In the FLIP-565 mailing-list discussion, Ryan van Huuksloot ranked the improvements in the order proposed and raised that SQL developers may not understand when to choose a Map, List or Value View for large state."
+  ],
+  "reference": "The original PTF FLIP introduced an easy value-state API with default initial values [confluence/FLINK/page--65145551/flip-440-user-defined-sql-operators-process-table-function-ptf--298781093.md]. FLIP-565 treats this as a design decision needing adjustment for lazy state access and proposes ValueView (value, update, isEmpty, clear) as a supplier-pattern like MapView and ListView, alongside late data handling and broadcast tables [confluence/FLINK/page--65145551/flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840.md]. The dev-list discussion repeats the three improvements, and Ryan van Huuksloot's feedback shows that choosing between Map/List/Value views is complex for SQL developers [slack/channels/flink-dev--C538F125044/threads/2026/02/1771230912.000000/thread.md].",
+  "calibration": {
+    "gold": "The original PTF FLIP introduced an easy value-state API with default initial values [confluence/FLINK/page--65145551/flip-440-user-defined-sql-operators-process-table-function-ptf--298781093.md]. FLIP-565 treats this as a design decision needing adjustment for lazy state access and proposes ValueView (value, update, isEmpty, clear) as a supplier-pattern like MapView and ListView, alongside late data handling and broadcast tables [confluence/FLINK/page--65145551/flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840.md]. The dev-list discussion repeats the three improvements, and Ryan van Huuksloot's feedback shows that choosing between Map/List/Value views is complex for SQL developers [slack/channels/flink-dev--C538F125044/threads/2026/02/1771230912.000000/thread.md].\n\n- The original PTF FLIP (FLIP-440) introduced a state API that makes declaring and using value state easy, including a default initial value.\n- That design gave plain value state, but not every state entry needs to be read or updated, so it blocks optimizations such as lazy deserialization and avoiding no-op serialization.\n- FLIP-565 later proposed ValueView, with value(), update(), isEmpty() and clear(), to enable a \"supplier\" pattern for state access similar to MapView and ListView.\n- FLIP-565 frames ValueView as one of three smaller adjustments to FLIP-440 design decisions, alongside not dropping late data and adding BROADCAST_SEMANTIC_TABLE.\n- In the FLIP-565 mailing-list discussion, Ryan van Huuksloot ranked the improvements in the order proposed and raised that SQL developers may not understand when to choose a Map, List or Value View for large state.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=298781093, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840, https://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9",
+    "dump": "access adding adjustment adjustments alongside avoiding between blocks broadcast broadcast_semantic_table channels choose choosing clear complex confluence decision decisions declaring default deserialization design dev-list developers discussion dropping enable entry every feedback flink flink-dev--c538f125044 flip-440 flip-440-user-defined-sql-operators-process-table-function-ptf--298781093 flip-565 flip-565-improve-process-table-functions-for-late-data-handling-and-state-access--406620840 frames handling huuksloot improvements including initial introduced isempty large later listview mailing-list makes mapview needing needs no-op optimizations order original page--65145551 pattern plain proposed proposes raised ranked repeats serialization shows similar slack smaller state supplier supplier-pattern tables thread threads three treats understand update updated using value value-state values valueview views\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=298781093\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840\nhttps://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406620840\nhttps://lists.apache.org/thread/j98dc6oylo9rl7wnz2fk7vrx3szfczx9\nhttps://lists.apache.org/thread/z24y0s1mqmxr7tzvxszm03ftjg2751ls\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=298781093"
+  }
+}

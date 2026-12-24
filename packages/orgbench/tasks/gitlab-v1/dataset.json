@@ -1,0 +1,1779 @@
+{
+  "version": "orgbench-gitlab-v1",
+  "twin": "gitlab-v1",
+  "snapshot": "2026-10-15T00:00:00Z",
+  "contextRepo": {
+    "url": "https://github.com/ctxpipe-ai/orgbench-gitlab-context",
+    "sha": "7ec0448f81074e6070da5db25448d7177032394b"
+  },
+  "repositories": {
+    "gitlab-org/gitlab": "1d5bd42d58069fea6abf0da73275e04e9ee6dec2",
+    "gitlab-org/omnibus-gitlab": "db0566e2d183e43964492f1a16568d230b03fdfe",
+    "gitlab-org/charts-gitlab": "d0692bab78981e7b2b178146c86a15d9a812a1b2",
+    "gitlab-org/CNG": "04d054419d33eb464f7f1398c3f1601fa3d43cd2",
+    "gitlab-org/gitlab-operator": "fe0ea75c78baf9f9abe163358ccd77ec8f0e531e",
+    "gitlab-org/gitaly": "e185bf02892ade4676be5ab7445d44502f9fbce5",
+    "gitlab-org/gitlab-shell": "82521e361b47f761c2662abc13b98a6a6a54c58d",
+    "gitlab-org/container-registry": "59331fc5f6e12ae48c50912371f839dd911250b4",
+    "gitlab-org/artifact-registry": "fe7a9f009aec52a2a9a01ebd5763d8eed6275cec",
+    "gitlab-org/gitlab-runner": "0d5ab0e6c541be315b96db2bab50026c88bca1ef"
+  },
+  "models": {
+    "drafter": "anthropic/claude-sonnet-5.5",
+    "panel": [
+      "anthropic/claude-sonnet-5.5",
+      "openai/gpt-6.1-terra",
+      "google/gemini-3.8-flash"
+    ],
+    "probe": "anthropic/claude-sonnet-5.5"
+  },
+  "spentUsd": {
+    "draft": 5.1962,
+    "label": 3.2429319999999993,
+    "probe": 0.37293475,
+    "build": 0.8422806000000004,
+    "total": 9.65434735
+  },
+  "counts": {
+    "family": {
+      "T5": 43
+    },
+    "split": {
+      "dev": 32,
+      "holdout": 7,
+      "sealed": 4
+    }
+  },
+  "dropped": {
+    "draft": 29,
+    "leak": 1,
+    "org-rule": 20,
+    "panel": 23,
+    "probe": 1,
+    "headroom": 3
+  },
+  "tasks": [
+    {
+      "id": "gitlab-t5-CNG-i2461",
+      "path": "gitlab-t5-CNG-i2461",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-21T08:23:46Z",
+      "sources_needed": ["jira", "tracker:CNG"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/CNG"],
+      "gold_context": [
+        "linear/teams/CNG/issues/cng-2415--203214353.md",
+        "linear/teams/EARTIFACTS/issues/eartifacts-3--196781667.md",
+        "github/pulls/gitlab-org/CNG/3080--530248723.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/CNG-2415",
+        "https://jira.gitlab-twin.example/browse/EARTIFACTS-3",
+        "https://github.com/gitlab-org/CNG/pull/3080"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/build/CNG/-/work_items/2461"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.5083,
+      "headroomRun": {
+        "oracle": 0.63335,
+        "checkout": 0.125,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-sealed-0271119f49ad",
+      "family": "T5",
+      "split": "sealed",
+      "sha256": "5d702e957825cfcd4f3d9b65899dd4dde654a8247e429924adbb39cacf4f7a3e"
+    },
+    {
+      "id": "gitlab-t5-gitlab-mr262927",
+      "path": "gitlab-t5-gitlab-mr262927",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-10-16T17:09:58Z",
+      "sources_needed": ["jira", "tracker:gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/gitlab"],
+      "gold_context": [
+        "linear/teams/GITLAB/issues/gitlab-602360--192068189.md",
+        "linear/teams/GITLAB/issues/gitlab-586997--181484736.md",
+        "github/pulls/gitlab-org/gitlab/240477--495458299.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITLAB-602360",
+        "https://jira.gitlab-twin.example/browse/GITLAB-586997",
+        "https://github.com/gitlab-org/gitlab/pull/240477"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/gitlab/-/merge_requests/262927"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-mr10122",
+      "path": "gitlab-t5-omnibus-gitlab-mr10122",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-17T13:34:21Z",
+      "sources_needed": ["jira", "tracker:omnibus-gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/omnibus-gitlab"],
+      "gold_context": [
+        "linear/teams/OMNIBUS/issues/omnibus-9426--176194423.md",
+        "github/pulls/gitlab-org/omnibus-gitlab/8817--427156330.md",
+        "github/pulls/gitlab-org/omnibus-gitlab/9433--487359250.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-9426",
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/8817",
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9433"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/merge_requests/10122"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.8125,
+      "headroomRun": {
+        "oracle": 0.9166666666666667,
+        "checkout": 0.10416666666666667,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-charts-gitlab-mr5636",
+      "path": "gitlab-t5-charts-gitlab-mr5636",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-19T16:16:50Z",
+      "sources_needed": ["jira", "tracker:charts-gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/charts-gitlab"],
+      "gold_context": [
+        "linear/teams/CNG/issues/cng-2381--197378694.md",
+        "github/pulls/gitlab-org/charts-gitlab/5253--517723773.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/CNG-2381",
+        "https://github.com/gitlab-org/charts-gitlab/pull/5253"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/charts/gitlab/-/merge_requests/5636"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.725,
+      "headroomRun": {
+        "oracle": 0.85,
+        "checkout": 0.125,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-charts-gitlab-mr5572",
+      "path": "gitlab-t5-charts-gitlab-mr5572",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-11-03T18:32:40Z",
+      "sources_needed": ["jira", "tracker:gitlab", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/charts-gitlab"],
+      "gold_context": [
+        "linear/teams/GITLAB/issues/gitlab-479281--151597392.md",
+        "confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md",
+        "github/pulls/gitlab-org/gitlab/244740--505730821.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITLAB-479281",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889",
+        "https://github.com/gitlab-org/gitlab/pull/244740"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/charts/gitlab/-/merge_requests/5572"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "gitlab-t5-gitlab-mr264360",
+      "path": "gitlab-t5-gitlab-mr264360",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-10-22T18:21:03Z",
+      "sources_needed": ["jira", "tracker:gitlab", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 3,
+      "repos": ["gitlab-org/gitlab"],
+      "gold_context": [
+        "github/pulls/gitlab-org/gitlab/242628--500295533.md",
+        "linear/teams/EPIC/issues/epic-23827--204935823.md",
+        "confluence/HB/page--1530523990/page--3045555270/duo-agent-platform-adr-013-multi-surface-dap-sessions--1507432142.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/gitlab/pull/242628",
+        "https://jira.gitlab-twin.example/browse/EPIC-23827",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=1507432142"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/gitlab/-/merge_requests/264360"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-mr10142",
+      "path": "gitlab-t5-omnibus-gitlab-mr10142",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-19T17:47:37Z",
+      "sources_needed": ["jira", "tracker:omnibus-gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 2,
+      "repos": ["gitlab-org/omnibus-gitlab"],
+      "gold_context": [
+        "github/pulls/gitlab-org/omnibus-gitlab/9712--523845767.md",
+        "linear/teams/GITLAB/issues/gitlab-600081--190247869.md",
+        "linear/teams/EPIC/issues/epic-23541--202677349.md",
+        "linear/teams/EPIC/issues/epic-23953--205678620.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9712",
+        "https://jira.gitlab-twin.example/browse/GITLAB-600081",
+        "https://jira.gitlab-twin.example/browse/EPIC-23541",
+        "https://jira.gitlab-twin.example/browse/EPIC-23953"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/merge_requests/10142"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.85,
+      "headroomRun": {
+        "oracle": 0.85,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitlab-mr264897",
+      "path": "gitlab-t5-gitlab-mr264897",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-25T04:57:43Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/gitlab"],
+      "gold_context": [
+        "linear/teams/GITLAB/issues/gitlab-603313--192720996.md",
+        "confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md",
+        "confluence/HB/triage-operations--6466197540.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITLAB-603313",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6466197540"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/gitlab/-/merge_requests/264897"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.75,
+      "headroomRun": {
+        "oracle": 0.75,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-mr9946",
+      "path": "gitlab-t5-omnibus-gitlab-mr9946",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-21T14:06:32Z",
+      "sources_needed": ["jira", "tracker:omnibus-gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/omnibus-gitlab"],
+      "gold_context": [
+        "github/pulls/gitlab-org/omnibus-gitlab/9813--537110366.md",
+        "linear/teams/OMNIBUS/issues/omnibus-10110--204034173.md",
+        "github/pulls/gitlab-org/omnibus-gitlab/9816--537384242.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9813",
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-10110",
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9816"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/merge_requests/9946"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.95,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-charts-gitlab-mr5569",
+      "path": "gitlab-t5-charts-gitlab-mr5569",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-03T10:03:55Z",
+      "sources_needed": ["jira", "tracker:omnibus-gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/charts-gitlab"],
+      "gold_context": [
+        "linear/teams/CHARTS/issues/charts-6701--206251836.md",
+        "linear/teams/OMNIBUS/issues/omnibus-8559--147176619.md",
+        "linear/teams/OMNIBUS/issues/omnibus-9996--193975613.md",
+        "github/pulls/gitlab-org/omnibus-gitlab/9579--503548990.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/CHARTS-6701",
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-8559",
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-9996",
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9579"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/charts/gitlab/-/merge_requests/5569"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.7046,
+      "headroomRun": {
+        "oracle": 0.80455,
+        "checkout": 0.1,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-charts-gitlab-mr5652",
+      "path": "gitlab-t5-charts-gitlab-mr5652",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-22T12:12:05Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 2,
+      "repos": ["gitlab-org/charts-gitlab"],
+      "gold_context": [
+        "linear/teams/GITLAB/issues/gitlab-593742--186314584.md",
+        "linear/teams/EPIC/issues/epic-22533--193349981.md",
+        "confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md",
+        "confluence/HB/engineering-projects--9590932239.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITLAB-593742",
+        "https://jira.gitlab-twin.example/browse/EPIC-22533",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=9590932239"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/charts/gitlab/-/merge_requests/5652"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.7,
+      "headroomRun": {
+        "oracle": 0.725,
+        "checkout": 0.025,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-i7512",
+      "path": "gitlab-t5-gitaly-i7512",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-26T19:46:29Z",
+      "sources_needed": ["jira", "tracker:gitaly"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/gitaly"],
+      "gold_context": [
+        "github/pulls/gitlab-org/gitaly/9375--546868422.md",
+        "linear/teams/GITALY/issues/gitaly-7475--206356049.md",
+        "linear/teams/GITALY/issues/gitaly-7457--205530442.md",
+        "linear/teams/GITALY/issues/gitaly-7372--199580258.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/gitaly/pull/9375",
+        "https://jira.gitlab-twin.example/browse/GITALY-7475",
+        "https://jira.gitlab-twin.example/browse/GITALY-7457",
+        "https://jira.gitlab-twin.example/browse/GITALY-7372"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/work_items/7512"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.875,
+      "headroomRun": {
+        "oracle": 0.875,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-mr10192",
+      "path": "gitlab-t5-omnibus-gitlab-mr10192",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-30T20:16:30Z",
+      "sources_needed": ["jira", "tracker:charts-gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 2,
+      "repos": ["gitlab-org/omnibus-gitlab"],
+      "gold_context": [
+        "linear/teams/OMNIBUS/issues/omnibus-10123--204736164.md",
+        "linear/teams/CHARTS/issues/charts-6689--204736170.md",
+        "github/pulls/gitlab-org/charts-gitlab/5420--540635329.md",
+        "linear/teams/OMNIBUS/issues/omnibus-6242--89643017.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-10123",
+        "https://jira.gitlab-twin.example/browse/CHARTS-6689",
+        "https://github.com/gitlab-org/charts-gitlab/pull/5420",
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-6242"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/merge_requests/10192"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.625,
+      "headroomRun": {
+        "oracle": 0.625,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-mr9443",
+      "path": "gitlab-t5-gitaly-mr9443",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-24T03:00:14Z",
+      "sources_needed": ["jira", "tracker:gitaly"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/gitaly"],
+      "gold_context": [
+        "github/pulls/gitlab-org/gitaly/8816--486530164.md",
+        "linear/teams/GITALY/issues/gitaly-7341--197353207.md",
+        "linear/teams/GITALY/issues/gitaly-7457--205530442.md",
+        "linear/teams/GITALY/issues/gitaly-7372--199580258.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/gitaly/pull/8816",
+        "https://jira.gitlab-twin.example/browse/GITALY-7341",
+        "https://jira.gitlab-twin.example/browse/GITALY-7457",
+        "https://jira.gitlab-twin.example/browse/GITALY-7372"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/merge_requests/9443"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.725,
+      "headroomRun": {
+        "oracle": 0.85,
+        "checkout": 0.125,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-i7581",
+      "path": "gitlab-t5-gitaly-i7581",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-22T21:29:46Z",
+      "sources_needed": ["jira", "tracker:gitaly"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 2,
+      "repos": ["gitlab-org/gitaly"],
+      "gold_context": [
+        "linear/teams/GITALY/issues/gitaly-7341--197353207.md",
+        "github/pulls/gitlab-org/gitaly/9094--519833120.md",
+        "linear/teams/GITALY/issues/gitaly-7466--205838351.md",
+        "linear/teams/GITALY/issues/gitaly-7234--191817992.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITALY-7341",
+        "https://github.com/gitlab-org/gitaly/pull/9094",
+        "https://jira.gitlab-twin.example/browse/GITALY-7466",
+        "https://jira.gitlab-twin.example/browse/GITALY-7234"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/work_items/7581"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitlab-mr263106",
+      "path": "gitlab-t5-gitlab-mr263106",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-18T23:39:19Z",
+      "sources_needed": ["jira", "tracker:gitaly"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/gitlab", "gitlab-org/gitaly"],
+      "gold_context": [
+        "github/pulls/gitlab-org/gitaly/9274--535190555.md",
+        "linear/teams/EPIC/issues/epic-23646--203538650.md",
+        "linear/teams/GITLAB/issues/gitlab-629868--203538592.md",
+        "linear/teams/GITALY/issues/gitaly-7428--203538611.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/gitaly/pull/9274",
+        "https://jira.gitlab-twin.example/browse/EPIC-23646",
+        "https://jira.gitlab-twin.example/browse/GITLAB-629868",
+        "https://jira.gitlab-twin.example/browse/GITALY-7428"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/gitlab/-/merge_requests/263106"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.975,
+      "headroomRun": {
+        "oracle": 1,
+        "checkout": 0.025,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-sealed-196af58974e5",
+      "family": "T5",
+      "split": "sealed",
+      "sha256": "a186f09a2f3182d9d9e59beb28eced3ed1de1b35d597794d3eeefa95929d347f"
+    },
+    {
+      "id": "gitlab-t5-charts-gitlab-i6719",
+      "path": "gitlab-t5-charts-gitlab-i6719",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-22T08:04:15Z",
+      "sources_needed": ["jira", "tracker:CNG", "tracker:charts-gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": true,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/charts-gitlab", "gitlab-org/CNG"],
+      "gold_context": [
+        "github/pulls/gitlab-org/charts-gitlab/436--14994944.md",
+        "github/pulls/gitlab-org/CNG/133--14988052.md",
+        "linear/teams/CHARTS/issues/charts-254--9415455.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/charts-gitlab/pull/436",
+        "https://github.com/gitlab-org/CNG/pull/133",
+        "https://jira.gitlab-twin.example/browse/CHARTS-254"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/charts/gitlab/-/work_items/6719"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0.20833333333333334,
+      "probeRecall": 0.4166666666666667,
+      "headroom": 0.9583,
+      "headroomRun": {
+        "oracle": 0.9583333333333333,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-charts-gitlab-i6766",
+      "path": "gitlab-t5-charts-gitlab-i6766",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-18T16:02:39Z",
+      "sources_needed": ["jira", "tracker:charts-gitlab", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/charts-gitlab"],
+      "gold_context": [
+        "linear/teams/EPIC/issues/epic-23953--205678620.md",
+        "linear/teams/EPIC/issues/epic-23541--202677349.md",
+        "confluence/HB/page--1530523990/page--3045555270/index.md",
+        "github/pulls/gitlab-org/charts-gitlab/5029--482630129.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/EPIC-23953",
+        "https://jira.gitlab-twin.example/browse/EPIC-23541",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=3045555270",
+        "https://github.com/gitlab-org/charts-gitlab/pull/5029"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/charts/gitlab/-/work_items/6766"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.675,
+      "headroomRun": {
+        "oracle": 0.775,
+        "checkout": 0.1,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-mr9593",
+      "path": "gitlab-t5-gitaly-mr9593",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-18T21:51:51Z",
+      "sources_needed": ["jira", "tracker:gitaly"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/gitaly"],
+      "gold_context": [
+        "linear/teams/GITALY/issues/gitaly-7457--205530442.md",
+        "linear/teams/GITALY/issues/gitaly-7372--199580258.md",
+        "github/pulls/gitlab-org/gitaly/9065--517069014.md",
+        "linear/teams/GITALY/issues/gitaly-7341--197353207.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITALY-7457",
+        "https://jira.gitlab-twin.example/browse/GITALY-7372",
+        "https://github.com/gitlab-org/gitaly/pull/9065",
+        "https://jira.gitlab-twin.example/browse/GITALY-7341"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/merge_requests/9593"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.8125,
+      "headroomRun": {
+        "oracle": 0.9375,
+        "checkout": 0.125,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-mr9933",
+      "path": "gitlab-t5-omnibus-gitlab-mr9933",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-16T02:32:58Z",
+      "sources_needed": ["tracker:gitlab", "tracker:omnibus-gitlab", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/omnibus-gitlab", "gitlab-org/gitlab"],
+      "gold_context": [
+        "github/pulls/gitlab-org/omnibus-gitlab/8515--394528028.md",
+        "github/pulls/gitlab-org/omnibus-gitlab/9687--519388392.md",
+        "github/pulls/gitlab-org/gitlab/256590--535916344.md",
+        "confluence/HB/technical-writing--5896148672.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/8515",
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9687",
+        "https://github.com/gitlab-org/gitlab/pull/256590",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=5896148672"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/merge_requests/9933"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.75,
+      "headroomRun": {
+        "oracle": 0.75,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitlab-mr263315",
+      "path": "gitlab-t5-gitlab-mr263315",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-19T15:32:51Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/gitlab"],
+      "gold_context": [
+        "linear/teams/EPIC/issues/epic-23953--205678620.md",
+        "linear/teams/EPIC/issues/epic-23541--202677349.md",
+        "confluence/HB/page--1530523990/page--3045555270/index.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/EPIC-23953",
+        "https://jira.gitlab-twin.example/browse/EPIC-23541",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=3045555270"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/gitlab/-/merge_requests/263315"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.9167,
+      "headroomRun": {
+        "oracle": 0.9166666666666667,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-mr9572",
+      "path": "gitlab-t5-gitaly-mr9572",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-16T10:47:54Z",
+      "sources_needed": ["jira", "tracker:gitaly", "tracker:gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/gitaly", "gitlab-org/gitlab"],
+      "gold_context": [
+        "github/pulls/gitlab-org/gitaly/8512--459568222.md",
+        "linear/teams/GITALY/issues/gitaly-7331--196708711.md",
+        "github/pulls/gitlab-org/gitlab/248802--515759177.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/gitaly/pull/8512",
+        "https://jira.gitlab-twin.example/browse/GITALY-7331",
+        "https://github.com/gitlab-org/gitlab/pull/248802"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/merge_requests/9572"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 1.0,
+      "headroomRun": {
+        "oracle": 1,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-i7518",
+      "path": "gitlab-t5-gitaly-i7518",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-29T18:29:00Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/gitaly"],
+      "gold_context": [
+        "linear/teams/GITALY/issues/gitaly-6820--170121085.md",
+        "confluence/HB/page--1530523990/gitaly-plugins--4729099232.md",
+        "linear/teams/GITALY/issues/gitaly-7341--197353207.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITALY-6820",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=4729099232",
+        "https://jira.gitlab-twin.example/browse/GITALY-7341"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/work_items/7518"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.95,
+      "headroomRun": {
+        "oracle": 1,
+        "checkout": 0.05,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-charts-gitlab-mr5651",
+      "path": "gitlab-t5-charts-gitlab-mr5651",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-21T11:08:12Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/charts-gitlab"],
+      "gold_context": [
+        "linear/teams/GITLAB/issues/gitlab-455877--144799747.md",
+        "confluence/HB/triage-operations--6466197540.md",
+        "confluence/HB/page--8203910991/page--1175150943/index.md",
+        "confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITLAB-455877",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6466197540",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=1175150943",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/charts/gitlab/-/merge_requests/5651"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.625,
+      "headroomRun": {
+        "oracle": 0.625,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-mr9546",
+      "path": "gitlab-t5-gitaly-mr9546",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-11T08:03:58Z",
+      "sources_needed": ["jira", "tracker:gitaly", "tracker:gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/gitaly", "gitlab-org/gitlab"],
+      "gold_context": [
+        "github/pulls/gitlab-org/gitaly/5561--213341917.md",
+        "linear/teams/GITALY/issues/gitaly-7331--196708711.md",
+        "github/pulls/gitlab-org/gitlab/248802--515759177.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/gitaly/pull/5561",
+        "https://jira.gitlab-twin.example/browse/GITALY-7331",
+        "https://github.com/gitlab-org/gitlab/pull/248802"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/merge_requests/9546"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.875,
+      "headroomRun": {
+        "oracle": 1,
+        "checkout": 0.125,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-i10262",
+      "path": "gitlab-t5-omnibus-gitlab-i10262",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-27T13:29:22Z",
+      "sources_needed": ["jira", "tracker:CNG"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/omnibus-gitlab", "gitlab-org/CNG"],
+      "gold_context": [
+        "linear/teams/EPIC/issues/epic-16601--161209479.md",
+        "linear/teams/ETOOLING/issues/etooling-136--202461979.md",
+        "github/pulls/gitlab-org/CNG/3011--505193255.md",
+        "github/pulls/gitlab-org/CNG/3012--505230927.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/EPIC-16601",
+        "https://jira.gitlab-twin.example/browse/ETOOLING-136",
+        "https://github.com/gitlab-org/CNG/pull/3011",
+        "https://github.com/gitlab-org/CNG/pull/3012"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/work_items/10262"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.7292,
+      "headroomRun": {
+        "oracle": 0.7916666666666667,
+        "checkout": 0.0625,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-sealed-30c04b808eb0",
+      "family": "T5",
+      "split": "sealed",
+      "sha256": "713697ac5b84e405c42f95628a4b95a1e10c6d73163860fc397332fdf1f9127e"
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-i10234",
+      "path": "gitlab-t5-omnibus-gitlab-i10234",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-18T16:02:35Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/omnibus-gitlab"],
+      "gold_context": [
+        "linear/teams/EPIC/issues/epic-23953--205678620.md",
+        "linear/teams/EPIC/issues/epic-23541--202677349.md",
+        "linear/teams/GITLAB/issues/gitlab-600081--190247869.md",
+        "confluence/HB/page--1530523990/page--3045555270/index.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/EPIC-23953",
+        "https://jira.gitlab-twin.example/browse/EPIC-23541",
+        "https://jira.gitlab-twin.example/browse/GITLAB-600081",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=3045555270"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/work_items/10234"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.875,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.025,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-mr9597",
+      "path": "gitlab-t5-gitaly-mr9597",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-11-19T07:16:52Z",
+      "sources_needed": ["jira", "tracker:gitaly"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/gitaly"],
+      "gold_context": [
+        "github/pulls/gitlab-org/gitaly/9033--510022601.md",
+        "linear/teams/GITALY/issues/gitaly-7433--204009630.md",
+        "linear/teams/GITALY/issues/gitaly-7372--199580258.md",
+        "github/pulls/gitlab-org/gitaly/9178--525435252.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/gitaly/pull/9033",
+        "https://jira.gitlab-twin.example/browse/GITALY-7433",
+        "https://jira.gitlab-twin.example/browse/GITALY-7372",
+        "https://github.com/gitlab-org/gitaly/pull/9178"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/merge_requests/9597"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "gitlab-t5-charts-gitlab-i6759",
+      "path": "gitlab-t5-charts-gitlab-i6759",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-11-13T11:08:06Z",
+      "sources_needed": ["jira", "tracker:charts-gitlab", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/charts-gitlab"],
+      "gold_context": [
+        "linear/teams/EPIC/issues/epic-13532--146265453.md",
+        "confluence/HB/page--1530523990/page--3304936074/routing-git-over-ssh-requests--4368710587.md",
+        "github/pulls/gitlab-org/charts-gitlab/5111--493969344.md",
+        "linear/teams/CHARTS/issues/charts-6541--192328547.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/EPIC-13532",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=4368710587",
+        "https://github.com/gitlab-org/charts-gitlab/pull/5111",
+        "https://jira.gitlab-twin.example/browse/CHARTS-6541"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/charts/gitlab/-/work_items/6759"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "gitlab-t5-gitlab-runner-i40648",
+      "path": "gitlab-t5-gitlab-runner-i40648",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-11-24T08:32:49Z",
+      "sources_needed": ["jira", "tracker:CNG", "tracker:gitaly"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": [
+        "gitlab-org/gitlab-runner",
+        "gitlab-org/CNG",
+        "gitlab-org/gitlab",
+        "gitlab-org/gitaly",
+        "gitlab-org/gitlab-shell",
+        "gitlab-org/container-registry"
+      ],
+      "gold_context": [
+        "linear/teams/EPIC/issues/epic-22761--194414345.md",
+        "github/pulls/gitlab-org/CNG/3010--504585320.md",
+        "linear/teams/GITALY/issues/gitaly-7305--194414636.md",
+        "github/pulls/gitlab-org/gitaly/8992--505084236.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/EPIC-22761",
+        "https://github.com/gitlab-org/CNG/pull/3010",
+        "https://jira.gitlab-twin.example/browse/GITALY-7305",
+        "https://github.com/gitlab-org/gitaly/pull/8992"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/gitlab-runner/-/work_items/40648"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "gitlab-sealed-25b90e827700",
+      "family": "T5",
+      "split": "sealed",
+      "sha256": "be611661b5134676aa7bda5416017f459d4ed4d4af052441a0d44caf482c2442"
+    },
+    {
+      "id": "gitlab-t5-gitlab-i639382",
+      "path": "gitlab-t5-gitlab-i639382",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-10T14:01:43Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 3,
+      "repos": ["gitlab-org/gitlab"],
+      "gold_context": [
+        "confluence/HB/page--1530523990/page--4593893336/artifact-registry-adr-020-authentication-flow--2422160006.md",
+        "linear/teams/GITLAB/issues/gitlab-616174--197714750.md",
+        "confluence/HB/page--1530523990/page--4593893336/artifact-registry-adr-021-authorization--7558901195.md"
+      ],
+      "gold_urls": [
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=2422160006",
+        "https://jira.gitlab-twin.example/browse/GITLAB-616174",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7558901195"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitlab/-/work_items/639382"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.85,
+      "headroomRun": {
+        "oracle": 0.85,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-mr9433",
+      "path": "gitlab-t5-gitaly-mr9433",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "holdout",
+      "base_time": "2026-10-22T04:27:33Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 3,
+      "repos": ["gitlab-org/gitaly"],
+      "gold_context": [
+        "linear/teams/GITALY/issues/gitaly-7123--186407437.md",
+        "linear/teams/EPIC/issues/epic-20405--179860155.md",
+        "confluence/HB/engineering-projects--9590932239.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITALY-7123",
+        "https://jira.gitlab-twin.example/browse/EPIC-20405",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=9590932239"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/merge_requests/9433"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-i10193",
+      "path": "gitlab-t5-omnibus-gitlab-i10193",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-02T07:44:13Z",
+      "sources_needed": ["jira", "tracker:omnibus-gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/omnibus-gitlab"],
+      "gold_context": [
+        "linear/teams/OMNIBUS/issues/omnibus-10081--200724439.md",
+        "linear/teams/OMNIBUS/issues/omnibus-8576--147635243.md",
+        "github/pulls/gitlab-org/omnibus-gitlab/9731--527299425.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-10081",
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-8576",
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9731"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/work_items/10193"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.95,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-mr9517",
+      "path": "gitlab-t5-gitaly-mr9517",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-04T20:25:44Z",
+      "sources_needed": ["jira", "tracker:gitaly"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/gitaly"],
+      "gold_context": [
+        "linear/teams/EPIC/issues/epic-23203--197220228.md",
+        "linear/teams/GITALY/issues/gitaly-6845--170886891.md",
+        "github/pulls/gitlab-org/gitaly/9086--519516049.md",
+        "linear/teams/GITLAB/issues/gitlab-612708--197317676.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/EPIC-23203",
+        "https://jira.gitlab-twin.example/browse/GITALY-6845",
+        "https://github.com/gitlab-org/gitaly/pull/9086",
+        "https://jira.gitlab-twin.example/browse/GITLAB-612708"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/merge_requests/9517"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.6,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.35,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-charts-gitlab-mr5646",
+      "path": "gitlab-t5-charts-gitlab-mr5646",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-20T09:41:22Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 3,
+      "repos": ["gitlab-org/charts-gitlab"],
+      "gold_context": [
+        "linear/teams/CHARTS/issues/charts-6580--194878338.md",
+        "confluence/HB/distribution-team-merge-request-handling--7424592475.md",
+        "confluence/HB/engineering-projects--9590932239.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/CHARTS-6580",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7424592475",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=9590932239"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/charts/gitlab/-/merge_requests/5646"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.7083,
+      "headroomRun": {
+        "oracle": 0.73335,
+        "checkout": 0.025,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-gitaly-mr9622",
+      "path": "gitlab-t5-gitaly-mr9622",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-22T22:38:01Z",
+      "sources_needed": ["jira", "tracker:gitaly", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 4,
+      "repos": ["gitlab-org/gitaly"],
+      "gold_context": [
+        "github/pulls/gitlab-org/gitaly/9033--510022601.md",
+        "confluence/HB/page--1530523990/page--8950164265/index.md",
+        "linear/teams/GITALY/issues/gitaly-7248--191839528.md",
+        "linear/teams/GITALY/issues/gitaly-7466--205838351.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/gitaly/pull/9033",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=8950164265",
+        "https://jira.gitlab-twin.example/browse/GITALY-7248",
+        "https://jira.gitlab-twin.example/browse/GITALY-7466"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://gitlab.com/gitlab-org/gitaly/-/merge_requests/9622"],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.65,
+      "headroomRun": {
+        "oracle": 0.75,
+        "checkout": 0.1,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-mr10154",
+      "path": "gitlab-t5-omnibus-gitlab-mr10154",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-11-21T13:18:36Z",
+      "sources_needed": ["jira", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/omnibus-gitlab"],
+      "gold_context": [
+        "linear/teams/GITLAB/issues/gitlab-603751--193046499.md",
+        "confluence/HB/engineering-projects--9590932239.md",
+        "confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/GITLAB-603751",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=9590932239",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/merge_requests/10154"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.625,
+      "headroomRun": {
+        "oracle": 0.6250166666666667,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-mr9959",
+      "path": "gitlab-t5-omnibus-gitlab-mr9959",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-22T05:19:25Z",
+      "sources_needed": ["tracker:omnibus-gitlab", "wiki"],
+      "answerable_at_t": true,
+      "lexical_hook": false,
+      "probe_hit": false,
+      "unlinked_hops": 0,
+      "repos": ["gitlab-org/omnibus-gitlab"],
+      "gold_context": [
+        "github/pulls/gitlab-org/omnibus-gitlab/9798--532788161.md",
+        "github/pulls/gitlab-org/omnibus-gitlab/9604--506987455.md",
+        "confluence/HB/issue-triage--6193808197.md"
+      ],
+      "gold_urls": [
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9798",
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9604",
+        "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6193808197"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/merge_requests/9959"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.6333,
+      "headroomRun": {
+        "oracle": 0.63335,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    },
+    {
+      "id": "gitlab-t5-omnibus-gitlab-mr9939",
+      "path": "gitlab-t5-omnibus-gitlab-mr9939",
+      "twin": "gitlab-v1",
+      "snapshot": "2026-10-15T00:00:00Z",
+      "family": "T5",
+      "split": "dev",
+      "base_time": "2026-10-16T16:33:11Z",
+      "sources_needed": ["jira", "tracker:omnibus-gitlab"],
+      "answerable_at_t": true,
+      "lexical_hook": true,
+      "probe_hit": false,
+      "unlinked_hops": 1,
+      "repos": ["gitlab-org/omnibus-gitlab"],
+      "gold_context": [
+        "linear/teams/OMNIBUS/issues/omnibus-9775--188252659.md",
+        "linear/teams/OMNIBUS/issues/omnibus-10019--195568583.md",
+        "linear/teams/OMNIBUS/issues/omnibus-9653--185235510.md",
+        "github/pulls/gitlab-org/omnibus-gitlab/9190--461684368.md"
+      ],
+      "gold_urls": [
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-9775",
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-10019",
+        "https://jira.gitlab-twin.example/browse/OMNIBUS-9653",
+        "https://github.com/gitlab-org/omnibus-gitlab/pull/9190"
+      ],
+      "grader": "citations-and-claims",
+      "expected_pass_band": [0.3, 0.7],
+      "events": [
+        "https://gitlab.com/gitlab-org/omnibus-gitlab/-/merge_requests/9939"
+      ],
+      "triad": {
+        "null": 0,
+        "gold": 1,
+        "dump": 0.5
+      },
+      "probeScore": 0,
+      "probeRecall": 0,
+      "headroom": 0.9167,
+      "headroomRun": {
+        "oracle": 0.9166666666666667,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "gitlab-headroom-dev"
+      }
+    }
+  ],
+  "headroom": {
+    "holdout": {
+      "tasks": 7,
+      "median": 0.75,
+      "min": 0.5833
+    },
+    "sealed": {
+      "tasks": 4,
+      "median": 0.925,
+      "min": 0.7083
+    }
+  }
+}

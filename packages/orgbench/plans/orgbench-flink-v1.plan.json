@@ -1,0 +1,86 @@
+{
+  "version": "orgbench-flink-v1",
+  "cutoff": "2026-09-15T00:00:00Z",
+  "owner": "ctxpipe-ai",
+  "prefix": "orgbench-",
+  "corpora": [
+    {
+      "id": "flink",
+      "workspace": "flink-orgbench-v1",
+      "repositories": [
+        {
+          "source": "apache/flink",
+          "sha": "481e2960a72018d3e3cc011eb50d9683ee6a7d07",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-kubernetes-operator",
+          "sha": "56ddd057828193404b424d5495ebc1fcc92f31d6",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-cdc",
+          "sha": "b11d6fdf6346520e720396f25e5b5162ce5435b9",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-agents",
+          "sha": "25b090499ee4ba9cb2d53025aafb89125feeaa59",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-docker",
+          "sha": "bc3472d28b279985cebbc899a268b64859049009",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-shaded",
+          "sha": "88c4ad92f8a8883d9cb0c061cd36482dee821575",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-ci-docker",
+          "sha": "f3b19d227be1aa5aaf9574477d688825e8bbf86f",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-web",
+          "sha": "3eecf581dffe8949984afd4ca597ca90052d3df8",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-connector-kafka",
+          "sha": "61dee32026ec09c65ed25a231e706b733cb543b6",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-connector-jdbc",
+          "sha": "0383d2c45d0abecc3c7826b18b201463241d6a13",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-connector-aws",
+          "sha": "2fc634d5df4a0b09b45d51b51f488072b97d4936",
+          "issues": 0,
+          "pulls": 0
+        },
+        {
+          "source": "apache/flink-connector-shared-utils",
+          "sha": "7dcdae528eabfa27566c944eb60a665a73aa5654",
+          "issues": 0,
+          "pulls": 0
+        }
+      ]
+    }
+  ]
+}

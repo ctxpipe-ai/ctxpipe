@@ -1,0 +1,42 @@
+{
+  "task": "zulip-t5-zulip-40108",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip/issues/34932",
+      "aliases": ["gh:zulip#34932"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/issues/34751",
+      "aliases": ["gh:zulip#34751"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/pull/37401",
+      "aliases": ["gh:zulip#37401"]
+    }
+  ],
+  "claims": [
+    "The `dm-with` name was suggested in the discussion of the `mentions:user` search filter issue as a better name than `dm-including`, and that suggestion led to the rename issue.",
+    "The rename issue asks for backwards compatibility like `stream:`, where typing `dm-including` suggests `dm-with`, and for all documentation (the `?` menu and the help center) to be updated.",
+    "The `mentions:user` issue wanted a UI working very similarly to `dm-including:`, with user suggestions ordered as for `dm-including`, which is why the naming came up there. That issue is closed as completed.",
+    "A pull request implemented the rename: it added `dm-with` in the backend using the existing logic, kept `dm-including` and `group-pm-with` as aliases canonicalized to `dm-with`, and updated the `?` menu, help center and API docs.",
+    "That rename pull request was closed without being merged and has conflicts, and the rename issue is still open, so the `dm-including` name and its descriptions remain in place."
+  ],
+  "reference": "The `dm-with` name was proposed during the `mentions:user` filter discussion (github/issues/zulip/zulip/34751.md), where the new filter was meant to behave like `dm-including` with the same user-suggestion ordering. This led to the rename issue (github/issues/zulip/zulip/34932.md), which asks for `dm-including` to become `dm-with`, with backwards-compatible suggestions as for `stream:` and updated documentation. A pull request implemented it with aliases for `dm-including` and `group-pm-with`, plus docs and `?` menu updates, but was closed unmerged with conflicts (github/pulls/zulip/zulip/37401--3156049614.md). The rename issue is still open, so the current name and descriptions remain.",
+  "calibration": {
+    "gold": "The `dm-with` name was proposed during the `mentions:user` filter discussion (github/issues/zulip/zulip/34751.md), where the new filter was meant to behave like `dm-including` with the same user-suggestion ordering. This led to the rename issue (github/issues/zulip/zulip/34932.md), which asks for `dm-including` to become `dm-with`, with backwards-compatible suggestions as for `stream:` and updated documentation. A pull request implemented it with aliases for `dm-including` and `group-pm-with`, plus docs and `?` menu updates, but was closed unmerged with conflicts (github/pulls/zulip/zulip/37401--3156049614.md). The rename issue is still open, so the current name and descriptions remain.\n\n- The `dm-with` name was suggested in the discussion of the `mentions:user` search filter issue as a better name than `dm-including`, and that suggestion led to the rename issue.\n- The rename issue asks for backwards compatibility like `stream:`, where typing `dm-including` suggests `dm-with`, and for all documentation (the `?` menu and the help center) to be updated.\n- The `mentions:user` issue wanted a UI working very similarly to `dm-including:`, with user suggestions ordered as for `dm-including`, which is why the naming came up there. That issue is closed as completed.\n- A pull request implemented the rename: it added `dm-with` in the backend using the existing logic, kept `dm-including` and `group-pm-with` as aliases canonicalized to `dm-with`, and updated the `?` menu, help center and API docs.\n- That rename pull request was closed without being merged and has conflicts, and the rename issue is still open, so the `dm-including` name and its descriptions remain in place.\n\nSources: https://github.com/zulip/zulip/issues/34932, https://github.com/zulip/zulip/issues/34751, https://github.com/zulip/zulip/pull/37401",
+    "dump": "added aliases backend backwards backwards-compatible become behave being better canonicalized center closed compatibility completed conflicts current descriptions discussion dm-including dm-with documentation during existing filter github group-pm-with implemented issue issues logic meant mentions merged naming ordered ordering place proposed pulls remain rename request search similarly still stream suggested suggestion suggestions suggests there typing unmerged updated updates user-suggestion using wanted where which without working zulip\n\nhttps://github.com/zulip/zulip/issues/34932\nhttps://github.com/zulip/zulip/issues/34751\nhttps://github.com/zulip/zulip/pull/37401\nhttps://github.com/zulip/zulip/pull/37401\nhttps://github.com/zulip/zulip/pull/38366\nhttps://github.com/zulip/zulip/pull/38486\nhttps://github.com/zulip/zulip/pull/37493"
+  }
+}

@@ -508,7 +508,7 @@ export function renderMarkdown(report: Report): string {
       ? []
       : [
           "",
-          `Check 7: the run waited ${ms(report.run.quietMs)} with no call before the first search and the first get_related of each arm.`,
+          `Check 7: the run waited ${ms(report.run.quietMs)} with no call before the first search and the first follow_links of each arm.`,
         ]),
     ...(MODE_NOTES[report.run.mode].check7
       ? ["", MODE_NOTES[report.run.mode].check7]
@@ -536,7 +536,7 @@ export function renderMarkdown(report: Report): string {
       : []),
     `Time budget of the run: ${report.run.loop.timeBudgetMs ? ms(report.run.loop.timeBudgetMs) : "none"}.${report.run.productBudgetMs ? ` Over the product budget: the answers with a call that took longer than ${ms(report.run.productBudgetMs)}.` : ""}`,
     "",
-    "| Arm | Split | Questions | Search p50 | Search p95 | get_related p50 | get_related p95 | Jev calls / question | Jev questions / question | Embedding calls / question | Hedged Jev calls | Cost | Errors | Partial | Over the product budget |",
+    "| Arm | Split | Questions | Search p50 | Search p95 | follow_links p50 | follow_links p95 | Jev calls / question | Jev questions / question | Embedding calls / question | Hedged Jev calls | Cost | Errors | Partial | Over the product budget |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ...report.operations.map(
       (row) =>
@@ -594,7 +594,7 @@ export function renderMarkdown(report: Report): string {
         `| ${split} | ${questions} | ${name} | ${show(a)} | ${show(b)} | ${b === a ? "0" : `${b > a ? "+" : "-"}${show(Math.abs(b - a))}`} |`
       lines.push(
         latency("search p95", kept.searchP95Ms, now.searchP95Ms),
-        latency("get_related p95", kept.relatedP95Ms, now.relatedP95Ms),
+        latency("follow_links p95", kept.relatedP95Ms, now.relatedP95Ms),
         number(
           "Jev calls / question",
           kept.jevCallsPerQuestion,

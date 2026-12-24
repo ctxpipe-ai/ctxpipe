@@ -1,0 +1,47 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "gitlab-v1"
+snapshot = "2026-10-15T00:00:00Z"
+family = "T5"
+split = "dev"
+base_time = "2026-11-18T21:51:51Z"
+sources_needed = ["jira", "tracker:gitaly"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 0
+repos = ["gitlab-org/gitaly"]
+gold_context = [
+  "linear/teams/GITALY/issues/gitaly-7457--205530442.md",
+  "linear/teams/GITALY/issues/gitaly-7372--199580258.md",
+  "github/pulls/gitlab-org/gitaly/9065--517069014.md",
+  "linear/teams/GITALY/issues/gitaly-7341--197353207.md",
+]
+gold_urls = [
+  "https://jira.gitlab-twin.example/browse/GITALY-7457",
+  "https://jira.gitlab-twin.example/browse/GITALY-7372",
+  "https://github.com/gitlab-org/gitaly/pull/9065",
+  "https://jira.gitlab-twin.example/browse/GITALY-7341",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://gitlab.com/gitlab-org/gitaly/-/merge_requests/9593"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

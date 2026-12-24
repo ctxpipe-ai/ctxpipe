@@ -1,0 +1,3 @@
+Adds the PARSE_XML and TRY_PARSE_XML functions as described in the FLIP. They parse an XML string into a VARIANT, and force_array keeps the structure the same across documents. PARSE_XML fails for invalid XML, TRY_PARSE_XML returns NULL instead. See the FLIP for the mapping. This also adds Table API and PyFlink support. PARSE_XML(xml_string [, force_array]) → VARIANT; TRY_PARSE_XML(xml_string [, force_array]) → VARIANT. Why do these functions parse XML into a VARIANT, and what was decided about the mapping?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

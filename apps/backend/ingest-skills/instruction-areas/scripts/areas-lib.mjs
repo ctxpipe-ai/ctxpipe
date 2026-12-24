@@ -47,8 +47,6 @@ export const SAME_SHARE = 0.7
 /** Below this share of agreeing rules, the practice is significantly different. */
 export const DIFFERENT_SHARE = 0.5
 
-const HUMAN_OPEN = "<!-- ctxpipe:human -->"
-const HUMAN_CLOSE = "<!-- /ctxpipe:human -->"
 const TOPIC =
   /^ {2}- topic: `([a-z0-9][a-z0-9-]{0,59})` = `([^`\n]{1,100})`( \(core\))?$/
 const SOURCE =
@@ -139,8 +137,9 @@ function generatedByHost(yaml) {
 }
 
 /**
- * Read a whole area file. Returns { front, sources, area, human } or
- * { error }. `human` holds each human block as written; it never changes.
+ * Read a whole area file. Returns { front, sources, area } or { error }.
+ * `broken` is true when the file is generated but its body is not in the
+ * area format.
  */
 export function parseAreaFile(text) {
   if (text.includes("\r")) return { error: "The file has a carriage return" }
@@ -148,19 +147,9 @@ export function parseAreaFile(text) {
   if (!front) return { error: "The file has no front matter" }
   if (!generatedByHost(front.yaml))
     return { error: "The file is not generated" }
-  const human = []
-  const body = front.body.replace(
-    new RegExp(`${HUMAN_OPEN}[\\s\\S]*?${HUMAN_CLOSE}`, "g"),
-    (block) => {
-      human.push(block)
-      return ""
-    },
-  )
-  if (body.includes(HUMAN_OPEN) || body.includes(HUMAN_CLOSE))
-    return { error: "The human markers are not in pairs" }
-  const area = parseAreaBody(body)
-  if (area.error) return { error: area.error }
-  return { front: front.raw, sources: frontSources(front.yaml), area, human }
+  const area = parseAreaBody(front.body)
+  if (area.error) return { error: area.error, broken: true }
+  return { front: front.raw, sources: frontSources(front.yaml), area }
 }
 
 function parseAreaBody(body) {
@@ -261,8 +250,8 @@ function ruleLines(rule) {
   ].join("\n")
 }
 
-/** The text of an area file: front matter text, the area, and the human blocks. */
-export function renderAreaFile(front, area, human = []) {
+/** The text of an area file: front matter text and the area. */
+export function renderAreaFile(front, area) {
   const parts = [
     `# ${area.title}`,
     `## Summary\n\n${area.summary}`,
@@ -278,8 +267,7 @@ export function renderAreaFile(front, area, human = []) {
   const replaced = area.rules.filter((r) => r.section === "replaced")
   if (replaced.length)
     parts.push(`## Being replaced\n\n${replaced.map(ruleLines).join("\n\n")}`)
-  const tail = human.length ? `\n${human.join("\n\n")}\n` : ""
-  return `${front}\n${parts.join("\n\n")}\n${tail}`
+  return `${front}\n${parts.join("\n\n")}\n`
 }
 
 /** Front matter text of a new area file. */

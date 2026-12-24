@@ -54,8 +54,10 @@ export const searchCodeTool = defineMcpReadTool({
   name: "search_code",
   title: "Search code",
   description:
-    "Exclude your current repository. Search the default branches of linked repositories. Results come per file, with the match count, the language, and the first matches. Send independent calls in parallel. Use returned refs with read_file. Send cursor for the next page.",
-  org: "required",
+    "Search the code of the repositories that a Workspace links: exact text (literal), a regex, or a structural pattern. Use it to find how another repository defines or uses something. Read the code of the repository that you have open with your own tools, because this tool serves the default branch: pass that repository in excludeRepositories. Results come per file, with the match count, the language, and the first matches. Open a file with read_file. Send independent calls in parallel, and send cursor for the next page.",
+  alwaysLoad: true,
+  workspaceContent: true,
+  org: "one",
   inputShape: {
     workspace: workspaceArgument
       .optional()

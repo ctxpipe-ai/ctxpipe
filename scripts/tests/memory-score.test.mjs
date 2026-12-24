@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -121,7 +122,8 @@ writeFileSync(
 mkdirSync(join(repo, ".ai/memory/events"), { recursive: true })
 writeFileSync(
   join(repo, "AGENTS.md"),
-  `# Repo\n\n## Local agent memory\n\n${"m".repeat(394)}\n## Next\n`,
+  // The section that memory init writes (417 characters); the text after it is not memory.
+  `# Repo\n\n## Local memory (ctxpipe)\n\n${"m".repeat(389)}\n\nOur own text.\n\n## Next\n`,
 )
 writeFileSync(
   join(repo, ".ai/memory/events/candidates.jsonl"),
@@ -228,5 +230,75 @@ test("scores reads, the Stop follow-up turn and the capture inbox of the session
     useful: 1,
     precision: 0.5,
     reasons: { "assistant status text": 1, useful: 1 },
+  })
+})
+
+test("takes the personal candidates only from the private inbox of the person", () => {
+  const own = join(root, "own-repo")
+  const home = join(root, "own-home")
+  const events = join(own, ".ai/memory/events")
+  mkdirSync(events, { recursive: true })
+  // A personal line in the repository inbox: an agent of the checkout can write it.
+  writeFileSync(
+    join(events, "candidates.jsonl"),
+    lines([
+      { candidateId: "r1", kind: "repo", excerpt: "A", createdAt: at(4) },
+      { candidateId: "f1", kind: "personal", excerpt: "B", createdAt: at(4) },
+    ]),
+  )
+  // The path follows `privateInbox` in packages/cli/src/memory/judge.ts.
+  const inbox = join(
+    home,
+    ".cache/ctxpipe/capture",
+    createHash("sha256").update(events).digest("hex").slice(0, 16),
+  )
+  mkdirSync(inbox, { recursive: true })
+  writeFileSync(
+    join(inbox, "personal.jsonl"),
+    lines([
+      { candidateId: "p1", kind: "personal", excerpt: "C", createdAt: at(4) },
+    ]),
+  )
+  const report = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [script, "--projects", projects, "--cwd", `^${own}`, "--repo", own],
+      { encoding: "utf8", env: { ...process.env, HOME: home } },
+    ),
+  )
+  assert.deepEqual(report.capture.byKind, { repo: 1, personal: 1 })
+})
+
+test("replays labeled prompts through the capture code of this checkout", () => {
+  const replay = join(root, "replay.jsonl")
+  writeFileSync(
+    replay,
+    lines([
+      { from: "person", rule: true, text: "From now on, never use git stash." },
+      { from: "person", rule: false, text: "Can you check the CI run?" },
+      {
+        from: "person",
+        rule: false,
+        text: "Never merge that branch, it is broken.",
+      },
+      {
+        from: "agent",
+        text: 'Never run two leads for one epic.\n\n<paseo-message kind="agent-message" length="33"/>',
+      },
+    ]),
+  )
+  const report = JSON.parse(
+    execFileSync(
+      "bun",
+      [script, "--projects", projects, "--repo", repo, "--replay", replay],
+      { encoding: "utf8" },
+    ),
+  )
+  assert.deepEqual(report.capture.replay, {
+    prompts: 4,
+    kept: 2,
+    precision: 0.5,
+    person: { prompts: 3, rules: 1, kept: 2, keptRules: 1, recall: 1 },
+    agent: { prompts: 1, kept: 0 },
   })
 })

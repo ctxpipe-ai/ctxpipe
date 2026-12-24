@@ -1,0 +1,45 @@
+# The egress sidecar of each trial (run.py adds this file to each Harbor
+# job). Harbor routes each TCP connection of the agent through gost in this
+# sidecar, also to the model gateway and the MCP proxy. With HTTP sniffing,
+# gost closes a request after 15 s with no answer, and the agent sees
+# ECONNRESET. A real MCP client (Claude Code) waits much longer, so a slow
+# tool call failed only in the bench (CTX-1917).
+#
+# The config is the gost.yaml of Harbor 0.27.0 (requirements.in) with one
+# added line: readTimeout 300s, the read timeout of the MCP proxy. The
+# allowlist and each other value stay as Harbor has them. Compare it with the
+# gost.yaml of Harbor after a Harbor upgrade.
+services:
+  harbor-docker-egress-control-sidecar:
+    configs:
+      - source: egress-gost
+        target: /opt/egress-sidecar/gost.yaml
+
+configs:
+  egress-gost:
+    content: |
+      # addr, so_mark, and file.path must stay in sync with the constants in
+      # bin/network-policy (GOST_PORT, GOST_MARK, ALLOWLIST); the `reload` interval
+      # must stay below RELOAD_WAIT there.
+      services:
+        - name: transparent-egress
+          addr: ":12345"
+          bypass: allowlist
+          metadata:
+            so_mark: 114514
+          handler:
+            type: red
+            metadata:
+              sniffing: true
+              sniffing.timeout: 5s
+              sniffing.fallback: true
+              readTimeout: 300s
+          listener:
+            type: red
+
+      bypasses:
+        - name: allowlist
+          whitelist: true
+          reload: 1s
+          file:
+            path: /opt/egress-sidecar/allowlist.txt

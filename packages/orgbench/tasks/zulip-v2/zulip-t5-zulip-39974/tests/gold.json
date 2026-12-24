@@ -1,0 +1,51 @@
+{
+  "task": "zulip-t5-zulip-39974",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://chat.zulip.org/#narrow/channel/378/near/2501038",
+      "aliases": [
+        "czo:378/2501038",
+        "czo-msg:2501038",
+        "czo-topic:378/sending dms using email"
+      ]
+    },
+    {
+      "ref": "https://chat.zulip.org/#narrow/channel/9/near/2495416",
+      "aliases": [
+        "czo:9/2495416",
+        "czo-msg:2495416",
+        "czo-topic:9/bot cant send dm to user when email privacy is not everyone"
+      ]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/issues/38972",
+      "aliases": ["gh:zulip#38972"]
+    }
+  ],
+  "claims": [
+    "The cause is that users are looked up by the `email` field of the user object, which holds the real email only when `email_address_visibility` is `Everyone` and holds the dummy `user{id}@{realm.host}` email otherwise; the lookup does not use `delivery_email`.",
+    "An earlier issue reported that DMs by email fail with 'Invalid email' when the sender is not in the recipient's email-access group, and that using the user ID works. A maintainer noted that even the user's own email fails, and asked whether both emails should be allowed. Another maintainer suggested the endpoint might be under-documented rather than broken.",
+    "A separate chat topic reported a Moderator-role incoming webhook getting BAD_REQUEST 'Invalid email' for recipients whose email privacy was not Everyone. It was noted that no decision had been reached on changing the send-message endpoint, and that the workaround is to look up the user ID by email and send using the ID. This led to opening the API-design discussion.",
+    "In the API-design thread it was agreed that /api/send-message should accept emails with the same semantics as /api/get-user-by-email: accept the delivery email when the acting user can see it, and also accept the dummy Zulip API email.",
+    "The dummy API email must remain supported for send-message for backwards compatibility, even though the get-user-by-email docs say accepting it will be removed in a future release.",
+    "The send-message docs page shows a direct message example using a list of user IDs (`to=[9]`) and generates the `to` parameter description from the OpenAPI definition, so the page itself gives no email-resolution rules."
+  ],
+  "reference": "The current behavior comes from looking users up by the `email` field, which is the real email only when visibility is Everyone and the dummy email otherwise (chat/zulip/378/2501038.md; github/issues/zulip/zulip/38972.md). Issue 38972 reported DMs by email failing for senders who lack email access, with the user ID as the workaround, and a maintainer wondered whether it was a documentation problem. The related chat topic (chat/zulip/9/2495416.md) reported a Moderator webhook failing the same way, noted that no decision had been made on changing the API, and restated the user-ID workaround, which led to the API-design discussion. In that discussion (chat/zulip/378/2501038.md) it was decided to give send-message the same email semantics as get-user-by-email: accept the delivery email when the acting user has access, and keep accepting the dummy API email for backwards compatibility. The docs page (zulip/zulip:api_docs/send-message.md) only shows a user-ID example for direct messages and generates the `to` parameter description from the OpenAPI definition.",
+  "calibration": {
+    "gold": "The current behavior comes from looking users up by the `email` field, which is the real email only when visibility is Everyone and the dummy email otherwise (chat/zulip/378/2501038.md; github/issues/zulip/zulip/38972.md). Issue 38972 reported DMs by email failing for senders who lack email access, with the user ID as the workaround, and a maintainer wondered whether it was a documentation problem. The related chat topic (chat/zulip/9/2495416.md) reported a Moderator webhook failing the same way, noted that no decision had been made on changing the API, and restated the user-ID workaround, which led to the API-design discussion. In that discussion (chat/zulip/378/2501038.md) it was decided to give send-message the same email semantics as get-user-by-email: accept the delivery email when the acting user has access, and keep accepting the dummy API email for backwards compatibility. The docs page (zulip/zulip:api_docs/send-message.md) only shows a user-ID example for direct messages and generates the `to` parameter description from the OpenAPI definition.\n\n- The cause is that users are looked up by the `email` field of the user object, which holds the real email only when `email_address_visibility` is `Everyone` and holds the dummy `user{id}@{realm.host}` email otherwise; the lookup does not use `delivery_email`.\n- An earlier issue reported that DMs by email fail with 'Invalid email' when the sender is not in the recipient's email-access group, and that using the user ID works. A maintainer noted that even the user's own email fails, and asked whether both emails should be allowed. Another maintainer suggested the endpoint might be under-documented rather than broken.\n- A separate chat topic reported a Moderator-role incoming webhook getting BAD_REQUEST 'Invalid email' for recipients whose email privacy was not Everyone. It was noted that no decision had been reached on changing the send-message endpoint, and that the workaround is to look up the user ID by email and send using the ID. This led to opening the API-design discussion.\n- In the API-design thread it was agreed that /api/send-message should accept emails with the same semantics as /api/get-user-by-email: accept the delivery email when the acting user can see it, and also accept the dummy Zulip API email.\n- The dummy API email must remain supported for send-message for backwards compatibility, even though the get-user-by-email docs say accepting it will be removed in a future release.\n- The send-message docs page shows a direct message example using a list of user IDs (`to=[9]`) and generates the `to` parameter description from the OpenAPI definition, so the page itself gives no email-resolution rules.\n\nSources: https://chat.zulip.org/#narrow/channel/378/near/2501038, https://chat.zulip.org/#narrow/channel/9/near/2495416, https://github.com/zulip/zulip/issues/38972, https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/send-message.md",
+    "dump": "accept accepting access acting agreed allowed another api-design api_docs asked backwards bad_request behavior broken cause changing comes compatibility current decided decision definition delivery delivery_email description direct discussion documentation dummy earlier email email-access email-resolution email_address_visibility emails endpoint everyone example failing fails field future generates get-user-by-email getting github gives group holds incoming invalid issue issues itself looked looking lookup maintainer message messages might moderator moderator-role noted object openapi opening otherwise parameter privacy problem rather reached realm recipient recipients related release remain removed reported restated rules semantics send-message sender senders separate should shows suggested supported though thread topic under-documented user-id users using visibility webhook whether which whose wondered workaround works zulip\n\nhttps://chat.zulip.org/#narrow/channel/378/near/2501038\nhttps://chat.zulip.org/#narrow/channel/9/near/2495416\nhttps://github.com/zulip/zulip/issues/38972\nhttps://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/send-message.md\nhttps://chat.zulip.org/#narrow/channel/378/near/2501038\nhttps://github.com/zulip/zulip/issues/38021\nhttps://github.com/zulip/zulip/issues/37738\nhttps://github.com/zulip/zulip/issues/39019"
+  }
+}

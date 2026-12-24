@@ -50,7 +50,7 @@ const address: StoreAddress = {
   checkoutKey: `rev:${"a".repeat(40)}`,
   kind: "zoekt",
 }
-const prefix = `prod/codesearch/v1/org_alpha/repo_main/rev:${"a".repeat(40)}/zoekt/`
+const prefix = `prod/codesearch/v2/org_alpha/repo_main/rev:${"a".repeat(40)}/zoekt/`
 
 async function file(name: string, content: string): Promise<string> {
   const path = join(dir, name)
@@ -89,9 +89,9 @@ describe("shardStore", () => {
   })
 
   it("puts the layout version after the prefix", () => {
-    expect(store().root).toBe("prod/codesearch/v1")
+    expect(store().root).toBe("prod/codesearch/v2")
     vi.stubEnv("CODESEARCH_SHARD_STORE", `s3://${server.bucket}`)
-    expect(store().root).toBe("v1")
+    expect(store().root).toBe("v2")
   })
 })
 
@@ -168,7 +168,7 @@ describe("publishArtifact", () => {
   it("publishes over a manifest that does not parse", async () => {
     const other = { ...address, repoId: "repo_corrupt" }
     await putObject(
-      `prod/codesearch/v1/org_alpha/repo_corrupt/${address.checkoutKey}/zoekt/manifest.json`,
+      `prod/codesearch/v2/org_alpha/repo_corrupt/${address.checkoutKey}/zoekt/manifest.json`,
       "not json",
     )
 
@@ -182,7 +182,7 @@ describe("publishArtifact", () => {
   it("refuses a manifest whose file name is a path", async () => {
     const other = { ...address, repoId: "repo_path" }
     await putObject(
-      `prod/codesearch/v1/org_alpha/repo_path/${address.checkoutKey}/zoekt/manifest.json`,
+      `prod/codesearch/v2/org_alpha/repo_path/${address.checkoutKey}/zoekt/manifest.json`,
       JSON.stringify({
         gen: "g1",
         files: [{ name: "../escape", size: 1, sha256: "0".repeat(64) }],

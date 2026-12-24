@@ -75,16 +75,19 @@ export class DataPlaneConstruct extends Construct {
     const codesearchAccessPoint = codesearchFileSystem.addAccessPoint(
       "CodesearchAccessPoint",
       {
-        path: "/codesearch",
+        // A new root for each data layout that must start empty: no task of
+        // an older release mounts it (layout 3, CTX-1898). The file system
+        // stays, with the data of the older root.
+        path: "/codesearch-v3",
+        // codesearch runs as root: a new root folder belongs to root.
         createAcl: {
-          ownerUid: "1000",
-          ownerGid: "1000",
+          ownerUid: "0",
+          ownerGid: "0",
           permissions: "755",
         },
-        posixUser: {
-          uid: "1000",
-          gid: "1000",
-        },
+        // No fixed POSIX user: the access point keeps the uids of the
+        // client, so that the file owners of the checkout sandbox stay
+        // distinct on EFS (ADR-079, decision 2).
       },
     )
 

@@ -1,0 +1,177 @@
+{
+  "task": "gitlab-t5-charts-gitlab-i6759",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EPIC-13532",
+      "aliases": ["jira:EPIC-13532"]
+    },
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=4368710587",
+      "aliases": ["wiki:4368710587"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/charts-gitlab/pull/5111",
+      "aliases": ["gh:charts-gitlab#5111"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/CHARTS-6541",
+      "aliases": ["jira:CHARTS-6541"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The Cells SSH routing work exists because Git over SSH in Geo was proxied to Git over HTTP(S) with response translation, and subtle differences between the SSH and HTTP(S) Git protocols made that unreliable in edge cases, so Geo and Cells needed a more sustainable solution.",
+    "The proposed solution has gitlab-shell call a Workhorse HTTP endpoint that exposes a Gitaly RPC and send the response to the user, so gitlab-shell must talk to other components and authenticate to them.",
+    "Gitaly servers must not be exposed to the public internet because Gitaly traffic is unencrypted by default, which is why SSH requests cannot be redirected straight to another instance's Gitaly and need public endpoints or a routing layer.",
+    "The earlier chart change that gave gitlab-shell its Topology Service mTLS config rendered a topology_service block in the config and mounted the existing TLS secret through the shell-init-secrets projected volume and the configure init script under /etc/gitlab-secrets/shell/topology-service/, and emitted it only when cell and TLS were enabled, so defaults stay unchanged.",
+    "A later refactor renamed the gitlab-shell helper to gitlab.gitlab-shell.topologyService.tls.enabled, now based on config.topologyService.enabled and global.appConfig.cell.enabled, which is the helper the new signing-key mount is told to follow."
+  ],
+  "reference": "The Cells SSH routing epic explains that proxying Git over SSH to HTTP(S) was unreliable because of protocol differences, and proposes gitlab-shell calling a Workhorse endpoint backed by Gitaly (EPIC-13532). The routing blueprint adds that Gitaly must not be publicly exposed because its traffic is unencrypted by default, which makes redirecting SSH requests hard (wiki page 4368710587). The earlier chart PR gitlab-org/charts-gitlab#5111 added gitlab-shell Topology Service mTLS by rendering a topology_service config block and mounting the existing TLS secret via the shell-init-secrets projected volume and configure script, only when cell and TLS are enabled. The follow-up CHARTS-6541 refactored the guard and records the rename to gitlab.gitlab-shell.topologyService.tls.enabled, based on config.topologyService.enabled AND global.appConfig.cell.enabled. The new jwtSigning mount copies this pattern and stays off by default.",
+  "calibration": {
+    "gold": "The Cells SSH routing epic explains that proxying Git over SSH to HTTP(S) was unreliable because of protocol differences, and proposes gitlab-shell calling a Workhorse endpoint backed by Gitaly (EPIC-13532). The routing blueprint adds that Gitaly must not be publicly exposed because its traffic is unencrypted by default, which makes redirecting SSH requests hard (wiki page 4368710587). The earlier chart PR gitlab-org/charts-gitlab#5111 added gitlab-shell Topology Service mTLS by rendering a topology_service config block and mounting the existing TLS secret via the shell-init-secrets projected volume and configure script, only when cell and TLS are enabled. The follow-up CHARTS-6541 refactored the guard and records the rename to gitlab.gitlab-shell.topologyService.tls.enabled, based on config.topologyService.enabled AND global.appConfig.cell.enabled. The new jwtSigning mount copies this pattern and stays off by default.\n\n- The Cells SSH routing work exists because Git over SSH in Geo was proxied to Git over HTTP(S) with response translation, and subtle differences between the SSH and HTTP(S) Git protocols made that unreliable in edge cases, so Geo and Cells needed a more sustainable solution.\n- The proposed solution has gitlab-shell call a Workhorse HTTP endpoint that exposes a Gitaly RPC and send the response to the user, so gitlab-shell must talk to other components and authenticate to them.\n- Gitaly servers must not be exposed to the public internet because Gitaly traffic is unencrypted by default, which is why SSH requests cannot be redirected straight to another instance's Gitaly and need public endpoints or a routing layer.\n- The earlier chart change that gave gitlab-shell its Topology Service mTLS config rendered a topology_service block in the config and mounted the existing TLS secret through the shell-init-secrets projected volume and the configure init script under /etc/gitlab-secrets/shell/topology-service/, and emitted it only when cell and TLS were enabled, so defaults stay unchanged.\n- A later refactor renamed the gitlab-shell helper to gitlab.gitlab-shell.topologyService.tls.enabled, now based on config.topologyService.enabled and global.appConfig.cell.enabled, which is the helper the new signing-key mount is told to follow.\n\nSources: https://jira.gitlab-twin.example/browse/EPIC-13532, https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=4368710587, https://github.com/gitlab-org/charts-gitlab/pull/5111, https://jira.gitlab-twin.example/browse/CHARTS-6541",
+    "dump": "added another appconfig authenticate backed based because between block blueprint calling cannot cases cells change chart charts-6541 charts-gitlab components config configure copies default defaults differences earlier emitted enabled endpoint endpoints epic-13532 existing exists explains exposed exposes follow follow-up gitaly gitlab gitlab-org gitlab-secrets gitlab-shell global guard helper instance internet jwtsigning later layer makes mount mounted mounting needed other pattern projected proposed proposes protocol protocols proxied proxying public publicly records redirected redirecting refactor refactored rename renamed rendered rendering requests response routing script secret servers service shell shell-init-secrets signing-key solution stays straight subtle sustainable through topology topology-service topology_service topologyservice traffic translation unchanged under unencrypted unreliable volume which workhorse\n\nhttps://jira.gitlab-twin.example/browse/EPIC-13532\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=4368710587\nhttps://github.com/gitlab-org/charts-gitlab/pull/5111\nhttps://jira.gitlab-twin.example/browse/CHARTS-6541\nhttps://github.com/gitlab-org/charts-gitlab/pull/5111\nhttps://github.com/gitlab-org/charts-gitlab/pull/5384\nhttps://jira.gitlab-twin.example/browse/EPIC-13532\nhttps://jira.gitlab-twin.example/browse/CHARTS-6541"
+  }
+}

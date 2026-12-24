@@ -1,0 +1,4 @@
+name: fixture_core
+version: 1.2.0
+environment:
+  sdk: ^3.0.0

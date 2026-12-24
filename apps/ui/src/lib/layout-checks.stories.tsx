@@ -23,7 +23,7 @@ const longUrl =
 function Overflow({ fixed }: { fixed: boolean }) {
   return (
     <div className="flex flex-col gap-4">
-      <Alert breakUrl={fixed} />
+      <Alert fixed={fixed} />
       <Card className="h-16 w-72 p-3">
         <p>Repository card</p>
         <span
@@ -36,9 +36,11 @@ function Overflow({ fixed }: { fixed: boolean }) {
   )
 }
 
-// The shared alert, with a long URL that runs out of it when `breakUrl` is
-// false.
-function Alert({ breakUrl }: { breakUrl: boolean }) {
+// The shared alert. The text of the alert has the cap trim, so its first and
+// last lines go past their boxes on purpose. When `fixed` is false, a long URL
+// runs out of the alert, and a line in the middle and a line in a flex row
+// (which the trim does not reach) are cut: the check still finds them.
+function Alert({ fixed }: { fixed: boolean }) {
   return (
     <div className="w-72">
       <InlineAlert variant="error">
@@ -46,7 +48,10 @@ function Alert({ breakUrl }: { breakUrl: boolean }) {
           <p>Could not load the capabilities of</p>
           {/* The alert wraps long words (`wrap-anywhere`); `wrap-normal`
               turns that off, so the unbroken URL runs out. */}
-          <p className={breakUrl ? "break-all" : "wrap-normal"}>{longUrl}</p>
+          <p className={fixed ? "break-all" : "wrap-normal"}>{longUrl}</p>
+          <p className={fixed ? undefined : "h-2.5 leading-2.5"}>
+            A line in the middle
+          </p>
           <p className="truncate">
             A long line that ends with an ellipsis, on purpose
           </p>
@@ -55,6 +60,11 @@ function Alert({ breakUrl }: { breakUrl: boolean }) {
             <p>Line two.</p>
             <p>Line three.</p>
             <p>Line four.</p>
+          </div>
+          <div className="flex">
+            <p className={fixed ? undefined : "h-2.5 leading-2.5"}>
+              A line in a flex row
+            </p>
           </div>
         </div>
       </InlineAlert>
@@ -159,8 +169,11 @@ export const OverflowFound = meta.story({
   play: async ({ canvasElement }) => {
     const problems = await problemsIn(canvasElement)
     // The paragraph with the URL (the alert around it is not named again),
-    // and the card that its positioned label runs out of.
+    // the cut lines in the middle and in the flex row, and the card that its
+    // positioned label runs out of.
     await expect(problems.map((problem) => problem.rule)).toEqual([
+      "overflow",
+      "overflow",
       "overflow",
       "overflow",
     ])
@@ -170,8 +183,14 @@ export const OverflowFound = meta.story({
     await expect(problems[0].detail).toMatch(
       /^text runs [\d.]+ px past the right edge of its [\d.]+ px wide box$/,
     )
-    await expect(problems[1].element).toMatch(/^div\[data-slot=card\]/)
-    await expect(problems[1].detail).toMatch(
+    for (const [index, line] of ["in the middle", "in a flex row"].entries()) {
+      await expect(problems[index + 1].element).toMatch(`p "A line ${line}"`)
+      await expect(problems[index + 1].detail).toMatch(
+        /^text runs [\d.]+ px past the (top|bottom) edge of its 10 px high box$/,
+      )
+    }
+    await expect(problems[3].element).toMatch(/^div\[data-slot=card\]/)
+    await expect(problems[3].detail).toMatch(
       /^text of a positioned layer runs [\d.]+ px past the right edge of div/,
     )
   },

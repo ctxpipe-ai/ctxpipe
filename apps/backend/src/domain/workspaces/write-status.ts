@@ -6,7 +6,7 @@ export const WORKSPACE_WRITE_STATUSES = {
   read_only: "read_only",
 } as const
 
-export type WorkspaceWriteStatus =
+type WorkspaceWriteStatus =
   (typeof WORKSPACE_WRITE_STATUSES)[keyof typeof WORKSPACE_WRITE_STATUSES]
 
 export const WRITE_STATUS_REASONS = {
@@ -37,9 +37,9 @@ export type WorkspaceWriteProbe = {
 }
 
 export function githubRepoFullNameFromWorkspaceUrl(url: string): string | null {
-  const normalised = normalizeWorkspaceRepositoryUrl(url)
+  const normalized = normalizeWorkspaceRepositoryUrl(url)
   try {
-    const parsed = new URL(normalised)
+    const parsed = new URL(normalized)
     if (parsed.hostname.toLowerCase() !== "github.com") return null
     const parts = parsed.pathname.replace(/^\/+|\/+$/g, "").split("/")
     if (parts.length < 2 || !parts[0] || !parts[1]) return null

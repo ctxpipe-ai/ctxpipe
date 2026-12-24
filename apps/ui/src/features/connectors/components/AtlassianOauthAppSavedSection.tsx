@@ -72,18 +72,18 @@ export function AtlassianOauthAppSavedSection({
     <div
       className={
         embedded
-          ? "max-w-lg space-y-3"
-          : "max-w-lg space-y-3 rounded-md border border-border p-4"
+          ? "max-w-lg space-y-related"
+          : "max-w-lg space-y-related rounded-md border border-border p-4"
       }
     >
-      <div className="space-y-2 text-sm text-muted-foreground">
+      <div className="space-y-pair text-muted-foreground">
         {hideSavedHeading ? null : (
-          <p className="font-medium text-foreground">
+          <p className="type-label text-foreground">
             OAuth (3LO) app is configured for this connection.
           </p>
         )}
         {savedClientId ? (
-          <p>
+          <p className="type-body">
             Client ID:{" "}
             <code
               className="break-all rounded-md bg-muted/80 px-1.5 py-0.5 font-mono text-foreground"
@@ -93,51 +93,49 @@ export function AtlassianOauthAppSavedSection({
             </code>
           </p>
         ) : (
-          <p>
+          <p className="type-body">
             We have a client secret on file for this connection, but the client
             id could not be read. You can re-enter the client id below.
           </p>
         )}
-        <p className="text-muted-foreground">
-          The client secret stays on the server and does not show again. To
-          change it, enter a new secret below. To change only the Client ID,
-          edit it and leave the secret empty.
-        </p>
       </div>
-      <div className="space-y-3">
-        <TextField
-          label="Client ID"
-          value={clientId}
-          onChange={(v) => {
-            setClientId(v)
-          }}
-          autoComplete="off"
-        />
-        <TextField
-          label="New client secret"
-          value={newClientSecret}
-          onChange={(v) => {
-            setNewClientSecret(v)
-          }}
-          type="password"
-          autoComplete="off"
-          description="Leave empty to keep the current secret."
-        />
-        <Button
-          variant="secondary"
-          className="rounded-md"
-          isPending={save.isPending}
-          onPress={() => {
-            if (!clientId.trim()) return
-            void save.mutateAsync()
-          }}
-        >
-          Update OAuth app
-        </Button>
-        {save.error ? (
-          <p className="text-sm text-destructive">{save.error.message}</p>
-        ) : null}
-      </div>
+      <p className="type-body text-muted-foreground">
+        The client secret stays on the server and does not show again. To change
+        it, enter a new secret below. To change only the Client ID, edit it and
+        leave the secret empty.
+      </p>
+      <TextField
+        label="Client ID"
+        value={clientId}
+        onChange={(v) => {
+          setClientId(v)
+        }}
+        autoComplete="off"
+      />
+      <TextField
+        label="New client secret"
+        value={newClientSecret}
+        onChange={(v) => {
+          setNewClientSecret(v)
+        }}
+        type="password"
+        autoComplete="off"
+        description="Leave empty to keep the current secret."
+      />
+      <Button
+        variant="secondary"
+        className="rounded-md"
+        isPending={save.isPending}
+        onPress={() => {
+          if (!clientId.trim()) return
+          void save.mutateAsync()
+        }}
+      >
+        Update OAuth app
+      </Button>
+      {save.error ? (
+        <p className="type-body text-destructive">{save.error.message}</p>
+      ) : null}
     </div>
   )
 }

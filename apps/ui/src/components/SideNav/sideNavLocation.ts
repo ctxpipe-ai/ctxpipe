@@ -1,4 +1,4 @@
-export type SideNavPrimary = "home" | "connectors" | "workspace" | "other"
+type SideNavPrimary = "home" | "connectors" | "workspace" | "other"
 
 export type SideNavLocation = {
   orgSlug: string | null

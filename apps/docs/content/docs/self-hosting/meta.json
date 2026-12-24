@@ -1,12 +1,12 @@
 {
-  "title": "Self hosting",
-  "root": true,
+  "title": "Self-host",
   "pages": [
     "index",
     "(getting-started)",
     "deployment",
     "(configuration)",
-    "(operations)",
-    "(source-connectors)"
-  ]
+    "(source-connectors)",
+    "(operations)"
+  ],
+  "root": true
 }

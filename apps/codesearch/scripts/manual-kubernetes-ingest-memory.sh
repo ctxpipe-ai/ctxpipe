@@ -33,12 +33,16 @@ if ! docker info >/dev/null 2>&1; then
   exit 1
 fi
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ctxpipe-kubernetes-memory.XXXXXX")"
+# Under the home folder: Colima and Docker Desktop share it with the Docker
+# VM, but not the macOS TMPDIR (/var/folders), so a bind mount of it fails.
+mkdir -p "${HOME}/.cache"
+WORK_DIR="$(mktemp -d "${HOME}/.cache/ctxpipe-kubernetes-memory.XXXXXX")"
 CONTAINER_NAME="ctxpipe-kubernetes-memory-$$"
 GO_CACHE_DIR="${KUBERNETES_MEMORY_GO_CACHE:-${WORK_DIR}}"
 mkdir -p "${GO_CACHE_DIR}/go-cache" "${GO_CACHE_DIR}/go-mod"
-CHECKOUT_DIR="${WORK_DIR}/data/repo-cache/${GATE_ORG_ID}/${GATE_ORG_ID}_repo/checkouts/rev:${KUBERNETES_SHA}"
-SCIP_DIR="$(dirname "${CHECKOUT_DIR}")"
+# The scope folder of the repository has a keyed name (config/paths.ts), so
+# the checks below find the checkout after the run.
+REPO_CACHE="${WORK_DIR}/data/repo-cache"
 # Cold durable shards (zoekt-index writes here). Hot is a sibling directory of
 # symlinks only — same derivation as apps/codesearch/src/config/paths.ts.
 ZOEKT_DIR="${WORK_DIR}/data/zoekt-index"
@@ -61,7 +65,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-mkdir -p "${SCIP_DIR}" "${ZOEKT_DIR}" "${ZOEKT_HOT_DIR}" "${WORK_DIR}/go-build" "${WORK_DIR}/go-cache" "${WORK_DIR}/go-mod" "${WORK_DIR}/tmp"
+mkdir -p "${REPO_CACHE}" "${ZOEKT_DIR}" "${ZOEKT_HOT_DIR}" "${WORK_DIR}/go-build" "${WORK_DIR}/go-cache" "${WORK_DIR}/go-mod" "${WORK_DIR}/tmp"
 
 # Seed an unrelated cold shard so the gate proves ingest does not copy/load it
 # into hot (zoekt-webserver is not started here; Bun must not write real files
@@ -73,7 +77,7 @@ printf 'unrelated-cold-shard\n' >"${ZOEKT_DIR}/other%2Frepo_v16.00000.zoekt"
 
 cat >"${WORK_DIR}/run-ingest.ts" <<EOF
 import { getIndexerProcessConcurrency } from "/app/apps/codesearch/src/domain/indexing/capacityEnv.ts"
-import { withIndexerGoLimits } from "/app/apps/codesearch/src/domain/indexing/indexerChildEnv.ts"
+import { indexerChildEnv } from "/app/apps/codesearch/src/domain/indexing/indexerChildEnv.ts"
 import {
   phaseCloneCheckout,
   phaseDetectLanguages,
@@ -116,7 +120,7 @@ if (getIndexerProcessConcurrency() !== 2) {
   )
 }
 
-const goEnv = withIndexerGoLimits()
+const goEnv = indexerChildEnv()
 if (goEnv.GOMAXPROCS !== "2" || goEnv.GOGC !== "50") {
   throw new Error(
     "Memory gate requires default indexer GOMAXPROCS=2 GOGC=50; got GOMAXPROCS=" +
@@ -252,7 +256,9 @@ chmod +x "${WORK_DIR}/run-with-memory-sampler.sh"
 
 if [[ -z "${KUBERNETES_MEMORY_IMAGE:-}" ]]; then
   echo "manual-kubernetes-memory: building ${IMAGE}"
-  docker build -f "${ROOT}/apps/codesearch/Dockerfile" -t "${IMAGE}" "${ROOT}"
+  # shellcheck source=docker-build-image.sh
+  source "${ROOT}/apps/codesearch/scripts/docker-build-image.sh"
+  docker_build_image -f "${ROOT}/apps/codesearch/Dockerfile" -t "${IMAGE}" "${ROOT}"
 fi
 echo "manual-kubernetes-memory: image $(docker image inspect --format '{{.Id}}' "${IMAGE}")"
 
@@ -274,6 +280,7 @@ docker run \
   -e AUTH_SECRET \
   -e ZOEKT_INDEX_DIR=/gate/data/zoekt-index \
   -e REPO_CACHE_DIR=/gate/data/repo-cache \
+  -e CODESEARCH_DATA_TOKEN=memory-gate \
   --entrypoint /gate/run-with-memory-sampler.sh \
   "${IMAGE}"
 status=$?
@@ -292,6 +299,12 @@ if [[ "${status}" -ne 0 ]]; then
   exit "${status}"
 fi
 
+CHECKOUT_DIR="$(compgen -G "${REPO_CACHE}/*/checkouts/rev-${KUBERNETES_SHA}" | head -n 1 || true)"
+if [[ -z "${CHECKOUT_DIR}" ]]; then
+  echo "manual-kubernetes-memory: FAIL: no checkout of ${KUBERNETES_SHA} under ${REPO_CACHE}" >&2
+  exit 1
+fi
+SCIP_DIR="$(dirname "${CHECKOUT_DIR}")"
 merged_scip="${CHECKOUT_DIR}.scip"
 if [[ ! -s "${merged_scip}" ]]; then
   echo "manual-kubernetes-memory: FAIL: missing non-empty ${merged_scip}" >&2

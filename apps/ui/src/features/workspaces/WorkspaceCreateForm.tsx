@@ -52,16 +52,16 @@ function WorkspaceCreateFrame(props: { step: 0 | 1; children: ReactNode }) {
       <Heading
         slot="title"
         level={1}
-        className="my-0 text-lg font-medium tracking-tight"
+        className="type-title text-balance text-foreground"
       >
         Add Workspace
       </Heading>
       <ConnectorSetupStepper
-        className="mt-4"
+        className="mt-related"
         steps={steps}
         currentIndex={props.step}
       />
-      <section aria-label={steps[props.step].label} className="mt-6">
+      <section aria-label={steps[props.step].label} className="mt-group">
         <SkeletonChain id="add-workspace">{props.children}</SkeletonChain>
       </section>
     </div>
@@ -70,7 +70,7 @@ function WorkspaceCreateFrame(props: { step: 0 | 1; children: ReactNode }) {
 
 function ChooseRepositoryIntro() {
   return (
-    <p className="text-sm text-muted-foreground">
+    <p className="type-body text-muted-foreground">
       ctxpipe saves this Workspace’s knowledge in the repository you choose.
     </p>
   )
@@ -78,7 +78,7 @@ function ChooseRepositoryIntro() {
 
 function AddSourcesIntro() {
   return (
-    <p className="text-sm text-muted-foreground">
+    <p className="type-body text-muted-foreground">
       ctxpipe reads these sources to answer questions. You can change them later
       under Sources in Workspace settings.
     </p>
@@ -95,14 +95,14 @@ export function WorkspaceCreateFallback(props: { step: 0 | 1 }) {
       {props.step === 0 ? (
         <>
           <ChooseRepositoryIntro />
-          <div className="mt-4">
+          <div className="mt-related">
             <WorkspaceRepositoryPickerSkeleton />
           </div>
         </>
       ) : (
         <>
           <AddSourcesIntro />
-          <div className="mt-4">
+          <div className="mt-related">
             <InlineLoader label="Checking write access" />
           </div>
         </>
@@ -162,7 +162,7 @@ export function WorkspaceCreateForm(props: {
       ) : (
         <>
           <ChooseRepositoryIntro />
-          <div className="mt-4">
+          <div className="mt-related">
             <WorkspaceRepositoryPicker
               orgSlug={orgSlug}
               submitLabel="Create Workspace"
@@ -404,8 +404,8 @@ function AddSourcesStep(props: {
   return (
     <>
       <AddSourcesIntro />
-      <div className="mt-4">{content()}</div>
-      <div className="mt-6 flex justify-end">
+      <div className="mt-related">{content()}</div>
+      <div className="mt-group flex justify-end">
         <Button
           variant={addRepositoriesIsPrimary ? "secondary" : "primary"}
           onPress={() => {

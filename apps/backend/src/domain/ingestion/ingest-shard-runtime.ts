@@ -8,7 +8,7 @@ import type { IngestSkillBundle } from "./skill-bundle.js"
  * The sandbox side of one ingest shard (ADR-052 sections 7 and 8). The
  * workflow steps are on the host; each step calls this runtime for the work
  * that runs in the sandbox. The production runtime uses the shard's Docker or
- * AgentCore sandbox (`sandboxIngestShardRuntime`). The sandbox is a cache: each
+ * nitro sandbox (`sandboxIngestShardRuntime`). The sandbox is a cache: each
  * method makes the sandbox again when it is gone, and git holds each finished
  * step.
  */
@@ -68,6 +68,11 @@ export type IngestRuntimeStep = {
    * `cursorAt` (CTX-1570).
    */
   cursor?: { finder: string; at: number }
+  /**
+   * Run the finder of the cursor with `--gate` before the model
+   * (`IngestSkillPlan.gate`).
+   */
+  gate?: true
   signal: AbortSignal
   /**
    * Before the step limit (`ingestStepCheckpoint`): a model step then stops

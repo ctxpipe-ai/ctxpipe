@@ -29,6 +29,25 @@ export function listToolOrgs(): Promise<CallOrg[]> {
 }
 
 /**
+ * The slug of the org of a call that omits `org`: the only org of the
+ * connection (ADR-051 section 12). With more than one org, the call gets
+ * `org_required`, which names them.
+ */
+export async function onlyToolOrgSlug(): Promise<string> {
+  const orgs = await listToolOrgs()
+  const [only] = orgs
+  if (only && orgs.length === 1) return only.slug
+  throw orgRequired(
+    orgs.length > 1
+      ? `This connection reads more than one org, so the call needs org. Valid values: ${orgs
+          .map((org) => org.slug)
+          .sort()
+          .join(", ")}.`
+      : undefined,
+  )
+}
+
+/**
  * The org that the `org` argument of one tool call names (ADR-051 §3). The
  * principal's allowed orgs ∩ live membership decide; `?orgSlug=` on the URL
  * has no effect. An unknown org and an org outside the connection give the

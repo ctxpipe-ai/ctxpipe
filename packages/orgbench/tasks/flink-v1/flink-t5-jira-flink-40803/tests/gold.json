@@ -1,0 +1,73 @@
+{
+  "task": "flink-t5-jira-flink-40803",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39910",
+      "aliases": ["jira:FLINK-39910"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/27537",
+      "aliases": ["gh:flink#27537"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/28388",
+      "aliases": ["gh:flink#28388"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "An earlier PR from February 2026 (FLINK-38966, PR 27537) updated the rsync GitHub Action in the main docs workflow (docs.yml) to v8.0.2 (LTS) and pinned it by commit SHA.",
+    "In June 2026 the Jira issue FLINK-39910 reported that the docs build was failing because the pinned burnett01/rsync-deployments SHA was not allowed in apache/flink. Xuyang Zhong traced it to the pin introduced in PR 27537, which infrastructure-actions later removed as expired.",
+    "PR 28388 (FLINK-39910) explained that the v8.0.3 SHA 7659d600 was removed from the Apache Infra allowlist on 2026-05-22 by the automated \"Remove Expired Refs\" workflow. The docs build had been failing with startup_failure since 2026-05-23.",
+    "PR 28388 fixed this by bumping the action to v8.0.5 (SHA 66257cad), described as approved with no expiry, in both docs.yml and docs-legacy.yml. This is why both workflows carry the same pin.",
+    "The failure repeats because the docs workflows pin a third-party action by SHA, and the ASF allowlist can drop that SHA when it expires. The workflow then fails at startup, so each fix is only a re-pin to a newer allowed version."
+  ],
+  "reference": "The build keeps breaking because the docs workflows pin burnett01/rsync-deployments to a specific SHA, and the ASF allowlist drops pins it marks as expired. PR 27537 (github/pulls/apache/flink/27537--3250180092.md) updated the main docs workflow to rsync-deployments v8.0.2 (LTS) in February 2026. In June, FLINK-39910 (linear/teams/FLINK/issues/flink-39910--13654182.md) reported the docs build failing because the pinned SHA had been removed from the allowlist as expired. Xuyang Zhong linked the cause to the pin introduced in PR 27537. PR 28388 (github/pulls/apache/flink/28388--3845808942.md) explains that the v8.0.3 SHA was removed on 2026-05-22 by the automated \"Remove Expired Refs\" workflow, which caused startup_failure from 2026-05-23. It fixed this by re-pinning to v8.0.5, listed as approved with no expiry, in docs.yml and docs-legacy.yml. The current failure is the same pattern: a later re-pin that expired again.",
+  "calibration": {
+    "gold": "The build keeps breaking because the docs workflows pin burnett01/rsync-deployments to a specific SHA, and the ASF allowlist drops pins it marks as expired. PR 27537 (github/pulls/apache/flink/27537--3250180092.md) updated the main docs workflow to rsync-deployments v8.0.2 (LTS) in February 2026. In June, FLINK-39910 (linear/teams/FLINK/issues/flink-39910--13654182.md) reported the docs build failing because the pinned SHA had been removed from the allowlist as expired. Xuyang Zhong linked the cause to the pin introduced in PR 27537. PR 28388 (github/pulls/apache/flink/28388--3845808942.md) explains that the v8.0.3 SHA was removed on 2026-05-22 by the automated \"Remove Expired Refs\" workflow, which caused startup_failure from 2026-05-23. It fixed this by re-pinning to v8.0.5, listed as approved with no expiry, in docs.yml and docs-legacy.yml. The current failure is the same pattern: a later re-pin that expired again.\n\n- An earlier PR from February 2026 (FLINK-38966, PR 27537) updated the rsync GitHub Action in the main docs workflow (docs.yml) to v8.0.2 (LTS) and pinned it by commit SHA.\n- In June 2026 the Jira issue FLINK-39910 reported that the docs build was failing because the pinned burnett01/rsync-deployments SHA was not allowed in apache/flink. Xuyang Zhong traced it to the pin introduced in PR 27537, which infrastructure-actions later removed as expired.\n- PR 28388 (FLINK-39910) explained that the v8.0.3 SHA 7659d600 was removed from the Apache Infra allowlist on 2026-05-22 by the automated \"Remove Expired Refs\" workflow. The docs build had been failing with startup_failure since 2026-05-23.\n- PR 28388 fixed this by bumping the action to v8.0.5 (SHA 66257cad), described as approved with no expiry, in both docs.yml and docs-legacy.yml. This is why both workflows carry the same pin.\n- The failure repeats because the docs workflows pin a third-party action by SHA, and the ASF allowlist can drop that SHA when it expires. The workflow then fails at startup, so each fix is only a re-pin to a newer allowed version.\n\nSources: https://issues.apache.org/jira/browse/FLINK-39910, https://github.com/apache/flink/pull/27537, https://github.com/apache/flink/pull/28388",
+    "dump": "action again allowed allowlist apache approved automated because breaking build bumping burnett01 carry cause caused commit current described docs-legacy drops earlier expired expires expiry explained explains failing fails failure february fixed flink flink-38966 flink-39910 flink-39910--13654182 github infra infrastructure-actions introduced issue issues keeps later linear linked listed marks newer pattern pinned pulls re-pin re-pinning remove removed repeats reported rsync rsync-deployments since specific startup startup_failure teams third-party traced updated version which workflow workflows xuyang zhong\n\nhttps://issues.apache.org/jira/browse/FLINK-39910\nhttps://github.com/apache/flink/pull/27537\nhttps://github.com/apache/flink/pull/28388\nhttps://github.com/apache/flink/pull/28388\nhttps://github.com/apache/flink-cdc/pull/4385\nhttps://issues.apache.org/jira/browse/FLINK-39573\nhttps://issues.apache.org/jira/browse/FLINK-39910\nhttps://github.com/apache/flink-agents/pull/703"
+  }
+}

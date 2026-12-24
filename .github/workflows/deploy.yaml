@@ -53,8 +53,7 @@ jobs:
     timeout-minutes: 5
     name: Plan the image builds
     if: (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main')
-    # github-hosted: a short job that reads the GitHub API (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       actions: read
@@ -78,17 +77,18 @@ jobs:
         run: node scripts/ci/deploy-images.mjs
 
   # Each image that the plan selects builds natively on an amd64 runner and on
-  # an arm64 runner. QEMU is too slow for the codesearch toolchain. Each build
-  # pushes its image by digest only. The publish_images job then joins the two
-  # digests in one manifest list with the tags <sha> and latest. The AWS hosts
-  # (Graviton) pull the linux/arm64 image. Self-hosters can run either.
+  # an arm64 runner (GitHub-hosted, free for a public repository). QEMU is too
+  # slow for the codesearch toolchain. Each build pushes its image by digest
+  # only. The publish_images job then joins the two digests in one manifest
+  # list with the tags <sha> and latest. The AWS hosts (Graviton) pull the
+  # linux/arm64 image. Self-hosters can run either.
   build_images_amd64:
     timeout-minutes: 45
     name: Build image (${{ matrix.image }}, amd64)
     needs: image_plan
     if: needs.image_plan.outputs.build != '[]'
-    # amd64: it builds the linux/amd64 image of each service natively.
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # runner: it builds the linux/amd64 image of each service natively.
+    runs-on: ubuntu-24.04
     environment: production
     env:
       ARCH: amd64
@@ -98,13 +98,15 @@ jobs:
         include: ${{ fromJSON(needs.image_plan.outputs.build) }}
     steps: &build_image_steps
       - name: Checkout repository
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
-
-      # v2 keeps one layer cache per cache-key: one per Dockerfile, target and architecture.
-      - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@06dd9c83a5d541274d2e3ac67625560979275267 # v2.3.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          cache-key: ${{ matrix.dockerfile }}-${{ matrix.target || 'default' }}-${{ env.ARCH }}
+          persist-credentials: false
+
+      # The BuildKit image by digest: the builder sees the registry login
+      # of the production image push.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -113,19 +115,58 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The layer cache is in the GitHub Actions cache, not in GHCR: each job
+      # with `packages: write`, also a workflow on a branch before review,
+      # can write a GHCR tag. The Actions cache is scoped by ref. A run on
+      # main restores only the entries that a job on main wrote (merged
+      # code), and a run on another ref cannot write into the scope of main.
+      # This job writes the cache only on main. There is one scope for each
+      # image (one Dockerfile and target) and architecture. mode=min keeps
+      # only the layers of the final image, because the repository has
+      # 10 GB of Actions cache. An error of the cache export does not stop
+      # the build (ADR-065, amendment CTX-2080).
       - name: Build and push by digest
-        id: build
-        uses: useblacksmith/build-push-action@9b0579bbec7a6cad2f171596c57e7ac1e7658850 # v2.3.0
+        id: cached
+        continue-on-error: true
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context || '.' }}
           file: ${{ matrix.dockerfile }}
           target: ${{ matrix.target }}
           platforms: linux/${{ env.ARCH }}
+          cache-from: type=gha,scope=deploy-${{ matrix.image }}-${{ env.ARCH }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope=deploy-{0}-{1},mode=min,ignore-error=true', matrix.image, env.ARCH) || '' }}
+          outputs: type=image,name=ghcr.io/ctxpipe-ai/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+
+      # GitHub can evict a layer blob while the cache index that names it
+      # stays. Then BuildKit fails the build with "BlobNotFound" (see the
+      # layer-cache job of ci.yaml). The two steps below then write a warning
+      # and build the image again with no cache import. The cold build writes
+      # a new index to the scope. Thus an eviction gives one cold build, not
+      # a failed deploy. Each failure of the cached build starts these steps,
+      # so a real build error runs the build two times before the job fails.
+      - name: Warn that the cached build failed
+        if: steps.cached.outcome == 'failure'
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: echo "::warning::The cached build of $IMAGE ($ARCH) failed. It builds again with no cache."
+
+      - name: Build and push by digest, no cache
+        id: cold
+        if: steps.cached.outcome == 'failure'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context || '.' }}
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          platforms: linux/${{ env.ARCH }}
+          no-cache: true
+          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope=deploy-{0}-{1},mode=min,ignore-error=true', matrix.image, env.ARCH) || '' }}
           outputs: type=image,name=ghcr.io/ctxpipe-ai/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Record the digest
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.cold.outputs.digest || steps.cached.outputs.digest }}
         run: |
           mkdir -p "$RUNNER_TEMP/digest"
           echo "$DIGEST" > "$RUNNER_TEMP/digest/$ARCH"
@@ -141,7 +182,7 @@ jobs:
     name: Build image (${{ matrix.image }}, arm64)
     needs: image_plan
     if: needs.image_plan.outputs.build != '[]'
-    runs-on: blacksmith-4vcpu-ubuntu-2404-arm
+    runs-on: ubuntu-26.04-arm
     environment: production
     env:
       ARCH: arm64
@@ -167,8 +208,7 @@ jobs:
       - image_plan
       - build_images_amd64
       - build_images_arm64
-    # github-hosted: a short job that only writes manifest lists to GHCR; it starts no container (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # It only reads the digest artifacts of this run and writes manifests.
     permissions:
       packages: write
@@ -180,7 +220,7 @@ jobs:
       REUSE: ${{ fromJSON(needs.image_plan.outputs.reuse)[matrix.image] }}
     steps:
       # Each architecture by its exact name: a pattern such as
-      # `digest-chat-sandbox-*` also matches `digest-chat-sandbox-agentcore-*`.
+      # `digest-chat-sandbox-*` also matches `digest-chat-sandbox-nitro-*`.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.REUSE == ''
         with:
@@ -245,8 +285,7 @@ jobs:
     if: ${{ !cancelled() && !failure() && needs.publish_images.result == 'success' }}
     needs:
       - publish_images
-    # github-hosted: a short job that reads artifacts (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
     outputs:
@@ -279,7 +318,7 @@ jobs:
           for image in *; do
             digest="$(cat "$image")"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::$image holds no image digest" >&2; exit 1; }
-            if [[ ! "$image" =~ ^(backend|worker|ui|codesearch|chat-sandbox|chat-sandbox-agentcore|cost-telemetry|docs)$ ]]; then
+            if [[ ! "$image" =~ ^(backend|worker|ui|codesearch|chat-sandbox|chat-sandbox-nitro|cost-telemetry|docs)$ ]]; then
               echo "::notice::$image is not on the ECR list of this job; it is not copied" >&2
               continue
             fi
@@ -300,8 +339,7 @@ jobs:
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' }}
     needs:
       - ecr_digests
-    # github-hosted: a short copy job; the push roles have no runner condition (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     # Only this job names the environment, and the environment admits only
     # main. The push roles trust only the OIDC subject of this environment,
     # so no other job of this repo can push to the ECR.
@@ -327,7 +365,7 @@ jobs:
       # previews/base makes the preview role. The crane login keeps the
       # registry token for the later steps, so the next AWS login can
       # replace the session.
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::213102790567:role/ctxpipe/ctxpipe-ecr-push
           aws-region: us-west-2
@@ -335,7 +373,7 @@ jobs:
           set -o pipefail
           aws ecr get-login-password | "$RUNNER_TEMP/crane" auth login "$PRODUCTION_ECR" -u AWS --password-stdin
 
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: arn:aws:iam::573018602187:role/ctxpipe/preview-mirror-push
           aws-region: us-west-2
@@ -402,24 +440,48 @@ jobs:
             [[ ",$targets," != *,preview,* ]] || copy skip "$source" "$PREVIEW_ECR/mirror/$name:$tag"
           done <<'PINS'
           production,preview cloudflared 2026.10.7 docker.io/cloudflare/cloudflared@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
-          production,preview otel-collector-contrib 0.155.0 docker.io/otel/opentelemetry-collector-contrib@sha256:4935caa35e9a4cb387e35732e8fb22b2b5759af8d12e7043357f03837f6e8df5
+          production,preview otel-collector-contrib 0.165.0 docker.io/otel/opentelemetry-collector-contrib@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
           production busybox 1.37.0 docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
           production clickhouse-server 26.8.36.3-alpine docker.io/clickhouse/clickhouse-server@sha256:f5443f9ffa48f0154cdd50cab39fed732201762574a27f04f1f564bbba81832d
           production clickhouse-server 26.10.6.18 docker.io/clickhouse/clickhouse-server@sha256:9c55d8d8a77e03e1fd399d59e4d0a1c7a5e42df70098ff1c5d8bd18eb1a5d106
           production clickstack-otel-collector 2.43.1 docker.io/clickhouse/clickstack-otel-collector@sha256:a95e7c0e74c3e858d54ee348362b97d2c4ede38431d787ee864010d7700e971f
           production hyperdx 2.43.1 docker.io/hyperdx/hyperdx@sha256:a9db02b18730846726979a8a948f8439b21988f46a319a9114eae62e136414d9
           production mongo 7.0.45 docker.io/library/mongo@sha256:8bb4442761a63a8dda452744082cdac9644b429807eb977b42324a63cef59ca4
-          production agent-vault 0.40.2 docker.io/infisical/agent-vault@sha256:d09894c86c9b8df64ea37442ace9907dcdf82dabd2730b78b9e0c4c5e070e79a
+          production postgres 0.8.7-pg17-bookworm docker.io/pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+          production,preview agent-vault 0.40.2 docker.io/infisical/agent-vault@sha256:d09894c86c9b8df64ea37442ace9907dcdf82dabd2730b78b9e0c4c5e070e79a
           preview nginx 1.31.8-alpine docker.io/library/nginx@sha256:713fc2ebfd92e8217db451477182ee91944b123d2b1ee9fd5a8c6e91ca6c3a11
           preview node 24.22.3-alpine3.24 docker.io/library/node@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
           PINS
+
+  # Syncs the Claude plugin (plugins/ctxpipe) to the read-only mirror
+  # ctxpipe-ai/claude-plugin, which the Claude plugin directory tracks: the
+  # directory refuses a repository whose archive is larger than 50 MiB, and
+  # the archive of this repository is larger. PLUGIN_MIRROR_TOKEN is a
+  # fine-grained token that can write only the contents of the mirror, and
+  # only main can read it (workbench-main). The script writes a commit only
+  # when the plugin changed.
+  plugin_mirror:
+    timeout-minutes: 5
+    name: Sync the Claude plugin mirror
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04-arm
+    environment: workbench-main
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sync the plugin to the mirror
+        env:
+          GH_TOKEN: ${{ secrets.PLUGIN_MIRROR_TOKEN }}
+        run: node scripts/ci/sync-plugin-mirror.mjs
 
   release:
     timeout-minutes: 20
     name: Release
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' && github.event_name == 'push' }}
-    # github-hosted: a package build and the npm publish, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     needs:
       - publish_images
       - ecr_digests
@@ -427,17 +489,24 @@ jobs:
       contents: write
       pull-requests: write
       id-token: write
+    # For version_pr_gate: the number of the version PR when the changesets
+    # action opened or updated it (changesets/action v2 names this output
+    # `pr-number`), and the commit that it pushed.
+    outputs:
+      version-pr: ${{ steps.changesets.outputs.pr-number }}
+      version-commit: ${{ steps.version-commit.outputs.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      # A self-hosted stack pulls the chat sandbox image with no credentials.
-      # A new GHCR package is private until an organization owner makes it
-      # public, so stop the release before it ships a stack that cannot chat.
-      - name: Check that the chat sandbox image pulls without credentials
-        run: bash scripts/ci/check-image-public.sh ctxpipe-ai/chat-sandbox "$GITHUB_SHA"
+      # A self-hosted stack pulls each image of the package with no
+      # credentials. A new GHCR package is private until an organization owner
+      # makes it public, so stop the release before it ships a stack that
+      # cannot pull an image.
+      - name: Check that the images pull without credentials
+        run: bash scripts/ci/check-images-public.sh "$GITHUB_SHA"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -454,9 +523,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The package tests of `pnpm release` run the in-repo memory hook entry
+      # with bun, as .agents/hooks/memory-capture.sh does.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
       # changesets/action v2 pushes the version commit through the GitHub API
       # and takes the token only from `github-token`, not from GITHUB_TOKEN.
       - name: Create Release Pull Request or Publish
+        id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           version-script: pnpm ci:version
@@ -466,6 +542,72 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         env:
           IMAGE_TAG: ${{ github.sha }}
+      - name: Commit of the version PR
+        id: version-commit
+        if: steps.changesets.outputs.pr-number != ''
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
+          [ -n "$sha" ]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  # The Merge gate of the version PR (CTX-1736). The changesets action pushes
+  # it with GITHUB_TOKEN, and GitHub starts no workflow for that push. So this
+  # job checks the commit that the action pushed (scripts/ci/version-pr-gate.mjs:
+  # the diff only releases versions, and the release notes of @ctxpipe/aws-cdk
+  # have the new section) and writes the required `Merge gate` check run on
+  # it. A check run of GITHUB_TOKEN comes from GitHub Actions, the source that
+  # the ruleset requires. The version PR gets no critics. `checks: write`
+  # stays out of the Release job: with its `contents: write` and its packages,
+  # a dependency could write a passing Merge gate on any commit and push it to
+  # main. This job runs only git, gh and the script, and no package. The jobs
+  # before Release can be skipped (no image to build), so the condition names
+  # the result of Release.
+  version_pr_gate:
+    timeout-minutes: 5
+    name: Merge gate of the version PR
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.version-pr != '' }}
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      checks: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the version PR and write its Merge gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # The commit that the changesets action of this run pushed.
+          HEAD_COMMIT: ${{ needs.release.outputs.version-commit }}
+        run: |
+          set -euo pipefail
+          # Only the newest run writes the Merge gate, and only on the commit
+          # that its Release pushed. When main or the branch moved, a newer
+          # run checks the version PR.
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ] ||
+            [ "$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)" != "$HEAD_COMMIT" ]; then
+            echo "::notice::main or the version PR moved after this run. A newer run checks the version PR."
+            exit 0
+          fi
+          # The changesets action makes its commit through the GitHub API with
+          # GITHUB_TOKEN, so GitHub signs it. A commit of another writer gets
+          # no Merge gate here.
+          made=$(gh api "repos/$REPO/commits/$HEAD_COMMIT" \
+            --jq '[.author.login, .committer.login, .commit.verification.verified] | map(tostring) | join(" ")')
+          if [ "$made" != "github-actions[bot] web-flow true" ]; then
+            echo "::error::The version PR head $HEAD_COMMIT is not the signed commit of the changesets action ($made)."
+            exit 1
+          fi
+          git fetch -q origin "$HEAD_COMMIT"
+          node scripts/ci/version-pr-gate.mjs --base "$GITHUB_SHA" --head "$HEAD_COMMIT" \
+            > "$RUNNER_TEMP/check-run.json"
+          jq -r '.output.summary' "$RUNNER_TEMP/check-run.json"
+          gh api --method POST "repos/$REPO/check-runs" --input "$RUNNER_TEMP/check-run.json" \
+            --jq '"Merge gate \(.conclusion) on \(.head_sha): \(.html_url)"'
 
   # A reviewed exception in scripts/ci/check-secret-jobs.mjs (productionJobs):
   # the Forge CLI is a package, and it runs with the Forge token. The job runs
@@ -474,8 +616,7 @@ jobs:
     timeout-minutes: 20
     name: Deploy Forge app (production)
     if: ${{ !cancelled() && !failure() && needs.ecr_digests.result == 'success' && (github.event_name == 'push' || inputs.deploy && github.ref == 'refs/heads/main') }}
-    # github-hosted: an install and the Forge CLI, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     environment: production
     needs: ecr_digests
     # It reads the repository only: dependency code runs next to the token.
@@ -520,8 +661,7 @@ jobs:
     timeout-minutes: 5
     name: Plan the canary
     if: github.event_name == 'push'
-    # github-hosted: a short job that reads npm and git (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
     outputs:
@@ -552,8 +692,7 @@ jobs:
       - canary_plan
       - release
     if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && !inputs.deploy) || (needs.canary_plan.outputs.publish == 'true' && needs.release.result == 'success')) }}
-    # github-hosted: a package build and the npm publish, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     permissions:
       contents: read
       id-token: write
@@ -571,14 +710,10 @@ jobs:
       - name: Refuse a commit that is not on main
         run: git merge-base --is-ancestor HEAD origin/main
 
-      # Each image that the package pins to HEAD, from the construct. A
-      # self-hosted stack pulls them with no credentials.
+      # The package pins each image to HEAD. A self-hosted stack pulls them
+      # with no credentials.
       - name: Check that the images of HEAD pull without credentials
-        run: |
-          images="$(grep -o 'ghcr\.io/ctxpipe-ai/[a-z-]*' packages/aws-cdk/src/internal/task-definitions-construct.ts | sort -u)"
-          for image in $images; do
-            bash scripts/ci/check-image-public.sh "${image#ghcr.io/}" "$(git rev-parse HEAD)"
-          done
+        run: bash scripts/ci/check-images-public.sh "$(git rev-parse HEAD)"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -594,6 +729,12 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # The package tests run the in-repo memory hook entry with bun, as
+      # .agents/hooks/memory-capture.sh does.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
 
       # The canary holds the newest state of @ctxpipe/aws-cdk, also when the
       # version PR consumed its changesets. This changeset is only in this

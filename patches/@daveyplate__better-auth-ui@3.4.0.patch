@@ -1,0 +1,188 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 4a3f015fc32847cfcd6a6eb38aad1d096e5e4011..7ca34b17545f722a763c00a668bc35ac532b46a0 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -8542,7 +8542,8 @@ function SignUpForm({
+   localization,
+   redirectTo,
+   setIsSubmitting,
+-  passwordValidation
++  passwordValidation,
++  defaultEmail
+ }) {
+   var _a, _b, _c, _d, _e, _f;
+   const isHydrated = _chunk2TDCJGHIcjs.useIsHydrated.call(void 0, );
+@@ -8659,7 +8660,7 @@ function SignUpForm({
+     }
+   );
+   const defaultValues = {
+-    email: "",
++    email: defaultEmail != null ? defaultEmail : "",
+     password: "",
+     ...confirmPasswordEnabled && { confirmPassword: "" },
+     ...(signUpFields == null ? void 0 : signUpFields.includes("name")) ? { name: "" } : {},
+@@ -9481,7 +9482,8 @@ function AuthForm({
+   redirectTo,
+   view,
+   otpSeparators = 0,
+-  setIsSubmitting
++  setIsSubmitting,
++  defaultEmail
+ }) {
+   const {
+     basePath,
+@@ -9680,7 +9682,8 @@ function AuthForm({
+         localization,
+         redirectTo,
+         isSubmitting,
+-        setIsSubmitting
++        setIsSubmitting,
++        defaultEmail
+       }
+     );
+   }
+@@ -10348,7 +10351,8 @@ function AuthView({
+   redirectTo,
+   socialLayout: socialLayoutProp = "auto",
+   view: viewProp,
+-  otpSeparators = 0
++  otpSeparators = 0,
++  defaultEmail
+ }) {
+   var _a, _b, _c, _d, _e, _f;
+   const isHydrated = _chunk2TDCJGHIcjs.useIsHydrated.call(void 0, );
+@@ -10437,7 +10441,8 @@ function AuthView({
+             otpSeparators,
+             view,
+             redirectTo,
+-            setIsSubmitting
++            setIsSubmitting,
++            defaultEmail
+           }
+         ),
+         magicLink && (credentials && [
+diff --git a/dist/index.d.cts b/dist/index.d.cts
+index f699d8245d638150feb5e5d69f18282fb98b358d..3de72d3b54fc7a49fded28536c0c6392cc299c40 100644
+--- a/dist/index.d.cts
++++ b/dist/index.d.cts
+@@ -172,6 +172,8 @@ interface AuthFormProps {
+     view?: AuthViewPath;
+     otpSeparators?: 0 | 1 | 2;
+     setIsSubmitting?: (isSubmitting: boolean) => void;
++    /** The first value of the email field of the sign-up form. The person can change it. */
++    defaultEmail?: string;
+ }
+ /**
+  * Render the appropriate authentication UI view based on component props and AuthUIContext feature flags.
+@@ -217,6 +219,8 @@ interface AuthViewProps {
+     socialLayout?: "auto" | "horizontal" | "grid" | "vertical";
+     view?: keyof AuthViewPaths;
+     otpSeparators?: 0 | 1 | 2;
++    /** The first value of the email field of the sign-up form. The person can change it. */
++    defaultEmail?: string;
+ }
+ declare function AuthView({ className, classNames, callbackURL, cardHeader, cardFooter, localization, path: pathProp, pathname, redirectTo, socialLayout: socialLayoutProp, view: viewProp, otpSeparators }: AuthViewProps): react_jsx_runtime.JSX.Element;
+ 
+@@ -279,6 +283,8 @@ interface SignUpFormProps {
+     redirectTo?: string;
+     setIsSubmitting?: (value: boolean) => void;
+     passwordValidation?: PasswordValidation;
++    /** The first value of the email field of the sign-up form. The person can change it. */
++    defaultEmail?: string;
+ }
+ /**
+  * Render a configurable sign-up form that handles standard and dynamic additional fields, avatar upload, CAPTCHA integration, validation, and submission flow.
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 70c37032f62a93c668364632cb8e8100fbf92a78..0162853bcb5c93b043aa1fd0178ba3824fa3fd83 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -172,6 +172,8 @@ interface AuthFormProps {
+     view?: AuthViewPath;
+     otpSeparators?: 0 | 1 | 2;
+     setIsSubmitting?: (isSubmitting: boolean) => void;
++    /** The first value of the email field of the sign-up form. The person can change it. */
++    defaultEmail?: string;
+ }
+ /**
+  * Render the appropriate authentication UI view based on component props and AuthUIContext feature flags.
+@@ -217,6 +219,8 @@ interface AuthViewProps {
+     socialLayout?: "auto" | "horizontal" | "grid" | "vertical";
+     view?: keyof AuthViewPaths;
+     otpSeparators?: 0 | 1 | 2;
++    /** The first value of the email field of the sign-up form. The person can change it. */
++    defaultEmail?: string;
+ }
+ declare function AuthView({ className, classNames, callbackURL, cardHeader, cardFooter, localization, path: pathProp, pathname, redirectTo, socialLayout: socialLayoutProp, view: viewProp, otpSeparators }: AuthViewProps): react_jsx_runtime.JSX.Element;
+ 
+@@ -279,6 +283,8 @@ interface SignUpFormProps {
+     redirectTo?: string;
+     setIsSubmitting?: (value: boolean) => void;
+     passwordValidation?: PasswordValidation;
++    /** The first value of the email field of the sign-up form. The person can change it. */
++    defaultEmail?: string;
+ }
+ /**
+  * Render a configurable sign-up form that handles standard and dynamic additional fields, avatar upload, CAPTCHA integration, validation, and submission flow.
+diff --git a/dist/index.js b/dist/index.js
+index 135cbffb51236e54eb3d17b2e8a9a26ff151b91c..f38be0184e90f728dfc3f8d91c4b86f91bb32b75 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -8542,7 +8542,8 @@ function SignUpForm({
+   localization,
+   redirectTo,
+   setIsSubmitting,
+-  passwordValidation
++  passwordValidation,
++  defaultEmail
+ }) {
+   var _a, _b, _c, _d, _e, _f;
+   const isHydrated = useIsHydrated();
+@@ -8659,7 +8660,7 @@ function SignUpForm({
+     }
+   );
+   const defaultValues = {
+-    email: "",
++    email: defaultEmail != null ? defaultEmail : "",
+     password: "",
+     ...confirmPasswordEnabled && { confirmPassword: "" },
+     ...(signUpFields == null ? void 0 : signUpFields.includes("name")) ? { name: "" } : {},
+@@ -9481,7 +9482,8 @@ function AuthForm({
+   redirectTo,
+   view,
+   otpSeparators = 0,
+-  setIsSubmitting
++  setIsSubmitting,
++  defaultEmail
+ }) {
+   const {
+     basePath,
+@@ -9680,7 +9682,8 @@ function AuthForm({
+         localization,
+         redirectTo,
+         isSubmitting,
+-        setIsSubmitting
++        setIsSubmitting,
++        defaultEmail
+       }
+     );
+   }
+@@ -10348,7 +10351,8 @@ function AuthView({
+   redirectTo,
+   socialLayout: socialLayoutProp = "auto",
+   view: viewProp,
+-  otpSeparators = 0
++  otpSeparators = 0,
++  defaultEmail
+ }) {
+   var _a, _b, _c, _d, _e, _f;
+   const isHydrated = useIsHydrated();
+@@ -10437,7 +10441,8 @@ function AuthView({
+             otpSeparators,
+             view,
+             redirectTo,
+-            setIsSubmitting
++            setIsSubmitting,
++            defaultEmail
+           }
+         ),
+         magicLink && (credentials && [

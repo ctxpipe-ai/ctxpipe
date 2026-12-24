@@ -46,7 +46,7 @@ test("the container lanes run on the platform that the toolchain record names", 
   }
   const arch = (label) => (label.endsWith("-arm") ? "arm64" : "x64")
   const recorded = arch(runner("merge-gate-manifest"))
-  for (const job of ["test-shards", "codesearch"])
+  for (const job of ["test-shards", "codesearch", "production-builds"])
     assert.equal(arch(runner(job)), recorded, job)
 })
 
@@ -320,10 +320,10 @@ test("a failure of the table hook never changes the query or its result", () => 
 })
 
 test("a command that passes its time limit fails with a message that names the limit", async () => {
-  const { logged } = await import("../checks/log.mjs")
+  const { loggedAsync } = await import("../checks/log.mjs")
   const directory = mkdtempSync(join(tmpdir(), "ctxpipe-logged-"))
   try {
-    const run = logged(
+    const run = await loggedAsync(
       join(directory, "a.log"),
       process.execPath,
       ["-e", "setTimeout(() => {}, 30_000)"],
@@ -334,7 +334,11 @@ test("a command that passes its time limit fails with a message that names the l
       "it did not end within its time limit of 0.3 seconds",
     )
     // Another error keeps its own message.
-    const missing = logged(join(directory, "b.log"), "ctxpipe-no-such-program", [])
+    const missing = await loggedAsync(
+      join(directory, "b.log"),
+      "ctxpipe-no-such-program",
+      [],
+    )
     assert.match(missing.error?.message, /ENOENT/)
   } finally {
     rmSync(directory, { recursive: true, force: true })

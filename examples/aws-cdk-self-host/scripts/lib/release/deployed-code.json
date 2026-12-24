@@ -1,6 +1,7 @@
 {
   "paths": [
     "packages/aws-cdk/src/",
+    "packages/checkout-sandbox/",
     "apps/",
     "shared/",
     "scripts/chat-sandbox/",

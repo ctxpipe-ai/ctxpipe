@@ -6,8 +6,10 @@ import type * as ec2 from "aws-cdk-lib/aws-ec2"
 import type * as ecs from "aws-cdk-lib/aws-ecs"
 import type * as efs from "aws-cdk-lib/aws-efs"
 import type * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
+import type * as iam from "aws-cdk-lib/aws-iam"
 import type * as rds from "aws-cdk-lib/aws-rds"
 import type * as route53 from "aws-cdk-lib/aws-route53"
+import type * as s3 from "aws-cdk-lib/aws-s3"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import type { IDependable } from "constructs"
 
@@ -17,6 +19,7 @@ import type {
 } from "../model-provider"
 import type {
   CtxPipeConnectorSecretsProps,
+  CtxPipeDecisionModelProps,
   CtxPipeLoadBalancerProps,
   CtxPipeNetworkProps,
   CtxPipeOtelProps,
@@ -40,7 +43,7 @@ export interface ResolvedCtxPipeEmail {
 }
 
 /** A DNS record that a DNS admin writes (the output `DnsRecords`). */
-export interface CtxPipeDnsRecord {
+interface CtxPipeDnsRecord {
   readonly name: string
   readonly type: "CNAME"
   readonly value: string
@@ -52,12 +55,12 @@ export interface CtxPipeResolvedDefaults {
   readonly defaultImageTag: string
 }
 
-export interface CtxPipeTaskSize {
+interface CtxPipeTaskSize {
   readonly cpu: number
   readonly memoryLimitMiB: number
 }
 
-export interface CtxPipeServiceScaleProfile {
+interface CtxPipeServiceScaleProfile {
   readonly backendDesiredCount: number
   readonly workerDesiredCount: number
   readonly uiDesiredCount: number
@@ -88,22 +91,14 @@ export interface CtxPipeSizeProfile {
     readonly codesearchIndexPipelineConcurrency: number
   }
   readonly backupRetentionDays: number
-  readonly sandboxHost: CtxPipeSandboxHostProfile
   readonly knowledgeStore: CtxPipeKnowledgeStoreProfile
 }
 
-export interface CtxPipeKnowledgeStoreProfile {
+interface CtxPipeKnowledgeStoreProfile {
   /** A Graviton (arm64) type. */
   readonly instanceType: ec2.InstanceType
   /** The EBS volume of the hot parts and the cache of the cold parts. */
   readonly dataVolumeSizeGiB: number
-}
-
-export interface CtxPipeSandboxHostProfile {
-  readonly instanceType: ec2.InstanceType
-  readonly dockerVolumeSizeGiB: number
-  /** Checked entries that Agent Vault may dial, after the backend subnets. */
-  readonly agentVaultNetworkAllowlist?: readonly string[]
 }
 
 export interface NetworkingResources {
@@ -129,6 +124,12 @@ export interface DataPlaneResources {
 
 export interface SecretsResources {
   readonly authSecret: secretsmanager.Secret
+  /** The backend and the worker sign the codesearch tokens with it. */
+  readonly codesearchTokenPrivateKeySecret: secretsmanager.Secret
+  /** codesearch verifies its tokens with them. */
+  readonly codesearchTokenPublicKeysSecret: secretsmanager.Secret
+  /** Writes the key pair once; must run before the services start. */
+  readonly codesearchTokenKeysWriter: cdk.CustomResource
   /**
    * Owner `DATABASE_URL` for the migrate task (Aurora master `ctxpipe`). Task
    * definitions from before the app role read it too, so it never holds the
@@ -172,25 +173,113 @@ export interface ServiceResources {
   readonly codesearchService: ecs.FargateService
 }
 
-export interface SandboxHostResources {
-  readonly autoScalingGroup: autoscaling.AutoScalingGroup
-  /** Docker API client; the only group sandboxes may call back. */
-  readonly backendSecurityGroup: ec2.SecurityGroup
-  /** Docker API client only. */
-  readonly workerSecurityGroup: ec2.SecurityGroup
-  readonly clientTlsSecret: secretsmanager.Secret
-  /** `DOCKER_HOST` for the clients. */
-  readonly dockerHost: string
-  /** Agent Vault on the host: the API for backend and worker. */
-  readonly agentVaultAddress: string
-  /** The generated owner password that backend and worker log in with. */
-  readonly agentVaultOwnerSecret: secretsmanager.Secret
-  readonly alarms: cloudwatch.Alarm[]
+/**
+ * The agent sandboxes (ADR-082): each chat or ingest session in an ECS task
+ * of its own, in a Nitro sandbox. The brokers are the backend and the worker.
+ * `CtxPipe` makes the parts in this order: the task definitions of the
+ * services (their roles are the broker roles), the network, Agent Vault, the
+ * agent tasks. Then it gives the two brokers their rights and settings.
+ */
+export interface AgentSandboxNetworkConstructProps {
+  readonly networking: NetworkingResources
+  /** The task roles of the backend and the worker: only their presigned URLs pass the S3 endpoint. */
+  readonly brokerRoles: readonly iam.IRole[]
+  /** The IPv4 CIDR of the agent task subnet: a free range of the VPC. */
+  readonly taskSubnetCidr: string
+  /** The IPv4 CIDR of the subnet of Agent Vault: another free range of the VPC. */
+  readonly vaultSubnetCidr: string
+}
+
+export interface AgentSandboxNetworkResources {
+  /**
+   * The agent task subnet: no default route. In the zone of `instanceSubnet`.
+   * Its network ACL drops each private range, except the proxy port of Agent
+   * Vault (14322) in `vaultSubnet`.
+   */
+  readonly taskSubnetId: string
+  /**
+   * The subnet of Agent Vault only, with the route table (the way out) of
+   * `instanceSubnet`. Agent Vault may dial the private subnets, and no
+   * security group applies when it dials its own address. So it is in none of
+   * them: else a sandbox reaches its management API through the proxy.
+   */
+  readonly vaultSubnet: ec2.ISubnet
+  /**
+   * The first private subnet of the stack, for the Managed Instances. ECS
+   * gives a task its interface in the zone of its instance.
+   */
+  readonly instanceSubnet: ec2.ISubnet
+  /**
+   * The group of the agent tasks: nothing in; out only 443 to S3. The Agent
+   * Vault construct adds the one rule to its proxy port.
+   */
+  readonly taskSecurityGroup: ec2.SecurityGroup
+  /** The config objects and the start markers of the agent tasks. */
+  readonly configBucket: s3.Bucket
+  /**
+   * All that isolates an agent task: the routes, the network ACL, the S3
+   * endpoint, the security group and the config bucket with its policy. A
+   * broker starts agent tasks, so its service depends on it: the ids above do
+   * not wait for them.
+   */
+  readonly ready: IDependable
+}
+
+export interface AgentVaultConstructProps {
+  readonly networking: NetworkingResources
+  readonly sandboxNetwork: Pick<
+    AgentSandboxNetworkResources,
+    "taskSecurityGroup" | "vaultSubnet"
+  >
+}
+
+export interface AgentVaultResources {
+  readonly service: ecs.FargateService
+  /** `AGENT_VAULT_ADDR`: the API, for the backend and the worker. */
+  readonly apiUrl: string
+  /** `AGENT_VAULT_SANDBOX_PROXY_HOST`: the Cloud Map name of the service. */
+  readonly proxyHost: string
+  /**
+   * The backend and the worker join it: the clients of the API, and the only
+   * targets of the callbacks of the sandboxes (3000, 14330 and the ephemeral
+   * ports). Its members also reach each other on 14330 (the channel hop).
+   */
+  readonly clientSecurityGroup: ec2.SecurityGroup
+  /** `AGENT_VAULT_OWNER_PASSWORD`: the whole secret string. */
+  readonly ownerSecret: secretsmanager.Secret
+}
+
+export interface AgentTasksConstructProps {
+  readonly networking: NetworkingResources
+  readonly sandboxNetwork: AgentSandboxNetworkResources
+  readonly defaultImageTag: string
+}
+
+export interface AgentTasksResources {
+  /** The cluster of the agent tasks only. */
+  readonly cluster: ecs.Cluster
+  readonly capacityProviderName: string
+  /** The family: the rights of the brokers name each revision of it. */
+  readonly taskFamily: string
+  /** The revision of this deploy: `arn:…:task-definition/<family>:<n>`. */
+  readonly taskDefinitionArn: string
+  /** It only pulls the image: it has no right of its own. */
+  readonly executionRole: iam.IRole
+  /**
+   * At a delete of the stack, it stops the agent tasks after the brokers are
+   * gone: the services of the brokers depend on it.
+   */
+  readonly cleanup: IDependable
 }
 
 export interface KnowledgeStoreResources {
   readonly autoScalingGroup: autoscaling.AutoScalingGroup
-  /** EC2 status checks of the host, by group; no actions. */
+  /** The volume of the ClickHouse data. A new, empty volume needs migrate again. */
+  readonly dataVolumeId: string
+  /**
+   * EC2 status checks of the host, by group, and a mutation that is pending
+   * for an hour or more; no actions.
+   */
   readonly alarms: cloudwatch.Alarm[]
   /** The backend, the worker and the migrate task join it to reach ClickHouse. */
   readonly clientSecurityGroup: ec2.SecurityGroup
@@ -240,18 +329,14 @@ export interface SecretsConstructProps {
   readonly databaseName: string
   /** OpenAI-like model provider only; Bedrock uses IAM on the task role. */
   readonly modelProviderApiKey?: cdk.SecretValue
-  /** The key of the decision model, when `decisionModel` is set. */
-  readonly decisionModelApiKey?: cdk.SecretValue
+  /** The decision model, when `decisionModel` is set: its key and where the key goes. */
+  readonly decisionModel?: CtxPipeDecisionModelProps
   readonly email: ResolvedCtxPipeEmail
   readonly connectorSecrets?: CtxPipeConnectorSecretsProps
   readonly knowledgeStore: KnowledgeStoreResources
 }
 
 export interface KnowledgeStoreConstructProps extends CtxPipeKnowledgeStoreProfile {
-  readonly networking: NetworkingResources
-}
-
-export interface SandboxHostConstructProps extends CtxPipeSandboxHostProfile {
   readonly networking: NetworkingResources
 }
 
@@ -266,8 +351,8 @@ export interface TaskDefinitionsConstructProps {
   readonly defaultImageTag: string
   readonly sizeProfile: CtxPipeSizeProfile
   readonly otel?: CtxPipeOtelProps
-  /** Absent when the host is turned off. */
-  readonly sandboxHost?: SandboxHostResources
+  /** `GITHUB_APP_SLUG` of the backend: the operator's GitHub App. */
+  readonly githubAppSlug?: string
   readonly knowledgeStore: KnowledgeStoreResources
 }
 
@@ -277,8 +362,8 @@ export interface ServicesConstructProps {
   readonly sizeProfile: CtxPipeSizeProfile
   readonly migrateDependency?: IDependable
   readonly codesearchEfsMountDependency?: IDependable
-  /** Absent when the host is turned off. */
-  readonly sandboxHost?: SandboxHostResources
+  readonly agentVault: AgentVaultResources
+  readonly agentTasks: AgentTasksResources
   readonly knowledgeStore: KnowledgeStoreResources
 }
 
@@ -304,6 +389,5 @@ export interface OutputsConstructProps {
   readonly connectorSecretArn?: string
   /** The records for the DNS admin; the output is absent when it is empty. */
   readonly dnsRecords: CtxPipeDnsRecord[]
-  readonly sandboxHostAutoScalingGroupName?: string
   readonly knowledgeStoreAutoScalingGroupName: string
 }

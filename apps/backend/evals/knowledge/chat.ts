@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import { openRouterModelId } from "@ctxpipe/visual-review"
 import { z } from "zod"
 
+import { OutOfSchemaError } from "../../../../packages/orgbench/src/openrouter.ts"
 import { gatewayRoutingError } from "../../src/observability/gatewayError.js"
 import {
   allowlistSettingsProblem,
@@ -18,13 +19,42 @@ const replySchema = z.object({
   choices: z.array(
     z.object({ message: z.object({ content: z.string().nullish() }) }),
   ),
+  provider: z.string().nullish(),
+  usage: z.object({ is_byok: z.boolean().nullish() }).nullish(),
 })
 
 /**
- * The model answered, but not in the schema. A caller can drop that one
- * draft; each other error of a call stops the command.
+ * The OpenRouter provider block of a chat call of the eval tools. A Claude
+ * model goes only to Anthropic, with the Anthropic key of the account in
+ * OpenRouter (BYOK): the CTO requires that each Claude call of an eval uses
+ * that key ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md),
+ * revision of 2026-11-29; ADR-070, the exception of the eval tools). The
+ * allowlist of production does not hold Anthropic, and OpenRouter lists no
+ * ZDR endpoint of Anthropic, so this block has no `zdr` and no allowlist;
+ * it keeps `data_collection: "deny"`. It has the shape of the route of the
+ * model gateway of OrgBench (`order` with no fallback).
+ * Each other model gets the provider block of ADR-070.
  */
-export class OutOfSchemaError extends Error {}
+function evalProvider(model: string):
+  | ReturnType<typeof openRouterProvider>
+  | {
+      data_collection: "deny"
+      order: ["anthropic"]
+      allow_fallbacks: false
+    } {
+  return isClaude(model)
+    ? { data_collection: "deny", order: ["anthropic"], allow_fallbacks: false }
+    : openRouterProvider()
+}
+
+/** A Claude model of OpenRouter (`anthropic/…`). */
+const isClaude = (model: string) =>
+  openRouterModelId(model).startsWith("anthropic/")
+
+/** A Claude call of the eval tools did not use the Anthropic key of the account (BYOK). */
+export class NotByokError extends Error {}
+
+export { OutOfSchemaError }
 
 /**
  * What OpenRouter said about a call that a moderation check refused (HTTP
@@ -250,20 +280,43 @@ export async function askJson<T>(input: {
           schema: z.toJSONSchema(input.schema),
         },
       },
-      provider: openRouterProvider(),
+      provider: evalProvider(input.model),
     }),
   )
-  const send = () =>
-    fetch(`${base}/chat/completions`, {
-      method: "POST",
-      signal: AbortSignal.timeout(300_000),
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        "content-type": "application/json",
-      },
-      // The model gets the scrubbed text, as each model of the product does.
-      body,
-    })
+  // A connection that fails or closes before the whole answer comes (for
+  // example ECONNRESET) is tried again, at most 3 times in all: one reset must
+  // not stop a step of many calls.
+  const send = async () => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const response = await fetch(`${base}/chat/completions`, {
+          method: "POST",
+          signal: AbortSignal.timeout(300_000),
+          headers: {
+            authorization: `Bearer ${apiKey}`,
+            "content-type": "application/json",
+          },
+          // The model gets the scrubbed text, as each model of the product does.
+          body,
+        })
+        return {
+          status: response.status,
+          headers: response.headers,
+          text: await response.text(),
+        }
+      } catch (error) {
+        if (
+          attempt >= 3 ||
+          (error instanceof Error && error.name === "TimeoutError")
+        )
+          throw error
+        process.stderr.write(
+          `The call to OpenRouter for ${input.model} failed (${error instanceof Error ? error.message : String(error)}): try ${attempt + 1} of 3.\n`,
+        )
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2_000))
+      }
+    }
+  }
   let response = await send()
   // A rate limit names its wait: wait that long, at most 3 times and at
   // most 60 s each, then fail. A 429 with no wait fails at once.
@@ -276,13 +329,19 @@ export async function askJson<T>(input: {
     await new Promise((resolve) => setTimeout(resolve, seconds * 1_000))
     response = await send()
   }
-  if (response.status === 403)
-    throw forbiddenError(await response.text(), input.model)
-  if (!response.ok)
+  if (response.status === 403) throw forbiddenError(response.text, input.model)
+  if (response.status < 200 || response.status > 299)
     throw new Error(
       `OpenRouter answered ${response.status} for ${input.model}.`,
     )
-  const reply = replySchema.safeParse(await response.json())
+  const reply = replySchema.safeParse(JSON.parse(response.text))
+  if (
+    isClaude(input.model) &&
+    (reply.data?.provider !== "Anthropic" || reply.data.usage?.is_byok !== true)
+  )
+    throw new NotByokError(
+      `${input.model} answered from ${reply.data?.provider ?? "an unknown provider"}${reply.data?.usage?.is_byok === true ? "" : " without the Anthropic key of the account (BYOK)"}: each Claude call of an eval must use Anthropic with that key.`,
+    )
   const text = reply.data?.choices[0]?.message.content
   let parsed: unknown
   try {

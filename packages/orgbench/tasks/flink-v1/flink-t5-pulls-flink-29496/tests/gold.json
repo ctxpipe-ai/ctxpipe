@@ -1,0 +1,77 @@
+{
+  "task": "flink-t5-pulls-flink-29496",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373885706",
+      "aliases": ["wiki:373885706", "wiki-title:FLIP-485: Add UDF Metrics"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-21736",
+      "aliases": ["jira:FLINK-21736"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40293",
+      "aliases": ["jira:FLINK-40293"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40295",
+      "aliases": ["jira:FLINK-40295"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The UDF metrics are opt-in: `table.exec.udf-metric-enabled` defaults to false, and when it is off no metrics are registered, so there is no overhead.",
+    "When enabled, only every Nth call is timed, with `table.exec.udf-metric.sample-interval` defaulting to 100. This reuses the counter-based sampling of the state latency tracking introduced in FLINK-21736, which itself came from the RocksDB per-operation stats work (FLINK-16444) that caused more than 10% degradation.",
+    "The instrumentation meters only user functions on the modern BridgingSqlFunction stack, through an opt-in name passed from the call generator. Lookup-join, ML-predict, vector-search, legacy call generators and PROCESS_TABLE functions are therefore not metered.",
+    "The documentation subtask states explicitly that process table functions, aggregate functions and functions registered through the deprecated registerFunction API are not covered.",
+    "Exceptions are counted on every invocation and are not sampled, while only sampled invocations are timed; the other invocations cost a single counter increment."
+  ],
+  "reference": "The design follows FLIP-485 (confluence/FLINK/page--65145551/flip-485-add-udf-metrics--373885706.md): the metrics are opt-in, gated by table.exec.udf-metric-enabled (default false, zero overhead when off) and sampled every Nth call (default 100) to avoid the per-operation overhead seen in FLINK-16444. The sampling scheme is the counter-based one from state latency tracking (linear/teams/FLINK/issues/flink-21736--13363893.md), which was introduced to avoid hurting normal state access. The coverage limits come from the instrumentation subtask (linear/teams/FLINK/issues/flink-40293--13660320.md), which meters only user functions on the BridgingSqlFunction stack through an opt-in name, so lookup-join, ML-predict, vector-search, legacy call generators and PROCESS_TABLE functions are not metered. The documentation subtask (linear/teams/FLINK/issues/flink-40295--13660322.md) states that process table functions, aggregate functions and registerFunction-registered functions are not covered, and that exceptions are counted on every call while only sampled calls are timed.",
+  "calibration": {
+    "gold": "The design follows FLIP-485 (confluence/FLINK/page--65145551/flip-485-add-udf-metrics--373885706.md): the metrics are opt-in, gated by table.exec.udf-metric-enabled (default false, zero overhead when off) and sampled every Nth call (default 100) to avoid the per-operation overhead seen in FLINK-16444. The sampling scheme is the counter-based one from state latency tracking (linear/teams/FLINK/issues/flink-21736--13363893.md), which was introduced to avoid hurting normal state access. The coverage limits come from the instrumentation subtask (linear/teams/FLINK/issues/flink-40293--13660320.md), which meters only user functions on the BridgingSqlFunction stack through an opt-in name, so lookup-join, ML-predict, vector-search, legacy call generators and PROCESS_TABLE functions are not metered. The documentation subtask (linear/teams/FLINK/issues/flink-40295--13660322.md) states that process table functions, aggregate functions and registerFunction-registered functions are not covered, and that exceptions are counted on every call while only sampled calls are timed.\n\n- The UDF metrics are opt-in: `table.exec.udf-metric-enabled` defaults to false, and when it is off no metrics are registered, so there is no overhead.\n- When enabled, only every Nth call is timed, with `table.exec.udf-metric.sample-interval` defaulting to 100. This reuses the counter-based sampling of the state latency tracking introduced in FLINK-21736, which itself came from the RocksDB per-operation stats work (FLINK-16444) that caused more than 10% degradation.\n- The instrumentation meters only user functions on the modern BridgingSqlFunction stack, through an opt-in name passed from the call generator. Lookup-join, ML-predict, vector-search, legacy call generators and PROCESS_TABLE functions are therefore not metered.\n- The documentation subtask states explicitly that process table functions, aggregate functions and functions registered through the deprecated registerFunction API are not covered.\n- Exceptions are counted on every invocation and are not sampled, while only sampled invocations are timed; the other invocations cost a single counter increment.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373885706, https://issues.apache.org/jira/browse/FLINK-21736, https://issues.apache.org/jira/browse/FLINK-40293, https://issues.apache.org/jira/browse/FLINK-40295",
+    "dump": "access aggregate avoid bridgingsqlfunction calls caused confluence counted counter counter-based coverage covered default defaulting defaults degradation deprecated design documentation enabled every exceptions explicitly false flink flink-16444 flink-21736 flink-21736--13363893 flink-40293--13660320 flink-40295--13660322 flip-485 flip-485-add-udf-metrics--373885706 follows functions gated generator generators hurting increment instrumentation introduced invocation invocations issues itself latency legacy limits linear lookup-join metered meters metrics ml-predict modern normal opt-in other overhead page--65145551 passed per-operation process process_table registered registerfunction registerfunction-registered reuses rocksdb sample-interval sampled sampling scheme single stack state states stats subtask table teams there therefore through timed tracking udf-metric udf-metric-enabled vector-search which while\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373885706\nhttps://issues.apache.org/jira/browse/FLINK-21736\nhttps://issues.apache.org/jira/browse/FLINK-40293\nhttps://issues.apache.org/jira/browse/FLINK-40295\nhttps://github.com/apache/flink/pull/28692\nhttps://github.com/apache/flink/pull/28878\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373885706\nhttps://issues.apache.org/jira/browse/FLINK-40293\nhttps://issues.apache.org/jira/browse/FLINK-40292"
+  }
+}

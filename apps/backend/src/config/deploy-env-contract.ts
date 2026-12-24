@@ -1,6 +1,9 @@
+import { generateKeyPairSync } from "node:crypto"
+
 import {
   JEV_PROVIDER,
   knowledgePlaneSettingsProblem,
+  missingModelSettings,
 } from "../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 /**
  * The env contract of the two self-host deployments (CTX-1743): the
@@ -11,10 +14,12 @@ import {
  *
  * The operator gives every setting of the self-host docs. Then the env of
  * each service must pass the start check of its own app (`parseEnv`), the
- * knowledge plane rule (`knowledgePlaneSettingsProblem`), and hold each
- * setting of `SERVICE_SETTINGS`.
+ * knowledge plane rule (`knowledgePlaneSettingsProblem`), hold each model
+ * setting that the chosen provider has no default for
+ * (`missingModelSettings`), and hold each setting of `SERVICE_SETTINGS`.
  */
 import { parseEnv as parseCodesearchEnv } from "../../../codesearch/src/config/env.js"
+import { isOpenRouterCall } from "../retrieval/services/openRouterProvider.js"
 import { parseEnv } from "./env.js"
 
 type Deployment = "construct" | "compose"
@@ -46,6 +51,7 @@ const SERVICE_SETTINGS: Record<
     all: [
       "DATABASE_URL",
       "AUTH_SECRET",
+      "CODESEARCH_TOKEN_PRIVATE_KEY",
       "AUTH_BASE_URL",
       "CODESEARCH_URL",
       "CLICKHOUSE_URL",
@@ -74,6 +80,7 @@ const SERVICE_SETTINGS: Record<
     all: [
       "DATABASE_URL",
       "AUTH_SECRET",
+      "CODESEARCH_TOKEN_PRIVATE_KEY",
       "CLICKHOUSE_URL",
       "MODEL_PROVIDER_ALLOWLIST",
       // Only the worker reads images (the knowledge plane projection).
@@ -94,7 +101,9 @@ const SERVICE_SETTINGS: Record<
       "CLICKHOUSE_WRITER_PASSWORD",
     ],
   },
-  codesearch: { all: ["DATABASE_URL", "AUTH_SECRET"] },
+  codesearch: {
+    all: ["DATABASE_URL", "AUTH_SECRET", "CODESEARCH_TOKEN_PUBLIC_KEYS"],
+  },
 }
 
 /**
@@ -107,42 +116,19 @@ const SERVICE_SETTINGS: Record<
 const KNOWN_GAPS: ReadonlyArray<{
   readonly issue: string
   readonly findings: readonly `${Deployment} ${string}`[]
-}> = [
-  {
-    // The construct sets no allowlist.
-    issue: "CTX-1738",
-    findings: [
-      "construct backend: missing MODEL_PROVIDER_ALLOWLIST",
-      "construct worker: missing MODEL_PROVIDER_ALLOWLIST",
-    ],
-  },
-  {
-    issue: "CTX-1739",
-    findings: ["construct backend: missing GITHUB_APP_SLUG"],
-  },
-  {
-    // Compose does not pass the vision model, email, social sign-in and the
-    // GitHub App settings.
-    issue: "CTX-1740",
-    findings: [
-      "compose backend: missing EMAIL_FROM_ADDRESS",
-      "compose backend: missing GITHUB_APP_ID",
-      "compose backend: missing GITHUB_APP_SLUG",
-      "compose backend: missing GITHUB_CLIENT_ID",
-      "compose backend: missing GITHUB_CLIENT_SECRET",
-      "compose backend: missing GITHUB_PRIVATE_KEY",
-      "compose backend: missing GITHUB_WEBHOOK_SECRET",
-      "compose backend: missing GOOGLE_CLIENT_ID",
-      "compose backend: missing GOOGLE_CLIENT_SECRET",
-      "compose backend: missing MICROSOFT_CLIENT_ID",
-      "compose backend: missing MICROSOFT_CLIENT_SECRET",
-      "compose backend: missing SMTP_CONNECTION_URL",
-      "compose worker: missing GITHUB_APP_ID",
-      "compose worker: missing GITHUB_PRIVATE_KEY",
-      "compose worker: missing MODEL_VISION_NAME",
-    ],
-  },
-]
+}> = []
+
+/**
+ * False for a setting that the model settings of `env` cannot take: the
+ * allowlist filters OpenRouter providers, and the backend does not start
+ * with it on other model settings (`allowlistSettingsProblem`).
+ */
+function takesSetting(env: Record<string, string>, name: string): boolean {
+  return (
+    name !== "MODEL_PROVIDER_ALLOWLIST" ||
+    isOpenRouterCall(env.MODEL_PROVIDER, env.MODEL_PROVIDER_URL)
+  )
+}
 
 /** The known findings of a deployment, sorted. */
 export function knownFindings(deployment: Deployment): string[] {
@@ -151,8 +137,21 @@ export function knownFindings(deployment: Deployment): string[] {
     .sort()
 }
 
+/**
+ * One Ed25519 key pair for the two token key settings, each on one line with
+ * `\n` for a line break, as an operator writes it in the Compose `.env` file.
+ */
+const tokenKeys = generateKeyPairSync("ed25519")
+const oneLine = (pem: string | Buffer) => pem.toString().replaceAll("\n", "\\n")
+
 /** A valid sample value of a setting, for a value that the test cannot know. */
 export function sampleValue(name: string): string {
+  if (name === "CODESEARCH_TOKEN_PRIVATE_KEY")
+    return oneLine(
+      tokenKeys.privateKey.export({ format: "pem", type: "pkcs8" }),
+    )
+  if (name === "CODESEARCH_TOKEN_PUBLIC_KEYS")
+    return oneLine(tokenKeys.publicKey.export({ format: "pem", type: "spki" }))
   if (name === "EMAIL_FROM_ADDRESS") return "noreply@example.com"
   if (name === "MODEL_PROVIDER_ALLOWLIST") return `azure,${JEV_PROVIDER}`
   if (/_(URL|URI)$/.test(name)) return "https://set.example.com/"
@@ -197,9 +196,10 @@ export function serviceFindings(
   if (PLANE_SERVICES.includes(service)) {
     const plane = knowledgePlaneSettingsProblem(env)
     if (plane) add(`plane ${plane}`, true)
+    for (const name of missingModelSettings(env)) add(`missing ${name}`)
   }
   const { all = [], [deployment]: own = [] } = SERVICE_SETTINGS[service]
   for (const name of [...all, ...own])
-    if (!env[name]?.trim()) add(`missing ${name}`)
+    if (!env[name]?.trim() && takesSetting(env, name)) add(`missing ${name}`)
   return findings
 }

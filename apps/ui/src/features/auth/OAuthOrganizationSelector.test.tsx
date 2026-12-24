@@ -102,6 +102,7 @@ describe("OAuthOrganizationSelector", () => {
             },
           ]}
           onContinue={onContinue}
+          onDeny={vi.fn()}
         />,
       )
     })
@@ -133,7 +134,11 @@ describe("OAuthOrganizationSelector", () => {
   it("directs users without memberships to organization setup", () => {
     act(() => {
       root.render(
-        <OAuthOrganizationSelector organizations={[]} onContinue={vi.fn()} />,
+        <OAuthOrganizationSelector
+          organizations={[]}
+          onContinue={vi.fn()}
+          onDeny={vi.fn()}
+        />,
       )
     })
 

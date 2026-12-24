@@ -1,0 +1,177 @@
+{
+  "task": "gitlab-t5-omnibus-gitlab-i10234",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EPIC-23953",
+      "aliases": ["jira:EPIC-23953"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EPIC-23541",
+      "aliases": ["jira:EPIC-23541"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITLAB-600081",
+      "aliases": ["jira:GITLAB-600081"]
+    },
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=3045555270",
+      "aliases": ["wiki:3045555270"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "Session capsules come from the CI-to-CI handoff work: a Duo Developer session started on a CI runner is packaged and resumed on another CI runner. It is part of the 19.6 Customer Zero scope, and package storage is its own sub-epic owned by the agent execution group.",
+    "The package storage sub-epic puts storage in GitLab Rails: a metadata table, an API to register packages that uses the standard Workhorse-accelerated upload path where the store is Rails-owned, and cleanup after 30 days or on session or project deletion. This is why capsules are Workhorse-accelerated, unlike agent_plan_content.",
+    "The agent_plan_content precedent added object storage configuration in Rails, Omnibus and the charts. Backups were not covered by that work and needed follow-up: a CNG change and a monolith backup manager change for Omnibus, which was eventually completed.",
+    "So a new object storage type like duo_session_capsules should also have its backup coverage checked, not only its bucket and settings configuration.",
+    "Duo Workflow's CI executor runs workflows in CI pipelines through a headless executor client, with workflow state checkpointed in GitLab. This is why a session capsule has to be stored by GitLab for a later CI job to restore."
+  ],
+  "reference": "Capsules exist for the CI-to-CI handoff (EPIC-23953), whose package storage sub-epic (EPIC-23541) puts storage in Rails with a Workhorse-accelerated upload path and 30-day cleanup. That explains why the type is Workhorse-accelerated and needs its own consolidated bucket. The agent_plan_content precedent (GITLAB-600081) shows that bucket and settings configuration alone was not enough: backups needed separate CNG and monolith follow-up, so backup coverage should be checked for capsules too. The Duo Workflow execution environment page explains that the CI executor runs the workflow in a CI pipeline with state checkpointed in GitLab, which is why a capsule must be stored for the resuming job.",
+  "calibration": {
+    "gold": "Capsules exist for the CI-to-CI handoff (EPIC-23953), whose package storage sub-epic (EPIC-23541) puts storage in Rails with a Workhorse-accelerated upload path and 30-day cleanup. That explains why the type is Workhorse-accelerated and needs its own consolidated bucket. The agent_plan_content precedent (GITLAB-600081) shows that bucket and settings configuration alone was not enough: backups needed separate CNG and monolith follow-up, so backup coverage should be checked for capsules too. The Duo Workflow execution environment page explains that the CI executor runs the workflow in a CI pipeline with state checkpointed in GitLab, which is why a capsule must be stored for the resuming job.\n\n- Session capsules come from the CI-to-CI handoff work: a Duo Developer session started on a CI runner is packaged and resumed on another CI runner. It is part of the 19.6 Customer Zero scope, and package storage is its own sub-epic owned by the agent execution group.\n- The package storage sub-epic puts storage in GitLab Rails: a metadata table, an API to register packages that uses the standard Workhorse-accelerated upload path where the store is Rails-owned, and cleanup after 30 days or on session or project deletion. This is why capsules are Workhorse-accelerated, unlike agent_plan_content.\n- The agent_plan_content precedent added object storage configuration in Rails, Omnibus and the charts. Backups were not covered by that work and needed follow-up: a CNG change and a monolith backup manager change for Omnibus, which was eventually completed.\n- So a new object storage type like duo_session_capsules should also have its backup coverage checked, not only its bucket and settings configuration.\n- Duo Workflow's CI executor runs workflows in CI pipelines through a headless executor client, with workflow state checkpointed in GitLab. This is why a session capsule has to be stored by GitLab for a later CI job to restore.\n\nSources: https://jira.gitlab-twin.example/browse/EPIC-23953, https://jira.gitlab-twin.example/browse/EPIC-23541, https://jira.gitlab-twin.example/browse/GITLAB-600081, https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=3045555270",
+    "dump": "added after agent agent_plan_content alone another backup backups bucket capsule capsules change charts checked checkpointed ci-to-ci cleanup client completed configuration consolidated coverage covered customer deletion developer duo_session_capsules enough environment epic-23541 epic-23953 eventually execution executor exist explains follow-up gitlab gitlab-600081 group handoff headless later manager metadata monolith needed needs object omnibus owned package packaged packages pipeline pipelines precedent project rails rails-owned register restore resumed resuming runner scope separate session settings should shows standard started state storage store stored sub-epic table through unlike upload where which whose workflow workflows workhorse-accelerated\n\nhttps://jira.gitlab-twin.example/browse/EPIC-23953\nhttps://jira.gitlab-twin.example/browse/EPIC-23541\nhttps://jira.gitlab-twin.example/browse/GITLAB-600081\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=3045555270\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=1507432142\nhttps://github.com/gitlab-org/charts-gitlab/pull/5029\nhttps://jira.gitlab-twin.example/browse/CHARTS-3376"
+  }
+}

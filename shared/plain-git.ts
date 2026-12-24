@@ -173,6 +173,52 @@ function emptyHome(): string {
 }
 
 /**
+ * The base of each git environment of a service: only the variables of the
+ * parent that git needs ({@link KEPT_VARIABLES}), an empty `HOME`, no prompt,
+ * and no system or global config. It is the whole environment: do not merge
+ * it over `process.env`. Add git config with {@link withGitConfig}.
+ */
+export function baseGitEnvironment(
+  parent: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const name of KEPT_VARIABLES) {
+    const value = parent[name]
+    if (value !== undefined) env[name] = value
+  }
+  return Object.assign(env, {
+    HOME: emptyHome(),
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: "",
+    SSH_ASKPASS: "",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_SYSTEM: devNull,
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_COUNT: "0",
+  })
+}
+
+/**
+ * Adds git config to a git environment, after the config that it has
+ * (`GIT_CONFIG_COUNT`). Config from the environment wins over the config of
+ * the repository, and a later entry wins over an earlier one.
+ */
+export function withGitConfig(
+  env: Record<string, string>,
+  config: ReadonlyArray<readonly [string, string]>,
+): Record<string, string> {
+  const result = { ...env }
+  let count = Number(result["GIT_CONFIG_COUNT"] ?? "0")
+  for (const [key, value] of config) {
+    result[`GIT_CONFIG_KEY_${count}`] = key
+    result[`GIT_CONFIG_VALUE_${count}`] = value
+    count += 1
+  }
+  result["GIT_CONFIG_COUNT"] = String(count)
+  return result
+}
+
+/**
  * The full git environment of one read of a checked plain git remote. Do
  * not merge it over `process.env`: it is the whole environment.
  *
@@ -202,25 +248,5 @@ export function plainGitRemoteEnvironment(options: {
     ["http.lowSpeedTime", "60"],
     ...(options.extra ?? []),
   ]
-  const parent = options.parent ?? process.env
-  const env: Record<string, string> = {}
-  for (const name of KEPT_VARIABLES) {
-    const value = parent[name]
-    if (value !== undefined) env[name] = value
-  }
-  Object.assign(env, {
-    HOME: emptyHome(),
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_ASKPASS: "",
-    SSH_ASKPASS: "",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_SYSTEM: devNull,
-    GIT_CONFIG_GLOBAL: devNull,
-    GIT_CONFIG_COUNT: String(config.length),
-  })
-  config.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${index}`] = key
-    env[`GIT_CONFIG_VALUE_${index}`] = value
-  })
-  return env
+  return withGitConfig(baseGitEnvironment(options.parent), config)
 }

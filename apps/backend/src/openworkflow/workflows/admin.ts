@@ -1,6 +1,9 @@
 import { z } from "zod"
 
 import { banUser, revokeUserSessions, unbanUser } from "../../auth/ban.js"
+import { revokeInvite } from "../../auth/early-access.js"
+import { ACCOUNT_CLASSIFICATIONS } from "../../db/schema/account_classifications.js"
+import { changeAccountLink } from "../../domain/account-links.js"
 import { type AdminRequest, adminRequest } from "../../domain/admin-request.js"
 import {
   AdminRefusal,
@@ -9,7 +12,10 @@ import {
   removeMember,
   setMemberRole,
 } from "../../domain/organization-admin.js"
+import { deleteFencedUser, fenceUserDeletion } from "../../domain/user-admin.js"
+import { classifyAccounts } from "../../models/account-classifications.js"
 import { isKnownOrgFeature, setOrgFeature } from "../../models/org-features.js"
+import { getLogger } from "../../observability/logger.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 
 /*
@@ -21,11 +27,9 @@ import { defineWorkflow } from "../defineObservedWorkflow.js"
  * `org_features.set` names the operator who asked and approved.
  */
 
-function adminInput<P extends z.ZodRawShape>(params: P) {
-  return adminRequest.extend({ params: z.object(params) })
-}
-
 const id = z.string().min(1)
+/** The ids that the console and the CRM intake accept for an account. */
+const accountId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/, "is not an id")
 
 /**
  * `run` is a step. A step retries a failure, which suits a lost database
@@ -40,21 +44,25 @@ function defineAdminWorkflow<P extends z.ZodRawShape, Output>(
     run: <T>(step: string, work: () => Promise<T>) => Promise<T>,
     request: AdminRequest,
   ) => Promise<Output>,
+  options: { strict?: boolean; logParams?: boolean } = {},
 ) {
-  const schema = adminInput(params)
+  const schema = adminRequest.extend({
+    params: options.strict ? z.strictObject(params) : z.object(params),
+  })
   return defineWorkflow(
     {
       name,
       schema,
-      // The ids of the params only: a ban reason is free text.
-      logFields: (input) => ({
-        requestId: input.requestId,
-        ...Object.fromEntries(
-          Object.entries(input.params ?? {}).filter(([key]) =>
-            key.endsWith("Id"),
-          ),
-        ),
-      }),
+      // The console enqueues by name. Parse before building the log so an
+      // unknown parameter cannot inject fields or replace the request ID.
+      logFields: (input) => {
+        const parsed = schema.parse(input)
+        if (options.logParams === false) return { requestId: parsed.requestId }
+        const fields = Object.entries(parsed.params).filter(([key]) =>
+          key.endsWith("Id"),
+        )
+        return { ...Object.fromEntries(fields), requestId: parsed.requestId }
+      },
     },
     async ({ input, step }) => {
       // The worker does not check the input of a run that it did not
@@ -175,6 +183,60 @@ export const adminDeleteOrganization = defineAdminWorkflow(
 )
 
 /**
+ * Delete a user: for test clean-up and erasure requests (CTX-1990). The first
+ * step bans the user and marks each organization where the user is the only
+ * member, so that nobody can join it. The job deletes each of these
+ * organizations as `admin.delete-organization` deletes one. Then it deletes
+ * the user. An organization with other members stays, and it must keep an
+ * owner.
+ */
+export const adminDeleteUser = defineAdminWorkflow(
+  "admin.delete-user",
+  { userId: id },
+  async ({ userId }, run) => {
+    // Its own step: the purge list stays the same when a run goes on after a
+    // crash.
+    const deletedOrganizationIds = await run("fence", () =>
+      fenceUserDeletion(userId),
+    )
+    if (!deletedOrganizationIds)
+      throw new AdminRefusal(`User ${userId} not found`)
+    for (const organizationId of deletedOrganizationIds)
+      await run(`delete-organization-${organizationId}`, async () => {
+        // After a crash, the run can find that this step deleted the
+        // organization already.
+        if (await organizationExists(organizationId))
+          await deleteOrganization(organizationId)
+      })
+    await run("delete", () => deleteFencedUser(userId))
+    return {
+      ok: true as const,
+      userId,
+      deletedOrganizationIds,
+    }
+  },
+)
+
+/**
+ * Revoke an early-access invite that the CRM sent (CTX-2160): its link makes
+ * no account. The id is the "Invite id" of the CRM.
+ */
+export const adminRevokeInvite = defineAdminWorkflow(
+  "admin.revoke-invite",
+  // The CRM signs each id in lower case, and the gate compares the text.
+  { inviteId: z.uuid().toLowerCase() },
+  async ({ inviteId }, run) => {
+    await run("revoke", async () => {
+      // The refusal does not name the account: the console role cannot read
+      // it (ADR-074).
+      if (!(await revokeInvite(inviteId)))
+        throw new AdminRefusal(`Invite ${inviteId} already made an account`)
+    })
+    return { ok: true as const, inviteId }
+  },
+)
+
+/**
  * The fast path to `off` of an org feature (ADR-069 decision 9, CTX-1646).
  * The value holds against the hosted config until the config names `off`
  * too. The job sets only `off`: a value that enables a feature goes through
@@ -205,4 +267,76 @@ export const adminSetOrgFeature = defineAdminWorkflow(
       changed,
     }
   },
+)
+
+/**
+ * Set the reporting classification of users or of organizations (ADR-074
+ * decision 7): `customer`, `internal` or `test` overrides the automatic
+ * classification, and `auto` removes the override. It changes only the
+ * classification: no sign-in, membership, permission or bill. The run
+ * changes each id or none: an id that is not an account of `target` refuses
+ * the run.
+ */
+export const adminClassifyAccounts = defineAdminWorkflow(
+  "admin.classify-accounts",
+  {
+    target: z.enum(["user", "organization"]),
+    ids: z
+      .array(accountId)
+      .min(1)
+      .max(50)
+      .refine((ids) => new Set(ids).size === ids.length, {
+        message: "has an id more than once",
+      }),
+    classification: z.enum([...ACCOUNT_CLASSIFICATIONS, "auto"] as const),
+  },
+  async ({ target, ids, classification }, run) => {
+    const { previous } = await run("classify", async () => {
+      const result = await classifyAccounts({ target, ids, classification })
+      if ("missing" in result)
+        throw new AdminRefusal(
+          `${target === "user" ? "User" : "Organization"} not found. No classifications changed.`,
+        )
+      return result
+    })
+    // Keep the detailed audit in the restricted run. General telemetry
+    // gets only a link to that run via the request ID, the type and count.
+    getLogger().set({
+      step: "admin.classify-accounts",
+      target,
+      count: ids.length,
+    })
+    return {
+      ok: true as const,
+      target,
+      ids,
+      classification,
+      previousOverrides: previous,
+    }
+  },
+)
+
+/**
+ * Link a secondary account to the group of a primary account, or unlink it
+ * (ADR-074 decision 8): the separate verified logins of one person. The
+ * console always sends the primary of the group, also when the operator
+ * starts from a secondary. Only an operator asks for it, never an agent. A
+ * link changes no sign-in, email verification, access, membership,
+ * permission, bill or classification. The CRM sender then sends the new
+ * group of each account of the group.
+ */
+export const adminLinkAccounts = defineAdminWorkflow(
+  "admin.link-accounts",
+  {
+    operation: z.enum(["link", "unlink"]),
+    primaryUserId: accountId,
+    userId: accountId,
+  },
+  async (params, run, request) => {
+    if (request.requestedBy.kind !== "operator")
+      throw new AdminRefusal("Only an operator can link accounts")
+    await run(params.operation, () => changeAccountLink(params))
+    return { ok: true as const, ...params }
+  },
+  { strict: true, logParams: false },
 )

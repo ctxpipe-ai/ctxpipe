@@ -60,7 +60,7 @@ export function ingestErrorFields(error: unknown): {
       error.message,
     )?.[0]
   const head = kind?.startsWith("Ingest root command failed")
-    ? /^fatal: unable to access '[^'\n]*': (?:Failed to connect to [^\n]*?: |Recv failure: )?(CONNECT tunnel failed, response \d{3}|Received HTTP code \d{3} from proxy after CONNECT|Proxy CONNECT aborted|Could not resolve proxy|Couldn't connect to server|Connection refused|Connection reset by peer|Connection timed out|Operation timed out)(?=$|[: ])/m.exec(
+    ? /^fatal: unable to access '[^'\n]*': (?:Failed to connect to [^\n]*?: |Recv failure: )?(CONNECT tunnel failed, response \d{3}|Received HTTP code \d{3} from proxy after CONNECT|Proxy CONNECT aborted|Could not resolve proxy|Couldn't connect to server|Could not connect to server|Connection refused|Connection reset by peer|Connection timed out|Operation timed out)(?=$|[: ])/m.exec(
         error.message.slice(kind.length + 2),
       )?.[1]
     : undefined

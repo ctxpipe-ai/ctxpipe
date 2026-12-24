@@ -1,0 +1,36 @@
+{
+  "task": "pytest-dev-t5-pytest-14969",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": ["pytest", "pluggy", "pytest-xdist", "pytest-asyncio"],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/pytest-dev/pytest/issues/14909",
+      "aliases": ["gh:pytest#14909"]
+    },
+    {
+      "ref": "https://github.com/pytest-dev/pytest/pull/14209",
+      "aliases": ["gh:pytest#14209"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/pytest-dev/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/pytest-dev/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ]
+  ],
+  "claims": [
+    "The undo-ordering problem is that MonkeyPatch.delattr (and also setitem and delitem) registers its undo entry before attempting the mutation. If the mutation raises, the target stays unchanged, but undo() at teardown tries to restore a change that never happened and raises a second error.",
+    "It comes from the earlier setattr bug. monkeypatch.setattr(..., raising=False) on a target that cannot take attributes (e.g. None) raised AttributeError, but a stale (target, name, NOTSET) undo entry had already been appended, so teardown's delattr crashed with another AttributeError.",
+    "For setattr this was fixed by moving the _setattr.append() call after the setattr() call, so only successful modifications get undo entries. That fix was merged on 2026-05-23.",
+    "For delattr, setitem and delitem the proposed fix is the same ordering as setattr: save the original value, attempt the mutation, and register the undo entry only after it succeeds. Successful operations keep their current behavior.",
+    "As of 2026-09-01 that follow-up issue is still open, with competing fix attempts, so it is a separate matter from the inherited-attribute __dict__ bug that the setattr change addresses."
+  ],
+  "reference": "The delattr problem is tracked in github/issues/pytest-dev/pytest/14909.md. delattr, setitem and delitem register undo entries before the mutation, so a failed mutation leaves a stale entry and undo() errors at teardown. The issue is still open, and it proposes the save-original, mutate, register-on-success ordering. The origin is github/issues/pytest-dev/pytest/14161.md: setattr with raising=False on None failed, and teardown crashed because of a stale undo entry. It was fixed in github/pulls/pytest-dev/pytest/14209--3296989178.md, which moved the _setattr.append() call after the setattr() call so only successful changes are recorded. The delattr issue asks for the same ordering to be applied to the other methods.",
+  "calibration": {
+    "gold": "The delattr problem is tracked in github/issues/pytest-dev/pytest/14909.md. delattr, setitem and delitem register undo entries before the mutation, so a failed mutation leaves a stale entry and undo() errors at teardown. The issue is still open, and it proposes the save-original, mutate, register-on-success ordering. The origin is github/issues/pytest-dev/pytest/14161.md: setattr with raising=False on None failed, and teardown crashed because of a stale undo entry. It was fixed in github/pulls/pytest-dev/pytest/14209--3296989178.md, which moved the _setattr.append() call after the setattr() call so only successful changes are recorded. The delattr issue asks for the same ordering to be applied to the other methods.\n\n- The undo-ordering problem is that MonkeyPatch.delattr (and also setitem and delitem) registers its undo entry before attempting the mutation. If the mutation raises, the target stays unchanged, but undo() at teardown tries to restore a change that never happened and raises a second error.\n- It comes from the earlier setattr bug. monkeypatch.setattr(..., raising=False) on a target that cannot take attributes (e.g. None) raised AttributeError, but a stale (target, name, NOTSET) undo entry had already been appended, so teardown's delattr crashed with another AttributeError.\n- For setattr this was fixed by moving the _setattr.append() call after the setattr() call, so only successful modifications get undo entries. That fix was merged on 2026-05-23.\n- For delattr, setitem and delitem the proposed fix is the same ordering as setattr: save the original value, attempt the mutation, and register the undo entry only after it succeeds. Successful operations keep their current behavior.\n- As of 2026-09-01 that follow-up issue is still open, with competing fix attempts, so it is a separate matter from the inherited-attribute __dict__ bug that the setattr change addresses.\n\nSources: https://github.com/pytest-dev/pytest/issues/14909, https://github.com/pytest-dev/pytest/pull/14209",
+    "dump": "addresses after already another append appended applied attempt attempting attempts attributeerror attributes because before behavior cannot change changes comes competing crashed current delattr delitem dict__ earlier entries entry error errors failed false fixed follow-up github happened inherited-attribute issue issues leaves matter merged methods modifications monkeypatch moved moving mutate mutation never notset operations ordering origin original other problem proposed proposes pulls pytest pytest-dev raised raises raising recorded register register-on-success registers restore save-original second separate setattr setitem stale stays still succeeds successful target teardown their tracked tries unchanged undo-ordering value which\n\nhttps://github.com/pytest-dev/pytest/issues/14909\nhttps://github.com/pytest-dev/pytest/pull/14209\nhttps://github.com/pytest-dev/pytest/pull/14944\nhttps://github.com/pytest-dev/pytest/pull/14923\nhttps://github.com/pytest-dev/pytest/pull/14918\nhttps://github.com/pytest-dev/pytest/issues/14909"
+  }
+}

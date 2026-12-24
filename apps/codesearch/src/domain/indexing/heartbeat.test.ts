@@ -3,10 +3,36 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import * as observability from "../../observability/logger.js"
+import { runDirect } from "../../test/directSandbox.js"
+import { useSandboxRunner } from "../sandbox/checkoutSandbox.js"
 import { runScipIndexer } from "./scipIndexers.js"
+
+// config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
+// these tests are in a temp root.
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const root = mkdtempSync(join(tmpdir(), "scip-cache-"))
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  return { cacheRoot: root }
+})
+
+// The indexers of these tests run directly, not in the checkout sandbox:
+// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
+useSandboxRunner(runDirect)
+afterAll(() => rm(cacheRoot, { recursive: true, force: true }))
 
 describe("SCIP indexer heartbeat", () => {
   let tmpDir: string
@@ -27,7 +53,7 @@ describe("SCIP indexer heartbeat", () => {
       .mockImplementation(() => undefined)
 
     const checkoutPath = join(tmpDir, "checkout")
-    const shardPath = join(tmpDir, "go.scip")
+    const shardPath = join(tmpDir, "debian.scip")
     await mkdir(checkoutPath)
 
     let resolveExit!: (code: number) => void
@@ -53,17 +79,15 @@ describe("SCIP indexer heartbeat", () => {
           exited,
           stdout: null,
           stderr: null,
-          resourceUsage: () => ({
-            maxRSS: 0,
-            cpuTime: { user: 0n, system: 0n, total: 0n },
-          }),
         }
       }),
     })
 
     // Start the indexer (does not await — subprocess never exits until resolveExit).
     const indexerPromise = runScipIndexer({
-      indexerId: "go",
+      orgId: "org_test",
+      repoId: "repo_test",
+      indexerId: "debian",
       checkoutPath,
       shardPath,
     })
@@ -85,8 +109,7 @@ describe("SCIP indexer heartbeat", () => {
     expect(heartbeatCalls.length).toBeGreaterThanOrEqual(1)
     expect(heartbeatCalls[0]?.[0]).toMatchObject({
       step: "codesearch.index.phase.heartbeat",
-      indexerId: "go",
-      pid: 1234,
+      indexerId: "debian",
     })
 
     // Let the subprocess exit cleanly.
@@ -96,7 +119,7 @@ describe("SCIP indexer heartbeat", () => {
 
   it("clears the heartbeat interval once the subprocess exits", async () => {
     const checkoutPath = join(tmpDir, "checkout2")
-    const shardPath = join(tmpDir, "go2.scip")
+    const shardPath = join(tmpDir, "debian2.scip")
     await mkdir(checkoutPath)
 
     const realClearInterval = globalThis.clearInterval.bind(globalThis)
@@ -121,15 +144,17 @@ describe("SCIP indexer heartbeat", () => {
           exited: Promise.resolve(0),
           stdout: null,
           stderr: null,
-          resourceUsage: () => ({
-            maxRSS: 0,
-            cpuTime: { user: 0n, system: 0n, total: 0n },
-          }),
         }
       }),
     })
 
-    await runScipIndexer({ indexerId: "go", checkoutPath, shardPath })
+    await runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
+      indexerId: "debian",
+      checkoutPath,
+      shardPath,
+    })
 
     // clearInterval must have been called for the heartbeat timer.
     expect(registeredIds).toHaveLength(1)

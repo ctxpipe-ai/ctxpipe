@@ -1,0 +1,173 @@
+{
+  "task": "gitlab-t5-charts-gitlab-mr5572",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITLAB-479281",
+      "aliases": ["jira:GITLAB-479281"]
+    },
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889",
+      "aliases": ["wiki:7377334889"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/gitlab/pull/244740",
+      "aliases": ["gh:gitlab#244740"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The original feature request asked for Azure / Microsoft Entra password-free authentication for Redis (like the related request for other Azure identity support), raised for a customer whose internal security policy requires it.",
+    "The customer is in a highly regulated financial industry. It had a temporary exclusion from the policy with a hard 6-month deadline from 6 December, so the delivery ETA was being pressed.",
+    "The application side was done first. The Workhorse change adds a `[redis.credentials_provider]` config block with a `provider` discriminator, currently `azure`, with `auth_type`, `object_id` and `scope` (default `https://redis.azure.com/.default`). It is a companion to a Rails change.",
+    "Workhorse uses go-redis-entraid's StreamingCredentialsProvider, so go-redis re-issues AUTH on every live connection as the token rotates, including the long-lived keywatcher pub/sub connection, with no polling loop of its own.",
+    "The feature request issue pointed contributors to the community contribution workflow page. That page says issues move through workflow labels (validation backlog, refinement, ready for development, in dev, blocked, complete) and carry priority labels."
+  ],
+  "reference": "The Helm chart change is the last step of the request in GITLAB-479281, a feature request for Azure / Microsoft Entra RBAC/ACLs for Redis. A customer in a regulated financial industry needed it for its security policy, and had a temporary policy exclusion with a hard 6-month deadline, which prompted the ETA follow-up (linear/teams/GITLAB/issues/gitlab-479281--151597392.md). The issue also invites community contribution and links the contribution workflow page, where issues move through workflow labels from validation backlog to complete and carry priority labels (confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md). Application support came first. The Workhorse change adds a `[redis.credentials_provider]` block with `provider = azure`, `auth_type`, `object_id` and `scope`, using go-redis-entraid's streaming provider so AUTH is re-issued on live connections including the keywatcher pub/sub as tokens rotate. It is a companion to the Rails change (github/pulls/gitlab-org/gitlab/244740--505730821.md). The Helm chart then renders this config from values.",
+  "calibration": {
+    "gold": "The Helm chart change is the last step of the request in GITLAB-479281, a feature request for Azure / Microsoft Entra RBAC/ACLs for Redis. A customer in a regulated financial industry needed it for its security policy, and had a temporary policy exclusion with a hard 6-month deadline, which prompted the ETA follow-up (linear/teams/GITLAB/issues/gitlab-479281--151597392.md). The issue also invites community contribution and links the contribution workflow page, where issues move through workflow labels from validation backlog to complete and carry priority labels (confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md). Application support came first. The Workhorse change adds a `[redis.credentials_provider]` block with `provider = azure`, `auth_type`, `object_id` and `scope`, using go-redis-entraid's streaming provider so AUTH is re-issued on live connections including the keywatcher pub/sub as tokens rotate. It is a companion to the Rails change (github/pulls/gitlab-org/gitlab/244740--505730821.md). The Helm chart then renders this config from values.\n\n- The original feature request asked for Azure / Microsoft Entra password-free authentication for Redis (like the related request for other Azure identity support), raised for a customer whose internal security policy requires it.\n- The customer is in a highly regulated financial industry. It had a temporary exclusion from the policy with a hard 6-month deadline from 6 December, so the delivery ETA was being pressed.\n- The application side was done first. The Workhorse change adds a `[redis.credentials_provider]` config block with a `provider` discriminator, currently `azure`, with `auth_type`, `object_id` and `scope` (default `https://redis.azure.com/.default`). It is a companion to a Rails change.\n- Workhorse uses go-redis-entraid's StreamingCredentialsProvider, so go-redis re-issues AUTH on every live connection as the token rotates, including the long-lived keywatcher pub/sub connection, with no polling loop of its own.\n- The feature request issue pointed contributors to the community contribution workflow page. That page says issues move through workflow labels (validation backlog, refinement, ready for development, in dev, blocked, complete) and carry priority labels.\n\nSources: https://jira.gitlab-twin.example/browse/GITLAB-479281, https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889, https://github.com/gitlab-org/gitlab/pull/244740",
+    "dump": "application asked auth_type authentication azure backlog being block blocked carry change chart community companion complete config confluence connection connections contribution contributors credentials_provider currently customer deadline december default delivery development discriminator entra every exclusion feature financial first follow-up github gitlab gitlab-479281 gitlab-479281--151597392 gitlab-org go-redis go-redis-entraid highly https identity including industry internal invites issue issues keywatcher labels linear links long-lived microsoft month needed object_id original other page--2696791872 password-free pointed policy polling pressed priority prompted provider pulls rails raised re-issued re-issues ready redis refinement regulated related renders request requires rotate rotates scope security streaming streamingcredentialsprovider support teams temporary through token tokens using validation values where which whose workflow workflows-for-working-with-community-contributions--7377334889 workhorse\n\nhttps://jira.gitlab-twin.example/browse/GITLAB-479281\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889\nhttps://github.com/gitlab-org/gitlab/pull/244740\nhttps://github.com/gitlab-org/gitlab/pull/244740\nhttps://jira.gitlab-twin.example/browse/GITLAB-479281\nhttps://github.com/gitlab-org/charts-gitlab/pull/5384\nhttps://jira.gitlab-twin.example/browse/CHARTS-4109"
+  }
+}

@@ -22,6 +22,9 @@ person gets an email with a link.
 - If they do not, they sign up first with the same email. ctxpipe then applies
   the invitation.
 
+On hosted ctxpipe, an organization can send 50 invitation emails in a day. The
+count starts again at midnight UTC. A self-hosted deployment has no such limit.
+
 ## Roles
 
 Each member has one role in each organization:
@@ -36,6 +39,10 @@ Admin actions need a signed-in browser session. An API key or an MCP token
 cannot do them, even when its owner is an admin.
 
 ## Access follows membership and source scope
+
+If a new member cannot find a page, check the organization first.
+Then check the [source scope](/docs/connections#scope-limits). An invitation
+does not add pages outside that scope.
 
 Membership gives a person access to the organization in ctxpipe. It does not
 give access to more content in your tools:

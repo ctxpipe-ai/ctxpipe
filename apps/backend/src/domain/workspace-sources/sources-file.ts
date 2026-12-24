@@ -56,7 +56,7 @@ export const SOURCE_STATUSES = [
   "connection_missing",
   "out_of_access",
 ] as const
-export const sourceStatusSchema = z.enum(SOURCE_STATUSES)
+const sourceStatusSchema = z.enum(SOURCE_STATUSES)
 export type SourceStatus = z.infer<typeof sourceStatusSchema>
 
 /** The stable key of a source, unique in the file. */

@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
+
 import { describe, expect, it } from "vitest"
 
 import { withAgentVault } from "../../test/agent-vault-fixture.js"
@@ -80,7 +83,6 @@ describe("Agent Vault adds sandbox credentials in flight", () => {
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules,
         })
         try {
@@ -161,7 +163,6 @@ curl -sS -o /dev/null -w "%{http_code}" http://${upstream}:8080/echo/model/x`,
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules: [],
         })
         try {
@@ -210,7 +211,6 @@ curl -sS -o /dev/null -w "%{http_code}" https://example.com/`,
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules,
           unmatchedHosts: "deny",
         })
@@ -361,7 +361,6 @@ ${code("https://example.com/")}`,
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules: [
             bearerUrlRule("tool-bridge", `${base}/echo/bridge`, "bridge-token"),
           ],
@@ -404,7 +403,7 @@ ${fetchStatus("http://example.com/")}
   )
 
   it(
-    "on AgentCore, a host that a customer names reaches only port 443, also when its DNS points at the backend at connect time; the callback rules still work (CTX-1287)",
+    "on hosted, a host that a customer names reaches only port 443, also when its DNS points at the backend at connect time; the callback rules still work (CTX-1287)",
     { timeout: 240_000 },
     async () => {
       // The upstream's address is in Agent Vault's network allowlist, as the
@@ -417,15 +416,15 @@ ${fetchStatus("http://example.com/")}
         const { upstream, backend } = fixture
         const env = {
           AGENT_VAULT_ADDR: fixture.access.address,
-          SANDBOX_PROVIDER: "agentcore",
+          SANDBOX_PROVIDER: "nitro",
           SANDBOX_CALLBACK_HOST: backend,
         }
         const fromEnv = agentVaultAccess(env)
-        if (!fromEnv?.agentCore) throw new Error("No AgentCore access")
+        if (!fromEnv?.hosted) throw new Error("No hosted access")
         const access = {
           ...fixture.access,
-          agentCore: {
-            ...fromEnv.agentCore,
+          hosted: {
+            ...fromEnv.hosted,
             lookup: async () => ["93.184.215.14"],
           },
         }
@@ -445,16 +444,14 @@ ${fetchStatus("http://example.com/")}
         const vault = await openRunVault({
           access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules,
           unmatchedHosts: "deny",
         })
-        // Outside AgentCore, a rule with no port matches each port: the
+        // Outside hosted, a rule with no port matches each port: the
         // same host then reaches the backend's port.
         const unpinned = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules: [
             { name: "unpinned", host: upstream, authorization: "Bearer x" },
           ],
@@ -526,7 +523,6 @@ ${code(`http://${upstream}:8080/echo/model/v1/chat/completions`)}`,
         const vault = await openRunVault({
           access: fixture.access,
           runKey: `test:${crypto.randomUUID()}`,
-          ttlSeconds: 600,
           rules: [],
         })
         expect(await sweepRunVaults(fixture.access, 60_000)).toBe(0)
@@ -548,7 +544,6 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
               ownerPassword: async () => "not-the-owner-password",
             },
             runKey: `test:${crypto.randomUUID()}`,
-            ttlSeconds: 600,
             rules: [],
           }),
         ).rejects.toThrow(/refused the backend's owner password/)
@@ -558,7 +553,6 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
           openRunVault({
             access: fixture.access,
             runKey: `test:${crypto.randomUUID()}`,
-            ttlSeconds: 600,
             rules: [],
           }),
         ).rejects.toBeInstanceOf(AgentVaultUnavailableError)
@@ -582,7 +576,6 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
           const vault = await openRunVault({
             access: fixture.access,
             runKey: `test:${crypto.randomUUID()}`,
-            ttlSeconds: 600,
             rules: ingestCredentialRules(
               {
                 repositories: [
@@ -660,6 +653,30 @@ ${retryAfterProbeCommand(url)}`,
           }
         },
       )
+    },
+  )
+})
+
+describe("the Agent Vault test fixture", () => {
+  it(
+    "replaces Agent Vault at the same address and binds no host port again, so a busy host port cannot fail the replacement (CTX-2239)",
+    { timeout: 180_000 },
+    async () => {
+      await withAgentVault({ image }, async (fixture) => {
+        const published = async () =>
+          (
+            await promisify(execFile)("docker", [
+              "port",
+              fixture.agentVaultName,
+            ])
+          ).stdout.trim()
+        // The forwarder holds the host port for the life of the fixture.
+        expect(await published()).toBe("")
+        await fixture.replaceAgentVault()
+        expect(await published()).toBe("")
+        const health = await fetch(`${fixture.access.address}/health`)
+        expect(health.ok).toBe(true)
+      })
     },
   )
 })

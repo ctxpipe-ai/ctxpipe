@@ -1,3 +1,5 @@
+import { withoutDataPaths } from "../../utils/brokerSpawn.js"
+
 /** User-visible copy when an indexer child or the task is OOM-killed. */
 export const CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY =
   "Codebase didn't fit available memory"
@@ -40,15 +42,17 @@ export function isMemoryFitFailure(error: unknown): boolean {
   return false
 }
 
+/** The error text for the caller, with no absolute path in the data of codesearch. */
 export function userFacingIndexingError(
   error: unknown,
   fallback = "Indexing failed",
 ): string {
   if (isMemoryFitFailure(error)) return CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY
   if (error instanceof Error && error.message.trim()) {
-    return error.message.trim()
+    return withoutDataPaths(error.message.trim())
   }
-  if (typeof error === "string" && error.trim()) return error.trim()
+  if (typeof error === "string" && error.trim())
+    return withoutDataPaths(error.trim())
   return fallback
 }
 

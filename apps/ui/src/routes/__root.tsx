@@ -71,7 +71,7 @@ function RootNotFoundComponent() {
   return (
     <main className="min-h-screen bg-background text-foreground">
       <div className="mx-auto max-w-3xl px-6 py-16">
-        <p className="text-sm text-muted-foreground">Not Found</p>
+        <p className="type-body text-muted-foreground">Not Found</p>
       </div>
     </main>
   )
@@ -81,8 +81,12 @@ function RootErrorComponent({ reset }: ErrorComponentProps) {
   return (
     <main className="min-h-screen bg-background text-foreground">
       <div className="mx-auto max-w-3xl px-6 py-16">
-        <p className="text-sm text-muted-foreground">Something went wrong</p>
-        <Button variant="secondary" className="mt-4" onPress={() => reset()}>
+        <p className="type-body text-muted-foreground">Something went wrong</p>
+        <Button
+          variant="secondary"
+          className="mt-related"
+          onPress={() => reset()}
+        >
           Try again
         </Button>
       </div>

@@ -1,0 +1,79 @@
+{
+  "failures": [],
+  "tasks": [
+    {
+      "attachments": [
+        {
+          "details": [
+            {
+              "name": "subnetId",
+              "value": "subnet-0aa"
+            }
+          ],
+          "id": "00000000-0000-4000-8000-000000000001",
+          "status": "PRECREATED",
+          "type": "ElasticNetworkInterface"
+        }
+      ],
+      "attributes": [
+        {
+          "name": "ecs.cpu-architecture",
+          "value": "arm64"
+        }
+      ],
+      "availabilityZone": "us-west-2a",
+      "capacityProviderName": "FARGATE",
+      "clusterArn": "arn:aws:ecs:us-west-2:000000000000:cluster/index-runs",
+      "containers": [
+        {
+          "containerArn": "arn:aws:ecs:us-west-2:000000000000:container/index-runs/00000000000000000000000000000001/00000000-0000-4000-8000-000000000001",
+          "cpu": "0",
+          "healthStatus": "UNKNOWN",
+          "image": "public.ecr.aws/docker/library/busybox:1.37",
+          "lastStatus": "PENDING",
+          "name": "runner",
+          "networkInterfaces": [],
+          "taskArn": "arn:aws:ecs:us-west-2:000000000000:task/index-runs/00000000000000000000000000000001"
+        }
+      ],
+      "cpu": "256",
+      "createdAt": 1796533366.567,
+      "desiredStatus": "RUNNING",
+      "enableExecuteCommand": false,
+      "ephemeralStorage": {
+        "sizeInGiB": 20
+      },
+      "fargateEphemeralStorage": {
+        "sizeInGiB": 20
+      },
+      "group": "family:index-run",
+      "healthStatus": "UNKNOWN",
+      "lastStatus": "PROVISIONING",
+      "launchType": "FARGATE",
+      "memory": "512",
+      "overrides": {
+        "containerOverrides": [
+          {
+            "environment": [
+              {
+                "name": "INDEX_RUN_CONFIG_URL",
+                "value": "https://example.invalid/config"
+              }
+            ],
+            "name": "runner"
+          }
+        ],
+        "inferenceAcceleratorOverrides": []
+      },
+      "platformFamily": "Linux",
+      "platformVersion": "1.4.0",
+      "provisionedCpu": "256",
+      "provisionedMemory": "512",
+      "tags": [],
+      "taskArn": "arn:aws:ecs:us-west-2:000000000000:task/index-runs/00000000000000000000000000000001",
+      "taskComputeId": "00000000000000000000000000000002",
+      "taskDefinitionArn": "arn:aws:ecs:us-west-2:000000000000:task-definition/index-run:4",
+      "version": 1
+    }
+  ]
+}

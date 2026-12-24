@@ -128,6 +128,9 @@ in source control.
 
 ## 3. Check the connector
 
+[Capture a test thread](/docs/connections/source-connectors/slack#capture-a-thread).
+If the bot does not answer, use [operator troubleshooting](#operator-troubleshooting).
+
 After the Slack app is configured, an organization admin connects Slack on
 **Connectors**, adds the channels to a Workspace, and merges the source pull
 request. See the [Slack connector guide](/docs/connections/source-connectors/slack).
@@ -140,14 +143,26 @@ request. See the [Slack connector guide](/docs/connections/source-connectors/sla
 
 ## Operator troubleshooting
 
+<details>
+<summary>
+
 ### “Slack is not configured on this deployment”
+
+</summary>
 
 The backend does not have both OAuth values. Confirm that `SLACK_CLIENT_ID` and
 `SLACK_CLIENT_SECRET` are not empty in the backend runtime. Then redeploy or
 restart the backend. A change to repository secrets or CI secrets alone does not
 update a running service.
 
+</details>
+
+<details>
+<summary>
+
 ### OAuth returns `invalid_redirect_uri`
+
+</summary>
 
 Register the exact callback:
 
@@ -158,7 +173,14 @@ Register the exact callback:
 Set `SLACK_REDIRECT_URI` only when you use a different public callback on
 purpose. Its value must exactly match a redirect URL registered in Slack.
 
+</details>
+
+<details>
+<summary>
+
 ### Slack cannot verify the Events Request URL
+
+</summary>
 
 - Confirm the public route is
   `{AUTH_BASE_URL}/api/v1/webhook/slack`.
@@ -169,7 +191,14 @@ purpose. Its value must exactly match a redirect URL registered in Slack.
 - An unsigned test POST must return 401. A 404 means that the routing is wrong.
   A 503 means that the backend has no signing secret.
 
+</details>
+
+<details>
+<summary>
+
 ### Mentions do not create commits
+
+</summary>
 
 - Confirm Socket Mode is **off** and the bot Event Subscription includes
   **`app_mention`**.
@@ -188,13 +217,23 @@ purpose. Its value must exactly match a redirect URL registered in Slack.
   organization cannot install a workspace through OAuth when that workspace is already
   connected.
 
+</details>
+
+<details>
+<summary>
+
 ### Capture commits but the repository never indexes
+
+</summary>
 
 Capture writes to git through the GitHub App. Indexing starts only when this
 deployment receives the GitHub **push** webhook for that repository. Confirm
 that the GitHub App webhook URL points at **this** origin
 (`{AUTH_BASE_URL}/api/v1/webhook/github/...`) and not at another environment.
 Confirm that the worker and codesearch services run.
+
+</details>
+
 
 ## Related pages
 

@@ -32,3 +32,18 @@ export function codesearchNotFound(baseUrl: string): RequestHandler {
     HttpResponse.json(repositoryGoneBody, { status: 404 }),
   )
 }
+
+/**
+ * The provider fields of an OpenRouter chat answer for `model`: a Claude
+ * model answers from Anthropic with the Anthropic key of the account (BYOK),
+ * as the eval tools require (`evals/knowledge/chat.ts`). Give the other
+ * usage fields of the answer in `usage`.
+ */
+export function openRouterRoute(
+  model: string,
+  usage: Record<string, unknown> = {},
+) {
+  return model.startsWith("anthropic/")
+    ? { provider: "Anthropic", usage: { ...usage, is_byok: true } }
+    : { usage }
+}

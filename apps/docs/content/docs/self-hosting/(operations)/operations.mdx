@@ -3,6 +3,10 @@ title: Operations
 description: Health checks, logs, migrations, backups, and recovery for self-hosted ctxpipe.
 ---
 
+- **The app will not open.** Start with [health checks](#health-checks) and [service logs](#logs).
+- **Search is unavailable.** Check [Workspace readiness](/docs/self-hosting/knowledge-plane) and [recovery procedures](#recovery-runbooks).
+- **Chat fails.** Check the sandboxes on [AWS](#agent-sandboxes-aws) or [Docker Compose](#chat-sandboxes-docker-compose).
+
 These docs assume that you already configured the deployment. Use this page to
 keep a running instance healthy and to diagnose component-level failures.
 
@@ -12,15 +16,21 @@ keep a running instance healthy and to diagnose component-level failures.
 |---|---|---|
 | Backend status | `GET /.status` | JSON response with `status: "ok"` and `timestamp` |
 | Postgres in Compose | Docker health check uses `pg_isready` | Service is healthy before migrations and app services start |
+| ClickHouse in Compose | Docker health check calls `/ping` on port 8123 | `docker compose --profile deploy ps clickhouse` shows `healthy` |
+| Backend in Compose | Docker health check calls `/.status` on port 3000 | `docker compose --profile deploy ps backend` shows `healthy` |
+| UI in Compose | Docker health check gets the static file `/robots.txt` on port 3002 | `healthy`. The check does not render a page and does not call the backend. |
+| Worker in Compose | Docker health check finds the OpenWorkflow worker process (the worker serves no HTTP) | `healthy`. The container stops when that process stops, and Compose starts it again. |
+| Codesearch in Compose | Docker health check sends a request to the API (port 3001) and to Zoekt (port 6070) | `healthy` when both answer. The API answers `401` to the check, because the check has no token. |
 | UI through backend | Open `AUTH_BASE_URL` | App loads from the backend origin |
 | MCP route | `npx ctxpipe doctor mcp --url "$AUTH_BASE_URL/mcp"` then an OAuth-capable MCP client | Doctor reports `ready-for-oauth` (or `ready-for-api-key` when `CTXPIPE_API_KEY` is set); client OAuth then succeeds |
 | Codesearch | Add or reindex a repository | Repository reaches indexed state; backend can call `CODESEARCH_URL` |
-| Knowledge store | Open the graph page, or call `search_knowledge` through MCP | The graph loads, and the search returns results. The backend logs no ClickHouse connection errors. |
+| Knowledge store | Open the graph page, or call `search_knowledge` through MCP | The graph loads, and the search returns results, not `workspace_not_ready`. The worker logs no `knowledge_plane.model_settings` error. |
 
 <Callout title="Codesearch health">
   The reference codesearch service does not expose a separate public health
-  endpoint. Use successful repository clone, index, and search operations as the
-  health signal.
+  endpoint. The Compose health check shows only that the API and Zoekt answer.
+  Use successful repository clone, index, and search operations as the health
+  signal of indexing.
 </Callout>
 
 ## Migrations
@@ -35,9 +45,18 @@ bun run apps/backend/src/db/migrate.ts
 
 The AWS CDK migrate task and the hosted deploy run the same script,
 `migrate.ts`. It does these steps in this order. It makes the `ctxpipe_app`
-role ready. It applies the Drizzle and OpenWorkflow migrations. It runs every
-data backfill. Then it grants `ctxpipe_app` access to the tables, and makes the
-`ctxpipe_console` role ready.
+role ready. It applies the Drizzle and OpenWorkflow migrations. It applies the
+ClickHouse migrations, which make the knowledge tables and the users
+`ctxpipe_reader` and `ctxpipe_writer`. It runs every data backfill. It grants
+`ctxpipe_app` access to the tables, and makes the `ctxpipe_console` role
+ready. Then it queues the projection of each Workspace that the knowledge
+plane does not serve at its newest commit (the event
+`knowledge_plane.backfill`, see
+[Knowledge plane](/docs/self-hosting/knowledge-plane#the-first-projection)).
+
+When `CLICKHOUSE_URL` is not set, migrate logs
+`[migrate] CLICKHOUSE_URL is not set: no ClickHouse migrations` and skips the
+ClickHouse step. Docker Compose and AWS CDK set it.
 
 `ctxpipe_console` is the role of an operator console (LOGIN, no password; on
 RDS it gets `rds_iam` for IAM database authentication). It owns the schema
@@ -50,6 +69,84 @@ password. A role with no password
 cannot sign in with a password, so you can ignore it when you run no console.
 When the migrate role may not create roles, migrate skips this step with a
 warning.
+
+The view `console_read.user_places` shows the last place of each user, for the
+map of an operator console. At each new session, the backend replaces one row
+per user in the table `user_last_sign_in`. The row holds the time of the
+sign-in (`signed_in_at`), the country, the city, and the latitude and
+longitude rounded to 0.1 degree (about 11 km). When a browser request extends
+a session (at most once a day for each session), the backend replaces only the
+place and its time (`place_recorded_at`). A request to `/mcp`, or one with a
+Bearer token, does not change the place: its client can run in a data center. `signed_in_at` is null for a user with no recorded
+sign-in. These values come only from Cloudflare's request
+headers: `cf-ipcountry`, and `cf-ipcity`, `cf-iplatitude` and `cf-iplongitude`
+when the zone has the managed transform "Add visitor location headers".
+ctxpipe does no IP lookup of its own and stores no address. When a sign-in has
+no such header, the row holds only the times. An extension with no such header
+changes nothing. A client can send these headers
+itself when no Cloudflare proxy is in front of the backend: then it can change
+only the place of its own user. A failure to write the row does not stop the
+sign-in. When you delete a user, Postgres deletes its row too.
+
+The view `console_read.milestones` (`user_id`, `milestone`, `occurred_at`)
+shows the steps of each user on the way to active use, for the funnel of an
+operator console. It reads the milestone rows of the CRM outbox
+(`crm_intake_outbox`), one row for each user and milestone, and never the
+`payload` column. The milestones are `source-connected`, `workspace-ingested`,
+`mcp-connected` and `first-mcp-query`. A milestone of an organization is a row
+of each owner of the organization. Only a deployment that sends its sign-ups to
+a CRM (hosted production with `CRM_INTAKE_URL`) writes these rows. In a
+self-hosted deployment, the view is empty.
+
+The view `console_read.organization_model_costs` (`organization_id`, `hour`,
+`stage`, `cost_usd`) shows the model cost of each organization in USD, for each
+hour and stage. The stages are `ingestion`, `embeddings`, `vision` and `chat`;
+each other kind of model call has the name of its trace span. The backend and
+the worker add up the cost of their model calls in memory, and write it to the
+table `organization_model_costs` each minute and when they stop. A failed
+write does not stop or delay a model call, and the next write tries again. A
+process that crashes loses the costs of its last minute. The costs are the ones
+that the model gateway reports; a gateway that reports no cost gives no row,
+except for ingestion, where ctxpipe then estimates the cost from the tokens.
+The costs come from the trace spans. `OTEL_TRACES_SAMPLER` selects only the spans
+that go to your trace backend: the costs count each model call.
+When a client stops an answer, ctxpipe reads the cost from the generation record
+of OpenRouter. With another gateway, it reads the answer on for up to a minute
+to get the usage, and your provider charges you for that part too.
+When you delete an organization, Postgres deletes its rows too.
+
+The views `console_read.users` and `console_read.organizations` end with the
+columns `classification` and `classification_override`. The classification is
+`customer`, `internal` or `test`. It tells an operator console which accounts
+to count in its reports. It changes no sign-in, membership, permission or bill,
+and no API of ctxpipe returns it. A user with no override has the
+classification of the domain of the email: `ctxpipe.ai` is `internal`.
+`agents.ctxpipe.dev`, and the domains reserved for tests (`example.com`,
+`example.net` and `example.org` with their subdomains, and the top-level
+domains `test`, `example`, `invalid` and `localhost`), are `test`. Each other
+domain is `customer`. An organization with no override is `customer`, or
+`test` when the benchmark tooling of ctxpipe made it. Its members and its name
+do not change it. The operator job `admin.classify-accounts` sets an override
+(`customer` too) for 1 to 50 users or organizations, or removes it with `auto`.
+When an ID is not there, the job refuses and changes nothing.
+`classification_override` shows the override, or null. When you delete a user
+or an organization, Postgres deletes its override too.
+
+The view `console_read.account_links` (`primary_user_id`, `user_id`,
+`linked_at`) shows the accounts that an operator linked because one person has
+more than one verified login. A group is one primary account and 1 to 9
+secondary accounts, and the view has one row for each secondary account. The
+operator job `admin.link-accounts` links (`link`) or unlinks (`unlink`) one
+secondary account (`userId`) in the group of the primary account
+(`primaryUserId`). Only an operator can ask for it. ctxpipe never links
+accounts by itself. Both accounts of a link must have a verified email; an
+unlink does not need one. The job refuses an account that is already in a
+group, a primary account that is the secondary account of another group, a
+secondary account that is the primary account of a group, and an 11th account.
+A link changes no sign-in, email verification, access, membership, permission,
+bill or classification: each account stays a separate account. When you delete
+a secondary account, Postgres deletes its link. When you delete a primary
+account, Postgres deletes its group.
 
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
@@ -86,8 +183,9 @@ endpoint, logs go to stdout.
 
 | Component | Useful signals |
 |---|---|
-| `backend` | auth failures, REST errors, MCP requests, knowledge store read failures, connector callbacks |
-| `worker` | ingestion jobs, Confluence, Linear, PagerDuty, Buildkite, and Plain sync, Forge provisioning, background workflow failures |
+| `backend` | auth failures, REST errors, MCP requests, knowledge store read failures, connector callbacks, `secret-scrubber.start-failed`, `secret-scrubber.stopped` |
+| `worker` | ingestion jobs, Confluence, Linear, PagerDuty, Buildkite, and Plain sync, Forge provisioning, background workflow failures, `knowledge_plane.model_settings`, `knowledge-projection.step.project-knowledge-plane.attempt_failed`, `secret-scrubber.stopped` |
+| `migrate` | `[migrate] done`, `knowledge_plane.backfill`, `knowledge_plane.backfill_failed` |
 | `codesearch` | clone failures, indexing failures, Zoekt errors |
 | `postgres` | connection limits, slow queries, disk pressure |
 | `clickhouse` | disk use of the hot volume, the count of pending mutations in `system.mutations`, query errors |
@@ -108,51 +206,34 @@ changes.
 | Data | Backup guidance |
 |---|---|
 | Postgres | Required. Use managed database backups or `pg_dump`/physical backups. Test restore regularly. |
-| ClickHouse | Optional. Back up `clickhouse_data` for fast recovery. Without a backup, a full rebuild makes the content again from the Workspace repositories (see [Recover the knowledge store](/docs/self-hosting/configuration#recover-the-knowledge-store)). |
-| `repo_cache` | Optional but recommended for large/private repositories. Rebuildable by recloning. |
-| `zoekt_index_deploy` | Optional but recommended for large deployments. Rebuildable by reindexing. |
+| ClickHouse | Optional. A backup makes the recovery faster and cheaper. Without a backup, a full rebuild makes the content again from the Workspace repositories. See [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups). |
+| `codesearch_data_v3` | Optional but recommended for large/private repositories and large deployments. Rebuildable by recloning and reindexing. |
 | Secrets | Export from your secret manager or platform. Keep historical values needed for rollback. |
 
-## Chat sandbox host (AWS)
+## Agent sandboxes (AWS)
 
-`@ctxpipe/aws-cdk` runs Workspace chat sandboxes on one EC2 Docker host (see
-[AWS: Chat sandbox host](/docs/self-hosting/deployment/aws#chat-sandbox-host)).
-It holds no data that you need to back up. A replaced host starts empty, and
-conversations continue from their git branch.
+`@ctxpipe/aws-cdk` runs each chat conversation and each ingestion shard in an
+ECS task of its own (see
+[AWS: Agent sandboxes](/docs/self-hosting/deployment/aws-operations#agent-sandboxes)).
+The tasks hold no data that you need to back up: conversations continue from
+their git branch.
 
-Find the instance from the `SandboxHostAutoScalingGroupName` stack output and
-open a shell with Session Manager (no SSH key or open port is needed):
+ECS manages the instances, so there is no host to patch and no shell to open.
+The agent tasks write no log, because a log group would hold customer content.
+Look at these places:
 
-```bash
-aws ssm start-session --target <instance-id>
-```
-
-| Check | Command on the host | Expected result |
+| Check | Where | Expected result |
 |---|---|---|
-| Docker is up | `sudo systemctl is-active docker` | `active` |
-| Docker volume | `df -h /var/lib/docker` | Below 80% used. The disk alarm fires at 80%. |
-| What uses the disk | `sudo docker system df` | Images, containers, and build cache sizes |
-| Sandboxes | `sudo docker ps -a` | One container per recent conversation; stopped ones are idle sandboxes |
-| Memory cap | `systemctl status ctxpipe-sandboxes.slice` | Memory in use stays below the slice limit (85% of host memory) |
-| Chat image | `sudo docker image ls ghcr.io/ctxpipe-ai/chat-sandbox` | The tag the backend's `SANDBOX_CHAT_IMAGE` names, after the first chat of a release |
-| Workspace bases | `sudo docker image ls ctxpipe-workspace-base` | At most about one image for each Workspace that had a new conversation in the last 30 days |
-| Boot log | `sudo tail -n 100 /var/log/cloud-init-output.log` | Ends with the CloudFormation success signal |
+| Agent tasks | ECS console, the cluster of the agent tasks, **Tasks** | At least one running task (the one that waits for the next session), unless `agentPoolSize` is 0. At most 10 tasks. |
+| Why a task stopped | The same cluster, **Stopped** tasks, **Stopped reason** | No error about capacity or the image |
+| Instances | The same cluster, **Infrastructure** | One `m8g.large` at rest, at most 5 |
+| Agent Vault | ECS console, the main cluster of the stack, the Agent Vault service | One healthy task |
+| Agent Vault log | CloudWatch Logs, the streams with the prefix `ctxpipe-agent-vault` | No repeated errors |
+| Starts and stops of sessions | The logs of the backend and the worker | No repeated errors about the sandbox |
 
-Sandboxes stop after 5 minutes idle. ctxpipe removes them 30 days after last use.
-An organization runs at most 50 sandboxes at once. A Workspace base is an image
-of the Workspace repository after clone and setup. A new conversation then
-starts without a clone. The periodic sandbox cleanup deletes a base when a newer
-base replaces it. It deletes the current base when no new conversation started
-from it for 30 days. The same cleanup removes objects with ctxpipe labels
-(`ai.ctxpipe.*`) that no database row records. If the volume still fills, check
-`docker system df` to see what grows. Then raise `sandboxHost.dockerVolumeSizeGiB`
-and run `cdk deploy`. The new size replaces the host.
-
-Do not run `docker system prune` or `docker container prune` while
-conversations are active. These commands delete stopped sandboxes that
-conversations would resume. Do not run `docker image prune -a`. It deletes
-Workspace bases. The next new conversation of each Workspace then clones the
-repository again while a new base builds.
+A session stops after 5 minutes without use. When 10 agent tasks run, a new
+session waits or gets an "at capacity" answer. Ingestion uses at most 8 of
+them.
 
 ## Chat sandboxes (Docker Compose)
 
@@ -174,7 +255,14 @@ the repository root:
 | No published data stores | `docker port $(docker compose ps -q postgres clickhouse)` | Prints nothing |
 | No host socket | `docker inspect --format '{{range .Mounts}}{{.Source}} {{end}}' $(docker compose ps -q backend worker)` | No `/var/run/docker.sock` |
 
-ctxpipe removes sandboxes and Workspace bases on the same schedule as on AWS.
+Sandboxes stop after 5 minutes idle. ctxpipe removes them 30 days after last use.
+An organization runs at most 50 sandboxes at once. A Workspace base is an image
+of the Workspace repository after clone and setup. A new conversation then
+starts without a clone. The periodic sandbox cleanup deletes a base when a newer
+base replaces it. It deletes the current base when no new conversation started
+from it for 30 days. The same cleanup removes objects with ctxpipe labels
+(`ai.ctxpipe.*`) that no database row records.
+
 To free disk and keep the sandboxes, remove untagged chat images and build
 cache:
 
@@ -210,15 +298,17 @@ clones the repository again while a new base builds.
 
 ### Workspace chat fails to start on AWS
 
-- Confirm the sandbox host instance is `InService` in its Auto Scaling group.
-- Check backend logs for Docker connection or TLS errors. Backend and worker
-  reach the host at `sandbox-host.ctxpipe.local:2376`. The host registers that
-  name when it finishes booting.
-- If the backend reports that the chat sandbox image is missing, the host
-  could not pull `ghcr.io/ctxpipe-ai/chat-sandbox`. Check the host's outbound
-  access to `ghcr.io` through NAT.
-- Terminate the instance to get a fresh host. The Auto Scaling group replaces
-  it in a few minutes and reuses the stored TLS certificates.
+- Confirm that the Agent Vault service has one healthy task. If it does not
+  answer, chat fails closed. To start again, force a new deployment of the
+  service. Turns that run at that moment fail.
+- Look at the stopped tasks in the cluster of the agent tasks. An image error
+  means that ECS could not pull `ghcr.io/ctxpipe-ai/chat-sandbox-nitro`. Check
+  the outbound access of the private subnets to `ghcr.io` through NAT.
+- If tasks stay in `PROVISIONING`, ECS cannot start an instance. Check the EC2
+  quota "Running On-Demand Standard instances", and check that `m8g.large` is
+  available in the Availability Zone of the first private subnet.
+- Check the backend and worker logs for refused ECS calls. A service control
+  policy of your organization can refuse `ecs:RunTask`.
 
 ### App loads but sign-in fails
 
@@ -250,21 +340,54 @@ clones the repository again while a new base builds.
 ### Chat or MCP returns weak context
 
 - Confirm repositories are indexed.
-- Confirm graph extraction has completed for the repository.
+- Confirm that the knowledge plane serves the Workspace: `search_knowledge`
+  gives no `workspace_not_ready` error.
 - Check model provider credentials and rate limits.
 - Check backend and worker logs around code ingestion and the index runs of
   the knowledge store.
 
-### Knowledge graph fails to load
+### Knowledge tools give workspace_not_ready
 
-- If the graph page shows that the graph is building, wait until the first
-  index run of the Workspace is complete. Until then, `search_knowledge` and
-  `get_related` return a `workspace_not_ready` error for that Workspace.
-- Make sure that `CLICKHOUSE_URL` is set on the backend and the worker, and
-  that each user in it can connect to ClickHouse.
-- Examine the worker logs for failed index runs of the knowledge store.
-- To make the content again, do the steps in
-  [Recover the knowledge store](/docs/self-hosting/configuration#recover-the-knowledge-store).
+Until the knowledge plane serves a Workspace, `search_knowledge` and
+`follow_links` give `workspace_not_ready`, and the graph page shows that the
+graph is building. Read the message of the error:
+
+- **"The file history of the Workspace is still building."** Only
+  `file_history` gives it, after an upgrade. ctxpipe looks for such a Workspace
+  each hour and builds its index again on its own.
+- **"The knowledge of the Workspace is still building."** The first
+  projection did not end. It takes minutes, or longer on Bedrock with the
+  default quotas (see
+  [The first projection](/docs/self-hosting/knowledge-plane#the-first-projection)).
+  A Workspace with no commit gets its first projection after its first
+  hydrate. If nothing changes, read the migrate log for
+  `knowledge_plane.backfill`: it lists the queued Workspaces.
+- **"The knowledge of this install cannot build"**. The model settings
+  cannot serve the knowledge plane. Read the field `problem` of
+  `knowledge_plane.model_settings` in the worker log, and correct the
+  settings (see
+  [The start check of the model settings](/docs/self-hosting/knowledge-plane#the-start-check-of-the-model-settings)).
+  Then restart the worker. A new commit of a Workspace, its next hydrate, or
+  the deploy of a new version queues its projection again. On Docker
+  Compose, `docker compose --profile deploy run --rm migrate` queues the
+  projection of each Workspace at once.
+- **"The knowledge projection of the default branch failed"**. Read
+  `knowledge-projection.step.project-knowledge-plane.attempt_failed` in the
+  worker log. Usual causes:
+  - The model provider refuses the call: a wrong key, a model that the
+    account cannot call (on Bedrock, enable it in the console), or a model
+    with no endpoint in `MODEL_PROVIDER_ALLOWLIST`.
+  - ClickHouse does not answer, or a user cannot sign in. Make sure that
+    `CLICKHOUSE_URL` is set on the backend and the worker, and run migrate
+    again: it sets the passwords of `ctxpipe_reader` and `ctxpipe_writer`.
+  - The secret scrubber cannot run (`secret-scrubber.stopped`). See
+    [Secret scrub](/docs/self-hosting/secret-scrub).
+
+  The projection runs again at its retry, after a new commit, after the
+  next hydrate, and at the next deploy.
+
+To make the content again, see
+[Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
 
 ### An index run of the knowledge store takes longer than usual
 
@@ -274,8 +397,9 @@ again, so it takes longer. Chat and MCP continue to answer from the index. See
 [Changes and full rebuilds](/docs/workspaces/indexing#changes-and-full-rebuilds).
 The worker log of each run has `knowledgeProjection.mode` (`delta` or
 `full`) and `knowledgeProjection.fullReason`. The span of the run has the same
-reason in `ctxpipe.knowledge.full_reason`: `first_run`, `missing_commit`,
-`projection_version`, `sources_config`, or `attempts`. The linked section
+reason in `ctxpipe.knowledge.full_reason`: `first_run`, `projection_version`,
+`branch`, `missing_commit`, `sources_config`, `empty_tree` (the rows of the
+head are lost), or `rebuild` (an operator asked for it). The linked section
 gives the cause of each.
 
 ### Confluence setup stalls

@@ -1,7 +1,14 @@
+import { useQuery } from "@tanstack/react-query"
 import { createFileRoute, useLocation } from "@tanstack/react-router"
 import { useState } from "react"
 
-import { OAuthConsent } from "@/features/auth/OAuthConsent"
+import { AuthFrame } from "@/components/Logo/Logo"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
+import { redirectTarget } from "@/features/auth/oauth-request"
+import {
+  OAuthConsent,
+  OAuthConsentSkeleton,
+} from "@/features/auth/OAuthConsent"
 import { authClient, useListOrganizations, useSession } from "@/lib/auth-client"
 import { getOAuthRedirectUri } from "@/lib/auth-continuation"
 
@@ -38,12 +45,32 @@ export function ConsentPage() {
   const searchParams = new URLSearchParams(searchStr)
 
   const clientId = searchParams.get("client_id")
+  // The name that the client gave when it registered, or null. Any client can
+  // give any name, so the page also shows where the browser goes back to.
+  const { data: clientName = null, isLoading: clientNameLoading } = useQuery({
+    queryKey: ["oauth-public-client", clientId],
+    queryFn: async () => {
+      const { data } = await authClient.oauth2.publicClient({
+        query: { client_id: clientId ?? "" },
+        fetchOptions: { throw: false },
+      })
+      return data?.client_name?.trim() || null
+    },
+    enabled: clientId !== null,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const showSkeleton = useSkeletonHold(
+    sessionPending || organizationsPending || clientNameLoading,
+  )
+
+  const returnTarget = redirectTarget(searchParams.get("redirect_uri"))
   const requestedScope = searchParams.get("scope") ?? undefined
   const scopes = requestedScope?.split(" ").filter(Boolean) ?? []
   const activeOrganizationId = readActiveOrganizationId(sessionData?.session)
-  const currentOrganization =
-    organizations?.find(({ id }) => id === activeOrganizationId) ??
-    (organizations?.length === 1 ? organizations[0] : null)
+  const currentOrganization = organizations?.find(
+    ({ id }) => id === activeOrganizationId,
+  )
 
   const handleConsent = async (
     accept: boolean,
@@ -53,20 +80,29 @@ export function ConsentPage() {
     setError(null)
     setIsSubmitting(accept ? "allow" : "deny")
 
-    const { data, error: requestError } = await authClient.oauth2.consent({
-      accept,
-      // Send exactly what the user allowed. Never fall back to the request:
-      // it can hold ctxpipe:write that the user did not tick.
-      scope: accept ? allowedScopes.join(" ") : undefined,
-      fetchOptions: {
-        throw: false,
-        // The grant reaches exactly these orgs; the backend checks each one.
-        headers:
-          accept && organizationIds.length > 0
-            ? { "x-ctxpipe-oauth-organization": organizationIds.join(",") }
-            : undefined,
-      },
-    })
+    let reply
+    try {
+      reply = await authClient.oauth2.consent({
+        accept,
+        // Send exactly what the user allowed. Never fall back to the request:
+        // it can hold ctxpipe:write that the user did not tick.
+        scope: accept ? allowedScopes.join(" ") : undefined,
+        fetchOptions: {
+          throw: false,
+          // The grant reaches exactly these orgs; the backend checks each one.
+          headers:
+            accept && organizationIds.length > 0
+              ? { "x-ctxpipe-oauth-organization": organizationIds.join(",") }
+              : undefined,
+        },
+      })
+    } catch {
+      // A network failure rejects; the person can try again.
+      setError("Could not reach ctxpipe. Try again.")
+      setIsSubmitting(null)
+      return
+    }
+    const { data, error: requestError } = reply
 
     if (requestError) {
       setError(requestError.message ?? "Authorization failed")
@@ -85,44 +121,39 @@ export function ConsentPage() {
     setIsSubmitting(null)
   }
 
-  if (sessionPending || organizationsPending) {
-    return (
-      <main className="mx-auto max-w-xl px-6 py-16">
-        <section
-          aria-label="Loading authorization"
-          className="space-y-6 rounded-md border border-border bg-card/80 p-6"
-        >
-          <div className="h-4 w-32 animate-pulse bg-muted" />
-          <div className="h-8 w-64 animate-pulse bg-muted" />
-          <div className="space-y-2">
-            <div className="h-16 animate-pulse bg-muted" />
-            <div className="h-16 animate-pulse bg-muted" />
-          </div>
-        </section>
-      </main>
-    )
-  }
-
   return (
-    <OAuthConsent
-      clientId={clientId}
-      scopes={scopes}
-      organizations={(organizations ?? []).map(({ id, name, slug }) => ({
-        id,
-        name,
-        slug,
-      }))}
-      defaultOrganizationIds={
-        currentOrganization ? [currentOrganization.id] : []
-      }
-      error={error}
-      isSubmitting={isSubmitting}
-      onAllow={(allowedScopes, organizationIds) => {
-        void handleConsent(true, allowedScopes, organizationIds)
-      }}
-      onDeny={() => {
-        void handleConsent(false)
-      }}
-    />
+    <AuthFrame>
+      {showSkeleton ? (
+        <OAuthConsentSkeleton scopes={scopes} redirectTarget={returnTarget} />
+      ) : (
+        <OAuthConsent
+          clientId={clientId}
+          clientName={clientName}
+          redirectTarget={returnTarget}
+          email={
+            typeof sessionData?.user.email === "string"
+              ? sessionData.user.email
+              : null
+          }
+          scopes={scopes}
+          organizations={(organizations ?? []).map(({ id, name, slug }) => ({
+            id,
+            name,
+            slug,
+          }))}
+          defaultOrganizationIds={
+            currentOrganization ? [currentOrganization.id] : []
+          }
+          error={error}
+          isSubmitting={isSubmitting}
+          onAllow={(allowedScopes, organizationIds) => {
+            void handleConsent(true, allowedScopes, organizationIds)
+          }}
+          onDeny={() => {
+            void handleConsent(false)
+          }}
+        />
+      )}
+    </AuthFrame>
   )
 }

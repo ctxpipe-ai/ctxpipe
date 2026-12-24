@@ -24,7 +24,9 @@ export function VerifyEmail({ url, userEmail }: VerifyEmailProps) {
       <Preview>Verify your email address — ctxpipe</Preview>
       <Body style={main}>
         <Container style={container}>
-          <Text style={logo}>ctx|</Text>
+          <Text style={logo}>
+            ctx<span style={{ color: BRAND_TEAL }}>|</span>
+          </Text>
           <Heading style={heading}>Verify your email address</Heading>
           <Text style={paragraph}>
             Welcome to <strong>ctxpipe</strong>. Confirm that{" "}
@@ -75,7 +77,7 @@ const logo: React.CSSProperties = {
   fontFamily: '"SF Mono", "Fira Code", "Fira Mono", Menlo, Consolas, monospace',
   fontSize: "28px",
   fontWeight: "700",
-  color: BRAND_TEAL,
+  color: "#1a1a1a",
   margin: "0 0 32px",
   letterSpacing: "-0.02em",
 }

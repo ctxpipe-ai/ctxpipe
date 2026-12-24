@@ -251,6 +251,11 @@ export function extractUrls(text: string): string[] {
   return [...urls]
 }
 
+/** The text with a space in place of each http(s) URL. */
+export function withoutUrls(text: string): string {
+  return text.replace(URL_PATTERN, " ")
+}
+
 /**
  * Repo-relative paths written in backticks (`apps/backend/src/x.ts`). Only
  * candidates with a directory separator and a file extension are returned;

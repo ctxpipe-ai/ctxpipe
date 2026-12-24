@@ -1,18 +1,18 @@
 import type { z } from "zod"
 
 import { McpToolError } from "../../mcp/framework/tool-errors.js"
-import type { getRelatedInputShape } from "../../mcp/tools/get-related.js"
+import type { followLinksInputShape } from "../../mcp/tools/follow-links.js"
 import type { Reading } from "../../retrieval/jev/disagreement.js"
 
 /*
- * The result types of `get_related` (ADR-051 section 6). The knowledge plane
+ * The result types of `follow_links` (ADR-051 section 6). The knowledge plane
  * ranks the results (`plane-reader.ts`).
  */
 
-/** The arguments of `get_related`, after the tool parsed them. */
-export type RelatedInput = z.infer<z.ZodObject<typeof getRelatedInputShape>>
+/** The arguments of `follow_links`, after the tool parsed them. */
+export type RelatedInput = z.infer<z.ZodObject<typeof followLinksInputShape>>
 
-/** One result of `get_related`, with its best path from a seed. */
+/** One result of `follow_links`, with its best path from a seed. */
 export type RelatedResult = {
   ref: string
   title: string | null

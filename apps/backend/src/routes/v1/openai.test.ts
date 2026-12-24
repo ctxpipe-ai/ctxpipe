@@ -1,6 +1,9 @@
 import { createServer, type Server } from "node:http"
 
 import { OpenAPIHono } from "@hono/zod-openapi"
+import { context, ROOT_CONTEXT } from "@opentelemetry/api"
+import { http, HttpResponse } from "msw"
+import { setupServer } from "msw/node"
 import {
   afterEach,
   beforeAll,
@@ -11,8 +14,13 @@ import {
   vi,
 } from "vitest"
 
+import { recordSpans } from "../../../test/spans.js"
 import type { AppEnv } from "../../app/env.js"
 import { parseEnv } from "../../config/env.js"
+import {
+  applyAttribution,
+  contextWithAttributionBag,
+} from "../../observability/attribution.js"
 import {
   cohereEmbedAnswer,
   startFakeBedrockRuntime,
@@ -21,6 +29,8 @@ import {
   contextStorage,
   withTestRequestLogger,
 } from "../../test/hono-test-logger.js"
+
+const spans = recordSpans()
 
 let openaiRoutes: typeof import("./openai.js").openaiRoutes
 
@@ -100,7 +110,8 @@ function appWithRoutes(opts: AppOpts): OpenAPIHono<AppEnv> {
   }
   if (opts.upstreamUrl) env.MODEL_PROVIDER_URL = opts.upstreamUrl
   if (opts.apiKey) env.MODEL_PROVIDER_API_KEY = opts.apiKey
-  if (opts.modelProvider) env.MODEL_PROVIDER = opts.modelProvider
+  // No MODEL_PROVIDER is the default (CTX-2079).
+  env.MODEL_PROVIDER = opts.modelProvider ?? "openai-like"
   if (opts.bedrockRegion) env.MODEL_BEDROCK_AWS_REGION = opts.bedrockRegion
   const chat = opts.allowedChatModels ?? ["gpt-5.4-nano", "gpt-5.4-mini"]
   if (chat[0]) env.MODEL_FAST_NAME = chat[0]
@@ -135,6 +146,190 @@ function appWithRoutes(opts: AppOpts): OpenAPIHono<AppEnv> {
   app.route("/", openaiRoutes)
   return app
 }
+
+describe("the model cost of the generic routes", () => {
+  it.each([
+    {
+      name: "openai.chat",
+      path: "/chat/completions",
+      body: {
+        model: "gpt-5.4-nano",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+      answer: {
+        body: { choices: [], usage: { prompt_tokens: 7, cost: 0.5 } },
+      },
+      forwarded: {
+        model: "gpt-5.4-nano",
+        messages: [{ role: "user", content: "Hi" }],
+      },
+    },
+    {
+      name: "openai.chat",
+      path: "/chat/completions",
+      body: {
+        model: "gpt-5.4-nano",
+        messages: [{ role: "user", content: "Hi" }],
+        stream: true,
+      },
+      answer: {
+        raw: 'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":7,"cost":0.5}}\n\ndata: [DONE]\n\n',
+        contentType: "text/event-stream",
+      },
+      forwarded: { stream: true, stream_options: { include_usage: true } },
+    },
+    {
+      name: "openai.embeddings",
+      path: "/embeddings",
+      body: { model: "text-embedding-3-small", input: "text" },
+      answer: {
+        body: {
+          data: [{ embedding: [0.1] }],
+          usage: { prompt_tokens: 7, cost: 0.5 },
+        },
+      },
+      forwarded: { input: "text" },
+    },
+  ])(
+    "is on the span $name of the organization ($path, $body.stream)",
+    async ({ name, path, body, answer, forwarded }) => {
+      const seen: unknown[] = []
+      const gateway = await startUpstream((req) => {
+        seen.push(req.body)
+        return answer
+      })
+      try {
+        const app = appWithRoutes({
+          authed: true,
+          orgId: "org_1",
+          upstreamUrl: gateway.origin,
+          apiKey: "upstream-key",
+        })
+        const { context: bagContext } = contextWithAttributionBag(ROOT_CONTEXT)
+        const response = await context.with(bagContext, async () => {
+          applyAttribution({ "ctxpipe.org.id": "org_1" })
+          return app.request(`/acme/api/v1/openai/v1${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          })
+        })
+        expect(response.status).toBe(200)
+        await response.text()
+      } finally {
+        await gateway.close()
+      }
+      expect(seen).toMatchObject([forwarded])
+      expect(spans.spanNamed(name)?.attributes).toMatchObject({
+        "ctxpipe.org.id": "org_1",
+        "gen_ai.request.model": body.model,
+        "gen_ai.usage.input_tokens": 7,
+        "gen_ai.usage.cost": 0.5,
+      })
+    },
+  )
+})
+
+it("records the cost of a stream that the client stops, from the generation record", async () => {
+  let lookups = 0
+  const gateway = setupServer(
+    http.post("https://gateway.test/v1/chat/completions", () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start: (controller) =>
+          // The stream stays open after this part of a line.
+          controller.enqueue(
+            new TextEncoder().encode(
+              'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\ndata: {"cho',
+            ),
+          ),
+      })
+      return new HttpResponse(stream, {
+        headers: {
+          "content-type": "text/event-stream",
+          "x-generation-id": "gen-1",
+        },
+      })
+    }),
+    http.get("https://gateway.test/v1/generation", ({ request }) => {
+      lookups += 1
+      // The record comes after the first lookup.
+      if (
+        lookups === 1 ||
+        new URL(request.url).searchParams.get("id") !== "gen-1"
+      )
+        return new HttpResponse(null, { status: 404 })
+      return HttpResponse.json({
+        data: {
+          total_cost: 0.25,
+          is_byok: true,
+          upstream_inference_cost: 0.5,
+          native_tokens_prompt: 7,
+          native_tokens_completion: 3,
+        },
+      })
+    }),
+  )
+  gateway.listen({ onUnhandledFrame: "error" })
+  try {
+    const response = await appWithRoutes({
+      authed: true,
+      orgId: "org_1",
+      upstreamUrl: "https://gateway.test",
+      apiKey: "upstream-key",
+      modelProvider: "openrouter",
+    }).request("/acme/api/v1/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        // Only the base model goes on the span.
+        model: "gpt-5.4-nano?note=private",
+        stream: true,
+        // Not an object: it is left out.
+        stream_options: "x",
+        messages: [{ role: "user", content: "Hi" }],
+      }),
+    })
+    const reader = response.body?.getReader()
+    await reader?.read()
+    await reader?.cancel()
+    await vi.waitFor(
+      () =>
+        expect(spans.spanNamed("openai.chat")?.attributes).toMatchObject({
+          "gen_ai.request.model": "gpt-5.4-nano",
+          "http.response.status_code": 499,
+          "gen_ai.usage.input_tokens": 7,
+          "gen_ai.usage.output_tokens": 3,
+          "gen_ai.usage.cost": 0.75,
+        }),
+      { timeout: 5_000 },
+    )
+  } finally {
+    gateway.close()
+  }
+}, 10_000)
+
+it("puts no model name on the span when no embedding model is configured", async () => {
+  const gateway = await startUpstream(() => ({ status: 400, body: {} }))
+  try {
+    const response = await appWithRoutes({
+      authed: true,
+      orgId: "org_1",
+      upstreamUrl: gateway.origin,
+      apiKey: "upstream-key",
+      allowedEmbeddingModels: [],
+    }).request("/acme/api/v1/openai/v1/embeddings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "private text", input: "text" }),
+    })
+    await response.text()
+  } finally {
+    await gateway.close()
+  }
+  const span = spans.spanNamed("openai.embeddings")
+  expect(span?.attributes["http.response.status_code"]).toBe(400)
+  expect(span?.attributes["gen_ai.request.model"]).toBeUndefined()
+})
 
 describe("v1/openai proxy", () => {
   let upstream: Awaited<ReturnType<typeof startUpstream>> | null = null

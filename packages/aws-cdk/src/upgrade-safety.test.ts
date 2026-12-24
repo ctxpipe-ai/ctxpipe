@@ -10,6 +10,7 @@ import * as route53 from "aws-cdk-lib/aws-route53"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { TEST_DECISION_MODEL } from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
 
 // An upgrade from the construct that operators run now (npm `latest`, the
@@ -148,9 +149,9 @@ type UpgradeCase = {
 }
 
 /**
- * The props of this construct for the props of a released app: the one-line
- * change of the release notes of 4.0.0 (`hostedZoneId` becomes
- * `hostedZone`).
+ * The props of this construct for the props of a released app: the changes
+ * of the release notes of 4.0.0. `hostedZoneId` becomes `hostedZone`, and a
+ * Bedrock install sets `decisionModel`.
  */
 function upgradedProps(
   stack: cdk.Stack,
@@ -159,6 +160,9 @@ function upgradedProps(
 ): CtxPipeProps {
   return {
     ...props,
+    ...(props.modelProvider.kind === "bedrock" && {
+      decisionModel: TEST_DECISION_MODEL,
+    }),
     customDomain: {
       domainName: customDomain.domainName,
       hostedZone: route53.HostedZone.fromHostedZoneAttributes(

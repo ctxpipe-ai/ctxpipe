@@ -2,7 +2,12 @@ import path from "node:path"
 
 import { createMDX } from "fumadocs-mdx/next"
 
-const withMDX = createMDX()
+// Name the fumadocs paths from this folder, not from the working directory. Then a tool that loads this file from
+// the repo root (knip) finds source.config.ts.
+const withMDX = createMDX({
+  configPath: path.join(__dirname, "source.config.ts"),
+  outDir: path.join(__dirname, ".source"),
+})
 
 const config = withMDX({
   reactStrictMode: true,

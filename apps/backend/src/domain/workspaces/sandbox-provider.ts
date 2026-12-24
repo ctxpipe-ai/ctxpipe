@@ -13,17 +13,14 @@ import {
 } from "../../models/workspace-sandboxes.js"
 import { flushEvlog, log } from "../../observability/logger.js"
 import { writeProxyCa } from "./agent-vault.js"
-import {
-  agentCoreRuntime,
-  agentCoreSandboxProvider,
-} from "./agentcore-sandbox-provider.js"
+import { nitroRuntime } from "./nitro-runtime.js"
 import { wrapSandboxHandles } from "./sandbox-process-guards.js"
 
 /**
- * Hosted runs AgentCore, self-host runs Docker; unsandboxed is explicit
- * only.
+ * Hosted runs nitro (ECS tasks from a pool, ADR-082), self-host runs
+ * Docker; unsandboxed is explicit only.
  */
-export const SANDBOX_PROVIDERS = ["docker", "agentcore", "unsandboxed"] as const
+const SANDBOX_PROVIDERS = ["docker", "nitro", "unsandboxed"] as const
 
 export type SandboxProvider = (typeof SANDBOX_PROVIDERS)[number]
 
@@ -42,7 +39,7 @@ export function lockedSandboxProvider(
     throw new Error(`Unknown SANDBOX_PROVIDER "${locked}"`)
   if (locked === "unsandboxed" && env.NODE_ENV === "production")
     throw new Error(
-      "SANDBOX_PROVIDER=unsandboxed is for local development only. Use docker or agentcore.",
+      "SANDBOX_PROVIDER=unsandboxed is for local development only. Use docker or nitro.",
     )
   return locked as SandboxProvider
 }
@@ -95,8 +92,9 @@ export async function discoverSandboxProvider(
 ): Promise<SandboxProvider> {
   const provider = lockedSandboxProvider(env) ?? "docker"
   warnIfUnsandboxed(env)
-  if (provider === "agentcore") {
-    configuredAgentCoreProvider(env)
+  // A missing nitro setting fails the turn here (503).
+  if (provider === "nitro") {
+    await nitroRuntime()
     return provider
   }
   if (provider !== "docker") return provider
@@ -144,14 +142,14 @@ export function withSessionOnlyEnv(
 
 /**
  * The CA that a create in this process wrote to each sandbox, and when. A
- * turn resumes the sandbox that its prepare (a pool claim or a new session)
- * gave the same CA a second earlier, and each write is one more command on
- * the path to the answer (CTX-1322).
+ * turn resumes the sandbox that its prepare gave the same CA a second
+ * earlier, and each write is one more command on the path to the answer
+ * (CTX-1322).
  */
 const createdWithProxyCa = new Map<string, { caPem: string; at: number }>()
 
 /**
- * Docker and AgentCore sandboxes trust the run's Agent Vault CA. The file is
+ * Docker sandboxes trust the run's Agent Vault CA. The file is
  * written on every create and attach, before the stock clone runs; the CA is
  * public. An attach skips the write when a create in this process wrote the
  * same CA to the sandbox less than 60 s ago. No agent ran in the sandbox
@@ -258,22 +256,6 @@ export async function dockerImageId(
   return (await docker.getImage(image).inspect()).Id
 }
 
-/**
- * The deployment's AgentCore sandboxes. Throws when the runtime is not set,
- * so an AgentCore deployment without it fails closed.
- */
-export function configuredAgentCoreProvider(
-  env: Record<string, string | undefined> = process.env,
-) {
-  const runtime = agentCoreRuntime(env)
-  if (!runtime)
-    throw new Error(
-      "AgentCore sandboxes are unavailable: AGENTCORE_RUNTIME_ARN is not set",
-    )
-  // The image user is root; the agent runs as node, as in a Docker sandbox.
-  return agentCoreSandboxProvider({ runtime, user: "node" })
-}
-
 export async function destroyDetachedProviderSandbox(input: {
   provider?: string | null
   providerSandboxId: string
@@ -290,8 +272,10 @@ export async function destroyDetachedProviderSandbox(input: {
     })
     return
   }
-  if (input.provider === "agentcore") {
-    await configuredAgentCoreProvider().destroy({ id: input.providerSandboxId })
+  if (input.provider === "nitro") {
+    await (
+      await nitroRuntime()
+    ).chatProvider.destroy({ id: input.providerSandboxId })
     return
   }
   if (
@@ -347,10 +331,10 @@ export async function attachProviderSandbox(input: {
       removeOnDestroy: false,
     })
   }
-  // A session that ended gives null; a stopped one does not exist.
-  return configuredAgentCoreProvider().resume({
+  // A nitro session runs until it ends: a session with no claimed pool task
+  // gives null.
+  return (await nitroRuntime()).chatProvider.resume({
     id: input.providerSandboxId,
-    ...(input.signal ? { signal: input.signal } : {}),
   })
 }
 
@@ -358,7 +342,7 @@ export async function attachProviderSandbox(input: {
  * Stop a Docker sandbox and keep its files (the stock provider's `resume`
  * starts it again). A sandbox that is already stopped or gone counts as
  * stopped; the next turn resumes or recreates it. Only Docker keeps the
- * files: the lifecycle deletes an AgentCore sandbox instead.
+ * files: the lifecycle deletes a nitro sandbox instead.
  */
 export async function stopDetachedProviderSandbox(input: {
   providerSandboxId: string

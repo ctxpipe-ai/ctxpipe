@@ -16,7 +16,7 @@ export type HydratePhaseRecord = {
  * failure of this revision since its last success: a retry keeps it while the
  * phase is pending again, so the tip check can space out its retries.
  */
-export type DerivedPhaseRecord = {
+type DerivedPhaseRecord = {
   revision: WorkspaceRevision
   result: DerivedStoreResult
   failure?: { message: string; at: string }

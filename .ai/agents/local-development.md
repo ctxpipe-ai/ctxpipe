@@ -11,6 +11,7 @@ One [docker-compose.yml](../../docker-compose.yml) uses profiles ([ADR-015](../m
 - Set a generated `AGENT_VAULT_OWNER_PASSWORD` in `apps/backend/.env.local`. If a fresh Agent Vault refuses it, remove the `agent_vault_dev` volume.
 - `pnpm start` starts the `deploy` profile (production images: migrate, backend, worker, UI, codesearch).
 - Override host ports with `CTXPIPE_*` ([docker-compose.env.example](../../docker-compose.env.example)). Postgres can stay on 5433 if only one Compose stack runs.
+- Postgres keeps its data on the named volume `postgres_data`, in both profiles. A stack from before that volume has its databases on an anonymous volume, and its next `pnpm dev:infra` makes empty ones. To keep them, first do the steps of [Move the Postgres data to the named volume](../../apps/docs/content/docs/self-hosting/deployment/docker.mdx) with `--profile infra` in place of `--profile deploy`.
 
 ## Migrations only
 

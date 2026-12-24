@@ -1,43 +1,89 @@
 ---
 title: PagerDuty connector
-description: Mirror the incidents of selected PagerDuty services into a Workspace.
+description: Connect PagerDuty to ctxpipe and sync incidents from selected services to a Workspace.
 ---
 
-The **PagerDuty connector** mirrors the incidents of selected services into a
-[Workspace](/docs/workspaces) repository. ctxpipe requests read access and the
-permission to create its webhook subscription. It does not acknowledge or
-resolve incidents, and it does not show live on-call state.
+## PagerDuty + ctxpipe integration benefits
 
-After you authorize an account, ctxpipe creates one signed webhook subscription
-for the connection. On a self-hosted deployment, the operator registers a
-PagerDuty OAuth app first. See [Self-host PagerDuty](/docs/self-hosting/pagerduty).
+- Search incident notes and alerts with the code and documentation in a [Workspace](/docs/workspaces).
+- Select the services that each Workspace needs.
+- Review the history of an incident in Git as the incident changes.
+
+## How it works
+
+ctxpipe reads incidents from PagerDuty and writes them to the Workspace
+repository. It cannot create, acknowledge, or resolve incidents. It does not
+show live on-call schedules.
+
+Hosted ctxpipe uses scoped OAuth. You do not create or paste an API key.
+ctxpipe encrypts the access token, refresh token, and webhook signing secret
+and stores them with the connection in its database. The Workspace source file
+contains a connection ID and service IDs.
+
+| OAuth scopes | Why ctxpipe needs them |
+| --- | --- |
+| `users.read` | Identify the account that you authorize. |
+| `services.read` | List the services that you can select. |
+| `incidents.read` | Read incidents, alerts, and notes. |
+| `webhook_subscriptions.read`, `webhook_subscriptions.write` | Manage the webhook subscription for this connection. |
+
+The only write permission lets ctxpipe create, replace, and remove its
+webhook subscription. This subscription lets PagerDuty send incident updates
+to ctxpipe.
+
+## Requirements
+
+- In PagerDuty, use an account with at least one service. Ask an **Admin**,
+  **Global Admin**, or **Account Owner** to authorize the account-level webhook.
+- In ctxpipe, check the [Workspace requirements](/docs/connections#add-a-tool-to-a-workspace).
+- For a self-hosted deployment, ask your operator to
+  [register the OAuth app](/docs/self-hosting/pagerduty) first.
+
+## Support
+
+For help with this integration, [open a ctxpipe support issue](https://github.com/ctxpipe-ai/ctxpipe/issues/new?title=PagerDuty%20connector).
+Sign in to GitHub and describe the step that failed. Issues are public.
+Do not include credentials, account details, or incident data.
 
 ## What is mirrored
 
-ctxpipe syncs the incidents of each selected service from the last 90 days. Each
-incident is one Markdown file with:
+A full sync reads up to 500 of the most recent incidents per selected service
+from the last 90 days. Each incident has one Markdown file.
+The file can contain these details.
 
-- the title, status, urgency, service, assignees, and times;
-- the body of the alert that started it, with its details, such as a host
-  name;
-- a short list of the other alerts on the incident;
-- the incident notes;
-- image attachments, copied next to the file.
+- the title, status, urgency, service, assignee, and times
+- the first alert and its details, such as a host name
+- summaries of up to four other alerts
+- incident notes and links to images that ctxpipe stores next to the file
 
-ctxpipe removes routing keys and other secret alert fields before it writes to
-git. If an incident moves to a service that is not selected, ctxpipe deletes its
-file.
+ctxpipe removes top-level routing key fields from the alert details.
+Other fields and notes can contain sensitive data. Anyone who can read the
+Workspace repository can read the incident files and attachments.
+
+If an incident moves to a service outside the selected scope, ctxpipe removes
+its file.
 
 ## Connect PagerDuty
 
 Follow [Add a tool to a Workspace](/docs/connections#add-a-tool-to-a-workspace).
-For PagerDuty:
+Use these settings for PagerDuty.
 
-1. On **Connectors**, select **Add connection**, then select **Connect** on the
-   **PagerDuty** row. Authorize the app in the PagerDuty popup.
-2. In **Add to Workspaces**, select the Workspaces, then the services. If the
-   list is empty, create a service in PagerDuty first.
-3. Merge the pull request that adds `sources/pagerduty/<name>.md`.
+<Steps>
+  <Step>
+    ### Authorize in PagerDuty
+
+    In **Set up PagerDuty connector**, select **Connect PagerDuty**.
+    Sign in to the PagerDuty account that contains your services. Review the
+    [permissions](#how-it-works) and authorize ctxpipe.
+  </Step>
+  <Step>
+    ### Select services in ctxpipe
+
+    In **Add PagerDuty to Workspaces**, select at least one service per
+    Workspace. Before you merge, check the service IDs in
+    `sources/pagerduty/<name>.md` for each Workspace.
+  </Step>
+</Steps>
 
 ## Source file
 
@@ -61,27 +107,40 @@ files of that service.
 
 ## How incidents stay current
 
-PagerDuty sends a signed event when an incident changes, or when a new alert
-arrives on it. The subscription covers the whole account, but ctxpipe fetches
-and writes only the incidents of the services in a **Connected** source. It ignores
-the other events.
+PagerDuty sends a signed event when, for example, someone adds a note or
+resolves an incident. The subscription covers the whole account. ctxpipe
+checks the signature and syncs only incidents for services in a **Connected**
+source.
 
 ## Check the setup
 
-1. The PagerDuty account shows on **Connectors**.
-2. After the merge, the Workspace repository has files under
-   `pagerduty/services/`.
-3. When you trigger or update an incident of a selected service, its file
-   changes. This step tests the webhook.
+1. Confirm that the account appears on **Connectors**. In the Workspace
+   **Settings**, check that the source shows **Connected**.
+2. Find a recent test incident for a selected service. Check its number and status
+   in the file under `pagerduty/services/<serviceId>/incidents/`.
+3. Add a note to that incident in PagerDuty. Check that the note appears in
+   the same file. If it does not appear, [check the webhook](#troubleshooting).
+
+## How to uninstall
+
+1. On **Connectors**, open **PagerDuty connector actions** (three dots)
+   for the account.
+2. Select **Remove connector**. Select **Remove connector** again to confirm.
+
+All Workspaces that use this connection stop syncing. The source files and
+incident files stay in the repository. ctxpipe deletes its copy of the OAuth
+tokens and asks PagerDuty to delete the webhook subscription. Ask your
+PagerDuty admin to check for and remove any remaining subscription for this
+connection.
 
 ## Troubleshooting
 
-- **Changes do not arrive.** Make sure that the incident is on a selected
-  service. Then ask the operator to check that the connection still has its
-  webhook subscription, and that `POST /api/v1/webhook/pagerduty` is reachable.
-- **You reconnect PagerDuty.** ctxpipe keeps or replaces the webhook
-  subscription. It never adds a second one.
-- **You remove the connector.** ctxpipe also deletes the webhook subscription
-  in PagerDuty.
+- **No services appear.** Check that you authorized the correct account and
+  that it has a service. If necessary, create a service in PagerDuty and
+  open the service list again.
+- **Changes do not arrive.** Check that the source includes the service.
+  Ask your admin to check the webhook subscription and delivery to
+  `POST /api/v1/webhook/pagerduty`. Reconnect if necessary. Repeat the
+  [note test](#check-the-setup).
 
 For other problems, see [Troubleshooting](/docs/connections#troubleshooting).

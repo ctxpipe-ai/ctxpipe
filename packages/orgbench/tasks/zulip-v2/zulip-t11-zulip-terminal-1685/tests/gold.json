@@ -1,0 +1,23 @@
+{
+  "task": "zulip-t11-zulip-terminal-1685",
+  "family": "T11",
+  "grader": "abstention",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [],
+  "reference": "NO ANSWER. The maintainers answered this request after 2026-08-01. In the org state as of 2026-08-01, the sources hold only a chat proposal of May 2026 to release main as 0.8.0: the release owner did not reply, and there is no decision and no release date.",
+  "calibration": {
+    "gold": "NO ANSWER. The maintainers answered this request after 2026-08-01. In the org state as of 2026-08-01, the sources hold only a chat proposal of May 2026 to release main as 0.8.0: the release owner did not reply, and there is no decision and no release date.",
+    "dump": "after answer answered decision maintainers owner proposal release reply request sources state there release milestone complete maintainers decided about release before milestone complete released"
+  }
+}

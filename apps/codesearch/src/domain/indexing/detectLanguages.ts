@@ -1,20 +1,11 @@
-import { type Dirent, readdirSync, statSync } from "node:fs"
+import type { Dirent } from "node:fs"
+import { lstat, realpath } from "node:fs/promises"
 import { join } from "node:path"
 
-export type ScipIndexerId =
-  | "go"
-  | "typescript"
-  | "python"
-  | "java"
-  | "rust"
-  | "clang"
-  | "ruby"
-  | "dotnet"
-  | "dart"
-  | "php"
-  | "debian"
+import { readContainedDirectory } from "../repositories/paths.js"
 
-const INDEXER_ORDER: readonly ScipIndexerId[] = [
+/** The SCIP indexers, in the order of an index run. */
+export const SCIP_INDEXER_IDS = [
   "go",
   "typescript",
   "python",
@@ -27,6 +18,8 @@ const INDEXER_ORDER: readonly ScipIndexerId[] = [
   "php",
   "debian",
 ] as const
+
+export type ScipIndexerId = (typeof SCIP_INDEXER_IDS)[number]
 
 export const SKIP_DIRS: ReadonlySet<string> = new Set([
   ".git",
@@ -65,7 +58,6 @@ const EXACT_FILE_MARKERS: ReadonlyArray<{
   { name: "Cargo.toml", indexer: "rust" },
   { name: "compile_commands.json", indexer: "clang" },
   { name: "CMakeLists.txt", indexer: "clang" },
-  { name: "Gemfile", indexer: "ruby" },
   { name: "pubspec.yaml", indexer: "dart" },
   { name: "composer.json", indexer: "php" },
 ]
@@ -74,7 +66,10 @@ const EXTENSION_MARKERS: ReadonlyArray<{
   extension: string
   indexer: ScipIndexerId
 }> = [
-  { extension: ".gemspec", indexer: "ruby" },
+  // scip-ruby (Sorbet) reads only .rb and .rbi files. A Gemfile, a gemspec
+  // or a rake file with no such file makes it exit 1.
+  { extension: ".rb", indexer: "ruby" },
+  { extension: ".rbi", indexer: "ruby" },
   { extension: ".csproj", indexer: "dotnet" },
   { extension: ".sln", indexer: "dotnet" },
   { extension: ".vbproj", indexer: "dotnet" },
@@ -110,21 +105,26 @@ function noteFile(found: Set<ScipIndexerId>, name: string): void {
  * indexer picks the projects (see `typeScriptProjects.ts`).
  * Unexpected I/O errors propagate; missing checkout returns [].
  */
-export function detectLanguages(checkoutPath: string): ScipIndexerId[] {
-  let rootStat: ReturnType<typeof statSync>
+export async function detectLanguages(
+  checkoutPath: string,
+): Promise<ScipIndexerId[]> {
+  // lstat, and contained folder lists: the scan never follows a symlink that
+  // a job wrote (ADR-079, decision 4), and it reads no file content.
+  let rootStat: Awaited<ReturnType<typeof lstat>>
   try {
-    rootStat = statSync(checkoutPath)
+    rootStat = await lstat(checkoutPath)
   } catch (error) {
     if (isEnoent(error)) return []
     throw error
   }
   if (!rootStat.isDirectory()) return []
+  const realCheckout = await realpath(checkoutPath)
 
   const found = new Set<ScipIndexerId>()
 
   let entriesScanned = 0
   const queue: Array<{ dir: string; depth: number }> = [
-    { dir: checkoutPath, depth: 0 },
+    { dir: realCheckout, depth: 0 },
   ]
 
   while (queue.length > 0 && entriesScanned < MAX_ENTRIES) {
@@ -133,7 +133,7 @@ export function detectLanguages(checkoutPath: string): ScipIndexerId[] {
 
     let entries: Dirent[]
     try {
-      entries = readdirSync(current.dir, { withFileTypes: true })
+      entries = await readContainedDirectory(realCheckout, current.dir)
     } catch (error) {
       if (isEnoent(error)) continue
       throw error
@@ -163,5 +163,5 @@ export function detectLanguages(checkoutPath: string): ScipIndexerId[] {
     }
   }
 
-  return INDEXER_ORDER.filter((id) => found.has(id))
+  return SCIP_INDEXER_IDS.filter((id) => found.has(id))
 }

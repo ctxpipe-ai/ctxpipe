@@ -51,6 +51,22 @@ To remove a repository, choose the unlink button on its row. ctxpipe opens a
 pull request that deletes the source file. After the merge, ctxpipe stops
 searching the repository and removes the knowledge that it extracted from it.
 
+## Indexing status
+
+Open **Settings → Sources**. If progress stops, open the run and
+[check the last stage](/docs/workspaces/indexing#read-the-status).
+
+| Status | Meaning |
+| --- | --- |
+| **Pending** | Linked, waiting for indexing. |
+| **Indexing** | ctxpipe is building search and extracting knowledge. Answers can be incomplete. |
+| **Indexed** | Search and extraction are done for the current commit. |
+| **Indexed with issues** | Search works, but part of the index failed, usually code navigation for one language. The row shows the reason. |
+
+Indexing runs again when the linked branch or tag changes. The row of the
+repository in the **Sources** card of **Settings** shows the progress of each
+run.
+
 ## Pin a branch or tag
 
 A source reads the default branch of the repository. To read another branch or
@@ -93,8 +109,9 @@ URL must:
 - have no user name, password, query, or fragment.
 
 ctxpipe does not support ssh (`git@…`, `ssh://`), `git://`, or `file://` URLs,
-and does not follow a redirect. Use the exact clone URL. A repository that
-needs a credential works only on GitHub, through the GitHub App.
+and does not follow a redirect. Use the exact clone URL. The URL can end with
+`.git` one time, not two times (`tools.git.git`). A repository that needs a
+credential works only on GitHub, through the GitHub App.
 
 To read a repository at a fixed commit, add `commit` with the full commit SHA
 (40 lowercase hexadecimal digits):
@@ -114,22 +131,9 @@ do not agree, the repository follows its default branch. A pin has no effect on
 a repository that ctxpipe reads through the GitHub App. To follow the branch
 again, remove `commit`.
 
-A self-hosted deployment can also read a git server inside your network. See
+A Docker Compose deployment can also read a git server inside your network. See
 [Plain git repositories](/docs/self-hosting/configuration#plain-git-repositories)
 in the self-hosting configuration.
-
-## Indexing status
-
-| Status | Meaning |
-| --- | --- |
-| **Pending** | Linked, waiting for indexing. |
-| **Indexing** | ctxpipe is building search and extracting knowledge. Answers can be incomplete. |
-| **Indexed** | Search and extraction are done for the current commit. |
-| **Indexed with issues** | Search works, but part of the index failed, usually code navigation for one language. The row shows the reason. |
-
-Indexing runs again when the linked branch or tag changes. The row of the
-repository in the **Sources** card of **Settings** shows the progress of each
-run.
 
 ## What indexing builds
 

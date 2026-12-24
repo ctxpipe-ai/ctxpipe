@@ -16,7 +16,7 @@ export function InviteWrongAccountNotice({
   signOutHref: string
 }) {
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-related">
       <InlineAlert variant="warning" title="Signed in with a different account">
         <p>
           This invitation is for{" "}

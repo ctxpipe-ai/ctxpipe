@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -7,7 +13,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 import {
-  agentCoreSizeCapCommand,
+  hostedSizeCapCommand,
   WORKSPACE_CHAT_OPENCODE_PORT,
   WORKSPACE_CHAT_RUNTIME,
   WORKSPACE_CHAT_SANDBOX_SETUP,
@@ -16,6 +22,7 @@ import {
 } from "./chat-runtime.js"
 import { CONVERSATION_SANDBOX_GIT_EXCLUDE_LINES } from "./conversation-files.js"
 import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
+import { WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES } from "./workspace-chat-opencode-contract.js"
 
 describe("workspace chat runtime", () => {
   it("locks TanStack chat + withSandbox + opencodeText", () => {
@@ -57,13 +64,19 @@ describe("workspace chat runtime", () => {
     expect(sandboxImage).toContain(` ${pinned("@ast-grep/cli")} `)
   })
 
-  it("writes OpenCode config under HOME and excludes harness paths from git", () => {
+  it("writes the OpenCode config where OpenCode reads it, the config folder files under XDG_CONFIG_HOME, and excludes harness paths from git", () => {
     const cloneSetup = [
       WORKSPACE_CHAT_SANDBOX_SETUP[1],
       WORKSPACE_CHAT_THREAD_SETUP[1],
     ].join("\n")
     const repo = mkdtempSync(join(tmpdir(), "ws-chat-exclude-"))
     const home = mkdtempSync(join(tmpdir(), "ws-chat-opencode-home-"))
+    // Not in HOME: a Nitro session gives each command the home of its user.
+    const opencodeConfig = join(
+      mkdtempSync(join(tmpdir(), "ws-chat-opencode-config-")),
+      "conversation",
+      "opencode.json",
+    )
     execFileSync("git", ["init", "-b", "main"], { cwd: repo })
     writeFileSync(join(repo, "README.md"), "already cloned\n")
     execFileSync("git", ["add", "README.md"], { cwd: repo })
@@ -89,15 +102,22 @@ describe("workspace chat runtime", () => {
         env: {
           ...process.env,
           HOME: home,
+          XDG_CONFIG_HOME: join(home, "config"),
+          OPENCODE_CONFIG: opencodeConfig,
           CTXPIPE_OPENCODE_JSON: '{"enabled_providers":["ctxpipe"]}',
         },
       },
     )
     expect(out).toMatch(/__BSSH_0__ 0/)
     expect(existsSync(join(repo, "opencode.json"))).toBe(false)
-    expect(readFileSync(join(home, "opencode.json"), "utf8")).toContain(
-      "enabled_providers",
-    )
+    expect(readFileSync(opencodeConfig, "utf8")).toContain("enabled_providers")
+    // OpenCode does not npm-install its plugin package (CTX-1903).
+    const configFolder = join(home, "config", "opencode")
+    expect(readdirSync(join(configFolder, "node_modules"))).toEqual([])
+    for (const [name, text] of Object.entries(
+      WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES,
+    ))
+      expect(readFileSync(join(configFolder, name), "utf8")).toBe(`${text}\n`)
     const exclude = readFileSync(join(repo, ".git/info/exclude"), "utf8")
     for (const line of CONVERSATION_SANDBOX_GIT_EXCLUDE_LINES) {
       expect(exclude).toContain(line)
@@ -193,7 +213,7 @@ describe("workspace chat runtime", () => {
   })
 })
 
-describe("AgentCore repository-size cap", () => {
+describe("hosted repository-size cap", () => {
   const check = (dir: string, command: string) => {
     try {
       execFileSync("sh", ["-c", command], { cwd: dir, encoding: "utf8" })
@@ -205,23 +225,23 @@ describe("AgentCore repository-size cap", () => {
   }
 
   it("fails a checkout above the cap with a clear message, and passes one below it", () => {
-    const dir = mkdtempSync(join(tmpdir(), "agentcore-cap-"))
+    const dir = mkdtempSync(join(tmpdir(), "hosted-cap-"))
     writeFileSync(join(dir, "data.bin"), Buffer.alloc(3 * 1024 * 1024, 1))
-    const over = check(dir, agentCoreSizeCapCommand(0.001, 0))
+    const over = check(dir, hostedSizeCapCommand(0.001, 0))
     expect(over.exitCode).toBe(1)
     expect(over.stdout).toMatch(
       /^This repository is too large for a hosted sandbox: its checkout uses \d+ MB, and the limit is 0\.001 GB\.$/m,
     )
-    expect(check(dir, agentCoreSizeCapCommand(1, 0)).exitCode).toBe(0)
+    expect(check(dir, hostedSizeCapCommand(1, 0)).exitCode).toBe(0)
   })
 
   it("fails when the checkout leaves too little free disk", () => {
-    const dir = mkdtempSync(join(tmpdir(), "agentcore-cap-"))
+    const dir = mkdtempSync(join(tmpdir(), "hosted-cap-"))
     // More free space than any test disk has.
-    expect(check(dir, agentCoreSizeCapCommand(6, 1024 ** 3)).exitCode).toBe(1)
+    expect(check(dir, hostedSizeCapCommand(6, 1024 ** 3)).exitCode).toBe(1)
   })
 
   it("has a 6 GB cap by default", () => {
-    expect(agentCoreSizeCapCommand()).toContain("-gt 6291456")
+    expect(hostedSizeCapCommand()).toContain("-gt 6291456")
   })
 })

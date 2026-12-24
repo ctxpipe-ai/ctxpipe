@@ -9,9 +9,9 @@ import { OpenWorkflow } from "openworkflow"
 import { withOrgIdContext } from "../../src/auth/withAuth.js"
 import { parseEnv } from "../../src/config/env.js"
 import { getSystemDb, withOrgDbContext } from "../../src/db/client.js"
-import { organizations } from "../../src/db/schema/auth.js"
 import { workspaces } from "../../src/db/schema/workspaces.js"
 import { resolveWorkspaceReadRevision } from "../../src/domain/workspaces/resolve-revision.js"
+import { createBenchmarkOrganization } from "../../src/models/account-classifications.js"
 import {
   getKnowledgeState,
   readyKnowledgeHeads,
@@ -89,10 +89,8 @@ export async function hydrateCorpora(input: {
   // Before any store or workflow: a fixture that does not give the frozen
   // SHA stops the hydrate at once.
   const fixtures = await buildFixtures(input.dataset)
-  await getSystemDb()
-    .insert(organizations)
-    .values({ ...org, createdAt: new Date() })
-    .onConflictDoNothing()
+  // The reports of the operator console count no benchmark organization.
+  await createBenchmarkOrganization(org)
   const backend = await connectOpenWorkflowBackend(input.databaseUrl)
   const runner = new OpenWorkflow({ backend })
   runner.implementWorkflow(workspaceHydrate.spec, workspaceHydrate.fn)

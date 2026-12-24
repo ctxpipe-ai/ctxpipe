@@ -10,6 +10,7 @@ import {
   activateRepositoryIngestionRequest,
   findRepositoryIngestionOwner,
   prepareRepositoryIngestionRequest,
+  RepositoryBeingDeletedError,
   type RepositoryIngestionIntent,
 } from "../models/repository-ingestion-requests.js"
 import { createLogger, withLogger } from "../observability/logger.js"
@@ -39,8 +40,22 @@ export type RepositoryIngestionChildStep = Parameters<
   Workflow<unknown, unknown, unknown>["fn"]
 >[0]["step"]
 
-/** Acknowledge one native owner before publishing queued state; retry a lost acknowledgement by its key. */
+/**
+ * Acknowledge one native owner before publishing queued state; retry a lost
+ * acknowledgement by its key. `null`: the repository is marked for deletion
+ * or gone, so no run starts.
+ */
 export async function enqueueRepositoryIngestionWorkflow(
+  input: RepositoryIngestionEnqueueInput,
+  log: { error: (err: Error) => void },
+): Promise<{ workflowRunId: string } | null> {
+  return admitRepositoryIngestion(input, log).catch((error: unknown) => {
+    if (error instanceof RepositoryBeingDeletedError) return null
+    throw error
+  })
+}
+
+async function admitRepositoryIngestion(
   input: RepositoryIngestionEnqueueInput,
   log: { error: (err: Error) => void },
 ): Promise<{ workflowRunId: string }> {

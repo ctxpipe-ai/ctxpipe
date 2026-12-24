@@ -133,17 +133,17 @@ export function SourcesCard(props: {
     <SettingsCard part="sources" needsYou={props.needsYou}>
       {activity.status === "loading" ? (
         <p
-          className="mb-3 flex items-center gap-2 text-xs text-muted-foreground"
+          className="mb-related flex items-center gap-2 text-muted-foreground"
           aria-busy
         >
           <span
             aria-hidden
             className="ctx-status-pulse size-1.5 shrink-0 rounded-full bg-zinc-500"
           />
-          Loading what each source does now…
+          <span className="type-meta">Loading what each source does now…</span>
         </p>
       ) : activity.status === "error" ? (
-        <div className="mb-4">
+        <div className="mb-related">
           {/* A settings card shows a problem as one line: the icon, the
               text and the fix, without a second frame. */}
           <InlineAlert
@@ -168,7 +168,7 @@ export function SourcesCard(props: {
         liveStatus={liveStatus}
       />
       {activity.sources.length ? (
-        <p className="mt-3 text-xs text-muted-foreground">
+        <p className="mt-related type-meta text-muted-foreground">
           You can leave this page. The work continues.
         </p>
       ) : null}

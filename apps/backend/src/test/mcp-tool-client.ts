@@ -17,6 +17,19 @@ export async function connectToolClient(
   seed: Pick<SeededOrg, "orgApiKey">,
   tool: McpReadTool,
 ): Promise<Client> {
+  const client = await connectMcpClient(seed.orgApiKey, {
+    registerTools: (server) => tool.register(server),
+  })
+  // The SDK Client then checks each result against the output schema.
+  await client.listTools()
+  return client
+}
+
+/** An MCP client over the real `/mcp` route, by default as it ships. */
+export async function connectMcpClient(
+  apiKey: string,
+  options?: Parameters<typeof registerMcpRoutes>[1],
+): Promise<Client> {
   const app = new Hono<AppEnv>()
   app.use(contextStorage())
   app.use(withTestRequestLogger)
@@ -33,15 +46,14 @@ export async function connectToolClient(
     c.set("orgId", null)
     await next()
   })
-  registerMcpRoutes(app, { registerTools: (server) => tool.register(server) })
+  registerMcpRoutes(app, options)
   const client = new Client({ name: "mcp-tool-client", version: "1.0.0" })
   await client.connect(
     new StreamableHTTPClientTransport(new URL("http://localhost/mcp"), {
       fetch: async (url, init) => app.request(String(url), init),
-      requestInit: { headers: { "x-api-key": seed.orgApiKey } },
+      requestInit: { headers: { "x-api-key": apiKey } },
     }),
   )
-  await client.listTools()
   return client
 }
 
@@ -51,4 +63,21 @@ export async function callTool(
   args: Record<string, unknown>,
 ): Promise<CallToolResult> {
   return (await client.callTool({ name, arguments: args })) as CallToolResult
+}
+
+/**
+ * The result of a `read_file` call with one ref, with `structuredContent`
+ * set to the one entry of `files`. An error stays as it is.
+ */
+export function singleFile<
+  Result extends {
+    isError?: boolean
+    structuredContent?: Record<string, unknown>
+  },
+>(result: Result): Result {
+  const files = result.structuredContent?.files
+  if (result.isError || !Array.isArray(files)) return result
+  if (files.length !== 1)
+    throw new Error(`read_file gave ${files.length} files for one ref`)
+  return { ...result, structuredContent: files[0] as Record<string, unknown> }
 }

@@ -18,6 +18,7 @@ import {
   applyOperation,
   applyOperations,
   operationChanges,
+  withoutUnreadableJsonWrite,
 } from "./fs-operations.js"
 import { diagnoseMcpEndpoint, formatMcpDoctorResult } from "./mcp/doctor.js"
 import {
@@ -32,13 +33,20 @@ import {
 } from "./mcp/mcp-operations.js"
 import { normalizeBaseUrl } from "./mcp/paths.js"
 import { assertCaptureScriptStaysInRepository } from "./memory/capture-runner.js"
+import { planClaudeInstructionFiles } from "./memory/claude-instruction-files.js"
 import {
   buildMemoryHookOperations,
-  codexHookApprovalOperations,
+  hookApprovalOperations,
 } from "./memory/hooks.js"
+import { planHostMemory } from "./memory/host-memory.js"
 import { buildMemoryUpgradeOperations } from "./memory/upgrade.js"
 import { promptConfirm, promptInitWizard, promptMcpWizard } from "./prompts.js"
-import { commandExists } from "./system.js"
+import {
+  commandAnswers,
+  installedWithoutCommand,
+  PROBE_TIMEOUT_MS,
+  probeCommand,
+} from "./system.js"
 import {
   brandName,
   describeAppliedItem,
@@ -67,6 +75,9 @@ type InitRunOpts = {
   auth?: string
   /** Tri-state: true = always enable, false = always skip, undefined = ask in interactive mode. */
   memory?: boolean
+  /** Keep the hosts' own memory on; undefined: the wizard asks, else init turns it off. */
+  keepHostMemory?: boolean
+  keepClaudeInstructionFiles?: boolean
 }
 
 type McpAddRunOpts = {
@@ -141,7 +152,7 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
   const memoryEnabled = answers.memory === true
   const mcpAuth = answers.mcp ? resolveMcpAuthMode(answers.auth) : "oauth"
 
-  const context = createOperationContext({ commandExists })
+  const context = createOperationContext({ commandExists: commandAnswers })
   const ctxpipeConfig = buildCtxpipeConfigOperation({
     baseUrl: answers.baseUrl,
     org,
@@ -165,13 +176,34 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
   const hookOps = memoryEnabled
     ? buildMemoryHookOperations({ clients: agents, scope, context })
     : []
+  const hostMemory = memoryEnabled
+    ? await planHostMemory({
+        interactive,
+        keepHostMemory: opts.keepHostMemory,
+        clients: agents,
+        scope,
+        cwd: context.cwd,
+        homeDir: context.homeDir,
+      })
+    : { operations: [], summary: [] }
   const operations = [
     ctxpipeConfig,
     ...mcpOps,
     ...upgradeOps,
     ...memoryOps,
     ...hookOps,
-    ...codexHookApprovalOperations(hookOps),
+    ...hostMemory.operations,
+    ...(memoryEnabled
+      ? await planClaudeInstructionFiles({
+          interactive,
+          keep: opts.keepClaudeInstructionFiles,
+          clients: agents,
+          scope,
+          cwd: context.cwd,
+          homeDir: context.homeDir,
+        })
+      : []),
+    ...hookApprovalOperations(hookOps),
   ]
 
   assertCaptureScriptStaysInRepository(operations, context)
@@ -188,6 +220,7 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
       `Agents ${agentsLabel(agents, answers.mcp)}`,
       `MCP auth ${describeMcpAuth(mcpAuth)}`,
       `Memory ${memoryEnabled ? "enabled (Markdown .ai/memory + capture hooks)" : "disabled"}`,
+      ...hostMemory.summary,
     ],
     installsMcp: answers.mcp,
   })
@@ -277,7 +310,7 @@ export async function runMcpAdd(opts: McpAddRunOpts): Promise<void> {
     baseUrl: values.baseUrl,
     scope,
     auth: mcpAuth,
-    context: createOperationContext({ commandExists }),
+    context: createOperationContext({ commandExists: commandAnswers }),
   })
   // mcp add does not toggle memory; users opt-in through `ctxpipe memory init`.
 
@@ -298,14 +331,29 @@ export async function runMcpAdd(opts: McpAddRunOpts): Promise<void> {
 }
 
 export function runDoctor(opts: { json: boolean }): void {
+  const probes = CLIENTS.map(
+    (client) => [client, probeCommand(CLIENT_COMMANDS[client])] as const,
+  )
+  const clientNotes = Object.fromEntries(
+    probes
+      .filter(([, probe]) => probe === "no-answer")
+      .map(([client]) => [
+        client,
+        `The --version probe did not answer in ${PROBE_TIMEOUT_MS / 1_000} s.`,
+      ]),
+  ) as Partial<Record<Client, string>>
   const data = {
     version: packageVersion,
     node: process.version,
     cwd: process.cwd(),
     package: "ctxpipe",
     detectedClients: Object.fromEntries(
-      CLIENTS.map((client) => [client, commandExists(CLIENT_COMMANDS[client])]),
+      probes.map(([client, probe]) => [
+        client,
+        probe !== "missing" || installedWithoutCommand(client),
+      ]),
     ) as Record<Client, boolean>,
+    ...(Object.keys(clientNotes).length > 0 ? { clientNotes } : {}),
   }
 
   if (opts.json) {
@@ -363,7 +411,16 @@ export async function confirmAndApply({
 }: ConfirmAndApplyOpts): Promise<void> {
   // List and apply only what changes, so a re-run or a new repository shows no
   // cleanup of files that have nothing to clean.
-  const operations = planned.filter(operationChanges)
+  const operations = planned
+    .map((op) => withoutUnreadableJsonWrite(op, process.cwd()))
+    // Each step on one file that is not valid JSON names the same manual step.
+    .filter(
+      (op, index, all) =>
+        op.type !== "manual" ||
+        all.findIndex((other) => other.description === op.description) ===
+          index,
+    )
+    .filter(operationChanges)
   if (operations.length === 0) {
     writeResult(json, { status: "noop", operations: [] })
     return
@@ -413,16 +470,27 @@ export async function confirmAndApply({
   }
 
   const applied: ApplyOperationResult[] = []
+  // A task that throws leaves the spinner of `tasks` on, and the process does
+  // not end. So a failed step stops the later steps, and init throws after
+  // the spinner stops.
+  let failure: unknown
   await tasks(
     operations.map((op) => ({
       title: describeOperation(op),
       task: () => {
-        const result = applyOperation(op)
-        applied.push(result)
-        return describeAppliedItem(result)
+        if (failure !== undefined) return "Skipped: an earlier step failed"
+        try {
+          const result = applyOperation(op)
+          applied.push(result)
+          return describeAppliedItem(result)
+        } catch (error) {
+          failure = error
+          return `Failed: ${error instanceof Error ? error.message : String(error)}`
+        }
       },
     })),
   )
+  if (failure !== undefined) throw failure
   if (applied.some((item) => item.status === "manual")) {
     note(applied.map(describeAppliedItem).join("\n"), "Manual follow-up")
   }

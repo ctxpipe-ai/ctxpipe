@@ -1,6 +1,87 @@
 # ADR-031: GitHub pull-request scoped mirror
 
-**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29, 2026-12-13, 2026-12-22) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+
+## Revision (2026-12-22): a mirror file keeps the newest provider render
+
+Two syncs of one pull request or issue can overlap: each event of an item
+starts its own run. The write that lost the push race went to the semantic
+merge (ADR-047), and the merge model could then replace the file with any
+text, delete it, or leave conflict markers. Git's auto-merge could mix two
+renders, and a sync that wrote again on a moved tip could write an older
+render over a newer one. The sync still reported success. Decision of the
+CTO (2026-12-22): fix this for the pull request and issue mirrors only.
+
+- **Scope:** each connector mirror write with `mirror: { provider:
+  "github", gitUrl }`. Its paths are all under `github/`. A Workspace
+  sources write with provider `github` (a source cleanup with
+  `removedTargets`), other connectors, user writes, ingestion and host jobs
+  keep their current path.
+- **One whole file:** each path keeps the file on the tip or the incoming
+  render or delete, byte for byte. No model and no Git text merge change a
+  mirror file. The merge child keeps its lease and its backoff (ADR-047), so
+  a burst of writes still merges one at a time.
+- **Rule** (`domain/workspaces/github-mirror-order.ts`). B is the file at the
+  revision that the run read before it asked GitHub; in the merge child it is
+  the parent's revision. T is the file on the tip. The time of a file is its
+  front matter `updatedAt`. T has no time when its front matter does not
+  parse, or when it has the conflict label of a merge with no model answer
+  (`>>>>>>> ctxpipe write`). Other conflict markers are text that a person
+  wrote on GitHub.
+  1. A render equal to T, byte for byte, changes nothing. A delete of an
+     absent T changes nothing.
+  2. A delete (GitHub has no issue at that number) removes T when T equals B.
+     When another write changed T after B, the order is not known.
+  3. A render over an absent T: write it when B is absent too (a new item).
+     When B exists, another write removed the file (a deletion, a cleanup,
+     an unlink, a rename, a person): it stays removed.
+  4. T has no time: the incoming render replaces T when T equals B (this
+     repairs a damaged file). Else the order is not known.
+  5. T has a time and the incoming render has none: the write stops.
+  6. Both have a time: the newer one wins. On equal times, the incoming
+     render (a restamp of `sources`, a new renderer) replaces T only when T
+     equals B. Else T stays: it is a render of the same provider version.
+- **Stop:** when the order is not known, or a render with no time would
+  replace a file with a time, the write stops. Nothing changes, the write
+  job is `failed` with a reason that names the paths and the cause, the
+  merge lease is free at once, and the run fails. The next sync of the item
+  writes it again.
+- **Where:** the `prepare-commit` step of the mirror (also the write on a
+  moved tip after a no-op check; its acquire step is `acquire-revision-v3`,
+  because it also reads B) and the `prepare-merge-commit` step of the merge
+  child.
+- **Known limits:** one stopped path stops the whole write,
+  also the other items of a backfill page. A provider change that does not
+  move `updatedAt` keeps the tip render until the next event of the item.
+  Files that an earlier merge damaged stay until the next sync of their item.
+
+## Revision (2026-12-13): a bot comment keeps only its signal
+
+The mirror kept each bot comment in full, and ingest embeds all of it. In one
+public org, the bundle-size tables of one bot were 177 MB of the 193 MB of all
+pull request text. Decision of the CTO (2026-12-13,
+[CTX-2134](https://linear.app/ctxpipe/issue/CTX-2134)): summarize a bot
+comment. Do not skip it, and do not cut it to its first lines.
+
+- **Deterministic pass first:** it works on the structure of a comment, not on
+  the name of the bot. It keeps failures, large changes, findings and
+  releases. The other table rows become one count, and hidden markup and bot
+  help go. It calls no model, because a model that reads all of this text costs
+  more than its embedding.
+- **A model for the rest:** a comment that is still longer than 4,000 bytes
+  gets a summary of the fast model tier, from at most 16,000 bytes of input.
+  With no model, or when the call fails, the result of the first pass stays in
+  full. The model never stops the mirror.
+- **The mirror file is the cache:** `botSummaries` in the front matter holds
+  each summary by the hash of the full comment. The next sync reuses it when
+  the hash is the same. A sync never reads a summary back from the body,
+  because a person can write there. There is no table for it. Each Workspace
+  has its own mirror, so two Workspaces that link one repository each make the
+  summary one time.
+- **The original:** each shorter comment ends with a link to the comment on
+  GitHub. The text of a person never changes.
+- **Earlier mirrors:** a file gets the new form at the next sync of its pull
+  request. There is no backfill.
 
 ## Revision (2026-11-29): a repository rename moves the mirrors
 

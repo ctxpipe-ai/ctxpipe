@@ -300,9 +300,12 @@ describe("the Git error head of a failed root command", () => {
     const fields = ingestErrorFields(
       await failedFetch(`http://127.0.0.1:${port}`),
     )
-    expect(["Couldn't connect to server", "Connection refused"]).toContain(
-      fields.errorHead,
-    )
+    // curl 8.6 and later say "Could not connect to server" (Ubuntu 26.04's git).
+    expect([
+      "Couldn't connect to server",
+      "Could not connect to server",
+      "Connection refused",
+    ]).toContain(fields.errorHead)
   })
 
   it("adds nothing for a stderr with source text", () => {

@@ -27,7 +27,7 @@ export class ServicesConstruct extends Construct {
       securityGroups: [
         props.networking.appSecurityGroup,
         props.knowledgeStore.clientSecurityGroup,
-        ...(props.sandboxHost ? [props.sandboxHost.backendSecurityGroup] : []),
+        props.agentVault.clientSecurityGroup,
       ],
       cloudMapOptions: {
         name: "backend",
@@ -47,7 +47,7 @@ export class ServicesConstruct extends Construct {
       securityGroups: [
         props.networking.appSecurityGroup,
         props.knowledgeStore.clientSecurityGroup,
-        ...(props.sandboxHost ? [props.sandboxHost.workerSecurityGroup] : []),
+        props.agentVault.clientSecurityGroup,
       ],
       cloudMapOptions: {
         name: "worker",
@@ -78,7 +78,17 @@ export class ServicesConstruct extends Construct {
         cluster: props.networking.cluster,
         taskDefinition: props.tasks.codesearchTask,
         desiredCount: props.sizeProfile.services.codesearchDesiredCount,
-        minHealthyPercent: MIN_HEALTHY_PERCENT,
+        // A deploy stops the old task before it starts the new one. The
+        // jobs of a task run as job uids on the shared volume, and the next
+        // task frees those uids and gives their files back to root, so no
+        // job of the old task may still run (ADR-079). ECS can start the new
+        // task while the old one still stops: it waits for the volume lock,
+        // which the old codesearch holds until it has ended its jobs and
+        // exits. Codesearch is down for a short time at each deploy.
+        minHealthyPercent: 0,
+        maxHealthyPercent: 100,
+        // ECS refuses AZ rebalancing when maxHealthyPercent is 100 or less.
+        availabilityZoneRebalancing: ecs.AvailabilityZoneRebalancing.DISABLED,
         circuitBreaker: {
           rollback: true,
         },
@@ -91,6 +101,11 @@ export class ServicesConstruct extends Construct {
       },
     )
 
+    // codesearch starts before the backend and the worker, so that it
+    // accepts the tokens of their new key.
+    backendService.node.addDependency(codesearchService)
+    workerService.node.addDependency(codesearchService)
+
     if (props.migrateDependency) {
       backendService.node.addDependency(props.migrateDependency)
       workerService.node.addDependency(props.migrateDependency)
@@ -98,12 +113,15 @@ export class ServicesConstruct extends Construct {
       codesearchService.node.addDependency(props.migrateDependency)
     }
 
-    // The host signals CloudFormation once its TLS secret and chat image exist;
-    // tasks read that secret at start.
-    if (props.sandboxHost) {
-      backendService.node.addDependency(props.sandboxHost.autoScalingGroup)
-      workerService.node.addDependency(props.sandboxHost.autoScalingGroup)
-    }
+    // The brokers start the agent tasks. At a delete of the stack they go
+    // first, so that no broker starts a task after the cleanup.
+    for (const broker of [backendService, workerService])
+      broker.node.addDependency(
+        props.agentVault.service,
+        // It waits for the isolation of the agent subnet, so no agent task
+        // starts before that.
+        props.agentTasks.cleanup,
+      )
 
     if (props.codesearchEfsMountDependency) {
       codesearchService.node.addDependency(props.codesearchEfsMountDependency)

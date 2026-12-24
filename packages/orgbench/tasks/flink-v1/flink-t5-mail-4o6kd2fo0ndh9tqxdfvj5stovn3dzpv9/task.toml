@@ -1,0 +1,47 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "flink-v1"
+snapshot = "2026-09-15T00:00:00Z"
+family = "T5"
+split = "holdout"
+base_time = "2026-09-21T11:30:12Z"
+sources_needed = ["jira", "mail", "wiki"]
+answerable_at_t = true
+lexical_hook = false
+probe_hit = false
+unlinked_hops = 0
+repos = ["apache/flink"]
+gold_context = [
+  "confluence/FLINK/page--65145551/flip-607-migrate-flink-off-end-of-life-ok-http-keep-it-off-the-core-classpath--449282641.md",
+  "slack/channels/flink-dev--C538F125044/threads/2026/08/1787126390.000000/thread.md",
+  "slack/channels/flink-dev--C538F125044/threads/2026/09/1789390084.000000/thread.md",
+  "linear/teams/FLINK/issues/flink-38253--13626452.md",
+]
+gold_urls = [
+  "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=449282641",
+  "https://lists.apache.org/thread/srfmq8z2kfjpcbgvq1btcd48mnrry415",
+  "https://lists.apache.org/thread/3mfvlvc87kl4m1btc8pygz0db77qhg3b",
+  "https://issues.apache.org/jira/browse/FLINK-38253",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://lists.apache.org/thread/4o6kd2fo0ndh9tqxdfvj5stovn3dzpv9"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

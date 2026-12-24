@@ -1,0 +1,3 @@
+Ordering: wildcards are listed before users in the `@` autocomplete, since the footer shows at most 10 suggestions and they would otherwise be hidden in larger organizations. The web app shows them right after the current user. Only the two shortest matching wildcards are suggested, and `topic` and `channel` depend on the server feature level. Why is wildcard-mention autocomplete expected to work this way, and what earlier requirements and open concerns led to it?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

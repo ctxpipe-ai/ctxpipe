@@ -1,0 +1,178 @@
+{
+  "task": "gitlab-t5-omnibus-gitlab-i10262",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EPIC-16601",
+      "aliases": ["jira:EPIC-16601"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/ETOOLING-136",
+      "aliases": ["jira:ETOOLING-136"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/CNG/pull/3011",
+      "aliases": ["gh:CNG#3011"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/CNG/pull/3012",
+      "aliases": ["gh:CNG#3012"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The Ruby 3.4 epic tracks moving GitLab from Ruby 3.3 to 3.4, from getting the topic branch green through to releasing to Self-Managed, with a goal of no performance regression against Ruby 3.3 validated with GPT.",
+    "The epic notes the latest Ruby needs a few months to bake because precompiled native gems such as grpc lag behind, and that upgrading to 3.4 fixes a recurring YJIT GC-safety crash that the 3.3 line will never get.",
+    "The developer-tooling child item makes GDK and Caproni default to Ruby 3.4.10, adding 3.4.10 as a second .tool-versions entry first and requiring at least a one-week grace period before the default is flipped.",
+    "The same item lists the CNG ci_files/variables.yml Ruby version pins (3.3.12) as a separate row owned by Distribution, so the container-image side of the upgrade is tracked apart from the devkits.",
+    "A CNG merge request brings in the Ruby 3.4 and 4.0 thread-memory-allocations patches already used in Omnibus and build images, so Ruby 3.4 can be tested from the main GitLab pipelines.",
+    "A second, draft CNG merge request related to the same epic also adds the 3.4 and 4.0 patches and touches the Ruby Dockerfiles and ci_files/variables.yml, showing the image-side work was split across attempts."
+  ],
+  "reference": "The follow-up is part of the Ruby 3.4 epic (linear/teams/EPIC/issues/epic-16601--161209479.md), which tracks moving from Ruby 3.3 to 3.4 with a no-performance-regression goal validated with GPT, notes that native gems like grpc need time to catch up, and cites the YJIT GC-safety crash fixed by 3.4. The developer-tooling child (linear/teams/ETOOLING/issues/etooling-136--202461979.md) covers making GDK and Caproni default to Ruby 3.4.10 with 3.4.10 as a second .tool-versions entry and a one-week grace period, and it lists CNG's ci_files/variables.yml Ruby pins as Distribution's row. On the CNG side, one merge request (github/pulls/gitlab-org/CNG/3011--505193255.md) adds the Ruby 3.4 and 4.0 thread-memory-allocations patches already used in Omnibus and build images so 3.4 can be tested from GitLab pipelines. An earlier draft (github/pulls/gitlab-org/CNG/3012--505230927.md) also adds the patches and touches the Ruby Dockerfiles and ci_files/variables.yml.",
+  "calibration": {
+    "gold": "The follow-up is part of the Ruby 3.4 epic (linear/teams/EPIC/issues/epic-16601--161209479.md), which tracks moving from Ruby 3.3 to 3.4 with a no-performance-regression goal validated with GPT, notes that native gems like grpc need time to catch up, and cites the YJIT GC-safety crash fixed by 3.4. The developer-tooling child (linear/teams/ETOOLING/issues/etooling-136--202461979.md) covers making GDK and Caproni default to Ruby 3.4.10 with 3.4.10 as a second .tool-versions entry and a one-week grace period, and it lists CNG's ci_files/variables.yml Ruby pins as Distribution's row. On the CNG side, one merge request (github/pulls/gitlab-org/CNG/3011--505193255.md) adds the Ruby 3.4 and 4.0 thread-memory-allocations patches already used in Omnibus and build images so 3.4 can be tested from GitLab pipelines. An earlier draft (github/pulls/gitlab-org/CNG/3012--505230927.md) also adds the patches and touches the Ruby Dockerfiles and ci_files/variables.yml.\n\n- The Ruby 3.4 epic tracks moving GitLab from Ruby 3.3 to 3.4, from getting the topic branch green through to releasing to Self-Managed, with a goal of no performance regression against Ruby 3.3 validated with GPT.\n- The epic notes the latest Ruby needs a few months to bake because precompiled native gems such as grpc lag behind, and that upgrading to 3.4 fixes a recurring YJIT GC-safety crash that the 3.3 line will never get.\n- The developer-tooling child item makes GDK and Caproni default to Ruby 3.4.10, adding 3.4.10 as a second .tool-versions entry first and requiring at least a one-week grace period before the default is flipped.\n- The same item lists the CNG ci_files/variables.yml Ruby version pins (3.3.12) as a separate row owned by Distribution, so the container-image side of the upgrade is tracked apart from the devkits.\n- A CNG merge request brings in the Ruby 3.4 and 4.0 thread-memory-allocations patches already used in Omnibus and build images, so Ruby 3.4 can be tested from the main GitLab pipelines.\n- A second, draft CNG merge request related to the same epic also adds the 3.4 and 4.0 patches and touches the Ruby Dockerfiles and ci_files/variables.yml, showing the image-side work was split across attempts.\n\nSources: https://jira.gitlab-twin.example/browse/EPIC-16601, https://jira.gitlab-twin.example/browse/ETOOLING-136, https://github.com/gitlab-org/CNG/pull/3011, https://github.com/gitlab-org/CNG/pull/3012",
+    "dump": "across adding against already apart attempts because before behind branch brings build caproni catch child ci_files cites container-image covers crash default developer-tooling devkits distribution dockerfiles draft earlier entry epic-16601--161209479 etooling etooling-136--202461979 first fixed fixes flipped follow-up gc-safety getting github gitlab gitlab-org grace green image-side images issues latest least linear lists makes making merge months moving native needs never no-performance-regression notes omnibus one-week owned patches performance period pipelines precompiled pulls recurring regression related releasing request requiring second self-managed separate showing split teams tested thread-memory-allocations through tool-versions topic touches tracked tracks upgrade upgrading validated variables version which\n\nhttps://jira.gitlab-twin.example/browse/EPIC-16601\nhttps://jira.gitlab-twin.example/browse/ETOOLING-136\nhttps://github.com/gitlab-org/CNG/pull/3011\nhttps://github.com/gitlab-org/CNG/pull/3012\nhttps://github.com/gitlab-org/omnibus-gitlab/pull/9676\nhttps://jira.gitlab-twin.example/browse/GITLAB-596973\nhttps://github.com/gitlab-org/CNG/pull/3025"
+  }
+}

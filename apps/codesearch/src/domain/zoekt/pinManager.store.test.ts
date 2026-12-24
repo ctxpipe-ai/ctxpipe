@@ -230,7 +230,7 @@ describe("fetch on pin", () => {
   it("refuses a manifest that names a file of another name", async () => {
     const { repo } = repoOf("repo_foreign", 34)
     await putObject(
-      `prod/v1/${ORG}/repo_foreign/default/zoekt/manifest.json`,
+      `prod/v2/${ORG}/repo_foreign/default/zoekt/manifest.json`,
       JSON.stringify({
         gen: "g1",
         files: [

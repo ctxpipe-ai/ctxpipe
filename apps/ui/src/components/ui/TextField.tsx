@@ -5,7 +5,6 @@ import type {
   ValidationResult,
 } from "react-aria-components"
 import { TextField as AriaTextField, TextArea } from "react-aria-components"
-import { tv } from "tailwind-variants"
 
 import {
   Description,
@@ -15,6 +14,7 @@ import {
   Label,
 } from "@/components/ui/Field"
 import { composeTailwindRenderProps, focusRing } from "@/lib/react-aria-utils"
+import { tv } from "@/lib/utils"
 
 const inputStyles = tv({
   extend: focusRing,
@@ -52,7 +52,7 @@ export function TextField({
       {...props}
       className={composeTailwindRenderProps(
         props.className,
-        "flex flex-col gap-1 font-sans",
+        "flex flex-col gap-pair font-sans",
       )}
     >
       {label && <Label>{label}</Label>}

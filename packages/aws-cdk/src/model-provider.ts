@@ -5,8 +5,13 @@ import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import type { Construct } from "constructs"
 
 import {
+  BEDROCK_DEFAULT_FAST_MODEL,
   bedrockPlaneEmbeddingModel,
   bedrockProfileGeography,
+  isOpenRouterUrl,
+  JEV_PROVIDER,
+  knowledgePlaneSettingsProblem,
+  OPENROUTER_PROVIDER_SLUG,
 } from "./internal/knowledge-plane-settings"
 import type {
   CtxPipeDecisionModelProps,
@@ -37,6 +42,8 @@ export interface ResolvedModelProviderConfig {
   readonly highModel: string
   readonly embeddingModel?: string
   readonly visionModel?: string
+  /** Value for MODEL_PROVIDER_ALLOWLIST (OpenRouter provider slugs). */
+  readonly providerAllowlist?: string
   readonly consumerApiKey?: cdk.SecretValue
   readonly consumerApiKeyBinding?: ModelProviderSecretBinding
   readonly taskRolePolicy?: iam.PolicyStatement
@@ -129,6 +136,11 @@ function addDeployTimeEmbeddingModel(scope: Construct, region: string): string {
 }
 
 export function validateModelProvider(props: CtxPipeModelProviderProps): void {
+  // An app in JavaScript can omit it: no provider is the default.
+  if (!props)
+    throw new Error(
+      "CtxPipe requires modelProvider: an openai-like provider (baseUrl, apiKey, models.fast) or bedrock",
+    )
   if (isBedrockProvider(props)) {
     const embedding = props.models?.embedding?.trim()
     if (
@@ -148,10 +160,32 @@ export function validateModelProvider(props: CtxPipeModelProviderProps): void {
     throw new Error("OpenAI-like modelProvider requires baseUrl")
   }
 
-  const fast = props.models.fast?.trim()
+  // An app in JavaScript can omit `models`: no tier model is the default.
+  const fast = props.models?.fast?.trim()
   if (!fast) {
     throw new Error(
       "OpenAI-like modelProvider requires models.fast (non-empty model ID)",
+    )
+  }
+
+  // The backend does not start with such an allowlist. An empty list is a
+  // mistake: it must not remove the filter with no error.
+  const allowlist = props.providerAllowlist
+  if (allowlist === undefined) return
+  if (allowlist.length === 0) {
+    throw new Error(
+      "modelProvider.providerAllowlist must hold at least one OpenRouter provider; omit it to allow each provider",
+    )
+  }
+  const badSlug = allowlist.find((slug) => !OPENROUTER_PROVIDER_SLUG.test(slug))
+  if (badSlug !== undefined) {
+    throw new Error(
+      `modelProvider.providerAllowlist must hold OpenRouter provider slugs, for example "google-vertex"; got ${JSON.stringify(badSlug)}`,
+    )
+  }
+  if (!isOpenRouterUrl(props.baseUrl)) {
+    throw new Error(
+      `modelProvider.providerAllowlist filters OpenRouter providers, so it needs a baseUrl on openrouter.ai; got ${JSON.stringify(props.baseUrl)}`,
     )
   }
 }
@@ -174,7 +208,7 @@ export function resolveModelProvider(
       ...props.models,
       // A model that a new AWS account can call. The construct sets no
       // vision model: the backend picks it (`bedrockVisionModel`).
-      fast: props.models?.fast?.trim() || "openai.gpt-oss-120b-1:0",
+      fast: props.models?.fast?.trim() || BEDROCK_DEFAULT_FAST_MODEL,
     })
 
     return {
@@ -206,6 +240,7 @@ export function resolveModelProvider(
     highModel: tiers.high,
     embeddingModel,
     visionModel: props.models.vision?.trim() || undefined,
+    providerAllowlist: props.providerAllowlist?.join(","),
     consumerApiKey: props.apiKey,
   }
 }
@@ -252,6 +287,10 @@ export function buildModelContainerConfig(
     environment.MODEL_EMBEDDING_NAME = resolved.embeddingModel
   }
 
+  if (resolved.providerAllowlist) {
+    environment.MODEL_PROVIDER_ALLOWLIST = resolved.providerAllowlist
+  }
+
   const secrets: Record<string, ecs.Secret> = {}
 
   if (resolved.kind === "openai-like" && resolved.consumerApiKeyBinding) {
@@ -272,4 +311,39 @@ export function buildModelContainerConfig(
   }
 
   return { environment, secrets }
+}
+
+/**
+ * Throws when the model settings in `config` cannot serve the knowledge
+ * plane. Such a stack deploys with no error, but no Workspace becomes ready.
+ */
+export function checkKnowledgePlaneSettings(
+  config: ModelContainerConfig,
+): void {
+  // A value that the containers get at deploy (a secret or a token): set,
+  // and not on OpenRouter. A base URL that the app makes, for example of a
+  // model gateway, is not `openrouter.ai`.
+  const DEPLOY_TIME_VALUE = "https://deploy-time.invalid/"
+  // The props to change for each problem.
+  const fixes: Record<
+    NonNullable<ReturnType<typeof knowledgePlaneSettingsProblem>>,
+    string
+  > = {
+    "no-provider": "set modelProvider",
+    "unsupported-provider": "use an openai-like or a bedrock modelProvider",
+    "bad-url": "set modelProvider.baseUrl to a URL",
+    "no-api-key": "set modelProvider.apiKey",
+    "no-region": "set modelProvider.region",
+    "no-decision-model": `set decisionModel. Only a modelProvider with a baseUrl on openrouter.ai can omit it (then the decision model is Jev on OpenRouter); Bedrock and another base URL have no decision model`,
+    "allowlist-without-jev": `add "${JEV_PROVIDER}" (the OpenRouter provider of Jev) to modelProvider.providerAllowlist, or set a decisionModel that is not Jev (another provider or model)`,
+  }
+  const env: Record<string, string> = {}
+  for (const [name, value] of Object.entries(config.environment))
+    env[name] = cdk.Token.isUnresolved(value) ? DEPLOY_TIME_VALUE : value
+  for (const name of Object.keys(config.secrets)) env[name] = DEPLOY_TIME_VALUE
+  const problem = knowledgePlaneSettingsProblem(env)
+  if (problem)
+    throw new Error(
+      `The model settings cannot serve the knowledge plane (${problem}): ${fixes[problem]}.`,
+    )
 }

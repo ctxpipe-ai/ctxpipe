@@ -1,0 +1,3 @@
+When a `SourceReaderBase` has a `RateLimiterStrategy`, the task thread uses a whole core while it waits for a permit. While the permit is pending, `pollNext` returns `MORE_AVAILABLE` without emitting anything, and `isAvailable()` doesn't take the permit into account, so the mailbox loop calls `pollNext` again at once. Why was the rate limiting in `SourceReaderBase` built this way, and what earlier decisions led to it?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

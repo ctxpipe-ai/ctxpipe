@@ -34,8 +34,6 @@ docker compose --profile infra up -d --wait postgres clickhouse infra-host-ports
 # 2. Dependencies
 ########################################################
 pnpm install --prefer-offline
-# Generated at build time and gitignored; @ctxpipe/aws-cdk tests import it.
-pnpm --filter @ctxpipe/aws-cdk stamp-image-tag >/dev/null
 
 # Zoekt for host-mode codesearch (scripts/codesearch-host-dev.sh). The codesearch
 # Docker image cannot build here: container egress is TLS-intercepted by the sandbox proxy.

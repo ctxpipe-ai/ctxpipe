@@ -7,13 +7,11 @@ import { isObject } from "../mcp/json.js"
 import type {
   Operation,
   OperationContext,
-  WriteJsonOperation,
   WriteTextOperation,
 } from "../mcp/mcp-operations.js"
 import { createOperationContext } from "../mcp/mcp-operations.js"
 import { relativePath } from "../mcp/paths.js"
 import { trustedCommand, trustedPath } from "../system.js"
-import { CODEX_HOOKS_MARKER_START } from "./hooks.js"
 import { LESSONS_SEED, MEMORY_README_SEED } from "./seed.js"
 
 /** Legacy AgentMemory / ConKeeper guidance that must not survive re-init. */
@@ -54,15 +52,9 @@ function isLegacyMemoryDoc(text: string): boolean {
   return score >= 2
 }
 
-/**
- * A `[mcp_servers.ctxpipe-memory]` table from `codex mcp add`, to the next
- * table header or to the start of the managed capture-hook block. The repair
- * writes that block before it removes the table, so the strip must keep it.
- */
-const LEGACY_CODEX_MEMORY_TABLE = new RegExp(
-  String.raw`^[ \t]*\[(?:mcp_servers|mcp\.servers)\.ctxpipe-memory\][^\n]*(?:\n(?![ \t]*\[|${CODEX_HOOKS_MARKER_START})[^\n]*)*`,
-  "gm",
-)
+/** A `[mcp_servers.ctxpipe-memory]` table from `codex mcp add`, to the next table header. */
+const LEGACY_CODEX_MEMORY_TABLE =
+  /^[ \t]*\[(?:mcp_servers|mcp\.servers)\.ctxpipe-memory\][^\n]*(?:\n(?![ \t]*\[)[^\n]*)*/gm
 
 /** Strip retired local-memory MCP tables from Codex config.toml. */
 function stripLegacyCodexMemoryToml(existing: string): string {
@@ -122,7 +114,14 @@ function stripLegacyMemoryMcp(
   const next = { ...existing }
   for (const key of ["mcpServers", "servers", "mcp"] as const) {
     if (isObject(next[key])) {
-      next[key] = stripServerMap(next[key] as Record<string, unknown>)
+      const servers = next[key] as Record<string, unknown>
+      const kept = stripServerMap(servers)
+      // A server table that held only the memory MCP goes too.
+      if (Object.keys(kept).length === 0 && Object.keys(servers).length > 0) {
+        delete next[key]
+      } else {
+        next[key] = kept
+      }
     }
   }
   if ("memory" in next) {
@@ -131,11 +130,16 @@ function stripLegacyMemoryMcp(
   return next
 }
 
-function stripMcpJsonOperation(
+/**
+ * Strips the memory MCP. A file that held only it is then removed, but only
+ * when it is still empty as the removal runs: another step of the same run
+ * can have added a server. Not the config file of init.
+ */
+function stripMcpJsonOperations(
   path: string,
   context: OperationContext,
-): WriteJsonOperation {
-  return {
+): Operation[] {
+  const strip: Operation = {
     type: "write-json",
     path,
     description: `remove legacy ctxpipe-memory MCP from ${relativePath(path, context.cwd)}`,
@@ -143,6 +147,21 @@ function stripMcpJsonOperation(
       return stripLegacyMemoryMcp(existing)
     },
   }
+  const existing = readJsonObject(path)
+  const onlyMemoryMcp =
+    path !== resolve(context.cwd, ".ctxpipe", "config.json") &&
+    Object.keys(existing).length > 0 &&
+    Object.keys(stripLegacyMemoryMcp(existing)).length === 0
+  if (!onlyMemoryMcp) return [strip]
+  return [
+    strip,
+    {
+      type: "remove-path",
+      path,
+      description: `remove ${relativePath(path, context.cwd)}, which held only the legacy ctxpipe-memory MCP`,
+      onlyIf: () => Object.keys(readJsonObject(path)).length === 0,
+    },
+  ]
 }
 
 function isLegacyMemoryHookCommand(cmd: string): boolean {
@@ -320,7 +339,7 @@ export function buildMemoryUpgradeOperations({
 
   // MCP / config cleanup — only touch files that already exist (do not create empties).
   for (const { path } of mcpFiles) {
-    if (existsSync(path)) ops.push(stripMcpJsonOperation(path, context))
+    if (existsSync(path)) ops.push(...stripMcpJsonOperations(path, context))
   }
 
   // Codex TOML (user + repo): strip ctxpipe-memory MCP tables from `codex mcp add`.

@@ -582,9 +582,7 @@ describe("the model clients", () => {
       messages: [{ role: "user", content: text }],
       stream: false,
     })
-    await embedTexts([
-      { text, documentTitle: text, chunkIndex: 0, chunkCount: 1 },
-    ])
+    await embedTexts([{ text, documentTitle: text }])
     await embedQuery(text)
     await decideNoul(
       [text],
@@ -678,13 +676,11 @@ describe("the model clients", () => {
     const question = `${"é".repeat(4_076)} ${token}`
     expect(Buffer.byteLength(question)).toBe(8_193)
     await embedQuery(question)
-    // The text of a chunk has its context line first: "T (part 1 of 1)" and
-    // a blank line, 17 bytes. The chunk text is 8,193 bytes too.
-    const chunk = `${"é".repeat(4_067)}a ${token}`
-    expect(Buffer.byteLength(`T (part 1 of 1)\n\n${chunk}`)).toBe(8_193)
-    await embedTexts([
-      { text: chunk, documentTitle: "T", chunkIndex: 0, chunkCount: 1 },
-    ])
+    // The text of a chunk has its context line first: "T" and a blank
+    // line, 3 bytes. The chunk text is 8,193 bytes too.
+    const chunk = `${"é".repeat(4_074)}a ${token}`
+    expect(Buffer.byteLength(`T\n\n${chunk}`)).toBe(8_193)
+    await embedTexts([{ text: chunk, documentTitle: "T" }])
     expect(sent).toHaveLength(2)
     for (const body of sent) expect(body).not.toContain(token.slice(0, -1))
   })
@@ -695,8 +691,6 @@ describe("the model clients", () => {
     const chunk = (secret: string) => ({
       text: `token ${secret}`,
       documentTitle: "Setup",
-      chunkIndex: 0,
-      chunkCount: 1,
     })
     const [first, second] = await scrubForModel([
       chunk(`ghp_${random(36)}`),

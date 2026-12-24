@@ -52,7 +52,7 @@ import {
 } from "./WorkspaceRecentCommits"
 
 export const sectionHeadingClassName =
-  "text-xs font-medium uppercase tracking-normal text-teal-400"
+  "type-meta font-medium uppercase tracking-normal text-teal-400"
 
 /** The activity scope of every workspace. A workspace slug cannot have `*`. */
 export const ALL_WORKSPACES = "*"
@@ -177,7 +177,7 @@ export function WorkspaceActivity(props: {
     return (
       <section>
         {activityHeader}
-        <div className="mt-3">
+        <div className="mt-related">
           <WorkspaceActivityError
             orgSlug={props.orgSlug}
             cause={query.isError ? "request" : "github"}
@@ -212,7 +212,7 @@ export function WorkspaceActivity(props: {
     <>
       <section>
         {activityHeader}
-        <div className="mt-3">
+        <div className="mt-related">
           <WorkspaceActivityHeatmap
             days={data.days}
             selectedDate={search.day ?? null}
@@ -221,7 +221,7 @@ export function WorkspaceActivity(props: {
             }}
           />
           {pendingWorkspaces.length > 0 ? (
-            <p className="mt-2 text-xs text-muted-foreground">
+            <p className="mt-pair type-meta text-muted-foreground">
               Activity for {pendingWorkspaces.length}{" "}
               {pendingWorkspaces.length === 1 ? "workspace" : "workspaces"} is
               still loading:{" "}
@@ -260,7 +260,7 @@ export function WorkspaceActivity(props: {
             ) : null}
           </div>
         </div>
-        <div className="mt-3">
+        <div className="mt-related">
           {listLoading ? (
             <WorkspaceRecentCommitsSkeleton />
           ) : listQuery.isError ? (
@@ -279,7 +279,7 @@ export function WorkspaceActivity(props: {
                 emptyText={emptyText}
               />
               {listQuery.hasNextPage ? (
-                <div className="mt-2 flex items-center gap-3 pl-6">
+                <div className="mt-pair flex items-center gap-3 pl-6">
                   <Button
                     variant="quiet"
                     size="sm"
@@ -294,7 +294,7 @@ export function WorkspaceActivity(props: {
                     Load more
                   </Button>
                   {listQuery.isFetchNextPageError ? (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="type-meta text-muted-foreground">
                       Could not load more commits. Try again.
                     </p>
                   ) : null}
@@ -645,13 +645,13 @@ function WorkspaceActivityLoading(props: {
     <>
       <section>
         {props.header}
-        <div className="mt-3">
+        <div className="mt-related">
           <WorkspaceActivityHeatmapSkeleton />
         </div>
       </section>
       <section>
         <p className={sectionHeadingClassName}>Recent</p>
-        <div className="mt-3">
+        <div className="mt-related">
           {props.recentEmpty ? (
             <WorkspaceRecentCommits commits={[]} />
           ) : (

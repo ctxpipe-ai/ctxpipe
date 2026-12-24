@@ -1,0 +1,3 @@
+The XML-to-VARIANT mapping stores attributes as `@name` fields, text as `$`, repeated child elements as arrays, and uses `#` to record the document order. Calls on the same input share the read document, like `JSON_VALUE` and `JSON_QUERY`, so that `SELECT PARSE_XML(x)['a'], PARSE_XML(x, TRUE), TRY_PARSE_XML(x)` reads the document once. Why is the mapping designed this way, and what earlier decisions or fixes shaped the shared document read?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

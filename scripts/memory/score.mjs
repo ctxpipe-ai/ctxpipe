@@ -10,6 +10,7 @@
 // Usage:
 //   node scripts/memory/score.mjs [--since YYYY-MM-DD] [--until YYYY-MM-DD]
 //     [--projects DIR]... [--cwd REGEX] [--repo DIR] [--labels FILE]
+//     [--replay FILE]
 //
 //   --projects  Claude Code projects folder (default: ~/.claude/projects).
 //   --cwd       Regex for the session working folder (default: this repo,
@@ -20,15 +21,22 @@
 //   --labels    JSONL of {"candidateId", "useful": true|false, "reason"?}
 //               hand labels; adds the classifier precision and the count of
 //               each reason.
+//   --replay    JSONL of {"text", "from": "person"|"agent", "rule"?: true}
+//               prompts; replays each one through the capture code of this
+//               checkout and adds its precision and recall. Run the script
+//               with bun for this option: it imports TypeScript.
 
+import { createHash } from "node:crypto"
 import {
   createReadStream,
   existsSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
 } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
@@ -56,6 +64,7 @@ function parseArgs(argv) {
     cwd: "",
     repo: resolve(dirname(fileURLToPath(import.meta.url)), "../.."),
     labels: "",
+    replay: "",
   }
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, "")
@@ -415,7 +424,20 @@ function captureQuality(args) {
         new Set(lifecycle[k] ?? []),
       ]),
     )
-    for (const c of readJsonLines(join(events, "candidates.jsonl"))) {
+    // A personal candidate is only in the private inbox (ADR-024).
+    // The path follows `privateInbox` in packages/cli/src/memory/judge.ts.
+    const inbox = join(
+      homedir(),
+      ".cache/ctxpipe/capture",
+      createHash("sha256").update(events).digest("hex").slice(0, 16),
+      "personal.jsonl",
+    )
+    for (const c of [
+      ...readJsonLines(join(events, "candidates.jsonl")).filter(
+        (c) => c.kind !== "personal",
+      ),
+      ...(existsSync(inbox) ? readJsonLines(inbox) : []),
+    ]) {
       if (!args.inWindow(String(c.createdAt ?? ""))) continue
       c.state =
         ["promoted", "dismissed", "surfaced"].find((k) =>
@@ -467,14 +489,69 @@ function captureQuality(args) {
   return result
 }
 
-// Tokens of the text that each session loads before any work: the AGENTS.md memory section and the memory skill
-// descriptions.
+// Replay each prompt as a hook event, each in a new folder so that no
+// candidate hides another, and count what capture keeps.
+async function replayCapture(file) {
+  if (!process.versions.bun) throw new Error("--replay needs bun")
+  const { observeCapture } = await import(
+    fileURLToPath(
+      new URL("../../packages/cli/src/memory/capture.ts", import.meta.url),
+    )
+  )
+  const root = mkdtempSync(join(tmpdir(), "memory-replay-"))
+  // Capture writes the events and the personal candidates under the home
+  // folder: the replay uses its own, so it leaves the person's inbox as it is.
+  const home = process.env.HOME
+  process.env.HOME = join(root, "home")
+  let prompts
+  try {
+    prompts = readJsonLines(file).map((p, i) => ({
+      ...p,
+      kept: observeCapture({
+        host: "claude",
+        eventType: "UserPromptSubmit",
+        cwd: join(root, String(i)),
+        payload: { prompt: p.text },
+      }).wrote,
+    }))
+  } finally {
+    process.env.HOME = home
+    rmSync(root, { recursive: true, force: true })
+  }
+  const person = prompts.filter((p) => p.from === "person")
+  const agent = prompts.filter((p) => p.from === "agent")
+  const rules = person.filter((p) => p.rule === true)
+  const kept = prompts.filter((p) => p.kept)
+  const keptRules = rules.filter((p) => p.kept).length
+  return {
+    prompts: prompts.length,
+    kept: kept.length,
+    precision: share(keptRules, kept.length),
+    person: {
+      prompts: person.length,
+      rules: rules.length,
+      kept: person.filter((p) => p.kept).length,
+      keptRules,
+      recall: share(keptRules, rules.length),
+    },
+    agent: { prompts: agent.length, kept: agent.filter((p) => p.kept).length },
+  }
+}
+
+// Tokens of the text that each session loads before any work: the AGENTS.md memory section that memory init writes
+// (or the hand-written "Local agent memory" section of an older setup) and the memory skill descriptions.
 function alwaysLoaded(repo) {
   const agents = existsSync(join(repo, "AGENTS.md"))
     ? readFileSync(join(repo, "AGENTS.md"), "utf8")
     : ""
   const section =
-    agents.match(/## Local agent memory[\s\S]*?(?=\n## )/)?.[0] ?? ""
+    // CLI 0.5.x and older fenced the section with HTML comments.
+    agents.match(
+      /<!-- BEGIN ctxpipe-memory-capture -->[\s\S]*?<!-- END ctxpipe-memory-capture -->/,
+    )?.[0] ??
+    agents.match(/^## Local memory \(ctxpipe\)\n+(?:[^\n#][^\n]*\n?)*/m)?.[0] ??
+    agents.match(/## Local agent memory[\s\S]*?(?=\n## |$)/)?.[0] ??
+    ""
   const skillsDir = join(repo, ".agents/skills")
   const skillDescriptions = safeReaddir(skillsDir)
     .filter((n) => MEMORY_SKILL.test(n))
@@ -628,7 +705,10 @@ async function main() {
       sessions,
       loaded.agentsMemorySectionTokens + loaded.memorySkillDescriptionTokens,
     ),
-    capture: captureQuality(args),
+    capture: {
+      ...captureQuality(args),
+      ...(args.replay && { replay: await replayCapture(args.replay) }),
+    },
   }
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
 }

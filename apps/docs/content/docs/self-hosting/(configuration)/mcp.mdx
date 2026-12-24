@@ -1,7 +1,12 @@
 ---
 title: MCP
 description: Connect MCP clients to a self-hosted ctxpipe origin. Then diagnose routing and OAuth with ctxpipe doctor mcp and the MCP Inspector.
+next: "/docs/mcp/mcp-docs"
 ---
+
+To install a client, use [Connect your agent](/docs/mcp/mcp-docs).
+To test an existing server, start with [discovery](#diagnose-discovery).
+Then [check authorization](#authenticated-checks-with-the-mcp-inspector).
 
 Self-hosted ctxpipe exposes the same organization-scoped Streamable HTTP endpoint as
 hosted ctxpipe:
@@ -11,8 +16,9 @@ hosted ctxpipe:
 ```
 
 Every client uses this one URL. During authorization, the user chooses the
-organizations that the client can read. Each tool call names one organization in
-the `org` argument. The server accepts the old `?orgSlug=` parameter and ignores
+organizations that the client can read. Each tool call reads one organization,
+named in the `org` argument. When the client reads only one organization, a
+call can leave out `org`. The server accepts the old `?orgSlug=` parameter and ignores
 it.
 
 `AUTH_BASE_URL` must be the public origin clients use, including TLS. Client

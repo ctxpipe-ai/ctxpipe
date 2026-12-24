@@ -1,0 +1,101 @@
+{
+  "task": "flink-t5-pulls-flink-connector-kafka-334",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406619238",
+      "aliases": [
+        "wiki:406619238",
+        "wiki-title:FLIP-562: Topic integrity checks in Kafka Connector"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/cvt4jh3bp4cs0zn22fjq28y2csslxvx7",
+      "aliases": [
+        "mail:cvt4jh3bp4cs0zn22fjq28y2csslxvx7",
+        "mail:xqvg636cdv2f8ychkkq9phzc4tozdozv",
+        "mail:w69nrvd16kw1jltz4hbhl2on4xth5zfz",
+        "mail:vys4wkssloyw4qf7v82yqlssyjlw8xv7",
+        "mail:221b3rq67khp1mllkjkbr6gdrw9ng9h8",
+        "mail:ltc41g5ttp1dshkkj2sxtw8zd5l5409c",
+        "mail:f7tob44rynnl5m6mocpord6hswbngofd",
+        "mail:6m6db0mj2bo6b6jnpxwktlcfkfs5nh3f",
+        "mail:h8k9nlzbhtdxc6dsj43hrxfxmdxpttrb",
+        "mail:cbgnz047wgxqflovhv06jd2y6vz011r9",
+        "mail-ts:1768477064000000"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/oh5wht63vyghhpv96fy9mc8ykz7l6x7y",
+      "aliases": [
+        "mail:oh5wht63vyghhpv96fy9mc8ykz7l6x7y",
+        "mail:dq8vsr1cnvyr0ptjdxrwg27qbzpm1pk1",
+        "mail:5y6943locz7f03wmg0bl9ch3xf89t979",
+        "mail:8pb9981vxngxkmll5rknttvylfckmpv8",
+        "mail:xyy68c5fjhnxcqdpb5yxnv6j8o6m8gz8",
+        "mail:g5llcjzqj94vjqjc6795qjbhn6m36h0q",
+        "mail:5jd27g3t43x65ozng53rzh4kmvkw5581",
+        "mail-ts:1782409216000000"
+      ]
+    },
+    {
+      "ref": "https://github.com/apache/flink-connector-kafka/pull/287",
+      "aliases": ["gh:flink-connector-kafka#287"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The motivation was that when a Kafka source topic is deleted or recreated, the Flink job silently adapts. The Kafka client has no topicId-based communication, so recreation cannot be told apart from the old topic by name.",
+    "The design is an opt-in \"strict mode\", so the responsibility model between user and job does not change. A mismatch is meant to produce a global failure.",
+    "In the discussion, Rui Fan questioned making users pass topic ids manually. He suggested the source fetch them automatically, so an option like topic-integrity-check.enabled would suffice. The proposal bases the check on periodic metadata fetching (partition discovery).",
+    "The FLIP vote was opened on 2026-06-25 and closed on 2026-07-12. It was accepted with 4 binding +1 votes (Rui Fan, Roman Khachatryan, Yanquan Lv, Sergey Nuyanzin) and 1 non-binding +1, and the author then moved on to implementation.",
+    "The first part, the static KafkaSource implementation (a sub-task of the parent feature issue), was merged on 2026-09-03. It added TopicIntegrityException, a topic integrity provider and topic metadata classes, enumerator state changes and subscriber changes. This second part extends the check to the table and dynamic sources."
+  ],
+  "reference": "The FLIP page (confluence/FLINK/page--65145551/flip-562-topic-integrity-checks-in-kafka-connector--406619238.md) explains the motivation. Deleted or recreated source topics are silently tolerated, and the Kafka client has no topicId support. A strict mode that fails globally on mismatch is proposed without changing the user/job responsibility model. In the discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/01/1768477064.000000/thread.md), Rui Fan asked why users should pass topic ids manually and suggested a simple enable option so the source fetches ids itself. The check runs over periodic metadata fetching. The vote thread (slack/channels/flink-dev--C538F125044/threads/2026/06/1782409216.000000/thread.md) shows the FLIP accepted with 4 binding +1 votes and 1 non-binding +1, closed on 2026-07-12, followed by implementation. The first part (github/pulls/apache/flink-connector-kafka/287--4039727670.md) implemented the check for the static KafkaSource and was merged on 2026-09-03. It added TopicIntegrityException and the metadata provider classes. This change then adds the opt-in table option (false by default) and fixes the dynamic source so tracked topic ids survive metadata changes.",
+  "calibration": {
+    "gold": "The FLIP page (confluence/FLINK/page--65145551/flip-562-topic-integrity-checks-in-kafka-connector--406619238.md) explains the motivation. Deleted or recreated source topics are silently tolerated, and the Kafka client has no topicId support. A strict mode that fails globally on mismatch is proposed without changing the user/job responsibility model. In the discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/01/1768477064.000000/thread.md), Rui Fan asked why users should pass topic ids manually and suggested a simple enable option so the source fetches ids itself. The check runs over periodic metadata fetching. The vote thread (slack/channels/flink-dev--C538F125044/threads/2026/06/1782409216.000000/thread.md) shows the FLIP accepted with 4 binding +1 votes and 1 non-binding +1, closed on 2026-07-12, followed by implementation. The first part (github/pulls/apache/flink-connector-kafka/287--4039727670.md) implemented the check for the static KafkaSource and was merged on 2026-09-03. It added TopicIntegrityException and the metadata provider classes. This change then adds the opt-in table option (false by default) and fixes the dynamic source so tracked topic ids survive metadata changes.\n\n- The motivation was that when a Kafka source topic is deleted or recreated, the Flink job silently adapts. The Kafka client has no topicId-based communication, so recreation cannot be told apart from the old topic by name.\n- The design is an opt-in \"strict mode\", so the responsibility model between user and job does not change. A mismatch is meant to produce a global failure.\n- In the discussion, Rui Fan questioned making users pass topic ids manually. He suggested the source fetch them automatically, so an option like topic-integrity-check.enabled would suffice. The proposal bases the check on periodic metadata fetching (partition discovery).\n- The FLIP vote was opened on 2026-06-25 and closed on 2026-07-12. It was accepted with 4 binding +1 votes (Rui Fan, Roman Khachatryan, Yanquan Lv, Sergey Nuyanzin) and 1 non-binding +1, and the author then moved on to implementation.\n- The first part, the static KafkaSource implementation (a sub-task of the parent feature issue), was merged on 2026-09-03. It added TopicIntegrityException, a topic integrity provider and topic metadata classes, enumerator state changes and subscriber changes. This second part extends the check to the table and dynamic sources.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406619238, https://lists.apache.org/thread/cvt4jh3bp4cs0zn22fjq28y2csslxvx7, https://lists.apache.org/thread/oh5wht63vyghhpv96fy9mc8ykz7l6x7y, https://github.com/apache/flink-connector-kafka/pull/287",
+    "dump": "accepted adapts added apache apart asked author automatically bases between binding cannot change changes changing channels check classes client closed communication confluence default deleted design discovery discussion dynamic enable enabled enumerator explains extends fails failure false feature fetch fetches fetching first fixes flink flink-connector-kafka flink-dev--c538f125044 flip-562-topic-integrity-checks-in-kafka-connector--406619238 followed github global globally implementation implemented integrity issue itself kafka kafkasource khachatryan making manually meant merged metadata mismatch model motivation moved non-binding nuyanzin opened opt-in option page--65145551 parent partition periodic produce proposal proposed provider pulls questioned recreated recreation responsibility roman second sergey should shows silently simple slack source sources state static strict sub-task subscriber suffice suggested support survive table thread threads tolerated topic topic-integrity-check topicid topicid-based topicintegrityexception topics tracked users votes without would yanquan\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=406619238\nhttps://lists.apache.org/thread/cvt4jh3bp4cs0zn22fjq28y2csslxvx7\nhttps://lists.apache.org/thread/oh5wht63vyghhpv96fy9mc8ykz7l6x7y\nhttps://github.com/apache/flink-connector-kafka/pull/287\nhttps://github.com/apache/flink-connector-kafka/pull/284\nhttps://github.com/apache/flink-connector-kafka/pull/312\nhttps://github.com/apache/flink-connector-kafka/pull/278"
+  }
+}

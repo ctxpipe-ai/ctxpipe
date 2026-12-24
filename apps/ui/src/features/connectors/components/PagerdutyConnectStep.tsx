@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { fetchPagerdutyOAuthStart } from "../queries/pagerduty-connector"
 
@@ -39,17 +40,16 @@ export function PagerdutyConnectStep({
   })
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
-          Connect PagerDuty
-        </h3>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {revoked
+    <div className="space-y-related">
+      <TitleBlock
+        size="step"
+        title="Connect PagerDuty"
+        description={
+          revoked
             ? "PagerDuty authorization is revoked; reconnect the account."
-            : "Authorize read-only access to the PagerDuty account you want ctxpipe to mirror. A new window will open for approval."}
-        </p>
-      </div>
+            : "Authorize read-only access to the PagerDuty account you want ctxpipe to mirror. A new window will open for approval."
+        }
+      />
       <Button
         variant="primary"
         className="rounded-md"

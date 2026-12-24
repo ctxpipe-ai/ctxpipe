@@ -1,0 +1,174 @@
+{
+  "task": "gitlab-t5-gitlab-mr263315",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EPIC-23953",
+      "aliases": ["jira:EPIC-23953"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/EPIC-23541",
+      "aliases": ["jira:EPIC-23541"]
+    },
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=3045555270",
+      "aliases": ["wiki:3045555270"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The parent epic scopes a CI-to-CI handoff: a Duo Developer session started on one CI runner is packaged and resumed on another CI runner, which is why session state must travel between jobs.",
+    "The parent epic lists package storage as its own sub-epic owned by group::agent execution. Another sub-epic has the CLI create the package, and the runner team stores it in the monolith.",
+    "The package-storage epic defines Rails' role as storing what one surface packages so the next surface can fetch it. Its scope is a metadata table, an API to register packages with a Workhorse-accelerated upload path, and cleanup, so the MR's table and API follow-ups come from that split.",
+    "The package-storage epic says packages are useless once the session's checkpoints are gone after 30 days, and must also be removed when the session or project is deleted. This matches the MR's 30-day expiry and its decision to leave capsules out of backups.",
+    "The Duo Workflow execution environment page says non-local workflows, such as issue or epic based ones, are triggered from the UI or API and run the executor in a CI pipeline. Those jobs start on a fresh clone, which is why unpushed git work needs a capsule stored outside the job.",
+    "The MR therefore adds only the object storage location and uploader, a first slice of the storage half. The table, API, CI wiring, and the bucket and feature-flag rollout come in later changes."
+  ],
+  "reference": "The MR adds only a storage location and uploader because it is the first slice of the package-storage sub-epic (linear/teams/EPIC/issues/epic-23541--202677349.md). That epic splits Rails work into a metadata table, an API to register packages with a Workhorse-accelerated upload, and cleanup tied to the 30-day checkpoint lifetime and to session or project deletion. It sits under the Interactive Duo Developer CI-to-CI epic (linear/teams/EPIC/issues/epic-23953--205678620.md), which scopes handing a session from one CI runner to another and lists package storage as a separate sub-epic owned by group::agent execution. The execution-environment page (confluence/HB/page--1530523990/page--3045555270/index.md) explains why this is needed: non-local Duo Workflow runs execute in CI pipelines, so unpushed git work would be lost on a fresh clone without a stored capsule. The 30-day expiry from the storage epic is also why capsules are left out of backups, and the table, API and CI wiring are deferred to later MRs.",
+  "calibration": {
+    "gold": "The MR adds only a storage location and uploader because it is the first slice of the package-storage sub-epic (linear/teams/EPIC/issues/epic-23541--202677349.md). That epic splits Rails work into a metadata table, an API to register packages with a Workhorse-accelerated upload, and cleanup tied to the 30-day checkpoint lifetime and to session or project deletion. It sits under the Interactive Duo Developer CI-to-CI epic (linear/teams/EPIC/issues/epic-23953--205678620.md), which scopes handing a session from one CI runner to another and lists package storage as a separate sub-epic owned by group::agent execution. The execution-environment page (confluence/HB/page--1530523990/page--3045555270/index.md) explains why this is needed: non-local Duo Workflow runs execute in CI pipelines, so unpushed git work would be lost on a fresh clone without a stored capsule. The 30-day expiry from the storage epic is also why capsules are left out of backups, and the table, API and CI wiring are deferred to later MRs.\n\n- The parent epic scopes a CI-to-CI handoff: a Duo Developer session started on one CI runner is packaged and resumed on another CI runner, which is why session state must travel between jobs.\n- The parent epic lists package storage as its own sub-epic owned by group::agent execution. Another sub-epic has the CLI create the package, and the runner team stores it in the monolith.\n- The package-storage epic defines Rails' role as storing what one surface packages so the next surface can fetch it. Its scope is a metadata table, an API to register packages with a Workhorse-accelerated upload path, and cleanup, so the MR's table and API follow-ups come from that split.\n- The package-storage epic says packages are useless once the session's checkpoints are gone after 30 days, and must also be removed when the session or project is deleted. This matches the MR's 30-day expiry and its decision to leave capsules out of backups.\n- The Duo Workflow execution environment page says non-local workflows, such as issue or epic based ones, are triggered from the UI or API and run the executor in a CI pipeline. Those jobs start on a fresh clone, which is why unpushed git work needs a capsule stored outside the job.\n- The MR therefore adds only the object storage location and uploader, a first slice of the storage half. The table, API, CI wiring, and the bucket and feature-flag rollout come in later changes.\n\nSources: https://jira.gitlab-twin.example/browse/EPIC-23953, https://jira.gitlab-twin.example/browse/EPIC-23541, https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=3045555270",
+    "dump": "after agent another backups based because between bucket capsule capsules changes checkpoint checkpoints ci-to-ci cleanup clone confluence create decision deferred defines deleted deletion developer environment epic-23541--202677349 epic-23953--205678620 execute execution execution-environment executor expiry explains feature-flag fetch first follow-ups fresh group handing handoff index interactive issue issues later leave lifetime linear lists location matches metadata monolith needed needs non-local object outside owned package package-storage packaged packages page--1530523990 page--3045555270 parent pipeline pipelines project rails register removed resumed rollout runner scope scopes separate session slice split splits start started state storage stored stores storing sub-epic surface table teams therefore those travel triggered under unpushed upload uploader useless which wiring without workflow workflows workhorse-accelerated would\n\nhttps://jira.gitlab-twin.example/browse/EPIC-23953\nhttps://jira.gitlab-twin.example/browse/EPIC-23541\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=3045555270\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=1507432142\nhttps://jira.gitlab-twin.example/browse/GITLAB-608256\nhttps://jira.gitlab-twin.example/browse/CHARTS-3376"
+  }
+}

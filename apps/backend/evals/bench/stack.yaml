@@ -7,8 +7,9 @@
 # Each service is in the profile bench (or hydrate), which stack.sh starts.
 # stack.sh gives the values: ORGBENCH_STACK_GIT (the folder of the mirror of
 # the context repo), ORGBENCH_STACK_OTEL (the folder of the span and log
-# files) and ORGBENCH_AUTH_SECRET (the AUTH_SECRET of the stack, with which
-# the backend signs its codesearch tokens).
+# files), ORGBENCH_AUTH_SECRET (the AUTH_SECRET of the stack, with which
+# the backend signs its codesearch tokens) and ORGBENCH_CODESEARCH_DATA_TOKEN
+# (the CODESEARCH_DATA_TOKEN of codesearch).
 name: ctxpipe-bench
 
 services:
@@ -62,6 +63,8 @@ services:
   otel:
     extends: { file: ../../../../docker-compose.yml, service: otel-collector }
     profiles: [bench]
+    # The files belong to the user of the host, who reads them (record.py).
+    user: ${ORGBENCH_USER:?}
     ports: !override ["127.0.0.1:4360:4318"]
     volumes: !override
       - ${ORGBENCH_STACK_OTEL:?}:/otel
@@ -94,12 +97,54 @@ services:
       - repo-cache:/data/repo-cache
       - indexer-cache:/data/indexer-cache
 
+  # The codesearch of a twin of another org (stack.sh up TWIN): a Compose
+  # project of its own (`ctxpipe-bench-<org>`), so its volumes are its own,
+  # and the services of the project ctxpipe-bench do not change. It runs the
+  # image `codesearchImage` of its twin (ORGBENCH_TWIN_CODESEARCH_IMAGE), else
+  # the image of the codesearch above, and it reads the database of its twin
+  # (ORGBENCH_TWIN_DB) through the network of the stores. stack.sh gives its
+  # port (ORGBENCH_TWIN_CODESEARCH_PORT). Compose fills the values of each
+  # service, also in the project ctxpipe-bench, so these values have defaults
+  # in place of `:?`. The defaults fail: no database has that name, and port 0
+  # is a random port.
+  codesearch-twin:
+    extends: { service: codesearch }
+    profiles: [twin]
+    image: ${ORGBENCH_TWIN_CODESEARCH_IMAGE:-ctxpipe-bench-codesearch}
+    environment:
+      DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@postgres:5432/${ORGBENCH_TWIN_DB:-no_twin_database}
+      # The data token of ADR-079 (stack.sh data_token): the sandbox image
+      # refuses to start without it.
+      CODESEARCH_DATA_TOKEN: ${ORGBENCH_CODESEARCH_DATA_TOKEN:?}
+    networks: [stores]
+    depends_on: !reset {}
+    ports: !override ["127.0.0.1:${ORGBENCH_TWIN_CODESEARCH_PORT:-0}:3001"]
+    # One data volume on /data, as in production and the root
+    # docker-compose.yml: the checkout sandbox of ADR-079 removes and makes
+    # the folders below /data, and it cannot remove a mount point.
+    volumes: !override
+      - codesearch-data:/data
+    # The limits of hosted production: the codesearch container has 8192 MiB
+    # hard and 5120 MiB reserved memory, on a host with 2 vCPUs. The bench
+    # indexes as production does, so a repository that production cannot
+    # index gets no index here either.
+    mem_limit: 8g
+    mem_reservation: 5g
+    cpus: 2
+
+networks:
+  # The network of the project ctxpipe-bench, for the project of a twin.
+  stores:
+    name: ctxpipe-bench_default
+    external: true
+
 volumes:
   postgres:
   clickhouse:
   zoekt-index:
   repo-cache:
   indexer-cache:
+  codesearch-data:
 
 configs:
   git-http:

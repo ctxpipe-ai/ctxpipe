@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/Button"
+import { EmptyState } from "@/components/ui/EmptyState"
 
 type ConnectorsEmptyStateProps = {
   onAddConnection: () => void
@@ -17,21 +18,19 @@ export function ConnectorsEmptyState({
   isDisabled,
 }: ConnectorsEmptyStateProps) {
   return (
-    <div className="flex min-h-[40vh] flex-col items-center justify-center text-center">
-      <h2 className="text-lg font-medium text-foreground">
-        No connections yet
-      </h2>
-      <p className="mt-2 max-w-md text-sm text-muted-foreground">
-        Add a connection to bring docs, wikis and repositories into ctxpipe.
-      </p>
-      <Button
-        variant="primary"
-        className="mt-6"
-        isDisabled={isDisabled}
-        onPress={onAddConnection}
-      >
-        Add connection
-      </Button>
-    </div>
+    <EmptyState
+      className="min-h-[40vh] justify-center"
+      title="No connections yet"
+      description="Add a connection to bring docs, wikis and repositories into ctxpipe."
+      actions={
+        <Button
+          variant="primary"
+          isDisabled={isDisabled}
+          onPress={onAddConnection}
+        >
+          Add connection
+        </Button>
+      }
+    />
   )
 }

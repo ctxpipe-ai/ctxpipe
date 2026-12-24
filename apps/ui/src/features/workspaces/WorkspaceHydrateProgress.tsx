@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { TechnicalDetail } from "@/components/ui/TechnicalDetail"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { workspaceHydrateView } from "./projection"
 import { retryPrepareWorkspace, workspaceKeys } from "./queries"
@@ -39,7 +40,7 @@ export function HydrateFailureReason(props: {
   const { orgSlug, hydrateError } = props
   if (hydrateError?.startsWith("ctxpipe has no access to this repository.")) {
     return (
-      <p>
+      <p className="type-body">
         {hydrateError}{" "}
         <Link
           to="/$orgSlug/connectors"
@@ -59,9 +60,9 @@ export function HydrateFailureReason(props: {
   }
   return (
     <>
-      <p>{props.sentence}</p>
+      <p className="type-body">{props.sentence}</p>
       {hydrateError ? (
-        <TechnicalDetail tone={props.tone} className="mt-2">
+        <TechnicalDetail tone={props.tone} className="mt-pair">
           {hydrateError}
         </TechnicalDetail>
       ) : null}
@@ -81,13 +82,13 @@ export function WorkspaceHydrateFailedBody(props: {
   const retryMutation = useRetryPrepare(orgSlug, workspace.slug)
 
   return (
-    <div className="w-full max-w-md">
-      <h1 className="text-lg font-medium tracking-tight">Prepare failed</h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        Chat and the graph open when ctxpipe can read this repository. Change
-        the Workspace repository in settings, or try again.
-      </p>
-      <div className="mt-5">
+    <div className="flex w-full max-w-md flex-col gap-related">
+      <TitleBlock
+        size="page"
+        title="Prepare failed"
+        description="Chat and the graph open when ctxpipe can read this repository. Change the Workspace repository in settings, or try again."
+      />
+      <div>
         <InlineAlert
           variant="error"
           title="Could not prepare the Workspace"
@@ -138,15 +139,13 @@ export function WorkspaceHydrateProgress(props: {
 
   return (
     <main className="flex min-h-0 flex-1 items-center justify-center px-6 py-16">
-      <div className="max-w-md">
-        <h1 className="text-xl font-medium tracking-tight">
-          Preparing {workspace.displayName}
-        </h1>
-        <p className="mt-3 text-sm text-muted-foreground">
-          ctxpipe reads the knowledge in this repository. Chat and the graph
-          open when it is done.
-        </p>
-        <ol className="mt-5 space-y-2 text-sm">
+      <div className="flex max-w-md flex-col gap-related">
+        <TitleBlock
+          size="page"
+          title={`Preparing ${workspace.displayName}`}
+          description="ctxpipe reads the knowledge in this repository. Chat and the graph open when it is done."
+        />
+        <ol className="flex flex-col gap-related">
           {["Fetching repository", "Reading knowledge"].map((label, index) => (
             <li
               key={label}
@@ -154,10 +153,10 @@ export function WorkspaceHydrateProgress(props: {
               className={
                 index === currentStage
                   ? "flex items-center gap-2 text-foreground"
-                  : "text-muted-foreground"
+                  : "flex text-muted-foreground"
               }
             >
-              {label}
+              <span className="type-body">{label}</span>
               {index === currentStage ? (
                 <span className="ctx-indexing-dot" aria-hidden />
               ) : null}
@@ -165,20 +164,18 @@ export function WorkspaceHydrateProgress(props: {
           ))}
         </ol>
         {view === "waiting_for_tip" ? (
-          <div className="mt-5">
-            <p className="text-sm text-muted-foreground">
+          <div className="flex flex-col items-start gap-related">
+            <p className="type-body text-muted-foreground">
               The latest commit of this repository is not known yet. Select Try
               again to check the repository.
             </p>
-            <div className="mt-4">
-              <Button
-                variant="primary"
-                isPending={retryMutation.isPending}
-                onPress={() => retryMutation.mutate()}
-              >
-                Try again
-              </Button>
-            </div>
+            <Button
+              variant="primary"
+              isPending={retryMutation.isPending}
+              onPress={() => retryMutation.mutate()}
+            >
+              Try again
+            </Button>
           </div>
         ) : null}
       </div>

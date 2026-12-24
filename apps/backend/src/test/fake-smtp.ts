@@ -1,6 +1,6 @@
 import { createServer } from "node:net"
 
-export type FakeMail = { to: string; subject: string; body: string }
+type FakeMail = { to: string; subject: string; body: string }
 
 export type FakeSmtp = {
   /** Port on 127.0.0.1. */

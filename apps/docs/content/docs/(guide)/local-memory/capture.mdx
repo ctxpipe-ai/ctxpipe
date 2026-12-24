@@ -1,0 +1,113 @@
+---
+title: Capture and review
+description: Follow a correction from a prompt to a pull request. Check which data stays local and what the model provider receives.
+---
+
+<Callout title="Check your CLI" type="info">
+  Run `npx ctxpipe memory capture --help`. If it lists `digest`, use the
+  review steps below. If it only lists `summary` for review, run
+  `npx ctxpipe memory capture summary` to see candidate data as JSON. The repeated-run checks and personal
+  review rules below describe the newer implementation on the
+  [main branch](https://github.com/ctxpipe-ai/ctxpipe/tree/main/packages/cli/src/memory).
+</Callout>
+
+## What becomes a rule
+
+A candidate is a possible lesson. It cannot change project instructions on its
+own. You can ask an agent to record an explicit project rule in the same turn.
+For a correction that needs review, use the candidate workflow.
+
+| Example prompt | Where it belongs |
+| --- | --- |
+| Use pnpm for dependency changes in this repository. | A rule in `lessons-learned.md`. |
+| We chose a queue because retries must survive a restart. | A decision record with the reasons and alternatives. |
+| Leave this branch open until I check it. | The current task only. |
+| Ask me before you change settings in any project. | A personal preference for you to review. |
+
+## Review a candidate
+
+No hook starts a review. A review starts only when you ask your agent for
+it, or when a scheduled review job that you set up runs it. Then the agent
+reads the digest and decides each line itself. Ask for a review when you have
+enough context to decide. For example, ask the agent to compare the proposed
+rules with earlier decisions and show a diff.
+
+To inspect the queue yourself, run this command if the CLI lists `digest`.
+
+```bash
+npx ctxpipe memory capture digest
+```
+
+The digest includes the open repository candidates from all agents and
+logins. Review the scope before you give that text to another provider.
+
+The agent writes a lesson, decision or glossary entry, then marks the
+candidate as promoted. It dismisses an item that applies only to the task.
+The `promote` command changes the candidate status. It does not write the
+lesson. Check the actual Markdown diff in Git.
+
+## Personal preferences
+
+An issue or a pull request can contain text that looks like a personal rule.
+A hook cannot prove who typed it. In the current source, the digest gives
+only a count and the path to your private file for personal candidates.
+
+Open the file yourself. Add a preference to your personal instructions only
+if you want it. No agent closes a personal candidate. Close it with `npx ctxpipe memory capture promote <id>`
+or `npx ctxpipe memory capture dismiss <id>`. Closed IDs are in
+`.ai/memory/events/lifecycle.json`. The private file can still contain their text.
+
+## What stays local
+
+The repository inbox is `.ai/memory/events/` in the main checkout. Git ignores
+it. Removing a linked worktree leaves those candidates available.
+Personal candidates use a separate private folder. Commit the reviewed
+Markdown with the code. Keep the candidate files out of the commit.
+
+## When a model sees a prompt
+
+Claude Code and Codex can use a small model to identify lasting rules.
+The prompt hook saves the message under `~/.cache/ctxpipe/`. A reply hook
+keeps the end of the previous reply so the model can interpret short answers.
+After 20 new messages or 20 minutes of inactivity, the background process
+can send the messages, the first prompt and relevant reply excerpts to the
+same provider with your subscription login. Codex can include the instructions
+from the Codex home directory.
+
+The model has no tools. The CLI filters known secret patterns before the call.
+The local prompt inbox has a 30-day cleanup period. Local memory does not send
+these prompts to a ctxpipe server. Your coding agent still uses its own provider.
+
+For example, the agent might ask “Should we use the same queue after a
+restart?” Your answer “Yes, we need to preserve retries” can become a
+decision because the model also has the question.
+
+Other agents use text cues such as “from now on” to find candidates.
+Claude Code and Codex also use cues if the CLI cannot verify the subscription
+or the tool restrictions. Examples include a custom provider, an API key or
+an unsupported CLI version. This path makes no extra model call.
+Use `npx ctxpipe memory doctor` to check the reason.
+
+The cue check skips quoted strings, quote lines and fenced code. Pasted
+text that has no markers can still look like a user instruction. Review
+each candidate before you accept it.
+
+## Repeated scheduled runs
+
+A scheduled job can send the same opening prompt on every run. Capture
+compares that prompt with the first prompt of other sessions in the last
+30 days. It normalizes whitespace, numbers, dates and changing IDs.
+The run records store hashes and a start time.
+
+After two earlier matches, capture skips the repeated prompt. It creates
+no candidate and makes no model call for that prompt. A different instruction
+later in the same session can still become a candidate. Run
+`npx ctxpipe memory doctor` to check the skipped run count.
+
+## After review
+
+Commit the accepted rule with the work. Explain the change and its reason
+in the pull request. After a merge, another agent can read the file in Git.
+If you link the repository to a Workspace, ctxpipe can also index the lesson
+and decision records. With pull request mirroring, agents can find the
+review history too.

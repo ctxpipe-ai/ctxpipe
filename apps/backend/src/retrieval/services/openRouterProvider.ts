@@ -1,8 +1,12 @@
 import { z } from "zod"
 
-import { OPENROUTER_DEFAULT_URL } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
+import {
+  isOpenRouterUrl,
+  OPENROUTER_DEFAULT_URL,
+  OPENROUTER_PROVIDER_SLUG,
+} from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 
-/** The OpenRouter base URL, the default of `MODEL_PROVIDER_URL`. */
+/** The OpenRouter base URL, the `MODEL_PROVIDER_URL` default of `openrouter`. */
 export const DEFAULT_OPENROUTER_BASE = OPENROUTER_DEFAULT_URL
 
 /**
@@ -37,7 +41,7 @@ export function providerAllowlist(
 ): string[] | undefined {
   if (!value?.trim()) return undefined
   const slugs = value.split(",").map((slug) => slug.trim())
-  if (!slugs.every((slug) => /^[a-z0-9][a-z0-9-]*$/.test(slug)))
+  if (!slugs.every((slug) => OPENROUTER_PROVIDER_SLUG.test(slug)))
     throw new Error(
       `MODEL_PROVIDER_ALLOWLIST must be OpenRouter provider slugs separated by commas, for example "openai,anthropic". Got "${value}".`,
     )
@@ -138,12 +142,13 @@ export function proxiedBody(
 
 /**
  * True when the model settings send a call to OpenRouter: the provider kind
- * is `openrouter`, or the base URL is on the OpenRouter host (also the
- * default URL of `openai-like`). Another OpenAI-compatible API (for example
- * OpenAI, Azure or a local server) can refuse the unknown `provider` field,
- * so it does not get the block. The clients of the models that are only on
- * OpenRouter (Jev, the plane embeddings, the vision model) send the block
- * on each call (`openRouterSettings`).
+ * is `openrouter`, or the base URL is on the OpenRouter host (also with no
+ * provider kind: such a call still gets the block). Another
+ * OpenAI-compatible API (for example OpenAI, Azure or a local server) can
+ * refuse the unknown `provider` field, so it does not get the block. The
+ * clients of the models that are only on OpenRouter (Jev, the plane
+ * embeddings, the vision model) send the block on each call
+ * (`openAiCompatibleSettings`).
  */
 export function isOpenRouterCall(
   kind: string | undefined,
@@ -151,12 +156,6 @@ export function isOpenRouterCall(
 ): boolean {
   if (kind === "openrouter") return true
   if (kind === "azure" || kind === "bedrock") return false
-  try {
-    return (
-      new URL(baseUrl?.trim() || DEFAULT_OPENROUTER_BASE).hostname ===
-      "openrouter.ai"
-    )
-  } catch {
-    return false
-  }
+  const url = baseUrl?.trim()
+  return !!url && isOpenRouterUrl(url)
 }

@@ -4,12 +4,14 @@ import * as iam from "aws-cdk-lib/aws-iam"
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import { Construct } from "constructs"
 
-import { buildModelContainerConfig } from "../model-provider"
+import {
+  buildModelContainerConfig,
+  checkKnowledgePlaneSettings,
+} from "../model-provider"
 import type {
   TaskDefinitionsConstructProps,
   TaskDefinitionsResources,
 } from "./contracts"
-import { addSandboxHostClient } from "./sandbox-host-construct"
 
 function otelExportEnvironment(
   endpoint: string,
@@ -59,6 +61,7 @@ export class TaskDefinitionsConstruct extends Construct {
           apiKeyBinding: { secret: decisionModelSecret, field: "API_KEY" },
         },
     )
+    checkKnowledgePlaneSettings(modelContainerConfig)
 
     const otelEndpoint = props.otel?.endpoint.trim().replace(/\/+$/, "") ?? ""
     if (props.otel && !otelEndpoint) {
@@ -101,9 +104,12 @@ export class TaskDefinitionsConstruct extends Construct {
       {
         memoryLimitMiB: props.sizeProfile.tasks.codesearch.memoryLimitMiB,
         cpu: props.sizeProfile.tasks.codesearch.cpu,
+        // A new role for the data of layout 3 (CTX-1898).
+        taskRole: new iam.Role(this, "CodesearchTaskRoleV3", {
+          assumedBy: new iam.ServicePrincipal("ecs-tasks.amazonaws.com"),
+        }),
       },
     )
-
     if (
       props.resolvedModel.kind === "bedrock" &&
       props.resolvedModel.taskRolePolicy
@@ -142,12 +148,16 @@ export class TaskDefinitionsConstruct extends Construct {
         },
       },
     })
-    props.dataPlane.codesearchFileSystem.grantReadWrite(codesearchTask.taskRole)
+    // Only through the access point: no grant of the file system root.
     codesearchTask.taskRole.addToPrincipalPolicy(
       new iam.PolicyStatement({
+        // ClientRootAccess: the root broker changes the owners of the files
+        // of the sandbox jobs (ADR-079, decision 2). Without it, EFS maps
+        // root to an anonymous user, and no owner change works.
         actions: [
           "elasticfilesystem:ClientMount",
           "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess",
         ],
         resources: [props.dataPlane.codesearchFileSystem.fileSystemArn],
         conditions: {
@@ -159,13 +169,10 @@ export class TaskDefinitionsConstruct extends Construct {
       }),
     )
 
-    // Pulled by the sandbox host's daemon on first chat; same release tag.
-    const chatSandboxImage = `ghcr.io/ctxpipe-ai/chat-sandbox:${props.defaultImageTag}`
-    const backendImage = ecs.ContainerImage.fromRegistry(
-      `ghcr.io/ctxpipe-ai/backend:${props.defaultImageTag}`,
-    )
-    const backendContainer = backendTask.addContainer("backend", {
-      image: backendImage,
+    backendTask.addContainer("backend", {
+      image: ecs.ContainerImage.fromRegistry(
+        `ghcr.io/ctxpipe-ai/backend:${props.defaultImageTag}`,
+      ),
       environment: {
         NODE_ENV: "production",
         PORT: "3000",
@@ -173,9 +180,12 @@ export class TaskDefinitionsConstruct extends Construct {
         AUTH_ALLOWED_ORIGINS: appUrl,
         UI_PROXY_URL: "http://ui.ctxpipe.local:3002",
         CODESEARCH_URL: "http://codesearch.ctxpipe.local:3001",
-        SANDBOX_CHAT_IMAGE: chatSandboxImage,
         EMAIL_TRANSPORT: "ses",
         EMAIL_FROM_ADDRESS: props.email.fromAddress,
+        // Only the backend makes the install links of the GitHub App.
+        ...(props.githubAppSlug?.trim() && {
+          GITHUB_APP_SLUG: props.githubAppSlug.trim(),
+        }),
         ...modelContainerConfig.environment,
         ...otelExportEnvironment(
           otelEndpoint,
@@ -187,6 +197,10 @@ export class TaskDefinitionsConstruct extends Construct {
         AUTH_SECRET: ecs.Secret.fromSecretsManager(
           props.secrets.authSecret,
           "AUTH_SECRET",
+        ),
+        CODESEARCH_TOKEN_PRIVATE_KEY: ecs.Secret.fromSecretsManager(
+          props.secrets.codesearchTokenPrivateKeySecret,
+          "CODESEARCH_TOKEN_PRIVATE_KEY",
         ),
         DATABASE_URL: ecs.Secret.fromSecretsManager(
           props.secrets.runtimeDatabaseUrlSecret,
@@ -205,11 +219,10 @@ export class TaskDefinitionsConstruct extends Construct {
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "ctxpipe-backend" }),
     })
 
-    const workerImage = ecs.ContainerImage.fromRegistry(
-      `ghcr.io/ctxpipe-ai/worker:${props.defaultImageTag}`,
-    )
-    const workerContainer = workerTask.addContainer("worker", {
-      image: workerImage,
+    workerTask.addContainer("worker", {
+      image: ecs.ContainerImage.fromRegistry(
+        `ghcr.io/ctxpipe-ai/worker:${props.defaultImageTag}`,
+      ),
       environment: {
         NODE_ENV: "production",
         AUTH_BASE_URL: appUrl,
@@ -222,7 +235,6 @@ export class TaskDefinitionsConstruct extends Construct {
         CODESEARCH_INDEXER_CONCURRENCY: String(
           props.sizeProfile.concurrency.codesearchIndexerConcurrency,
         ),
-        SANDBOX_CHAT_IMAGE: chatSandboxImage,
         ...modelContainerConfig.environment,
         ...otelExportEnvironment(
           otelEndpoint,
@@ -234,6 +246,10 @@ export class TaskDefinitionsConstruct extends Construct {
         AUTH_SECRET: ecs.Secret.fromSecretsManager(
           props.secrets.authSecret,
           "AUTH_SECRET",
+        ),
+        CODESEARCH_TOKEN_PRIVATE_KEY: ecs.Secret.fromSecretsManager(
+          props.secrets.codesearchTokenPrivateKeySecret,
+          "CODESEARCH_TOKEN_PRIVATE_KEY",
         ),
         DATABASE_URL: ecs.Secret.fromSecretsManager(
           props.secrets.runtimeDatabaseUrlSecret,
@@ -254,21 +270,6 @@ export class TaskDefinitionsConstruct extends Construct {
       // worker after 25 seconds.
       stopTimeout: Duration.seconds(30),
     })
-    if (props.sandboxHost) {
-      addSandboxHostClient(
-        backendTask,
-        backendContainer,
-        backendImage,
-        props.sandboxHost,
-      )
-      addSandboxHostClient(
-        workerTask,
-        workerContainer,
-        workerImage,
-        props.sandboxHost,
-      )
-    }
-
     uiTask.addContainer("ui", {
       image: ecs.ContainerImage.fromRegistry(
         `ghcr.io/ctxpipe-ai/ui:${props.defaultImageTag}`,
@@ -290,13 +291,12 @@ export class TaskDefinitionsConstruct extends Construct {
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "ctxpipe-ui" }),
     })
 
-    // Must match EFS access point posixUser in data-plane-construct (uid/gid 1000).
-    // Git refuses repo-cache checkouts when process UID differs from directory owner.
+    // Root: the checkout sandbox changes the uid of each job (ADR-079,
+    // decision 2).
     const codesearchContainer = codesearchTask.addContainer("codesearch", {
       image: ecs.ContainerImage.fromRegistry(
         `ghcr.io/ctxpipe-ai/codesearch:${props.defaultImageTag}`,
       ),
-      user: "1000:1000",
       environment: {
         NODE_ENV: "production",
         PORT: "3001",
@@ -308,6 +308,10 @@ export class TaskDefinitionsConstruct extends Construct {
         CODESEARCH_INDEX_PIPELINE_CONCURRENCY: String(
           props.sizeProfile.concurrency.codesearchIndexPipelineConcurrency,
         ),
+        // A value of the deploy that no writer before it could know: the
+        // layout reset trusts only a layout file that holds it (CTX-1898).
+        CODESEARCH_DATA_TOKEN:
+          props.dataPlane.codesearchAccessPoint.accessPointId,
         ...otelExportEnvironment(
           otelEndpoint,
           otelResourceAttributes,
@@ -315,9 +319,15 @@ export class TaskDefinitionsConstruct extends Construct {
         ),
       },
       secrets: {
+        // Release 1 of the move to public keys: codesearch still accepts
+        // the HS256 tokens of a backend task from before the move.
         AUTH_SECRET: ecs.Secret.fromSecretsManager(
           props.secrets.authSecret,
           "AUTH_SECRET",
+        ),
+        CODESEARCH_TOKEN_PUBLIC_KEYS: ecs.Secret.fromSecretsManager(
+          props.secrets.codesearchTokenPublicKeysSecret,
+          "CODESEARCH_TOKEN_PUBLIC_KEYS",
         ),
         DATABASE_URL: ecs.Secret.fromSecretsManager(
           props.secrets.runtimeDatabaseUrlSecret,
@@ -327,6 +337,7 @@ export class TaskDefinitionsConstruct extends Construct {
       },
       portMappings: [{ containerPort: 3001 }],
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "ctxpipe-codesearch" }),
+      linuxParameters: codesearchLinuxParameters(this),
     })
     codesearchContainer.addMountPoints({
       sourceVolume: "codesearch-data",
@@ -376,6 +387,7 @@ export class TaskDefinitionsConstruct extends Construct {
 
     this.grantTaskSecrets(backendTask, [
       props.secrets.authSecret,
+      props.secrets.codesearchTokenPrivateKeySecret,
       props.secrets.runtimeDatabaseUrlSecret,
       props.secrets.clickhouseReaderUrlSecret,
       props.secrets.modelProviderSecret,
@@ -385,6 +397,7 @@ export class TaskDefinitionsConstruct extends Construct {
     ])
     this.grantTaskSecrets(workerTask, [
       props.secrets.authSecret,
+      props.secrets.codesearchTokenPrivateKeySecret,
       props.secrets.runtimeDatabaseUrlSecret,
       props.secrets.clickhouseWriterUrlSecret,
       props.secrets.modelProviderSecret,
@@ -394,6 +407,7 @@ export class TaskDefinitionsConstruct extends Construct {
     ])
     this.grantTaskSecrets(codesearchTask, [
       props.secrets.authSecret,
+      props.secrets.codesearchTokenPublicKeysSecret,
       props.secrets.runtimeDatabaseUrlSecret,
       otelHeadersSecret,
     ])
@@ -432,4 +446,27 @@ export class TaskDefinitionsConstruct extends Construct {
       }
     }
   }
+}
+
+/**
+ * The codesearch container keeps only the capabilities that the checkout
+ * sandbox and its broker need (ADR-079, decision 2): SETUID, SETGID, CHOWN,
+ * FOWNER, KILL and SETPCAP. Fargate adds no capability but `SYS_PTRACE`, so
+ * the task drops each other capability of the default set by name.
+ */
+function codesearchLinuxParameters(scope: Construct): ecs.LinuxParameters {
+  const parameters = new ecs.LinuxParameters(scope, "CodesearchLinuxParameters")
+  parameters.dropCapabilities(
+    ecs.Capability.AUDIT_WRITE,
+    ecs.Capability.DAC_OVERRIDE,
+    ecs.Capability.FSETID,
+    ecs.Capability.MKNOD,
+    ecs.Capability.NET_BIND_SERVICE,
+    ecs.Capability.NET_RAW,
+    ecs.Capability.SETFCAP,
+    ecs.Capability.SYS_CHROOT,
+    // Fargate can add SYS_PTRACE to a task: drop it too.
+    ecs.Capability.SYS_PTRACE,
+  )
+  return parameters
 }

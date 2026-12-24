@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join, posix } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { logFile, logged } from "./log.mjs"
+import { logFile, loggedAsync, withSlot } from "./log.mjs"
 
 // The visual checks: one for each story that has a screenshot, in the lane
 // `visual` of the `storybook` family. A check captures the story in the
@@ -415,18 +415,20 @@ export async function runVisualChecks(checks) {
   if (!only.length) return { records }
   const directory = mkdtempSync(join(tmpdir(), "ctxpipe-visual-"))
   try {
-    logged(
-      log.path,
-      process.execPath,
-      [
-        "scripts/ci/visual.mjs",
-        "check",
-        "--only",
-        only.join(","),
-        "--records",
-        directory,
-      ],
-      { cwd: root },
+    await withSlot(() =>
+      loggedAsync(
+        log.path,
+        process.execPath,
+        [
+          "scripts/ci/visual.mjs",
+          "check",
+          "--only",
+          only.join(","),
+          "--records",
+          directory,
+        ],
+        { cwd: root },
+      ),
     )
     const file = join(directory, "records.ndjson")
     const got = existsSync(file)

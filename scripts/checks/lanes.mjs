@@ -13,7 +13,14 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
 import { setupSteps, vitestCommand } from "../ci/vitest-launch.mjs"
-import { logDirectory, logFile, logged, loggedAsync } from "./log.mjs"
+import {
+  hostWorkers,
+  logDirectory,
+  logFile,
+  loggedAsync,
+  withSlot,
+} from "./log.mjs"
+import { prerequisiteInputs } from "./prerequisites.mjs"
 import { freshParts, laneChecks as readParts } from "./trace.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
@@ -43,7 +50,9 @@ const backendInputs = [
   "apps/backend/migrations/**",
   "scripts/ci/contracts.json",
   "scripts/ci/service-pins.json",
-  "scripts/checks/prerequisites.mjs",
+  // The global setup of the backend Vitest configs runs the `converter`
+  // prerequisite through prerequisites.mjs.
+  ...prerequisiteInputs(["converter"]),
 ]
 // The files that pin the tools and images of the native backend tests:
 // the prerequisite check (it compares the OpenCode version with the declared
@@ -86,6 +95,11 @@ const codesearchInputs = [
   "apps/codesearch/start.sh",
   "apps/codesearch/scripts/**",
   "apps/codesearch/src/**",
+  // The image builds the checkout-sandbox wrapper (ADR-079).
+  "packages/checkout-sandbox/Cargo.toml",
+  "packages/checkout-sandbox/Cargo.lock",
+  "packages/checkout-sandbox/rust-toolchain.toml",
+  "packages/checkout-sandbox/src/**",
   "patches/**",
   "scripts/checks/lanes.mjs",
   "scripts/ci/check-test-report.mjs",
@@ -97,23 +111,26 @@ const codesearchInputs = [
 const backendTraceInputs = { "apps/backend/migrations/**": "tables" }
 // The named prerequisites (prerequisites.mjs) that the runner makes or
 // verifies before a lane runs. The CI jobs set up the same things.
-const databases = ["postgres", "migrations"]
+const backendPrerequisites = ["postgres", "migrations", "auth-secret"]
 const nativePrerequisites = [
-  ...databases,
+  ...backendPrerequisites,
   "bun",
   "opencode",
   "zoekt",
   "ast-grep",
   "chat-sandbox-image",
   "contract-images",
+  "converter",
 ]
 // `portable`: the result does not depend on the OS or the CPU architecture,
 // so a result cache leaves them out of the key and a pass on a laptop counts
 // in CI (manifest.v1.schema.json). A lane is portable only when no file of it
 // starts Docker or runs a host tool other than git and Node: such a file
 // belongs to the contracts lane (the "not portable" group of
-// scripts/ci/contracts.json). `programs`: the host tools that the lane runs;
-// the key holds their versions.
+// scripts/ci/contracts.json), or it states the tool in `fileNeeds` (for
+// Docker: the program `container-platform` and the prerequisite `docker`).
+// `programs`: the host tools that the lane runs; the key holds their
+// versions.
 // `serial`: the files of the lane share one database, so its Vitest config
 // runs them in series (`fileParallelism: false`). The runner splits such a
 // lane into shards, each on its own database (runVitest). In series, the
@@ -157,12 +174,14 @@ const lanes = {
     inputs: [...backendInputs, "apps/backend/vitest.latency.config.ts"],
     traceInputs: backendTraceInputs,
     env: backendEnv,
-    prerequisites: databases,
+    prerequisites: backendPrerequisites,
     stochastic: true,
   },
   // The upgrade from the previous release (the CI job
   // upgrade-from-previous-release). It makes its own database, so its
-  // DATABASE_URL is a role that can create databases and roles.
+  // DATABASE_URL is a role that can create databases and roles. Only that CI
+  // job makes the checkout of the previous release (RELEASE_TREE), so it is
+  // `ciOnly`: an agent host leaves it to CI.
   upgrade: {
     directory: "apps/backend",
     runtime: "node",
@@ -171,15 +190,10 @@ const lanes = {
     inputs: [...backendInputs, "apps/backend/vitest.upgrade.config.ts"],
     traceInputs: backendTraceInputs,
     env: [...backendEnv, { name: "RELEASE_TREE", mode: "presence" }],
-    prerequisites: [
-      "postgres",
-      "bun",
-      "zoekt",
-      "ast-grep",
-      "previous-release",
-    ],
+    prerequisites: ["postgres", "bun", "zoekt", "ast-grep", "previous-release"],
     portable: true,
     programs: ["git", "zoekt", "ast-grep"],
+    ciOnly: true,
   },
   ui: {
     directory: "apps/ui",
@@ -201,6 +215,8 @@ const lanes = {
       "packages/cli/package.json",
       "packages/cli/tsconfig.json",
       "packages/cli/tsconfig.build.json",
+      "packages/cli/vitest.config.ts",
+      "packages/cli/vitest.setup.ts",
       // Tests run the built bin/ctxpipe.js, so imports do not show this source.
       "packages/cli/src/**",
       "packages/cli/bin/**",
@@ -220,7 +236,6 @@ const lanes = {
       ...shared,
       "packages/aws-cdk/package.json",
       "packages/aws-cdk/tsconfig.json",
-      "packages/aws-cdk/scripts/stamp-image-tag.mjs",
       // Each test synths the whole construct, so a trace sample of the
       // cheapest tests for a changed line would leave out the upgrade-safety
       // test (src/upgrade-safety.test.ts). A change in src/ thus selects the
@@ -241,6 +256,28 @@ const lanes = {
       ".agents/skills/product-ui/**",
     ],
     portable: true,
+  },
+  orgbench: {
+    directory: "packages/orgbench",
+    runtime: "node",
+    inputs: [
+      ...shared,
+      // Its tests start the Python files and read the tasks and the plans by
+      // path, so imports do not show them.
+      "packages/orgbench/package.json",
+      "packages/orgbench/tsconfig.json",
+      "packages/orgbench/vitest.config.ts",
+      "packages/orgbench/vitest.setup.ts",
+      "packages/orgbench/plans/**",
+      "packages/orgbench/receipts/**",
+      "packages/orgbench/runner/**",
+      "packages/orgbench/src/**",
+      "packages/orgbench/tasks/**",
+    ],
+    // The secret scrubber of the judge and of the published files.
+    prerequisites: ["kingfisher"],
+    portable: true,
+    programs: ["git"],
   },
   // Both lanes run in the Docker test image (zoekt and the SCIP indexers), on a
   // laptop as in CI (runCodesearchImage).
@@ -264,16 +301,31 @@ const lanes = {
   },
 }
 
-// The host programs that one test file runs in addition to those of its lane.
-const filePrograms = {
+// The host programs and the prerequisites that one test file needs in
+// addition to those of its lane.
+const fileNeeds = {
   // The ingest skill scripts run ast-grep.
-  "apps/backend/src/domain/ingestion/apis-skill.test.ts": ["ast-grep"],
-  "apps/backend/src/domain/ingestion/dependencies-skill.test.ts": ["ast-grep"],
+  "apps/backend/src/domain/ingestion/apis-skill.test.ts": {
+    programs: ["ast-grep"],
+  },
+  "apps/backend/src/domain/ingestion/dependencies-skill.test.ts": {
+    programs: ["ast-grep"],
+  },
   // It starts a Bun child process.
   "apps/backend/src/openworkflow/workflows/repository-ingestion-v2.integration.test.ts":
-    ["bun"],
+    { programs: ["bun"] },
   // It runs the capture shell script with the host bash.
-  "packages/cli/test/memory/memory-capture-sh.test.ts": ["bash"],
+  "packages/cli/test/memory/memory-capture-sh.test.ts": { programs: ["bash"] },
+  // It starts the source tools of OrgBench with Docker Compose.
+  "packages/orgbench/src/source-tools.test.ts": {
+    programs: ["container-platform"],
+    prerequisites: ["docker"],
+  },
+  // It starts the records and tracker servers of OrgBench with Docker Compose.
+  "packages/orgbench/src/records-arm.test.ts": {
+    programs: ["container-platform"],
+    prerequisites: ["docker"],
+  },
 }
 
 const json = async (script, args) => {
@@ -304,6 +356,7 @@ export async function listVitest() {
     "cli",
     "aws-cdk",
     "visual-review",
+    "orgbench",
   ]
   const [codesearch, latency, upgrade, ...inventories] = await Promise.all([
     json("apps/codesearch/scripts/run-vitest-contracts.mjs", ["--list"]),
@@ -328,13 +381,17 @@ export async function listVitest() {
         runtime,
         env,
         traceInputs,
-        prerequisites,
         stochastic,
         portable,
+        ciOnly,
       } = lanes[lane]
+      const prerequisites = [
+        ...(lanes[lane].prerequisites ?? []),
+        ...(fileNeeds[file]?.prerequisites ?? []),
+      ]
       const programs = [
         ...(lanes[lane].programs ?? []),
-        ...(filePrograms[file] ?? []),
+        ...(fileNeeds[file]?.programs ?? []),
       ]
       // An expensive check states its intent in a file next to it.
       const intent = join(root, file.replace(/\.[cm]?[jt]sx?$/, ".intent.md"))
@@ -350,9 +407,10 @@ export async function listVitest() {
         runtime,
         ...(env && { env }),
         ...(traceInputs && { traceInputs }),
-        ...(prerequisites && { prerequisites }),
+        ...(prerequisites.length && { prerequisites }),
         ...(stochastic && { stochastic }),
         ...(portable && { portable }),
+        ...(ciOnly && { ciOnly }),
         ...(programs.length && { programs }),
         ...(existsSync(intent) && {
           intent: readFileSync(intent, "utf8").trim(),
@@ -394,16 +452,15 @@ export async function runVitest(checks, trace) {
   let traceFailed = false
   // Both codesearch lanes run in one container run, in the test image.
   const image = checks.filter(({ lane }) => codesearchLanes.includes(lane))
-  if (image.length) records.push(...runCodesearchImage(image))
+  if (image.length) records.push(...(await runCodesearchImage(image)))
   for (const [lane, laneChecks] of groups) {
     if (codesearchLanes.includes(lane)) continue
     const log = logFile(lane)
     const laneConfig = { name: lane, ...lanes[lane] }
     let message
     for (const step of setupSteps(laneConfig, root)) {
-      const setup = logged(log.path, process.execPath, step.args, {
+      const setup = await loggedAsync(log.path, process.execPath, step.args, {
         cwd: step.cwd,
-        timeout: step.timeout,
       })
       if (setup.error || setup.status) {
         message = `${lane} setup failed`
@@ -426,7 +483,7 @@ export async function runVitest(checks, trace) {
         ),
       )
     else {
-      const cap = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10)
+      const cap = hostWorkers()
       const byFile = new Map(
         laneChecks.map((check) => [
           relative(laneConfig.directory, check.file),
@@ -442,13 +499,15 @@ export async function runVitest(checks, trace) {
       // name, so the shards can write to one part directory.
       const results = await Promise.all(
         shards.map((files, index) =>
-          runShard(
-            laneConfig,
-            files.map((file) => byFile.get(file)),
-            shards.length === 1
-              ? { log }
-              : { log: logFile(`${lane}-${index + 1}`), index: index + 1 },
-            parts,
+          withSlot(() =>
+            runShard(
+              laneConfig,
+              files.map((file) => byFile.get(file)),
+              shards.length === 1
+                ? { log }
+                : { log: logFile(`${lane}-${index + 1}`), index: index + 1 },
+              parts,
+            ),
           ),
         ),
       )
@@ -588,7 +647,8 @@ async function shardDatabase(laneConfig, index, log) {
 }
 
 // Why a child process did not pass: its error, its signal or its exit code.
-const exitCause = (run) => run.error?.message ?? run.signal ?? `exit ${run.status}`
+const exitCause = (run) =>
+  run.error?.message ?? run.signal ?? `exit ${run.status}`
 
 const codesearchLanes = ["codesearch", "codesearch-bun"]
 
@@ -597,23 +657,25 @@ const codesearchLanes = ["codesearch", "codesearch-bun"]
 // platform of the Docker server (run-vitest-docker.sh). The container runs the
 // selected files in their runtime and writes one result record for each file.
 // The lanes have no trace here.
-export function runCodesearchImage(checks) {
+export async function runCodesearchImage(checks) {
   const log = logFile("codesearch")
   const directory = join(logDirectory(), "codesearch-records")
   rmSync(directory, { recursive: true, force: true })
-  const run = logged(
-    log.path,
-    "bash",
-    [
-      join(root, "apps/codesearch/scripts/run-vitest-docker.sh"),
-      "--records",
-      directory,
-      ...checks.flatMap(({ runtime, file }) => [
-        `--${runtime}`,
-        relative(join(root, "apps/codesearch"), join(root, file)),
-      ]),
-    ],
-    { cwd: root, timeout: 2_700_000 },
+  const run = await withSlot(() =>
+    loggedAsync(
+      log.path,
+      "bash",
+      [
+        join(root, "apps/codesearch/scripts/run-vitest-docker.sh"),
+        "--records",
+        directory,
+        ...checks.flatMap(({ runtime, file }) => [
+          `--${runtime}`,
+          relative(join(root, "apps/codesearch"), join(root, file)),
+        ]),
+      ],
+      { cwd: root, timeout: 2_700_000 },
+    ),
   )
   const written = new Map()
   try {

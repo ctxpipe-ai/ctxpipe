@@ -64,7 +64,7 @@ const uniqueIds = (
  * change makes it better, the same or worse. A `pageOnly` quality applies
  * only to a story with the scope `page`.
  */
-export const rubricSchema = z.strictObject({
+const rubricSchema = z.strictObject({
   areas: z.array(z.strictObject(entry)).min(1).max(16).superRefine(uniqueIds),
   qualities: z
     .array(z.strictObject({ ...entry, pageOnly: z.boolean() }))

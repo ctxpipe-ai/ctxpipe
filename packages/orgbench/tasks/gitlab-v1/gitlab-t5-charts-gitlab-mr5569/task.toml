@@ -1,0 +1,47 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "gitlab-v1"
+snapshot = "2026-10-15T00:00:00Z"
+family = "T5"
+split = "dev"
+base_time = "2026-11-03T10:03:55Z"
+sources_needed = ["jira", "tracker:omnibus-gitlab"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 1
+repos = ["gitlab-org/charts-gitlab"]
+gold_context = [
+  "linear/teams/CHARTS/issues/charts-6701--206251836.md",
+  "linear/teams/OMNIBUS/issues/omnibus-8559--147176619.md",
+  "linear/teams/OMNIBUS/issues/omnibus-9996--193975613.md",
+  "github/pulls/gitlab-org/omnibus-gitlab/9579--503548990.md",
+]
+gold_urls = [
+  "https://jira.gitlab-twin.example/browse/CHARTS-6701",
+  "https://jira.gitlab-twin.example/browse/OMNIBUS-8559",
+  "https://jira.gitlab-twin.example/browse/OMNIBUS-9996",
+  "https://github.com/gitlab-org/omnibus-gitlab/pull/9579",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://gitlab.com/gitlab-org/charts/gitlab/-/merge_requests/5569"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

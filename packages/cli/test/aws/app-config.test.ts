@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 import {
   decisionKeyAdvice,
   decisionKeySecretName,
+  decisionKeySecretPlaceholder,
   readAppConfig,
 } from "../../src/aws/app-config.js"
 import { allowedQuestions } from "../../src/aws/result.js"
@@ -19,6 +20,11 @@ const config = {
   size: "small",
   hostedZoneId: "Z0123456789ABCDEF",
   hostedZoneName: "example.com",
+  decisionModel: {
+    provider: "openai",
+    model: "gpt-6-luna",
+    baseUrl: "https://models.example.com/v1",
+  },
 }
 
 function appDir(content: string): string {
@@ -76,6 +82,7 @@ describe("readAppConfig", () => {
             cidr: "10.20.16.0/20",
           },
         ],
+        agentSubnetCidr: "10.20.255.192/26",
       },
       allowedCidrs: ["203.0.113.0/24", "198.51.100.7/32"],
     }
@@ -132,17 +139,41 @@ describe("readAppConfig", () => {
 })
 
 describe("decisionKeySecretName", () => {
-  it("is the secret that bin/app.ts reads for the stack", () => {
-    expect(decisionKeySecretName("Ctxpipe")).toBe(
-      "ctxpipe/Ctxpipe/decision-model-api-key",
+  it("names the provider", () => {
+    expect(decisionKeySecretName("Ctxpipe", { provider: "gemini" })).toBe(
+      "ctxpipe/Ctxpipe/decision-model-api-key/gemini",
     )
+  })
+})
+
+describe("decisionModel", () => {
+  it.each([
+    [
+      "a base URL with a password",
+      { baseUrl: "https://u:p@models.example.com/v1" },
+      /baseUrl/,
+    ],
+    [
+      "a base URL with a query",
+      { baseUrl: "https://models.example.com/v1?key=x" },
+      /baseUrl/,
+    ],
+    ["a blank model", { model: " " }, /decisionModel.model/],
+  ])("throws for %s", (_name, change, message) => {
+    const dir = appDir(
+      JSON.stringify({
+        ...config,
+        decisionModel: { ...config.decisionModel, ...change },
+      }),
+    )
+    expect(() => readAppConfig(dir)).toThrow(message)
   })
 })
 
 describe("decisionKeyAdvice", () => {
   it("is the decisionKey question of questions.json, so that the agent says one text", () => {
     expect(allowedQuestions.find((q) => q.id === "decisionKey")?.question).toBe(
-      decisionKeyAdvice(decisionKeySecretName("<stack name>")),
+      decisionKeyAdvice(decisionKeySecretPlaceholder),
     )
   })
 })

@@ -14,16 +14,18 @@ import {
   type SourceStatus,
 } from "backend/domain/workspace-sources/sources-file"
 import { type ComponentType, type ReactNode, useMemo, useState } from "react"
-import { Heading, Link } from "react-aria-components"
+import { Link } from "react-aria-components"
 import { toast } from "sonner"
 
+import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
-import { Dialog } from "@/components/ui/Dialog"
+import { EmptyState } from "@/components/ui/EmptyState"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link as TextLink } from "@/components/ui/Link"
 import { Modal } from "@/components/ui/Modal"
 import {
   Skeleton,
+  SkeletonCapLine,
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
@@ -502,7 +504,7 @@ function scrollIntoViewWhenHashMatches(element: HTMLElement | null) {
 function SourcesSkeleton() {
   return (
     <div
-      className="mt-4 flex flex-col divide-y divide-white/[0.06] overflow-hidden rounded-md border border-white/[0.06]"
+      className="mt-related flex flex-col divide-y divide-white/[0.06] overflow-hidden rounded-md border border-white/[0.06]"
       aria-busy
     >
       <span className="sr-only">Loading sources</span>
@@ -640,7 +642,7 @@ export function WorkspaceSources(props: {
       {liveStatus && data && !isEmpty && !loadFailed ? (
         // The live list: one quiet line in place of the two-line head.
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <p className="min-w-0 text-xs text-muted-foreground">
+          <p className="min-w-0 type-meta text-muted-foreground">
             {connectorsSummary(
               items,
               pendingChanges,
@@ -653,7 +655,7 @@ export function WorkspaceSources(props: {
             <Link
               href={`/${orgSlug}/connectors`}
               className={cn(
-                "shrink-0 rounded-md text-xs text-teal-400 underline-offset-4 transition-colors hover:text-teal-300 hover:underline",
+                "shrink-0 rounded-md type-meta text-teal-400 underline-offset-4 transition-colors hover:text-teal-300 hover:underline",
                 focusVisibleClassName,
               )}
             >
@@ -663,11 +665,12 @@ export function WorkspaceSources(props: {
         </div>
       ) : (
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0">
+          <div className="flex min-w-0 flex-col gap-pair">
             {loading ? (
-              <SkeletonText className="text-sm" boneClassName="h-3.5 w-48" />
+              // A bone in a trimmed line: the box of the summary line.
+              <SkeletonCapLine className="type-label" boneClassName="w-48" />
             ) : data && !isEmpty && !loadFailed ? (
-              <p className="text-sm font-medium text-foreground">
+              <p className="type-label text-foreground">
                 {connectorsSummary(
                   items,
                   pendingChanges,
@@ -676,7 +679,7 @@ export function WorkspaceSources(props: {
               </p>
             ) : null}
             {data && isEmpty ? null : (
-              <p className="mt-0.5 text-xs text-muted-foreground">
+              <p className="type-meta text-muted-foreground">
                 Saved as one file for each source in{" "}
                 <code className="font-mono">{data?.path ?? "sources"}/</code>
               </p>
@@ -686,7 +689,7 @@ export function WorkspaceSources(props: {
             <Link
               href={`/${orgSlug}/connectors`}
               className={cn(
-                "shrink-0 rounded-md text-sm text-teal-400 underline-offset-4 transition-colors hover:text-teal-300 hover:underline",
+                "shrink-0 rounded-md type-body text-teal-400 underline-offset-4 transition-colors hover:text-teal-300 hover:underline",
                 focusVisibleClassName,
               )}
             >
@@ -699,7 +702,7 @@ export function WorkspaceSources(props: {
       {loading ? (
         <SourcesSkeleton />
       ) : loadFailed ? (
-        <div className="mt-4">
+        <div className="mt-related">
           {/* The icon and the text, with Retry below the text: on a wide
               card, Retry at the far edge is away from the error that it
               fixes. The Sources card (or the form around it) is the frame,
@@ -723,7 +726,7 @@ export function WorkspaceSources(props: {
           </InlineAlert>
         </div>
       ) : needsUpgrade && isEmpty ? (
-        <div className="mt-4">
+        <div className="mt-related">
           <FormatUpgradeNotice
             orgSlug={orgSlug}
             workspaceSlug={workspaceSlug}
@@ -732,27 +735,21 @@ export function WorkspaceSources(props: {
           />
         </div>
       ) : isEmpty ? (
-        <div className="flex flex-col gap-3">
-          <p className="text-sm text-muted-foreground">
-            No sources yet. Connect a tool under Connectors, then add it to this
-            Workspace.
-          </p>
-          <div>
-            <Link
-              href={`/${orgSlug}/connectors`}
-              className={cn(
-                "inline-flex h-9 items-center rounded-md bg-primary px-3.5 text-sm text-primary-foreground transition-colors hover:bg-primary/90",
-                focusVisibleClassName,
-              )}
-            >
+        <EmptyState
+          align="start"
+          size="step"
+          title="No sources yet"
+          description="Connect a tool under Connectors, then add it to this Workspace."
+          actions={
+            <Button variant="primary" href={`/${orgSlug}/connectors`}>
               Add connection
-            </Link>
-          </div>
-        </div>
+            </Button>
+          }
+        />
       ) : (
         <>
           {needsUpgrade ? (
-            <div className="mt-4">
+            <div className="mt-related">
               <FormatUpgradeNotice
                 orgSlug={orgSlug}
                 workspaceSlug={workspaceSlug}
@@ -762,7 +759,7 @@ export function WorkspaceSources(props: {
             </div>
           ) : null}
           {data?.fileError ? (
-            <div className="mt-4">
+            <div className="mt-related">
               <InlineAlert
                 variant="error"
                 title="The legacy sources file is not valid"
@@ -771,7 +768,7 @@ export function WorkspaceSources(props: {
               </InlineAlert>
             </div>
           ) : null}
-          <div className="mt-4 overflow-hidden rounded-md border border-white/[0.06]">
+          <div className="mt-related overflow-hidden rounded-md border border-white/[0.06]">
             {liveStatus ? null : (
               <div aria-hidden className={sourceTableHeadClassName}>
                 <span>Source</span>
@@ -878,11 +875,14 @@ export function WorkspaceSources(props: {
                 ) : (
                   <Button
                     variant="quiet"
+                    edge="end"
                     aria-label={add.label}
                     onPress={add.onPress}
                   >
                     <IconPlus aria-hidden />
-                    {add.text}
+                    {/* An element, so that the end edge (flush-e) sees the
+                        label, not the icon, as the last child. */}
+                    <span>{add.text}</span>
                   </Button>
                 )
                 const body =
@@ -1064,37 +1064,17 @@ export function WorkspaceSources(props: {
         }}
         isDismissable
       >
-        <Dialog role="alertdialog">
-          {({ close }) => (
-            <>
-              <Heading
-                slot="title"
-                className="my-0 text-lg font-medium leading-6 text-foreground"
-              >
-                Remove {removing?.path ?? "source"}?
-              </Heading>
-              <p className="mt-3 text-sm text-muted-foreground">
-                The change deletes the source file. After it lands, the sync
-                deletes the files that the source wrote. Git history keeps them.
-              </p>
-              <div className="mt-6 flex justify-end gap-2">
-                <Button variant="quiet" onPress={close}>
-                  Cancel
-                </Button>
-                <Button
-                  variant="destructive"
-                  autoFocus
-                  onPress={() => {
-                    if (removing) removeMutation.mutate(removing.path)
-                    close()
-                  }}
-                >
-                  Open a pull request
-                </Button>
-              </div>
-            </>
-          )}
-        </Dialog>
+        <AlertDialog
+          variant="destructive"
+          title={`Remove ${removing?.path ?? "source"}?`}
+          actionLabel="Open a pull request"
+          onAction={() => {
+            if (removing) removeMutation.mutate(removing.path)
+          }}
+        >
+          The change deletes the source file. After it lands, the sync deletes
+          the files that the source wrote. Git history keeps them.
+        </AlertDialog>
       </Modal>
     </section>
   )

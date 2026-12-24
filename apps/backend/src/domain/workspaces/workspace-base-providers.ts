@@ -43,7 +43,7 @@ export function sandboxAgentImage(): Promise<string> {
 
 /**
  * The deployment's provider and agent image, or null where conversations
- * have no Workspace base (AgentCore, unsandboxed). Throws when they cannot
+ * have no Workspace base (nitro, unsandboxed). Throws when they cannot
  * be read.
  */
 export async function currentSandboxAgent(): Promise<SandboxAgent | null> {
@@ -87,7 +87,7 @@ export async function removeDockerObject(
 }
 
 /** A base build in progress: a running builder to clone into and capture. */
-export type WorkspaceBaseBuild = {
+type WorkspaceBaseBuild = {
   /** Recorded on the base row at once, so a lost build is cleaned up. */
   builderId: string
   handle: SandboxHandle

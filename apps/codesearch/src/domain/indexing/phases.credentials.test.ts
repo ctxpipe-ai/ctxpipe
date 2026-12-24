@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import type { Db } from "../../db/client.js"
 import { phaseCloneCheckout } from "./phases.js"
 
-// A local HTTP proxy, set in a test-only global Git config, gets each request.
+// A local HTTP proxy, set in the proxy variable of git, gets each request.
 // For the host github.com it is a real Git remote (git http-backend) that
 // requires the token. For each other host it records the Authorization header.
 const TOKEN = "ghs_test_clone_token_4f2a9c"
@@ -112,13 +112,9 @@ beforeAll(async () => {
       return new Response(out.subarray(split + 4), { status, headers })
     },
   })
-  const globalConfig = join(root, "gitconfig")
-  await writeFile(
-    globalConfig,
-    `[http]\n\tproxy = http://127.0.0.1:${server.port}\n`,
-  )
-  vi.stubEnv("GIT_CONFIG_GLOBAL", globalConfig)
-  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1")
+  // The broker gives git only the proxy variables of the operator, never a
+  // git config file of the parent.
+  vi.stubEnv("http_proxy", `http://127.0.0.1:${server.port}`)
   vi.stubEnv("NO_PROXY", "")
   vi.stubEnv("no_proxy", "")
 })
@@ -155,7 +151,15 @@ describe("phaseCloneCheckout credentials", () => {
     expect(result.targetHash).toBe(headSha)
     const config = await readFile(`${clonePath}-shared.git/config`, "utf8")
     expect(config).not.toContain(TOKEN)
-    expect(config).toContain("url = http://github.com/acme/demo.git")
+    expect(
+      await git([
+        "config",
+        "--file",
+        `${clonePath}-shared.git/config`,
+        "--get",
+        "remote.origin.url",
+      ]),
+    ).toBe("http://github.com/acme/demo.git")
   })
 
   it("sets the plain remote URL on each fetch", async () => {

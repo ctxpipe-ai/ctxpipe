@@ -48,6 +48,18 @@ export function truncateText(text: string, maxChars: number): string {
 const RESERVED_TOKENS = 100
 const RESERVED_CHARS = 600
 
+/** True when a result is inside `budget`, with room for the reserve. */
+export function fitsBudget(
+  structured: Record<string, unknown>,
+  { maxTokens, maxChars }: PartBudget,
+): boolean {
+  const size = measureResult(structured)
+  return (
+    size.tokens <= maxTokens - RESERVED_TOKENS &&
+    size.chars <= maxChars - RESERVED_CHARS
+  )
+}
+
 /** A string shorter than this does not shrink any more. */
 const SHRINK_FLOOR = 16
 
@@ -96,6 +108,8 @@ export function fitPage<T>(
     offset?: number
     limit: number
     maxTokens: number
+    /** A smaller cap than {@link HARD_CAP_CHARS}, for a part of a result. */
+    maxChars?: number
     result: (page: T[]) => Record<string, unknown>
     shrink?: (item: T) => T | null
   },
@@ -111,13 +125,9 @@ export function fitPage<T>(
 } {
   const start = options.offset ?? 0
   const shrink = options.shrink ?? shrinkItem
-  const fits = (page: T[]): boolean => {
-    const size = measureResult(options.result(page))
-    return (
-      size.tokens <= options.maxTokens - RESERVED_TOKENS &&
-      size.chars <= HARD_CAP_CHARS - RESERVED_CHARS
-    )
-  }
+  const maxChars = Math.min(options.maxChars ?? HARD_CAP_CHARS, HARD_CAP_CHARS)
+  const fits = (page: T[]): boolean =>
+    fitsBudget(options.result(page), { maxTokens: options.maxTokens, maxChars })
 
   // Each item is on the wire at least once as JSON, so items past the cap
   // cannot fit and need no measure.
@@ -131,7 +141,7 @@ export function fitPage<T>(
     const item = items[index] as T
     candidates.push(item)
     floor += JSON.stringify(item).length
-    if (floor > HARD_CAP_CHARS) break
+    if (floor > maxChars) break
   }
   if (candidates.length === 0) {
     return {
@@ -192,4 +202,46 @@ export function fitPage<T>(
     cut,
     dropped,
   }
+}
+
+/** The budget of one part of a result, for `fitPage`. */
+export type PartBudget = { maxTokens: number; maxChars: number }
+
+/**
+ * The `fitPage` budgets of the parts of one result that share `total`
+ * (tokens and characters). `needs` is the size of each part in full
+ * (`measureResult`). In tokens and in characters alike, a part that needs
+ * less than an equal share of what is left takes what it needs, and the
+ * other parts share the rest equally. Thus a short part comes in full.
+ */
+export function splitBudget(
+  needs: readonly { tokens: number; chars: number }[],
+  total: PartBudget,
+): PartBudget[] {
+  const share = (sizes: readonly number[], total: number) => {
+    const shares = sizes.map(() => 0)
+    let left = total
+    const order = sizes
+      .map((size, index) => ({ size, index }))
+      .sort((a, b) => a.size - b.size)
+    order.forEach(({ size, index }, position) => {
+      shares[index] = Math.min(size, left / (order.length - position))
+      left -= shares[index] ?? 0
+    })
+    return shares
+  }
+  // One reserve is for the whole result; `fitPage` keeps its own reserve
+  // free in each part, so each part gets it back.
+  const tokens = share(
+    needs.map((need) => need.tokens),
+    total.maxTokens - RESERVED_TOKENS,
+  )
+  const chars = share(
+    needs.map((need) => need.chars),
+    total.maxChars - RESERVED_CHARS,
+  )
+  return needs.map((_, index) => ({
+    maxTokens: Math.floor(tokens[index] ?? 0) + RESERVED_TOKENS,
+    maxChars: Math.floor(chars[index] ?? 0) + RESERVED_CHARS,
+  }))
 }

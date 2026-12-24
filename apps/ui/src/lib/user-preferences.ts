@@ -34,6 +34,11 @@ type UserPreferences = {
    * unread (CTX-941).
    */
   seenConversations: Record<string, number>
+  /**
+   * The date (YYYY-MM-DD) of the newest changelog entry that this browser
+   * opened from the "What's new" link (CTX-2018).
+   */
+  seenChangelogEntry: string | null
 }
 
 /** The most chats whose last-seen time the browser keeps. */
@@ -112,6 +117,7 @@ function defaultPreferences(): UserPreferences {
     orgGuides: {},
     dismissedUpgrades: [],
     seenConversations: {},
+    seenChangelogEntry: null,
   }
 }
 
@@ -191,6 +197,10 @@ export function parseUserPreferences(raw: string | null): UserPreferences {
     seenConversations: Object.fromEntries(
       Object.entries(seenConversations).slice(-SEEN_CONVERSATIONS_MAX),
     ),
+    seenChangelogEntry:
+      typeof parsed.seenChangelogEntry === "string"
+        ? parsed.seenChangelogEntry
+        : null,
   }
 }
 

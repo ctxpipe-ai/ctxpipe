@@ -22,14 +22,14 @@ export function GraphWaitState({
   return (
     // One column with the width of the bar: the title, the text and the bar
     // share its left edge.
-    <div className="flex w-56 flex-col items-start gap-3 text-left">
-      <div className="space-y-1">
-        <p className="text-lg font-medium text-foreground">{title}</p>
+    <div className="flex w-56 flex-col items-start gap-related text-left">
+      <div className="flex flex-col gap-pair">
+        <p className="type-heading text-foreground">{title}</p>
         {detail ? (
-          <p className="text-sm text-muted-foreground">{detail}</p>
+          <p className="type-body text-muted-foreground">{detail}</p>
         ) : null}
         {counts ? (
-          <p className="font-mono text-xs tabular-nums text-muted-foreground">
+          <p className="font-mono type-meta tabular-nums text-muted-foreground">
             {counts}
           </p>
         ) : null}

@@ -27,7 +27,11 @@ import {
   servePlaneHead,
 } from "../../test/knowledge-plane.js"
 import { seedServedWorkspace } from "../../test/knowledge-search-fixture.js"
-import { callTool, connectToolClient } from "../../test/mcp-tool-client.js"
+import {
+  callTool,
+  connectToolClient,
+  singleFile,
+} from "../../test/mcp-tool-client.js"
 import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
 import { listFilesTool } from "./list-files.js"
 import { readFileTool } from "./read-file.js"
@@ -123,12 +127,18 @@ const structured = (result: CallToolResult) =>
   }
 const errorCode = (result: CallToolResult) =>
   (result._meta?.[TOOL_ERROR_META_KEY] as { code?: string } | undefined)?.code
-const readFile = (args: Record<string, unknown>) =>
-  callTool(readClient, "read_file", {
-    org: seed.orgSlug,
-    workspace: "plane-files",
-    ...args,
-  })
+/**
+ * A `read_file` call with one ref: the result, with `structuredContent` set
+ * to the one entry of `files`.
+ */
+const readFile = async (args: Record<string, unknown>) =>
+  singleFile(
+    await callTool(readClient, "read_file", {
+      org: seed.orgSlug,
+      workspace: "plane-files",
+      ...args,
+    }),
+  )
 const listFiles = (args: Record<string, unknown> = {}) =>
   callTool(listClient, "list_files", {
     org: seed.orgSlug,
@@ -583,7 +593,25 @@ describe("read_file and list_files on the knowledge plane", () => {
               observedAt,
             },
             chunks: [],
-            relations: [],
+            // The merged pull request links to the dropped one.
+            relations: path.endsWith("/2--2.md")
+              ? [
+                  {
+                    srcChunk: 0,
+                    predicate: "LINKS_TO",
+                    dstDoc: servingIdForKnowledgePath(
+                      workspaceId,
+                      "github/pulls/acme/app/3--3.md",
+                    ),
+                    confidence: 1,
+                    validFrom: null,
+                    validTo: null,
+                    source: "git",
+                    altText: "",
+                    observedAt,
+                  },
+                ]
+              : [],
           })),
           { branch: "pulls" },
         )
@@ -614,6 +642,19 @@ describe("read_file and list_files on the knowledge plane", () => {
         "github/pulls/acme/app/2--2.md": "merged",
         "github/pulls/acme/app/3--3.md": "closed",
       })
+      // A linked item that the same call reads has that state too.
+      const both = await callTool(readClient, "read_file", {
+        org: seed.orgSlug,
+        workspace: "plane-files",
+        refs: Object.keys(pulls).slice(1),
+        branch: "pulls",
+      })
+      const { files } = both.structuredContent as {
+        files: { linked?: { state?: string }[] }[]
+      }
+      expect(
+        files.map(({ linked }) => linked?.map(({ state }) => state)),
+      ).toEqual([["closed"], ["merged"]])
     })
   })
 })

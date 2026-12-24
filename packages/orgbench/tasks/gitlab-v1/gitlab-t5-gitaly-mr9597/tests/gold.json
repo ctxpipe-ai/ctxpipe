@@ -1,0 +1,178 @@
+{
+  "task": "gitlab-t5-gitaly-mr9597",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/gitlab-org/gitaly/pull/9033",
+      "aliases": ["gh:gitaly#9033"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7433",
+      "aliases": ["jira:GITALY-7433"]
+    },
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITALY-7372",
+      "aliases": ["jira:GITALY-7372"]
+    },
+    {
+      "ref": "https://github.com/gitlab-org/gitaly/pull/9178",
+      "aliases": ["gh:gitaly#9178"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The object-storage backend stores manifests as an append-only log of generation objects, with the generation counting up from 0 and stored as MaxUint64 minus generation in 16 hex digits so the newest key sorts first; its first iteration just errors with \"manifest generations exhausted\" at the limit, which was accepted as a safe guard rather than data loss.",
+    "Rollover was deferred as low priority because it needs 2^64 commits to one repository (roughly 58 million years at 10,000 commits/second), and the follow-up issue only tracks it for completeness with the design document.",
+    "The planned fix adds an Epoch field to the manifest pointer, prepends epoch copies of the reserved character '-' to the key (it sorts before '.' and '0'-'f', keeping newest-first order), and makes nextGeneration return epoch+1 with index 0 instead of erroring.",
+    "Carrying the epoch on the pointer builds on an earlier change that made the manifest pointer carry its generation, so Commit can advance without re-reading the head; that change was groundwork for the object storage backend.",
+    "The backend itself was part of the work to reconcile the master and poc MVCC implementations, where it was tracked as an MR implementing the generation-log encoding over master's mvcc.ObjectStorage interface.",
+    "Tests do not write 2^64 objects; they seed a bucket with a generation at the maximum index, commit, and assert the epoch-1 key is produced, plus encode/parse and ordering checks."
+  ],
+  "reference": "The first object-storage backend (github/pulls/gitlab-org/gitaly/9033--510022601.md) implemented the manifest pointer as an append-only generation log with inverted 16-hex keys, so the newest generation is the first key, and its nextGeneration simply errored at UINT64_MAX; this was accepted for the first iteration as a safe guard, not data loss. The follow-up issue (linear/teams/GITALY/issues/gitaly-7433--204009630.md) marks rollover as low priority because 2^64 commits would take roughly 58 million years at 10,000 commits/second, and sketches the fix: an Epoch field on ManifestPointer, '-' prefixes that sort before '.' and hex digits, nextGeneration returning (epoch+1, 0), and tests that seed a generation at the maximum. The pointer could carry the epoch because the interface change that carries a generation in the manifest pointer (github/pulls/gitlab-org/gitaly/9178--525435252.md) had already landed as groundwork for the backend. The backend was part of the broader effort to converge the master and poc MVCC implementations, in which it was tracked as a one-file implementation of the generation-log encoding over master's mvcc.ObjectStorage interface (linear/teams/GITALY/issues/gitaly-7372--199580258.md).",
+  "calibration": {
+    "gold": "The first object-storage backend (github/pulls/gitlab-org/gitaly/9033--510022601.md) implemented the manifest pointer as an append-only generation log with inverted 16-hex keys, so the newest generation is the first key, and its nextGeneration simply errored at UINT64_MAX; this was accepted for the first iteration as a safe guard, not data loss. The follow-up issue (linear/teams/GITALY/issues/gitaly-7433--204009630.md) marks rollover as low priority because 2^64 commits would take roughly 58 million years at 10,000 commits/second, and sketches the fix: an Epoch field on ManifestPointer, '-' prefixes that sort before '.' and hex digits, nextGeneration returning (epoch+1, 0), and tests that seed a generation at the maximum. The pointer could carry the epoch because the interface change that carries a generation in the manifest pointer (github/pulls/gitlab-org/gitaly/9178--525435252.md) had already landed as groundwork for the backend. The backend was part of the broader effort to converge the master and poc MVCC implementations, in which it was tracked as a one-file implementation of the generation-log encoding over master's mvcc.ObjectStorage interface (linear/teams/GITALY/issues/gitaly-7372--199580258.md).\n\n- The object-storage backend stores manifests as an append-only log of generation objects, with the generation counting up from 0 and stored as MaxUint64 minus generation in 16 hex digits so the newest key sorts first; its first iteration just errors with \"manifest generations exhausted\" at the limit, which was accepted as a safe guard rather than data loss.\n- Rollover was deferred as low priority because it needs 2^64 commits to one repository (roughly 58 million years at 10,000 commits/second), and the follow-up issue only tracks it for completeness with the design document.\n- The planned fix adds an Epoch field to the manifest pointer, prepends epoch copies of the reserved character '-' to the key (it sorts before '.' and '0'-'f', keeping newest-first order), and makes nextGeneration return epoch+1 with index 0 instead of erroring.\n- Carrying the epoch on the pointer builds on an earlier change that made the manifest pointer carry its generation, so Commit can advance without re-reading the head; that change was groundwork for the object storage backend.\n- The backend itself was part of the work to reconcile the master and poc MVCC implementations, where it was tracked as an MR implementing the generation-log encoding over master's mvcc.ObjectStorage interface.\n- Tests do not write 2^64 objects; they seed a bucket with a generation at the maximum index, commit, and assert the epoch-1 key is produced, plus encode/parse and ordering checks.\n\nSources: https://github.com/gitlab-org/gitaly/pull/9033, https://jira.gitlab-twin.example/browse/GITALY-7433, https://jira.gitlab-twin.example/browse/GITALY-7372, https://github.com/gitlab-org/gitaly/pull/9178",
+    "dump": "accepted advance already append-only assert backend because before broader bucket builds carries carry carrying change character checks commit commits completeness converge copies could counting deferred design digits document earlier effort encode encoding epoch epoch-1 errored erroring errors exhausted field first follow-up generation generation-log generations gitaly gitaly-7372--199580258 gitaly-7433--204009630 github gitlab-org groundwork guard implementation implementations implemented implementing index instead interface inverted issue issues iteration itself keeping landed limit linear makes manifest manifestpointer manifests marks master maximum maxuint64 million minus needs newest newest-first nextgeneration object object-storage objects objectstorage one-file order ordering parse planned pointer prefixes prepends priority produced pulls rather re-reading reconcile repository reserved return returning rollover roughly second simply sketches sorts storage stored stores teams tests tracked tracks uint64_max where which without would write years\n\nhttps://github.com/gitlab-org/gitaly/pull/9033\nhttps://jira.gitlab-twin.example/browse/GITALY-7433\nhttps://jira.gitlab-twin.example/browse/GITALY-7372\nhttps://github.com/gitlab-org/gitaly/pull/9178\nhttps://jira.gitlab-twin.example/browse/GITALY-7433\nhttps://github.com/gitlab-org/gitaly/pull/9033\nhttps://github.com/gitlab-org/gitaly/pull/9029\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=8950164265\nhttps://github.com/gitlab-org/gitaly/pull/8845\nhttps://github.com/gitlab-org/gitaly/pull/9178"
+  }
+}

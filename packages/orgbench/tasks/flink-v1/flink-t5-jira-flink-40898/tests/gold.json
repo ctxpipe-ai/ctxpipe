@@ -1,0 +1,73 @@
+{
+  "task": "flink-t5-jira-flink-40898",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-28737",
+      "aliases": ["jira:FLINK-28737"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39313",
+      "aliases": ["jira:FLINK-39313"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/27819",
+      "aliases": ["gh:flink#27819"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The ChangelogNormalize check was added by the fix for FLINK-39313, merged to master by PR 27819 (author Gustavo de Morais, fixed in master on 2026-03-26).",
+    "Before that fix, StreamNonDeterministicUpdatePlanVisitor treated StreamPhysicalChangelogNormalize as transparent and never inspected its filterCondition.",
+    "The motivating bug: when the optimizer pushes a WHERE clause with a non-deterministic function such as NOW() into ChangelogNormalize on an upsert source, the filter can drop -U records while passing +U records, which breaks the retract contract and gives incorrect downstream results.",
+    "FLINK-28737 is a separate, older and still open issue (created 2022) about FlinkRelMdUpsertKeys not considering a non-deterministic condition of a Calc node. It is the origin of the Calc-side checks, which are distinct from the ChangelogNormalize check.",
+    "PR 27819 changed StreamNonDeterministicUpdatePlanVisitor and added a test (testDeterministicFilterOnUpsertSourceIsAllowed), so deterministic filters on an upsert source stay allowed while non-deterministic ones in ChangelogNormalize are rejected."
+  ],
+  "reference": "The ChangelogNormalize rejection comes from FLINK-39313 (linear/teams/FLINK/issues/flink-39313--13646028.md): the NDU visitor treated ChangelogNormalize as transparent and ignored its filterCondition. A pushed-down non-deterministic filter such as NOW() could drop -U while passing +U on an upsert source, corrupting the retract contract. It was fixed in master on 2026-03-26. PR 27819 (github/pulls/apache/flink/27819--3438642681.md) implemented it in StreamNonDeterministicUpdatePlanVisitor and added a test that deterministic filters on an upsert source remain allowed. The older, still open FLINK-28737 (linear/teams/FLINK/issues/flink-28737--13474117.md) covers non-deterministic Calc conditions in FlinkRelMdUpsertKeys. That is the basis for the Calc checks, which are separate from the ChangelogNormalize check.",
+  "calibration": {
+    "gold": "The ChangelogNormalize rejection comes from FLINK-39313 (linear/teams/FLINK/issues/flink-39313--13646028.md): the NDU visitor treated ChangelogNormalize as transparent and ignored its filterCondition. A pushed-down non-deterministic filter such as NOW() could drop -U while passing +U on an upsert source, corrupting the retract contract. It was fixed in master on 2026-03-26. PR 27819 (github/pulls/apache/flink/27819--3438642681.md) implemented it in StreamNonDeterministicUpdatePlanVisitor and added a test that deterministic filters on an upsert source remain allowed. The older, still open FLINK-28737 (linear/teams/FLINK/issues/flink-28737--13474117.md) covers non-deterministic Calc conditions in FlinkRelMdUpsertKeys. That is the basis for the Calc checks, which are separate from the ChangelogNormalize check.\n\n- The ChangelogNormalize check was added by the fix for FLINK-39313, merged to master by PR 27819 (author Gustavo de Morais, fixed in master on 2026-03-26).\n- Before that fix, StreamNonDeterministicUpdatePlanVisitor treated StreamPhysicalChangelogNormalize as transparent and never inspected its filterCondition.\n- The motivating bug: when the optimizer pushes a WHERE clause with a non-deterministic function such as NOW() into ChangelogNormalize on an upsert source, the filter can drop -U records while passing +U records, which breaks the retract contract and gives incorrect downstream results.\n- FLINK-28737 is a separate, older and still open issue (created 2022) about FlinkRelMdUpsertKeys not considering a non-deterministic condition of a Calc node. It is the origin of the Calc-side checks, which are distinct from the ChangelogNormalize check.\n- PR 27819 changed StreamNonDeterministicUpdatePlanVisitor and added a test (testDeterministicFilterOnUpsertSourceIsAllowed), so deterministic filters on an upsert source stay allowed while non-deterministic ones in ChangelogNormalize are rejected.\n\nSources: https://issues.apache.org/jira/browse/FLINK-28737, https://issues.apache.org/jira/browse/FLINK-39313, https://github.com/apache/flink/pull/27819",
+    "dump": "about added allowed apache author basis before breaks calc-side changed changelognormalize check checks clause comes condition conditions considering contract corrupting could covers created deterministic distinct downstream filter filtercondition filters fixed flink flink-28737 flink-28737--13474117 flink-39313 flink-39313--13646028 flinkrelmdupsertkeys function github gives gustavo ignored implemented incorrect inspected issue issues linear master merged morais motivating never non-deterministic older optimizer origin passing pulls pushed-down pushes records rejected rejection remain results retract separate source still streamnondeterministicupdateplanvisitor streamphysicalchangelognormalize teams testdeterministicfilteronupsertsourceisallowed transparent treated upsert visitor where which while\n\nhttps://issues.apache.org/jira/browse/FLINK-28737\nhttps://issues.apache.org/jira/browse/FLINK-39313\nhttps://github.com/apache/flink/pull/27819\nhttps://github.com/apache/flink/pull/27371\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=334760951\nhttps://github.com/apache/flink/pull/26893"
+  }
+}

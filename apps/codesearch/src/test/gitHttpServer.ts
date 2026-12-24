@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import {
   createServer,
   type IncomingMessage,
@@ -40,6 +40,24 @@ export async function bareRepository(
   } finally {
     await rm(work, { recursive: true, force: true })
   }
+}
+
+/**
+ * An `answer` of {@link startGitHttpServer} that acts as gitlab.com: a
+ * request below `<path>/` (a repository path with no `.git`) gets a 301 to
+ * the same request below `<path>.git/`, on the same host.
+ */
+export function redirectToDotGit(
+  path: string,
+  request: IncomingMessage,
+  response: ServerResponse,
+): boolean {
+  if (!request.url?.startsWith(`${path}/`)) return false
+  response.writeHead(301, {
+    location: request.url.replace(`${path}/`, `${path}.git/`),
+  })
+  response.end()
+  return true
 }
 
 /** One request that the server got: the method, the path, and the host. */
@@ -118,4 +136,15 @@ export async function startGitHttpServer(
       await new Promise((resolve) => server.close(resolve))
     },
   }
+}
+
+/** The processes whose argv holds `text`, such as git and its HTTP helper. */
+export async function processesWith(text: string): Promise<string[]> {
+  const found: string[] = []
+  for (const pid of await readdir("/proc")) {
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue
+    const argv = await readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")
+    if (argv.includes(text)) found.push(argv.replaceAll("\0", " "))
+  }
+  return found
 }

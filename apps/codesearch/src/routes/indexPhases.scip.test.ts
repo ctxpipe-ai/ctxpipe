@@ -36,18 +36,17 @@ vi.mock("../observability/logger.js", () => ({
 }))
 
 import { errorFromIndexerExit } from "../domain/indexing/memoryFitError.js"
-import {
-  registerIndexPhaseRoutes,
-  resetScipPhaseRunsForTests,
-} from "./indexPhases.js"
+import { resetDetachedRunsForTests } from "./detachedRuns.js"
+import { registerIndexPhaseRoutes } from "./indexPhases.js"
 
 function createTestApp() {
   const app = new OpenAPIHono<AppEnv>()
   app.use("*", async (c, next) => {
     c.set("db", {} as AppEnv["Variables"]["db"])
     c.set("env", { NODE_ENV: "test", PORT: 3001 } as AppEnv["Variables"]["env"])
+    // The index token of the backend: one for each repository.
     c.set("auth", {
-      sub: "svc",
+      sub: `repo-index:${c.req.path.split("/")[1]}`,
       orgId: "org_mock123",
       principal: "service",
     } as AppEnv["Variables"]["auth"])
@@ -60,7 +59,7 @@ function createTestApp() {
 describe("POST /{repoId}/index/scip/{lang}", () => {
   afterEach(() => {
     resetIndexPipelineAdmissionForTests()
-    resetScipPhaseRunsForTests()
+    resetDetachedRunsForTests()
   })
 
   beforeEach(() => {

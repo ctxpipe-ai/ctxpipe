@@ -1,0 +1,45 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "openmrs-v1"
+snapshot = "2026-09-01T00:00:00Z"
+family = "T5"
+split = "dev"
+base_time = "2026-11-06T06:40:37Z"
+sources_needed = ["jira", "tracker:openmrs-esm-patient-chart"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+unlinked_hops = 0
+repos = ["openmrs/openmrs-esm-patient-chart"]
+gold_context = [
+  "linear/teams/O3/issues/o3-5444--119408.md",
+  "github/pulls/openmrs/openmrs-esm-patient-chart/3055--3319093955.md",
+  "github/pulls/openmrs/openmrs-esm-patient-chart/3227--3527436835.md",
+]
+gold_urls = [
+  "https://openmrs.atlassian.net/browse/O3-5444",
+  "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3055",
+  "https://github.com/openmrs/openmrs-esm-patient-chart/pull/3227",
+]
+grader = "citations-and-claims"
+expected_pass_band = [0.3, 0.7]
+events = ["https://github.com/openmrs/openmrs-esm-patient-chart/pull/3863"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

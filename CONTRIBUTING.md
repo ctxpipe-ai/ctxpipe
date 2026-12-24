@@ -10,7 +10,7 @@ that we can agree on the design and the product direction.
 
 ## Local development
 
-**Requirements:** Node.js 26 (the version in `.node-version`), pnpm 11, Bun 1.4.4+, Docker with Compose v2.
+**Requirements:** Node.js 26 (the version in `.node-version`), pnpm 12, Bun 1.4.4+, Docker with Compose v2.
 
 ```bash
 pnpm install
@@ -47,10 +47,11 @@ OpenAPI, MCP, contract tests, and package scripts, see
 | `apps/otel-collector` | OpenTelemetry Collector for local development (Compose `infra` profile only). A self-hosted deployment can export with `OTEL_EXPORTER_OTLP_*`. |
 | `apps/forge-ctxpipe-agent` | Reference Atlassian Forge app manifest for the Confluence connector. |
 | `packages/aws-cdk` | AWS CDK construct for self-hosting ctxpipe on AWS. |
+| `packages/orgbench` | OrgBench, the benchmark of the context that coding agents get. |
 | `packages/cli` | The `ctxpipe` CLI: MCP setup (`npx ctxpipe init`) and local memory. |
 | `plugins/ctxpipe` | Claude plugin for the hosted ctxpipe MCP. |
 | `shared` | Git helpers that the backend and codesearch both use. |
-| `ops/observability` | Internal ClickStack and Langfuse project. It is not part of a product deploy. |
+| `ops/observability` | The `cost-telemetry` task and the guide to hosted telemetry ([USING.md](ops/observability/USING.md)). It is not part of a product deploy. |
 | `examples/aws-cdk-self-host` | Runnable AWS CDK self-hosting example. |
 | `.ai/memory` | Architecture decisions and project memory used by coding agents. |
 
@@ -78,4 +79,4 @@ OpenAPI, MCP, contract tests, and package scripts, see
   `pnpm --filter @ctxpipe/backend test`.
 - For a change that ships in `@ctxpipe/aws-cdk`, add a changeset with
   `pnpm changeset`. Start its summary with `feature: `, `improvement: ` or
-  `fix: ` (see [`.changeset/README.md`](.changeset/README.md#kind)).
+  `fix: `, and then the area in bold (`fix: **MCP:** …`) (see [`.changeset/README.md`](.changeset/README.md#kind)).

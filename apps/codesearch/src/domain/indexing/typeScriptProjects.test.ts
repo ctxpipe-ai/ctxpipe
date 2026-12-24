@@ -7,7 +7,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs"
-import { readlink } from "node:fs/promises"
+import { readlink, rename } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -46,17 +46,27 @@ describe("scanTypeScriptWorkspace", () => {
       "examples/basic/tsconfig.json": "{}",
       "web/jsconfig.json": "{}",
       "node_modules/dep/tsconfig.json": "{}",
+      // A project has Svelte files when one is in its directory, also in a
+      // subdirectory, and not in a nested project or in node_modules.
+      "web/src/lib/App.svelte": "<h1>Hi</h1>",
+      "node_modules/dep/Button.svelte": "<button />",
     })
 
     expect(await scanTypeScriptWorkspace(root)).toEqual({
       projects: [
-        { dir: "examples/basic", config: "tsconfig.json", nested: [] },
-        { dir: "test", config: "tsconfig.json", nested: [] },
-        { dir: "web", config: "jsconfig.json", nested: [] },
+        {
+          dir: "examples/basic",
+          config: "tsconfig.json",
+          nested: [],
+          svelte: false,
+        },
+        { dir: "test", config: "tsconfig.json", nested: [], svelte: false },
+        { dir: "web", config: "jsconfig.json", nested: [], svelte: true },
         {
           dir: "",
           config: "tsconfig.json",
           nested: ["test", "web", "examples/basic"],
+          svelte: false,
         },
       ],
       packages: [],
@@ -76,6 +86,24 @@ describe("scanTypeScriptWorkspace", () => {
     expect(workspace.packages).toEqual([
       { name: "@mono/core", dir: "packages/core" },
     ])
+  })
+})
+
+describe("scanTypeScriptWorkspace with a symlink at the root", () => {
+  it("does not follow a symlink of the repository out of the checkout for the monorepo files", async () => {
+    const outside = checkout({ "lerna.json": "{}", "pnpm-workspace.yaml": "" })
+    const root = checkout({
+      "tsconfig.json": "{}",
+      "package.json": '{"name":"app"}',
+      "packages/a/package.json": '{"name":"a"}',
+    })
+    symlinkSync(join(outside, "lerna.json"), join(root, "lerna.json"))
+    symlinkSync(
+      join(outside, "pnpm-workspace.yaml"),
+      join(root, "pnpm-workspace.yaml"),
+    )
+
+    expect((await scanTypeScriptWorkspace(root)).monorepo).toBe(false)
   })
 })
 
@@ -198,6 +226,34 @@ describe("prepareTypeScriptWorkspace", () => {
       await prepared.cleanup()
       expect(existsSync(target)).toBe(targetExists)
     }
+  })
+
+  // The job writes the checkout: it can replace a project folder with a
+  // symlink before the cleanup of the root broker.
+  it("removes nothing out of the checkout when a job replaced a project folder with a symlink", async () => {
+    const outside = checkout({
+      "tsconfig.ctxpipe-scip-standalone.json": "outside\n",
+    })
+    const root = checkout({
+      "tsconfig.json": "{}",
+      "packages/a/tsconfig.json": "{}",
+    })
+    const prepared = await prepareTypeScriptWorkspace(
+      root,
+      await scanTypeScriptWorkspace(root),
+    )
+    await prepared.standaloneConfig("packages/a")
+    await rename(join(root, "packages/a"), join(root, "packages/moved"))
+    symlinkSync(outside, join(root, "packages/a"))
+
+    await prepared.cleanup()
+
+    expect(
+      readFileSync(
+        join(outside, "tsconfig.ctxpipe-scip-standalone.json"),
+        "utf8",
+      ),
+    ).toBe("outside\n")
   })
 
   it("never creates node_modules through a symlink", async () => {

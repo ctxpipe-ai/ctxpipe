@@ -78,9 +78,6 @@
   "apps/backend/src/domain/workspaces/workspace-chat-agui.ts": [
     "WORKSPACE_CHAT_RENAME_EVENT"
   ],
-  "apps/backend/src/domain/workspaces/workspace-chat-opencode-contract.ts": [
-    "DEFAULT_OPENROUTER_BASE"
-  ],
   "apps/backend/src/domain/workspaces/workspace-chat-run-capability.ts": [
     "RUN_CAPABILITY_KEY_PREFIX"
   ],
@@ -94,10 +91,6 @@
     "ATLASSIAN_PRODUCT_API_HOST"
   ],
   "apps/backend/src/lib/connection-secrets.ts": ["KEY_LENGTH"],
-  "apps/backend/src/mcp/framework/budget.ts": [
-    "RESERVED_CHARS",
-    "RESERVED_TOKENS"
-  ],
   "apps/backend/src/mcp/framework/org-code.ts": ["CALL_DEADLINE_MS"],
   "apps/backend/src/mcp/tools/list-files.ts": ["GLOB_LIMIT"],
   "apps/backend/src/mcp/tools/list-workspaces.ts": [
@@ -197,27 +190,17 @@
   "apps/backend/src/tools/globFiles.ts": ["DEFAULT_GLOB_LIMIT"],
   "apps/backend/src/tools/zoektCompact.ts": ["COMPACT_SNIPPET_CHARS"],
   "apps/codesearch/src/domain/indexing/capacityEnv.ts": ["MAX", "MIN"],
-  "apps/codesearch/src/domain/indexing/typeScriptProjects.ts": [
-    "DERIVED_CONFIG",
-    "STANDALONE_CONFIG"
-  ],
   "apps/codesearch/src/domain/repositories/checkoutGc.ts": ["SHA"],
   "apps/codesearch/src/domain/repositories/globFiles.ts": [
     "DEFAULT_LIMIT",
     "HARD_MAX_LIMIT"
   ],
   "apps/codesearch/src/domain/zoekt/warmup.ts": ["ZOEKT_WARMUP_TIMEOUT_MS"],
-  "apps/docs/app/docs/components/docs-custom-nav.tsx": [
-    "GET_DEMO_URL",
-    "GITHUB_ORG_URL",
-    "X_URL"
-  ],
   "apps/ui/public/mockServiceWorker.js": [
     "INTEGRITY_CHECKSUM",
     "PACKAGE_VERSION"
   ],
   "apps/ui/src/components/ui/Skeleton.tsx": ["HAND_OVER_MS"],
-  "apps/ui/src/components/ui/ToastStack.tsx": ["GAP"],
   "apps/ui/src/features/chat/ConversationThread.tsx": [
     "reasoningResponseClassName"
   ],
@@ -265,8 +248,6 @@
   "apps/ui/src/routes/[.]notion.setup.tsx": ["NOTION_SETUP_RESULT_KEY"],
   "apps/ui/src/routes/onboarding.tsx": ["FINISH_ERROR"],
   "packages/cli/src/auth.ts": ["KEYRING_SERVICE"],
-  "packages/cli/src/memory/capture.ts": ["SUMMARY_BATCH"],
-  "packages/cli/src/memory/paths.ts": ["DEFAULT_MEMORY_ROOT"],
   "packages/cli/src/memory/seed.ts": ["GITIGNORE_EVENTS_BLOCK"],
   "packages/cli/src/ui.ts": ["PIXEL_MARK", "PIXEL_PIPE"],
   "scripts/ci/check-test-policy.mjs": ["GATE0"]

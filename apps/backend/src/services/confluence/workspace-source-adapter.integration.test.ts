@@ -11,10 +11,12 @@ import {
   syncConnectionSources,
   type WorkspaceSliceWrite,
 } from "../../domain/workspace-sources/sync.js"
+import { hydrateKnowledgeTree } from "../../domain/workspaces/hydrate.js"
 import { getForgeInstallationByConnectionId } from "../../models/atlassian-connector.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { connectorPathSegment } from "../connectors/path-segment.js"
+import { gitFileBytes } from "../git/file-change.js"
 import {
   CONFLUENCE_SYNC_MAX_TRIES,
   confluenceSourceAdapter,
@@ -209,6 +211,66 @@ describe("Confluence source adapter (Postgres + msw)", () => {
         expect([".", "..", ""]).not.toContain(segment)
     }
     expect(paths.some((path) => path.endsWith(`--${safeId}.md`))).toBe(true)
+  })
+
+  it("dates each page at its Confluence times, not at the commit of the sync", async () => {
+    const forge = await seed.addConnection("forge", installed)
+    const workspaceId = await seed.addWorkspace("conf-dates")
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "d".repeat(40),
+      rows: [confluenceRow("eng", forge, ["3"])],
+    })
+    // The page was written in 2019 and last edited in 2024, long before
+    // ctxpipe first synced it.
+    server.use(
+      http.get(`${api}/api/v2/pages/:pageId`, ({ params }) => {
+        pageReads.push(String(params.pageId))
+        return HttpResponse.json({
+          id: params.pageId,
+          title: "Setup",
+          createdAt: "2019-03-04T05:06:07.000Z",
+          version: { number: 12, createdAt: "2024-06-07T08:09:10.000Z" },
+          body: { storage: { value: "<p>Install the agent.</p>" } },
+        })
+      }),
+    )
+    const writes: WorkspaceSliceWrite[] = []
+    await syncConnectionSources({
+      orgId: seed.orgId,
+      connectionId: forge,
+      env: parseEnv(process.env),
+      adapter: confluenceSourceAdapter,
+      write: async (write) => {
+        writes.push(write)
+      },
+    })
+
+    // The times come with the page body: one request for the page.
+    expect(pageReads).toEqual(["3"])
+    const files = writes
+      .filter((write) => write.workspaceId === workspaceId)
+      .flatMap((write) => write.files)
+      .filter((file) => file.path.endsWith(".md"))
+    expect(files).toHaveLength(1)
+    const syncCommitTime = new Date().toISOString()
+    const { units } = hydrateKnowledgeTree({
+      workspaceId,
+      files: files.map((file) => ({
+        path: file.path,
+        content: gitFileBytes(file).toString("utf8"),
+        lastCommitTimestamp: syncCommitTime,
+      })),
+    })
+    expect(units).toHaveLength(1)
+    expect(units[0]?.sourceTimes).toEqual({
+      createdAt: "2019-03-04T05:06:07.000Z",
+      updatedAt: "2024-06-07T08:09:10.000Z",
+      expiresAt: null,
+    })
+    expect(units[0]?.updatedAt).toBe("2024-06-07T08:09:10.000Z")
+    expect(units[0]?.title).toBe("Setup")
   })
 
   it("writes the pages of two entries that share a space together, and deletes none of them", async () => {

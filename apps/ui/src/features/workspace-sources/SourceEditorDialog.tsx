@@ -4,7 +4,6 @@ import {
   type SourceProvider,
 } from "backend/domain/workspace-sources/sources-file"
 import { useState } from "react"
-import { Heading } from "react-aria-components"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
@@ -13,6 +12,7 @@ import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
 import { Select, SelectItem } from "@/components/ui/Select"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { useIsOrgAdmin } from "@/lib/org-member-role"
 
 import {
@@ -117,18 +117,16 @@ export function SourceEditorDialog(props: {
       placement="top"
     >
       <Dialog>
-        <Heading
-          slot="title"
-          className="my-0 text-lg font-medium leading-6 text-foreground"
-        >
-          {editing ? `Edit ${label} source` : `Add ${label} source`}
-        </Heading>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {editing
-            ? `The change goes to ${editing.path}.`
-            : "The change adds a file under sources/ in this Workspace."}
-        </p>
-        <div className="mt-5 flex flex-col gap-4">
+        <TitleBlock
+          size="dialog"
+          title={editing ? `Edit ${label} source` : `Add ${label} source`}
+          description={
+            editing
+              ? `The change goes to ${editing.path}.`
+              : "The change adds a file under sources/ in this Workspace."
+          }
+        />
+        <div className="mt-group flex flex-col gap-related">
           {connections.length > 1 ? (
             <Select
               label="Connection"
@@ -145,7 +143,7 @@ export function SourceEditorDialog(props: {
             </Select>
           ) : null}
           {!connectionId ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="type-body text-muted-foreground">
               Connect {label} on the Connectors page first.
             </p>
           ) : memberCanPick || isAdmin === true ? (
@@ -158,7 +156,7 @@ export function SourceEditorDialog(props: {
               onChange={setScope}
             />
           ) : isAdmin === false ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="type-body text-muted-foreground">
               Ask an admin to choose what this source syncs. Only an owner or
               admin can list the {label} content.
             </p>
@@ -166,7 +164,7 @@ export function SourceEditorDialog(props: {
             <InlineLoader label={`Loading the ${label} options`} />
           )}
         </div>
-        <div className="mt-4 flex flex-col gap-4">
+        <div className="mt-related flex flex-col gap-related">
           {editing ? null : (
             <TextField
               label="File name (optional)"
@@ -186,7 +184,7 @@ export function SourceEditorDialog(props: {
             description="What this source is for. People and agents read it."
           />
         </div>
-        <div className="mt-6 flex justify-end gap-2">
+        <div className="mt-group flex justify-end gap-2">
           <Button variant="quiet" onPress={onClose}>
             Cancel
           </Button>

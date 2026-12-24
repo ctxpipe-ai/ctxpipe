@@ -38,12 +38,12 @@ The threat is the threat of this ADR: a fault, or an agent that wants its PR to 
 - **The key of each check that a definition can change holds it.** A Vitest or Storybook key holds `run.mjs` and its import closure, which has each family module. A project key holds `projects.mjs`. A data file is an input of its readers. Thus a pass of the old definition misses. A pass that the author stored with the new definition is a hit.
 - **The base revision lists the same tree.** A PR could drop a check from its listing. It could also leave an input out of an entry, so that the key equals an old one. Thus the job Merge gate base listing lists the merge tree with the code and the dependencies of the base revision. Before any step runs a program of the checkout, the base versions replace the list-time files and each file that decides the tools and the install. The install uses a new store and no cache. The files of the PR are only data. The job uploads the listing with its artifact id as an output.
 - **The plan compares the two listings.** The run is full in these cases:
-  - Only the base listing gives a check.
+  - Only the base listing gives a check. The exception is a Vitest test file that the PR adds: the base lists one check for it, and the PR lists one check for it in another lane that has a CI job. That check then counts as changed.
   - A listing gives an id twice.
   - The own inputs of a check changed.
   - A check whose definition changed is in no selection, for example because the PR made it stochastic.
-- **A check whose definition changed runs without a stored pass.** This is a check whose entry differs in a field other than `intent` and `inputs`, a check with fewer inputs, or a check that only the PR listing gives. More inputs only widen a key, so they keep the hit.
-- **The LLM stage does not decide such a run.** The plan keeps the selection of the select job.
+- **A check whose definition changed runs without a stored pass.** This is a check whose entry differs in a field other than `intent` and `inputs`, a check with fewer inputs, or a check that only the PR listing gives. More inputs only widen a key, so they keep the hit. A check also counts as changed when a program loses its `native` mark and the inputs of the check name the source of that program.
+- **The LLM stage decides such a run, as for a runner file.** It cannot drop a test of the CI scripts, a check whose definition changed, or a check whose key is quarantined after a confirmed failure. In each job that runs checks of a changed family, CI runs at least one of them.
 - **A data file of one check is a lane input.** Examples are `module-scope-values-baseline.json` and `page-story-exemptions.json`. Only the script of its own check reads it, and the key of that check holds it. `gate.mjs` names these files, so a new data file is a gate input until a person adds it.
 - **Some `ci.yaml` steps of jobs without checks keep the selector.** No pull_request runs the nightly, trace, Results writer and layer cache jobs, so no PR run proves their steps. Each PR run runs the steps of Migrations in the same way. A change to another key of these jobs, such as `if:`, gives the full run.
 - **These inputs keep the full run.**
@@ -91,7 +91,7 @@ The CTO decided this on 2026-11-23 ([CTX-1574](https://linear.app/ctxpipe/issue/
 - A fault that only the change of the PR and the change of `main` together give, in a check that the change of `main` alone does not reach, can pass the gate. The nightly run on `main` finds it (ADR-062). The selection of main's delta uses the import graph of the merge revision, so a change of the PR that makes a check import a file that `main` changed still selects that check.
 - Main's delta decides no mode. A change of `main` to a full-run input gives no full run of the PR. The deterministic layers of main's delta select each check whose key holds such a file, and the LLM stage can drop such a check (with the dependency rule of the hard cases). A check whose key does not hold the file reuses a pass, as a hit does.
 - A PR run whose `main` moved makes one more model call, and its select job takes about 10 to 25 seconds more.
-- A definition change gets no carry, because its plan does not use the LLM job.
+- A definition change gets no carry, because the base listing covers only the merge revision, not the PR head that the pass comes from.
 
 ## Revision 2026-11-28: a patch change is a definition of checks
 
@@ -104,7 +104,7 @@ The rule had this reason: the manifest job installs with the patches of the PR b
 
 The decision:
 
-- **A file in `patches/` is a definition of checks.** A change to one runs the selector, and `definitions` in the mode record names it. The base listing runs, the plan compares the two listings, and the LLM stage does not decide the run.
+- **A file in `patches/` is a definition of checks.** A change to one runs the selector, and `definitions` in the mode record names it. The base listing runs, the plan compares the two listings, and the LLM stage decides the run, with the floor of the revision of 2026-12-22.
 - **A committed `node_modules` path stays a full-run input**, also under `patches/`.
 - **`.npmrc` stays a full-run input.** It changes the install, but no key holds it.
 - **The job summary names the mode of the run.** Its heading was "Merge gate (shadow)" also for a full run in gate mode. Now the heading is "Merge gate (shadow)" only for a shadow run of the shadow config. When the full run gates, the heading is "Merge gate (full run)". The mode line names the config mode.
@@ -113,3 +113,70 @@ The decision:
 
 - A PR that changes a patch and the lockfile gets a gated run. It selects each check whose key holds a changed file. A lockfile change selects most checks, and CI runs only the checks that the author did not store.
 - A patch change that also changes many check ids in the PR listing gives a full run.
+
+## Revision 2026-12-02: a change to one prerequisite runs the selector
+
+The CTO approved this on 2026-11-30 ([CTX-1824](https://linear.app/ctxpipe/issue/CTX-1824)). From November 26 to 30, 32 of 165 PR runs of `CI` used 44% of the PR runner hours, about 3.9 runner hours for each run. 12 of them were full runs only because the PR changed `scripts/checks/prerequisites.mjs`, about 45 runner hours. The file was a full-run input: the listing imports it, it runs the checks of every family, and the key of a project check did not hold it. Also, each Vitest and Storybook key held the whole file through the import closure of `run.mjs`. Thus a change to one prerequisite missed the stored passes of all those checks.
+
+- **One module for each prerequisite.** The code of each prerequisite is in `scripts/checks/prerequisites/<name>.mjs`. Their helpers are in `prerequisites/shared.mjs`, which each module imports. `prerequisites.mjs` keeps only the names, the prerequisites that each one needs, and the dispatcher.
+- **No code that lists or runs checks imports a module.** The dispatcher starts each module in a process of its own. A resolved `import()` would put each module into the import closure of `run.mjs`, and an unresolved one gives no key. The process writes its result as one JSON line. The line holds each environment variable that the prerequisite set (`DATABASE_URL`, `AUTH_SECRET`, the `PATH` with the zoekt build), and the runner sets them. The process stays until the runner ends, so that a prerequisite can hold a thing until the checks end (the chat sandbox image, [CTX-1723](https://linear.app/ctxpipe/issue/CTX-1723)). A test keeps each source file outside the modules from importing or reading a module.
+- **The key of a check holds its own prerequisites.** The listing adds `prerequisites.mjs`, `shared.mjs` and the module of each prerequisite of a check (with its needs) to the `inputs` of the check. The key also holds the import closure of each input, but a selector selects a project check only by an input that the change matches. Thus `shared.mjs` is an input of its own. A stochastic check has no key, so it gets no such input.
+- **A module is a runner file.** It runs before the checks of each family that need it, and no code that lists checks imports it. A change to one runs the selector with the floor of a runner change (the tests of the CI scripts and a canary in each runner job), which the LLM stage cannot drop, and no comparison of listings. The selector selects the checks whose key holds the module. A change to `shared.mjs` selects each check that has a prerequisite (fail wide).
+- **The Storybook build artifact holds its prerequisite.** The key of the artifact holds the `storybook-build` module and `shared.mjs`, so a change to them builds Storybook again.
+- **`prerequisites.mjs` is a definition of checks.** The listing imports it, and the key of each check that has a prerequisite holds it. A change to it runs the selector, the base listing runs, and the LLM stage decides the run, with the floor of the revision of 2026-12-22.
+- **These inputs keep the full run.** `families.mjs` and `scripts/ci/vitest-launch.mjs` run checks, and the listing imports them. `toolchain.mjs` is part of each key.
+
+### Consequences of the prerequisite revision
+
+- A replay through `decideMode` of the 7 merged PRs of the sweep gives the selector for 5 of them (10 of 13 runs). The other 2 also changed `families.mjs`, so they stay full. Of the later PRs that changed the file, #1322 gets the selector for its 3 runs, and #1309 stays full for `scripts/ci/vitest-launch.mjs`.
+- Each prerequisite costs one Node process start, about 50 ms. A prerequisite process stays until the runner ends.
+- `postgres` and `migrations` run in two processes. When `postgres` makes a missing database, `migrations` runs the migrate once more (some seconds, only for a new database).
+- A new prerequisite needs a module and an entry in the map. A test keeps the modules and the map equal.
+- A data file that a prerequisite module reads (for example `scripts/ci/service-pins.json`) stays a gate input, as before.
+
+## Revision 2026-12-02: a node_modules folder outside the gate folders is a lane input
+
+This revision is [CTX-1924](https://linear.app/ctxpipe/issue/CTX-1924). From November 30 to December 1, the lead sweep found that 9 of 13 full PR runs (37 of 53 full-run runner hours) had committed test fixtures under `packages/scip-tsrs/tests/snapshots/node_modules/` in their gate inputs. The rule made each path with a `node_modules` part a gate input, because Node loads a package from a `node_modules` folder.
+
+Node loads a bare import only from the `node_modules` folder of the folder of the importing file and of each parent folder, by the real path of the file. Thus a `node_modules` folder changes only what the code below its parent folder loads. When that code is not a gate input, a PR can change it directly, and that is a lane input too. The gate code of the base revision runs from `$RUNNER_TEMP`, outside the checkout. The base listing removes each committed `node_modules` path before it installs. The code that a gate step runs from the checkout (the listing of the manifest job, `toolchain.mjs`, the local actions) is in the gate inputs.
+
+- **A `node_modules` path is a gate input only in a gate folder.** A gate folder holds a gate input, or it is a parent of such a folder. The test derives them from the tree, and `gate.mjs` lists them. Today they are the root, `.github` and its workflow and action folders, `scripts`, `scripts/checks`, `scripts/checks/schema`, `scripts/checks/prerequisites`, `scripts/ci`, `patches`, `apps`, `apps/ui`, `apps/ui/.storybook`, `apps/codesearch` and `apps/codesearch/scripts`. A path whose first `node_modules` part is in a gate folder gives the full run, as before.
+- **Elsewhere it is a lane input when the base revision has the folder.** The selector selects the checks whose key holds it. The selector widens a lane for an uncovered file only when the file is not code, and a trace records no `node_modules` path. Thus a test keeps each committed package folder outside the gate folders below a `/**` input of a check, and of each check whose file is below its parent folder. A new file in the folder matches the same inputs. The fixtures of scip-tsrs are in the key of the cargo checks (`packages/scip-tsrs/**`).
+- **A new package folder gives the full run once.** No key holds it yet, so `decideMode` asks the base revision (`git show HEAD^1:<folder>`) for each package folder of the path, also a folder in another package folder. A path that is no folder there, a link included, is a gate input. After the merge, the test keeps the folder in a key.
+- **A test derives the gate folders from the tree.** For each folder of the tracked tree, a `node_modules` path gives the full run exactly when the folder is a gate folder. A new gate input in a new folder fails the test until the rule holds that folder. The test also keeps each gate input free of links on its path, so that its real folders are the same.
+- **A link with that name is the same.** A link named `node_modules` that points out of its folder, also to a gate folder or out of the checkout, changes only what the code of its own folder loads. Git writes no file through a link, so a PR cannot add a file below it. A link on the path of a gate input changes the path of that gate input, which gives the full run.
+
+### Consequences of the node_modules revision
+
+- A replay through `decideMode` of the CI runs of the two scip-tsrs PRs gives the selector for the 4 runs of #1263, where the fixtures were the only reason. The 5 runs of #1258 stay full: that PR made the fixture folder, and it also changed `ci.yaml` outside the steps of check jobs, and `families.mjs`.
+- The test finds the checks that can load a package folder by their file: each check whose file is below the parent folder of the package folder. A check elsewhere that imports code from below that parent folder is not found. Today the only committed package folder holds test fixtures that no code imports.
+- The CI runners are Linux, where the file system is case-sensitive. A folder named `Node_Modules` is no `node_modules` folder there.
+
+## Revision 2026-12-12: a failed LLM stage fails the gate, and the gate takes the answer of the author's host
+
+This revision is [CTX-2100](https://linear.app/ctxpipe/issue/CTX-2100). On 5 PRs of December 2026, the author's `factory check` and the LLM job of the gate kept different checks in 5 of 5, with the same prompt version and the same candidates. CI then ran the 14 checks that the host had dropped (13 % of the CI minutes of those runs). Two model calls on one prompt can give two answers. The CTO (2026-12-12): "that's wrong, we should be running the LLM in CI as well", and about the silent fallback: "that sounds like quite failure, can we make it loud one instead. Not having the model key is a failure". About fork PRs: "Fail it when it's our own PR, but fallback when it's from fork", and later "that's fine, I don't really care about forks".
+
+- **One answer for each prompt.** The pinned factory release reads the answer that an agent host stored for the same prompt in the result store before it calls the model, and an agent host stores its answer there (factory ADR-003). This applies only when `acceptAgentResults` of the base revision is true, as for an `agent` pass; else the LLM job gives `--no-stored-answers`, and the release asks the model. The LLM job holds the read-only role of the result store for this, through the `workbench` subject of the repository.
+- **A failed LLM stage fails the gate.** A failed LLM job, an invalid LLM record or a provider fallback keeps the selection of the select job, so that its checks run, and the gated verdict fails with the cause (`llmFailure`). The cause names the missing key or the failed model call. This replaces the fallback rule of the original decision for a same-repo PR whose plan uses the LLM job.
+- **A fork PR keeps the full run.** A fork PR gets no OIDC token, so the select job cannot download the selector release from the result store, and `decideMode` gives the full run, as before. The full run runs each check that the static selection would run. The CTO (2026-12-12): "that's fine, I don't really care about forks".
+
+### Consequences of the LLM revision
+
+- A host selection and the gate's selection of the same change agree when their prompts are equal: the same diff, manifest and trace. A change to `main` since the merge base can change the diff of the gate, and then the gate asks the model again.
+- An outage of the model provider, or a missing key, fails each same-repo PR whose plan uses the LLM job, until a new run.
+- The selection of main's delta is not part of this rule: when it fails, no pass carries, and the checks run.
+
+## Revision 2026-12-22: the LLM stage decides a definition change too
+
+The CTO approved this on 2026-12-22 (part of [CTX-2246](https://linear.app/ctxpipe/issue/CTX-2246)). Checks run on the agent host, and CI only verifies: the target is a hit for each check. A definition change broke that. The host left out the checks that its LLM stage dropped, and the gate ran them all: for PR #1567, 2,674 checks. The rules of the revision of 2026-11-16 above hold the new text. Two rules changed:
+
+- The LLM stage decides such a run. The floor that it cannot drop is each test of the CI scripts, each check whose definition changed, each check whose key is quarantined after a confirmed failure, and one check for each job that runs checks of a changed family. CI runs that one check without a stored pass: it is a check that runs already, else the check with the fewest seconds.
+- A Vitest test file that the PR adds and lists in another lane gives no full run, when each listing gives one check for it and the lane has a CI job. The base code only puts the new file in its default lane.
+
+A check whose definition changed still runs in CI without a stored pass. A rule that takes a pass when its key proves the new definition was built and left out: the review found ten ways in which a key does not prove it, and in five replayed runs the simple rule cost at most one more run each, and the floor at most two.
+
+A failed LLM stage now fails the gate of such a run too, as for each other gated run.
+
+### Consequences of this revision
+
+- A fault in a definition that the LLM stage does not foresee, and that no test of the CI scripts and no check of the floor finds, reaches `main`. The full nightly run on `main` finds it (ADR-062).

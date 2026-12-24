@@ -163,6 +163,13 @@ describe("selectSlackMentionIntent", () => {
     expect(JSON.stringify(seen.body)).not.toContain("U_BOT")
   })
 
+  it("asks the fast model at low reasoning effort (CTX-2112)", async () => {
+    const seen = answerWith({ capture: true })
+    vi.stubEnv("MODEL_FAST_NAME", "fast?reasoning.effort=high")
+    await select({ env, connectionId: "con_1", mentionText: "<@U_BOT> yes" })
+    expect(seen.body).toMatchObject({ model: "fast", reasoning_effort: "low" })
+  })
+
   it("returns capability when the model says noise", async () => {
     answerWith({ capture: false })
     const result = await select({

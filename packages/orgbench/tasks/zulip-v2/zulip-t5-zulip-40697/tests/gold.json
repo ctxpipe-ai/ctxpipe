@@ -1,0 +1,46 @@
+{
+  "task": "zulip-t5-zulip-40697",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://chat.zulip.org/#narrow/channel/378/near/2482037",
+      "aliases": [
+        "czo:378/2482037",
+        "czo-msg:2482037",
+        "czo-topic:378/make wildcard mention permissions configurable per-channel"
+      ]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/issues/38384",
+      "aliases": ["gh:zulip#38384"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/pull/38613",
+      "aliases": ["gh:zulip#38613"]
+    }
+  ],
+  "claims": [
+    "The issue asked for a channel-level version of the wildcard mention permission, with default value None, meaning just use the org setting, and required an API discussion so mobile could support it.",
+    "In the API discussion, the initial proposal was a nullable `can_mention_many_users_group` field on the channel, where null inherits the realm setting and a non-null group completely overrides the realm-level setting for that channel.",
+    "That proposal would have let PATCH pass null to reset a group setting to inheritance, a new pattern since existing group-setting fields cannot be reset to null that way.",
+    "An earlier unmerged attempt at the same issue added a `wildcard_mention_policy` field with fixed values (everyone, admins, nobody) that overrode the org-level policy, rather than using a user group.",
+    "The implemented design instead follows the group-permission pattern, with a non-nullable group defaulting to `role:nobody` and OR logic with the realm setting, so it only expands access and preserves existing behavior."
+  ],
+  "reference": "The issue (github/issues/zulip/zulip/38384.md) asked for a per-channel version of the wildcard mention permission, defaulting to the org setting, with an API discussion for mobile support. The API discussion (chat/zulip/378/2482037.md) first proposed a nullable group field on the channel where null inherits the realm setting and a non-null value fully overrides it, plus a new null-reset pattern for PATCH. An earlier abandoned PR (github/pulls/zulip/zulip/38613--3430427374.md) used a `wildcard_mention_policy` with everyone/admins/nobody values overriding the org policy, and was closed unmerged. The final change instead follows the group-permission pattern, with a `role:nobody` default and OR logic that can only expand permissions.",
+  "calibration": {
+    "gold": "The issue (github/issues/zulip/zulip/38384.md) asked for a per-channel version of the wildcard mention permission, defaulting to the org setting, with an API discussion for mobile support. The API discussion (chat/zulip/378/2482037.md) first proposed a nullable group field on the channel where null inherits the realm setting and a non-null value fully overrides it, plus a new null-reset pattern for PATCH. An earlier abandoned PR (github/pulls/zulip/zulip/38613--3430427374.md) used a `wildcard_mention_policy` with everyone/admins/nobody values overriding the org policy, and was closed unmerged. The final change instead follows the group-permission pattern, with a `role:nobody` default and OR logic that can only expand permissions.\n\n- The issue asked for a channel-level version of the wildcard mention permission, with default value None, meaning just use the org setting, and required an API discussion so mobile could support it.\n- In the API discussion, the initial proposal was a nullable `can_mention_many_users_group` field on the channel, where null inherits the realm setting and a non-null group completely overrides the realm-level setting for that channel.\n- That proposal would have let PATCH pass null to reset a group setting to inheritance, a new pattern since existing group-setting fields cannot be reset to null that way.\n- An earlier unmerged attempt at the same issue added a `wildcard_mention_policy` field with fixed values (everyone, admins, nobody) that overrode the org-level policy, rather than using a user group.\n- The implemented design instead follows the group-permission pattern, with a non-nullable group defaulting to `role:nobody` and OR logic with the realm setting, so it only expands access and preserves existing behavior.\n\nSources: https://chat.zulip.org/#narrow/channel/378/near/2482037, https://github.com/zulip/zulip/issues/38384, https://github.com/zulip/zulip/pull/38613",
+    "dump": "abandoned access added admins asked attempt behavior can_mention_many_users_group cannot change channel channel-level closed completely could default defaulting design discussion earlier everyone existing expand expands field fields final first fixed follows fully github group group-permission group-setting implemented inheritance inherits initial instead issue issues logic meaning mention mobile nobody non-null non-nullable null-reset nullable org-level overrides overriding overrode patch pattern per-channel permission permissions policy preserves proposal proposed pulls rather realm realm-level required reset setting since support unmerged using value values version where wildcard wildcard_mention_policy would zulip\n\nhttps://chat.zulip.org/#narrow/channel/378/near/2482037\nhttps://github.com/zulip/zulip/issues/38384\nhttps://github.com/zulip/zulip/pull/38613\nhttps://github.com/zulip/zulip/pull/38613\nhttps://chat.zulip.org/#narrow/channel/378/near/2482037\nhttps://github.com/zulip/zulip/pull/38596\nhttps://github.com/zulip/zulip/pull/38514"
+  }
+}

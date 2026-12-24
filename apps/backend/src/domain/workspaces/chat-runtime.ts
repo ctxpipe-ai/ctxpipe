@@ -5,6 +5,7 @@ import {
 } from "./chat-sandbox-policy.js"
 import { CONVERSATION_SANDBOX_GIT_EXCLUDE_LINES } from "./conversation-files.js"
 import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
+import { WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES } from "./workspace-chat-opencode-contract.js"
 
 /** Locked product chat path: TanStack `chat()` + `withSandbox` + `opencodeText`. */
 export const WORKSPACE_CHAT_RUNTIME = {
@@ -21,7 +22,7 @@ export const WORKSPACE_CHAT_OPENCODE_PORT = 4096
 export function workspaceChatDockerImage(): string {
   return (
     process.env.SANDBOX_CHAT_IMAGE?.trim() ||
-    "ctxpipe-chat-sandbox:opencode-1.19.5-r1"
+    "ctxpipe-chat-sandbox:opencode-1.19.6-r1"
   )
 }
 
@@ -49,15 +50,14 @@ export const WORKSPACE_CHAT_DOCKER_SETUP = [
 ] as const
 
 /**
- * The repository-size cap of an AgentCore sandbox (CTX-1219). A session has
- * a 9.8 GB disk with about 7 GB free (spike CTX-1213). The check runs as the
- * last setup step, after the clone, the fetch of the desired commit and the
- * session branch: a checkout that uses more than 6 GB, or that leaves less
- * than 512 MB free, fails the setup with a clear message, before the agent
- * fills the disk. A clone or a fetch that fills the disk first fails with
- * the provider's disk-full message (`agentcore-sandbox-provider.ts`).
+ * The repository-size cap of a hosted sandbox (CTX-1219, ADR-082 decision 7).
+ * The check runs as the last setup step, after the clone, the fetch of the
+ * desired commit and the session branch: a checkout that uses more than
+ * 6 GB, or that leaves less than 512 MB free, fails the setup with a clear
+ * message, before the agent fills the disk. It does not cover a clone that
+ * fills the disk first: that clone fails with the error of git.
  */
-export function agentCoreSizeCapCommand(capGb = 6, minFreeMb = 512): string {
+export function hostedSizeCapCommand(capGb = 6, minFreeMb = 512): string {
   return `used_kb=$(du -sk . 2>/dev/null | cut -f1)
 free_kb=$(df -Pk . | awk 'NR == 2 { print $4 }')
 if [ "\${used_kb:-0}" -gt ${Math.round(capGb * 1024 * 1024)} ] || [ "\${free_kb:-0}" -lt ${minFreeMb * 1024} ]; then
@@ -131,8 +131,17 @@ fi)`,
   `OPENCODE_HOME="\${HOME:-/tmp/ctxpipe-opencode-home}"
 mkdir -p "$OPENCODE_HOME"
 if [ -n "\${CTXPIPE_OPENCODE_JSON:-}" ]; then
-  printf '%s\\n' "$CTXPIPE_OPENCODE_JSON" > "$OPENCODE_HOME/opencode.json"
+  # OPENCODE_CONFIG is the path that OpenCode reads. HOME can be another folder:
+  # a Nitro session gives each command the home of its user.
+  mkdir -p "$(dirname "$OPENCODE_CONFIG")" &&
+  printf '%s\\n' "$CTXPIPE_OPENCODE_JSON" > "$OPENCODE_CONFIG" || exit 1
 fi
+# OpenCode does not npm-install its plugin package at start (CTX-1903).
+CONFIG_FOLDER="\${XDG_CONFIG_HOME:-$OPENCODE_HOME/.config}/opencode"
+mkdir -p "$CONFIG_FOLDER/node_modules" &&
+${Object.entries(WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES)
+  .map(([name, text]) => `printf '%s\\n' '${text}' > "$CONFIG_FOLDER/${name}"`)
+  .join(" &&\n")}
 true`,
 ] as const
 

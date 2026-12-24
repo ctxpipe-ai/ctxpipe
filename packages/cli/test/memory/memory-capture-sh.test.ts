@@ -41,6 +41,11 @@ function seedWrapperRepo(opts: { turbo?: "ok" | "fail" | "missing" } = {}): {
   writeFileSync(wrapper, readFileSync(WRAPPER_SRC, "utf8"))
   chmodSync(wrapper, 0o755)
   writeFileSync(join(cwd, "packages/cli/src/cli.ts"), "export {}\n")
+  mkdirSync(join(cwd, "packages/cli/src/memory"), { recursive: true })
+  writeFileSync(
+    join(cwd, "packages/cli/src/memory/observe-hook.ts"),
+    "export {}\n",
+  )
   writeFileSync(join(cwd, "packages/cli/dist/cli.js"), "export {}\n")
 
   const bunLog = join(cwd, "bun.log")
@@ -73,11 +78,43 @@ function seedWrapperRepo(opts: { turbo?: "ok" | "fail" | "missing" } = {}): {
 }
 
 describe("in-repo memory-capture.sh", () => {
-  it("runs bun from source without invoking turbo", () => {
+  it("runs the observe hook from its own entry, not the full CLI", () => {
     const { cwd, wrapper, bunLog, turboLog, nodeLog } = seedWrapperRepo()
     const stdout = execFileSync(
       "bash",
-      [wrapper, "memory", "capture", "observe"],
+      [
+        wrapper,
+        "memory",
+        "capture",
+        "observe",
+        "--host",
+        "claude",
+        "--event",
+        "UserPromptSubmit",
+      ],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${join(cwd, "fake-bin")}:${pathWithoutBun()}`,
+        },
+      },
+    )
+    expect(JSON.parse(stdout)).toEqual({ via: "bun" })
+    const args = readFileSync(bunLog, "utf8").trim()
+    expect(args).toMatch(
+      /packages\/cli\/src\/memory\/observe-hook\.ts --host claude --event UserPromptSubmit$/,
+    )
+    expect(() => readFileSync(turboLog, "utf8")).toThrow()
+    expect(() => readFileSync(nodeLog, "utf8")).toThrow()
+  })
+
+  it("runs other commands from the CLI source without invoking turbo", () => {
+    const { cwd, wrapper, bunLog, turboLog, nodeLog } = seedWrapperRepo()
+    const stdout = execFileSync(
+      "bash",
+      [wrapper, "memory", "capture", "summary"],
       {
         cwd,
         encoding: "utf8",

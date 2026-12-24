@@ -6,7 +6,7 @@ import { contextStorage } from "hono/context-storage"
 import { z } from "zod"
 
 import type { AppEnv } from "../app/env.js"
-import { buildServerInstructions } from "../mcp/framework/instructions.js"
+import { buildConnectionText } from "../mcp/framework/instructions.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import {
   defineMcpReadTool,
@@ -47,7 +47,7 @@ const frameworkEcho = defineMcpReadTool({
   name: "conformance_read",
   title: "Conformance Read",
   description: "Return the text. The text `fail` gives a tool error.",
-  org: "optional",
+  org: "all-when-omitted",
   inputShape: { text: z.string() },
   outputSchema: z.object({ text: z.string() }),
   async run({ text }) {
@@ -77,8 +77,14 @@ app.all("/mcp", (c) =>
       registerMcpReadTools(server, [frameworkEcho])
     },
     {
-      instructions: async () =>
-        buildServerInstructions([{ slug: "acme", workspaces: ["payments"] }]),
+      connectionText: async () =>
+        buildConnectionText([
+          {
+            slug: "acme",
+            workspaces: [{ slug: "payments", content: [] }],
+            known: true,
+          },
+        ]),
     },
   ),
 )

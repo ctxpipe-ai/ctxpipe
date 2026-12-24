@@ -1,8 +1,4 @@
-import type {
-  SandboxHandle,
-  SandboxProcess,
-  SandboxProvider,
-} from "@tanstack/ai-sandbox"
+import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
 import { dockerSandbox } from "@tanstack/ai-sandbox-docker"
 import Docker from "dockerode"
 
@@ -23,10 +19,7 @@ import {
   setRunVaultRules,
   writeProxyCa,
 } from "./agent-vault.js"
-import {
-  INGEST_SHARD_LIMIT_MS,
-  ingestSandboxThreadId,
-} from "./chat-lifecycle.js"
+import { ingestSandboxThreadId } from "./chat-lifecycle.js"
 import { recordedRunGitToken, revokeRunGitTokens } from "./run-git-tokens.js"
 import {
   bearerUrlRule,
@@ -200,9 +193,9 @@ export function revokeIngestGitTokens(input: {
  * the host name again when it connects. The backend checks the host before it makes the rule (`shardRepositories`):
  * on self-host too, it refuses a host that resolves to a cloud metadata or
  * link-local address. A DNS answer that changes after that check is not
- * covered here. On hosted AgentCore, the vault writer gives each rule
+ * covered here. On a hosted sandbox, the vault writer gives each rule
  * except the callback rules port 443, so a changed answer cannot reach the
- * backend's callback ports (`agentCoreRules` in `agent-vault.ts`).
+ * backend's callback ports (`hostedRules` in `agent-vault.ts`).
  */
 export function ingestCredentialRules(
   egress: IngestEgress,
@@ -242,18 +235,10 @@ function requireAccess(access: AgentVaultAccess | undefined): AgentVaultAccess {
 }
 
 /**
- * The vault's session outlives the shard limit by more than one step limit.
- * No step starts on a sandbox at the shard limit (`ingestSandbox`), so each
- * step ends before the session of its sandbox does.
- */
-const INGEST_VAULT_TTL_SECONDS = INGEST_SHARD_LIMIT_MS / 1000 + 15 * 60
-
-/**
  * A direct connection (not through the proxy) must fail: HTTP and HTTPS to
- * a public IPv4 address, and HTTP to a public IPv6 address. The DinD and AWS
- * sandbox hosts drop it with iptables; an internal Docker network and the
- * AgentCore sandbox subnets have no route. Only these hosts are supported;
- * host dev is refused.
+ * a public IPv4 address, and HTTP to a public IPv6 address. DinD drops it
+ * with iptables; an internal Docker network and the nitro sandbox subnet have
+ * no route. Only these hosts are supported; host dev is refused.
  */
 async function assertEgressForcedThroughProxy(
   handle: SandboxHandle,
@@ -267,7 +252,7 @@ echo closed`,
   )
   if (probe.stdout.trim() !== "closed")
     throw new Error(
-      `Ingest sandboxes need a host that forces each connection through Agent Vault (the DinD or AWS sandbox host, an internal network, or AgentCore sandbox subnets with no internet route); a direct connection was not refused (${probe.stdout.trim() || probe.stderr.trim()})`,
+      `Ingest sandboxes need a host that forces each connection through Agent Vault (DinD, an internal network, or the nitro sandbox subnet with no internet route); a direct connection was not refused (${probe.stdout.trim() || probe.stderr.trim()})`,
     )
 }
 
@@ -315,28 +300,33 @@ type IngestShardVaultInput = {
 }
 
 /**
- * An ingest shard's provider around `inner`. `create` opens the shard's
- * vault with `unmatchedHosts: "deny"`: the proxy forwards only the rules of
+ * The Docker provider of one ingest shard. `create` opens the shard's vault
+ * with `unmatchedHosts: "deny"`: the proxy forwards only the rules of
  * {@link ingestCredentialRules} and refuses each other request. The sandbox
  * gets the vault's proxy session in its create environment, and the proxy
  * CA. Then `create` refuses a host where a direct connection is not
  * refused. `destroy` deletes the sandbox and the vault, and always revokes
  * the shard's GitHub tokens.
  */
-function vaultedIngestSandboxProvider(
-  inner: SandboxProvider,
-  input: IngestShardVaultInput,
-  hooks: {
-    /** The error of a failed create, with an action for the operator. */
-    createError?: (error: unknown) => unknown
-    /** Runs after create, before the CA and the egress check. */
-    afterCreate?: (handle: SandboxHandle) => Promise<void>
-  } = {},
+export function dockerIngestSandboxProvider(
+  input: IngestShardVaultInput & {
+    image: string
+    /**
+     * An internal Docker network: the container moves there from the
+     * default bridge after create. Without it, the sandbox host must drop
+     * direct connections (DinD).
+     */
+    network?: string
+  },
 ): SandboxProvider {
+  const docker = dockerSandbox({
+    image: input.image,
+    dockerodeOptions: { timeout: 120_000 },
+  })
   const runKey = ingestSandboxThreadId(input.runId, input.shard)
   return {
-    name: inner.name,
-    capabilities: () => inner.capabilities(),
+    name: docker.name,
+    capabilities: () => docker.capabilities(),
     async create(createInput) {
       const access = requireAccess(input.access)
       const egress = input.egress
@@ -354,32 +344,37 @@ function vaultedIngestSandboxProvider(
         vault = await openRunVault({
           access,
           runKey,
-          ttlSeconds: INGEST_VAULT_TTL_SECONDS,
           // A new sandbox is prepared next: it fetches its source first.
           rules: ingestCredentialRules(egress, git, { fetchSource: true }),
           unmatchedHosts: "deny",
         })
-        handle = await inner
+        handle = await docker
           .create({ ...createInput, env: { ...createInput.env, ...vault.env } })
           .catch((error: unknown) => {
-            throw hooks.createError ? hooks.createError(error) : error
+            throw dockerHostError(error)
           })
-        await hooks.afterCreate?.(handle)
+        if (input.network) {
+          const daemon = new Docker({ timeout: 30_000 })
+          await daemon
+            .getNetwork(input.network)
+            .connect({ Container: handle.id })
+          await daemon.getNetwork("bridge").disconnect({ Container: handle.id })
+        }
         await writeProxyCa(handle, vault.caPem)
         await assertEgressForcedThroughProxy(handle)
         return handle
       } catch (error) {
         if (handle)
-          await inner.destroy({ id: handle.id }).catch(() => undefined)
+          await docker.destroy({ id: handle.id }).catch(() => undefined)
         await vault?.close()
         await revokeIngestGitTokens(input)
         throw error
       }
     },
-    resume: (resumeInput) => inner.resume(resumeInput),
+    resume: (resumeInput) => docker.resume(resumeInput),
     async destroy(destroyInput) {
       try {
-        await inner.destroy(destroyInput)
+        await docker.destroy(destroyInput)
       } finally {
         try {
           await deleteRunVault(
@@ -395,82 +390,102 @@ function vaultedIngestSandboxProvider(
   }
 }
 
-/** The Docker provider of one ingest shard; see {@link vaultedIngestSandboxProvider}. */
-export function dockerIngestSandboxProvider(
-  input: IngestShardVaultInput & {
-    image: string
-    /**
-     * An internal Docker network: the container moves there from the
-     * default bridge after create. Without it, the sandbox host must drop
-     * direct connections (DinD, AWS).
-     */
-    network?: string
-  },
-): SandboxProvider {
-  const { network } = input
-  return vaultedIngestSandboxProvider(
-    dockerSandbox({
-      image: input.image,
-      dockerodeOptions: { timeout: 120_000 },
-    }),
-    input,
-    {
-      createError: dockerHostError,
-      ...(network
-        ? {
-            afterCreate: async (handle: SandboxHandle) => {
-              const daemon = new Docker({ timeout: 30_000 })
-              await daemon.getNetwork(network).connect({ Container: handle.id })
-              await daemon
-                .getNetwork("bridge")
-                .disconnect({ Container: handle.id })
-            },
-          }
-        : {}),
-    },
+/**
+ * No metadata endpoint may give data or credentials to a nitro ingest
+ * sandbox (ADR-082, decisions 4 and 10): a prompt-injected agent could write
+ * them into the shard output. The task has no role, so the instance metadata
+ * service (IMDS) and the credentials endpoint must give nothing. Only a 2xx
+ * answer without the proxy fails the check: with no task role, the
+ * credentials endpoint answers 404. The probes run at the same time, for at
+ * most 2 s. The error names the endpoint and never holds its answer, or the
+ * credentials path of the task.
+ */
+async function assertNoMetadataAnswers(handle: SandboxHandle): Promise<void> {
+  const probe = await handle.process.exec(
+    `probe() {
+  name=$1; shift
+  echo "$name $(curl -s --noproxy '*' -m 2 -o /dev/null -w '%{http_code}' "$@" 2>/dev/null)"
+}
+token='X-aws-ec2-metadata-token-ttl-seconds: 60'
+probe imds-token -X PUT -H "$token" http://169.254.169.254/latest/api/token &
+probe imds http://169.254.169.254/latest/meta-data/ &
+probe imds-ipv6-token -X PUT -H "$token" 'http://[fd00:ec2::254]/latest/api/token' &
+probe imds-ipv6 'http://[fd00:ec2::254]/latest/meta-data/' &
+probe ecs-credentials "http://169.254.170.2\${AWS_CONTAINER_CREDENTIALS_RELATIVE_URI:-/v2/credentials/}" &
+probe eks-credentials http://169.254.170.23/v1/credentials &
+wait`,
   )
+  const answers = probe.stdout.trim().split("\n")
+  // Fails closed: each of the six probes must report a code that is no 2xx.
+  if (
+    answers.length !== 6 ||
+    !answers.every((answer) => /^[a-z0-9-]+ [013-5]\d\d$/.test(answer))
+  )
+    throw new Error(
+      `A nitro ingest sandbox must get nothing from a metadata or credential endpoint; the check found: ${answers.join(", ")} ${probe.stderr.trim()}`.trim(),
+    )
 }
 
 /**
- * The AgentCore provider of one ingest shard; see
- * {@link vaultedIngestSandboxProvider}. The sandbox subnets have no internet
- * route, so Agent Vault is the only way out.
+ * The nitro provider of one ingest shard. The session vault of the task
+ * (opened by the nitro provider, with each other host refused) holds the
+ * rules of {@link ingestCredentialRules}: `create` writes them after the
+ * claim, and {@link refreshIngestSandboxEgress} replaces them for each step.
+ * Then `create` refuses a task where a direct connection is not refused, or
+ * where a metadata endpoint gives data.
+ * `destroy` ends the session (its vault first) and always revokes the
+ * shard's GitHub tokens.
  */
-export function agentCoreIngestSandboxProvider(
+export function nitroIngestSandboxProvider(
   input: IngestShardVaultInput & { sessions: SandboxProvider },
 ): SandboxProvider {
-  return vaultedIngestSandboxProvider(input.sessions, input, {
-    afterCreate: assertNoOtherMetadataEndpoint,
-  })
-}
-
-/**
- * Only the instance metadata service (IMDS, `169.254.169.254`) may answer in
- * an AgentCore ingest sandbox. AgentCore serves the runtime execution role's
- * credentials there, and nothing in the microVM can close it (probe,
- * CTX-1219). The execution role is limited to the sandbox image and the
- * runtime's logs, and the microVM's credentials work only through the
- * sandbox VPC endpoints (ADR-061, decision 16). Every other metadata or
- * credential endpoint (IMDS over IPv6, the ECS and EKS credential
- * endpoints) could serve credentials of another role. A prompt-injected
- * agent could write them into the shard output. Thus `create` fails closed
- * when one of them answers without the proxy.
- */
-export async function assertNoOtherMetadataEndpoint(handle: {
-  process: Pick<SandboxProcess, "exec">
-}): Promise<void> {
-  const probe = await handle.process.exec(
-    `command -v curl >/dev/null 2>&1 || { echo no-curl; exit 0; }
-for url in http://169.254.170.2/ http://169.254.170.23/ 'http://[fd00:ec2::254]/'; do
-  code=$(curl -s --noproxy '*' --connect-timeout 2 -m 4 -o /dev/null -w '%{http_code}' "$url" 2>/dev/null)
-  if [ -n "$code" ] && [ "$code" != "000" ]; then echo "open $url"; exit 0; fi
-done
-echo closed`,
-  )
-  if (probe.stdout.trim() !== "closed")
-    throw new Error(
-      `AgentCore ingest sandboxes must not reach a metadata or credential endpoint other than the instance metadata service; the check found: ${probe.stdout.trim() || probe.stderr.trim()}`,
-    )
+  const { sessions } = input
+  return {
+    name: sessions.name,
+    capabilities: () => sessions.capabilities(),
+    async create(createInput) {
+      const access = requireAccess(input.access)
+      const egress = input.egress
+      if (!egress)
+        throw new Error(
+          "Only a step with its egress can make an ingest sandbox",
+        )
+      let handle: SandboxHandle | undefined
+      try {
+        const git = await ingestGitAccess({
+          ...input,
+          repositories: egress.repositories,
+        })
+        handle = await sessions.create(createInput)
+        // A new sandbox is prepared next: it fetches its source first.
+        await setRunVaultRules(
+          access,
+          handle.id,
+          ingestCredentialRules(egress, git, { fetchSource: true }),
+          { replace: true },
+        )
+        await Promise.all([
+          assertEgressForcedThroughProxy(handle),
+          assertNoMetadataAnswers(handle),
+        ])
+        return handle
+      } catch (error) {
+        if (handle)
+          await sessions.destroy({ id: handle.id }).catch(() => undefined)
+        await revokeIngestGitTokens(input)
+        throw error
+      }
+    },
+    resume: (resumeInput) => sessions.resume(resumeInput),
+    async destroy(destroyInput) {
+      try {
+        await sessions.destroy(destroyInput)
+      } finally {
+        // A token that is left is logged; the sweep revokes it after the run.
+        await revokeIngestGitTokens(input)
+      }
+    },
+  }
 }
 
 /**
@@ -488,6 +503,11 @@ export async function refreshIngestSandboxEgress(input: {
   egress: IngestEgress
   fetchSource?: boolean
   access?: AgentVaultAccess
+  /**
+   * The run key of the vault: the shard thread id (the shard's own vault on
+   * Docker), or the session id of the sandbox (nitro).
+   */
+  runKey: string
 }): Promise<void> {
   const git = await ingestGitAccess({
     ...input,
@@ -495,7 +515,7 @@ export async function refreshIngestSandboxEgress(input: {
   })
   await setRunVaultRules(
     requireAccess(input.access),
-    ingestSandboxThreadId(input.runId, input.shard),
+    input.runKey,
     ingestCredentialRules(input.egress, git, {
       fetchSource: input.fetchSource === true,
     }),

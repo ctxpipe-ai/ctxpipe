@@ -7,6 +7,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
 
@@ -90,7 +91,7 @@ export function NotionSetupDialog({
   const body = (() => {
     if (!connectionId) {
       return (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Open Add connection, then select Connect on the Notion row.
         </p>
       )
@@ -118,15 +119,12 @@ export function NotionSetupDialog({
         )
       }
       return (
-        <div className="space-y-4">
-          <div>
-            <h3 className="text-base font-medium text-foreground">
-              Connect Notion
-            </h3>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Authorize ctxpipe to read your Notion workspace.
-            </p>
-          </div>
+        <div className="space-y-related">
+          <TitleBlock
+            size="step"
+            title="Connect Notion"
+            description="Authorize ctxpipe to read your Notion workspace."
+          />
           <Button
             variant="primary"
             className="rounded-md"

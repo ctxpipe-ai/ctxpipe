@@ -1,0 +1,80 @@
+{
+  "task": "flink-t5-pulls-flink-29341",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974259",
+      "aliases": [
+        "wiki:451974259",
+        "wiki-title:FLIP-612: Native XML Functions for Flink SQL"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/fpzc746vn5ko0cn2g25hvtrfd6b038dj",
+      "aliases": [
+        "mail:fpzc746vn5ko0cn2g25hvtrfd6b038dj",
+        "mail:8od84m6sybmfnt9ws8hh3bb134rypyhp",
+        "mail-ts:1789131299000000"
+      ]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/28836",
+      "aliases": ["gh:flink#28836"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The goal was to mirror PARSE_JSON, TRY_PARSE_JSON and JSON_STRING, so that once XML is a VARIANT it is queried with the same variant accessors and a CAST.",
+    "In the mapping, each attribute becomes a @name field, text goes into a $ field, and a tag that repeats among siblings becomes an array, because repetition is the only way XML expresses a list.",
+    "Variant objects store fields sorted by key rather than in document order, so a # field is used to recover the original order between differently-named siblings.",
+    "The design was welcomed in the discussion: the result looks like a VARIANT while the XML content stays lossless, with all attributes and text accessible.",
+    "Sharing the parsed document across calls follows the JSON_VALUE/JSON_QUERY approach, where an earlier fix stopped NULL from being cached when the owning call was skipped because of a NULL argument or a branch that was not taken."
+  ],
+  "reference": "The mapping follows the FLIP design (confluence/FLINK/page--65145551/flip-612-native-xml-functions-for-flink-sql--451974259.md): XML becomes a VARIANT so it can be queried like PARSE_JSON output, attributes become @name fields, text goes into $, and repeated tags become arrays. The #-field for document order comes from the discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/09/1789131299.000000/thread.md): Variant objects store fields sorted by key, so # recovers the order between differently-named siblings. Timo Walther endorsed the design in that thread as lossless and VARIANT-like. The shared document read reuses the JSON parse-reuse approach, whose earlier fix (github/pulls/apache/flink/28836--4158948407.md) made sure a NULL is not cached for later calls when the owning call is skipped because of NULL or an untaken branch.",
+  "calibration": {
+    "gold": "The mapping follows the FLIP design (confluence/FLINK/page--65145551/flip-612-native-xml-functions-for-flink-sql--451974259.md): XML becomes a VARIANT so it can be queried like PARSE_JSON output, attributes become @name fields, text goes into $, and repeated tags become arrays. The #-field for document order comes from the discussion thread (slack/channels/flink-dev--C538F125044/threads/2026/09/1789131299.000000/thread.md): Variant objects store fields sorted by key, so # recovers the order between differently-named siblings. Timo Walther endorsed the design in that thread as lossless and VARIANT-like. The shared document read reuses the JSON parse-reuse approach, whose earlier fix (github/pulls/apache/flink/28836--4158948407.md) made sure a NULL is not cached for later calls when the owning call is skipped because of NULL or an untaken branch.\n\n- The goal was to mirror PARSE_JSON, TRY_PARSE_JSON and JSON_STRING, so that once XML is a VARIANT it is queried with the same variant accessors and a CAST.\n- In the mapping, each attribute becomes a @name field, text goes into a $ field, and a tag that repeats among siblings becomes an array, because repetition is the only way XML expresses a list.\n- Variant objects store fields sorted by key rather than in document order, so a # field is used to recover the original order between differently-named siblings.\n- The design was welcomed in the discussion: the result looks like a VARIANT while the XML content stays lossless, with all attributes and text accessible.\n- Sharing the parsed document across calls follows the JSON_VALUE/JSON_QUERY approach, where an earlier fix stopped NULL from being cached when the owning call was skipped because of a NULL argument or a branch that was not taken.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974259, https://lists.apache.org/thread/fpzc746vn5ko0cn2g25hvtrfd6b038dj, https://github.com/apache/flink/pull/28836",
+    "dump": "accessible accessors across among apache approach argument array arrays attribute attributes because become becomes being between branch cached calls channels comes confluence content design differently-named discussion document earlier endorsed expresses field fields flink flink-dev--c538f125044 flip-612-native-xml-functions-for-flink-sql--451974259 follows github json_query json_string json_value later looks lossless mapping mirror objects order original output owning page--65145551 parse-reuse parse_json parsed pulls queried rather recover recovers repeated repeats repetition result reuses shared sharing siblings skipped slack sorted stays stopped store taken thread threads try_parse_json untaken variant variant-like walther welcomed where while whose\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974259\nhttps://lists.apache.org/thread/fpzc746vn5ko0cn2g25hvtrfd6b038dj\nhttps://github.com/apache/flink/pull/28836\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974259\nhttps://github.com/apache/flink/pull/29125\nhttps://github.com/apache/flink/pull/28836\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=446070993"
+  }
+}

@@ -7,9 +7,11 @@ import { describe, expect, it } from "vitest"
 import { CtxPipe } from "./ctxpipe"
 import {
   backendEnvironment,
+  customerNetwork,
   existingVpc,
   PRIVATE_SUBNETS,
   PUBLIC_SUBNETS,
+  TEST_DECISION_MODEL,
   testZone,
 } from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
@@ -33,6 +35,7 @@ function synth(props: (stack: cdk.Stack) => Partial<CtxPipeProps>): {
   const own = props(stack)
   const ctxpipe = new CtxPipe(stack, "CtxPipe", {
     modelProvider: { kind: "bedrock" },
+    decisionModel: TEST_DECISION_MODEL,
     ...own,
     customDomain: own.customDomain ?? {
       domainName: "app.example.com",
@@ -48,10 +51,7 @@ function external(
   more: Partial<CtxPipeProps> = {},
 ): Partial<CtxPipeProps> {
   return {
-    network: {
-      vpc: existingVpc(stack),
-      privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
-    },
+    network: customerNetwork(existingVpc(stack)),
     customDomain: {
       domainName: "app.example.com",
       certificate: acm.Certificate.fromCertificateArn(
@@ -118,10 +118,12 @@ function isDnsRecord(record: unknown): record is DnsRecord {
 
 /** The subnets of each ECS service of the template. */
 function serviceSubnets(template: Template): unknown[] {
-  return Object.values(template.findResources("AWS::ECS::Service")).map(
-    (service) =>
-      service.Properties.NetworkConfiguration.AwsvpcConfiguration.Subnets,
-  )
+  return Object.entries(template.findResources("AWS::ECS::Service"))
+    .filter(([id]) => !id.startsWith("CtxPipeAgentVault"))
+    .map(
+      ([, service]) =>
+        service.Properties.NetworkConfiguration.AwsvpcConfiguration.Subnets,
+    )
 }
 
 describe("a new VPC with a hosted zone", () => {
@@ -240,11 +242,8 @@ describe("an existing VPC with a certificate and no hosted zone", () => {
     const groups = Object.values(
       template.findResources("AWS::AutoScaling::AutoScalingGroup"),
     ).map((group) => group.Properties.VPCZoneIdentifier)
-    // The sandbox host may use each private subnet; the knowledge store
-    // stays in the zone of its volume, the first one.
-    expect(groups).toEqual(
-      expect.arrayContaining([PRIVATE_SUBNETS, [PRIVATE_SUBNETS[0]]]),
-    )
+    // The knowledge store stays in the zone of its volume, the first one.
+    expect(groups).toEqual([[PRIVATE_SUBNETS[0]]])
     const migrate = Object.values(
       template.findResources("AWS::CloudFormation::CustomResource"),
     ).find((resource) => resource.Properties.SubnetIds)
@@ -279,17 +278,42 @@ describe("an existing VPC with a certificate and no hosted zone", () => {
 })
 
 describe("the other inputs", () => {
+  it("synths before the CDK has looked up the VPC, also with a subnet group that only the real VPC has", () => {
+    const app = new cdk.App()
+    const stack = new cdk.Stack(app, "TestStack", {
+      env: { account: "123456789012", region: "us-east-1" },
+    })
+    const vpc = ec2.Vpc.fromLookup(stack, "Vpc", { vpcId: "vpc-1" })
+    new CtxPipe(stack, "CtxPipe", {
+      modelProvider: { kind: "bedrock" },
+      decisionModel: TEST_DECISION_MODEL,
+      ...external(stack, {
+        network: {
+          vpc,
+          privateSubnets: { subnetGroupName: "ctxpipe" },
+          agentSubnetCidr: "10.20.80.0/23",
+        },
+      }),
+    } as CtxPipeProps)
+    // The CDK looks up what is missing, and synths again.
+    expect(app.synth().manifest.missing).toEqual([
+      expect.objectContaining({ provider: "vpc-provider" }),
+    ])
+  })
+
   it("uses the subnets that the props select", () => {
     const { template } = synth((stack) =>
       external(stack, {
         network: {
           vpc: existingVpc(stack, "SelectedVpc"),
+          agentSubnetCidr: "10.1.80.0/23",
           privateSubnets: {
             subnets: [
               ec2.Subnet.fromSubnetAttributes(stack, "OnlySubnet", {
                 subnetId: "subnet-ctxpipe",
                 availabilityZone: "us-east-1a",
                 ipv4CidrBlock: "10.1.9.0/24",
+                routeTableId: "rtb-ctxpipe",
               }),
             ],
           },
@@ -300,7 +324,7 @@ describe("the other inputs", () => {
     for (const subnets of serviceSubnets(template))
       expect(subnets).toEqual(["subnet-ctxpipe"])
     expect(JSON.stringify(template.toJSON())).toContain(
-      "AGENT_VAULT_NETWORK_ALLOWLIST='10.1.9.0/24'",
+      '{"Name":"AGENT_VAULT_NETWORK_ALLOWLIST","Value":"10.1.9.0/24"}',
     )
   })
 
@@ -325,6 +349,27 @@ describe("the other inputs", () => {
       "203.0.113.0/24:443",
       "203.0.113.0/24:80",
     ])
+  })
+
+  it("admits the NAT gateway of a new VPC with allowedCidrs, because ingestion calls the app domain through it", () => {
+    const { template } = synth((stack) => ({
+      ...external(stack, {
+        loadBalancer: { allowedCidrs: ["203.0.113.0/24"] },
+      }),
+      network: undefined,
+    }))
+    const nat = Object.keys(template.findResources("AWS::EC2::EIP"))
+    expect(nat).toHaveLength(1)
+    template.hasResourceProperties("AWS::EC2::SecurityGroup", {
+      GroupDescription: Match.stringLikeRegexp("Alb"),
+      SecurityGroupIngress: Match.arrayWith([
+        Match.objectLike({
+          CidrIp: { "Fn::Join": ["", [{ Ref: nat[0] }, "/32"]] },
+          FromPort: 443,
+          ToPort: 443,
+        }),
+      ]),
+    })
   })
 
   it("adds no ingress rule to a load balancer security group of the customer", () => {
@@ -429,9 +474,14 @@ describe("the other inputs", () => {
       /IPv4 addresses only/,
     ],
     [
-      "a VPC of the customer with no private subnets selected while the sandbox host is on",
+      "a VPC of the customer with no private subnets selected",
       (stack) =>
-        external(stack, { network: { vpc: existingVpc(stack, "Bare") } }),
+        external(stack, {
+          network: {
+            vpc: existingVpc(stack, "Bare"),
+            agentSubnetCidr: "10.1.80.0/23",
+          } as CtxPipeProps["network"],
+        }),
       /network\.privateSubnets: select the subnets of the stack/,
     ],
     [
@@ -440,11 +490,13 @@ describe("the other inputs", () => {
         external(stack, {
           network: {
             vpc: existingVpc(stack, "NoCidr"),
+            agentSubnetCidr: "10.1.80.0/23",
             privateSubnets: {
               subnets: [
                 ec2.Subnet.fromSubnetAttributes(stack, "NoCidrSubnet", {
                   subnetId: "subnet-no-cidr",
                   availabilityZone: "us-east-1a",
+                  routeTableId: "rtb-no-cidr",
                 }),
               ],
             },
@@ -464,17 +516,5 @@ describe("the other inputs", () => {
     ],
   ])("refuses %s", (_, props, error) => {
     expect(() => synth(props)).toThrow(error)
-  })
-
-  it("takes the default private subnets of a VPC of the customer when the sandbox host is off", () => {
-    const { template } = synth((stack) =>
-      external(stack, {
-        network: { vpc: existingVpc(stack, "NoHost") },
-        sandboxHost: { enabled: false },
-      }),
-    )
-
-    for (const subnets of serviceSubnets(template))
-      expect(subnets).toEqual(PRIVATE_SUBNETS)
   })
 })

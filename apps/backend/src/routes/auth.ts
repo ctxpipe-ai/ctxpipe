@@ -10,6 +10,7 @@ import type { Context, Hono } from "hono"
 import type { AppEnv } from "../app/env.js"
 import { atlassianLinkCallbackFirst } from "../auth/atlassian-link-callback.js"
 import { getAuth } from "../auth/config.js"
+import { checkInvitePage, earlyAccessKeys } from "../auth/early-access.js"
 import {
   githubInstallationProofCallback,
   isGithubInstallationProofState,
@@ -125,6 +126,22 @@ export function registerAuthRoutes(app: Hono<AppEnv>) {
     )
   })
 
+  // The invite page (`/invite/<token>`, CTX-1989) checks its token here. A
+  // usable token goes into an HttpOnly cookie that the sign-up reads.
+  app.post("/.auth/api/v1/public/early-access-invite", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      token?: unknown
+    } | null
+    const token = typeof body?.token === "string" ? body.token : ""
+    const { valid, setCookie } = await checkInvitePage(
+      token,
+      earlyAccessKeys(c.var.env),
+      c.var.env.AUTH_BASE_URL.startsWith("https:"),
+    )
+    if (setCookie) c.header("set-cookie", setCookie)
+    return c.json({ valid }, 200, { "cache-control": "no-store" })
+  })
+
   // The Better Auth infra plugin reads `X-Request-Id` as its own
   // identification id and stores it in the `__infra-rid` cookie. Railway and
   // `backendOtelMiddleware` set that header on each request. With the cookie,
@@ -169,6 +186,12 @@ export function registerAuthRoutes(app: Hono<AppEnv>) {
       await logOAuthError(prepared.request, response, prepared.oauthTokenHints)
     }
     return response
+  })
+
+  app.get("/.well-known/openai-apps-challenge", (c) => {
+    c.header("Cache-Control", "no-store")
+    const token = c.var.env.OPENAI_APPS_CHALLENGE?.trim()
+    return token ? c.text(token) : c.notFound()
   })
 
   app.get("/.well-known/oauth-authorization-server", (c) =>

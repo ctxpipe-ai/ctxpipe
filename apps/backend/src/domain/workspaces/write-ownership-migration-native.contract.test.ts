@@ -19,14 +19,13 @@ import { workspaceFormatFile } from "./workspace-format.js"
 
 const BILLING_SOURCE = "sources/github/acme/billing.md"
 
-const humanSection =
-  "<!-- ctxpipe:human -->\nA note that a human wrote.\n<!-- /ctxpipe:human -->\n"
+const humanNote = "A note that a human wrote.\n"
 
 const files = [
   {
     // An old extracted file from before the migration export.
     path: "knowledge/services/billing.md",
-    body: `---\nimport_key: repo_1:service:billing\nkind: Service\ngenerated_by: ctxpipe\nsource: https://github.com/acme/billing.git#src/index.ts\n---\n\n# Billing\n\nExtracted text.\n\n${humanSection}`,
+    body: `---\nimport_key: repo_1:service:billing\nkind: Service\ngenerated_by: ctxpipe\nsource: https://github.com/acme/billing.git#src/index.ts\n---\n\n# Billing\n\nExtracted text.\n\n${humanNote}`,
   },
   {
     // An old extracted file after the import-key cleanup.
@@ -182,7 +181,7 @@ it(
         })
         expect(
           billing.endsWith(
-            `---\n\n# Billing\n\nExtracted text.\n\n${humanSection}`,
+            `---\n\n# Billing\n\nExtracted text.\n\n${humanNote}`,
           ),
         ).toBe(true)
         expect(fileOwnership(billing, BILLING_SOURCE)).toBe("sole")

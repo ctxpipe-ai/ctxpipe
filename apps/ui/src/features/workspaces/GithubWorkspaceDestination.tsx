@@ -1,16 +1,28 @@
 "use client"
 
-import { IconChevronRight, IconFolder, IconPlus } from "@tabler/icons-react"
+import {
+  IconArrowRight,
+  IconBrandGithub,
+  IconChevronRight,
+  IconFolder,
+  IconPlus,
+} from "@tabler/icons-react"
 import { useQuery } from "@tanstack/react-query"
 import { Button as RACButton } from "react-aria-components"
 
 import { Button } from "@/components/ui/Button"
+import { Card, CardContent, CardFooter } from "@/components/ui/Card"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import {
+  SKELETON_ROW_OPACITY,
   Skeleton,
+  SkeletonCapLine,
+  SkeletonReveal,
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
+import { ConnectorHealthIndicator } from "@/features/connectors/components/ConnectorHealthIndicator"
 import { githubRepoFullNameFromGitUrl } from "@/features/repositories/github-web-url"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
@@ -19,13 +31,12 @@ import { workspaceListOptions } from "./queries"
 import type { Workspace } from "./types"
 
 type GithubWorkspaceDestinationProps = {
-  variant?: "page" | "onboarding"
   status: "loading" | "error" | "ready"
   workspaces: Workspace[]
   onCreateWorkspace: () => void
   onSelectWorkspace: (workspace: Workspace) => void
-  onClose: () => void
-  onRetry?: () => void
+  onOpenConnectors: () => void
+  onRetry: () => void
 }
 
 function workspaceRepoLine(workspace: Workspace): string {
@@ -36,180 +47,158 @@ function workspaceRepoLine(workspace: Workspace): string {
 }
 
 /**
- * The step after the user connects GitHub: create a new Workspace, open an
- * existing one to add repositories, or close the wizard. It shows on the
- * GitHub setup page and in onboarding (`variant`). It gets the Workspace list as
- * props; use `GithubWorkspaceDestinationFromApi` to load the list.
+ * After GitHub connects, show the next step for the first Workspace or let
+ * the user open the settings of an existing Workspace to add repositories.
  */
 export function GithubWorkspaceDestination({
-  variant = "page",
   status,
   workspaces,
   onCreateWorkspace,
   onSelectWorkspace,
-  onClose,
+  onOpenConnectors,
   onRetry,
 }: GithubWorkspaceDestinationProps) {
-  const onboarding = variant === "onboarding"
-  const empty = status === "ready" && workspaces.length === 0
-
   const loading = useSkeletonHold(status === "loading")
+  const noWorkspaces = workspaces.length === 0
+  const rowClassName = "flex w-full items-center gap-3 rounded-md py-3"
   return (
-    <div className={cn("w-full", onboarding && "mx-auto max-w-2xl text-left")}>
-      <h1
-        className={
-          onboarding
-            ? "text-3xl font-semibold text-zinc-100 sm:text-4xl"
-            : "text-xl font-medium tracking-tight text-foreground"
-        }
-      >
-        GitHub is connected
-      </h1>
-      <p className="mt-3 max-w-prose text-sm leading-relaxed text-muted-foreground">
-        {empty
-          ? "Create a workspace to add repositories, or close the wizard."
-          : "Create a new workspace, add repositories to an existing one, or close the wizard."}
-      </p>
-
-      {loading ? (
-        <div className="mt-8 space-y-6">
-          {/* The box of the "Create workspace" button and the workspace cards. */}
-          <div aria-busy className="space-y-6">
-            <span className="sr-only">Loading workspaces</span>
-            <Skeleton className="block h-9 w-44 rounded-md" />
-            <div className="space-y-2">
-              {[0, 1, 2].map((row) => (
-                <div
-                  key={row}
-                  className="flex items-center gap-3 rounded-md border border-transparent p-4"
-                >
+    <Card className="gap-0">
+      {/* CardHeader has no slot for the connection status. */}
+      <output className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
+        <span className="flex items-center gap-2">
+          <IconBrandGithub
+            className="-ms-0.5 size-5 text-foreground"
+            aria-hidden
+          />
+          <span className="type-label">GitHub</span>
+        </span>
+        <ConnectorHealthIndicator health="connected" />
+      </output>
+      <CardContent className="flex flex-col gap-related py-5">
+        {loading ? (
+          <div aria-busy className="space-y-related">
+            <div className="flex flex-col gap-pair">
+              <SkeletonReveal>
+                <h1 className="type-title">Loading Workspaces</h1>
+              </SkeletonReveal>
+              <SkeletonCapLine className="type-body" boneClassName="w-3/4" />
+            </div>
+            <div className="divide-y divide-border">
+              {SKELETON_ROW_OPACITY.map((opacity) => (
+                <div key={opacity} className={cn(rowClassName, opacity)}>
                   <Skeleton className="size-9 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <SkeletonText
-                      className="font-medium"
-                      boneClassName="w-40"
+                  <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                    <SkeletonCapLine
+                      className="type-label"
+                      boneClassName="w-32"
                     />
                     <SkeletonText
-                      className="mt-1 font-mono text-xs"
-                      boneClassName="w-56"
+                      className="font-mono type-meta trim-none"
+                      boneClassName="w-44 max-w-full"
                     />
                   </div>
                 </div>
               ))}
             </div>
           </div>
-          <Button variant="quiet" onPress={onClose}>
-            Close wizard
-          </Button>
-        </div>
-      ) : null}
-
-      {status === "error" ? (
-        <div className="mt-8 space-y-6">
+        ) : status === "error" ? (
           <InlineAlert
             variant="error"
-            title="Could not load workspaces"
+            title="Could not load Workspaces"
             actions={
-              onRetry ? (
-                <Button
-                  variant="outline"
-                  className="rounded-md"
-                  onPress={onRetry}
-                >
-                  Retry
-                </Button>
-              ) : null
+              <Button variant="quiet" edge="start" onPress={onRetry}>
+                Retry
+              </Button>
             }
           >
-            Try again, or close the wizard and open a workspace from the
-            sidebar.
+            Try again to see which Workspaces you can open.
           </InlineAlert>
-          <Button variant="quiet" onPress={onClose}>
-            Close wizard
-          </Button>
-        </div>
-      ) : null}
-
-      {status === "ready" && empty ? (
-        <div className="mt-8 flex flex-col items-start gap-4">
-          <Button variant="primary" onPress={onCreateWorkspace}>
-            <IconPlus className="text-current" aria-hidden />
-            Create workspace
-          </Button>
-          <Button variant="quiet" onPress={onClose}>
-            Close wizard
-          </Button>
-        </div>
-      ) : null}
-
-      {status === "ready" && workspaces.length > 0 ? (
-        <div className="mt-8 space-y-6">
-          <Button
-            variant="outline"
-            className="rounded-md"
-            onPress={onCreateWorkspace}
-          >
-            <IconPlus className="text-current" aria-hidden />
-            Create workspace
-          </Button>
-
-          <ul className="space-y-2" aria-label="Existing workspaces">
-            {workspaces.map((workspace) => (
-              <li key={workspace.id}>
-                <RACButton
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-md border border-border bg-card/40 p-4 text-left transition-colors",
-                    "hover:border-teal-400/40 hover:bg-foreground/[0.03]",
-                    focusVisibleClassName,
-                  )}
-                  onPress={() => onSelectWorkspace(workspace)}
-                >
-                  <span className="ctx-node size-9 shrink-0" aria-hidden>
-                    <IconFolder
-                      className="size-4 text-muted-foreground"
+        ) : noWorkspaces ? (
+          // The next step is the page heading. CardEmpty has no heading level.
+          <TitleBlock
+            size="page"
+            title="Create your first Workspace"
+            description="Choose a GitHub repository to store your team’s knowledge. Then link the code you want to ask about."
+          />
+        ) : (
+          <>
+            <TitleBlock
+              size="page"
+              title="Choose a Workspace"
+              description="Open settings to add code repositories."
+            />
+            <ul
+              className="divide-y divide-border"
+              aria-label="Existing Workspaces"
+            >
+              {workspaces.map((workspace) => (
+                <li key={workspace.id}>
+                  <RACButton
+                    className={cn(
+                      rowClassName,
+                      "text-left transition-colors hover:bg-foreground/5",
+                      focusVisibleClassName,
+                    )}
+                    onPress={() => onSelectWorkspace(workspace)}
+                  >
+                    <span className="ctx-node size-9 shrink-0" aria-hidden>
+                      <IconFolder className="size-4 text-muted-foreground" />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-pair">
+                      <span className="type-label text-foreground">
+                        {workspace.displayName}
+                      </span>
+                      <span className="truncate font-mono type-meta trim-none text-muted-foreground">
+                        {workspaceRepoLine(workspace)}
+                      </span>
+                    </span>
+                    <IconChevronRight
+                      className="size-4 shrink-0 text-muted-foreground"
                       aria-hidden
                     />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-foreground">
-                      {workspace.displayName}
-                    </span>
-                    <span className="mt-1 block truncate font-mono text-xs text-muted-foreground">
-                      {workspaceRepoLine(workspace)}
-                    </span>
-                  </span>
-                  {/* The row opens the settings of this Workspace. */}
-                  <IconChevronRight
-                    className="size-4 shrink-0 text-muted-foreground"
-                    aria-hidden
-                  />
-                </RACButton>
-              </li>
-            ))}
-          </ul>
-
-          <Button variant="quiet" onPress={onClose}>
-            Close wizard
+                  </RACButton>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </CardContent>
+      <CardFooter className="flex-wrap justify-between gap-2 max-sm:flex-col max-sm:items-stretch">
+        {loading ? (
+          <Skeleton className="block h-9 rounded-md sm:w-41" />
+        ) : status === "ready" ? (
+          <Button
+            variant={noWorkspaces ? "primary" : "secondary"}
+            onPress={onCreateWorkspace}
+          >
+            {noWorkspaces ? null : <IconPlus aria-hidden />}
+            Create Workspace
+            {noWorkspaces ? <IconArrowRight aria-hidden /> : null}
           </Button>
-        </div>
-      ) : null}
-    </div>
+        ) : null}
+        <Button
+          variant="quiet"
+          edge="end"
+          className="max-sm:me-0 sm:ml-auto"
+          onPress={onOpenConnectors}
+        >
+          Exit to Connectors
+        </Button>
+      </CardFooter>
+    </Card>
   )
 }
 
 /**
- * `GithubWorkspaceDestination` with the Workspace list of the organization
- * loaded from the API. Use it in a page; use the other one in a story or
- * test.
+ * Load the Workspace list for the GitHub setup page.
  */
 export function GithubWorkspaceDestinationFromApi(props: {
   orgSlug: string
-  variant?: "page" | "onboarding"
   onCreateWorkspace: () => void
   onSelectWorkspace: (workspace: Workspace) => void
-  onClose: () => void
+  onOpenConnectors: () => void
 }) {
-  const { orgSlug, variant, onCreateWorkspace, onSelectWorkspace, onClose } =
+  const { orgSlug, onCreateWorkspace, onSelectWorkspace, onOpenConnectors } =
     props
   const listQuery = useQuery(workspaceListOptions(orgSlug))
 
@@ -221,12 +210,11 @@ export function GithubWorkspaceDestinationFromApi(props: {
 
   return (
     <GithubWorkspaceDestination
-      variant={variant}
       status={status}
       workspaces={listQuery.data?.items ?? []}
       onCreateWorkspace={onCreateWorkspace}
       onSelectWorkspace={onSelectWorkspace}
-      onClose={onClose}
+      onOpenConnectors={onOpenConnectors}
       onRetry={() => void listQuery.refetch()}
     />
   )

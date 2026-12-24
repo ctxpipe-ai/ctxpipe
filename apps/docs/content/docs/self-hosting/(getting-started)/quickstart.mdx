@@ -1,36 +1,28 @@
 ---
-title: Quickstart
-description: Deploy ctxpipe, set the public origin, and prove the loop from a source to an agent.
+title: Verify a deployment
+description: Check your deployment, connect GitHub and verify an answer from an agent.
+next: "/docs/self-hosting/production-readiness"
 ---
 
-This quickstart is the same for each deployment path. Deploy ctxpipe. Then test
-the product loop: sign in, connect GitHub, and index one repository. Then search
-it from an agent with the MCP tools.
+<Steps numbered>
+<Step>
 
 ## 1. Deploy
 
-For a Docker Compose evaluation, clone the repository and set the minimum
-values:
+Select one path. If the app is running, continue to the next step.
 
-```bash
-git clone https://github.com/ctxpipe-ai/ctxpipe.git
-cd ctxpipe
-cp docker-compose.env.example .env
-# Set AUTH_SECRET, AUTH_BASE_URL, CTXPIPE_PUBLIC_APP_URL,
-# MODEL_PROVIDER, and MODEL_PROVIDER_API_KEY.
-pnpm start
-```
+- [Docker Compose](/docs/self-hosting/deployment/docker#start-the-stack) for
+  one host. Set the required variables and create the codesearch signing keys
+  before you run `pnpm start`.
+- [AWS CDK](/docs/self-hosting/deployment/aws) for a stack in your AWS account.
+  The construct creates the signing keys.
 
-`pnpm start` runs the Compose `deploy` profile. See
-[Docker](/docs/self-hosting/deployment/docker) for what it starts and what to
-set before people depend on it.
+Use one public HTTPS origin for a team deployment. The browser, API,
+authentication, connector callbacks and MCP use `AUTH_BASE_URL`.
+Keep the other services private.
 
-For AWS, see [AWS CDK](/docs/self-hosting/deployment/aws).
-
-<Callout type="warn" title="Use one stable HTTPS origin">
-  The browser, auth, the API, connector callbacks, and MCP all use the public
-  backend origin, `AUTH_BASE_URL`. Keep the other services private.
-</Callout>
+</Step>
+<Step>
 
 ## 2. Check the deployment
 
@@ -40,8 +32,13 @@ Before you add a source, make sure that:
 - the app opens through `AUTH_BASE_URL`;
 - you can sign in with at least one method. See
   [Authentication](/docs/self-hosting/authentication);
-- the backend and the worker can reach the model provider;
+- the backend and the worker can reach the model provider and the decision
+  model (see [Choose the providers](/docs/self-hosting/models#choose-the-providers));
+- the worker log has no `knowledge_plane.model_settings` error;
 - Postgres and ClickHouse are healthy.
+
+</Step>
+<Step>
 
 ## 3. Create your GitHub App and a Workspace
 
@@ -53,6 +50,9 @@ App on a few repositories.
 Then [create a Workspace](/docs/workspaces/create-workspace), and
 [link one code repository](/docs/workspaces/linked-repositories) in its
 **Settings**. Wait until the repository shows **Indexed**.
+
+</Step>
+<Step>
 
 ## 4. Connect an agent
 
@@ -67,7 +67,14 @@ Or set up your client by hand with `https://ctx.example.com/mcp`. See
 deployment. The signed-in user must be a member of each organization that the
 client reads.
 
+</Step>
+<Step>
+
 ## 5. Prove the loop
+
+Wait until the first projection of the Workspace ends. Until then,
+`search_knowledge` gives `workspace_not_ready`. See
+[Knowledge plane](/docs/self-hosting/knowledge-plane#the-first-projection).
 
 Ask the agent:
 
@@ -90,3 +97,6 @@ You are ready to invite your team when:
   <Card title="Production readiness" href="/docs/self-hosting/production-readiness" description="Checks before people depend on the deployment." />
   <Card title="MCP diagnostics" href="/docs/self-hosting/mcp" description="Check discovery, OAuth, and the MCP tools." />
 </Cards>
+
+</Step>
+</Steps>

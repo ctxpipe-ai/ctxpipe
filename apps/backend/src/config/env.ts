@@ -1,3 +1,5 @@
+import { createPrivateKey } from "node:crypto"
+
 import { z } from "zod"
 
 import {
@@ -6,12 +8,21 @@ import {
 } from "../retrieval/services/modelTierSpecs.js"
 import { allowlistSettingsProblem } from "../retrieval/services/openRouterProvider.js"
 
+function isEd25519PrivateKey(pem: string): boolean {
+  try {
+    return createPrivateKey(pem).asymmetricKeyType === "ed25519"
+  } catch {
+    return false
+  }
+}
+
 /**
  * `AGENT_VAULT_SANDBOX_PROXY_HOST`: the host that sandboxes connect to for
  * Agent Vault's proxy, when it is not the host of `AGENT_VAULT_ADDR`. A DNS
  * host name or an IPv4 address: no scheme, no port, no path. A blank value
- * is unset. Hosted ctxpipe on AWS sets it to the name of the Agent Vault
- * endpoint in the sandbox VPC. Docker self-host leaves it unset.
+ * is unset. Hosted ctxpipe sets it to the name of the Agent Vault endpoint in
+ * the subnet of the agent tasks, and the AWS CDK package sets it to the Cloud
+ * Map name of Agent Vault. Docker self-host leaves it unset.
  */
 export const sandboxProxyHostSchema = z.preprocess(
   (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
@@ -44,10 +55,24 @@ const envSchema = z
       .min(32, "AUTH_SECRET must be at least 32 characters"),
     AUTH_BASE_URL: z.string().url().default("https://localhost:3000"),
     AUTH_ISSUER: z.string().min(1).optional(),
+    OPENAI_APPS_CHALLENGE: z.string().optional(),
     AUTH_ALLOWED_ORIGINS: z.string().optional(),
     /** Better Auth dashboard (`dash()`). Unset: the plugin is off and nothing is sent to dash.better-auth.com. */
     BETTER_AUTH_API_KEY: z.string().min(1).optional(),
     AUTH_TOKEN_AUDIENCE_CODESEARCH: z.string().min(1).optional(),
+    /**
+     * The Ed25519 private key (PKCS8 PEM) that signs the codesearch tokens.
+     * codesearch holds only its public key. Without it, the backend signs
+     * HS256 with AUTH_SECRET (release 1 of the move to public keys).
+     */
+    CODESEARCH_TOKEN_PRIVATE_KEY: z
+      .string()
+      .transform((value) => value.replaceAll("\\n", "\n"))
+      .refine(isEd25519PrivateKey, {
+        message:
+          "CODESEARCH_TOKEN_PRIVATE_KEY must be an Ed25519 private key (PKCS8 PEM)",
+      })
+      .optional(),
     /** Optional 32-byte AES key as 64 hex chars. When unset, derived from AUTH_SECRET. */
     CONNECTION_SECRETS_ENCRYPTION_KEY: z.preprocess(
       (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
@@ -124,6 +149,14 @@ const envSchema = z
     CRM_INTAKE_URL: z.string().url().startsWith("https://").optional(),
     CRM_INTAKE_ACCESS_CLIENT_ID: z.string().min(1).optional(),
     CRM_INTAKE_ACCESS_CLIENT_SECRET: z.string().min(1).optional(),
+    /**
+     * The early-access gate (CTX-1989, `src/auth/early-access.ts`): the
+     * Ed25519 public keys that sign the CRM's invite links, each one base64
+     * SPKI DER, separated by commas. When it is set, a new account needs a
+     * valid invite or a pending organization invitation, and each user can
+     * create one organization. Only hosted production sets it.
+     */
+    EARLY_ACCESS_INVITE_PUBLIC_KEYS: z.string().min(1).optional(),
 
     /**
      * The ClickHouse server of the knowledge content (ADR-066), as

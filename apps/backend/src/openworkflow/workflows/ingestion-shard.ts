@@ -48,6 +48,7 @@ import {
   ingestRootMap,
   ingestRunSkills,
   plannedShardMaxRoots,
+  runsGate,
   skillStepName,
 } from "../../domain/ingestion/ingestion-plan.js"
 import {
@@ -61,6 +62,7 @@ import {
   readIngestSkillBundle,
 } from "../../domain/ingestion/skill-bundle.js"
 import { checkSourcePath } from "../../domain/workspace-sources/source-file.js"
+import { IngestSandboxSlotsFull } from "../../domain/workspaces/conversation-sandbox-lifecycle.js"
 import { workspaceRootPathSchema } from "../../domain/workspaces/root-path.js"
 import {
   findWorkspaceStepCommit,
@@ -78,6 +80,7 @@ import {
   cleanUpUnlessParked,
   isWorkflowControlSignal,
 } from "../isSleepSignal.js"
+import { runSandboxStep, type SandboxStepApi } from "../sandbox-step.js"
 
 /*
  * The shard child of an ingestion v2 run (ADR-052, T09). One sandbox for
@@ -114,6 +117,12 @@ export const ingestionRootSchema = z.object({
   path: z.string().min(1).max(300),
   manifests: z.array(z.string()),
   evidence: z.array(z.string()),
+  /**
+   * The files of the root did not change since the base of a push run
+   * (`ingestChanges`, CTX-2110): the skills that read only the root skip
+   * it.
+   */
+  unchanged: z.literal(true).optional(),
 })
 
 export const ingestionShardInputSchema = z.object({
@@ -150,6 +159,11 @@ export const ingestionShardInputSchema = z.object({
   skills: z.array(z.string()).optional(),
   /** A GitHub or a plain git source (CTX-815), at the run's SHA. */
   source: ingestSourceWith({ sha, repositoryId: z.string().nullable() }),
+  /**
+   * A full run (the manual re-index, a re-ingestion): a gate that skips the
+   * inputs that are done does not run (`IngestSkillPlan.gate`, CTX-1801).
+   */
+  full: z.literal(true).optional(),
   authorTime: z.string().datetime(),
   destinations: z.array(ingestionDestinationSchema).min(1),
   /**
@@ -162,6 +176,12 @@ export const ingestionShardInputSchema = z.object({
     z.string(),
     z.object({ tip: sha, ops: z.number().int().nonnegative() }),
   ),
+  /**
+   * No practice document changed since the base of a push run (CTX-1101):
+   * the repository-wide skills that read them (`reads: "instructions"`)
+   * skip their step.
+   */
+  instructionsUnchanged: z.literal(true).optional(),
 })
 
 export type IngestionShardInput = z.infer<typeof ingestionShardInputSchema>
@@ -182,6 +202,11 @@ export type IngestionShardWorkspace = {
    * retraction, concept section 7.3). A repository-wide step has no root.
    */
   partialRoots: string[]
+  /**
+   * The repository-wide skills of the steps that failed. A shard of a
+   * release before CTX-2110 has none: then the run is no base.
+   */
+  partialSkills?: string[]
   /**
    * The steps that failed after their 3 attempts, by the cause of the last
    * attempt (CTX-896). A page limit, a page with no op, and a broker refusal
@@ -292,10 +317,11 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
         })
         // Each step makes the sandbox again when it is gone. This step
         // makes a provider that cannot start fail the child soon.
-        await step.run(
+        await runSandboxStep(
+          step,
           { name: "ensure-sandbox", retryPolicy: { maximumAttempts: 2 } },
-          () =>
-            withCrashLoopGuard(run.id, "ensure-sandbox", async () => {
+          (name) =>
+            withCrashLoopGuard(run.id, name, async () => {
               await runtime.ensure()
               return { ready: true }
             }),
@@ -319,6 +345,7 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
                 rejects: 0,
                 partial: 0,
                 partialRoots: [],
+                partialSkills: [],
               } satisfies IngestionShardWorkspace,
             ]
           }),
@@ -331,8 +358,24 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
                 plannedShardMaxRoots(input.shardMaxRoots),
               ).map((r) => r.path)
             : [null]
+        // A push run skips a step whose input did not change since its
+        // base (CTX-2110, CTX-1101). The step keeps the knowledge of the
+        // base: it writes no op and retracts nothing.
+        const unchanged = new Set(
+          input.roots.filter((r) => r.unchanged).map((r) => r.path),
+        )
+        const skips = (root: string | null, skill: IngestSkillPlan) =>
+          root === null
+            ? skill.reads === "instructions" &&
+              input.instructionsUnchanged === true
+            : skill.reads === "root" && unchanged.has(root)
+        let skipped = 0
         for (const root of roots)
-          for (const skill of skills)
+          for (const skill of skills) {
+            if (skips(root, skill)) {
+              skipped += input.destinations.length
+              continue
+            }
             for (const destination of input.destinations) {
               const current = state.get(destination.workspaceId)
               if (!current) continue
@@ -366,6 +409,8 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
                 state: current,
               })
             }
+          }
+        span.setAttribute("ctxpipe.ingest.steps.skipped", skipped)
         await step.run({ name: "destroy-sandbox" }, async () => {
           await deps.runtime.destroy({
             orgId: input.orgId,
@@ -422,7 +467,7 @@ export function defineIngestionShardWorkflow(deps: IngestionV2Deps) {
 /** The run fields that a skill step reads. */
 type SkillRun = Pick<
   IngestionShardInput,
-  "orgId" | "runId" | "bundle" | "source" | "authorTime" | "roots"
+  "orgId" | "runId" | "bundle" | "source" | "authorTime" | "roots" | "full"
 > & {
   /** The shard number, for telemetry; the parent's steps run in shard 0. */
   shard?: number
@@ -519,33 +564,31 @@ export function workspaceSkillBroker(input: {
  * cost that the proxy recorded for the stopped attempts (CTX-1522).
  */
 export function guardedSkillStep(
-  step: {
-    run: <O>(
-      config: { name: string; retryPolicy: { maximumAttempts: number } },
-      fn: () => Promise<O>,
-    ) => Promise<O>
-  },
+  step: SandboxStepApi,
   workflowRunId: string,
   ingest: { orgId: string; runId: string; shard: number },
 ): SkillPages["step"] {
   return (name, fn) =>
-    step.run({ name, retryPolicy: { maximumAttempts: 1 } }, () =>
-      withCrashLoopGuard(
-        workflowRunId,
-        name,
-        () => withIngestionOrg(ingest.orgId, fn),
-        async (): Promise<StepResult> => {
-          const usage = await withRecordedModelCost(
-            { ...ingest, step: name },
-            undefined,
-          )
-          return {
-            partial: true,
-            failed: "crashLoop",
-            ...(usage ? { usage } : {}),
-          }
-        },
-      ),
+    runSandboxStep(
+      step,
+      { name, retryPolicy: { maximumAttempts: 1 } },
+      (attempt) =>
+        withCrashLoopGuard(
+          workflowRunId,
+          attempt,
+          () => withIngestionOrg(ingest.orgId, fn),
+          async (): Promise<StepResult> => {
+            const usage = await withRecordedModelCost(
+              { ...ingest, step: name },
+              undefined,
+            )
+            return {
+              partial: true,
+              failed: "crashLoop",
+              ...(usage ? { usage } : {}),
+            }
+          },
+        ),
     )
 }
 
@@ -605,6 +648,8 @@ export async function runSkillPages(ctx: SkillPages): Promise<void> {
     state.partial++
     if (ctx.root !== null && !state.partialRoots.includes(ctx.root))
       state.partialRoots.push(ctx.root)
+    if (ctx.root === null && !state.partialSkills?.includes(ctx.skill.name))
+      state.partialSkills = [...(state.partialSkills ?? []), ctx.skill.name]
   }
   const label = skillStepName(
     ctx.root,
@@ -926,6 +971,10 @@ async function attemptSkillStep(
         ...(ctx.skill.cursor
           ? { cursor: { ...ctx.skill.cursor, at: ctx.cursorAt } }
           : {}),
+        // A full run checks the done inputs again (CTX-1801).
+        ...(runsGate(ctx.skill, ctx.run.full === true)
+          ? { gate: true as const }
+          : {}),
         ...(fetchRef ? { fetchRef } : {}),
         rootMap,
         signal,
@@ -1016,6 +1065,8 @@ async function attemptSkillStep(
       })
     } catch (error) {
       if (isWorkflowControlSignal(error)) throw error
+      // The sandbox was gone and no other one is free: the step waits.
+      if (error instanceof IngestSandboxSlotsFull) throw error
       const refused = error instanceof IngestRefRefusedError
       reason = refused ? "broker_refused" : "step_failed"
       // The error text can hold source text, so the log has only where the

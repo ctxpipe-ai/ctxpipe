@@ -13,13 +13,18 @@ const INDEXER_CHILD_ENV_ALLOWLIST = [
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
   "XDG_DATA_HOME",
-  // Java / .NET / Rust / Dart / PHP tool homes set by the codesearch image
+  // Java / Rust / Dart / PHP tool homes set by the codesearch image
   "JAVA_HOME",
-  "DOTNET_ROOT",
-  "NUGET_PACKAGES",
-  "DOTNET_CLI_HOME",
   "CARGO_HOME",
   "RUSTUP_HOME",
+  "RUSTUP_TOOLCHAIN",
+  "RUSTUP_AUTO_INSTALL",
+  // The toolchain and compiler pins of the image
+  "RUSTC",
+  "RUSTC_WRAPPER",
+  "RUSTC_WORKSPACE_WRAPPER",
+  "CARGO_BUILD_RUSTC_WRAPPER",
+  "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
   "PUB_CACHE",
   "COMPOSER_HOME",
   "COMPOSER_ALLOW_SUPERUSER",
@@ -28,6 +33,7 @@ const INDEXER_CHILD_ENV_ALLOWLIST = [
   "GOPATH",
   "GOBIN",
   "GOTOOLCHAIN",
+  "GOWORK",
   "GOMODCACHE",
   "GOCACHE",
   "GOPROXY",
@@ -87,10 +93,10 @@ function applyGoCacheDefaults(env: Record<string, string | undefined>): void {
  * then caps Go process parallelism (`GOMAXPROCS=2`) and trades some GC CPU for
  * a smaller heap (`GOGC=50`) unless the caller already set those vars.
  *
- * This limits env leakage only; build-aware indexers still execute repository
- * code with the service user and filesystem access. It is not a sandbox.
+ * This limits env leakage only. The checkout sandbox (ADR-079) confines the
+ * indexer process itself.
  */
-export function withIndexerGoLimits(
+export function indexerChildEnv(
   env?: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const merged: Record<string, string | undefined> = {}

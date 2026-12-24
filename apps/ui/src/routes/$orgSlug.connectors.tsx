@@ -10,6 +10,7 @@ import {
   SkeletonRegion,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   BuildkiteConnectionCard,
   BuildkiteSetupDialog,
@@ -102,7 +103,7 @@ function ConnectorsPageGate() {
     return (
       <main className="mx-auto box-border flex min-h-full w-full max-w-2xl flex-col px-4 py-6 text-foreground sm:p-8">
         <ConnectorsHeader actions={<Skeleton className="h-9 w-36" />} />
-        <section className="mt-8 flex min-h-0 flex-col">
+        <section className="mt-section flex min-h-0 flex-col">
           <ConnectorListSkeleton />
         </section>
       </main>
@@ -289,7 +290,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
       />
 
       {connectBlocked ? (
-        <div className="mt-8">
+        <div className="mt-section">
           <FormatUpgradeWorkspacesNotice
             orgSlug={orgSlug}
             workspaces={needUpgrade}
@@ -299,7 +300,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
 
       <section
         aria-label="Connections"
-        className="mt-8 flex min-h-0 flex-col gap-2"
+        className="mt-section flex min-h-0 flex-col gap-2"
       >
         {showPageLoading ? (
           <ConnectorListSkeleton />
@@ -595,22 +596,11 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
 
 function ConnectorsHeader(props: { actions: ReactNode }) {
   return (
-    <section>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-8">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-medium tracking-tight text-foreground">
-            Connectors
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Connect your tools and choose what ctxpipe reads from them.
-          </p>
-        </div>
-        {props.actions ? (
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {props.actions}
-          </div>
-        ) : null}
-      </div>
-    </section>
+    <TitleBlock
+      size="page"
+      title="Connectors"
+      description="Connect your tools and choose what ctxpipe reads from them."
+      actions={props.actions}
+    />
   )
 }

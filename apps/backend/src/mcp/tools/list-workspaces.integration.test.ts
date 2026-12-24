@@ -29,7 +29,6 @@ import {
   insertProjectedSourceRows,
 } from "../../test/workspace-links-fixture.js"
 import { estimateTokens } from "../framework/budget.js"
-import { loadServerInstructions } from "../framework/instructions.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
 import { listWorkspaces } from "./list-workspaces.js"
 
@@ -58,7 +57,6 @@ function createApp() {
   registerMcpRoutes(app, {
     registerTools: (server: McpServer) =>
       registerMcpReadTools(server, [listWorkspaces]),
-    instructions: loadServerInstructions,
   })
   return app
 }
@@ -126,11 +124,12 @@ describe("list_workspaces through MCP", () => {
     )
     await cleanupSeededOrg(seed)
   })
-  it("lists 100 Workspaces within 20 tokens each and loads the schema eagerly", async () => {
+  it("lists 100 Workspaces within 20 tokens each; its schema loads on demand (ADR-051 section 12)", async () => {
     const client = await connect()
     try {
       const tools = await client.listTools()
-      expect(tools.tools[0]?._meta).toEqual({ "anthropic/alwaysLoad": true })
+      // The server instructions list the orgs and Workspaces already.
+      expect(tools.tools[0]?._meta).toBeUndefined()
       const result = await call(client, "list_workspaces", {})
       expect(result.isError).not.toBe(true)
       expect(result.structuredContent).toMatchObject({
@@ -207,7 +206,7 @@ describe("list_workspaces through MCP", () => {
           id: generateObjectId("wlr"),
           orgId: seed.orgId,
           workspaceId: id,
-          gitUrl: "git@github.com:example/api.git",
+          gitUrl: "https://github.com/example/api",
         },
         {
           id: generateObjectId("wlr"),
@@ -247,6 +246,11 @@ describe("list_workspaces through MCP", () => {
         workspace: "detail",
       })
       expect(result.isError).not.toBe(true)
+      // A connection with one org can leave out org also for one Workspace.
+      const unnamed = await call(client, "list_workspaces", {
+        workspace: "detail",
+      })
+      expect(unnamed.structuredContent).toEqual(result.structuredContent)
       expect(result.structuredContent).toEqual({
         org: seed.orgSlug,
         workspace: "detail",

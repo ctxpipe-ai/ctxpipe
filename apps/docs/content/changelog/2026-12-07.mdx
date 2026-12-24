@@ -1,0 +1,39 @@
+---
+title: Deploy ctxpipe to your AWS account from the CLI
+date: 2026-12-07
+summary: Three new ctxpipe aws commands set up, check and deploy a self-hosted stack, and code intelligence now covers more Go, Rust, Java, C#, PHP, Ruby and C++ repositories.
+draft: true
+---
+
+## Features
+
+- `ctxpipe aws init` writes a CDK app that deploys ctxpipe to your AWS account. It can use a VPC that you already have.
+- `ctxpipe aws doctor` finds each known blocker before a deploy: credentials, region, DNS, CDK bootstrap, SES and Bedrock model access.
+- `ctxpipe aws deploy` deploys the app, and `ctxpipe aws verify` proves that the deployed stack works.
+- Codesearch indexes C and C++ code again, inside the checkout sandbox.
+
+## Improvements
+
+- Codesearch indexes TypeScript and JavaScript with scip-tsrs, with less memory and time.
+- Codesearch indexes Python with pyrefly. A large Python repository no longer stops at the memory limit.
+- `search_knowledge` says clearly when it found nothing relevant, and names the Workspaces and filters that it searched.
+- Memory capture keeps only your own prompts that state a rule or correct the agent.
+- In Claude Code, memory capture judges your messages with a small Claude model after the turn. It uses your own `claude` login.
+- The text and the space in cards, dialogs, alerts and settings are now even on all screens.
+- A dialog closes at once. It does not fade out on a busy page.
+
+## Fixes
+
+- Go code intelligence now covers each module of a repository, not only the module at the root.
+- Rust code intelligence now indexes each Cargo workspace root, also when the crates are in subfolders.
+- Java code intelligence runs in each Maven or Gradle root, also when the build files are in subfolders.
+- C# code intelligence indexes projects that target .NET 9, 10 and 11, and solutions in subfolders.
+- PHP indexing works with and without a committed `vendor` folder.
+- Codesearch now indexes Ruby repositories.
+- Confluence page headings stay Markdown headings in the mirrored files, so search can split a page into its sections.
+- `search_knowledge` now finds hits for a long query of more than about 130 words.
+- A Workspace chat turn no longer ends with "terminated" during a long model step.
+- Workspace chat no longer waits at the start of a new conversation when the Workspace has its own OpenCode config.
+- When the model ends a chat turn with no answer, the chat shows a clear error.
+- `ctxpipe init`, `doctor` and `mcp add` no longer hang when an agent CLI does not answer `--version`.
+- On the Connectors page, the focus goes back to the actions button when the remove dialog closes.

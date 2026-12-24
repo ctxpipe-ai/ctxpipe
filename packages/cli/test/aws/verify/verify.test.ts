@@ -37,8 +37,6 @@ import {
   queryError,
   recordedWorld,
   REGION,
-  SANDBOX,
-  SANDBOX_OUTPUT,
   VERIFIED_IDENTITY,
   withInstances,
   type World,
@@ -74,6 +72,9 @@ beforeEach(() => {
       domain: "ctxpipe.example.com",
       adminEmail: ADMIN,
       size: "small",
+      decisionModel: {
+        provider: "gemini",
+      },
       hostedZoneId: "Z0FAKEZONE",
       hostedZoneName: "example.com",
     }),
@@ -104,6 +105,15 @@ async function check(id: string, flags?: VerifyFlags): Promise<CheckResult> {
   return found
 }
 
+/** The service of the DescribeServices answer whose name holds `<name>Service`. */
+function serviceOf<T>(body: Record<string, unknown>, name: string): T {
+  const found = (body.services as { serviceName: string }[]).find((s) =>
+    s.serviceName.includes(`${name}Service`),
+  )
+  if (!found) throw new Error(`No recorded service ${name}`)
+  return found as T
+}
+
 describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
   it("passes the working deploy with reads only, and ends with the next steps", async () => {
     const output = await verify()
@@ -111,7 +121,6 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
       ["aws.credentials", "pass"],
       ["stack.status", "pass"],
       ["ecs.services", "pass"],
-      ["sandbox.host", "pass"],
       ["knowledge.store", "pass"],
       ["ses.admin", "pass"],
       ["target.status", "pass"],
@@ -124,8 +133,8 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     ])
     expect(exitCodeOf(output.checks)).toBe(0)
     expect(output.origin).toBe(ORIGIN)
-    expect(output.checks[1]?.detail).toContain("UPDATE_COMPLETE")
-    expect(output.checks[4]?.detail).toContain(
+    expect(output.checks[1]?.detail).toContain("CREATE_COMPLETE")
+    expect(output.checks[3]?.detail).toContain(
       `${KNOWLEDGE.instance} is in service and healthy, and it registered its address ${KNOWLEDGE.ip}`,
     )
     expect(output.nextSteps).toEqual([
@@ -260,7 +269,7 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     ["UPDATE_ROLLBACK_COMPLETE", /doctor/],
     ["ROLLBACK_COMPLETE", /doctor/],
   ])("fails for the stack status %s", async (status, say) => {
-    // Hand-written: the live stack was UPDATE_COMPLETE.
+    // Hand-written: the live stack was CREATE_COMPLETE.
     edit(world, "cloudformation:DescribeStacks", (a) =>
       editXml(a, "StackStatus", status),
     )
@@ -270,16 +279,16 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     expect(result.fix?.say).toMatch(say)
   })
 
-  it("passes CREATE_COMPLETE", async () => {
-    // Hand-written: the live stack was UPDATE_COMPLETE.
+  it("passes UPDATE_COMPLETE", async () => {
+    // Hand-written: the live stack was CREATE_COMPLETE.
     edit(world, "cloudformation:DescribeStacks", (a) =>
-      editXml(a, "StackStatus", "CREATE_COMPLETE"),
+      editXml(a, "StackStatus", "UPDATE_COMPLETE"),
     )
     expect((await check("stack.status")).status).toBe("pass")
   })
 
   it("gives doctor the stack, the region and the profile of the run", async () => {
-    // Hand-written: the live stack was UPDATE_COMPLETE.
+    // Hand-written: the live stack was CREATE_COMPLETE.
     edit(world, "cloudformation:DescribeStacks", (a) =>
       editXml(a, "StackStatus", "UPDATE_ROLLBACK_COMPLETE"),
     )
@@ -302,14 +311,16 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     // Hand-written: each live service ran its desired count.
     edit(world, "ecs:DescribeServices", (a) =>
       editJson(a, (body) => {
-        const services = body.services as { runningCount: number }[]
-        if (services[3]) services[3].runningCount = 0
+        serviceOf<{ runningCount: number }>(body, "Worker").runningCount = 0
       }),
     )
     const result = await check("ecs.services")
     expect(result.status).toBe("fail")
     expect(result.detail).toMatch(/WorkerService\S* runs 0 of 1 tasks/)
-    expect(result.fix?.command).toMatch(/^aws ecs describe-services --cluster /)
+    // The stack has two clusters; the first one holds the agent tasks.
+    expect(result.fix?.command).toMatch(
+      /^aws ecs describe-services --cluster Ctxpipe-CtxPipeNetworkingCluster/,
+    )
     expect(result.fix?.command).toMatch(/--region us-east-1$/)
   })
 
@@ -317,8 +328,11 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     // Hand-written: no live rollout ran.
     edit(world, "ecs:DescribeServices", (a) =>
       editJson(a, (body) => {
-        const service = (body.services as { deployments: unknown[] }[])[0]
-        if (service) service.deployments.push(service.deployments[0])
+        const { deployments } = serviceOf<{ deployments: unknown[] }>(
+          body,
+          "Backend",
+        )
+        deployments.push(deployments[0])
       }),
     )
     const result = await check("ecs.services")
@@ -330,8 +344,7 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     // Hand-written: each live service had one deployment.
     edit(world, "ecs:DescribeServices", (a) =>
       editJson(a, (body) => {
-        const service = (body.services as { deployments: unknown[] }[])[0]
-        if (service) service.deployments = []
+        serviceOf<{ deployments: unknown[] }>(body, "Backend").deployments = []
       }),
     )
     const result = await check("ecs.services")
@@ -343,11 +356,10 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     // Hand-written: each live deployment was COMPLETED.
     edit(world, "ecs:DescribeServices", (a) =>
       editJson(a, (body) => {
-        const service = (
-          body.services as { deployments: { rolloutState: string }[] }[]
-        )[0]
-        if (service?.deployments[0])
-          service.deployments[0].rolloutState = "IN_PROGRESS"
+        const [deployment] = serviceOf<{
+          deployments: { rolloutState: string }[]
+        }>(body, "Backend").deployments
+        if (deployment) deployment.rolloutState = "IN_PROGRESS"
       }),
     )
     const result = await check("ecs.services")
@@ -457,7 +469,7 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
         body.Instances = []
       }),
     )
-    const result = await check("sandbox.host")
+    const result = await check("knowledge.store")
     expect(result.status).toBe("fail")
     expect(result.detail).toContain("the Cloud Map name has no address")
   })
@@ -471,19 +483,11 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
         editJson(a, (body) => {
           body.InstanceInformationList = []
         }),
-      SANDBOX.instance,
+      KNOWLEDGE.instance,
     )
-    const result = await check("sandbox.host")
+    const result = await check("knowledge.store")
     expect(result.status).toBe("fail")
     expect(result.detail).toContain("no address in Systems Manager yet")
-  })
-
-  it("skips the sandbox host when the stack has none", async () => {
-    // Hand-written: the live stack had a sandbox host.
-    edit(world, "cloudformation:DescribeStacks", (a) =>
-      dropOutput(a, SANDBOX_OUTPUT),
-    )
-    expect((await check("sandbox.host")).status).toBe("skip")
   })
 
   it("fails when a complete stack has no origin for the target checks", async () => {
@@ -582,145 +586,14 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
       ),
     )
     const output = await verify()
-    expect(output.checks.find((c) => c.id === "target.status")).toMatchObject({
+    const status = output.checks.find((c) => c.id === "target.status")
+    expect(status).toMatchObject({
       status: "fail",
       detail: "GET /.status gave 503",
     })
+    // No DNS hint: the failure gives only the answer of the URL.
+    expect(status?.fix).toBeUndefined()
     expect(exitCodeOf(output.checks)).toBe(1)
     expect(output.nextSteps).toBeUndefined()
-  })
-})
-
-describe("ctxpipe aws verify, external DNS (ADR-076 decision 7.2)", () => {
-  // Hand-written: the recorded stack has a Route 53 zone, so it has no output
-  // DnsRecords. These tests give the stack the output of a stack with
-  // external DNS, at the origin `https://<domain>`. The DNS lookup is real:
-  // `localhost` resolves on each host, and `.invalid` never does (RFC 6761).
-  // CTX-1857 records these answers from a live stack with external DNS.
-  const dkim = (domain: string) =>
-    ["a1", "b2", "c3"].map((token) => ({
-      name: `${token}._domainkey.${domain}`,
-      type: "CNAME",
-      value: `${token}.dkim.amazonses.com`,
-    }))
-  function externalDns(domain: string, dkimStatus: string) {
-    const records = [
-      {
-        name: domain,
-        type: "CNAME",
-        value: "ctxpi-alb-1.us-east-1.elb.amazonaws.com",
-      },
-      ...dkim(domain),
-    ]
-    edit(world, "cloudformation:DescribeStacks", (a) => ({
-      ...a,
-      body: a.body
-        .replace(ORIGIN, `https://${domain}`)
-        .replace(
-          "<Outputs>",
-          `<Outputs><member><OutputKey>CtxPipeOutputsDnsRecords1A2B3C4D</OutputKey><OutputValue>${JSON.stringify(records)}</OutputValue></member>`,
-        ),
-    }))
-    edit(world, `email:GetEmailIdentity ${domain}`, () =>
-      editJson(VERIFIED_IDENTITY, (body) => {
-        body.IdentityType = "DOMAIN"
-        body.DkimAttributes = {
-          ...(body.DkimAttributes as object),
-          SigningEnabled: true,
-          Status: dkimStatus,
-        }
-      }),
-    )
-  }
-
-  it("passes when the domain resolves and SES found the DKIM records", async () => {
-    externalDns("localhost", "SUCCESS")
-    server.use(...fakeOrigin("https://localhost", { apiKey: API_KEY }).handlers)
-    const output = await verify()
-    const byId = Object.fromEntries(output.checks.map((c) => [c.id, c]))
-    expect(byId["dns.resolve"]?.status).toBe("pass")
-    expect(byId["ses.dkim"]).toMatchObject({
-      status: "pass",
-      detail: expect.stringContaining("localhost: the DKIM status is SUCCESS"),
-    })
-    expect(byId["target.status"]?.status).toBe("pass")
-    expect(exitCodeOf(output.checks)).toBe(0)
-    expect(world.calls).toContain("email:GetEmailIdentity localhost")
-  })
-
-  it("fails ses.dkim, not dns.resolve, when the SES read is denied", async () => {
-    externalDns("localhost", "SUCCESS")
-    server.use(...fakeOrigin("https://localhost", { apiKey: API_KEY }).handlers)
-    edit(world, "email:GetEmailIdentity localhost", () =>
-      jsonError(
-        "AccessDeniedException",
-        "not authorized: ses:GetEmailIdentity",
-      ),
-    )
-    const output = await verify()
-    const byId = Object.fromEntries(output.checks.map((c) => [c.id, c]))
-    expect(byId["dns.resolve"]?.status).toBe("pass")
-    expect(byId["ses.dkim"]).toMatchObject({
-      status: "fail",
-      detail: expect.stringContaining("not authorized: ses:GetEmailIdentity"),
-    })
-    expect(byId["target.status"]?.status).toBe("pass")
-    expect(exitCodeOf(output.checks)).toBe(1)
-  })
-
-  it("asks the DNS admin for the records while the domain does not resolve and DKIM is pending", async () => {
-    externalDns("ctxpipe.invalid", "PENDING")
-    const output = await verify()
-    const byId = Object.fromEntries(output.checks.map((c) => [c.id, c]))
-    expect(byId["dns.resolve"]).toMatchObject({
-      status: "needs_person",
-      detail: "ctxpipe.invalid does not resolve.",
-      fix: {
-        say: expect.stringContaining(
-          "CNAME ctxpipe.invalid → ctxpi-alb-1.us-east-1.elb.amazonaws.com",
-        ),
-      },
-    })
-    expect(byId["ses.dkim"]).toMatchObject({
-      status: "needs_person",
-      detail: expect.stringContaining("is PENDING"),
-      fix: {
-        say: expect.stringContaining(
-          "CNAME a1._domainkey.ctxpipe.invalid → a1.dkim.amazonses.com",
-        ),
-      },
-    })
-    // No fake origin: a request to ctxpipe.invalid fails its DNS lookup.
-    expect(output.checks.filter((c) => c.id.startsWith("target"))).toEqual([
-      { id: "target", status: "skip", detail: "Needs dns.resolve." },
-    ])
-    expect(exitCodeOf(output.checks)).toBe(2)
-  })
-
-  it("makes the target checks a person step when the origin sends to the login of another host", async () => {
-    // Hand-written: a proxy in front of the origin (Cloudflare Access) sends
-    // a host that has not signed in to its login.
-    // CTX-1857 records this answer.
-    const login =
-      "https://team.cloudflareaccess.com/cdn-cgi/access/login/ctxpipe.example.com"
-    server.use(
-      http.get(
-        `${ORIGIN}/.status`,
-        () =>
-          new HttpResponse(null, { status: 302, headers: { location: login } }),
-      ),
-    )
-    const output = await verify()
-    expect(output.checks.filter((c) => c.id.startsWith("target"))).toEqual([
-      {
-        id: "target",
-        status: "needs_person",
-        detail: expect.stringContaining(
-          "sends this host to the login of team.cloudflareaccess.com",
-        ),
-        fix: { say: expect.stringContaining(`Open ${ORIGIN} in your browser`) },
-      },
-    ])
-    expect(exitCodeOf(output.checks)).toBe(2)
   })
 })

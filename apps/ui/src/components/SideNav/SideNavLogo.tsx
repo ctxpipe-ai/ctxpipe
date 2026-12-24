@@ -1,7 +1,7 @@
 import { Link } from "react-aria-components"
-import { twMerge } from "tailwind-merge"
 
 import { focusVisibleClassName } from "@/lib/focus-styles"
+import { twMerge } from "@/lib/utils"
 
 import { Logo } from "../Logo/Logo"
 

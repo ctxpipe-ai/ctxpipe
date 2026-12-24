@@ -1,0 +1,74 @@
+{
+  "task": "flink-t5-jira-flink-40833",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-39146",
+      "aliases": ["jira:FLINK-39146"]
+    },
+    {
+      "ref": "https://issues.apache.org/jira/browse/FLINK-40070",
+      "aliases": ["jira:FLINK-40070"]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/28694",
+      "aliases": ["gh:flink#28694"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The log4j upgrade to 2.25.3 was made to resolve CVE-2025-68161, which affects log4j-core 2.24.3.",
+    "The distribution's log4j configuration rolls the log on startup (OnStartupTriggeringPolicy), so the startup banner often lands in a rolled .log.1 file; DynamicParameterITCase then hangs or fails with \"Missing required option: c\" because FlinkDistribution.searchAllLogs skips rolled files.",
+    "The proposed fix for DynamicParameterITCase is to let searchAllLogs optionally include rolled files and to bound the readiness wait with waitUtil so a missing banner fails fast.",
+    "YARNSessionFIFOSecuredITCase.testDetachedMode became flaky after an earlier change moved the Kerberos keytab log check to run before the YARN application is killed; that check polled with waitUntilCondition(condition, 500), where the int 500 binds to the retry-attempts overload and ends in \"Exhausted retry attempts\".",
+    "Reading the JobManager log while the application is still alive is racy, because the bootstrap output with the login line and the running-JobManager output land in different log files and the pre-kill content is not durably readable.",
+    "The follow-up pull request reverted the pre-kill verification callback and verifies the keytab logs after the application is killed, using a bounded waitUtil poll that names the log file and the expected strings."
+  ],
+  "reference": "The log4j bump to 2.25.3 was made to fix CVE-2025-68161 in log4j-core 2.24.3 (linear/teams/FLINK/issues/flink-39146--13642955.md). Because the distribution log4j configuration rolls the log on startup, the banner can end up in a numbered .log.1 file; DynamicParameterITCase then hangs or fails because searchAllLogs skips rolled files, and the proposed fix includes rolled files and bounds the wait (linear/teams/FLINK/issues/flink-40070--13656657.md). The YARN Kerberos keytab test became flaky after the keytab check was moved to run before the application kill, and it polled with an int 500 that binds to the retry-attempts overload; reading the live JobManager log is also racy because the bootstrap and running-JobManager output go to different files (linear/teams/FLINK/issues/flink-40109--13657300.md). The follow-up pull request reverted the pre-kill callback and checks the keytab logs after the kill with a bounded waitUtil poll (github/pulls/apache/flink/28694--4021839247.md).",
+  "calibration": {
+    "gold": "The log4j bump to 2.25.3 was made to fix CVE-2025-68161 in log4j-core 2.24.3 (linear/teams/FLINK/issues/flink-39146--13642955.md). Because the distribution log4j configuration rolls the log on startup, the banner can end up in a numbered .log.1 file; DynamicParameterITCase then hangs or fails because searchAllLogs skips rolled files, and the proposed fix includes rolled files and bounds the wait (linear/teams/FLINK/issues/flink-40070--13656657.md). The YARN Kerberos keytab test became flaky after the keytab check was moved to run before the application kill, and it polled with an int 500 that binds to the retry-attempts overload; reading the live JobManager log is also racy because the bootstrap and running-JobManager output go to different files (linear/teams/FLINK/issues/flink-40109--13657300.md). The follow-up pull request reverted the pre-kill callback and checks the keytab logs after the kill with a bounded waitUtil poll (github/pulls/apache/flink/28694--4021839247.md).\n\n- The log4j upgrade to 2.25.3 was made to resolve CVE-2025-68161, which affects log4j-core 2.24.3.\n- The distribution's log4j configuration rolls the log on startup (OnStartupTriggeringPolicy), so the startup banner often lands in a rolled .log.1 file; DynamicParameterITCase then hangs or fails with \"Missing required option: c\" because FlinkDistribution.searchAllLogs skips rolled files.\n- The proposed fix for DynamicParameterITCase is to let searchAllLogs optionally include rolled files and to bound the readiness wait with waitUtil so a missing banner fails fast.\n- YARNSessionFIFOSecuredITCase.testDetachedMode became flaky after an earlier change moved the Kerberos keytab log check to run before the YARN application is killed; that check polled with waitUntilCondition(condition, 500), where the int 500 binds to the retry-attempts overload and ends in \"Exhausted retry attempts\".\n- Reading the JobManager log while the application is still alive is racy, because the bootstrap output with the login line and the running-JobManager output land in different log files and the pre-kill content is not durably readable.\n- The follow-up pull request reverted the pre-kill verification callback and verifies the keytab logs after the application is killed, using a bounded waitUtil poll that names the log file and the expected strings.\n\nSources: https://issues.apache.org/jira/browse/FLINK-39146, https://issues.apache.org/jira/browse/FLINK-40070, https://github.com/apache/flink/pull/28694",
+    "dump": "affects after alive apache application attempts banner became because before binds bootstrap bound bounded bounds callback change check checks condition configuration content cve-2025-68161 different distribution durably dynamicparameteritcase earlier exhausted expected fails files flaky flink flink-39146--13642955 flink-40070--13656657 flink-40109--13657300 flinkdistribution follow-up github hangs include includes issues jobmanager kerberos keytab killed lands linear log4j log4j-core login missing moved names numbered often onstartuptriggeringpolicy option optionally output overload polled pre-kill proposed pulls readable readiness reading request required resolve retry retry-attempts reverted rolled rolls running-jobmanager searchalllogs skips startup still strings teams testdetachedmode upgrade using verification verifies waituntilcondition waitutil where which while yarnsessionfifosecureditcase\n\nhttps://issues.apache.org/jira/browse/FLINK-39146\nhttps://issues.apache.org/jira/browse/FLINK-40070\nhttps://github.com/apache/flink/pull/28694\nhttps://issues.apache.org/jira/browse/FLINK-40070\nhttps://github.com/apache/flink-kubernetes-operator/pull/1126\nhttps://issues.apache.org/jira/browse/FLINK-3544\nhttps://issues.apache.org/jira/browse/FLINK-26793"
+  }
+}

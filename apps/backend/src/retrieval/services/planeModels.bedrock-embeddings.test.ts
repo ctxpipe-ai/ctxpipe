@@ -57,8 +57,6 @@ it("embeds 200 chunks as documents in three calls of at most 96 texts, and keeps
   const inputs = Array.from({ length: 200 }, (_, chunk) => ({
     text: `chunk ${chunk}`,
     documentTitle: "Notes",
-    chunkIndex: chunk,
-    chunkCount: 200,
   }))
 
   const vectors = await embedTexts(inputs)
@@ -79,12 +77,7 @@ it("sends a throttled batch again at the next turn of the pacer", async () => {
     ++calls === 1 ? "throttle" : cohereEmbedAnswer(request.body, vector),
   )
   close = fake.close
-  const input = {
-    text: "The queue",
-    documentTitle: "Notes",
-    chunkIndex: 0,
-    chunkCount: 1,
-  }
+  const input = { text: "The queue", documentTitle: "Notes" }
 
   expect(await embedTexts([input])).toHaveLength(1)
   // One attempt for each call of the AWS SDK: the pacer saw the throttle

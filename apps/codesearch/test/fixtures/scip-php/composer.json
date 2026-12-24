@@ -1,0 +1,8 @@
+{
+  "name": "fixture/app",
+  "autoload": {
+    "psr-4": {
+      "Fixture\\": "src/"
+    }
+  }
+}

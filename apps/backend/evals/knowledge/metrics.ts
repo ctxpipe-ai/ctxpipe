@@ -5,7 +5,7 @@ import type { Arm, ArmAnswer } from "./runner.js"
 /*
  * The metrics of ADR-069 decision 6, from the kept answers only, so that a
  * run can be scored again with no new call:
- * - component: search recall@50, and the traversal recall of `get_related`;
+ * - component: search recall@50, and the traversal recall of `follow_links`;
  * - retrieval: recall@5, nDCG@10, a correct "no answer", the disagreements
  *   shown;
  * - operations: p50 and p95 latency, the model calls and the cost.
@@ -49,11 +49,11 @@ export type QuestionScore = {
   hedged: number
   costUsd: number
   /**
-   * The failure of the search or of `get_related`, a Jev failure of the
+   * The failure of the search or of `follow_links`, a Jev failure of the
    * search, or the failed model calls of the answer.
    */
   error?: string
-  /** The search or `get_related` gave a partial answer (for example a timeout). */
+  /** The search or `follow_links` gave a partial answer (for example a timeout). */
   partial: boolean
 }
 
@@ -175,7 +175,7 @@ export function scoreAnswer(
   const errors = [
     "error" in answer.search ? `search: ${answer.search.error}` : null,
     answer.related && "error" in answer.related
-      ? `get_related: ${answer.related.error}`
+      ? `follow_links: ${answer.related.error}`
       : null,
     search?.partialReason === "judge_unavailable"
       ? "search: judge_unavailable"
@@ -291,9 +291,9 @@ export function operations(
 export function overBudgetCalls(
   score: QuestionScore,
   budgetMs: number,
-): { call: "search" | "get_related"; ms: number }[] {
+): { call: "search" | "follow_links"; ms: number }[] {
   return [
     { call: "search" as const, ms: score.searchMs },
-    { call: "get_related" as const, ms: score.relatedMs ?? 0 },
+    { call: "follow_links" as const, ms: score.relatedMs ?? 0 },
   ].filter(({ ms }) => ms > budgetMs)
 }

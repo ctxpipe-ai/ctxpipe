@@ -16,7 +16,7 @@ import {
 } from "./sync.js"
 
 /** The Forge webhook event that the Confluence route fans out to sources. */
-export const confluenceSourceEventSchema = z.object({
+const confluenceSourceEventSchema = z.object({
   spaceKeys: z.array(z.string()),
   pageId: z.string().optional(),
   eventType: z.string().optional(),

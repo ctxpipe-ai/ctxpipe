@@ -1,0 +1,127 @@
+{
+  "task": "flink-t5-pulls-flink-29379",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974246",
+      "aliases": [
+        "wiki:451974246",
+        "wiki-title:FLIP-611: Running Flink jobs in MiniCluster using the Kubernetes Operator"
+      ]
+    },
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=386272238",
+      "aliases": [
+        "wiki:386272238",
+        "wiki-title:FLIP-549: Support Application Management"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/7jv3cflsqnp114r86kqvhp8xs00gx8zr",
+      "aliases": [
+        "mail:7jv3cflsqnp114r86kqvhp8xs00gx8zr",
+        "mail:d1g6vo37oq26dd20ysw4zqzm979ktmkp",
+        "mail:kdlm61gs1lwqz1yggsqhczpg1h3tc6d4",
+        "mail:2n6b4fz7woovfsj1v6dn4vokck6r9p0c",
+        "mail:bpbmkkkn1g2o0xjwlhmzxln1188pn6jo",
+        "mail:08d5zmtpy5gbsh52lt5711swlo52jntg",
+        "mail:jm682w3c5nq6zgflhnsbgxl4tbg93lfz",
+        "mail:m0dsmygrg1dohp6vnp5y36d78xp97rfq",
+        "mail:gmpy41698d304gt55ohxnmbomr37777d",
+        "mail:87hq9qbvbqbrxf4r46kks04toq63znzt",
+        "mail:tq0v8d410wlfr1c07pvt6f844o1b9nf7",
+        "mail:f9c3v7pq5v56knmtdyyppvtqy4r31r5f",
+        "mail:h7tb7x5g415fym3y5fysw0somnml7lzv",
+        "mail:qz5js7hwfl3vq99olkxcq9tbds2znccf",
+        "mail:s3j1g8lzbjp7j3qr4gtk41gmsyc168h1",
+        "mail:7o2sp2b2y197h2wsskp1cvmzvf3btooj",
+        "mail:y5jjhx3rc5qx001by55htzffphsv2vyd",
+        "mail:xcbfhsdrqx3v00y3k9lhcxcn5gtloh37",
+        "mail:tokjtn8ods9y19fbo6btxqzbr3sbg45h",
+        "mail:0c018nlyc2bz9ccvtf0xt7fobdvr4f20",
+        "mail:c36ttr1s2rdqsdmtlsckgkvjnqbr70pj",
+        "mail-ts:1758597820000000"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods",
+      "aliases": [
+        "mail:drz68pn4c7nd6tmojmoypvn39gtxdods",
+        "mail:pq1r610wtfcm59ch3wnf510c8n34t8gz",
+        "mail:d04osvwj80r18l1v8vqdc9t2b84m6cqg",
+        "mail:m501bwr6cng1wpfp6tp4b531vrydhsw8",
+        "mail:y6brn99ccn0ynkdmgho41rqpjh5fknh7",
+        "mail:0qq54pxgchlhqjn9zxjlf93jgxxjnh6p",
+        "mail:8jx1xyj41djcrsw2fpkrrdjqg7oc02hw",
+        "mail:vppqmylsc5swbf92htq2rwt119rrdqdq",
+        "mail:j8gv5zwgt27w5tscg7jchn9p35j6jmcm",
+        "mail:rmz3fodovqmf09dnx4v8lmkfzv0xmyjz",
+        "mail:41hb1yppg5ht6rxkc7f9hgwnctnxkh6f",
+        "mail:g3j7fhnmhy81sd11yb5yl9b49zn000bz",
+        "mail:ov072t32dfbrf6dnmwk3fxhpnc2dhgwo",
+        "mail:hvopofwf21x393qzmoltkxhfqj8k5rc5",
+        "mail:7t80ycs4yjzqjbv9p3j4758488b48vg5",
+        "mail:w5d6vcwrhsxtfobstq25w4ygfw8f7gp0",
+        "mail:gmnh8cc3c3hzgko9do3fl3zjlj1r6mgz",
+        "mail:13j8jt168rpzrnyhorwdk7yht748qtg6",
+        "mail-ts:1785942175000000"
+      ]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "FLIP-611 proposes a new FlinkMiniCluster kind in the Kubernetes Operator. It runs one job in one pod with the JobManager and TaskManager merged into one process, for small or intermittent jobs where two separately scheduled pods cost too much.",
+    "FLIP-611 motivates MiniCluster because it instantiates the same component classes as a distributed deployment, so checkpoints, savepoints, state backends and connectors stay compatible. Users who hand-roll a bare MiniCluster pod lose the operator's lifecycle management, status reporting and snapshot tooling.",
+    "FLIP-549 (Application Management) is the background for the Application Mode semantics. It aims to make the execution of the user's main method observable and to support multiple jobs per application. It also notes that behavior is inconsistent across deployment modes, including blocking behavior and HA/multi-job support.",
+    "In the FLIP-549 discussion, Zhu Zhu said Application Mode is the predominant choice for running Flink jobs in production and that better manageability of the application unlocks multi-job support. Shengkai Fang asked for the 'pre-termination cleanup' to be defined clearly.",
+    "In the FLIP-611 discussion, Dale Lane framed the idea as a single-pod, lightweight option for low-throughput jobs that need isolation. He asked whether fast crash-consistent resume is good enough without a full distributed cluster.",
+    "Robert Metzger called the proposed MiniCluster launcher too vague. He suggested providing example launcher code for versions before Flink 2.4 and adding the launcher to core Flink from 2.4, so it works out of the box in a regular Flink image. This is the direction the script follows."
+  ],
+  "reference": "The script exists because FLIP-611 (confluence FLIP-611 page) wants a single-pod FlinkMiniCluster resource in the Kubernetes Operator. It runs a real JobManager and TaskManager in one JVM with the same components as a distributed cluster, replacing hand-rolled bare MiniCluster pods. Its Application Mode behavior (fixed JobID, HA recovery, shutdown-on-application-finish, exit codes for a supervisor) follows the application-management model of FLIP-549 (confluence FLIP-549 page). That model stresses an observable application lifecycle and consistent behavior across modes. The FLIP-549 mail thread shows Application Mode is the production default and raised the open question of cleanup semantics. In the FLIP-611 mail thread, Dale Lane proposed the lightweight single-pod option. Robert Metzger asked that the launcher be added to core Flink from 2.4 so it works out of the box, instead of staying a vague bootstrap class. This script is that launcher in core Flink.",
+  "calibration": {
+    "gold": "The script exists because FLIP-611 (confluence FLIP-611 page) wants a single-pod FlinkMiniCluster resource in the Kubernetes Operator. It runs a real JobManager and TaskManager in one JVM with the same components as a distributed cluster, replacing hand-rolled bare MiniCluster pods. Its Application Mode behavior (fixed JobID, HA recovery, shutdown-on-application-finish, exit codes for a supervisor) follows the application-management model of FLIP-549 (confluence FLIP-549 page). That model stresses an observable application lifecycle and consistent behavior across modes. The FLIP-549 mail thread shows Application Mode is the production default and raised the open question of cleanup semantics. In the FLIP-611 mail thread, Dale Lane proposed the lightweight single-pod option. Robert Metzger asked that the launcher be added to core Flink from 2.4 so it works out of the box, instead of staying a vague bootstrap class. This script is that launcher in core Flink.\n\n- FLIP-611 proposes a new FlinkMiniCluster kind in the Kubernetes Operator. It runs one job in one pod with the JobManager and TaskManager merged into one process, for small or intermittent jobs where two separately scheduled pods cost too much.\n- FLIP-611 motivates MiniCluster because it instantiates the same component classes as a distributed deployment, so checkpoints, savepoints, state backends and connectors stay compatible. Users who hand-roll a bare MiniCluster pod lose the operator's lifecycle management, status reporting and snapshot tooling.\n- FLIP-549 (Application Management) is the background for the Application Mode semantics. It aims to make the execution of the user's main method observable and to support multiple jobs per application. It also notes that behavior is inconsistent across deployment modes, including blocking behavior and HA/multi-job support.\n- In the FLIP-549 discussion, Zhu Zhu said Application Mode is the predominant choice for running Flink jobs in production and that better manageability of the application unlocks multi-job support. Shengkai Fang asked for the 'pre-termination cleanup' to be defined clearly.\n- In the FLIP-611 discussion, Dale Lane framed the idea as a single-pod, lightweight option for low-throughput jobs that need isolation. He asked whether fast crash-consistent resume is good enough without a full distributed cluster.\n- Robert Metzger called the proposed MiniCluster launcher too vague. He suggested providing example launcher code for versions before Flink 2.4 and adding the launcher to core Flink from 2.4, so it works out of the box in a regular Flink image. This is the direction the script follows.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974246, https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=386272238, https://lists.apache.org/thread/7jv3cflsqnp114r86kqvhp8xs00gx8zr, https://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods",
+    "dump": "across added adding application application-management asked backends background because before behavior better blocking bootstrap called checkpoints choice class classes cleanup clearly cluster codes compatible component components confluence connectors consistent crash-consistent default defined deployment direction discussion distributed enough example execution exists fixed flink flinkminicluster flip-549 flip-611 follows framed hand-roll hand-rolled image including inconsistent instantiates instead intermittent isolation jobid jobmanager kubernetes launcher lifecycle lightweight low-throughput manageability management merged method metzger minicluster model modes motivates multi-job multiple notes observable operator option pre-termination predominant process production proposed proposes providing question raised recovery regular replacing reporting resource resume robert running savepoints scheduled script semantics separately shengkai shows shutdown-on-application-finish single-pod small snapshot state status staying stresses suggested supervisor support taskmanager thread tooling unlocks users vague versions wants where whether without works\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974246\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=386272238\nhttps://lists.apache.org/thread/7jv3cflsqnp114r86kqvhp8xs00gx8zr\nhttps://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=451974246\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=113709643\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=65147077\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=158876959\nhttps://lists.apache.org/thread/drz68pn4c7nd6tmojmoypvn39gtxdods"
+  }
+}

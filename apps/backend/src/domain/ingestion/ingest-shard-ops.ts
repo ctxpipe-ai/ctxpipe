@@ -19,6 +19,7 @@ import {
   ingestOpenCodeEnv,
 } from "./ingest-opencode.js"
 import {
+  DELETE_AGENT_FOLDERS,
   prepareIngestSandbox,
   resetIngestAgentFolders,
   sealIngestCheckout,
@@ -33,9 +34,9 @@ import type {
   IngestStepUsage,
 } from "./ingest-shard-runtime.js"
 import { logIngestEvent } from "./ingest-telemetry.js"
+import { MAX_PATCH_JSON_BYTES } from "./patch-validator.js"
 import {
   INGEST_CONTEXT_ROOT,
-  INGEST_HOME,
   INGEST_OUT_ROOT,
   INGEST_ROOT,
   INGEST_SKILLS_ROOT,
@@ -247,7 +248,7 @@ export async function refreshIngestShardBundle(
 ): Promise<void> {
   // An empty name: the bundle is not known until the copy is complete.
   await writePreparedMarker(root, "")
-  await runAsRoot(root, `rm -rf ${INGEST_OUT_ROOT} ${INGEST_HOME}`)
+  await runAsRoot(root, DELETE_AGENT_FOLDERS)
   await prepareIngestSandbox(handle, root, input)
   await writePreparedMarker(root, input.bundle.name)
 }
@@ -479,7 +480,7 @@ export async function discoverIngestRoots(
   }
   // Root reads the choice after it stopped each agent process.
   const out = await root(
-    `test -f ${MODEL_ROOTS_FILE} && ! test -L ${MODEL_ROOTS_FILE} && head -c ${MAX_DISCOVERY_BYTES + 1} ${MODEL_ROOTS_FILE}`,
+    readAgentFileScript(MODEL_ROOTS_FILE, MAX_DISCOVERY_BYTES),
   )
   let chosen: unknown = null
   if (out.exitCode !== 0) problems.push("The model step wrote no roots file")
@@ -540,13 +541,13 @@ function ingestStepPrompt(
 }
 
 /**
- * True when the gate scan starts the model: the scan failed, or the last
- * line of its output is not `needsModel: false`.
+ * True when the gate script starts the model: the script failed, or the
+ * last line of its output is not `needsModel: false`.
  */
-function scanStartsModel(scan: { exitCode: number; stdout: string }): boolean {
-  if (scan.exitCode !== 0) return true
+function gateStartsModel(gate: { exitCode: number; stdout: string }): boolean {
+  if (gate.exitCode !== 0) return true
   try {
-    const last = scan.stdout.trim().split("\n").at(-1) ?? ""
+    const last = gate.stdout.trim().split("\n").at(-1) ?? ""
     return (JSON.parse(last) as { needsModel?: unknown }).needsModel !== false
   } catch {
     return true
@@ -635,19 +636,20 @@ export async function runIngestShardStep(
           ...(input.model ? { model: input.model } : {}),
         })
       : `node ${INGEST_SKILLS_ROOT}/${step.skill}/scripts/${step.skill}.mjs ${skillArguments}`
-  // The host runs the scan of `dependencies` first. When no claim is
-  // possible, the script has written patch.json with the counts, and the
-  // model does not run (CTX-1083). A scan that fails starts the model.
+  // The host runs the gate of the skill first (the `dependencies` scan,
+  // CTX-1083; the `apis` finder, CTX-1801). When no input waits for the
+  // model, the script has written patch.json with the counts, and the model
+  // does not run. A gate that fails starts the model.
   let skipModel = false
-  if (step.run === "model" && step.skill === "dependencies") {
-    const scan = await root(
+  if (step.run === "model" && step.gate && step.cursor) {
+    const gate = await root(
       ingestAgentCommand({
         env,
-        command: `node ${INGEST_SKILLS_ROOT}/dependencies/scripts/scan.mjs ${skillArguments} --gate`,
+        command: `node ${INGEST_SKILLS_ROOT}/${step.skill}/scripts/${step.cursor.finder} ${skillArguments} --gate`,
       }),
       { signal: step.signal },
     )
-    skipModel = !scanStartsModel(scan)
+    skipModel = !gateStartsModel(gate)
   }
   // A step that the gate stops makes no model call: its usage is zero,
   // not unknown (CTX-1087).
@@ -707,9 +709,22 @@ export async function runIngestShardStep(
     )
   if (stopped) {
     // With no op in patch.json there is nothing to keep, so the attempt
-    // fails at the time limit, as with no checkpoint.
-    const patch = await root(`cat ${INGEST_OUT_ROOT}/patch.json`)
-    const ops = (JSON.parse(patch.stdout) as { ops?: unknown[] }).ops ?? []
+    // fails at the time limit, as with no checkpoint. Root reads the file
+    // after it stopped each agent process.
+    await stopIngestAgentProcesses(root)
+    const patch = await root(
+      readAgentFileScript(
+        `${INGEST_OUT_ROOT}/patch.json`,
+        MAX_PATCH_JSON_BYTES,
+      ),
+    )
+    const ops = patch.exitCode === 0 ? patchOps(patch.stdout) : undefined
+    if (!ops)
+      throw new IngestStepCommandError(
+        "finish",
+        patch.exitCode,
+        `Ingest step ${step.name}: patch.json is not a regular file of at most ${MAX_PATCH_JSON_BYTES} bytes with a list of ops`,
+      )
     logIngestEvent("info", "ingestion-v2.step-checkpoint", {
       ingestStep: step.name,
       workspaceId: step.workspaceId,
@@ -720,6 +735,28 @@ export async function runIngestShardStep(
   return {
     ...(usage ? { usage } : {}),
     ...(inputs === undefined ? {} : { inputs }),
+  }
+}
+
+/**
+ * A script for root that writes a file of the agent user to stdout: only a
+ * regular file, and at most one byte more than `maxBytes`, so that the reader
+ * sees a file that is too large. Stop the agent processes first.
+ */
+function readAgentFileScript(path: string, maxBytes: number): string {
+  return `test -f ${path} && ! test -L ${path} && head -c ${maxBytes + 1} ${path}`
+}
+
+/** The ops of a patch.json; undefined when it is too large or not valid. */
+function patchOps(text: string): unknown[] | undefined {
+  if (Buffer.byteLength(text) > MAX_PATCH_JSON_BYTES) return undefined
+  try {
+    return z
+      .object({ ops: z.array(z.unknown()).default([]) })
+      .safeParse(JSON.parse(text)).data?.ops
+  } catch {
+    // The error of JSON.parse holds a part of the text.
+    return undefined
   }
 }
 

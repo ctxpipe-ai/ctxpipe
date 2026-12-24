@@ -1,0 +1,42 @@
+{
+  "task": "zulip-t5-zulip-39879",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://chat.zulip.org/#narrow/channel/378/near/2456589",
+      "aliases": [
+        "czo:378/2456589",
+        "czo-msg:2456589",
+        "czo-topic:378/api retry-after value in the past #39213"
+      ]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/issues/39213",
+      "aliases": ["gh:zulip#39213"]
+    }
+  ],
+  "claims": [
+    "The issue reported a `retry-after` of 0.008s that had already elapsed by the time the client received the response.",
+    "The reporter proposed accepting requests that are within about 50-100ms of the limit; the discussion rejected this, since early requests should not bypass the rate limit and 429s are cheap to generate.",
+    "The change decided on instead was to round the `retry-after` value in the response, rather than letting requests through ahead of their regular `retry-after` time.",
+    "Following the api design thread, the value is rounded up (a rounded-down value would only earn another 429) to an integer number of seconds, which also fits the `Retry-After` header format.",
+    "The HTTP headers API page has a rate-limiting response headers section, which the 429 error message points clients to. It documents the rate-limit headers, and was extended to cover `Retry-After`."
+  ],
+  "reference": "The report in github/issues/zulip/zulip/39213.md showed a raw float `retry-after` (0.008s) that was already in the past on arrival, and proposed letting requests through if they came within 50-100ms of the limit. In chat/zulip/378/2456589.md, maintainers rejected that, since early requests would undermine the rate limit and 429s are cheap, and suggested rounding `retry-after` to something reasonable instead. The issue's later maintainer comment confirmed that the change to implement is rounding the `retry-after` value, not accepting requests early. The result was to round it up to whole seconds, because rounding down would just earn another 429 and the HTTP `Retry-After` header only accepts integers. Clients are pointed to the rate-limiting response headers section of zulip/zulip:api_docs/http-headers.md, which documents `Retry-After` and the matching `retry-after` JSON field.",
+  "calibration": {
+    "gold": "The report in github/issues/zulip/zulip/39213.md showed a raw float `retry-after` (0.008s) that was already in the past on arrival, and proposed letting requests through if they came within 50-100ms of the limit. In chat/zulip/378/2456589.md, maintainers rejected that, since early requests would undermine the rate limit and 429s are cheap, and suggested rounding `retry-after` to something reasonable instead. The issue's later maintainer comment confirmed that the change to implement is rounding the `retry-after` value, not accepting requests early. The result was to round it up to whole seconds, because rounding down would just earn another 429 and the HTTP `Retry-After` header only accepts integers. Clients are pointed to the rate-limiting response headers section of zulip/zulip:api_docs/http-headers.md, which documents `Retry-After` and the matching `retry-after` JSON field.\n\n- The issue reported a `retry-after` of 0.008s that had already elapsed by the time the client received the response.\n- The reporter proposed accepting requests that are within about 50-100ms of the limit; the discussion rejected this, since early requests should not bypass the rate limit and 429s are cheap to generate.\n- The change decided on instead was to round the `retry-after` value in the response, rather than letting requests through ahead of their regular `retry-after` time.\n- Following the api design thread, the value is rounded up (a rounded-down value would only earn another 429) to an integer number of seconds, which also fits the `Retry-After` header format.\n- The HTTP headers API page has a rate-limiting response headers section, which the 429 error message points clients to. It documents the rate-limit headers, and was extended to cover `Retry-After`.\n\nSources: https://chat.zulip.org/#narrow/channel/378/near/2456589, https://github.com/zulip/zulip/issues/39213, https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/http-headers.md",
+    "dump": "about accepting accepts ahead already another api_docs arrival because bypass change cheap client clients comment confirmed cover decided design discussion documents early elapsed error extended field float following format generate github header headers http-headers implement instead integer integers issue issues later letting limit maintainer maintainers matching message number pointed points proposed rate-limit rate-limiting rather reasonable received regular rejected report reported reporter requests response result retry-after round rounded rounded-down rounding seconds section should showed since something suggested their thread through undermine value which whole within would zulip\n\nhttps://chat.zulip.org/#narrow/channel/378/near/2456589\nhttps://github.com/zulip/zulip/issues/39213\nhttps://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/http-headers.md\nhttps://chat.zulip.org/#narrow/channel/378/near/2456589\nhttps://github.com/zulip/zulip/pull/38786\nhttps://github.com/zulip/zulip/pull/37731\nhttps://chat.zulip.org/#narrow/channel/378/near/2487546"
+  }
+}

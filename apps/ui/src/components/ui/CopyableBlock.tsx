@@ -6,7 +6,15 @@ import { Button } from "@/components/ui/Button"
 type CopyState = "idle" | "copied" | "error"
 
 type CopyableBlockProps = {
-  value: string
+  /** The value to copy. While it loads (`undefined`), the box shows "…". */
+  value: string | undefined
+  /** A label above the box, with the `pair` space, when no text names it. */
+  label?: string
+  /**
+   * The value breaks onto more lines (a long URL that the user must check),
+   * and does not scroll in its box.
+   */
+  wrap?: boolean
   copiedAriaLabel: string
   copyAriaLabel: string
   copyErrorMessage?: string
@@ -23,10 +31,13 @@ type CopyableBlockProps = {
  * A value in a mono box with a copy button, such as a command, a URL or a
  * token. Use `variant="secret"` for a key or a secret: dots hide the value
  * until the user presses the eye button. The button shows a check after the
- * copy, and a short error line when the browser refuses it.
+ * copy, and a short error line when the browser refuses it. Give `label`
+ * when no text above the box names the value.
  */
 export function CopyableBlock({
-  value,
+  value = "",
+  label,
+  wrap = false,
   copiedAriaLabel,
   copyAriaLabel,
   copyErrorMessage = "Could not copy. Select the text and copy it.",
@@ -52,7 +63,7 @@ export function CopyableBlock({
     }
   }
 
-  return (
+  const block = (
     <>
       <div className="flex w-full min-w-0 items-stretch overflow-hidden rounded-md border border-border bg-muted/50">
         <div className="flex min-h-10 min-w-0 flex-1 items-stretch">
@@ -62,7 +73,9 @@ export function CopyableBlock({
                 ? "min-w-0 flex-1 px-2 py-2 font-mono text-xs text-foreground"
                 : variant === "secret"
                   ? "flex min-h-10 min-w-0 flex-1 items-center px-2 font-mono text-xs text-foreground"
-                  : "flex min-h-10 min-w-0 flex-1 items-center overflow-x-auto px-2"
+                  : wrap
+                    ? "flex min-h-10 min-w-0 flex-1 items-center px-2 py-2"
+                    : "flex min-h-10 min-w-0 flex-1 items-center overflow-x-auto px-2"
             }
           >
             {variant === "secret" ? (
@@ -83,8 +96,10 @@ export function CopyableBlock({
                 <span className="text-muted-foreground">…</span>
               )
             ) : (
-              <code className="whitespace-nowrap font-mono text-sm text-foreground">
-                {value}
+              <code
+                className={`font-mono text-sm text-foreground ${wrap ? "break-all" : "whitespace-nowrap"}`}
+              >
+                {value || <span className="text-muted-foreground">…</span>}
               </code>
             )}
           </div>
@@ -141,5 +156,12 @@ export function CopyableBlock({
         </output>
       ) : null}
     </>
+  )
+  if (!label) return block
+  return (
+    <div className="flex flex-col gap-pair">
+      <p className="type-label text-foreground">{label}</p>
+      {block}
+    </div>
   )
 }

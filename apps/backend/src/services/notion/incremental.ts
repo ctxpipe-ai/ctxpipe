@@ -31,7 +31,7 @@ type NotionMirrorFile = CommitFile
  * `database` resource we store in `notion/config.yaml`, so both re-mirror the
  * database. `database` (the container) is handled identically for completeness.
  */
-export type NotionEntityType = "page" | "database" | "data_source"
+type NotionEntityType = "page" | "database" | "data_source"
 
 export type NotionEntityChange = {
   entityType: NotionEntityType

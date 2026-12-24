@@ -1,0 +1,173 @@
+{
+  "task": "gitlab-t5-gitlab-mr264897",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "gitlab",
+    "omnibus-gitlab",
+    "charts-gitlab",
+    "CNG",
+    "gitlab-operator",
+    "gitaly",
+    "gitlab-shell",
+    "container-registry",
+    "artifact-registry",
+    "gitlab-runner"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://jira.gitlab-twin.example/browse/GITLAB-603313",
+      "aliases": ["jira:GITLAB-603313"]
+    },
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889",
+      "aliases": ["wiki:7377334889"]
+    },
+    {
+      "ref": "https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6466197540",
+      "aliases": ["wiki:6466197540"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/gitlab-org/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/gitlab-org/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    [
+      "\\b((?:EARTIFACTS|ECLOUDNATI|EDISTRIBUT|ETOOLING|OPERATOR|REGISTRY|ECHARTS|OMNIBUS|EBUILD|GITLAB|CHARTS|GITALY|ARTREG|RUNNER|ETUBE|SHELL|EPIC|CNG)-\\d+)\\b",
+      "jira:$1"
+    ],
+    [
+      "linear/teams/([A-Z0-9]+)/issues/[a-z0-9]+-(\\d+)--\\d+\\.md",
+      "jira:$1-$2"
+    ],
+    ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+    ["confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md", "wiki:$1"],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITLAB-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OMNIBUS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/omnibus\\-gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:omnibus-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/charts/gitlab/-/merge_requests/(\\d+)\\b",
+      "gh:charts-gitlab#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:CNG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/build/CNG/-/merge_requests/(\\d+)\\b",
+      "gh:CNG#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:OPERATOR-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/cloud\\-native/gitlab\\-operator/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-operator#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:GITALY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitaly/-/merge_requests/(\\d+)\\b",
+      "gh:gitaly#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:SHELL-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-shell/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-shell#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:REGISTRY-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/container\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:container-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:ARTREG-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/ops/artifact\\-registry/-/merge_requests/(\\d+)\\b",
+      "gh:artifact-registry#$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/(?:issues|work_items)/(\\d+)\\b",
+      "jira:RUNNER-$1"
+    ],
+    [
+      "gitlab\\.com/gitlab\\-org/gitlab\\-runner/-/merge_requests/(\\d+)\\b",
+      "gh:gitlab-runner#$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EPIC-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EBUILD-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/architecture/tube/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETUBE-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/build/artifacts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EARTIFACTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/charts/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECHARTS-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/cloud\\-native/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ECLOUDNATI-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/distribution/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:EDISTRIBUT-$1"
+    ],
+    [
+      "gitlab\\.com/groups/gitlab\\-org/quality/tooling/-/(?:epics|work_items)/(\\d+)\\b",
+      "jira:ETOOLING-$1"
+    ]
+  ],
+  "claims": [
+    "The supported platforms table in the Linux package docs listed Debian 12 with an OS EOL of June 2028 but a proposed last supported GitLab version of 19.3.0, the same as the Debian 11 entry, which was incorrect.",
+    "The group::build discussion thread confirmed the Debian 12 entry was incorrect, and the proposal was to correct that row so it no longer shows 19.3.0.",
+    "The issue was routed by the triage bot, which auto-labeled it Category:Build, group::build, type::maintenance and documentation, and a community-contribution banner invited contributors to work on it.",
+    "The community contribution workflow page says issues need workflow labels such as workflow::ready for development and priority labels, tracked on the Contributor Success Kanban board.",
+    "The triage operations page says the triage bot infers section, stage and group labels from category labels, only when the group match exceeds 50%, and leaves a comment explaining its inference."
+  ],
+  "reference": "The Debian 12 row repeated Debian 11's proposed last supported version 19.3.0 despite its June 2028 EOL, and group::build confirmed it was wrong and should be corrected (linear/teams/GITLAB/issues/gitlab-603313--192720996.md). The issue was auto-labeled by the triage bot, whose inference rules (group match above 50%, explanatory message) are described in confluence/HB/triage-operations--6466197540.md. The contributor workflow, with workflow and priority labels on the Contributor Success board, is described in confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md.",
+  "calibration": {
+    "gold": "The Debian 12 row repeated Debian 11's proposed last supported version 19.3.0 despite its June 2028 EOL, and group::build confirmed it was wrong and should be corrected (linear/teams/GITLAB/issues/gitlab-603313--192720996.md). The issue was auto-labeled by the triage bot, whose inference rules (group match above 50%, explanatory message) are described in confluence/HB/triage-operations--6466197540.md. The contributor workflow, with workflow and priority labels on the Contributor Success board, is described in confluence/HB/page--2696791872/workflows-for-working-with-community-contributions--7377334889.md.\n\n- The supported platforms table in the Linux package docs listed Debian 12 with an OS EOL of June 2028 but a proposed last supported GitLab version of 19.3.0, the same as the Debian 11 entry, which was incorrect.\n- The group::build discussion thread confirmed the Debian 12 entry was incorrect, and the proposal was to correct that row so it no longer shows 19.3.0.\n- The issue was routed by the triage bot, which auto-labeled it Category:Build, group::build, type::maintenance and documentation, and a community-contribution banner invited contributors to work on it.\n- The community contribution workflow page says issues need workflow labels such as workflow::ready for development and priority labels, tracked on the Contributor Success Kanban board.\n- The triage operations page says the triage bot infers section, stage and group labels from category labels, only when the group match exceeds 50%, and leaves a comment explaining its inference.\n\nSources: https://jira.gitlab-twin.example/browse/GITLAB-603313, https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889, https://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6466197540",
+    "dump": "above auto-labeled banner board build category comment community community-contribution confirmed confluence contribution contributor contributors correct corrected debian described despite development discussion documentation entry exceeds explaining explanatory gitlab gitlab-603313--192720996 group incorrect inference infers invited issue issues kanban labels leaves linear linux listed longer maintenance match message operations package page--2696791872 platforms priority proposal proposed ready repeated routed rules section should shows stage success supported table teams thread tracked triage triage-operations--6466197540 version which whose workflow workflows-for-working-with-community-contributions--7377334889 wrong\n\nhttps://jira.gitlab-twin.example/browse/GITLAB-603313\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=7377334889\nhttps://wiki.gitlab-twin.example/pages/viewpage.action?pageId=6466197540\nhttps://github.com/gitlab-org/gitlab/pull/196264\nhttps://github.com/gitlab-org/gitlab/pull/254411\nhttps://github.com/gitlab-org/gitlab/pull/256520"
+  }
+}

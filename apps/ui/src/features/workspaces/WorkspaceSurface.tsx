@@ -13,6 +13,7 @@ import { parseSideNavLocation } from "@/components/SideNav/sideNavLocation"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SkeletonRegion, SkeletonSuspense } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { chatDraftKey, writeChatDraft } from "@/features/chat/chat-draft"
 import { pollWhileOk } from "@/lib/api-result"
 import { useHyperDxScreenError } from "@/providers/HyperDxProvider"
@@ -290,13 +291,11 @@ function WorkspaceSurfaceReady(props: {
   if (workspace === null) {
     return (
       <main className="mx-auto max-w-lg px-6 py-16">
-        <h1 className="text-xl font-medium tracking-tight">
-          Workspace not found
-        </h1>
-        <p className="mt-3 text-sm text-muted-foreground">
-          That slug is not used in this organization. Changing a slug replaces
-          the URL; the old slug is not kept as an alias.
-        </p>
+        <TitleBlock
+          size="page"
+          title="Workspace not found"
+          description="That slug is not used in this organization. Changing a slug replaces the URL; the old slug is not kept as an alias."
+        />
       </main>
     )
   }

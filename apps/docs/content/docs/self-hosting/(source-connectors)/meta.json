@@ -1,13 +1,13 @@
 {
-  "title": "Source connectors",
+  "title": "Set up connectors",
   "pages": [
     "github",
+    "buildkite",
+    "confluence-atlassian",
     "linear",
     "notion",
-    "confluence-atlassian",
-    "slack",
     "pagerduty",
-    "buildkite",
-    "plain"
+    "plain",
+    "slack"
   ]
 }

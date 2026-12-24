@@ -1,5 +1,5 @@
 ---
-title: Self-host ctxpipe
+title: Self-hosting
 description: Run the open-source core of ctxpipe on your own infrastructure. Learn which services and tasks you own.
 ---
 
@@ -12,11 +12,13 @@ your deployment to the provider that you choose.
 
 ## Choose a deployment path
 
-| Path | Use it when | You operate |
-| --- | --- | --- |
-| [Docker Compose](/docs/self-hosting/deployment/docker) | You evaluate ctxpipe, or run a small internal deployment on one host. | One Compose project and its volumes |
-| [AWS CDK](/docs/self-hosting/deployment/aws) | You run ctxpipe in your own AWS account. | The `CtxPipe` construct, a domain, and model access |
-| [AWS with an agent](/docs/self-hosting/deployment/aws-agent) | Your coding agent deploys ctxpipe to your AWS account. | The same as AWS CDK |
+<Cards>
+  <Card title="Docker Compose" href="/docs/self-hosting/deployment/docker" description="Evaluate ctxpipe or run a small team deployment on one host." />
+  <Card title="AWS CDK" href="/docs/self-hosting/deployment/aws" description="Deploy one stack per organization. You need a domain and model access." />
+  <Card title="AWS with an agent" href="/docs/self-hosting/deployment/aws-agent" description="Let your coding agent deploy ctxpipe to your AWS account with the ctxpipe CLI." />
+</Cards>
+
+Already running? [Verify the deployment](/docs/self-hosting/quickstart#2-check-the-deployment).
 
 Each path provides the same services in a different way:
 
@@ -24,10 +26,13 @@ Each path provides the same services in a different way:
 | --- | --- | --- |
 | Postgres | `pgvector/pgvector` (Postgres 17) container | Aurora PostgreSQL 16 |
 | Knowledge store | ClickHouse container | ClickHouse on one EC2 host, old parts on S3 |
-| Sandboxes | Docker-in-Docker (`dind`) | A Graviton EC2 Docker host |
+| Sandboxes | Docker-in-Docker (`dind`) | Nitro isolated tasks on ECS Managed Instances |
 | Public origin | Your TLS proxy in front of the backend | Route 53 and a load balancer |
 
-Start with the [quickstart](/docs/self-hosting/quickstart). It covers each path.
+Choose Docker Compose if you need one of these: chat without a GitHub connection, a
+private git server, or a chat agent that reaches other sites. AWS CDK does not
+have them in 4.0.0 (see
+[What works on AWS](/docs/self-hosting/deployment/aws-operations#what-works-on-aws)).
 
 ## What you run
 
@@ -43,8 +48,8 @@ Start with the [quickstart](/docs/self-hosting/quickstart). It covers each path.
   their relations. Knowledge search, related items, and the graph read from it.
   See
   [Knowledge store](/docs/self-hosting/configuration#knowledge-store).
-- **A sandbox host**: runs Workspace chat and ingestion in isolated containers.
-  Without one, chat answers `503`. For another platform, see
+- **Agent sandboxes**: run Workspace chat and ingestion, each session in its own
+  sandbox. Without them, chat answers `503`. For another platform, see
   [Chat sandboxes](/docs/self-hosting/configuration#chat-sandboxes).
 
 OpenTelemetry export is off by default. See
@@ -57,7 +62,9 @@ OpenTelemetry export is off by default. See
 - Durable storage, backups, and recovery for Postgres, ClickHouse, and
   codesearch. See [Operations](/docs/self-hosting/operations#backups).
 - The secrets for auth and encryption, and the model provider credentials for
-  chat, ingestion, and embeddings. See [Models](/docs/self-hosting/models).
+  chat, ingestion, embeddings, and the decision model of the knowledge plane.
+  See [Models](/docs/self-hosting/models) and
+  [Knowledge plane](/docs/self-hosting/knowledge-plane).
 - A provider app for each connector that you turn on: a GitHub App for
   repositories, and OAuth apps for Atlassian, Slack, Linear, Notion, and
   PagerDuty. See the source connector pages in this section.

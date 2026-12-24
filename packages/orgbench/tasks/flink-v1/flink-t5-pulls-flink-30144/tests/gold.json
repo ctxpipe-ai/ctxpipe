@@ -1,0 +1,100 @@
+{
+  "task": "flink-t5-pulls-flink-30144",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373886202",
+      "aliases": [
+        "wiki:373886202",
+        "wiki-title:FLIP-535: Introduce RateLimiter to Source"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/ym9skcsfxbgr33y37wjcbdw06tdtzfgx",
+      "aliases": [
+        "mail:ym9skcsfxbgr33y37wjcbdw06tdtzfgx",
+        "mail:vdb6f8pvlcny2vj2w4qkq5wv7p7zm3nr",
+        "mail-ts:1752811316000000"
+      ]
+    },
+    {
+      "ref": "https://lists.apache.org/thread/fygvbwrwmltgtdvsglhz147k6g0fdn1t",
+      "aliases": [
+        "mail:fygvbwrwmltgtdvsglhz147k6g0fdn1t",
+        "mail:xyo334o2zj6kqc2ls73bcftv7tm39pg1",
+        "mail:q98opz7pbngz3hm50ff4f7q750ghmqyx",
+        "mail:l40wnc3rc0yg7bn6ykm5wr8k8wd1ovzx",
+        "mail:9dvjf6mmbh88xbdrxjfkdfr6rjtx4q4v",
+        "mail:wb810ld0r7sd53sh7d7z15nsmd02c0jc",
+        "mail:81mgdo1c41w9v1ml8dj8gwdtl6mvjfl3",
+        "mail:7fvv2kw4k35fl10qrbhpwyck33xoytxf",
+        "mail:84nyxdy4q1ps0h0drrmcql7bvorlobo5",
+        "mail:n45b515hod9gt1kg2pjtwk56ynmrfwkx",
+        "mail:ofjzz9k0pwv40bqj73sl0o5q0som8fmq",
+        "mail:4k4vo78q622l9n8z39nmgs0n9mffgjv6",
+        "mail:pvj6nrtvv5z952vc9nxymhpy930l1h2l",
+        "mail-ts:1753674615000000"
+      ]
+    },
+    {
+      "ref": "https://github.com/apache/flink/pull/27134",
+      "aliases": ["gh:flink#27134"]
+    }
+  ],
+  "citationForms": [
+    ["github\\.com/apache/([\\w.-]+)/(?:issues|pull)/(\\d+)", "gh:$1#$2"],
+    [
+      "github/(?:issues|pulls)/apache/([\\w.-]+)/(\\d+)(?:--\\d+)?\\.md",
+      "gh:$1#$2"
+    ],
+    ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+    ["linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md", "jira:FLINK-$1"],
+    ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+    [
+      "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+      "wiki-title:$1"
+    ],
+    [
+      "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+      "wiki:$1"
+    ],
+    [
+      "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+      "mail:$1"
+    ],
+    [
+      "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+      "mail-ts:$1$2"
+    ],
+    ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+  ],
+  "claims": [
+    "The earlier DataGeneratorSource used the RateLimitedSourceReader wrapper, which limits by RecordsWithSplitIds batches rather than by individual records, so a record-based limit was still missing for other connectors.",
+    "The rate-limiter proposal put a record-based limiter directly into SourceReaderBase through new constructors taking a RateLimiterStrategy, so every connector built on the new source interface (e.g. Kafka) could use it.",
+    "The design applies throttling after emission: the reader counts the records after each emitRecord call and only then consults the RateLimiter, which handles unpredictable batch sizes.",
+    "The proposal described the mechanism as fully non-blocking: when the limit is hit the reader pauses by returning MORE_AVAILABLE, so it does not block the task thread and checkpointing is not delayed.",
+    "In the discussion the author explained that acquire returns a CompletionStage that completes later, giving a non-blocking pause that pays back the time debt, and added a checkpoint-abort reset of the limiter.",
+    "The design was implemented by the merged pull request that added the rate limiter to SourceReaderBase and SingleThreadMultiplexSourceReaderBase in October 2025."
+  ],
+  "reference": "The wiki page FLIP-535 (confluence/FLINK/page--65145551/flip-535-introduce-rate-limiter-to-source--373886202.md) says the existing RateLimitedSourceReader, used by DataGeneratorSource, limits per RecordsWithSplitIds batch rather than per record, which motivated a record-based limiter. The discussion-thread announcement (slack/channels/flink-dev--C538F125044/threads/2025/07/1752811316.000000/thread.md) says the limiter goes into SourceReaderBase via RateLimiterStrategy constructors, is applied after records are emitted and counted, and is non-blocking: when the limit is hit the reader returns MORE_AVAILABLE to yield to the task event loop. The follow-up discussion (slack/channels/flink-dev--C538F125044/threads/2025/07/1753674615.000000/thread.md) explains that acquire returns a CompletionStage completing in the future, creating a non-blocking pause, and that checkpoint-abort handling is added to the RateLimiter. The pull request github/pulls/apache/flink/27134--2933270066.md implemented this in SourceReaderBase and SingleThreadMultiplexSourceReaderBase and was merged on 2025-10-31.",
+  "calibration": {
+    "gold": "The wiki page FLIP-535 (confluence/FLINK/page--65145551/flip-535-introduce-rate-limiter-to-source--373886202.md) says the existing RateLimitedSourceReader, used by DataGeneratorSource, limits per RecordsWithSplitIds batch rather than per record, which motivated a record-based limiter. The discussion-thread announcement (slack/channels/flink-dev--C538F125044/threads/2025/07/1752811316.000000/thread.md) says the limiter goes into SourceReaderBase via RateLimiterStrategy constructors, is applied after records are emitted and counted, and is non-blocking: when the limit is hit the reader returns MORE_AVAILABLE to yield to the task event loop. The follow-up discussion (slack/channels/flink-dev--C538F125044/threads/2025/07/1753674615.000000/thread.md) explains that acquire returns a CompletionStage completing in the future, creating a non-blocking pause, and that checkpoint-abort handling is added to the RateLimiter. The pull request github/pulls/apache/flink/27134--2933270066.md implemented this in SourceReaderBase and SingleThreadMultiplexSourceReaderBase and was merged on 2025-10-31.\n\n- The earlier DataGeneratorSource used the RateLimitedSourceReader wrapper, which limits by RecordsWithSplitIds batches rather than by individual records, so a record-based limit was still missing for other connectors.\n- The rate-limiter proposal put a record-based limiter directly into SourceReaderBase through new constructors taking a RateLimiterStrategy, so every connector built on the new source interface (e.g. Kafka) could use it.\n- The design applies throttling after emission: the reader counts the records after each emitRecord call and only then consults the RateLimiter, which handles unpredictable batch sizes.\n- The proposal described the mechanism as fully non-blocking: when the limit is hit the reader pauses by returning MORE_AVAILABLE, so it does not block the task thread and checkpointing is not delayed.\n- In the discussion the author explained that acquire returns a CompletionStage that completes later, giving a non-blocking pause that pays back the time debt, and added a checkpoint-abort reset of the limiter.\n- The design was implemented by the merged pull request that added the rate limiter to SourceReaderBase and SingleThreadMultiplexSourceReaderBase in October 2025.\n\nSources: https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373886202, https://lists.apache.org/thread/ym9skcsfxbgr33y37wjcbdw06tdtzfgx, https://lists.apache.org/thread/fygvbwrwmltgtdvsglhz147k6g0fdn1t, https://github.com/apache/flink/pull/27134",
+    "dump": "acquire added after announcement apache applied applies author batch batches block built channels checkpoint-abort checkpointing completes completing completionstage confluence connector connectors constructors consults could counted counts creating datageneratorsource delayed described design directly discussion discussion-thread earlier emission emitrecord emitted event every existing explained explains flink flink-dev--c538f125044 flip-535 flip-535-introduce-rate-limiter-to-source--373886202 follow-up fully future github giving handles handling implemented individual interface kafka later limit limiter limits mechanism merged missing more_available motivated non-blocking october other page--65145551 pause pauses proposal pulls rate-limiter ratelimitedsourcereader ratelimiter ratelimiterstrategy rather reader record record-based records recordswithsplitids request reset returning returns singlethreadmultiplexsourcereaderbase sizes slack source sourcereaderbase still taking thread threads throttling through unpredictable which wrapper yield\n\nhttps://cwiki.apache.org/confluence/pages/viewpage.action?pageId=373886202\nhttps://lists.apache.org/thread/ym9skcsfxbgr33y37wjcbdw06tdtzfgx\nhttps://lists.apache.org/thread/fygvbwrwmltgtdvsglhz147k6g0fdn1t\nhttps://github.com/apache/flink/pull/27134\nhttps://github.com/apache/flink/pull/28572\nhttps://github.com/apache/flink/pull/27134\nhttps://github.com/apache/flink/pull/28920"
+  }
+}

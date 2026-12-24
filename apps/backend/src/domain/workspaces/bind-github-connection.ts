@@ -7,7 +7,7 @@ import {
 } from "../../models/github-installation.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
 
-export const WORKSPACE_ADD_SOURCES = {
+const WORKSPACE_ADD_SOURCES = {
   select: "select",
   paste: "paste",
 } as const

@@ -24,7 +24,7 @@ export const CATEGORIES = [
 
 const id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/)
 
-/** A path in the context repo, as `get_related` accepts it (`checkPath`). */
+/** A path in the context repo, as `follow_links` accepts it (`checkPath`). */
 const path = z
   .string()
   .min(1)
@@ -81,7 +81,7 @@ const positionSchema = z.strictObject({
   status: z.enum(POSITION_STATUSES),
 })
 
-/** A stored claim between two documents, as `get_related` gives it. */
+/** A stored claim between two documents, as `follow_links` gives it. */
 const expectedClaimSchema = z.strictObject({
   from: path,
   to: path,
@@ -100,7 +100,7 @@ export const questionSchema = z.strictObject({
   /** The relevant documents. Empty only for `no-answer`. */
   gold: z.array(path),
   /**
-   * The start documents of `get_related`. With seeds, the run also measures
+   * The start documents of `follow_links`. With seeds, the run also measures
    * the traversal recall and, with `positions`, the positions.
    */
   seeds: z.array(path).min(1).max(10).optional(),
@@ -118,7 +118,7 @@ export const questionSchema = z.strictObject({
    */
   updatedAfter: z.iso.datetime({ offset: true }).optional(),
   /**
-   * The stored claims that `get_related` must show between gold documents,
+   * The stored claims that `follow_links` must show between gold documents,
    * with their time window (check 9). A null bound is an open window.
    */
   claims: z.array(expectedClaimSchema).min(1).optional(),
@@ -159,7 +159,7 @@ export function questionProblems(question: Question): string[] {
     const positions = question.positions ?? []
     const refs = positions.flatMap((position) => position.refs)
     if (!question.seeds)
-      problems.push("a disagreement question needs seeds for get_related")
+      problems.push("a disagreement question needs seeds for follow_links")
     if (positions.length < 2)
       problems.push("a disagreement question needs at least two positions")
     else {
@@ -186,7 +186,9 @@ export function questionProblems(question: Question): string[] {
     for (const ref of position.refs)
       if (!gold.has(ref)) problems.push(`position ref ${ref} is not gold`)
   if (question.claims && !question.seeds)
-    problems.push("a question with expected claims needs seeds for get_related")
+    problems.push(
+      "a question with expected claims needs seeds for follow_links",
+    )
   for (const claim of question.claims ?? [])
     for (const ref of [claim.from, claim.to])
       if (!gold.has(ref)) problems.push(`claim ref ${ref} is not gold`)

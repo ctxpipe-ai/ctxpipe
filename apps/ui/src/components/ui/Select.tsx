@@ -12,12 +12,12 @@ import {
   ListBox,
   SelectValue,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
 
 import { Description, FieldError, Label } from "@/components/ui/Field"
 import { DropdownItem } from "@/components/ui/ListBox"
 import { Popover } from "@/components/ui/Popover"
 import { composeTailwindRenderProps, focusRing } from "@/lib/react-aria-utils"
+import { tv } from "@/lib/utils"
 
 const styles = tv({
   extend: focusRing,
@@ -61,7 +61,7 @@ export function Select<T extends object>({
       {...props}
       className={composeTailwindRenderProps(
         props.className,
-        "group flex flex-col gap-1 relative font-sans",
+        "group flex flex-col gap-pair relative font-sans",
       )}
     >
       {label && <Label>{label}</Label>}

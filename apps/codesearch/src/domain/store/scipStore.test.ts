@@ -110,7 +110,7 @@ describe("merged SCIP index in the shard store", () => {
     await store.client.send(
       new PutObjectCommand({
         Bucket: server.bucket,
-        Key: `prod/v1/org_scip/repo_foreign/${key}/scip/manifest.json`,
+        Key: `prod/v2/org_scip/repo_foreign/${key}/scip/manifest.json`,
         Body: JSON.stringify({
           gen: "g1",
           files: [
@@ -127,7 +127,7 @@ describe("merged SCIP index in the shard store", () => {
     await store.client.send(
       new PutObjectCommand({
         Bucket: server.bucket,
-        Key: `prod/v1/org_scip/repo_foreign/${key}/scip/g1/other.scip`,
+        Key: `prod/v2/org_scip/repo_foreign/${key}/scip/g1/other.scip`,
         Body: "x",
       }),
     )

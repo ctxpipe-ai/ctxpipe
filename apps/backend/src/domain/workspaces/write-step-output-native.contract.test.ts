@@ -369,7 +369,8 @@ it(
             env,
           )
         const first = await prepare()
-        if (!first || first === "paused") throw new Error("No commit")
+        if (!first || first === "paused" || "stopped" in first)
+          throw new Error("No commit")
         expect(writeRefs(f)).toEqual([writeJobRef(jobId, first.sha)])
         expect((await getWriteJobRefState(jobId))?.commitSha).toBe(first.sha)
         // The step crashed after its push and its record, before OpenWorkflow
@@ -396,7 +397,8 @@ it(
     await withNativeHydrationFixture(fixture(answer), async (f) => {
       const { prepare } = await mergeJob(f, `wjob_${f.id}_replay`)
       const first = await withOrgIdContext(f.org, prepare)
-      if (!first || first === "paused") throw new Error("No merge commit")
+      if (!first || first === "paused" || "stopped" in first)
+        throw new Error("No merge commit")
       expect(writeRefs(f)).toEqual([
         writeJobRef(`wjob_${f.id}_replay`, first.sha),
       ])
@@ -438,7 +440,8 @@ it(
       rmSync(hook)
       answer.files = [{ path: NOTES, content: "# Owners\n\nOwners: Erin\n" }]
       const replayed = await withOrgIdContext(f.org, prepare)
-      if (!replayed || replayed === "paused") throw new Error("No commit")
+      if (!replayed || replayed === "paused" || "stopped" in replayed)
+        throw new Error("No commit")
       expect(replayed.sha).not.toBe(recorded)
       expect(writeRefs(f)).toEqual([writeJobRef(jobId, replayed.sha)])
       expect(
@@ -481,7 +484,8 @@ it(
           base: revision.sha,
         })
         expect(f.semanticRequests).toHaveLength(0)
-        if (!replayed || replayed === "paused") throw new Error("No commit")
+        if (!replayed || replayed === "paused" || "stopped" in replayed)
+          throw new Error("No commit")
         // The stored `broker-push` output says that the push happened; a new
         // push attempt finds the commit on the default branch too.
         expect(
@@ -513,7 +517,8 @@ it(
           persistWriteJobPreparedCommit(jobId, lost),
         )
         const replayed = await withOrgIdContext(f.org, prepare)
-        if (!replayed || replayed === "paused") throw new Error("No commit")
+        if (!replayed || replayed === "paused" || "stopped" in replayed)
+          throw new Error("No commit")
         expect(replayed.sha).not.toBe(lost)
         expect(f.semanticRequests).toHaveLength(1)
         expect(

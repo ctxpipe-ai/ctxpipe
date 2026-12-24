@@ -40,10 +40,11 @@ structural search into another service was rejected.
    indexing lifecycle field after a successful index. IDs are
    `<prefix>_<base32 uuid>`; repositories use `repo_`.
 
-5. **Clone and cache paths.** No `clone_path` column. Checkout is
-   `<org_id>/<repo_id>` under `REPO_CACHE_DIR` (default `/data/repo-cache`).
+5. **Clone and cache paths.** No `clone_path` column. The folder of a
+   repository is `<scope name>` under `REPO_CACHE_DIR` (default
+   `/data/repo-cache`); see [ADR-079](ADR-079-a-sandbox-for-each-workspace-around-its-checkouts.md), decision 6.
    Zoekt index default is `/data/zoekt-index`. Host dev bind-mounts
-   `apps/codesearch/.data/` via [`scripts/codesearch-docker-dev.sh`](../../../scripts/codesearch-docker-dev.sh).
+   `apps/codesearch/.data/v3/` via [`scripts/codesearch-docker-dev.sh`](../../../scripts/codesearch-docker-dev.sh).
    GitHub tokens are per-request from the backend.
 
 6. **No discovery.** Index only repositories explicitly requested. Fresh and
