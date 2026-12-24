@@ -32,6 +32,14 @@ as an operational change.
   need one consistent origin.
 </Callout>
 
+## Who can sign up
+
+Each person who can open `AUTH_BASE_URL` can create an account, and each account
+can create an organization; a person joins an existing organization only through
+an invitation. To limit the access, limit the network: on AWS, set
+[`loadBalancer.allowedCidrs`](/docs/self-hosting/deployment/aws-network), and
+also admit the addresses that the webhooks of your connectors come from.
+
 ## Email and password
 
 Email/password sign-in is available by default. Set up SMTP before you invite a
