@@ -1,10 +1,9 @@
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { hostname } from "node:os"
 import { dirname, join } from "node:path"
 
-import { pull, quiet, root, serve } from "./shared.mjs"
+import { pull, quiet, root, serve, testLabel } from "./shared.mjs"
 
 // Screenshots are taken in one pinned image (scripts/ci/visual-capture.mjs).
 // The Docker server must run linux/arm64 itself: an emulated browser gives
@@ -58,7 +57,7 @@ await serve(import.meta.url, () => {
         "--name",
         probe,
         "--label",
-        `ai.ctxpipe.test=${process.env.CTXPIPE_TEST_OWNER || `${hostname()}/${process.pid}`}`,
+        testLabel(),
         "--platform",
         visualPin.platform,
         "--entrypoint",

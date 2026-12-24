@@ -125,20 +125,18 @@ test("the manifest matches its schema and lists each check of each family", asyn
     assert.equal(files.length, JSON.parse(inventory.stdout).length, lane)
   }
   const { prerequisites } = await import("../checks/prerequisites.mjs")
-  // The lanes whose own Vitest config (the last one of the inputs) runs the
-  // global setup of the converter.
+  // The lanes whose Vitest config runs the global setup of the converter.
   const startsConverter = new Set(
     manifest.checks
       .filter((check) => {
-        const config = (check.inputs ?? []).findLast((input) =>
-          /\/vitest\.(\w+\.)?config\.ts$/.test(input),
+        const configs = check.inputs.filter((input) =>
+          /^apps\/backend\/vitest\.(\w+\.)?config\.ts$/.test(input),
         )
-        return (
-          check.family === "vitest" &&
-          config &&
+        assert.ok(configs.length < 2, `${check.id}: one Vitest config`)
+        return configs.some((config) =>
           readFileSync(join(root, config), "utf8").includes(
             "global-setup-converter.ts",
-          )
+          ),
         )
       })
       .map((check) => check.lane),

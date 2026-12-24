@@ -42,7 +42,6 @@ const backendInputs = [
   "tsconfig.json",
   "apps/backend/package.json",
   "apps/backend/tsconfig.json",
-  "apps/backend/vitest.config.ts",
   "apps/backend/src/test/setup-evlog.ts",
   "apps/backend/src/test/setup-openworkflow-runs.ts",
   "apps/backend/migrations/**",
@@ -50,7 +49,7 @@ const backendInputs = [
   "scripts/ci/service-pins.json",
 ]
 // The lanes whose Vitest config prepares the converter in its global setup.
-// Each names the prerequisite `converter`.
+// Each names the prerequisite `converter`. Each lane adds its own config.
 const converterInputs = [
   ...backendInputs,
   "apps/backend/src/test/global-setup-converter.ts",
@@ -142,7 +141,11 @@ const lanes = {
     directory: "apps/backend",
     runtime: "node",
     serial: true,
-    inputs: [...converterInputs, ...nativeInputs],
+    inputs: [
+      ...converterInputs,
+      ...nativeInputs,
+      "apps/backend/vitest.config.ts",
+    ],
     traceInputs: backendTraceInputs,
     env: backendEnv,
     prerequisites: nativePrerequisites,
@@ -157,7 +160,11 @@ const lanes = {
     directory: "apps/backend",
     runtime: "node",
     serial: true,
-    inputs: [...converterInputs, ...nativeInputs],
+    inputs: [
+      ...converterInputs,
+      ...nativeInputs,
+      "apps/backend/vitest.config.ts",
+    ],
     traceInputs: backendTraceInputs,
     env: [...backendEnv, { name: "DOCKER_DEFAULT_PLATFORM", mode: "value" }],
     prerequisites: nativePrerequisites,

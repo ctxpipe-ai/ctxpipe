@@ -8,21 +8,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
-import { hostname, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
-import { quiet, root, serve, step } from "./shared.mjs"
+import { quiet, root, serve, step, testLabel } from "./shared.mjs"
 
 const folder = join(root, "apps/backend/converter")
-
-// Whether this run needs the converter in a Linux container. The runner of the
-// checks (`--check-run`, run.mjs) stores a pass that also counts in CI, and CI
-// runs the converter on Linux arm64. So on another host the checks run that
-// converter, not the one of the host. A test that a person runs by hand uses
-// the build of the host.
-const inContainer =
-  process.argv.includes("--check-run") &&
-  `${process.platform}/${process.arch}` !== "linux/arm64"
 
 // The CPUs of the CI runner (`CPUs: 4` in the log of a test shard).
 const CPUS = 4
@@ -47,22 +38,15 @@ async function startContainer() {
     throw new Error(
       `Docker has ${cpus} CPUs. The converter needs ${CPUS}, as on the CI runner. Give the virtual machine of Docker more CPUs (Colima: colima start --cpu ${CPUS}).`,
     )
-  // The backend prefers a converter at the path of the production image.
-  const installed = "/usr/local/bin/ctxpipe-convert"
-  if (existsSync(installed))
-    throw new Error(
-      `${installed} exists, so the backend would run it and not the converter of this checkout. Remove it.`,
-    )
-  // The script has a folder of its own for each run, and its random name is
-  // also the name of the container: several runs can work at the same time.
+  // The script has a folder of its own for each run: several runs can work at
+  // the same time.
   const scripts = mkdtempSync(join(tmpdir(), "ctxpipe-test-converter-"))
-  const name = basename(scripts)
   // The one folder that the container shares with the host, at the same path:
   // a test that reads what the converter wrote puts it there
   // (CTXPIPE_CONVERT_TMP). It is in the checkout, because Colima shares the
   // home folder, but not the temporary folder of the host. The script is not
   // in it, so the container cannot change the script.
-  const shared = join(root, ".ci-results", name)
+  const shared = join(root, ".ci-results", basename(scripts))
   mkdirSync(shared, { recursive: true })
   process.on("exit", () => {
     for (const path of [scripts, shared])
@@ -101,12 +85,10 @@ async function startContainer() {
       "--interactive",
       "--pull",
       "never",
-      "--name",
-      name,
       "--cidfile",
       containerId,
       "--label",
-      `ai.ctxpipe.test=${process.env.CTXPIPE_TEST_OWNER || `${hostname()}/${process.pid}`}`,
+      testLabel(),
       // The converter starts a thread for each CPU that it sees, and with glibc
       // the threads of 16 CPUs do not fit in its memory limit: each PDF then
       // fails. A CPU quota (`--cpus`) does not change what it sees.
@@ -176,10 +158,18 @@ DOCKER_HOST=${quote(address)} exec ${quote(docker)} exec --interactive ${readFil
 // second run in the same checkout can still do that.
 // CI restores or builds it in a job step and sets SKIP_CONVERTER_BUILD=1, as
 // for the Storybook build.
-// The runner on a host that is not Linux arm64 starts the converter in a
-// container instead (`inContainer`), and never uses the build of the host.
+// The runner of the checks (`--check-run`, run.mjs) stores a pass that also
+// counts in CI, and CI runs the converter on Linux arm64. So on another host it
+// starts that converter in a container, and never uses the build of the host.
 await serve(import.meta.url, async () => {
-  if (inContainer) {
+  const checkRun = process.argv.includes("--check-run")
+  // The backend prefers a converter at the path of the production image.
+  const installed = "/usr/local/bin/ctxpipe-convert"
+  if (checkRun && existsSync(installed))
+    throw new Error(
+      `${installed} exists, so the backend would run it and not the converter of this checkout. Remove it.`,
+    )
+  if (checkRun && `${process.platform}/${process.arch}` !== "linux/arm64") {
     await startContainer()
     process.env.SKIP_CONVERTER_BUILD = "1"
   } else if (process.env.SKIP_CONVERTER_BUILD !== "1") {

@@ -281,32 +281,23 @@ test("a change to one prerequisite selects and misses the keys of exactly the ch
   for (const name of Object.keys(prerequisites))
     assert.ok(closureOf([module(name)]).includes(shared), name)
   // The key of a check holds the module of each prerequisite that it needs,
-  // and no other module. The global setup of the backend Vitest configs runs
-  // the converter itself, so those checks hold its module too.
+  // and no other module.
   const { checks } = await listChecks()
   const keyed = checks.filter(
     (check) => check.prerequisites?.length && !check.stochastic,
   )
   assert.ok(keyed.length > 100, "the listing has checks with prerequisites")
   for (const check of checks) {
-    const setup = check.inputs.includes(
-      "apps/backend/src/test/global-setup-converter.ts",
-    )
     assert.equal(
       check.inputs.includes("scripts/checks/prerequisites.mjs"),
-      keyed.includes(check) || setup,
+      keyed.includes(check),
       check.id,
     )
-    assert.equal(
-      check.inputs.includes(shared),
-      keyed.includes(check) || setup,
-      check.id,
-    )
+    assert.equal(check.inputs.includes(shared), keyed.includes(check), check.id)
     for (const name of Object.keys(prerequisites))
       assert.equal(
         check.inputs.includes(module(name)),
-        (keyed.includes(check) && check.prerequisites.includes(name)) ||
-          (name === "converter" && setup),
+        keyed.includes(check) && check.prerequisites.includes(name),
         `${check.id}: ${name}`,
       )
   }
