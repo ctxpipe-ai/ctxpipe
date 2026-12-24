@@ -294,7 +294,9 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         "kwargs": {
             "version": config["claudeCodeVersion"],
             "max_turns": config["maxTurns"],
-            "max_budget_usd": f"{model['runCapUsd']:.2f}",
+            # No --max-budget-usd: a pinned Claude Code does not know the price
+            # of a newer model, so its own count stopped a run at a third of
+            # the cap. The model gateway keeps the cap with the real prices.
             "disallowed_tools": ",".join(arm["disallowedTools"]),
         },
         "extra_allowed_hosts": hosts,
@@ -638,6 +640,9 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
     if arm.get("sourceTools"):
         # A change of the twin or of the pinned MCP server is a new key.
         key["sourceTools"] = source_tools_hash(twin)
+    if not arm.get("recordsRoots"):
+        # An older record of these arms ran with a budget of Claude Code, which stopped some runs early.
+        key["harness"]["claudeCodeBudget"] = None
     if arm.get("recordsRoots"):
         # A change of the records server, of the twin, of the code that builds
         # the roots or of the agent of the arm is a new key; so is a new
