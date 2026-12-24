@@ -629,8 +629,6 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
             "harbor": version("harbor"),
             "claudeCode": config["claudeCodeVersion"],
             "maxTurns": config["maxTurns"],
-            # An older record ran with a budget of Claude Code, which stopped some runs early.
-            "claudeCodeBudget": None,
             "egressSidecar": hashlib.sha256((BENCH / "egress-sidecar.yaml").read_bytes()).hexdigest(),
         },
         "model": model,
@@ -642,6 +640,9 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
     if arm.get("sourceTools"):
         # A change of the twin or of the pinned MCP server is a new key.
         key["sourceTools"] = source_tools_hash(twin)
+    if not arm.get("recordsRoots"):
+        # An older record of these arms ran with a budget of Claude Code, which stopped some runs early.
+        key["harness"]["claudeCodeBudget"] = None
     if arm.get("recordsRoots"):
         # A change of the records server, of the twin, of the code that builds
         # the roots or of the agent of the arm is a new key; so is a new

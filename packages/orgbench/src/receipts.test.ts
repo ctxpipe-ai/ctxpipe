@@ -32,6 +32,7 @@ const run = (task: string, trial: number, answer: string) => {
   const trialDir = `runs/batch/jobs/${task}-${trial}`
   write(`${trialDir}/verifier/facts.json`, { answer })
   return {
+    runId: `${task}-${trial}`,
     arm: "tools-rovo",
     model: "sonnet",
     task,
@@ -79,14 +80,18 @@ beforeEach(() => {
   write("runs/batch/invocation.json", {
     corpus: { repositories: ["apache/flink@abc"], context: "context@def" },
   })
-  write("runs/batch/configs/one.json", {
-    agents: [
-      {
-        model_name: "anthropic/claude-sonnet-5-6",
-        kwargs: { version: "2.1.332", max_turns: 40 },
-      },
-    ],
-  })
+  for (const [runId, model] of [
+    [`${TASK}-1`, "anthropic/claude-sonnet-5-6"],
+    [`${TASK}-2`, "anthropic/claude-opus-5-6"],
+  ])
+    write(`runs/batch/configs/${runId}.json`, {
+      agents: [
+        {
+          model_name: model,
+          kwargs: { version: "2.1.332", max_turns: 40 },
+        },
+      ],
+    })
 })
 
 describe("the receipts of OrgBench", () => {
@@ -103,7 +108,6 @@ describe("the receipts of OrgBench", () => {
     const text = readFileSync(join(dir, "out", "step-99.json"), "utf8")
     const step = JSON.parse(text)
     expect(step.runs).toHaveLength(1)
-    expect(text).toContain('"runCapUsd": 1')
     expect(step.runs[0]).toMatchObject({
       task: TASK,
       claims: [1, 0.5],
@@ -114,6 +118,28 @@ describe("the receipts of OrgBench", () => {
       /^The page https:\/\/cwiki\.apache\.org\/confluence\/pages\/viewpage\.action\?pageId=298781093 of \[ATLASSIAN_SITE\] says \[REDACTED:key\]\u2028and ends\.$/,
     )
     expect(text).not.toMatch(/gen-1|trialDir|not-public/)
+  })
+
+  it("name the model and the cap of the same run, in each order of the records", () => {
+    write(
+      "runs/batch/runs.jsonl",
+      [
+        // A record of the cache: its config is in an earlier folder.
+        { ...run(TASK, 0, "Cached."), runCapUsd: 0.3 },
+        { ...run(TASK, 2, "Opus."), runCapUsd: 2 },
+        run(TASK, 1, "Sonnet."),
+      ]
+        .map((record) => JSON.stringify(record))
+        .join("\n"),
+    )
+    expect(receipts().stderr).toBe("")
+    const step = JSON.parse(
+      readFileSync(join(dir, "out", "step-99.json"), "utf8"),
+    )
+    expect(step.configs.batch).toMatchObject({
+      model: "anthropic/claude-sonnet-5-6",
+      runCapUsd: 1,
+    })
   })
 
   it("are committed only with no key value: the scan changes no file", () => {
