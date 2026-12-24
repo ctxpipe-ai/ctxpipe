@@ -7,6 +7,7 @@ import {
   extractUrls,
   githubIssueOrPullDedupKey,
   issueDedupKey,
+  LINEAR_ID_KEY_PREFIX,
   linearIdDedupKey,
   linearWorkspaceOfUrl,
   normalizeLinearIdentifier,
@@ -15,6 +16,7 @@ import {
   parseLinearIssueUrl,
   parseSlackPermalink,
   threadDedupKey,
+  withoutUrls,
 } from "../domain/codeIngestion/referenceResolver.js"
 import { resolveHydrateLink } from "../domain/workspaces/hydrate.js"
 import {
@@ -75,7 +77,7 @@ function linearIssueKey(identifier: string): string | null {
  * the URL, so that a URL of another Linear workspace names nothing of this
  * Workspace. An unknown URL gives no key.
  */
-function referenceKeysOfUrl(url: string): string[] {
+export function referenceKeysOfUrl(url: string): string[] {
   const keys: string[] = []
   const linearWorkspace = linearWorkspaceOfUrl(url)
   if (linearWorkspace) {
@@ -215,58 +217,201 @@ function mentionTargetKeys(
 const withoutFences = (text: string) =>
   text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, " ")
 
-/**
- * The prose of a Markdown text: each text node, with no code, no HTML and no
- * link. Text in a link is the label of the link destination, which makes
- * its own link.
- */
-function proseOf(text: string): string {
-  const parts: string[] = []
-  type Node = { type: string; value?: unknown; children?: Node[] }
-  const visit = (node: Node) => {
-    if (node.type === "text" && typeof node.value === "string")
-      parts.push(node.value)
-    else if (node.type !== "link")
-      for (const child of node.children ?? []) visit(child)
-  }
-  visit(fromMarkdown(text))
-  return parts.join("\n")
+/** A node of a Markdown text (mdast). */
+export type MarkdownNode = {
+  type: string
+  value?: unknown
+  url?: unknown
+  identifier?: unknown
+  children?: MarkdownNode[]
 }
 
 /**
- * The GitHub cross-references of a text with no URLs, as `[text, key]`
- * (CTX-1900): `owner/repo#N` in each file, and `#N` and `GH-N` in a file of
- * a repository (`owner/repo`). A file with no repository, for example a
- * chat thread, cannot say which repository a bare `#N` names. The key is the
- * key of the URL of the item, so a reference and the URL give one link. Code
- * and the text of a link are not a reference, and neither is a hex color
- * (`#a1b2c3`), an HTML entity (`&#35;`) or a word before `#` (`C#7`).
+ * A function that gives the destination of a link node of `tree`, also of a
+ * link by reference (`[text][id]`), and undefined for each other node.
  */
-function githubReferences(
+export function linkDestinations(
+  tree: MarkdownNode,
+): (node: MarkdownNode) => string | undefined {
+  const definitions = new Map<unknown, string>()
+  const visit = (node: MarkdownNode) => {
+    // The first definition of an identifier counts.
+    if (node.type === "definition" && !definitions.has(node.identifier))
+      definitions.set(node.identifier, String(node.url ?? ""))
+    for (const child of node.children ?? []) visit(child)
+  }
+  visit(tree)
+  return (node) => {
+    if (node.type === "link") return String(node.url ?? "")
+    return node.type === "linkReference"
+      ? definitions.get(node.identifier)
+      : undefined
+  }
+}
+
+/**
+ * The prose of a Markdown text: each text node, with no code, no HTML and no
+ * URL. The text in a link is the label of its destination, so it is apart,
+ * in `labels`.
+ */
+function proseOf(text: string): {
+  prose: string
+  labels: { label: string; destination: string }[]
+} {
+  const tree: MarkdownNode = fromMarkdown(text)
+  const destinationOf = linkDestinations(tree)
+  const labels: { label: string; destination: string }[] = []
+  const textOf = (node: MarkdownNode): string => {
+    if (node.type === "text") return withoutUrls(String(node.value ?? ""))
+    const inner = (node.children ?? []).map(textOf).join("\n")
+    const destination = destinationOf(node)
+    if (destination === undefined) return inner
+    labels.push({ label: inner, destination })
+    return ""
+  }
+  return { prose: textOf(tree), labels }
+}
+
+/**
+ * The GitHub cross-references of a Markdown text (CTX-1900): `owner/repo#N`
+ * in each file, and `#N` and `GH-N` in a file of a repository
+ * (`owner/repo`). A file with no repository, for example a chat thread,
+ * cannot say which repository a bare `#N` names. The key is the key of the
+ * URL of the item, so a reference and the URL give one link. Code and a URL
+ * are not a reference, and neither is a hex color (`#a1b2c3`), an HTML
+ * entity (`&#35;`) or a word before `#` (`C#7`). `labelRule` decides about
+ * the label of a link.
+ */
+function* githubReferences(
   text: string,
+  path: string,
   repository: string | null,
-): [string, string][] {
-  if (!/#[1-9]|GH-[1-9]/.test(text)) return []
-  const prose = proseOf(text)
-  const found: [string, string][] = []
-  const add = (reference: string, repo: string, number: string) => {
+): Generator<TextReference> {
+  if (!/#[1-9]|GH-[1-9]/.test(text)) return
+  const { prose, labels } = proseOf(text)
+  yield* githubReferencesOf(prose, repository)
+  // Many links by reference can share one long destination.
+  const rules = new Map<string, ReturnType<typeof labelRule>>()
+  for (const { label, destination } of labels) {
+    const namesItem = rules.get(destination) ?? labelRule(path, destination)
+    rules.set(destination, namesItem)
+    for (const reference of githubReferencesOf(label, repository))
+      if (namesItem(reference.text)) yield reference
+  }
+}
+
+/**
+ * The rule for the references (`#12`) in the label of a link to
+ * `destination`, in the file at `path`: true when the reference names an
+ * item. Only a GitHub issue or pull request has such labels, for example the
+ * name of a chat topic. A destination that is an item itself gives the only
+ * link: a path, a URL with a key, and the page of an item with the same
+ * number in another tracker (`[Bug #12](https://bugs.example.com/?id=12)`).
+ * The last part of the path or the query value `id` identifies it. Another
+ * number in the URL does not, for example the channel of a chat topic.
+ */
+export function labelRule(
+  path: string,
+  destination: string,
+): (reference: string) => boolean {
+  if (
+    connectorMirrorRoot(path) !== "github" ||
+    !/^https?:/i.test(destination) ||
+    !URL.canParse(destination) ||
+    referenceKeysOfUrl(destination).length > 0
+  )
+    return () => false
+  const { pathname, searchParams } = new URL(destination)
+  const ids = [
+    pathname.split("/").filter(Boolean).at(-1),
+    searchParams.get("id"),
+  ]
+  return (reference) => !ids.includes(reference.replace(/^.*\D/, ""))
+}
+
+/** A reference in a text or in the label of a link, not a URL. */
+type TextReference = { index: number; text: string; key: string }
+
+/**
+ * The GitHub cross-references of `prose`, a text with no code and no URL
+ * (see `githubReferences`).
+ */
+function* githubReferencesOf(
+  prose: string,
+  repository: string | null,
+): Generator<TextReference> {
+  const reference = (match: RegExpExecArray, repo: string, number: string) => {
     const key = githubIssueOrPullDedupKey(
       `https://github.com/${repo}/issues/${number}`,
     )
-    if (key) found.push([reference, key])
+    return key ? [{ index: match.index, text: match[0], key }] : []
   }
-  for (const [reference, repo = "", number = ""] of prose.matchAll(
+  for (const match of prose.matchAll(
     /(?<![\w./-])([A-Za-z0-9][\w.-]*\/[\w.-]+)#([1-9]\d*)(?!\w)/g,
   ))
-    add(reference, repo, number)
-  if (repository)
-    for (const [reference, number = ""] of [
-      ...prose.matchAll(/(?<![\w&#./-])#([1-9]\d*)(?!\w)/g),
-      ...prose.matchAll(/(?<![\w-])GH-([1-9]\d*)(?![\w-])/g),
-    ])
-      add(reference, repository, number)
-  return found
+    yield* reference(match, match[1] ?? "", match[2] ?? "")
+  if (!repository) return
+  for (const match of prose.matchAll(/(?<![\w&#./-])#([1-9]\d*)(?!\w)/g))
+    yield* reference(match, repository, match[1] ?? "")
+  for (const match of prose.matchAll(/(?<![\w-])GH-([1-9]\d*)(?![\w-])/g))
+    yield* reference(match, repository, match[1] ?? "")
 }
+
+/**
+ * The Linear identifiers of a text. A file names no Linear team, so each
+ * identifier in capitals is a key. A large file can hold millions of them,
+ * so they come one at a time.
+ */
+function* linearReferencesOf(text: string): Generator<TextReference> {
+  for (const match of text.matchAll(/\b[A-Z][A-Z0-9]{0,9}-\d+\b/g)) {
+    const key = linearIssueKey(match[0])
+    if (key) yield { index: match.index, text: match[0], key }
+  }
+}
+
+/**
+ * The references of `prose` that are no URL, in the order of the text, for a
+ * reader that shows where a file states a link. `path` is the path of the
+ * file.
+ */
+export function textReferences(prose: string, path: string): TextReference[] {
+  return [
+    ...githubReferencesOf(prose, githubRepositoryOfPath(path)),
+    ...linearReferencesOf(prose),
+  ].sort((a, b) => a.index - b.index)
+}
+
+/**
+ * Texts of which each reference to `key` in the file at `path` holds one, in
+ * any case. They find the chunks to look in, and other chunks can hold them
+ * too. The keys that only the front matter names have none.
+ */
+export function textsOfKey(key: string, path: string): string[] {
+  if (key.startsWith("changed:") || key.startsWith(LINEAR_ID_KEY_PREFIX))
+    return []
+  const [, repository, number] = /^ghn:(.*)#(\d+)$/.exec(key) ?? []
+  if (repository && number)
+    return [
+      `${repository}#${number}`,
+      `${repository}/issues/${number}`,
+      `${repository}/pull/${number}`,
+      // A bare number names an item of the repository of its own file.
+      ...(githubRepositoryOfPath(path)?.toLowerCase() === repository
+        ? [`#${number}`, `GH-${number}`]
+        : []),
+    ]
+  // A permalink of a reply names the time of its thread in `thread_ts`.
+  const thread = /^thr:slack:[^:]+:(\d+)\.(\d+)$/.exec(key)
+  if (thread) return [`p${thread[1]}${thread[2]}`, `${thread[1]}.${thread[2]}`]
+  const id = key.slice(key.lastIndexOf(":") + 1).replace(/@.*$/, "")
+  const uuid = /^notion:(.{8})(.{4})(.{4})(.{4})(.{12})$/.exec(key)
+  return uuid ? [id, uuid.slice(1).join("-")] : [id]
+}
+
+/** The repository (`owner/repo`) of a GitHub mirror file, from its path. */
+const githubRepositoryOfPath = (path: string) =>
+  /^github\/(?:issues|pulls)\/([\w.-]+\/[\w.-]+)\/[^/]+\.md$/.exec(path)?.[1] ??
+  null
 
 /**
  * The knowledge units that the text of an issue names, as `MENTIONS` links
@@ -519,13 +664,10 @@ export function fileReferences(input: {
         " ",
       ),
     )
-  // A file names no Linear team, so each identifier in capitals is a key.
   // An identifier that names no file (for example `SHA-256`) is a `missing`
   // target when it is read, and it stores no placeholder row.
-  for (const match of text.matchAll(/\b[A-Z][A-Z0-9]{0,9}-\d+\b/g)) {
-    const key = linearIssueKey(match[0])
-    if (key) linkTo(key, match[0])
-  }
+  for (const { text: identifier, key } of linearReferencesOf(text))
+    linkTo(key, identifier)
   // The repository of a GitHub mirror file names the repository of a bare
   // `#N` (CTX-1900).
   // A file with no valid `repository` takes it from its mirror path.
@@ -534,11 +676,13 @@ export function fileReferences(input: {
       ? typeof attributes.repository === "string" &&
         /^[\w.-]+\/[\w.-]+$/.test(attributes.repository)
         ? attributes.repository
-        : (/^github\/(?:issues|pulls)\/([\w.-]+\/[\w.-]+)\/[^/]+\.md$/.exec(
-            path,
-          )?.[1] ?? null)
+        : githubRepositoryOfPath(path)
       : null
-  for (const [reference, key] of githubReferences(text, repository))
+  for (const { text: reference, key } of githubReferences(
+    input.body,
+    path,
+    repository,
+  ))
     linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it

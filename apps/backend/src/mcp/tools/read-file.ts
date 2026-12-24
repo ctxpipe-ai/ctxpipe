@@ -4,11 +4,17 @@ import { fetchCheckoutFileBytes } from "../../domain/codeIngestion/codesearchCli
 import type { HydrateClaim } from "../../domain/workspaces/hydrate.js"
 import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
 import {
+  type LinkingUnit,
+  withReasons,
+} from "../../knowledge-reader/link-reasons.js"
+import {
   type PlaneUnit,
   readPlaneUnits,
 } from "../../knowledge-reader/plane-files.js"
+import type { KnowledgeReadScope } from "../../knowledge-store/knowledge-store.js"
 import { getLogger, log } from "../../observability/logger.js"
 import {
+  estimateTokens,
   fitPage,
   HARD_CAP_CHARS,
   measureResult,
@@ -37,6 +43,7 @@ import {
   documentTimesOutput,
   documentTimesShape,
   excludeRepositoriesSchema,
+  keepReasons,
   linkedOutput,
   linkedSchema,
   servedSchema,
@@ -127,8 +134,6 @@ function frontMatterOf(unit: {
   }
 }
 
-type Linked = z.infer<typeof linkedSchema>
-
 /**
  * The text of a unit of the Workspace Git at the SHA that the knowledge
  * plane serves: the body without front matter, with `lineOffset` the count
@@ -138,7 +143,8 @@ type Linked = z.infer<typeof linkedSchema>
 function unitFile(
   ref: string,
   branch: string,
-  { unit, times, sha, linked }: PlaneUnit,
+  scope: KnowledgeReadScope,
+  { unit, times, sha, linking }: PlaneUnit,
 ): LoadedFile {
   return {
     ref,
@@ -151,8 +157,7 @@ function unitFile(
       ...times,
       claims: unit.claims,
     }),
-    // At most 8 linked items for each unit (ADR-051 section 12).
-    linked: linkedOutput(linked, 8),
+    linking: { scope, unit: linking },
     lines: splitLines(unit.body),
     lineOffset: (unit.bodyStartLine ?? 1) - 1,
   }
@@ -272,7 +277,8 @@ type LoadedFile = {
   ref: string
   served: z.infer<typeof servedSchema>
   frontMatter?: FrontMatter
-  linked?: Linked
+  /** A knowledge unit with its linked items. */
+  linking?: { scope: KnowledgeReadScope; unit: LinkingUnit }
   lines: string[]
   /** The lines of front matter before the first line of `lines`. */
   lineOffset: number
@@ -401,6 +407,10 @@ async function readUnits(
   const head = await servedKnowledgeHead(org.id, workspace.id, input.branch)
   // The main-era knowledge that the plane does not serve (CTX-1715).
   const notices = legacyKnowledgeNotices([workspace])
+  const scope = {
+    orgId: org.id,
+    heads: [{ workspaceId: workspace.id, ...head }],
+  }
   const read = await readPlaneUnits({
     orgId: org.id,
     workspaceId: workspace.id,
@@ -418,6 +428,7 @@ async function readUnits(
             ? unitFile(
                 formatRef({ kind: "unit", path }),
                 input.branch ?? served.branch,
+                scope,
                 found,
               )
             : null,
@@ -435,6 +446,51 @@ function unknownRef(ref: string, notices: KnowledgeNotice[]): McpToolError {
     ),
     notices,
   )
+}
+
+/**
+ * `files` with the reasons of the linked items of each unit that is read
+ * from its body: a later page shows no linked items. All units share one
+ * read. A linked item that is one of `files` also has its exact state.
+ */
+async function withLinkReasons(
+  files: readonly LoadedFile[],
+  startLine = 1,
+): Promise<LoadedFile[]> {
+  const shown = files.flatMap((file) =>
+    file.linking && startLine <= file.lineOffset + 1 ? [file.linking] : [],
+  )
+  const [one] = shown
+  if (!one) return [...files]
+  const known = z.enum(["merged", "open", "closed"])
+  const stateOf = new Map(
+    files.map((file) => [
+      file.linking?.unit.docKey,
+      known.safeParse(file.frontMatter?.state).data,
+    ]),
+  )
+  const linked = await withReasons(
+    one.scope,
+    shown.map(({ unit }) => ({
+      ...unit,
+      linked: unit.linked.map((item) => ({
+        ...item,
+        state: stateOf.get(item.docKey) ?? item.state,
+      })),
+    })),
+  )
+  return files.map((file) => {
+    const items = file.linking && linked[shown.indexOf(file.linking)]
+    return file.linking && items
+      ? {
+          ...file,
+          linking: {
+            ...file.linking,
+            unit: { ...file.linking.unit, linked: items },
+          },
+        }
+      : file
+  })
 }
 
 /**
@@ -471,7 +527,18 @@ function pageOfFile(
   const atBody = first === lineOffset + 1
   const withoutFrontMatter =
     frontMatter && atBody ? { frontMatterOmitted: true } : {}
-  const linked = atBody && file.linked?.length ? { linked: file.linked } : {}
+  // The reasons take at most a tenth of the budget from the text.
+  let room = budget.maxTokens / 10
+  const items = file.linking?.unit.linked
+  const linked =
+    atBody && items?.length
+      ? {
+          linked: keepReasons(
+            linkedOutput(items),
+            (reason) => (room -= estimateTokens(reason)) >= 0,
+          ),
+        }
+      : {}
   const withFrontMatter =
     frontMatter &&
     atBody &&
@@ -535,11 +602,13 @@ function pageOfFile(
 /**
  * The read of `read_file` for one ref, for a call that has resolved `org`.
  * The `ctxpipe://` resource template reads through this too, so a ref has
- * one resolution and one authorization.
+ * one resolution and one authorization. Only a result that shows the linked
+ * items needs their `reasons`.
  */
 export async function readFileByRef(
   org: CallOrg,
   input: ReadFileInput,
+  { reasons = false } = {},
 ): Promise<ReadFileOutput> {
   // A `startLine` and `endLine` that are not in order fail before any read.
   if (input.endLine !== undefined && input.endLine < (input.startLine ?? 1)) {
@@ -558,7 +627,12 @@ export async function readFileByRef(
     READ_DEADLINE_MS,
   )
   if (loaded?.status !== "fulfilled") throw loaded?.reason
-  return pageOfFile(loaded.value, input, READ_BUDGET)
+  let file = loaded.value
+  if (reasons) {
+    const [withReason] = await withLinkReasons([file], input.startLine)
+    if (withReason) file = withReason
+  }
+  return pageOfFile(file, input, READ_BUDGET)
 }
 
 const fileErrorSchema = z.object({
@@ -656,7 +730,9 @@ export async function readFilesByRefs(
   const fixed = errors.length
     ? measureResult({ files: errors })
     : { tokens: 0, chars: 0 }
-  const files = parts.filter((part): part is LoadedFile => !("error" in part))
+  const files = await withLinkReasons(
+    parts.filter((part): part is LoadedFile => !("error" in part)),
+  )
   const budgets = splitBudget(
     files.map((file) => measureResult(pageOfFile(file, {}, READ_BUDGET))),
     {
@@ -664,12 +740,13 @@ export async function readFilesByRefs(
       maxChars: READ_BUDGET.maxChars - fixed.chars,
     },
   )
+  let next = 0
   return {
-    files: parts.map((part) =>
-      "error" in part
-        ? part
-        : pageOfFile(part, {}, budgets[files.indexOf(part)] ?? READ_BUDGET),
-    ),
+    files: parts.map((part) => {
+      if ("error" in part) return part
+      const index = next++
+      return pageOfFile(files[index] ?? part, {}, budgets[index] ?? READ_BUDGET)
+    }),
   }
 }
 
@@ -677,7 +754,7 @@ export const readFileTool = defineMcpReadTool({
   name: "read_file",
   title: "Read file",
   description: [
-    "Open issues, pull requests, chat threads, docs or code files by ref: the rest of a unit that a search found, or a linked item. It returns the full text and, for each knowledge unit, the items that it links to.",
+    "Open issues, pull requests, chat threads, docs or code files by ref: the rest of a unit that a search found, or a linked item. It returns the full text and, for each knowledge unit, its linked items with the reason of each link.",
     "Pass up to 8 refs in refs, in one call: refs from search_knowledge, search_code, follow_links, list_files, or the linked items of a result. A unit ref is its path; a repository file ref is <handle>:<path> of a repository that the Workspace links.",
     "A unit gives its front matter (kind, state, claims) in frontMatter: a pull request is open, merged, or closed (closed without a merge).",
     "A long file comes in pages. startLine and endLine apply only to a call with one ref: send nextStartLine as startLine, with that ref, for the next page.",
@@ -748,7 +825,13 @@ export const readFileTool = defineMcpReadTool({
       )
     if (refs.length === 1)
       return {
-        files: [await readFileByRef(org, { ...input, ref: refs[0] ?? "" })],
+        files: [
+          await readFileByRef(
+            org,
+            { ...input, ref: refs[0] ?? "" },
+            { reasons: true },
+          ),
+        ],
       }
     return readFilesByRefs(org, { ...input, refs })
   },

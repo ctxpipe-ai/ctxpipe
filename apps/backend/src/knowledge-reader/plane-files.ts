@@ -23,6 +23,7 @@ import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { KnowledgeHead } from "../models/knowledge-state.js"
 import { log } from "../observability/logger.js"
 import { listMarkdownFilesAtGitSha } from "../services/git/clone-tree.js"
+import type { LinkingUnit } from "./link-reasons.js"
 import {
   type LinkedItem,
   linkedItemsByDocument,
@@ -99,8 +100,11 @@ export type PlaneUnit = {
   times: DocumentTimes<Date>
   /** The tip of the read. */
   sha: string
-  /** The linked items of the unit, in the order of a read. */
-  linked: LinkedItem[]
+  /**
+   * The unit with its first 8 linked items (ADR-051 section 12), with no
+   * reasons (`withReasons`).
+   */
+  linking: LinkingUnit
 }
 
 /**
@@ -236,7 +240,14 @@ export async function readPlaneUnits(input: {
         expiresAt: document?.expiresAt ?? null,
       },
       sha,
-      linked: orderLinkedItems(linkedOf.get(documentId(refOf(read))) ?? []),
+      linking: {
+        ...refOf(read),
+        path,
+        title: document?.title ?? null,
+        linked: orderLinkedItems(
+          linkedOf.get(documentId(refOf(read))) ?? [],
+        ).slice(0, 8),
+      },
     }
   })
 }

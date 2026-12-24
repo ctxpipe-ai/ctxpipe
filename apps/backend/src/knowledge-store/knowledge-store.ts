@@ -361,6 +361,12 @@ export type FrontierRelation = {
    * the read weighs that one by its key (ADR-066 decision 5).
    */
   statedConfidence: number
+  /**
+   * The targets that the file states for a `LINKS_TO` relation: a document
+   * key, or a reference key with {@link REFERENCE_TARGET_PREFIX}. A target
+   * over 512 bytes is left out. Empty for each other relation.
+   */
+  targets: Set<string>
   neighbor: KnowledgeDocument
 }
 
@@ -623,6 +629,22 @@ export type KnowledgeStore = {
     refs: DocumentRef[],
     signal: AbortSignal,
   ): Promise<Map<string, ChunkLines>>
+  /**
+   * For each of `refs`, the chunks of its document that hold one of its
+   * `texts`. The match ignores the case. A match in a longer name or number
+   * does not count: `acme/api#31` is not in `my-acme/api#310`. The chunk
+   * `ordinal` comes first, then the others in order. There are at most 20
+   * chunks for each ref and 300 in all.
+   *
+   * A chunk over 16 KiB does not come. Its section has at most 2,048
+   * characters, but its headings have no limit. The read has the server
+   * limits of a search, and it stops when `signal` aborts.
+   */
+  readChunksWithText(
+    scope: KnowledgeReadScope,
+    refs: (DocumentRef & { ordinal: number; texts: string[] })[],
+    signal: AbortSignal,
+  ): Promise<string[][]>
   /** The documents `refs` with their chunks closest to `vector`. */
   readEvidence(
     scope: KnowledgeReadScope,
@@ -824,6 +846,55 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
       ),
     readOpenings: (scope, refs, signal) =>
       readOpenings(client, scope, refs, signal),
+    readChunksWithText: async (scope, refs, signal) => {
+      const chunks = refs.map((): string[] => [])
+      // One part for each text; the texts of one ref have its `refIndex`.
+      const parts = refs.flatMap(({ texts, ...ref }, refIndex) =>
+        texts.map((text) => ({ ...ref, refIndex, text })),
+      )
+      if (parts.length === 0) return chunks
+      const rows = await selectIn<{ refIndex: number; text: string }>(
+        client,
+        scope,
+        "chunks_with_text",
+        `WITH tree_view AS (${treeView(scope)})
+         SELECT ref_index AS refIndex, text
+         FROM chunks
+         ARRAY JOIN arrayDistinct(arrayMap(n -> {refIndexes:Array(UInt32)}[n],
+           arrayFilter(n -> {workspaces:Array(String)}[n] = workspace_id
+               AND {docs:Array(String)}[n] = doc_key
+               AND positionCaseInsensitive(text, {texts:Array(String)}[n]) > 0
+               AND match(text, concat('(?i)',
+                 multiIf(startsWith({texts:Array(String)}[n], '#'),
+                     '(^|[^\\\\w&./-])',
+                   position({texts:Array(String)}[n], '/') > 0,
+                     '(^|[^\\\\w.-])',
+                   '(^|[^\\\\w])'),
+                 '\\\\Q', {texts:Array(String)}[n],
+                 '\\\\E([^0-9]|$)')),
+             range(1, length({docs:Array(String)}) + 1)))) AS ref_index
+         WHERE ${inWorkspaces} AND length(text) <= 16384
+           AND (workspace_id, doc_key, version) IN (
+             SELECT workspace_id, doc_key, version FROM tree_view
+             WHERE kind = 'file'
+               AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))})
+         ORDER BY ref_index,
+           ordinal != {ordinals:Array(UInt32)}[ref_index + 1], ordinal
+         LIMIT 20 BY ref_index
+         LIMIT 300`,
+        {
+          refs: refTuples(parts),
+          ordinals: refs.map(({ ordinal }) => ordinal),
+          workspaces: parts.map(({ workspaceId }) => workspaceId),
+          docs: parts.map(({ docKey }) => docKey),
+          refIndexes: parts.map(({ refIndex }) => refIndex),
+          texts: parts.map(({ text }) => text),
+        },
+        { settings: SEARCH_SETTINGS, signal },
+      )
+      for (const { refIndex, text } of rows) chunks[refIndex]?.push(text)
+      return chunks
+    },
     readEvidence: (scope, refs, vector, chunksPerDocument) =>
       readEvidence(client, scope, refs, vector, chunksPerDocument),
     readGraph: (scope, limit) => readGraph(client, scope, limit),
@@ -2967,10 +3038,10 @@ async function readFrontier(
              SELECT workspace_id, target FROM own_keys))
      ),`
   const inBranches = `UNION ALL
-       SELECT 'in', src_doc, '', ${edgeColumns}
+       SELECT 'in', src_doc, ${statedTarget("in_edges")}, ${edgeColumns}
        FROM in_edges WHERE ${inRefs("workspace_id, dst_doc")}
        UNION ALL
-       SELECT 'in', i.src_doc, ${mentionKey("i")}, i.workspace_id, i.src_doc,
+       SELECT 'in', i.src_doc, ${statedTarget("i")}, i.workspace_id, i.src_doc,
          i.src_chunk, i.predicate, k.doc_key, i.confidence, i.valid_from,
          i.valid_to, i.source, i.alt_text, i.observed_at
        FROM in_edges AS i
@@ -2981,7 +3052,7 @@ async function readFrontier(
       direction: "out" | "in"
       workspaceId: string
       neighborDoc: string
-      viaKey: string
+      target: string
     }
   >(
     client,
@@ -2997,11 +3068,11 @@ async function readFrontier(
          ${direction === "page_links" ? "AND r.predicate = 'LINKS_TO'" : ""}
      ),
 ${direction === "out" ? "" : inCtes}     edges AS (
-       SELECT 'out' AS direction, dst_doc AS neighbor_doc, '' AS via_key,
+       SELECT 'out' AS direction, dst_doc AS neighbor_doc, ${statedTarget("out_edges")} AS target,
          ${edgeColumns}
        FROM out_edges WHERE NOT ${isKey("dst_doc")}
        UNION ALL
-       SELECT 'out', ${resolvedTarget("o")}, ${mentionKey("o")},
+       SELECT 'out', ${resolvedTarget("o")}, ${statedTarget("o")},
          o.workspace_id, o.src_doc, o.src_chunk, o.predicate,
          ${resolvedTarget("o")}, o.confidence,
          o.valid_from, o.valid_to, o.source, o.alt_text, o.observed_at
@@ -3016,7 +3087,7 @@ ${direction === "out" ? "" : inCtes}     edges AS (
          AND NOT (${optionalTarget("o")} AND empty(keys.doc_key))
 ${direction === "out" ? "" : inBranches}
      )
-     SELECT DISTINCT direction, via_key AS viaKey,
+     SELECT DISTINCT direction, target,
        workspace_id AS workspaceId, neighbor_doc AS neighborDoc,
        src_doc AS srcDoc, src_chunk AS srcChunk, predicate,
        dst_doc AS dstDoc, confidence, valid_from AS validFrom,
@@ -3042,9 +3113,14 @@ ${direction === "out" ? "" : inBranches}
   // 105 ms for the edges alone on the question set v0 (CTX-1535).
   const mentionKeys = new Map<string, [string, string]>()
   const neighborRefs = new Map<string, DocumentRef>()
-  for (const { workspaceId, viaKey, neighborDoc } of rows) {
-    if (viaKey)
-      mentionKeys.set(keyId(workspaceId, viaKey), [workspaceId, viaKey])
+  // Only a mention of a key gets the weight of its key.
+  const isMention = (row: { predicate: string; target: string }) =>
+    row.predicate === "MENTIONS" &&
+    row.target.startsWith(REFERENCE_TARGET_PREFIX)
+  for (const row of rows) {
+    const { workspaceId, target, neighborDoc } = row
+    if (isMention(row))
+      mentionKeys.set(keyId(workspaceId, target), [workspaceId, target])
     const ref = { workspaceId, docKey: neighborDoc }
     neighborRefs.set(documentId(ref), ref)
   }
@@ -3059,12 +3135,13 @@ ${direction === "out" ? "" : inBranches}
     ]),
   )
   const relations = new Map<string, FrontierRelation>()
-  for (const { direction, workspaceId, neighborDoc, viaKey, ...row } of rows) {
+  for (const { direction, workspaceId, neighborDoc, target, ...row } of rows) {
     const neighbor = neighborOf.get(
       documentId({ workspaceId, docKey: neighborDoc }),
     )
     const relation = toRelation(row)
-    const counts = viaKey && stats.get(keyId(workspaceId, viaKey))
+    const counts =
+      isMention({ ...row, target }) && stats.get(keyId(workspaceId, target))
     if (counts) relation.confidence = mentionConfidence(row.confidence, counts)
     // One relation for each of its fields but the confidence, with the
     // highest confidence of its keys. A mention also ignores its chunk.
@@ -3078,8 +3155,11 @@ ${direction === "out" ? "" : inBranches}
       },
     ])
     const seen = relations.get(id)
+    const targets = seen?.targets ?? new Set<string>()
+    if (relation.predicate === "LINKS_TO" && target) targets.add(target)
     if (seen && seen.relation.confidence >= relation.confidence) continue
     relations.set(id, {
+      targets,
       direction,
       workspaceId,
       relation,
@@ -3105,11 +3185,14 @@ const optionalTarget = (alias: string) =>
   `(${alias}.predicate = 'MENTIONS' OR startsWith(${alias}.dst_doc, '${REFERENCE_TARGET_PREFIX}${LINEAR_ID_KEY_PREFIX}'))`
 
 /**
- * The key target of the `MENTIONS` relation `alias`, else `''`. Only a
- * mention gets the weight of its key.
+ * The target that the relation `alias` states, when the reader needs it: the
+ * key of a mention for its weight, and the target of a link for its reason.
+ * The query repeats a target for each source and each document of a key, so
+ * a link target over 512 bytes is empty. Each other relation has an empty
+ * one, so that the many keys of one `CHANGED` relation stay one row.
  */
-const mentionKey = (alias: string) =>
-  `if(${alias}.predicate = 'MENTIONS', ${alias}.dst_doc, '')`
+const statedTarget = (alias: string) =>
+  `if(${alias}.predicate = 'MENTIONS' OR (${alias}.predicate = 'LINKS_TO' AND length(${alias}.dst_doc) <= 512), ${alias}.dst_doc, '')`
 
 /** The counts that weigh a mention of one key (`mentionConfidence`). */
 type MentionStats = {

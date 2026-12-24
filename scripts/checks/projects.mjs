@@ -134,6 +134,8 @@ const definitions = () => [
             "packages/cli/src/checks/**",
             "packages/cli/package.json",
           ],
+          // The remark plugin of the runbook imports the CLI's questions.
+          docs: ["packages/cli/src/aws/questions.json"],
         }[name] ?? []),
         diagnostics,
         "scripts/ci/projects.json",

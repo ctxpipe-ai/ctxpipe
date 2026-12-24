@@ -7,6 +7,7 @@ import {
 import { z } from "zod"
 
 import { rehypeChangelogSections } from "./lib/rehype-changelog-sections"
+import { remarkAwsQuestions } from "./lib/remark-aws-questions"
 
 export const docs = defineDocs({
   dir: "content/docs",
@@ -39,6 +40,7 @@ export const changelog = defineCollections({
 
 export default defineConfig({
   mdxOptions: {
+    remarkPlugins: [remarkAwsQuestions],
     // The search route reads this export from each compiled page.
     valueToExport: ["structuredData"],
     rehypeCodeOptions: {

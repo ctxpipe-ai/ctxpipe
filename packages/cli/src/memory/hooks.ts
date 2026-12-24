@@ -1270,8 +1270,8 @@ export function buildMemoryHookOperations({
 
   // The user-scope rules and instruction files point to one copy of the
   // instructions in the home directory, as the repository files do to
-  // MEMORY_RULE_PATH.
-  if (scopes.includes("user") && clients.some((c) => c !== "cursor")) {
+  // MEMORY_RULE_PATH. The digest points to it for each host.
+  if (scopes.includes("user")) {
     const rulePath = join(context.homeDir, MEMORY_RULE_PATH)
     ops.push({
       type: "write-text",

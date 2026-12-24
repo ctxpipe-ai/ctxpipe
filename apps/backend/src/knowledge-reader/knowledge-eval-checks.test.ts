@@ -46,11 +46,11 @@ const hit = (path: string, text: string, title: string | null = null) =>
 
 const pageOf = (hits: KnowledgeHit[]) => {
   const page = searchKnowledgePage({
-    hits,
+    hits: hits.slice(0, 8),
+    total: hits.length,
     query: "the question",
     workspace,
     offset: 0,
-    limit: 8,
   })
   return page
 }
