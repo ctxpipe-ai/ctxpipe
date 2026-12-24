@@ -294,7 +294,9 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         "kwargs": {
             "version": config["claudeCodeVersion"],
             "max_turns": config["maxTurns"],
-            "max_budget_usd": f"{model['runCapUsd']:.2f}",
+            # No --max-budget-usd: a pinned Claude Code does not know the price
+            # of a newer model, so its own count stopped a run at a third of
+            # the cap. The model gateway keeps the cap with the real prices.
             "disallowed_tools": ",".join(arm["disallowedTools"]),
         },
         "extra_allowed_hosts": hosts,
