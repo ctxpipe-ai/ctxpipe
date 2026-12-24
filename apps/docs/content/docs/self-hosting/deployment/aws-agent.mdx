@@ -71,17 +71,17 @@ It checks Node.js, the AWS sign-in, the region, the network, the DNS of the doma
 
 When the `detail` of `network.vpc` names VPCs of the region, ask the VPC question of the table. For a VPC of the user, give `--vpc-id <id> --private-subnet-ids <id>,<id>` to `init`. Give `--size` when the user chose a size, and `--certificate-arn <arn>` when the user named an ACM certificate of the domain.
 
+Before `init`, tell the user that each person who can open the origin can create an account and an organization. To limit who can open it, give `--allowed-cidrs <cidr>,<cidr>` to `init`. Include the addresses of the users, of this machine (`verify` calls the origin), and of the connector webhooks. With `--vpc-id`, also include the public address of the NAT gateway of each private subnet, because ingestion needs it. See [Network and email](/docs/self-hosting/deployment/aws-network).
+
 ### 2. `init`
 
 ```bash
 npx --ignore-scripts ctxpipe@latest aws init --domain ctxpipe.example.com --admin-email admin@example.com \
   --decision-provider <openai|gemini|openrouter> [--decision-model <id>] [--decision-base-url <url>] \
-  [--profile <name>] [--region <region>] --json
+  [--allowed-cidrs <cidr>,<cidr>] [--profile <name>] [--region <region>] --json
 ```
 
 `--decision-provider` has no default: give the provider that the user chose. Give `--decision-model` and `--decision-base-url` only when the user gave them. For an OpenAI-compatible server that is not OpenAI, `--decision-base-url` is required: ask the user for its HTTPS URL, and stop until you have it. Without it, the key and the decision calls go to OpenAI. It writes the CDK app to `./ctxpipe-aws` (`ctxpipe.aws.json`, `bin/app.ts`, `cdk.json`, `package.json`), runs `npm install` and `cdk synth`, and makes no AWS resource. It finds the Route 53 hosted zone from the domain, so do not ask for the zone id. When no hosted zone of the account holds the domain, the domain has external DNS (for example Cloudflare): the DNS admin of the user writes its records. `init` then uses `--certificate-arn`, or an issued ACM certificate of the domain. With no certificate, `cdk.synth` is `skip`, and `deploy` requests the certificate. The result holds `dir` and `config`. To change a setting later, edit `ctxpipe.aws.json` in the app folder; it holds no secret.
-
-Tell the user: each person who can open the origin can create an account and an organization, and `--allowed-cidrs <cidr>,<cidr>` of `init` limits the access to those IPv4 ranges (this also stops [webhooks](/docs/self-hosting/authentication#who-can-sign-up) from addresses outside them).
 
 ### 3. `doctor` again
 

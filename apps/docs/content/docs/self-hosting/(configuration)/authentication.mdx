@@ -34,11 +34,11 @@ as an operational change.
 
 ## Who can sign up
 
-Each person who can open `AUTH_BASE_URL` can create an account, and each account
-can create an organization; a person joins an existing organization only through
-an invitation. To limit the access, limit the network: on AWS, set
+Each person who can open `AUTH_BASE_URL` can create an account and an
+organization. A person joins an existing organization only through an
+invitation. To limit the access, limit the network. On AWS, set
 [`loadBalancer.allowedCidrs`](/docs/self-hosting/deployment/aws-network), and
-also admit the addresses that the webhooks of your connectors come from.
+include the addresses that the webhooks of your connectors come from.
 
 ## Email and password
 
