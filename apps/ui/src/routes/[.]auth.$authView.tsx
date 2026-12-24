@@ -16,6 +16,7 @@ import { Link } from "@/components/ui/Link"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { acceptInvitationThenRedirect } from "@/features/auth/accept-invitation"
+import { AuthLoadFailed } from "@/features/auth/AuthLoadFailed"
 import { AuthNotice } from "@/features/auth/AuthNotice"
 import {
   betterAuthAuthViewClassNames,
@@ -32,6 +33,7 @@ import {
 } from "@/features/auth/invite-accept-error"
 import { InviteAcceptErrorNotice } from "@/features/auth/InviteAcceptErrorNotice"
 import { InviteWrongAccountNotice } from "@/features/auth/InviteWrongAccountNotice"
+import { SignUpPolicies } from "@/features/auth/SignUpPolicies"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { authClient, useSession } from "@/lib/auth-client"
 import { getAuthContinuationProps } from "@/lib/auth-continuation"
@@ -71,6 +73,7 @@ function AuthStatusMessage({ message }: { message: string }) {
  */
 export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
   const { data: session, isPending: sessionPending } = useSession()
+  const authConfig = useGetAuthConfig()
   const params = useMemo(
     () =>
       typeof window === "undefined"
@@ -261,7 +264,20 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
     )
   }
 
-  if (invitationEmailQuery.isPending || !invitationEmailQuery.data) {
+  // The config says if the form needs the line with the policies.
+  if (authConfig.isError) {
+    return (
+      <AuthLoadFailed
+        title="We could not load the sign-up"
+        onRetry={() => void authConfig.refetch()}
+      />
+    )
+  }
+  if (
+    authConfig.isPending ||
+    invitationEmailQuery.isPending ||
+    !invitationEmailQuery.data
+  ) {
     return <PageBodySkeleton label="Loading invitation" />
   }
 
@@ -352,6 +368,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
           ? "Creating account…"
           : "Create account"}
       </Button>
+      {authConfig.data.earlyAccess ? <SignUpPolicies /> : null}
       <p className="text-center type-body text-zinc-400">
         Already have an account?{" "}
         <a
@@ -512,7 +529,7 @@ function AuthViewRoute() {
  * Exported for Storybook, which has no route params.
  */
 export function AuthViewPage({ authView }: { authView: string }) {
-  const { isPending: socialPending } = useGetAuthConfig()
+  const authConfig = useGetAuthConfig()
   const continuation =
     typeof window === "undefined"
       ? undefined
@@ -578,13 +595,27 @@ export function AuthViewPage({ authView }: { authView: string }) {
     )
   }
 
+  // The config says if the sign-up needs the line with the policies.
+  if (authView === "sign-up" && authConfig.isError) {
+    return (
+      <AuthFrame>
+        <AuthLogoCard>
+          <AuthLoadFailed
+            title="We could not load the sign-up"
+            onRetry={() => void authConfig.refetch()}
+          />
+        </AuthLogoCard>
+      </AuthFrame>
+    )
+  }
+
   const showBranding = authView === "sign-in" || authView === "sign-up"
 
   return (
     <AuthFrame>
       <div className="relative mx-auto max-w-sm">
         {showBranding ? <AuthLogoBadge /> : null}
-        {!socialPending && (
+        {!authConfig.isPending && (
           <AuthView
             pathname={authView}
             redirectTo={continuation?.redirectTo ?? "/onboarding"}
@@ -594,6 +625,11 @@ export function AuthViewPage({ authView }: { authView: string }) {
               showBranding ? authLogoCardPaddingTop : authCardPaddingTop
             }
             classNames={betterAuthAuthViewClassNames}
+            cardFooter={
+              authView === "sign-up" && authConfig.data?.earlyAccess ? (
+                <SignUpPolicies />
+              ) : undefined
+            }
             localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
           />
         )}

@@ -10,14 +10,15 @@ import {
   authLogoCardPaddingTop,
 } from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
-import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link } from "@/components/ui/Link"
 import { SkeletonLine, useSkeletonHold } from "@/components/ui/Skeleton"
+import { AuthLoadFailed } from "@/features/auth/AuthLoadFailed"
 import { AuthNotice } from "@/features/auth/AuthNotice"
 import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
 } from "@/features/auth/betterAuthShellClassNames"
+import { SignUpPolicies } from "@/features/auth/SignUpPolicies"
 import { useInviteLinkEmail } from "@/features/early-access/invite-link-email"
 import { apiFetch, readApiJson, retryQuery } from "@/lib/api-result"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
@@ -74,21 +75,10 @@ export function InvitePage({ token }: { token: string }) {
     return (
       <AuthFrame>
         <AuthLogoCard>
-          <div className="grid gap-related">
-            <InlineAlert
-              variant="warning"
-              title="We could not check your invite"
-            >
-              <p>Check your connection, then try again.</p>
-            </InlineAlert>
-            <Button
-              variant="secondary"
-              className="w-full rounded-md"
-              onPress={() => void invite.refetch()}
-            >
-              Try again
-            </Button>
-          </div>
+          <AuthLoadFailed
+            title="We could not check your invite"
+            onRetry={() => void invite.refetch()}
+          />
         </AuthLogoCard>
       </AuthFrame>
     )
@@ -140,6 +130,8 @@ export function InvitePage({ token }: { token: string }) {
           defaultEmail={invitedEmail}
           className={authLogoCardPaddingTop}
           classNames={betterAuthAuthViewClassNames}
+          // Only hosted ctxpipe has valid invites.
+          cardFooter={<SignUpPolicies />}
           localization={{
             EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder,
             SIGN_UP: "You're invited",
