@@ -289,8 +289,31 @@ process.stdout.write(env.PATH.split(":")[0])`,
 })
 
 test("converter: the shards do not build again after the build of the runner", async () => {
+  const fixture = await converterFixture("linux")
+  try {
+    // The runner prepares the converter, then starts the shards with its
+    // environment; each shard prepares it again in its global setup.
+    const result = fixture.prepare(`
+if (failed.size) throw new Error([...failed.values()].join())
+const shard = () => spawnSync(process.execPath, [prerequisites, "converter"], { encoding: "utf8" }).stdout
+process.stdout.write(shard() + shard())`)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, "ready converter\nready converter\n")
+    assert.deepEqual(fixture.calls(), ["cargo build --release --locked"])
+  } finally {
+    fixture.remove()
+  }
+})
+
+// A copy of the prerequisites in a folder of its own, with a fake docker and a
+// fake cargo on the PATH. Each fake writes its arguments to `calls`. The
+// process says that it runs on the given platform (arm64), so that the test
+// gives the same result on each host. `installed`: the host has a converter at
+// the path of the production image.
+async function converterFixture(platform = "darwin", installed = false) {
   const {
     cpSync,
+    existsSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
@@ -305,50 +328,244 @@ test("converter: the shards do not build again after the build of the runner", a
   const dir = realpathSync(
     mkdtempSync(join(tmpdir(), "prerequisite-converter-")),
   )
-  try {
-    const checks = join(dir, "scripts/checks")
-    cpSync(fileURLToPath(new URL("../checks", import.meta.url)), checks, {
-      recursive: true,
-    })
-    cpSync(
-      fileURLToPath(new URL("../ci/service-pins.json", import.meta.url)),
-      join(dir, "scripts/ci/service-pins.json"),
-    )
-    mkdirSync(join(dir, "apps/backend/converter/target/release"), {
-      recursive: true,
-    })
-    const calls = join(dir, "calls")
-    mkdirSync(join(dir, "bin"))
+  const checks = join(dir, "scripts/checks")
+  cpSync(fileURLToPath(new URL("../checks", import.meta.url)), checks, {
+    recursive: true,
+  })
+  cpSync(
+    fileURLToPath(new URL("../ci/service-pins.json", import.meta.url)),
+    join(dir, "scripts/ci/service-pins.json"),
+  )
+  const folder = join(dir, "apps/backend/converter")
+  mkdirSync(join(folder, "target/release"), { recursive: true })
+  writeFileSync(join(folder, "Dockerfile.checks"), "FROM scratch\n")
+  mkdirSync(join(dir, "bin"))
+  const calls = join(dir, "calls")
+  const fake = (name, body) =>
     writeFileSync(
-      join(dir, "bin/cargo"),
-      `#!/bin/sh
-echo build >> ${JSON.stringify(calls)}
-printf '#!/bin/sh\\necho 1\\n' > target/release/ctxpipe-convert
-chmod +x target/release/ctxpipe-convert
-`,
+      join(dir, "bin", name),
+      `#!/bin/sh\necho "${name} $*" >> '${calls}'\n${body}\n`,
       { mode: 0o755 },
     )
-    const env = { ...process.env, PATH: `${join(dir, "bin")}:/usr/bin:/bin` }
-    delete env.SKIP_CONVERTER_BUILD
-    // The runner prepares the converter, then starts the shards with its
-    // environment; each shard prepares it again in its global setup.
-    const file = JSON.stringify(join(checks, "prerequisites.mjs"))
-    const script = `import { spawnSync } from "node:child_process"
-import { prepare } from ${file}
-const failed = await prepare(["converter"])
-if (failed.size) throw new Error([...failed.values()].join())
-const shard = () => spawnSync(process.execPath, [${file}, "converter"], { encoding: "utf8" }).stdout
-process.stdout.write(shard() + shard(), () => process.exit())`
-    const result = spawnSync(
-      process.execPath,
-      ["--input-type=module", "-e", script],
-      { encoding: "utf8", env },
+  fake(
+    "cargo",
+    `printf '#!/bin/sh\\necho native\\n' > target/release/ctxpipe-convert
+chmod +x target/release/ctxpipe-convert`,
+  )
+  // Each build gives another image id, and each run another container id. A
+  // container runs while its stdin is open.
+  const docker = (info = "linux/aarch64 4") =>
+    fake(
+      "docker",
+      `case "$1" in
+  info) echo ${info} ;;
+  context) echo unix:///fake.sock ;;
+  build) while [ "$1" != --iidfile ]; do shift; done
+    printf 'sha256:%s' "$(grep -c '^docker build' '${calls}')" > "$2" ;;
+  run) while [ "$1" != --cidfile ]; do shift; done
+    printf 'container-%s' "$(grep -c '^docker run' '${calls}')" > "$2"
+    echo ready; cat; echo "ended" >> '${calls}' ;;
+  exec) echo "$DOCKER_HOST linux $3 $5" ;;
+esac`,
+    )
+  docker()
+  const host = `data:text/javascript,${encodeURIComponent(`
+import fs from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
+Object.defineProperty(process, "platform", { value: "${platform}" })
+Object.defineProperty(process, "arch", { value: "arm64" })
+const existsSync = fs.existsSync
+fs.existsSync = (path) =>
+  path === "/usr/local/bin/ctxpipe-convert" ? ${installed} : existsSync(path)
+syncBuiltinESMExports()`)}`
+  const env = {
+    ...process.env,
+    PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
+    NODE_OPTIONS: `--import=${host}`,
+    CTXPIPE_TEST_OWNER: "test-host/7",
+  }
+  for (const name of [
+    "SKIP_CONVERTER_BUILD",
+    "CTXPIPE_CONVERT",
+    "CTXPIPE_CONVERT_TMP",
+  ])
+    delete env[name]
+  return {
+    dir,
+    docker,
+    calls: () =>
+      existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [],
+    // Prepares the converter as the runner does (or as a person does, without
+    // `run`), then runs `body` with `failed`, the errors.
+    prepare: (body, run = true, more = {}) =>
+      spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { spawnSync } from "node:child_process"
+import { prepare } from ${JSON.stringify(join(checks, "prerequisites.mjs"))}
+const prerequisites = ${JSON.stringify(join(checks, "prerequisites.mjs"))}
+const failed = await prepare(["converter"], { checkRun: ${run} })
+const converter = process.env.CTXPIPE_CONVERT
+${body}
+process.stdout.write("", () => process.exit())`,
+        ],
+        { encoding: "utf8", env: { ...env, ...more } },
+      ),
+    remove: () => rmSync(dir, { recursive: true, force: true }),
+  }
+}
+
+test("converter: on a Mac, the runner of the checks runs the Linux build in a container, which sees one folder of the host", async () => {
+  const { existsSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const fixture = await converterFixture()
+  try {
+    // A variable that skips the build of the host does not skip the container.
+    const result = fixture.prepare(
+      `if (failed.size) throw new Error([...failed.values()].join())
+// The backend starts the converter with no environment.
+const start = spawnSync(converter, ["--format", "pdf"], { env: {}, encoding: "utf8" })
+console.log(JSON.stringify({ converter, shared: process.env.CTXPIPE_CONVERT_TMP, start: start.stdout, built: process.env.SKIP_CONVERTER_BUILD }))`,
+      true,
+      { SKIP_CONVERTER_BUILD: "1" },
     )
     assert.equal(result.status, 0, result.stderr)
-    assert.equal(result.stdout, "ready converter\nready converter\n")
-    assert.equal(readFileSync(calls, "utf8"), "build\n")
+    const { converter, shared, start, built } = JSON.parse(result.stdout)
+    assert.equal(start, "unix:///fake.sock linux container-1 --format\n")
+    assert.equal(built, "1")
+    const calls = fixture.calls()
+    assert.ok(!calls.some((call) => call.startsWith("cargo")), calls.join("\n"))
+    const run = calls.find((call) => call.startsWith("docker run"))
+    assert.match(run, /--label ai\.ctxpipe\.test=test-host\/7 /)
+    // As many CPUs as the CI runner: more threads do not fit in the memory
+    // limit of the converter.
+    assert.match(run, /--cpuset-cpus 0-3 /)
+    assert.match(run, /--network none /)
+    // The user of the host, who owns the shared folder.
+    assert.ok(run.includes(`--user ${process.getuid()}:${process.getgid()} `))
+    // One folder of this run in the checkout, at the same path, and nothing
+    // else. The script is not in it.
+    assert.equal(
+      shared,
+      join(fixture.dir, ".ci-results", converter.split("/").at(-2)),
+    )
+    assert.deepEqual(run.match(/ (-v|--volume|--mount)[ =]\S+/g), [
+      ` --volume ${shared}:${shared}`,
+    ])
+    assert.ok(!converter.startsWith(shared))
+    // The container and the script end with the run, with no command for it.
+    for (let tries = 0; !fixture.calls().includes("ended"); tries++) {
+      assert.ok(tries < 100, "the container did not end")
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    assert.ok(!existsSync(converter))
+    assert.ok(!existsSync(shared))
   } finally {
-    rmSync(dir, { recursive: true, force: true })
+    fixture.remove()
+  }
+})
+
+test("converter: two runs in one checkout at the same time have a container each", async () => {
+  const fixture = await converterFixture()
+  try {
+    const result = fixture.prepare(
+      `const first = process.env.CTXPIPE_CONVERT
+delete process.env.CTXPIPE_CONVERT
+const more = await prepare(["converter"], { checkRun: true })
+if (failed.size || more.size) throw new Error("not ready")
+const start = (file) => spawnSync(file, ["--version"], { env: {}, encoding: "utf8" }).stdout
+console.log(JSON.stringify([start(first), start(process.env.CTXPIPE_CONVERT)]))`,
+    )
+    assert.equal(result.status, 0, result.stderr)
+    assert.deepEqual(JSON.parse(result.stdout), [
+      "unix:///fake.sock linux container-1 --version\n",
+      "unix:///fake.sock linux container-2 --version\n",
+    ])
+  } finally {
+    fixture.remove()
+  }
+})
+
+test("converter: each run builds, and starts the image of its own build by the id", async () => {
+  const fixture = await converterFixture()
+  try {
+    const image = () => {
+      const result = fixture.prepare("if (failed.size) process.exit(1)")
+      assert.equal(result.status, 0, result.stderr)
+      const run = fixture.calls().findLast((call) => / run /.test(call))
+      return / (\S+) sh -c /.exec(run)[1]
+    }
+    // No tag: another process with access to Docker can move a tag.
+    assert.equal(image(), "sha256:1")
+    assert.equal(image(), "sha256:2")
+  } finally {
+    fixture.remove()
+  }
+})
+
+test("converter: without an arm64 Docker, the runner says what to start and never uses the build of the host", async () => {
+  const { rmSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const fixture = await converterFixture()
+  try {
+    const error = () => {
+      const result = fixture.prepare("console.log(failed.get('converter'))")
+      assert.equal(result.status, 0, result.stderr)
+      return result.stdout
+    }
+    fixture.docker("linux/x86_64 4")
+    assert.match(
+      error(),
+      /The Docker server is linux\/x86_64, not linux\/aarch64\. .*Start Docker \(arm64\)\./,
+    )
+    fixture.docker("linux/aarch64 2")
+    assert.match(error(), /Docker has 2 CPUs\. The converter needs 4/)
+    rmSync(join(fixture.dir, "bin/docker"))
+    assert.match(error(), /docker info .* failed\. .*Start Docker \(arm64\)\./)
+    assert.ok(!fixture.calls().some((call) => call.startsWith("cargo")))
+  } finally {
+    fixture.remove()
+  }
+})
+
+test("converter: a run by hand on a Mac, and each run on Linux arm64, uses the build of the host", async () => {
+  for (const [platform, run] of [
+    ["darwin", false],
+    ["linux", true],
+  ]) {
+    const fixture = await converterFixture(platform)
+    try {
+      const result = fixture.prepare(
+        `if (failed.size) throw new Error([...failed.values()].join())
+console.log(converter)`,
+        run,
+      )
+      assert.equal(result.status, 0, result.stderr)
+      assert.equal(result.stdout, "undefined\n")
+      assert.deepEqual(fixture.calls(), ["cargo build --release --locked"])
+    } finally {
+      fixture.remove()
+    }
+  }
+})
+
+test("converter: a converter that is installed on the host stops the run, because the backend prefers it", async () => {
+  // In CI (Linux arm64) too: its pass must prove the converter of the checkout.
+  for (const platform of ["darwin", "linux"]) {
+    const fixture = await converterFixture(platform, true)
+    try {
+      const result = fixture.prepare("console.log(failed.get('converter'))")
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(
+        result.stdout,
+        /^\/usr\/local\/bin\/ctxpipe-convert exists, .* Remove it\./,
+      )
+      assert.deepEqual(fixture.calls(), [])
+    } finally {
+      fixture.remove()
+    }
   }
 })
 

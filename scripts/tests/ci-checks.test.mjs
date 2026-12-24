@@ -14,6 +14,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { gunzipSync } from "node:zlib"
 
+import { CONVERTER } from "../checks/builds.mjs"
 import { failedChecks, failedIds } from "../checks/rerun-failed.mjs"
 import { noteTables } from "../checks/trace-tables.mjs"
 
@@ -159,7 +160,7 @@ test("the program hook records the repo programs that a case starts, and marks a
   try {
     const program = join(directory, "program")
     writeFileSync(program, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
-    const probe = (body) => {
+    const probe = (body, env = {}) => {
       const result = spawnSync(
         process.execPath,
         [
@@ -179,7 +180,11 @@ test("the program hook records the repo programs that a case starts, and marks a
           process.exit(0)
         `,
         ],
-        { cwd: join(root, "apps/backend"), encoding: "utf8" },
+        {
+          cwd: join(root, "apps/backend"),
+          encoding: "utf8",
+          env: { ...process.env, ...env },
+        },
       )
       assert.equal(result.status, 0, result.stderr)
       return JSON.parse(result.stdout)
@@ -194,6 +199,24 @@ test("the program hook records the repo programs that a case starts, and marks a
     `)
     assert.ok(files.recorded.includes("execs"))
     assert.deepEqual([files.execs, files.unknown], [[repo], []])
+    // On a Mac, the runner runs the converter through a script outside the
+    // repo. The trace names the program that the repo builds: with no name, a
+    // change of the converter would not select or key the check.
+    const outside = mkdtempSync(join(tmpdir(), "ctxpipe-converter-script-"))
+    try {
+      const converter = join(outside, "ctxpipe-convert")
+      writeFileSync(converter, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      const run = (file) =>
+        probe(
+          `await ended(spawn(process.env.CTXPIPE_CONVERT = ${JSON.stringify(file)}, ["--version"], { env: {} }))`,
+          { CTXPIPE_CONVERT: converter },
+        ).execs
+      assert.deepEqual(run(converter), [CONVERTER])
+      // Another program that a test names is not the converter.
+      assert.deepEqual(run("/usr/bin/true"), [])
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
     for (const body of [
       "await ended(exec(program))",
       "execSync(program)",

@@ -97,8 +97,12 @@ try {
     if (known.has(id)) selected.push(known.get(id))
     else unrun(id, "Unknown check id", "runner")
   }
+  // Only the `converter` prerequisite of this run names the converter.
+  delete process.env.CTXPIPE_CONVERT
+  delete process.env.CTXPIPE_CONVERT_TMP
   const missing = await prepare(
     selected.flatMap((check) => check.prerequisites ?? []),
+    { checkRun: true },
   )
   // The groups of checks: one for each family of each phase, and one for each
   // package build.

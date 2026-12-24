@@ -20,7 +20,6 @@ import {
   loggedAsync,
   withSlot,
 } from "./log.mjs"
-import { prerequisiteInputs } from "./prerequisites.mjs"
 import { freshParts, laneChecks as readParts } from "./trace.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
@@ -43,16 +42,17 @@ const backendInputs = [
   "tsconfig.json",
   "apps/backend/package.json",
   "apps/backend/tsconfig.json",
-  "apps/backend/vitest.config.ts",
   "apps/backend/src/test/setup-evlog.ts",
   "apps/backend/src/test/setup-openworkflow-runs.ts",
-  "apps/backend/src/test/global-setup-converter.ts",
   "apps/backend/migrations/**",
   "scripts/ci/contracts.json",
   "scripts/ci/service-pins.json",
-  // The global setup of the backend Vitest configs runs the `converter`
-  // prerequisite through prerequisites.mjs.
-  ...prerequisiteInputs(["converter"]),
+]
+// The lanes whose Vitest config prepares the converter in its global setup.
+// Each names the prerequisite `converter`. Each lane adds its own config.
+const converterInputs = [
+  ...backendInputs,
+  "apps/backend/src/test/global-setup-converter.ts",
 ]
 // The files that pin the tools and images of the native backend tests:
 // the prerequisite check (it compares the OpenCode version with the declared
@@ -141,7 +141,11 @@ const lanes = {
     directory: "apps/backend",
     runtime: "node",
     serial: true,
-    inputs: [...backendInputs, ...nativeInputs],
+    inputs: [
+      ...converterInputs,
+      ...nativeInputs,
+      "apps/backend/vitest.config.ts",
+    ],
     traceInputs: backendTraceInputs,
     env: backendEnv,
     prerequisites: nativePrerequisites,
@@ -156,7 +160,11 @@ const lanes = {
     directory: "apps/backend",
     runtime: "node",
     serial: true,
-    inputs: [...backendInputs, ...nativeInputs],
+    inputs: [
+      ...converterInputs,
+      ...nativeInputs,
+      "apps/backend/vitest.config.ts",
+    ],
     traceInputs: backendTraceInputs,
     env: [...backendEnv, { name: "DOCKER_DEFAULT_PLATFORM", mode: "value" }],
     prerequisites: nativePrerequisites,
@@ -187,10 +195,17 @@ const lanes = {
     runtime: "node",
     config: "vitest.upgrade.config.ts",
     match: /^src\/.*\.upgrade\.ts$/,
-    inputs: [...backendInputs, "apps/backend/vitest.upgrade.config.ts"],
+    inputs: [...converterInputs, "apps/backend/vitest.upgrade.config.ts"],
     traceInputs: backendTraceInputs,
     env: [...backendEnv, { name: "RELEASE_TREE", mode: "presence" }],
-    prerequisites: ["postgres", "bun", "zoekt", "ast-grep", "previous-release"],
+    prerequisites: [
+      "postgres",
+      "bun",
+      "zoekt",
+      "ast-grep",
+      "converter",
+      "previous-release",
+    ],
     portable: true,
     programs: ["git", "zoekt", "ast-grep"],
     ciOnly: true,

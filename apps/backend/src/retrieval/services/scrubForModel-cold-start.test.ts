@@ -10,8 +10,12 @@ import { scrubForModel } from "./scrubForModel.js"
 // The server does not wait for the rule compile of the scrubber before it
 // listens (CTX-1774). This file has its own scrubber process, and an empty
 // rule cache: the first call starts the scrubber, which must compile its
-// rules before it can answer.
-const cold = mkdtempSync(join(tmpdir(), "ctxpipe-scrub-cold-"))
+// rules before it can answer. On a Mac, the runner of the checks runs the
+// scrubber in a container, which shares only the folder CTXPIPE_CONVERT_TMP
+// with this process (scripts/checks/prerequisites/converter.mjs).
+const cold = mkdtempSync(
+  join(process.env.CTXPIPE_CONVERT_TMP || tmpdir(), "ctxpipe-scrub-cold-"),
+)
 
 afterEach(() => {
   vi.unstubAllEnvs()

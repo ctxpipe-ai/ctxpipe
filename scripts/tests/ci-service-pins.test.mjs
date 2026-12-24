@@ -81,10 +81,6 @@ test("every check that needs a pinned service lists the pins file", async () => 
   assert.ok(pinned.length > 0)
   for (const check of pinned) {
     assert.ok(check.inputs.includes("scripts/ci/service-pins.json"), check.id)
-    assert.ok(
-      check.inputs.includes("scripts/checks/prerequisites.mjs"),
-      check.id,
-    )
   }
 })
 
@@ -115,7 +111,7 @@ test("previous-release refuses a tree at another commit", async () => {
   )
 })
 
-test("the worker image builds the converter with the Rust of its rust-toolchain.toml", () => {
+test("the worker image and the image of the checks build the converter with the Rust of its rust-toolchain.toml", () => {
   const channel = read("apps/backend/converter/rust-toolchain.toml").match(
     /^channel = "([^"]+)"$/m,
   )?.[1]
@@ -127,4 +123,15 @@ test("the worker image builds the converter with the Rust of its rust-toolchain.
       "m",
     ),
   )
+  // Not Alpine: CI runs the converter with glibc, so the checks on a Mac do
+  // that too.
+  const checks = read("apps/backend/converter/Dockerfile.checks")
+  assert.match(
+    checks,
+    new RegExp(
+      `^FROM rust:${channel.replaceAll(".", "\\.")}-bookworm@sha256:[0-9a-f]{64} AS build$`,
+      "m",
+    ),
+  )
+  assert.match(checks, /^FROM debian:bookworm-slim@sha256:[0-9a-f]{64}$/m)
 })
