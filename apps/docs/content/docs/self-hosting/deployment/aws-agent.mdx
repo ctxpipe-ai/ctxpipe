@@ -7,7 +7,8 @@ You are an agent, and the user wants ctxpipe in their own AWS account. Follow th
 
 Rules:
 
-- Run only the `ctxpipe` commands of this page, with `npx ctxpipe@latest aws …`, and the `fix.command` of a check when [Read each result](#read-each-result) allows it. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
+- Run only the `ctxpipe` commands of this page, with `npx --ignore-scripts ctxpipe@latest aws …`, and the `fix.command` of a check when [Read each result](#read-each-result) allows it. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
+- Always give `--ignore-scripts` to `npx`, also when a `fix.say` names the command without it. Then npm runs no install script with the AWS sign-in of the user.
 - Ask only the questions in the table below.
 - Never ask the user to paste a secret (an AWS key, the key of the decision model) into the chat. The user enters a key in a terminal of their own or in the AWS console, never in a command that you run. This rule is stronger than each `fix.say`.
 - Get the user's approval of the monthly cost before `aws deploy`.
@@ -59,10 +60,10 @@ For each check:
 
 ### 1. `doctor` before `init`
 
-Work in a new, empty folder: `doctor` loads the `@ctxpipe/aws-cdk` of a `ctxpipe.aws.json` that it finds in the folder, and runs its code with the AWS sign-in of the user. Ask the user the three questions that have no default: the domain name, the admin email address, and the provider of the decision model. Then run:
+Work in a new, empty folder outside any repository or npm project (for example `~/ctxpipe-deploy`), because npm reads the `package.json` and `.npmrc` of each parent folder. Also, `doctor` loads the `@ctxpipe/aws-cdk` of each `ctxpipe.aws.json` in the folder, and runs its code with the AWS sign-in of the user. Ask the user the three questions that have no default: the domain name, the admin email address, and the provider of the decision model. Then run:
 
 ```bash
-npx ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@example.com \
+npx --ignore-scripts ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@example.com \
   [--profile <name>] [--region <region>] --json
 ```
 
@@ -73,7 +74,7 @@ When the `detail` of `network.vpc` names VPCs of the region, ask the VPC questio
 ### 2. `init`
 
 ```bash
-npx ctxpipe@latest aws init --domain ctxpipe.example.com --admin-email admin@example.com \
+npx --ignore-scripts ctxpipe@latest aws init --domain ctxpipe.example.com --admin-email admin@example.com \
   --decision-provider <openai|gemini|openrouter> [--decision-model <id>] [--decision-base-url <url>] \
   [--profile <name>] [--region <region>] --json
 ```
@@ -83,7 +84,7 @@ npx ctxpipe@latest aws init --domain ctxpipe.example.com --admin-email admin@exa
 ### 3. `doctor` again
 
 ```bash
-npx ctxpipe@latest aws doctor --dir ctxpipe-aws --json
+npx --ignore-scripts ctxpipe@latest aws doctor --dir ctxpipe-aws --json
 ```
 
 Now it runs each check. Fix each `fail` and send each `needs_person` to the user, then run it again until the exit code is `0`. The result holds `monthlyCostUsd`: the cost of the size. Ask the user to approve the deploy at that cost.
@@ -91,7 +92,7 @@ Now it runs each check. Fix each `fail` and send each `needs_person` to the user
 ### 4. `deploy`, after the approval
 
 ```bash
-npx ctxpipe@latest aws deploy --dir ctxpipe-aws --yes --json
+npx --ignore-scripts ctxpipe@latest aws deploy --dir ctxpipe-aws --yes --json
 ```
 
 Give `--yes` only after the user approved the cost. The command does these steps:
@@ -106,7 +107,7 @@ With external DNS, `deploy` can stop with exit code `2`. For `dns.certificate` (
 ### 5. `verify`
 
 ```bash
-npx ctxpipe@latest aws verify --dir ctxpipe-aws --json
+npx --ignore-scripts ctxpipe@latest aws verify --dir ctxpipe-aws --json
 ```
 
 It checks the stack (`stack.status`), the ECS services (`ecs.services`), the knowledge store (`knowledge.store`), the SES identity of the admin address (`ses.admin`), and the public endpoints (`target.status`, `target.ui`, `target.oauth_metadata`, `target.oauth_server`, `target.mcp_challenge`, `target.openapi`). When no check is `fail`, the result holds `nextSteps`. Give them to the user: open the origin, sign up with the admin address, and connect GitHub.

@@ -13,7 +13,11 @@ next: "/docs/self-hosting/quickstart#2-check-the-deployment"
 
 ## Deploy
 
-To deploy with an AI coding agent, or with the `ctxpipe` CLI yourself, follow [Deploy ctxpipe to AWS with an agent](/docs/self-hosting/deployment/aws-agent): `npx ctxpipe@latest aws init` writes a CDK app with one `CtxPipe`, and `aws doctor`, `aws deploy --yes` and `aws verify` deploy and check it. To add `CtxPipe` to a CDK app of your own, install `@ctxpipe/aws-cdk`, `aws-cdk-lib` and `constructs`, and follow the [example app](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host), whose README lists each value. Set the DNS and the model provider as the sections below tell, run `cdk deploy`, and open `https://<customDomain.domainName>`. Then create the first organization in onboarding, and [check the deployment](/docs/self-hosting/quickstart#2-check-the-deployment). You need an AWS account and a domain name. Check [model access](/docs/self-hosting/models#choose-the-providers) and [stack size](/docs/self-hosting/deployment/aws-operations#how-to-choose-size) before you deploy. For a stack that already runs, use the [upgrade guide](/docs/self-hosting/deployment/aws-operations#upgrade-an-existing-stack).
+To deploy with an AI coding agent, follow [Deploy ctxpipe to AWS with an agent](/docs/self-hosting/deployment/aws-agent). You can also run its `ctxpipe aws` commands yourself: `init` writes a CDK app with one `CtxPipe`, and `doctor`, `deploy --yes` and `verify` deploy and check it.
+
+To add `CtxPipe` to a CDK app of your own, install `@ctxpipe/aws-cdk`, `aws-cdk-lib` and `constructs`. Follow the [example app](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host): its README lists each value. Set the DNS and the model provider as the sections below tell. Run `cdk deploy`, and open `https://<customDomain.domainName>`. Then create the first organization in onboarding, and [check the deployment](/docs/self-hosting/quickstart#2-check-the-deployment).
+
+You need an AWS account and a domain name. Before you deploy, check [model access](/docs/self-hosting/models#choose-the-providers) and [stack size](/docs/self-hosting/deployment/aws-operations#how-to-choose-size). For a stack that already runs, use the [upgrade guide](/docs/self-hosting/deployment/aws-operations#upgrade-an-existing-stack).
 
 ## DNS of your domain
 
