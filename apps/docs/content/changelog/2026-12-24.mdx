@@ -1,0 +1,49 @@
+---
+title: "ctxpipe 4.0: team knowledge in git, sandboxed agents, and Amazon Bedrock"
+date: "2026-12-24"
+summary: "Team knowledge lives in git repositories that people review, agents get the ask, open, follow MCP tools, and ctxpipe runs its agents in sandboxes with no GitHub token or model key."
+draft: false
+---
+
+ctxpipe 4.0.0 is on npm as `@ctxpipe/aws-cdk` 4.0.0, with version 1.0.0 of the `ctxpipe` CLI. It is the first release on npm after 3.2.0.
+
+With 4.0, the knowledge of a team is a set of git repositories that people and agents share. Each change that ctxpipe makes is a commit or a pull request, so a person can see what ctxpipe knows and correct it. Agents get a small set of MCP tools that give a few relevant results and the links to follow. ctxpipe runs its chat and ingestion agents and each code indexer in sandboxes that hold no GitHub token and no model key. It also fits into the AWS setup that you have, and it runs on Amazon Bedrock.
+
+This release has breaking changes. Before you upgrade, read [Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2). A new install must use 4.0.0: the first deploy of 3.2.0 fails, because AWS no longer offers the Aurora PostgreSQL version that it pins.
+
+This entry gives the main changes. The release notes list each change: [`@ctxpipe/aws-cdk` 4.0.0](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/%40ctxpipe%2Faws-cdk%404.0.0) and [`ctxpipe` 1.0.0](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/ctxpipe%401.0.0).
+
+## Features
+
+- **Workspaces.** A Workspace is a git repository that holds the knowledge of a team: the files that ingestion writes from the code repositories that it links, the files that people write, and the mirrors of the connectors. Each change is a commit or a pull request that a person can review.
+- **The knowledge store on ClickHouse.** The worker indexes each Workspace into ClickHouse. Search mixes full-text and semantic results, and a decision model judges which results answer the question. PDF, Office and HTML files and images become searchable text.
+- **MCP tools: ask, open, follow.** The MCP server at `/mcp` replaces `ctx_advisor` with read tools: `search_knowledge`, `read_file`, `follow_links`, `list_workspaces`, `list_files`, `search_code` and `find_symbol`. Each result lists its linked items, for example the pull request that closed an issue.
+- **Workspace chat.** Each conversation starts from a branch that you pick, and its changes go to a pull request. A turn continues on the server when the user leaves the page.
+- **Sandboxes behind Agent Vault.** The agents of Workspace chat and of ingestion run in sandboxes that hold no GitHub token, no model key and no backend secret. Agent Vault keeps the short-lived credentials of each run and adds them to the outbound requests of the sandbox. Each code indexer runs in the checkout sandbox, where it can read only its own repository and cannot open a network socket.
+- **Amazon Bedrock.** Chat, ingestion and the knowledge store work on Bedrock. Each model is optional, and the defaults are models that a new AWS account can call. The new function `deploymentNeeds()` lists the models, the Service Quotas and the monthly cost of a set of props before you deploy.
+- **Your own AWS setup.** `CtxPipe` can use the VPC and subnets, the Route 53 zone, the ACM certificate, the SES domain and the load balancer security group that you have.
+- **New connectors.** The Buildkite connector mirrors each pipeline and its latest 25 finished builds into a Workspace. The Plain connector mirrors Help Centers, thread labels, or both. ctxpipe also mirrors the issues of each linked GitHub repository.
+- **CLI 1.0: self-hosting that an agent can run.** `ctxpipe aws init` writes a CDK app for `@ctxpipe/aws-cdk` 4.0.0, `doctor` finds each known blocker, `deploy` deploys the app, and `verify` proves that the deploy works.
+- **CLI 1.0: memory capture.** In Claude Code and Codex, a small model judges your messages in the background, through your own `claude` or `codex` login. Only your own statements of a rule or a correction become candidates. `memory init` also installs capture for Gemini CLI, Antigravity and Cline.
+
+## Improvements
+
+- **Breaking:** The old knowledge stack is removed: the Neptune cluster on AWS CDK, the FalkorDB service on Docker Compose, and the `GRAPH_DB_*` settings. ClickHouse holds all knowledge content.
+- **Breaking:** When the deployment sends mail, each account with an email and a password must verify its address before it signs in.
+- **Breaking:** codesearch moves its data to a new, empty location and indexes each repository again.
+- **Breaking:** On Docker Compose, the `postgres` service keeps its data on the named volume `postgres_data`. Copy the Postgres data of 3.2.0 to the volume once, before the first start.
+- **Breaking:** The `ctxpipe` CLI needs Node.js 22.12 or newer.
+- codesearch indexes TypeScript and JavaScript with scip-tsrs, and Python with pyrefly, with less memory and time.
+- The services connect to Postgres as the new role `ctxpipe_app`, with row-level security, and only migrate uses the owner role.
+- Each hit of `search_knowledge` gives the full passages that match, not a short preview.
+- The product text says "ctxpipe" in place of "ctx|". Only the logo keeps "ctx|".
+
+## Fixes
+
+- **Breaking:** A new install works again. Version 3.2.0 pins Aurora PostgreSQL 16.4, which AWS retired. The construct now pins 16.13.
+- **Breaking:** No self-host model setting points at OpenRouter by default: `MODEL_PROVIDER` has no default, and `cdk synth` fails with no `modelProvider`.
+- **Breaking:** A social sign-in links to an existing user only when the provider says that the email is verified.
+- The rate limit of an API key is 5,000 requests each hour.
+- A failed first deploy on AWS CDK can roll back and be deleted cleanly.
+- Code intelligence covers more repositories: each Cargo workspace root, each Go module, each Maven or Gradle root, each Dart package, Ruby repositories, and PHP repositories that commit their `vendor` folder.
+- Migrate waits at most 5 s for a database lock and tries again, so a deploy no longer fails while the old services run.
