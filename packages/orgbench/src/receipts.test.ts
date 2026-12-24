@@ -39,6 +39,7 @@ const run = (task: string, trial: number, answer: string) => {
     score: 0.5,
     errorClass: null,
     gatewayCostUsd: 0.1,
+    runCapUsd: 1,
     panelCostUsd: 0.01,
     server: {},
     panel: { claims: [1, 0.5], citation: 0.5 },
@@ -82,7 +83,7 @@ beforeEach(() => {
     agents: [
       {
         model_name: "anthropic/claude-sonnet-5-6",
-        kwargs: { version: "2.1.332", max_turns: 40, max_budget_usd: "1.00" },
+        kwargs: { version: "2.1.332", max_turns: 40 },
       },
     ],
   })
@@ -102,6 +103,7 @@ describe("the receipts of OrgBench", () => {
     const text = readFileSync(join(dir, "out", "step-99.json"), "utf8")
     const step = JSON.parse(text)
     expect(step.runs).toHaveLength(1)
+    expect(text).toContain('"runCapUsd": 1')
     expect(step.runs[0]).toMatchObject({
       task: TASK,
       claims: [1, 0.5],

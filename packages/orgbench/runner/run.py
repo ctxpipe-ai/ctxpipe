@@ -629,6 +629,8 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
             "harbor": version("harbor"),
             "claudeCode": config["claudeCodeVersion"],
             "maxTurns": config["maxTurns"],
+            # An older record ran with a budget of Claude Code, which stopped some runs early.
+            "claudeCodeBudget": None,
             "egressSidecar": hashlib.sha256((BENCH / "egress-sidecar.yaml").read_bytes()).hexdigest(),
         },
         "model": model,

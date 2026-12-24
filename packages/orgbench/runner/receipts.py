@@ -76,7 +76,7 @@ def receipt(run, folder, site):
     }
 
 
-def folder_config(folder):
+def folder_config(folder, records):
     """The config of a run folder: the harness, and the commits of the data, the code and the builds."""
     invocation = read_json(folder / "invocation.json")
     agent = read_json(min((folder / "configs").glob("*.json")))["agents"][0]
@@ -85,7 +85,7 @@ def folder_config(folder):
         "model": agent["model_name"],
         "claudeCode": agent["kwargs"]["version"],
         "maxTurns": agent["kwargs"]["max_turns"],
-        "runCapUsd": float(agent["kwargs"]["max_budget_usd"]),
+        "runCapUsd": records[0]["runCapUsd"],
         "repositories": invocation["corpus"]["repositories"],
         "context": invocation["corpus"]["context"],
         "builds": builds,
@@ -147,8 +147,9 @@ def main():
         public = {p.name for p in (BENCH.parent / "tasks" / entry["twin"]).iterdir() if (p / "task.toml").is_file() and split_of(p) == entry["split"]}
         configs, runs, skipped = {}, {}, 0
         for folder in entry["folders"]:
-            configs[folder] = folder_config(args.runs / folder)
-            for run in map(json.loads, (args.runs / folder / "runs.jsonl").read_text().splitlines()):
+            records = [json.loads(line) for line in (args.runs / folder / "runs.jsonl").read_text().splitlines()]
+            configs[folder] = folder_config(args.runs / folder, records)
+            for run in records:
                 # A later batch holds some runs of an earlier one again (from the cache).
                 key = (run["arm"], run["task"], run["trial"])
                 if run["task"] not in public:
