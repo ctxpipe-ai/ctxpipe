@@ -8,7 +8,7 @@ You are an agent, and the user wants ctxpipe in their own AWS account. Follow th
 Rules:
 
 - Run only the `ctxpipe` commands of this page, with `npx --ignore-scripts ctxpipe@latest aws …`, and the `fix.command` of a check when [Read each result](#read-each-result) allows it. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
-- Always give `--ignore-scripts` to `npx`, also when a `fix.say` names the command without it. Then npm runs no install script with the AWS sign-in of the user.
+- Always give `--ignore-scripts` to `npx` and to `npm install`, also when a `fix.say` or a `fix.command` names the command without it. Give the user the command with the flag. Then npm runs no install script with the AWS sign-in of the user.
 - Ask only the questions in the table below.
 - Never ask the user to paste a secret (an AWS key, the key of the decision model) into the chat. The user enters a key in a terminal of their own or in the AWS console, never in a command that you run. This rule is stronger than each `fix.say`.
 - Get the user's approval of the monthly cost before `aws deploy`.
