@@ -16,6 +16,7 @@ import {
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
+import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
   syncConnectionSources,
   type WorkspaceSliceWrite,
@@ -28,10 +29,7 @@ import {
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
-import {
-  PAGERDUTY_SYNC_MAX_TRIES,
-  pagerdutySourceAdapter,
-} from "./workspace-source-adapter.js"
+import { pagerdutySourceAdapter } from "./workspace-source-adapter.js"
 
 const API = "https://api.pagerduty.com"
 const CHECKOUT = "PSVC001"
@@ -310,7 +308,7 @@ describe("PagerDuty source adapter (Postgres + msw)", () => {
 
     pd.serviceStatus.set(GONE, 404)
     vi.useFakeTimers({ toFake: ["Date"] })
-    for (let cycle = 1; cycle <= PAGERDUTY_SYNC_MAX_TRIES; cycle += 1) {
+    for (let cycle = 1; cycle <= SOURCE_ITEM_MAX_TRIES; cycle += 1) {
       vi.setSystemTime(new Date(Date.UTC(2026, 9, 12, cycle * 2)))
       writes = await sync(connection)
       // The other services and Workspaces still sync.
@@ -344,7 +342,7 @@ describe("PagerDuty source adapter (Postgres + msw)", () => {
     pd.serviceStatus.set(GONE, 403)
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime(new Date(Date.UTC(2026, 9, 12, 9)))
-    for (let cycle = 0; cycle < PAGERDUTY_SYNC_MAX_TRIES + 1; cycle += 1)
+    for (let cycle = 0; cycle < SOURCE_ITEM_MAX_TRIES + 1; cycle += 1)
       await sync(connection)
     expect(
       (await storedConfig(connection)).sourceSync?.failures[`service:${GONE}`]

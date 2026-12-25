@@ -5,6 +5,7 @@ import {
   gitFileChangeSchema,
   repositoryFilePathSchema,
 } from "../../services/git/file-change.js"
+import { CONNECTOR_MIRROR_ROOTS } from "../codeIngestion/connectorMirrorPaths.js"
 import { unsafeMirrorPath } from "../workspace-sources/mirror-path.js"
 import { linkedRepositoryUrlSchema } from "./linked-repository-url.js"
 import { gitObjectIdSchema } from "./revision.js"
@@ -27,16 +28,7 @@ const githubMirrorSourceSchema = z
   .object({ provider: z.literal("github"), gitUrl: linkedRepositoryUrlSchema })
   .strict()
 
-const workspaceSourcesProviderSchema = z.enum([
-  "plain",
-  "github",
-  "linear",
-  "notion",
-  "slack",
-  "confluence",
-  "pagerduty",
-  "buildkite",
-])
+const workspaceSourcesProviderSchema = z.enum(CONNECTOR_MIRROR_ROOTS)
 
 /**
  * A Workspace source sync (ADR-050): the scope is `.ctxpipe/sources.yaml` of

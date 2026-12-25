@@ -34,11 +34,14 @@ export const pagerdutySourceScopeSchema = z
 export type PagerdutySourceScope = z.infer<typeof pagerdutySourceScopeSchema>
 
 /** The PagerDuty source scope: a set of service ids. */
-export const pagerdutySourceScope: SourceScopeDefinition<PagerdutySourceScope> =
-  {
-    connectionType: "pagerduty",
-    label: "PagerDuty",
-    schema: pagerdutySourceScopeSchema,
-    summarize: ({ services }) =>
-      `${services.length} PagerDuty service${services.length === 1 ? "" : "s"}`,
-  }
+export const pagerdutySourceScope: SourceScopeDefinition<
+  PagerdutySourceScope,
+  "pagerduty"
+> = {
+  connectionType: "pagerduty",
+  syncsContent: true,
+  label: "PagerDuty",
+  schema: pagerdutySourceScopeSchema,
+  summarize: ({ services }) =>
+    `${services.length} PagerDuty service${services.length === 1 ? "" : "s"}`,
+}

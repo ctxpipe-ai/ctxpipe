@@ -77,18 +77,21 @@ function plural(count: number, word: string): string {
 }
 
 /** The Confluence source scope: spaces, each with all pages or a page list. */
-export const confluenceSourceScope: SourceScopeDefinition<ConfluenceSourceScope> =
-  {
-    connectionType: "forge",
-    label: "Confluence",
-    schema: confluenceSourceScopeSchema,
-    summarize: (scope) => {
-      const pages = scope.spaces.reduce(
-        (total, space) =>
-          space.pages === "all" ? total : total + space.pages.length,
-        0,
-      )
-      const spaces = plural(scope.spaces.length, "Confluence space")
-      return pages ? `${spaces} · ${plural(pages, "selected page")}` : spaces
-    },
-  }
+export const confluenceSourceScope: SourceScopeDefinition<
+  ConfluenceSourceScope,
+  "forge"
+> = {
+  connectionType: "forge",
+  syncsContent: true,
+  label: "Confluence",
+  schema: confluenceSourceScopeSchema,
+  summarize: (scope) => {
+    const pages = scope.spaces.reduce(
+      (total, space) =>
+        space.pages === "all" ? total : total + space.pages.length,
+      0,
+    )
+    const spaces = plural(scope.spaces.length, "Confluence space")
+    return pages ? `${spaces} · ${plural(pages, "selected page")}` : spaces
+  },
+}

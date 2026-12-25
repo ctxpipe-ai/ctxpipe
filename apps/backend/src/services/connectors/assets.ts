@@ -289,6 +289,19 @@ export function connectorCommitFileUnchanged(
   return connectorBlobUnchanged(file.path, bytes, existingShaByPath)
 }
 
+/** The files whose content is not the same as the blob that exists now. */
+export function withoutUnchanged<T extends CommitFile>(
+  files: readonly T[],
+  existing: ReadonlyArray<{ path: string; sha: string | null }>,
+): T[] {
+  const shas = new Map(
+    existing.flatMap((file) =>
+      file.sha ? [[file.path, file.sha] as const] : [],
+    ),
+  )
+  return files.filter((file) => !connectorCommitFileUnchanged(file, shas))
+}
+
 export function connectorPathMatchesPreservation(
   path: string,
   preservation: string,

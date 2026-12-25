@@ -1,13 +1,10 @@
 import { and, eq, sql } from "drizzle-orm"
 
 import { withOrgDbContext } from "../db/client.js"
-import { connections } from "../db/schema/connections.js"
+import { type ConnectionType, connections } from "../db/schema/connections.js"
 import type {
-  BuildkiteSourceSync,
   ForgeSourceSync,
-  NotionSourceSync,
-  PagerdutySourceSync,
-  PlainSourceSync,
+  SourceSyncState,
 } from "../lib/connection-config.js"
 
 /**
@@ -18,10 +15,7 @@ import type {
 export async function saveConnectionSourceSync(
   input: { orgId: string; connectionId: string } & (
     | { type: "forge"; sourceSync: ForgeSourceSync }
-    | { type: "notion"; sourceSync: NotionSourceSync }
-    | { type: "pagerduty"; sourceSync: PagerdutySourceSync }
-    | { type: "buildkite"; sourceSync: BuildkiteSourceSync }
-    | { type: "plain"; sourceSync: PlainSourceSync }
+    | { type: Exclude<ConnectionType, "forge">; sourceSync: SourceSyncState }
   ),
 ): Promise<void> {
   await withOrgDbContext(input.orgId, (db) =>
