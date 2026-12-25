@@ -14,6 +14,7 @@ import { linearSourceUi } from "./providers/linear"
 import { notionSourceUi } from "./providers/notion"
 import { pagerdutySourceUi } from "./providers/pagerduty"
 import { plainSourceUi } from "./providers/plain"
+import { sentrySourceUi } from "./providers/sentry"
 import { slackSourceUi } from "./providers/slack"
 
 /**
@@ -58,6 +59,7 @@ export const SOURCE_PROVIDER_UI: Record<SourceProvider, SourceProviderUi> = {
   pagerduty: pagerdutySourceUi,
   buildkite: buildkiteSourceUi,
   plain: plainSourceUi,
+  sentry: sentrySourceUi,
   git: gitSourceUi,
 }
 

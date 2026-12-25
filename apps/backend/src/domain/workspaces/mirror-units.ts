@@ -12,6 +12,8 @@ import {
   parseLinearEntityUrl,
   parseLinearIssueUrl,
   parseSlackPermalink,
+  sentryIssueDedupKey,
+  sentryIssueUrlDedupKey,
   threadDedupKey,
 } from "../codeIngestion/referenceResolver.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
@@ -43,7 +45,7 @@ const LINEAR_KINDS: Record<string, string> = {
  * `pagerduty/incidents/…`, `github/pulls/<owner>/<repo>/<file>.md`,
  * `github/issues/<owner>/<repo>/<number>.md`,
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
- * `plain/threads/labels/<id>/…`.
+ * `plain/threads/labels/<id>/…`, `sentry/projects/<slug>/…`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -83,6 +85,10 @@ export function mirrorUnitKind(path: string): string | null {
         parts.length === 5
         ? "Ticket"
         : null
+    case "sentry":
+      if (parts[1] !== "projects") return null
+      if (parts.length === 4 && file === "project.md") return "Project"
+      return parts.length === 5 && parts[3] === "issues" ? "Issue" : null
     default:
       return null
   }
@@ -162,6 +168,8 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
   if (notionId) keys.push(notionId)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
+  const sentryIssue = sentryIssueUrlDedupKey(url)
+  if (sentryIssue) keys.push(sentryIssue)
   return keys
 }
 
@@ -169,6 +177,16 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
 export function confluencePageIdOfPath(path: string): string | null {
   if (!path.startsWith("confluence/")) return null
   return /(?:^|\/)[^/]+--(\d+)(?:\.md|\/index\.md)$/.exec(path)?.[1] ?? null
+}
+
+/**
+ * The text of a file without its own Sentry short id. The id `SHOP-12` of a
+ * Sentry issue looks like a Linear identifier, and `WEB-APP-12` holds one, but
+ * neither names a Linear issue. Spaces keep the positions in the text.
+ */
+export function withoutOwnSentryId(path: string, text: string): string {
+  const id = /^sentry\/projects\/[^/]+\/issues\/([^/]+)\.md$/.exec(path)?.[1]
+  return id ? text.replaceAll(id, " ".repeat(id.length)) : text
 }
 
 /** The Linear issue identifier in a mirror file's front matter, or null. */
@@ -183,8 +201,8 @@ function linearIdentifierOf(
 /**
  * The keys under which other files can name one mirror unit: from its
  * `notion_id`, its `url` (the keys that `keysOfUrl` gives), its Linear
- * `identifier`, the `id` of a Linear file (CTX-1716), and the path of a
- * Confluence page or a Slack thread. The knowledge plane gives its own
+ * `identifier`, the `id` of a Linear file (CTX-1716), the `short_id` of a
+ * Sentry issue, and the path of a Confluence page or a Slack thread. The knowledge plane gives its own
  * `keysOfUrl` (CTX-1400).
  */
 export function mirrorUnitKeys(
@@ -212,6 +230,12 @@ export function mirrorUnitKeys(
     ? linearIdDedupKey(attributes.id)
     : null
   if (linearId) keys.push(linearId)
+  if (
+    path.startsWith("sentry/") &&
+    typeof attributes.organization === "string" &&
+    typeof attributes.short_id === "string"
+  )
+    keys.push(sentryIssueDedupKey(attributes.organization, attributes.short_id))
   const page = confluencePageIdOfPath(path)
   if (page) keys.push(confluencePageDedupKey(page))
   const thread =
@@ -372,7 +396,10 @@ export function referenceLinks(input: {
       ),
     )
     guarded("Linear identifier", () => {
-      for (const identifier of findLinearIdentifiers(text, [...teamKeys])) {
+      for (const identifier of findLinearIdentifiers(
+        withoutOwnSentryId(unit.path, text),
+        [...teamKeys],
+      )) {
         addKey(issueDedupKey(identifier))
       }
     })

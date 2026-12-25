@@ -13,6 +13,7 @@ import {
   plainArticleFile,
   plainThreadFile,
 } from "../../services/plain/converter.js"
+import { sentryProjectFiles } from "../../services/sentry/converter.js"
 import {
   toSlackChannelIndexFile,
   toSlackThreadMarkdownFile,
@@ -483,6 +484,62 @@ describe("Buildkite mirror units", () => {
     expect(unit(pipeline.path).kind).toBe("Pipeline")
     expect(unit(build.path).kind).toBe("Build")
     expect(edges).toContainEqual({ from: build.path, to: pipeline.path })
+  })
+})
+
+describe("Sentry mirror units", () => {
+  const [project, error] = sentryProjectFiles({
+    organizationSlug: "acme",
+    project: {
+      id: "1",
+      slug: "web-app",
+      name: "Web App",
+      platform: null,
+      teams: [],
+    },
+    issues: [
+      {
+        id: "4501",
+        shortId: "WEB-APP-1A",
+        title: "TypeError: cart is undefined",
+        culprit: null,
+        url: "https://acme.sentry.io/issues/4501/",
+        level: "error",
+        status: "resolved",
+        substatus: null,
+        firstSeen: null,
+        lastSeen: null,
+        count: 1,
+        file: null,
+        function: null,
+        assignee: null,
+        fix: { release: null, nextRelease: false, commit: null },
+        tickets: [
+          { name: "ENG-7", url: "https://linear.app/acme/issue/ENG-7/cart" },
+        ],
+      },
+    ],
+  })
+
+  it("joins an error to its project, its ticket, and the files that name its URL", () => {
+    if (!project || !error) throw new Error("no Sentry files")
+    const ticket = underTeam(
+      renderLinearIssue(
+        issue({
+          id: "a1",
+          identifier: "ENG-7",
+          description: "See https://acme.sentry.io/issues/WEB-APP-1A/",
+        }),
+      ),
+      "ENG",
+    )
+    const { unit, edges } = hydrate([project, error, ticket])
+    expect(unit(project.path).kind).toBe("Project")
+    expect(unit(error.path).kind).toBe("Issue")
+    expect(edges).toContainEqual({ from: error.path, to: project.path })
+    expect(edges).toContainEqual({ from: error.path, to: ticket.path })
+    // The ticket names the short id, and the file has the number in its URL.
+    expect(edges).toContainEqual({ from: ticket.path, to: error.path })
   })
 })
 

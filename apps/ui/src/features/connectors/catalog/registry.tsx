@@ -13,6 +13,7 @@ import { ConfluenceMark } from "../components/ConfluenceMark"
 import { LinearMark } from "../components/LinearMark"
 import { PagerdutyMark } from "../components/PagerdutyMark"
 import { PlainMark } from "../components/PlainMark"
+import { SentryMark } from "../components/SentryMark"
 import { ZendeskMark } from "../components/ZendeskMark"
 import { registerAtlassianInstallIntent } from "../queries/atlassian-connector"
 import {
@@ -94,7 +95,7 @@ export type ConnectorEntry =
     })
   | (EntryBase & {
       /** A planned connector: the catalog offers "Ask for it". */
-      id: "backstage" | "figma" | "google-drive" | "zendesk"
+      id: "backstage" | "figma" | "google-drive" | "sentry" | "zendesk"
       availability: "coming_soon"
     })
 
@@ -216,6 +217,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
     description: "Sync Help Center articles and the tickets of selected views.",
     group: "support",
     Mark: ZendeskMark,
+    availability: "coming_soon",
+  },
+  {
+    // "available" after a live proof on a real Sentry organization (CTX-2291).
+    id: "sentry",
+    name: "Sentry",
+    description: "Sync the error issues of selected projects.",
+    group: "operations",
+    Mark: SentryMark,
     availability: "coming_soon",
   },
   {

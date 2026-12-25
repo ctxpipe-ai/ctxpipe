@@ -15,6 +15,7 @@ import {
   parseLinearEntityUrl,
   parseLinearIssueUrl,
   parseSlackPermalink,
+  sentryIssueUrlDedupKey,
   threadDedupKey,
   withoutUrls,
 } from "../domain/codeIngestion/referenceResolver.js"
@@ -24,6 +25,7 @@ import {
   githubBlobOf,
   mirrorUnitKeys,
   parseNotionPageUrl,
+  withoutOwnSentryId,
 } from "../domain/workspaces/mirror-units.js"
 import {
   changeTargetOf,
@@ -94,6 +96,8 @@ export function referenceKeysOfUrl(url: string): string[] {
   if (notion) keys.push(notion)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
+  const sentryIssue = sentryIssueUrlDedupKey(url)
+  if (sentryIssue) keys.push(sentryIssue)
   return keys
 }
 
@@ -377,7 +381,7 @@ function* linearReferencesOf(text: string): Generator<TextReference> {
 export function textReferences(prose: string, path: string): TextReference[] {
   return [
     ...githubReferencesOf(prose, githubRepositoryOfPath(path)),
-    ...linearReferencesOf(prose),
+    ...linearReferencesOf(withoutOwnSentryId(path, prose)),
   ].sort((a, b) => a.index - b.index)
 }
 
@@ -666,7 +670,9 @@ export function fileReferences(input: {
     )
   // An identifier that names no file (for example `SHA-256`) is a `missing`
   // target when it is read, and it stores no placeholder row.
-  for (const { text: identifier, key } of linearReferencesOf(text))
+  for (const { text: identifier, key } of linearReferencesOf(
+    withoutOwnSentryId(path, text),
+  ))
     linkTo(key, identifier)
   // The repository of a GitHub mirror file names the repository of a bare
   // `#N` (CTX-1900).

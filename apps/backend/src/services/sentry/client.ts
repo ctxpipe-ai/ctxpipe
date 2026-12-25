@@ -13,14 +13,8 @@ import type {
 /** The scopes that the token must have, and no other scope (ADR-084). */
 const SENTRY_REQUIRED_SCOPES = ["org:read", "project:read", "event:read"]
 
-/** The limits of one project: PagerDuty has the same limits (ADR-034). */
-const SENTRY_ISSUE_LOOKBACK_DAYS = 90
-const SENTRY_MAX_ISSUES_PER_PROJECT = 500
 /** The largest page that Sentry gives. */
 const SENTRY_PAGE_SIZE = 100
-
-/** The project picker reads at most this many pages of 100 projects. */
-const SENTRY_MAX_PROJECT_PAGES = 10
 
 /** The most bytes of one Sentry answer. A page of 100 issues is far below it. */
 const SENTRY_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
@@ -344,7 +338,8 @@ export async function listSentryProjects(
       }),
     schema: z.array(z.object({ slug: z.string(), name: z.string() })),
     what: "project list",
-    maxPages: SENTRY_MAX_PROJECT_PAGES,
+    // The project picker lists at most 1,000 projects.
+    maxPages: 10,
   })
   return { projects: items, truncated }
 }
@@ -390,7 +385,8 @@ export async function listSentryIssues(
   // issue from a page that is not read yet to one that is.
   const end = new Date()
   const start = new Date(end)
-  start.setUTCDate(start.getUTCDate() - SENTRY_ISSUE_LOOKBACK_DAYS)
+  // 90 days and 500 issues: PagerDuty has the same limits (ADR-034).
+  start.setUTCDate(start.getUTCDate() - 90)
   const { items } = await readPages({
     get: (cursor) =>
       sentryGet({
@@ -411,7 +407,7 @@ export async function listSentryIssues(
       }),
     schema: z.array(issueSchema),
     what: "issue list",
-    maxPages: SENTRY_MAX_ISSUES_PER_PROJECT / SENTRY_PAGE_SIZE,
+    maxPages: 500 / SENTRY_PAGE_SIZE,
   })
   // Two pages can both give an issue.
   const issues = new Map<string, SentryIssueForMirror>()

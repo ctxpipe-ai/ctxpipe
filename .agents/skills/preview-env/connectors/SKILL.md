@@ -19,7 +19,7 @@ Health chips on a closed card: **Connected** · **Not yet connected** · **Could
 2. Select each view in the left pane: **All**, **Connected**, each group, and **Coming soon**. Type a connector name in the search field. Do not select **Connect**.
 3. Close the catalog. Expand each card on the page once; do not click Remove.
 
-**Expect (UI)** the catalog fits the screen. **All** lists 12 rows: 8 connectors with **Connect** or **Add another**, and 4 planned connectors with **Coming soon** and **Ask for it**. GitHub is the first row, with **Connected** and **Add another**. Each view shows its count. A search finds a connector in any group. The catalog shows no connection cards and no Workspace detail. On the page, each expanded card shows its Workspaces, scope, and sync destination (or a connect or setup action). With no connector, the empty state shows.
+**Expect (UI)** the catalog fits the screen. **All** lists 13 rows: 8 connectors with **Connect** or **Add another**, and 5 planned connectors with **Coming soon** and **Ask for it**. GitHub is the first row, with **Connected** and **Add another**. Each view shows its count. A search finds a connector in any group. The catalog shows no connection cards and no Workspace detail. On the page, each expanded card shows its Workspaces, scope, and sync destination (or a connect or setup action). With no connector, the empty state shows.
 **Expect (backend)** `GET` of the org connections returns the GitHub `connections` row (`con_*`).
 **Budget** 3 s / 10 s, navigation to cards visible.
 **Evidence** `CON-1-1.png`; trace of the connections request.

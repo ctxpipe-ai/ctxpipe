@@ -98,13 +98,16 @@ export const ConnectWithCredentials = meta.story({
     calls.length = 0
     const body = within(canvasElement.ownerDocument.body)
     const slug = await visible(await body.findByLabelText("Organization slug"))
-    const connect = body.getByRole("button", { name: "Connect Sentry" })
     await userEvent.type(slug, "acme")
     await userEvent.type(body.getByLabelText("Token"), "token-fixture")
     // The webhook check needs the client secret.
-    await expect(connect).toBeDisabled()
+    await waitFor(() =>
+      expect(
+        body.getByRole("button", { name: "Connect Sentry" }),
+      ).toBeDisabled(),
+    )
     await userEvent.type(body.getByLabelText("Client secret"), "secret-fixture")
-    await userEvent.click(connect)
+    await userEvent.click(body.getByRole("button", { name: "Connect Sentry" }))
     await waitFor(() =>
       expect(
         body.getByRole("heading", { name: "Add the Sentry webhook" }),

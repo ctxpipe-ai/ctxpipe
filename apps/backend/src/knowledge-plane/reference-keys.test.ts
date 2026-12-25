@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { stringify } from "yaml"
 
+import { sentryProjectFiles } from "../services/sentry/converter.js"
 import { shopIssue as issue, SHOP_SOURCE_PATH } from "../test/github-issue.js"
 import { parseKnowledgeFile, workspaceBlobPath } from "./parse-file.js"
 
@@ -442,5 +443,62 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
         "# Thread\n\nSee [zulip/zulip#24044](https://chat.example.com/a).\n",
       ),
     ).toEqual([])
+  })
+})
+
+describe("Sentry issue files (CTX-2291)", () => {
+  const [, file] = sentryProjectFiles({
+    organizationSlug: "acme",
+    project: {
+      id: "1",
+      slug: "web-app",
+      name: "Web App",
+      platform: null,
+      teams: [],
+    },
+    issues: [
+      {
+        id: "4501",
+        shortId: "WEB-APP-12",
+        title: "TypeError: cart is undefined, see ENG-7",
+        culprit: null,
+        url: "https://acme.sentry.io/issues/4501/",
+        level: "error",
+        status: "resolved",
+        substatus: null,
+        firstSeen: null,
+        lastSeen: null,
+        count: 1,
+        file: null,
+        function: null,
+        assignee: null,
+        fix: {
+          release: null,
+          nextRelease: false,
+          commit: {
+            sha: "abc1234def5678",
+            repositoryUrl: "https://github.com/acme/shop",
+            pullRequest: {
+              number: "17",
+              title: null,
+              url: "https://github.com/acme/shop/pull/17",
+            },
+          },
+        },
+        tickets: [],
+      },
+    ],
+  })
+
+  it("states the keys of its number and its short id, and links its pull request", () => {
+    if (!file) throw new Error("no Sentry file")
+    const { keys, links } = referencesOf(file.path, file.content)
+    expect(keys).toEqual(["iss:sentry:acme/4501", "iss:sentry:acme/WEB-APP-12"])
+    const linked = links.map((link) => link.key)
+    expect(linked).toContain("ghn:acme/shop#17")
+    // `APP-12` in the short id is no Linear issue. `ENG-7` in the title is.
+    expect(linked.filter((key) => key.startsWith("iss:linear:"))).toEqual([
+      expect.stringContaining("ENG-7"),
+    ])
   })
 })

@@ -26,6 +26,8 @@ import {
   PagerdutySetupDialog,
   PlainConnectionCard,
   PlainSetupDialog,
+  SentryConnectionCard,
+  SentrySetupDialog,
   SlackConnectionCard,
 } from "@/features/connectors"
 import { sortOrgConnectionsForDisplay } from "@/features/connectors/catalog/catalog-state"
@@ -45,6 +47,7 @@ import {
   orgConnectionsKeys,
   orgConnectionsOptions,
 } from "@/features/connectors/queries/org-connections"
+import type { SentrySetupStep } from "@/features/connectors/sentry-setup-model"
 import { OrgOutletError } from "@/features/org/OrgOutletError"
 import { FormatUpgradeWorkspacesNotice } from "@/features/workspace-upgrades/FormatUpgradeWorkspacesNotice"
 import { useWorkspaceFormatGate } from "@/features/workspace-upgrades/use-workspace-format-gate"
@@ -126,6 +129,8 @@ type PageSetup = SetupRequest & {
   replaceWebhook?: boolean
   /** Plain: save a new key for a revoked connection. */
   reconnect?: boolean
+  /** Sentry: the step to open for a working connection. */
+  openAt?: SentrySetupStep
 }
 
 /**
@@ -199,6 +204,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const pagerduty = setupOf("pagerduty")
   const buildkite = setupOf("buildkite")
   const plain = setupOf("plain")
+  const sentry = setupOf("sentry")
 
   // The catalog Fix marks a card for a moment.
   useEffect(() => {
@@ -377,6 +383,19 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                       connectionId: row.id,
                       replaceWebhook: Boolean(options?.replaceWebhook),
                     })
+                  }
+                />
+              )
+            }
+            if (row.type === "sentry") {
+              return (
+                <SentryConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connectionId={row.id}
+                  marked={marked}
+                  onOpenSetup={(openAt) =>
+                    openSetup({ type: "sentry", connectionId: row.id, openAt })
                   }
                 />
               )
@@ -585,6 +604,19 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         connectionId={plain?.connectionId}
         reconnect={Boolean(plain?.reconnect)}
         isOpen={plain?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+
+      <SentrySetupDialog
+        // Not the connection id: a first connect goes on to its webhook step.
+        key={sentry ? "sentry-setup-open" : "sentry-setup"}
+        orgSlug={orgSlug}
+        connectionId={sentry?.connectionId}
+        openAt={sentry?.openAt}
+        isOpen={sentry?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()

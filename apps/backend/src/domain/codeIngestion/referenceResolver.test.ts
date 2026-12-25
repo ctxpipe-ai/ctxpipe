@@ -15,8 +15,32 @@ import {
   parseLinearIssueUrl,
   parseSlackPermalink,
   pullRequestDedupKey,
+  sentryIssueUrlDedupKey,
   threadDedupKey,
 } from "./referenceResolver.js"
+
+describe("Sentry issue references", () => {
+  it.each([
+    ["https://acme.sentry.io/issues/4501/", "iss:sentry:acme/4501"],
+    ["https://acme.sentry.io/issues/web-app-1a", "iss:sentry:acme/WEB-APP-1A"],
+    [
+      "https://sentry.io/organizations/Acme/issues/4501/events/latest/?project=1",
+      "iss:sentry:acme/4501",
+    ],
+  ])("keys %s", (url, key) => {
+    expect(sentryIssueUrlDedupKey(url)).toBe(key)
+  })
+
+  it.each([
+    "https://acme.sentry.io/projects/web-app/",
+    "https://acme.sentry.io/issues/",
+    "https://sentry.io/issues/4501/",
+    "https://acme.sentry.io.example.com/issues/4501/",
+    "not a url",
+  ])("ignores %s", (url) => {
+    expect(sentryIssueUrlDedupKey(url)).toBeNull()
+  })
+})
 
 describe("GitHub pull request references", () => {
   it("keys issue and pull URLs of one number alike and ignores other URLs", () => {

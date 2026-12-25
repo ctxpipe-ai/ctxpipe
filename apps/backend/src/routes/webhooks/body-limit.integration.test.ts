@@ -119,6 +119,11 @@ const routes: Array<{
     },
   },
   {
+    path: "/api/v1/webhook/sentry/con_limit_test",
+    limit: 1 * MiB,
+    headers: { "sentry-hook-signature": "00" },
+  },
+  {
     path: "/api/v1/webhook/linear",
     limit: 5 * MiB,
     headers: { "linear-signature": "00", "linear-timestamp": "1" },

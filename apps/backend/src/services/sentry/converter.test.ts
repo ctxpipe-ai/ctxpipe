@@ -185,7 +185,7 @@ updated_at: "2026-12-06"
           name: "SHOP-12",
           url: "https://linear.app/acme/issue/SHOP-12?token=secret-fixture",
         },
-        { name: "Internal note", url: "javascript:alert(1)" },
+        { name: "Internal note", url: "data:text/html,note" },
       ],
     })
     expect(text).toContain(
