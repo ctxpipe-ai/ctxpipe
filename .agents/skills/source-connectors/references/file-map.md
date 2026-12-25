@@ -8,11 +8,10 @@ Anchor implementations: Linear and Notion on `main`; Slack on PR #267 (`slack-co
 
 | Surface | Where |
 |---------|--------|
-| `connections.type` union | `apps/backend/src/db/schema/connections.ts` |
+| Provider list | One entry in `PROVIDER_SCOPES` (`apps/backend/src/domain/workspace-sources/sources-file.ts`). It points at the scope module `providers/<slug>.ts`, which holds the label, the `connections.type`, and `syncsContent`. The `ConnectionType` union, the mirror roots, the enums of the routes, and the "Sync now" rule of the UI come from this list. The UI imports it, so a scope module imports no backend code |
 | Stored Zod + encrypt/decrypt | `apps/backend/src/lib/connection-config.ts` |
 | Row ↔ shape (no secrets on list) | `apps/backend/src/models/connection-rows.ts` |
 | Model: list/get, bind, phase transitions, token refresh with lock | `apps/backend/src/models/<slug>-connector.ts` |
-| Org list metadata enum | `apps/backend/src/routes/v1/connectors-list.ts` |
 | Org-scoped routes | `apps/backend/src/routes/v1/connectors-<slug>.ts` — mount in `routes/v1/index.ts` under `requireOrgAdminOrOwner` |
 | Per-connection OAuth app (PagerDuty; Confluence/Atlassian) | PagerDuty: `POST /draft`, `GET`/`PUT /oauth-app` on `connectors-pagerduty.ts` (`oauthClientId` + encrypted `oauthClientSecretEnc`; resolve **row, then env**). Atlassian: `org-atlassian-oauth.ts`. Linear/Notion stay env-app. |
 | OAuth callback (non-org) | same file or `*-oauth-callback`; HTML popup relay |
@@ -31,6 +30,8 @@ Partial unique indexes (e.g. one Slack `teamId` per org) belong on `connections`
 | Git commit (GitHub today) | `commitFiles` in `apps/backend/src/services/github/installation-write-client.ts` |
 | Config yaml schema + load from repo | `config-yaml.ts`, `config-from-repo.ts` |
 | Scoped: full mirror + incremental | `sync.ts`, `incremental.ts` |
+| Workspace sources adapter | `apps/backend/src/services/<slug>/workspace-source-adapter.ts`, registered in `SOURCE_ADAPTERS` (`domain/workspace-sources/adapter.ts`). For a full sync, call `syncSourceItems` (`domain/workspace-sources/sync-items.ts`) and write only the read of one item: the helper counts the failures, keeps the files of a failed item, stops on a revoked connection, and makes the patch |
+| Sync state of the adapter | `sourceSync: sourceSyncStateSchema.optional()` in the stored schema of the connection (`lib/connection-config.ts`) |
 | Capture: snapshot writer | e.g. Slack `sync.ts` + mention agent (new capture still has config yaml) |
 
 ## Workflows and webhooks

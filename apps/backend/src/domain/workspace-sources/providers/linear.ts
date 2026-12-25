@@ -106,8 +106,12 @@ export function summarizeLinearScope(scope: LinearSourceScope): string {
  * the Linear connection; it is bound to one Linear workspace (the Linear
  * organization), which is not a ctxpipe Workspace.
  */
-export const linearSourceScope: SourceScopeDefinition = {
+export const linearSourceScope: SourceScopeDefinition<
+  Record<string, unknown>,
+  "linear"
+> = {
   connectionType: "linear",
+  syncsContent: true,
   label: "Linear",
   schema: linearScopeSchema,
   // The frame calls summarize only with a scope that the schema accepted.

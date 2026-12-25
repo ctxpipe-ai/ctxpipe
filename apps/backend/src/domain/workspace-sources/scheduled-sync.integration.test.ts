@@ -11,10 +11,10 @@ import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
-import { PAGERDUTY_SYNC_MAX_TRIES } from "../../services/pagerduty/workspace-source-adapter.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
 import type { SourceProvider } from "./sources-file.js"
+import { SOURCE_ITEM_MAX_TRIES } from "./sync-items.js"
 import { syncConnectionSources, type WorkspaceSliceWrite } from "./sync.js"
 
 // The OpenWorkflow client reads its namespace on import: keep these runs apart.
@@ -230,7 +230,7 @@ describe("Scheduled full sync of Workspace sources (Postgres)", () => {
     const start = Date.now() + 10 * DAY_MS
     const writes: WorkspaceSliceWrite[] = []
 
-    for (let day = 0; day < PAGERDUTY_SYNC_MAX_TRIES; day += 1) {
+    for (let day = 0; day < SOURCE_ITEM_MAX_TRIES; day += 1) {
       const now = new Date(start + day * DAY_MS)
       await enqueue.enqueueDailySourcesSyncs(now)
       const due = (await queuedSyncs([connection])).filter((run) =>
@@ -259,7 +259,7 @@ describe("Scheduled full sync of Workspace sources (Postgres)", () => {
     })
     expect(row?.status).toBe("out_of_access")
     expect(row?.statusDetail).toContain(GONE)
-    expect(writes).toHaveLength(PAGERDUTY_SYNC_MAX_TRIES)
+    expect(writes).toHaveLength(SOURCE_ITEM_MAX_TRIES)
     for (const write of writes) {
       expect(write.keepPrefixes).toContain(goneRoot)
       expect(
@@ -268,7 +268,7 @@ describe("Scheduled full sync of Workspace sources (Postgres)", () => {
     }
 
     // With no ok source left, the next day queues nothing for it.
-    const after = new Date(start + PAGERDUTY_SYNC_MAX_TRIES * DAY_MS)
+    const after = new Date(start + SOURCE_ITEM_MAX_TRIES * DAY_MS)
     await enqueue.enqueueDailySourcesSyncs(after)
     expect(
       (await queuedSyncs([connection])).filter((run) =>
@@ -360,7 +360,7 @@ describe("Scheduled full sync of Workspace sources (Postgres)", () => {
     const start = Date.now() + 20 * DAY_MS
 
     // More clicks than the try limit, each more than one hour apart.
-    for (let click = 0; click <= PAGERDUTY_SYNC_MAX_TRIES; click += 1) {
+    for (let click = 0; click <= SOURCE_ITEM_MAX_TRIES; click += 1) {
       const now = new Date(start + click * 2 * 60 * 60 * 1000)
       const before = await queuedSyncs([connection])
       expect(

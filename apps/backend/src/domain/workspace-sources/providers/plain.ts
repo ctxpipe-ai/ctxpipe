@@ -66,8 +66,12 @@ const count = (n: number, one: string, many: string) =>
   `${n} ${n === 1 ? one : many}`
 
 /** The Plain source scope: Help Centers and thread labels. */
-export const plainSourceScope: SourceScopeDefinition<PlainSourceScope> = {
+export const plainSourceScope: SourceScopeDefinition<
+  PlainSourceScope,
+  "plain"
+> = {
   connectionType: "plain",
+  syncsContent: true,
   label: "Plain",
   schema: plainSourceScopeSchema,
   summarize: ({ helpCenters = [], labels = [] }) =>

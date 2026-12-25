@@ -67,8 +67,12 @@ function plural(count: number, word: string): string {
 }
 
 /** The Notion source scope: root pages and databases. */
-export const notionSourceScope: SourceScopeDefinition<NotionSourceScope> = {
+export const notionSourceScope: SourceScopeDefinition<
+  NotionSourceScope,
+  "notion"
+> = {
   connectionType: "notion",
+  syncsContent: true,
   label: "Notion",
   schema: notionSourceScopeSchema,
   summarize: (scope) =>

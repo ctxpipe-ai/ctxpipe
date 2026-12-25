@@ -28,6 +28,7 @@ import {
   SOURCE_FILES_FOLDER,
 } from "../../workspace-sources/source-file.js"
 import {
+  SOURCE_SCOPES,
   SOURCES_FILE_PATH,
   type SourceProvider,
 } from "../../workspace-sources/sources-file.js"
@@ -145,18 +146,6 @@ const KEPT_REASONS = {
     "These are the teams of CODEOWNERS files. Hydrate does not make them, so nothing makes them again.",
 } as const
 
-const PROVIDER_NAMES: Record<SourceProvider, string> = {
-  github: "GitHub",
-  linear: "Linear",
-  notion: "Notion",
-  slack: "Slack",
-  confluence: "Confluence",
-  pagerduty: "PagerDuty",
-  buildkite: "Buildkite",
-  plain: "Plain",
-  git: "Git",
-}
-
 /** The connection scopes: the source entries from the connection settings. */
 async function connectorSources(input: {
   tree: UpgradeTreeReader
@@ -214,7 +203,7 @@ async function connectorSources(input: {
     )
     .map(
       (item) =>
-        `Not moved: a ${PROVIDER_NAMES[item.provider]} connection. ${item.reason}.`,
+        `Not moved: a ${SOURCE_SCOPES[item.provider].label} connection. ${item.reason}.`,
     )
   const notices: UpgradeNotice[] = report.length
     ? [
@@ -230,7 +219,7 @@ async function connectorSources(input: {
       sourcesFile = applySourcesYamlChange(sourcesFile, change).text
       if (change.action === "add")
         report.push(
-          `Added a ${PROVIDER_NAMES[change.provider]} source from the settings of its connection.`,
+          `Added a ${SOURCE_SCOPES[change.provider].label} source from the settings of its connection.`,
         )
     }
   } catch (error) {

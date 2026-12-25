@@ -13,6 +13,7 @@ import {
   parseLinearConnectionStored,
   parseNotionConnectionConfig,
   resolvePagerdutyOAuthAppCreds,
+  sourceSyncStateSchema,
 } from "./connection-config.js"
 import { encryptConnectionSecret } from "./connection-secrets.js"
 import {
@@ -23,6 +24,25 @@ import {
 const env = {
   AUTH_SECRET: "test-secret-at-least-32-characters-long-xx",
 } as unknown as Env
+
+describe("sourceSyncStateSchema", () => {
+  it("keeps a stored failure count as it is", () => {
+    const stored = {
+      failures: {
+        "pipeline:web-app": {
+          tries: 2,
+          detail: "Gone",
+          countedAt: "2026-01-01T00:00:00.000Z",
+        },
+      },
+    }
+    expect(sourceSyncStateSchema.parse(stored)).toEqual(stored)
+  })
+
+  it("starts with no failures", () => {
+    expect(sourceSyncStateSchema.parse({})).toEqual({ failures: {} })
+  })
+})
 
 describe("Notion token encryption", () => {
   it("stores access and refresh tokens as ciphertext, not plaintext", () => {

@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../../app/env.js"
+import { CONNECTION_TYPES } from "../../domain/workspace-sources/sources-file.js"
 import { CONNECTION_STATUSES } from "../../models/connection-status.js"
 import { getSuggestedConnectorSyncTarget } from "../../models/connector-sync-target.js"
 import { listOrgConnections } from "../../models/org-connections.js"
@@ -12,16 +13,7 @@ const ErrorResponseSchema = z
 const ConnectorListItemSchema = z
   .object({
     id: z.string(),
-    type: z.enum([
-      "github",
-      "forge",
-      "slack",
-      "linear",
-      "notion",
-      "pagerduty",
-      "buildkite",
-      "plain",
-    ]),
+    type: z.enum(CONNECTION_TYPES),
     /** The account, site, or workspace name that the provider gives. */
     displayName: z.string().nullable(),
     /**

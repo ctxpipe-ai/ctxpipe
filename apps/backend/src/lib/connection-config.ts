@@ -283,6 +283,16 @@ const sourceSyncFailuresSchema = z
 type SourceSyncFailures = z.infer<typeof sourceSyncFailuresSchema>
 
 /**
+ * The Workspace sources sync state of a connection (ADR-050): the items that
+ * failed for good, so that a deleted or unreadable item stops after a bounded
+ * number of tries. The key is `<kind>:<id>`, for example `service:<id>`.
+ */
+export const sourceSyncStateSchema = z.object({
+  failures: sourceSyncFailuresSchema,
+})
+export type SourceSyncState = z.infer<typeof sourceSyncStateSchema>
+
+/**
  * Count one more failed sync cycle of `key` in `failures` (changed in
  * place), and give the new entry. A key that was counted in the last hour
  * is not counted again (a burst of webhook syncs), and gives null. With
@@ -386,17 +396,6 @@ const NOTION_SETUP_PHASES = [
 
 export type NotionSetupPhase = (typeof NOTION_SETUP_PHASES)[number]
 
-/**
- * The Workspace sources sync state of a Notion connection (ADR-050). It
- * counts the sync cycles in which a selected root failed, so a root that is
- * gone for good stops after a bounded number of tries.
- */
-const notionSourceSyncSchema = z.object({
-  /** Keyed `page:<id>` or `database:<id>`. */
-  failures: sourceSyncFailuresSchema,
-})
-export type NotionSourceSync = z.infer<typeof notionSourceSyncSchema>
-
 /** Typed slice of `connections.config` for `type === "notion"`. */
 export const notionConnectionConfigSchema = z
   .object({
@@ -431,7 +430,7 @@ export const notionConnectionConfigSchema = z
     oauthClientSecretEnc: z.string().min(1).optional(),
     /** AES-GCM ciphertext of the Notion webhook verification token. */
     webhookSecretEnc: z.string().min(1).optional(),
-    sourceSync: notionSourceSyncSchema.optional(),
+    sourceSync: sourceSyncStateSchema.optional(),
   })
   .transform((c) => ({
     ...c,
@@ -678,17 +677,6 @@ export type PagerdutySetupPhase = (typeof PAGERDUTY_SETUP_PHASES)[number]
 const PAGERDUTY_REGIONS = ["us", "eu"] as const
 export type PagerdutyRegion = (typeof PAGERDUTY_REGIONS)[number]
 
-/**
- * The Workspace sources sync state of a PagerDuty connection (ADR-050). It
- * counts the sync cycles in which a selected service failed for good, so a
- * deleted or unreadable service stops after a bounded number of tries.
- */
-const pagerdutySourceSyncSchema = z.object({
-  /** Keyed `service:<id>`. */
-  failures: sourceSyncFailuresSchema,
-})
-export type PagerdutySourceSync = z.infer<typeof pagerdutySourceSyncSchema>
-
 /** Stored in `connections.config` for `type === "pagerduty"`. */
 export const pagerdutyConnectionConfigStoredSchema = z
   .object({
@@ -712,7 +700,7 @@ export const pagerdutyConnectionConfigStoredSchema = z
     webhookSecretEnc: z.string().min(1).optional(),
     oauthClientId: z.string().min(1).optional(),
     oauthClientSecretEnc: z.string().min(1).optional(),
-    sourceSync: pagerdutySourceSyncSchema.optional(),
+    sourceSync: sourceSyncStateSchema.optional(),
   })
   .transform((config) => ({
     ...config,
@@ -838,16 +826,6 @@ export function pagerdutyOauthConfigured(
 }
 
 /**
- * The Workspace sources sync state of a Buildkite connection (ADR-057). It
- * counts the sync cycles in which a selected pipeline failed for good.
- */
-const buildkiteSourceSyncSchema = z.object({
-  /** Keyed `pipeline:<slug>`. */
-  failures: sourceSyncFailuresSchema,
-})
-export type BuildkiteSourceSync = z.infer<typeof buildkiteSourceSyncSchema>
-
-/**
  * Stored in `connections.config` for `type === "buildkite"` (ADR-057).
  * Buildkite has no OAuth app for other products, so an organization owner or
  * admin pastes an API access token. The webhook token is the one that
@@ -859,22 +837,12 @@ export const buildkiteConnectionConfigStoredSchema = z.object({
   apiTokenEnc: z.string().min(1),
   webhookTokenEnc: z.string().min(1).optional(),
   status: z.enum(["installed", "revoked"]),
-  sourceSync: buildkiteSourceSyncSchema.optional(),
+  sourceSync: sourceSyncStateSchema.optional(),
 })
 
 export type BuildkiteConnectionConfigStored = z.infer<
   typeof buildkiteConnectionConfigStoredSchema
 >
-
-/**
- * The Workspace sources sync state of a Plain connection (ADR-059). It
- * counts the sync cycles in which a Help Center or a label failed for good.
- */
-const plainSourceSyncSchema = z.object({
-  /** Keyed `helpCenter:<id>` or `label:<id>`. */
-  failures: sourceSyncFailuresSchema,
-})
-export type PlainSourceSync = z.infer<typeof plainSourceSyncSchema>
 
 /**
  * Stored in `connections.config` for `type === "plain"` (ADR-059). The
@@ -888,7 +856,7 @@ export const plainConnectionConfigStoredSchema = z.object({
   status: z.enum(["installed", "revoked"]),
   webhookTargetId: z.string().min(1).optional(),
   webhookTokenEnc: z.string().min(1).optional(),
-  sourceSync: plainSourceSyncSchema.optional(),
+  sourceSync: sourceSyncStateSchema.optional(),
 })
 
 export type PlainConnectionConfigStored = z.infer<
