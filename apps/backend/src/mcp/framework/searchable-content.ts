@@ -110,14 +110,6 @@ const FOLDER_KINDS: readonly ContentKind[] = [
     content: "help articles",
     depth: 2,
   },
-  {
-    prefix: "sentry/projects/",
-    product: "Sentry",
-    content: "error issues",
-    depth: 4,
-    folder: "issues/",
-    names: "projects ",
-  },
   // The files that ctxpipe extracts from code, and that people write.
   { prefix: "knowledge/", product: "knowledge", content: "files", depth: 1 },
   {

@@ -44,3 +44,4 @@ Sentry facts that set the design (read on 2026-12-25):
 - A wrong client secret shows only as a `401` in Sentry. The daily sync still works.
 - Removing the connection does not delete the integration in Sentry. The card tells the admin to delete it.
 - The catalog shows Sentry as coming soon until a person proves the connector on a real Sentry organization.
+- The MCP text that names the searchable content (`mcp/framework/searchable-content.ts`) does not name Sentry yet. That entry changes the tool surface, so it needs a paid OrgBench run. It comes with the change that makes Sentry available.

@@ -255,7 +255,6 @@ describe("buildConnectionText", () => {
       "pagerduty/services/P1/incidents",
       "plain/threads/labels/a",
       "plain/help-centers/a",
-      "sentry/projects/web-app/issues",
       "knowledge/",
       "chat/zulip",
       "jira",
