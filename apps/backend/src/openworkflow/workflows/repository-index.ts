@@ -353,7 +353,12 @@ export const repositoryIndex = defineWorkflow(
                 // checks: the stored URL must obey the plain git rules of
                 // the deployment mode (CTX-815). A refused URL fails the
                 // index with the rule.
-                { plainGit: await checkedPlainGitRemote(repository.gitUrl) }),
+                {
+                  plainGit: await checkedPlainGitRemote({
+                    orgId: input.orgId,
+                    url: repository.gitUrl,
+                  }),
+                }),
             targetHash: input.targetHash,
             fromHash: input.fromHash,
           })
@@ -367,6 +372,7 @@ export const repositoryIndex = defineWorkflow(
               ? undefined
               : gitRemoteAccessErrorFromStderr({
                   hasCredential: false,
+                  url: repository.gitUrl,
                   stderr: error instanceof Error ? error.message : "",
                 })
           if (!refused) throw error

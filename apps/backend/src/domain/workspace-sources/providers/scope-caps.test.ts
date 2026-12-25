@@ -7,6 +7,7 @@ import {
   CONFLUENCE_SOURCE_MAX_SPACES,
 } from "./confluence.js"
 import { GITHUB_SOURCE_MAX_REPOSITORIES } from "./github.js"
+import { GITLAB_SOURCE_MAX_PROJECTS } from "./gitlab.js"
 import {
   LINEAR_SOURCE_MAX_PROJECTS,
   LINEAR_SOURCE_MAX_TEAMS,
@@ -41,6 +42,12 @@ const lists = [
     max: BUILDKITE_SOURCE_MAX_PIPELINES,
     scope: (n: number) => ({ pipelines: ids(n, (i) => `pipeline-${i}`) }),
     message: `pipelines: Select at most ${BUILDKITE_SOURCE_MAX_PIPELINES} Buildkite pipelines`,
+  },
+  {
+    provider: "gitlab",
+    max: GITLAB_SOURCE_MAX_PROJECTS,
+    scope: (n: number) => ({ projects: ids(n, (i) => `acme/project-${i}`) }),
+    message: `projects: Select at most ${GITLAB_SOURCE_MAX_PROJECTS} GitLab projects`,
   },
   {
     provider: "plain",

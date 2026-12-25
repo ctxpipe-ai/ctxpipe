@@ -221,6 +221,30 @@ export function checkPlainGitUrl(
   }
 }
 
+/**
+ * {@link checkPlainGitUrl}, with the URL that git fetches. GitLab answers a
+ * repository path with no `.git` with a redirect to the path with `.git`.
+ * ctxpipe follows no redirect and stores each URL with no `.git`, so a
+ * gitlab.com URL gets it here.
+ */
+export function plainGitFetchTarget(
+  raw: string,
+  policy?: PlainGitUrlPolicy,
+): PlainGitUrlCheck {
+  const checked = checkPlainGitUrl(raw, policy)
+  if (
+    !checked.ok ||
+    checked.host !== "gitlab.com" ||
+    /\.git$/i.test(checked.path)
+  )
+    return checked
+  return {
+    ...checked,
+    url: `${checked.url}.git`,
+    path: `${checked.path}.git`,
+  }
+}
+
 /** The Zod schema of a plain git URL: {@link checkPlainGitUrl}. */
 export const plainGitUrlSchema = z.string().superRefine((value, ctx) => {
   const checked = checkPlainGitUrl(value)

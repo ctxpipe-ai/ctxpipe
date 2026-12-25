@@ -2,6 +2,7 @@
   "title": "Connectors",
   "pages": [
     "github",
+    "gitlab",
     "buildkite",
     "confluence",
     "linear",

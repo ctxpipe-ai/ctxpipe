@@ -1,0 +1,145 @@
+import { z } from "zod"
+
+import { readBoundedJson } from "../connectors/bounded-json.js"
+
+/** The token scopes of the connector (ADR-085): each one only reads. */
+const GITLAB_REQUIRED_SCOPES = ["read_api", "read_repository"]
+
+/** GitLab does not accept the access token any more (401). */
+export class GitlabUnauthorizedError extends Error {
+  constructor() {
+    super("GitLab does not accept the access token")
+    this.name = "GitlabUnauthorizedError"
+  }
+}
+
+/**
+ * One GET on the REST API of gitlab.com. On a rate limit, wait for the time
+ * that GitLab gives and send the same request again, at most four times and
+ * at most 30 seconds in all. Then the 429 answer goes to the caller.
+ */
+async function gitlabGet(
+  accessToken: string,
+  path: string,
+  search: Record<string, string> = {},
+): Promise<Response> {
+  const url = new URL(`https://gitlab.com/api/v4${path}`)
+  for (const [name, value] of Object.entries(search))
+    url.searchParams.set(name, value)
+  let waitedMs = 0
+  for (let attempt = 0; ; attempt += 1) {
+    // No redirect: the token stays on the GitLab API host.
+    const response = await fetch(url, {
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${accessToken}`,
+      },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (response.status === 401) throw new GitlabUnauthorizedError()
+    if (response.status !== 429 || attempt >= 4) return response
+    const seconds = Number(response.headers.get("retry-after"))
+    const delayMs = seconds > 0 ? seconds * 1000 : 500 * 2 ** attempt
+    if (waitedMs + delayMs > 30_000) return response
+    waitedMs += delayMs
+    await new Promise((resolve) => setTimeout(resolve, delayMs))
+  }
+}
+
+async function readJson<T>(
+  response: Response,
+  schema: z.ZodType<T>,
+  what: string,
+): Promise<T> {
+  if (!response.ok)
+    throw new Error(`GitLab ${what} failed (${response.status})`)
+  return schema.parse(await readBoundedJson(response, 1024 * 1024))
+}
+
+/**
+ * Check that the token is active, has the two read scopes only, and can read
+ * the code of one project or more. Gives the reason to show the admin.
+ */
+export async function verifyGitlabToken(
+  accessToken: string,
+): Promise<
+  | { ok: true; name: string; expiresAt: string | null }
+  | { ok: false; error: string }
+> {
+  let response: Response
+  try {
+    // A project or group token is the personal token of a bot user, so `self`
+    // answers for each token type.
+    response = await gitlabGet(accessToken, "/personal_access_tokens/self")
+  } catch (error) {
+    if (error instanceof GitlabUnauthorizedError)
+      return { ok: false, error: "GitLab does not accept this access token." }
+    throw error
+  }
+  const missing = (scopes: string[]) => ({
+    ok: false as const,
+    error: `Give the token these scopes: ${scopes.join(", ")}.`,
+  })
+  if (response.status === 403) return missing(GITLAB_REQUIRED_SCOPES)
+  const token = await readJson(
+    response,
+    z.object({
+      name: z.string(),
+      scopes: z.array(z.string()),
+      expires_at: z.string().nullish(),
+    }),
+    "token check",
+  )
+  const extra = token.scopes.filter(
+    (scope) => !GITLAB_REQUIRED_SCOPES.includes(scope),
+  )
+  if (extra.length)
+    return {
+      ok: false,
+      error: `Remove these scopes from the token: ${extra.join(", ")}. Use only ${GITLAB_REQUIRED_SCOPES.join(" and ")}.`,
+    }
+  const absent = GITLAB_REQUIRED_SCOPES.filter(
+    (scope) => !token.scopes.includes(scope),
+  )
+  if (absent.length) return missing(absent)
+  const projects = await readJson(
+    await gitlabGet(accessToken, "/projects", {
+      membership: "true",
+      // Reporter: the lowest role that reads the code of a private project.
+      min_access_level: "20",
+      simple: "true",
+      per_page: "1",
+    }),
+    z.array(z.unknown()),
+    "project list",
+  )
+  if (!projects.length)
+    return {
+      ok: false,
+      error:
+        "The token cannot read the code of any project. Give it the Reporter role, or a higher role, in your group or project.",
+    }
+  return { ok: true, name: token.name, expiresAt: token.expires_at ?? null }
+}
+
+/**
+ * True when the token can read the code of the project `projectPath`
+ * (`group/subgroup/project`). The branch list needs the same role as a
+ * clone, so a Guest of a private project gets false.
+ */
+export async function gitlabTokenReadsCode(
+  accessToken: string,
+  projectPath: string,
+): Promise<boolean> {
+  const response = await gitlabGet(
+    accessToken,
+    `/projects/${encodeURIComponent(projectPath)}/repository/branches`,
+    { per_page: "1" },
+  )
+  // The caller needs only the status.
+  response.body?.cancel().catch(() => {})
+  if (response.ok) return true
+  if (response.status === 403 || response.status === 404) return false
+  throw new Error(`GitLab project check failed (${response.status})`)
+}

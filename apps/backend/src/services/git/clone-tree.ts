@@ -155,17 +155,21 @@ export const GIT_REMOTE_ACCESS_MESSAGES = {
     "ctxpipe has no access to this repository. Connect GitHub to this Workspace, then retry.",
   denied:
     "ctxpipe has no access to this repository. Add the repository to the GitHub App installation, or reconnect GitHub, then refresh.",
+  gitlab:
+    "ctxpipe has no access to this GitLab repository. Connect GitLab with an access token that can read its code, then retry.",
 } as const
 
 /** The remote refused the read credential, or the read needs one and has none. */
 export class GitRemoteAccessError extends Error {
   /** 401 or 403 when Git reported it; a write uses it to pause. */
   readonly status: 401 | 403 | undefined
-  constructor(input: { hasCredential: boolean; stderr: string }) {
+  constructor(input: { hasCredential: boolean; stderr: string; url?: string }) {
     super(
-      input.hasCredential
-        ? GIT_REMOTE_ACCESS_MESSAGES.denied
-        : GIT_REMOTE_ACCESS_MESSAGES.noCredential,
+      input.url?.startsWith("https://gitlab.com/")
+        ? GIT_REMOTE_ACCESS_MESSAGES.gitlab
+        : input.hasCredential
+          ? GIT_REMOTE_ACCESS_MESSAGES.denied
+          : GIT_REMOTE_ACCESS_MESSAGES.noCredential,
     )
     this.name = "GitRemoteAccessError"
     this.status = /returned error: 403/.test(input.stderr)
@@ -183,6 +187,7 @@ export class GitRemoteAccessError extends Error {
 export function gitRemoteAccessErrorFromStderr(input: {
   hasCredential: boolean
   stderr: string
+  url?: string
 }): GitRemoteAccessError | undefined {
   return /could not read (?:Username|Password)|Authentication failed|Repository not found|returned error: 40[134]/i.test(
     input.stderr,
@@ -246,6 +251,7 @@ async function lsRemote(
     throw (
       gitRemoteAccessErrorFromStderr({
         hasCredential: Boolean(input.token),
+        url: input.url,
         stderr: String((error as { stderr?: unknown }).stderr ?? ""),
       }) ?? error
     )

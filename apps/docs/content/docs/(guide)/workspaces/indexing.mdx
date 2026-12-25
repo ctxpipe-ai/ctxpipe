@@ -188,11 +188,12 @@ The differences from chat:
 - **Closed network.** The sandbox can fetch the linked repository and the
   Workspace repositories of the run with git. It can call the ctxpipe model
   proxy and the ctxpipe code search tools. It can do nothing else. It cannot
-  push, call the GitHub API, or reach another host or a private address. A public repository on another
+  push, call the GitHub API, or reach another host or a private address. A repository on another
   git host is reachable only while the sandbox clones it, before a model runs.
 - **No credential in the sandbox.** A ctxpipe proxy outside the sandbox adds
   each credential to a request on its way out. The GitHub tokens can only
-  read, and ctxpipe revokes them when the run ends.
+  read, and ctxpipe revokes them when the run ends. The proxy adds a GitLab
+  access token only while the sandbox clones the repository.
 - **Limited agent.** The model runs as a user with no admin rights. The user
   owns only the output folder `/ctxpipe/out` and the home folder
   `/ctxpipe/home`, so the model can write only there. It uses only the skills

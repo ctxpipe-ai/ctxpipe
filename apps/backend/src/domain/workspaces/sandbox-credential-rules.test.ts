@@ -47,6 +47,18 @@ describe("sandboxFetchUrl", () => {
     ).toBe("https://git.example.org/team/project.git")
   })
 
+  it("gives a gitlab.com source the URL with .git, because GitLab redirects the other one (ADR-085)", () => {
+    // A shard spec holds the normalized URL, with no `.git`.
+    expect(
+      sandboxFetchUrl({
+        kind: "git",
+        url: normalizeWorkspaceRepositoryUrl(
+          "https://gitlab.com/Acme/platform/web.git",
+        ),
+      }),
+    ).toBe("https://gitlab.com/Acme/platform/web.git")
+  })
+
   it("refuses a destination that is not on GitHub", () => {
     expect(() =>
       sandboxFetchUrl({ url: "https://git.example.org/team/project" }),

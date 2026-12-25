@@ -332,7 +332,10 @@ describe("a self-host plain git read over http with real git", () => {
 
   it("connects over http to the private host on its port, with no credential and no redirect", async () => {
     await expect(
-      resolvePlainGitTip(`http://127.0.0.1:${port}/team/app.git`),
+      resolvePlainGitTip({
+        orgId: "org_fixture",
+        url: `http://127.0.0.1:${port}/team/app.git`,
+      }),
     ).rejects.toThrow(/returned error: 302/)
     expect(requests).toEqual([
       {
@@ -346,7 +349,10 @@ describe("a self-host plain git read over http with real git", () => {
     vi.stubEnv("SANDBOX_PROVIDER", "nitro")
     const before = requests.length
     await expect(
-      resolvePlainGitTip(`http://127.0.0.1:${port}/team/app.git`),
+      resolvePlainGitTip({
+        orgId: "org_fixture",
+        url: `http://127.0.0.1:${port}/team/app.git`,
+      }),
     ).rejects.toMatchObject({ rule: "not_https" })
     expect(requests.length).toBe(before)
   })
@@ -388,7 +394,10 @@ describe("a plain git read and the .netrc file of the backend user", () => {
     vi.stubEnv("HOME", home)
     const { port } = server.address() as AddressInfo
     await expect(
-      resolvePlainGitTip(`http://127.0.0.1:${port}/team/app.git`),
+      resolvePlainGitTip({
+        orgId: "org_fixture",
+        url: `http://127.0.0.1:${port}/team/app.git`,
+      }),
     ).rejects.toThrow()
     expect(authorizations.length).toBeGreaterThan(0)
     expect(authorizations).toEqual(authorizations.map(() => null))
@@ -444,7 +453,10 @@ describe("a plain git read with real git", () => {
   })
 
   it("follows no redirect, and sends no credential, also one of the global git config", async () => {
-    const remote = await plainGitRemote("https://git.example.org/team/app.git")
+    const remote = await plainGitRemote({
+      orgId: "org_fixture",
+      url: "https://git.example.org/team/app.git",
+    })
     expect(remote.env).toMatchObject({
       GIT_TERMINAL_PROMPT: "0",
       GIT_ASKPASS: "",
@@ -484,7 +496,10 @@ describe("a plain git read with real git", () => {
     const before = requests.length
     try {
       await expect(
-        resolvePlainGitTip("https://git.example.org/team/app.git"),
+        resolvePlainGitTip({
+          orgId: "org_fixture",
+          url: "https://git.example.org/team/app.git",
+        }),
       ).rejects.toThrow(/returned error: 502/)
       expect(proxied).toEqual([
         `http://127.0.0.1:${port}/team/app.git/info/refs?service=git-upload-pack`,
@@ -494,7 +509,10 @@ describe("a plain git read with real git", () => {
       // git does not follow.
       vi.stubEnv("NO_PROXY", "127.0.0.1")
       await expect(
-        resolvePlainGitTip("https://git.example.org/team/app.git"),
+        resolvePlainGitTip({
+          orgId: "org_fixture",
+          url: "https://git.example.org/team/app.git",
+        }),
       ).rejects.toThrow(/returned error: 302/)
     } finally {
       vi.stubEnv("http_proxy", "")
@@ -508,7 +526,10 @@ describe("a plain git read with real git", () => {
   })
 
   it("does not read a host that the git config of the read does not allow: no ssh, git:// or file://", async () => {
-    const remote = await plainGitRemote("https://git.example.org/team/app.git")
+    const remote = await plainGitRemote({
+      orgId: "org_fixture",
+      url: "https://git.example.org/team/app.git",
+    })
     for (const url of [
       `file://${folder}`,
       "git://127.0.0.1:1/team/app.git",
@@ -587,7 +608,10 @@ describe("a plain git read of an https host", () => {
     const before = requests.length
     try {
       await expect(
-        resolvePlainGitTip("https://git.example.org/team/app.git"),
+        resolvePlainGitTip({
+          orgId: "org_fixture",
+          url: "https://git.example.org/team/app.git",
+        }),
       ).rejects.toThrow(
         // Each curl words it its own way: "SSL certificate problem" (OpenSSL), "SSL certificate OpenSSL verify
         // result" (OpenSSL, curl 8.18 on the Ubuntu 26.04 runner), "server certificate verification failed" or

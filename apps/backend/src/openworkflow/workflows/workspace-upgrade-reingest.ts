@@ -419,7 +419,12 @@ async function planReingest(input: {
           plainGitPins({ orgId: input.orgId, gitUrl: source.url }).then(
             ({ pin }) =>
               // A pinned plain git repository keeps its commit (CTX-1661).
-              pin ? { sha: pin } : resolvePlainGitTip(source.url),
+              pin
+                ? { sha: pin }
+                : resolvePlainGitTip({
+                    orgId: input.orgId,
+                    url: source.url,
+                  }),
           )
     ).catch((error: unknown) => {
       tipError = tipErrorText(error)

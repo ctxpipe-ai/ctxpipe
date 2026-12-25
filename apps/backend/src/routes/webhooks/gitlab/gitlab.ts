@@ -1,0 +1,76 @@
+import type { OpenAPIHono } from "@hono/zod-openapi"
+import { z } from "zod"
+
+import type { AppEnv } from "../../../app/env.js"
+import { getGitlabWebhookTarget } from "../../../models/gitlab-connector.js"
+import { getLogger } from "../../../observability/logger.js"
+import { ingestGitlabProject } from "../../../services/gitlab/repositories.js"
+import { verifyGitlabWebhookSignature } from "../../../services/gitlab/signature.js"
+import { noteResolvedWebhookConnections } from "../attribution.js"
+
+const pushEventSchema = z.object({
+  object_kind: z.literal("push"),
+  ref: z.string(),
+  project: z.object({
+    path_with_namespace: z.string(),
+    default_branch: z.string(),
+  }),
+})
+
+function parseJson(rawBody: Buffer): unknown {
+  try {
+    return JSON.parse(rawBody.toString("utf8"))
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The admin adds this webhook in GitLab, and GitLab makes its signing token,
+ * so the URL names the connection (ADR-085). A push to the default branch
+ * starts the ingestion of the repository, when the organization has it.
+ */
+export function registerGitlabWebhookRoute(app: OpenAPIHono<AppEnv>) {
+  // The body limit is in `registerWebhookRoutes`, before this handler.
+  app.post("/api/v1/webhook/gitlab/:connectionId", async (c) => {
+    const connectionId = c.req.param("connectionId")
+    const rawBody = Buffer.from(await c.req.arrayBuffer())
+    const target = await getGitlabWebhookTarget(connectionId, c.var.env)
+    if (
+      !target ||
+      !verifyGitlabWebhookSignature({
+        rawBody,
+        id: c.req.header("webhook-id"),
+        timestamp: c.req.header("webhook-timestamp"),
+        signatureHeader: c.req.header("webhook-signature"),
+        signingTokens: target.signingTokens,
+      })
+    )
+      return c.json({ error: "Unauthorized" }, 401)
+    noteResolvedWebhookConnections([{ orgId: target.orgId, id: connectionId }])
+
+    // The signature does not cover the `X-Gitlab-Event` header, so the event
+    // name comes from the signed body.
+    const push = pushEventSchema.safeParse(parseJson(rawBody))
+    if (
+      target.status !== "installed" ||
+      !push.success ||
+      push.data.ref !== `refs/heads/${push.data.project.default_branch}`
+    )
+      return c.body(null, 200)
+    try {
+      await ingestGitlabProject(
+        target.orgId,
+        push.data.project.path_with_namespace,
+        getLogger(),
+      )
+    } catch (error) {
+      getLogger().error(
+        error instanceof Error ? error : new Error(String(error)),
+        { step: "gitlab_webhook.push", connectionId },
+      )
+      return c.json({ error: "Failed to start the ingestion" }, 503)
+    }
+    return c.body(null, 200)
+  })
+}

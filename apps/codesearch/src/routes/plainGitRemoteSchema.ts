@@ -11,5 +11,7 @@ export const plainGitRemoteSchema = z
   .object({
     url: z.string().min(1).max(2048),
     http: z.boolean(),
+    /** The access token of a private GitLab repository (ADR-085). */
+    token: z.string().min(1).optional(),
   })
   .openapi("PlainGitRemote")

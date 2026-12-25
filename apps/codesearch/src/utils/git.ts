@@ -131,11 +131,12 @@ export function repositoryGitRemote(input: {
   if (input.plainGit) {
     const fault = plainGitRemoteFault(input.plainGit)
     if (fault) throw new GitRemoteRefusedError(fault)
-    const { url, http } = input.plainGit
+    const { url, http, token } = input.plainGit
     return {
       url,
       env: plainGitRemoteEnvironment({
         allowHttp: http && url.startsWith("http://"),
+        credential: token ? { url, token } : undefined,
         extra: plainGitLimits.config,
       }),
       limits: plainGitLimits,

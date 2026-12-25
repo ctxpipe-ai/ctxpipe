@@ -24,6 +24,8 @@ import {
   NotionSetupDialog,
   PagerdutyConnectionCard,
   PagerdutySetupDialog,
+  GitlabConnectionCard,
+  GitlabSetupDialog,
   PlainConnectionCard,
   PlainSetupDialog,
   SlackConnectionCard,
@@ -199,6 +201,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const pagerduty = setupOf("pagerduty")
   const buildkite = setupOf("buildkite")
   const plain = setupOf("plain")
+  const gitlab = setupOf("gitlab")
 
   // The catalog Fix marks a card for a moment.
   useEffect(() => {
@@ -377,6 +380,19 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                       connectionId: row.id,
                       replaceWebhook: Boolean(options?.replaceWebhook),
                     })
+                  }
+                />
+              )
+            }
+            if (row.type === "gitlab") {
+              return (
+                <GitlabConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connectionId={row.id}
+                  marked={marked}
+                  onOpenSetup={() =>
+                    openSetup({ type: "gitlab", connectionId: row.id })
                   }
                 />
               )
@@ -573,6 +589,17 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         connectionId={buildkite?.connectionId}
         replaceWebhook={Boolean(buildkite?.replaceWebhook)}
         isOpen={buildkite?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+
+      <GitlabSetupDialog
+        key={gitlab?.connectionId ?? "gitlab-setup"}
+        orgSlug={orgSlug}
+        connectionId={gitlab?.connectionId}
+        isOpen={gitlab?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()

@@ -1,0 +1,147 @@
+import { HttpResponse, http } from "msw"
+import { expect, fn, userEvent, waitFor, within } from "storybook/test"
+
+import { gitlabStatusHandler, gitlabStoryStatus } from "@/mocks/gitlab-handlers"
+import { signedInHandlers } from "@/mocks/handlers"
+
+import type { StoryRouteParams } from "../../../../.storybook/decorators/with-story-route"
+import preview from "../../../../.storybook/preview"
+import { GitlabConnectionCard } from "./GitlabConnectionCard"
+
+const orgSlug = "acme"
+const connectionId = "con_story_gitlab"
+const onOpenSetup = fn()
+
+const meta = preview.meta({
+  title: "Components/Connections/GitlabCard",
+  component: GitlabConnectionCard,
+  args: { orgSlug, connectionId, onOpenSetup },
+  beforeEach: ({ msw }) => {
+    msw.use(...signedInHandlers)
+  },
+  render: (args) => (
+    <div className="max-w-xl p-6">
+      <GitlabConnectionCard {...args} />
+    </div>
+  ),
+  parameters: {
+    app: "root",
+    review: { kind: "component" },
+    layout: "fullscreen",
+    storyRoute: { pattern: "orgIndex", orgSlug } satisfies StoryRouteParams,
+  },
+})
+
+/** Opens the card, then presses its action, which must open the setup. */
+async function pressAction(canvasElement: HTMLElement, name: string) {
+  const canvas = within(canvasElement.ownerDocument.body)
+  onOpenSetup.mockClear()
+  await userEvent.click(canvas.getByRole("button", { name: "GitLab" }))
+  const [action] = await canvas.findAllByRole("button", {
+    name: new RegExp(`^${name}`),
+  })
+  if (!action) throw new Error(`No ${name} action`)
+  await userEvent.click(action)
+  await expect(onOpenSetup).toHaveBeenCalledTimes(1)
+}
+
+/**
+ * GitLab connection card on the Connectors page: connected with a webhook,
+ * card open with the last day of the token and the Manage action.
+ */
+export const Connected = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      gitlabStatusHandler(() => gitlabStoryStatus({ webhookConfigured: true })),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body)
+    await canvas.findByText("Connected")
+    await pressAction(canvasElement, "Manage")
+    await waitFor(() =>
+      expect(
+        canvas.getByText("The access token expires on 2027-06-30."),
+      ).toBeVisible(),
+    )
+  },
+})
+
+/**
+ * GitLab connection card on the Connectors page: connected with no webhook, so
+ * the card says that a push starts nothing and offers Add the webhook.
+ */
+export const WebhookMissing = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(gitlabStatusHandler(() => gitlabStoryStatus()))
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body)
+    await canvas.findByText("Connected")
+    await pressAction(canvasElement, "Add the webhook")
+    await waitFor(() =>
+      expect(
+        canvas.getByText(/A push does not start the indexing/),
+      ).toBeVisible(),
+    )
+  },
+})
+
+/**
+ * GitLab connection card on the Connectors page: GitLab refuses the saved
+ * token, so the status is Needs reconnect and the card offers a reconnect.
+ */
+export const Revoked = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(gitlabStatusHandler(() => gitlabStoryStatus({ status: "revoked" })))
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body)
+    await canvas.findByText("Needs reconnect")
+    await pressAction(canvasElement, "Reconnect GitLab")
+    await waitFor(() =>
+      expect(
+        canvas.getByText(/GitLab does not accept the saved token/),
+      ).toBeVisible(),
+    )
+  },
+})
+
+const deleted = fn()
+
+/**
+ * GitLab connection card on the Connectors page: the user removes the
+ * connector through the actions menu and a confirm dialog.
+ */
+export const Remove = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      gitlabStatusHandler(() => gitlabStoryStatus({ webhookConfigured: true })),
+      http.delete(
+        ({ request }) =>
+          new URL(request.url).pathname.endsWith("/api/v1/connectors/gitlab"),
+        ({ request }) => {
+          deleted(new URL(request.url).searchParams.get("connectionId"))
+          return new HttpResponse(null, { status: 204 })
+        },
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    deleted.mockClear()
+    const body = within(canvasElement.ownerDocument.body)
+    await body.findByText("Connected")
+    await userEvent.click(
+      body.getByRole("button", { name: "GitLab connector actions" }),
+    )
+    await userEvent.click(
+      await body.findByRole("menuitem", { name: "Remove connector" }),
+    )
+    const dialog = await body.findByRole("alertdialog")
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Remove connector" }),
+    )
+    await waitFor(() => expect(deleted).toHaveBeenCalledWith(connectionId))
+    await waitFor(() => expect(body.queryByRole("alertdialog")).toBeNull())
+  },
+})

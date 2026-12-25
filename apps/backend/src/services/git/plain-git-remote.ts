@@ -8,21 +8,23 @@ import {
   plainGitRemoteEnvironment as sharedPlainGitRemoteEnvironment,
 } from "../../../../../shared/plain-git.js"
 import {
-  checkPlainGitUrl,
   type PlainGitUrl,
   type PlainGitUrlPolicy,
   type PlainGitUrlRule,
   plainGitDeployment,
+  plainGitFetchTarget,
   plainGitSchemeRule,
   plainGitUrlPolicy,
 } from "../../domain/workspace-sources/providers/git.js"
+import { gitlabReadToken } from "../gitlab/read-token.js"
 import { resolveGitRemoteTip } from "./clone-tree.js"
 
 export { isMetadataAddress, isPublicAddress }
 
 /*
  * The backend side of a plain git source (CTX-815). ctxpipe reads the
- * repository with no credential. Before each read, the host must obey the
+ * repository with no credential, except a gitlab.com repository that a GitLab
+ * connection of the organization can read (ADR-085). Before each read, the host must obey the
  * URL policy of the deployment mode (`plainGitUrlPolicy`). Hosted: the
  * host name must resolve only to public addresses. Self-host: the host
  * must not resolve to a cloud metadata or link-local address. Git then
@@ -61,6 +63,9 @@ export function plainGitRefusalReason(
     ? error.message
     : `${error.message.replace(/\.$/, "")}. ${schemes}`
 }
+
+/** A plain git repository, and the organization that reads it. */
+type PlainGitSource = { orgId: string; url: string }
 
 /** A DNS lookup of all addresses of a host name. */
 type PlainGitLookup = (
@@ -121,7 +126,7 @@ export function plainGitFetchLimits(): PlainGitFetchLimits {
 
 /**
  * Check a plain git URL with every rule of the deployment's policy
- * ({@link plainGitUrlPolicy}): the URL rules of {@link checkPlainGitUrl},
+ * ({@link plainGitUrlPolicy}): the URL rules of `checkPlainGitUrl`,
  * then the DNS rule. Unless the policy allows private hosts, each address
  * of the host must be public. In each mode, no address can be a cloud
  * metadata or link-local address ({@link isMetadataAddress}). Returns the
@@ -132,7 +137,7 @@ export async function resolvePlainGitRemote(
   lookup: PlainGitLookup = network.lookup,
 ): Promise<PlainGitUrl & { addresses: string[] }> {
   const policy = plainGitUrlPolicy(plainGitDeployment())
-  const checked = checkPlainGitUrl(raw, policy)
+  const checked = plainGitFetchTarget(raw, policy)
   if (!checked.ok) throw new PlainGitUrlError(checked.rule, checked.reason)
   // An IP host (self-host only) is its own address: no DNS lookup.
   const literal = ipLiteral(checked.host)
@@ -167,22 +172,24 @@ export async function resolvePlainGitRemote(
 /**
  * {@link resolvePlainGitRemote} in the form that codesearch takes in an
  * index request: the checked URL, and whether the deployment mode allows
- * `http://`. Codesearch reads a repository that has no GitHub token only
- * through it.
+ * `http://`, and the GitLab token of the organization that reads it, if any.
+ * Codesearch reads a repository that has no GitHub token only through it.
  */
 export async function checkedPlainGitRemote(
-  raw: string,
+  source: PlainGitSource,
 ): Promise<CheckedPlainGitRemote> {
-  const remote = await resolvePlainGitRemote(raw)
+  const remote = await resolvePlainGitRemote(source.url)
+  const token = await gitlabReadToken({ orgId: source.orgId, url: remote.url })
   return {
     url: remote.url,
     http: plainGitUrlPolicy(plainGitDeployment()).http,
+    ...(token ? { token } : {}),
   }
 }
 
 /**
  * The full git environment of one read of the checked plain git URL `url`
- * (the shared `plainGitRemoteEnvironment`): no credential and no prompt,
+ * (the shared `plainGitRemoteEnvironment`): no prompt, no credential but `token`,
  * HTTPS only (also `http` for an `http://` URL when the policy of the
  * deployment mode allows it: self-host only), no redirect, no system or
  * global git config, a low-speed limit, and only a short list of the
@@ -193,8 +200,10 @@ export async function checkedPlainGitRemote(
 export function plainGitRemoteEnvironment(
   url: string,
   extra: ReadonlyArray<readonly [string, string]> = [],
+  token?: string,
 ): Record<string, string> {
   return sharedPlainGitRemoteEnvironment({
+    credential: token ? { url, token } : undefined,
     allowHttp:
       url.startsWith("http://") && plainGitUrlPolicy(plainGitDeployment()).http,
     extra,
@@ -203,20 +212,18 @@ export function plainGitRemoteEnvironment(
 
 /** {@link resolvePlainGitRemote}, then its git environment. */
 export async function plainGitRemote(
-  raw: string,
+  source: PlainGitSource,
 ): Promise<{ url: string; env: Record<string, string> }> {
   const { gitConfig } = network
-  const remote = await resolvePlainGitRemote(raw)
-  return {
-    url: remote.url,
-    env: plainGitRemoteEnvironment(remote.url, gitConfig),
-  }
+  const { url } = await resolvePlainGitRemote(source.url)
+  const token = await gitlabReadToken({ orgId: source.orgId, url })
+  return { url, env: plainGitRemoteEnvironment(url, gitConfig, token) }
 }
 
 /** The default-branch tip of a plain git repository, or null. */
 export async function resolvePlainGitTip(
-  raw: string,
+  source: PlainGitSource,
 ): Promise<{ sha: string; branch: string } | null> {
-  const remote = await plainGitRemote(raw)
+  const remote = await plainGitRemote(source)
   return resolveGitRemoteTip({ url: remote.url, env: remote.env })
 }

@@ -16,7 +16,7 @@ The Connectors page shows each connection as a tile. Each provider card (`Github
 
 ## Setup dialogs (`ConnectorSetupFrame`)
 
-Every connector setup dialog (Linear, Notion, Confluence, Slack, PagerDuty, Buildkite, Plain) renders its content in `ConnectorSetupFrame`, in a `Modal` with `flex flex-col`.
+Every connector setup dialog (Linear, Notion, Confluence, Slack, PagerDuty, Buildkite, Plain, GitLab) renders its content in `ConnectorSetupFrame`, in a `Modal` with `flex flex-col`.
 
 - **Zones:** a header with the `ctx-node` mark, a body, and a footer with the one Close button at the bottom right. There is no other close control.
 - **Fit:** the dialog is never taller than the viewport. The header and the footer stay in view, and only the body scrolls.

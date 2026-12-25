@@ -1,0 +1,228 @@
+import { HttpResponse, http } from "msw"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+
+import { useMswServer } from "../../../test/msw.js"
+import { parseEnv } from "../../config/env.js"
+import { initDb } from "../../db/client.js"
+import { runVaultName } from "../../domain/workspaces/agent-vault.js"
+import { refreshIngestSandboxEgress } from "../../domain/workspaces/ingest-sandbox-egress.js"
+import {
+  getGitlabConnectionConfig,
+  saveGitlabConnection,
+} from "../../models/gitlab-connector.js"
+import { sandboxGitTokenStore } from "../../models/sandbox-git-tokens.js"
+import { agentVaultServices } from "../../test/agent-vault-services.js"
+import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
+import {
+  checkedPlainGitRemote,
+  usePlainGitNetwork,
+} from "../git/plain-git-remote.js"
+import { gitlabReadToken } from "./read-token.js"
+
+/*
+ * One organization never reads with the GitLab token of another one
+ * (ADR-085): two organizations with a connection each, and one with none, on
+ * a real Postgres with row-level security.
+ */
+
+/** The projects that GitLab lets each token read. */
+const readable: Record<string, string[]> = {
+  "glpat-alpha": ["acme/web", "shared/lib"],
+  "glpat-alpha-two": ["acme/tools/cli"],
+  "glpat-beta": ["globex/api", "shared/lib"],
+}
+/** Each token that GitLab received. */
+const received: string[] = []
+const vaultAddress = "http://agent-vault-gitlab.test"
+const vault = agentVaultServices(vaultAddress)
+useMswServer(
+  ...vault.handlers,
+  http.get(
+    "https://gitlab.com/api/v4/projects/:path/repository/branches",
+    ({ request, params }) => {
+      const token = (request.headers.get("authorization") ?? "").replace(
+        "Bearer ",
+        "",
+      )
+      received.push(token)
+      if (!readable[token])
+        return HttpResponse.json({ message: "401" }, { status: 401 })
+      return readable[token].includes(String(params.path))
+        ? HttpResponse.json([{ name: "main" }])
+        : HttpResponse.json({ message: "404" }, { status: 404 })
+    },
+  ),
+)
+
+type Org = Awaited<ReturnType<typeof seedSourcesOrg>>
+let alpha: Org
+let beta: Org
+let none: Org
+let revoked: Org
+let restoreNetwork: () => void
+
+const connect = (org: Org, accessToken: string) =>
+  saveGitlabConnection({
+    orgId: org.orgId,
+    env: parseEnv(process.env),
+    accessToken,
+    tokenName: "ctxpipe",
+    tokenExpiresAt: null,
+  })
+
+beforeAll(async () => {
+  restoreNetwork = usePlainGitNetwork({
+    lookup: async () => [{ address: "172.65.251.78" }],
+  })
+  alpha = await seedSourcesOrg("gitlab_alpha")
+  beta = await seedSourcesOrg("gitlab_beta")
+  none = await seedSourcesOrg("gitlab_none")
+  revoked = await seedSourcesOrg("gitlab_revoked")
+  await connect(alpha, "glpat-alpha")
+  await connect(alpha, "glpat-alpha-two")
+  await connect(beta, "glpat-beta")
+})
+beforeEach(() => {
+  received.length = 0
+})
+afterAll(async () => {
+  restoreNetwork?.()
+  for (const org of [alpha, beta, none, revoked]) {
+    // A cleanup closes the pool, so open it again for the next one.
+    initDb(process.env.DATABASE_URL ?? "")
+    await org?.cleanup()
+  }
+})
+
+describe("gitlabReadToken", () => {
+  it("gives each organization only its own token for the same repository", async () => {
+    const url = "https://gitlab.com/shared/lib.git"
+    expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBe(
+      "glpat-alpha",
+    )
+    expect(received).toEqual(["glpat-alpha"])
+    received.length = 0
+    expect(await gitlabReadToken({ orgId: beta.orgId, url })).toBe("glpat-beta")
+    expect(received).toEqual(["glpat-beta"])
+  })
+
+  it("gives no token for a private repository of another organization, or without a connection", async () => {
+    const url = "https://gitlab.com/globex/api.git"
+    expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBeUndefined()
+    // GitLab never got the token that could read it.
+    expect(received).toEqual(["glpat-alpha", "glpat-alpha-two"])
+    received.length = 0
+    expect(await gitlabReadToken({ orgId: none.orgId, url })).toBeUndefined()
+    expect(received).toEqual([])
+  })
+
+  it("selects the connection whose token reads the project", async () => {
+    expect(
+      await gitlabReadToken({
+        orgId: alpha.orgId,
+        url: "https://gitlab.com/acme/tools/cli.git",
+      }),
+    ).toBe("glpat-alpha-two")
+  })
+
+  it.each([
+    "http://gitlab.com/acme/web.git",
+    "https://gitlab.com:8443/acme/web.git",
+    "https://gitlab.com.example.org/acme/web.git",
+    "https://git.example.org/acme/web.git",
+  ])("sends no token for %s", async (url) => {
+    expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBeUndefined()
+    expect(received).toEqual([])
+  })
+
+  it("marks a connection revoked when GitLab refuses its token, and uses it no more", async () => {
+    const id = (await connect(revoked, "glpat-expired")) ?? ""
+    const read = () =>
+      gitlabReadToken({
+        orgId: revoked.orgId,
+        url: "https://gitlab.com/acme/web.git",
+      })
+    expect(await read()).toBeUndefined()
+    expect(await getGitlabConnectionConfig(revoked.orgId, id)).toMatchObject({
+      status: "revoked",
+    })
+    expect(await read()).toBeUndefined()
+    expect(received).toEqual(["glpat-expired"])
+  })
+})
+
+describe("the readers of a plain git source", () => {
+  it("gives codesearch the token of the organization, and the URL with .git", async () => {
+    const url = "https://gitlab.com/shared/lib"
+    expect(await checkedPlainGitRemote({ orgId: beta.orgId, url })).toEqual({
+      url: `${url}.git`,
+      http: expect.any(Boolean),
+      token: "glpat-beta",
+    })
+    expect(await checkedPlainGitRemote({ orgId: none.orgId, url })).toEqual({
+      url: `${url}.git`,
+      http: expect.any(Boolean),
+    })
+  })
+
+  it("puts the token in the vault of the shard only while the shard fetches its source, and records no run token", async () => {
+    const refresh = async (org: Org, fetchSource: boolean) => {
+      const runKey = `ingest:${crypto.randomUUID()}:0`
+      await refreshIngestSandboxEgress({
+        orgId: org.orgId,
+        runId: "run_gitlab",
+        shard: 0,
+        runKey,
+        fetchSource,
+        access: { address: vaultAddress, ownerPassword: async () => "owner" },
+        egress: {
+          repositories: [
+            { kind: "git", host: "gitlab.com", path: "/shared/lib.git" },
+          ],
+          modelProxyUrl: "https://app.example.test/acme/openai/v1",
+          capability: "cap",
+          bridge: { url: "https://app.example.test/bridge", token: "b" },
+        },
+      })
+      const name = runVaultName(runKey)
+      return {
+        gitlabHosts: vault.writes
+          .filter((write) => write.vault === name)
+          .flatMap((write) => write.hosts)
+          .filter((host) => host.startsWith("gitlab.com")),
+        gitCredentials: (vault.credentials.get(name) ?? []).filter((value) =>
+          value.startsWith("Basic "),
+        ),
+      }
+    }
+    const basic = (token: string) =>
+      `Basic ${Buffer.from(`oauth2:${token}`).toString("base64")}`
+
+    for (const [org, token] of [
+      [alpha, "glpat-alpha"],
+      [beta, "glpat-beta"],
+    ] as const) {
+      expect(await refresh(org, true)).toEqual({
+        gitlabHosts: [
+          "gitlab.com:443/shared/lib.git/info/refs",
+          "gitlab.com:443/shared/lib.git/git-upload-pack",
+        ],
+        gitCredentials: [basic(token), basic(token)],
+      })
+      // The step of an agent: no rule for GitLab, and no token.
+      received.length = 0
+      expect(await refresh(org, false)).toEqual({
+        gitlabHosts: [],
+        gitCredentials: [],
+      })
+      expect(received).toEqual([])
+      // The sweep of the run tokens must not send it to GitHub.
+      expect(
+        await sandboxGitTokenStore(org.orgId, parseEnv(process.env)).list(
+          "ingest:",
+        ),
+      ).toEqual([])
+    }
+    expect((await refresh(none, true)).gitCredentials).toEqual([])
+  })
+})

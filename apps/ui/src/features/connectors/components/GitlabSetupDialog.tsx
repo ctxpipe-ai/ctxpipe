@@ -1,0 +1,317 @@
+"use client"
+
+import { IconBrandGitlab } from "@tabler/icons-react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
+
+import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
+import { ExternalLink } from "@/components/ui/ExternalLink"
+import { InlineAlert } from "@/components/ui/InlineAlert"
+import { InlineLoader } from "@/components/ui/InlineLoader"
+import { Modal } from "@/components/ui/Modal"
+import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
+import { retryQuery } from "@/lib/api-result"
+
+import {
+  addGitlabSigningToken,
+  connectGitlab,
+  fetchGitlabConnectorStatus,
+  gitlabConnectorKeys,
+} from "../queries/gitlab-connector"
+import { orgConnectionsKeys } from "../queries/org-connections"
+import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
+import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
+import { SetupInstructions } from "./SetupInstructions"
+
+const STEPS = [
+  { id: "connect", label: "Connect GitLab" },
+  { id: "webhook", label: "Add the webhook" },
+  { id: "repositories", label: "Add repositories" },
+] as const
+
+type GitlabSetupDialogProps = {
+  orgSlug: string
+  connectionId?: string
+  isOpen: boolean
+  onOpenChange: (open: boolean) => void
+  onConnectionIdChange: (connectionId: string) => void
+}
+
+/**
+ * Connect GitLab with an access token, add the webhook, then add repositories
+ * in a Workspace (ADR-085). The connection holds auth only; each Workspace
+ * names its repositories in its sources.
+ */
+export function GitlabSetupDialog({
+  orgSlug,
+  connectionId,
+  isOpen,
+  onOpenChange,
+  onConnectionIdChange,
+}: GitlabSetupDialogProps) {
+  const queryClient = useQueryClient()
+  const [addingWebhook, setAddingWebhook] = useState(false)
+  const statusQuery = useQuery({
+    queryKey: gitlabConnectorKeys.status(orgSlug, connectionId ?? ""),
+    queryFn: () => fetchGitlabConnectorStatus(orgSlug, connectionId ?? ""),
+    enabled: isOpen && Boolean(connectionId),
+    retry: retryQuery,
+  })
+  const status = statusQuery.data
+  const step =
+    status?.status !== "installed"
+      ? "connect"
+      : !status.webhookConfigured || addingWebhook
+        ? "webhook"
+        : "repositories"
+
+  const body = (() => {
+    if (connectionId && statusQuery.isPending) {
+      return <InlineLoader label="Loading the GitLab connector" />
+    }
+    if (connectionId && (statusQuery.isError || !status)) {
+      return (
+        <div className="space-y-related">
+          <InlineAlert variant="error">
+            Could not load the GitLab connector.
+          </InlineAlert>
+          <Button
+            variant="secondary"
+            className="rounded-md"
+            onPress={() => void statusQuery.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      )
+    }
+    if (step === "connect" || !connectionId || !status) {
+      return (
+        <ConnectStep
+          orgSlug={orgSlug}
+          connectionId={connectionId}
+          onConnected={async (nextConnectionId) => {
+            onConnectionIdChange(nextConnectionId)
+            await Promise.all([
+              queryClient.invalidateQueries({
+                queryKey: gitlabConnectorKeys.status(orgSlug, nextConnectionId),
+              }),
+              queryClient.invalidateQueries({
+                queryKey: orgConnectionsKeys.list(orgSlug),
+              }),
+            ])
+          }}
+        />
+      )
+    }
+    if (step === "webhook") {
+      return (
+        <WebhookStep
+          orgSlug={orgSlug}
+          connectionId={connectionId}
+          webhookUrl={status.webhookUrl}
+          onSaved={() => setAddingWebhook(false)}
+        />
+      )
+    }
+    return (
+      <div className="space-y-related">
+        <TitleBlock
+          size="step"
+          title="Add repositories"
+          description="ctxpipe can now read the private repositories that the token can read. A push to the default branch starts the indexing."
+        />
+        <SetupInstructions>
+          <li>In a Workspace, open the Settings tab.</li>
+          <li>Under Sources, select Add repositories, then Paste URL.</li>
+          <li>
+            Paste the HTTPS clone URL of the project, and merge the pull request
+            that ctxpipe opens.
+          </li>
+        </SetupInstructions>
+        <Button
+          variant="secondary"
+          className="rounded-md"
+          onPress={() => setAddingWebhook(true)}
+        >
+          Add another webhook
+        </Button>
+      </div>
+    )
+  })()
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onOpenChange={onOpenChange}
+      isDismissable
+      className="flex max-w-[min(92vw,720px)] flex-col"
+    >
+      <ConnectorSetupFrame
+        icon={<IconBrandGitlab className="size-5 text-foreground" />}
+        title="Set up GitLab connector"
+        description="Connect GitLab, then add private repositories to your Workspaces."
+        onClose={() => onOpenChange(false)}
+      >
+        <ConnectorSetupStepper
+          steps={STEPS}
+          currentIndex={STEPS.findIndex((candidate) => candidate.id === step)}
+        />
+        {body}
+      </ConnectorSetupFrame>
+    </Modal>
+  )
+}
+
+/** Paste the access token. With a connection, its saved token is refused. */
+function ConnectStep(props: {
+  orgSlug: string
+  connectionId?: string
+  onConnected: (connectionId: string) => Promise<void>
+}) {
+  const [accessToken, setAccessToken] = useState("")
+  const connect = useMutation({
+    mutationFn: () =>
+      connectGitlab(props.orgSlug, {
+        accessToken: accessToken.trim(),
+        ...(props.connectionId ? { connectionId: props.connectionId } : {}),
+      }),
+    onSuccess: async ({ connectionId }) => {
+      setAccessToken("")
+      await props.onConnected(connectionId)
+    },
+  })
+
+  return (
+    <div className="space-y-related">
+      <TitleBlock
+        size="step"
+        title="Connect GitLab"
+        description={
+          <>
+            Create an{" "}
+            <ExternalLink href="https://docs.gitlab.com/security/tokens/">
+              access token
+            </ExternalLink>{" "}
+            on gitlab.com with only the{" "}
+            <code className="font-mono text-xs text-foreground">read_api</code>{" "}
+            and{" "}
+            <code className="font-mono text-xs text-foreground">
+              read_repository
+            </code>{" "}
+            scopes and the Reporter role. Use a group access token, or the token
+            of a bot user. ctxpipe only reads with the token, and keeps it
+            encrypted.
+          </>
+        }
+      />
+      {props.connectionId ? (
+        <InlineAlert variant="warning">
+          GitLab does not accept the saved token. Paste a new one.
+        </InlineAlert>
+      ) : null}
+      <TextField
+        label="Access token"
+        type="password"
+        value={accessToken}
+        onChange={setAccessToken}
+        autoComplete="off"
+      />
+      {connect.isError ? (
+        <InlineAlert variant="error">{connect.error.message}</InlineAlert>
+      ) : null}
+      <Button
+        variant="primary"
+        className="rounded-md"
+        isDisabled={!accessToken.trim()}
+        isPending={connect.isPending}
+        onPress={() => connect.mutate()}
+      >
+        Connect GitLab
+      </Button>
+    </div>
+  )
+}
+
+function WebhookStep(props: {
+  orgSlug: string
+  connectionId: string
+  webhookUrl: string
+  onSaved: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [signingToken, setSigningToken] = useState("")
+  const save = useMutation({
+    mutationFn: () =>
+      addGitlabSigningToken(props.orgSlug, {
+        connectionId: props.connectionId,
+        signingToken: signingToken.trim(),
+      }),
+    onSuccess: async () => {
+      setSigningToken("")
+      props.onSaved()
+      await queryClient.invalidateQueries({
+        queryKey: gitlabConnectorKeys.status(props.orgSlug, props.connectionId),
+      })
+    },
+  })
+
+  return (
+    <div className="space-y-related">
+      <TitleBlock
+        size="step"
+        title="Add the GitLab webhook"
+        description="With the webhook, ctxpipe indexes a repository after each push. To add it later, close this dialog: the connector card shows Add the webhook."
+      />
+      <SetupInstructions>
+        <li>
+          In GitLab, open Settings, then Webhooks, of your group. Without group
+          webhooks (Premium and Ultimate), add one webhook in each project.
+        </li>
+        <li className="space-y-pair">
+          <p className="type-body">
+            <strong className="font-medium text-foreground">URL</strong>: paste
+            this URL.
+          </p>
+          <CopyableBlock
+            value={props.webhookUrl}
+            wrap
+            copyAriaLabel="Copy webhook URL"
+            copiedAriaLabel="Webhook URL copied"
+          />
+        </li>
+        <li>
+          <strong className="font-medium text-foreground">Signing token</strong>
+          : select Generate signing token, and copy it. GitLab shows it one
+          time.
+        </li>
+        <li>
+          <strong className="font-medium text-foreground">Trigger</strong>:
+          select only Push events. Then save the webhook.
+        </li>
+      </SetupInstructions>
+      <TextField
+        label="Signing token"
+        description="It starts with whsec_."
+        type="password"
+        value={signingToken}
+        onChange={setSigningToken}
+        autoComplete="off"
+      />
+      {save.isError ? (
+        <InlineAlert variant="error">{save.error.message}</InlineAlert>
+      ) : null}
+      <Button
+        variant="primary"
+        className="rounded-md"
+        isDisabled={!signingToken.trim()}
+        isPending={save.isPending}
+        onPress={() => save.mutate()}
+      >
+        Save signing token
+      </Button>
+    </div>
+  )
+}

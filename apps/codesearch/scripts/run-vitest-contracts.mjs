@@ -74,6 +74,7 @@ try {
     "src/domain/sandbox/volumeLock.test.ts",
     "src/domain/indexing/phases.credentials.test.ts",
     "src/domain/indexing/phases.plainGit.test.ts",
+    "src/domain/indexing/phases.gitlabToken.test.ts",
     "src/domain/indexing/phases.worktrees.test.ts",
     "src/domain/indexing/phases.brokerGit.test.ts",
     "src/domain/indexing/phases.shardStore.test.ts",

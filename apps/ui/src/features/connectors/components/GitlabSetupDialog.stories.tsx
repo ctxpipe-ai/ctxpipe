@@ -1,0 +1,199 @@
+import { HttpResponse, http } from "msw"
+import { useState } from "react"
+import { expect, userEvent, waitFor, within } from "storybook/test"
+
+import { gitlabStatusHandler, gitlabStoryStatus } from "@/mocks/gitlab-handlers"
+import { signedInHandlers } from "@/mocks/handlers"
+
+import type { StoryRouteParams } from "../../../../.storybook/decorators/with-story-route"
+import preview from "../../../../.storybook/preview"
+import { GitlabSetupDialog } from "./GitlabSetupDialog"
+
+const orgSlug = "acme"
+const connectionId = "con_story_gitlab"
+
+/** The dialog with its connection id in state, as the Connectors page holds it. */
+function Dialog(props: { connectionId?: string }) {
+  const [id, setId] = useState(props.connectionId)
+  return (
+    <GitlabSetupDialog
+      orgSlug={orgSlug}
+      connectionId={id}
+      isOpen
+      onOpenChange={() => {}}
+      onConnectionIdChange={setId}
+    />
+  )
+}
+
+const meta = preview.meta({
+  title: "Components/Connections/GitlabSetupDialog",
+  component: Dialog,
+  beforeEach: ({ msw }) => {
+    msw.use(...signedInHandlers)
+  },
+  parameters: {
+    app: "root",
+    layout: "fullscreen",
+    storyRoute: { pattern: "orgIndex", orgSlug } satisfies StoryRouteParams,
+    review: { kind: "component" },
+  },
+  args: {},
+})
+
+const calls: { path: string; body: unknown }[] = []
+const recordPost = (path: string, response: () => Response) =>
+  http.post(
+    ({ request }) => new URL(request.url).pathname.endsWith(path),
+    async ({ request }) => {
+      calls.push({
+        path: new URL(request.url).pathname,
+        body: await request.json(),
+      })
+      return response()
+    },
+  )
+
+/** The step heading, after the modal fades in. */
+async function stepHeading(canvasElement: HTMLElement, name: string) {
+  const body = within(canvasElement.ownerDocument.body)
+  const heading = await body.findByRole("heading", { name })
+  await waitFor(() => expect(heading).toBeVisible())
+  return body
+}
+
+/**
+ * GitLab setup dialog, which connects gitlab.com to ctxpipe: the user pastes
+ * an access token and moves on to the webhook step.
+ */
+export const ConnectWithToken = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      recordPost("/api/v1/connectors/gitlab", () =>
+        HttpResponse.json({ connectionId }),
+      ),
+      gitlabStatusHandler(() => gitlabStoryStatus()),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    calls.length = 0
+    const body = await stepHeading(canvasElement, "Connect GitLab")
+    const connect = body.getByRole("button", { name: "Connect GitLab" })
+    await expect(connect).toBeDisabled()
+    // Only the two read scopes.
+    await expect(body.getByText("read_api")).toBeVisible()
+    await expect(body.getByText("read_repository")).toBeVisible()
+    await userEvent.type(body.getByLabelText("Access token"), "glpat-fixture")
+    await userEvent.click(connect)
+    await stepHeading(canvasElement, "Add the GitLab webhook")
+    await expect(body.getByText(gitlabStoryStatus().webhookUrl)).toBeVisible()
+    await expect(calls).toEqual([
+      {
+        path: `/${orgSlug}/api/v1/connectors/gitlab`,
+        body: { accessToken: "glpat-fixture" },
+      },
+    ])
+  },
+})
+
+/**
+ * GitLab setup dialog at the Connect GitLab step: GitLab accepted the token,
+ * and ctxpipe refused it because it can write.
+ */
+export const TokenRefused = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      recordPost("/api/v1/connectors/gitlab", () =>
+        HttpResponse.json(
+          { error: "Remove these scopes from the token: api." },
+          { status: 400 },
+        ),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const body = await stepHeading(canvasElement, "Connect GitLab")
+    await userEvent.type(body.getByLabelText("Access token"), "glpat-bad")
+    await userEvent.click(body.getByRole("button", { name: "Connect GitLab" }))
+    await waitFor(() =>
+      expect(
+        body.getByText("Remove these scopes from the token: api."),
+      ).toBeVisible(),
+    )
+  },
+})
+
+/**
+ * GitLab setup dialog after the webhook step: the user saves the signing
+ * token, reads how to add repositories, and can add the webhook of one more
+ * project.
+ */
+export const SaveSigningToken = meta.story({
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    let webhookConfigured = false
+    msw.use(
+      gitlabStatusHandler(() => gitlabStoryStatus({ webhookConfigured })),
+      recordPost("/api/v1/connectors/gitlab/signing-tokens", () => {
+        webhookConfigured = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    calls.length = 0
+    const body = await stepHeading(canvasElement, "Add the GitLab webhook")
+    await userEvent.type(body.getByLabelText("Signing token"), "whsec_fixture")
+    await userEvent.click(
+      body.getByRole("button", { name: "Save signing token" }),
+    )
+    await stepHeading(canvasElement, "Add repositories")
+    await expect(calls).toEqual([
+      {
+        path: `/${orgSlug}/api/v1/connectors/gitlab/signing-tokens`,
+        body: { connectionId, signingToken: "whsec_fixture" },
+      },
+    ])
+    await userEvent.click(
+      body.getByRole("button", { name: "Add another webhook" }),
+    )
+    await stepHeading(canvasElement, "Add the GitLab webhook")
+    await expect(body.getByLabelText("Signing token")).toHaveValue("")
+  },
+})
+
+/**
+ * GitLab setup dialog of a revoked connection: GitLab refuses the saved token,
+ * and the user pastes a new one for the same connection.
+ */
+export const Reconnect = meta.story({
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    let status: "installed" | "revoked" = "revoked"
+    msw.use(
+      gitlabStatusHandler(() =>
+        gitlabStoryStatus({ status, webhookConfigured: true }),
+      ),
+      recordPost("/api/v1/connectors/gitlab", () => {
+        status = "installed"
+        return HttpResponse.json({ connectionId })
+      }),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    calls.length = 0
+    const body = await stepHeading(canvasElement, "Connect GitLab")
+    await expect(
+      body.getByText(/GitLab does not accept the saved token/),
+    ).toBeVisible()
+    await userEvent.type(body.getByLabelText("Access token"), "glpat-new")
+    await userEvent.click(body.getByRole("button", { name: "Connect GitLab" }))
+    await stepHeading(canvasElement, "Add repositories")
+    await expect(calls).toEqual([
+      {
+        path: `/${orgSlug}/api/v1/connectors/gitlab`,
+        body: { accessToken: "glpat-new", connectionId },
+      },
+    ])
+  },
+})

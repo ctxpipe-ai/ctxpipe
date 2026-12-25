@@ -1,0 +1,132 @@
+---
+title: GitLab connector
+description: Connect gitlab.com with an access token, so that ctxpipe can read the private repositories that you link to a Workspace.
+---
+
+The **GitLab connector** lets ctxpipe read private repositories on gitlab.com.
+You link each repository to a [Workspace](/docs/workspaces) with a source file.
+ctxpipe then indexes its code and docs, as for a repository on GitHub.
+
+ctxpipe only reads from GitLab. It does not push, comment, or change a project.
+The repository of a Workspace itself must be on GitHub.
+
+<Callout type="info" title="Coming soon">
+The connector is not in the connector catalog yet. This page describes how it
+works.
+</Callout>
+
+## What ctxpipe reads
+
+- The code and docs of each repository that you link: its default branch, or the
+  commit that the source file pins.
+- The names of the token's scopes, its name, and its last day.
+
+ctxpipe does not read merge requests, issues, epics, job logs, or snippets. A
+self-managed GitLab server works only for a repository that needs no credential.
+See [Plain git repositories](/docs/workspaces/linked-repositories#plain-git-repositories).
+
+## Select a token
+
+The token needs the scopes `read_api` and `read_repository`, and no other scope.
+ctxpipe refuses a token that has more scopes. The user of the token needs the
+**Reporter** role, or a higher role, in each project that ctxpipe reads.
+
+| Token | Plan on gitlab.com | What it reads |
+| --- | --- | --- |
+| [Group access token](https://docs.gitlab.com/user/group/settings/group_access_tokens/) (recommended) | Premium or Ultimate | Each project of the group and its subgroups |
+| [Project access token](https://docs.gitlab.com/user/project/settings/project_access_tokens/) | Premium or Ultimate | One project |
+| [Personal access token](https://docs.gitlab.com/user/profile/personal_access_tokens/) | Each plan | Each project that its user can read |
+
+A personal access token stops when its user leaves, and it reads all the projects
+of that user. If you need one, make a GitLab user only for ctxpipe, add it to your
+group with the Reporter role, and make the token as that user.
+
+By default, a token of GitLab stops after 365 days or less. The connector card
+shows the last day.
+
+## Setup flow
+
+You must be an owner or an admin of the ctxpipe organization.
+
+<Steps>
+  <Step>
+    ### Connect GitLab
+
+    Open **Connectors**, select **Add connection**, then select **Connect** on
+    the **GitLab** row. Paste the token. ctxpipe checks the token with GitLab
+    before it saves it. ctxpipe keeps the token encrypted and never shows it
+    again.
+
+    To read projects of groups that no single token can read, add one connection
+    for each token. For each repository, ctxpipe uses the token that can read it.
+  </Step>
+
+  <Step>
+    ### Add the webhook
+
+    The webhook tells ctxpipe about a push. In GitLab, open **Settings →
+    Webhooks** of the group. Group webhooks need Premium or Ultimate. Without
+    them, add one webhook in each project.
+
+    1. **URL:** paste the URL that the setup shows.
+    2. **Signing token:** select **Generate signing token**, and copy it. GitLab
+       shows it one time. ctxpipe refuses a webhook with only a secret token.
+    3. **Trigger:** select only **Push events**. Then save the webhook.
+    4. Paste the signing token into the setup.
+
+    Each webhook has its own signing token. For the webhook of one more project,
+    select **Manage** on the connector card, then **Add another webhook**. ctxpipe
+    keeps the newest 50 signing tokens of a connection.
+  </Step>
+
+  <Step>
+    ### Add repositories
+
+    In the Workspace, open the **Settings** tab. Under **Sources**, choose **Add
+    repositories**, then **Paste URL**. Paste the HTTPS clone URL of the project,
+    for example `https://gitlab.com/acme/platform/web.git`. Then merge the pull
+    request that ctxpipe opens.
+
+    The pull request adds a source file under `sources/git/`:
+
+    ```markdown
+    ---
+    provider: git
+    url: https://gitlab.com/acme/platform/web.git
+    ---
+    ```
+
+    The file holds no token and no connection.
+  </Step>
+</Steps>
+
+## How content stays current
+
+After a push to the default branch, ctxpipe indexes the repository again.
+Without the webhook, ctxpipe indexes it only when you link it or start the
+indexing yourself.
+
+GitLab sends no push event when one push changes more than three branches or
+tags. Then start the indexing yourself, or push again.
+
+## How ctxpipe protects the token
+
+- Only the connections of your organization give a token for your repositories.
+- ctxpipe sends the token only to `gitlab.com`, over HTTPS.
+- The token never enters a sandbox. A proxy outside the sandbox adds it to the
+  git requests of the one repository, only while the sandbox clones it, before a
+  model runs.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| **Needs reconnect** on the card | The token expired, or someone revoked it. Make a new token and select **Reconnect GitLab**. The repositories, the sources, and the webhooks stay. ctxpipe then reads the failed repositories again. |
+| "ctxpipe has no access to this GitLab repository" | Give the user of the token the Reporter role in the project. If a group token cannot read the project, add a connection with a token that can. |
+| A push does not start the indexing | In GitLab, open the webhook and read **Recent events**. A `401` means that the setup does not have the signing token of this webhook. GitLab turns off a webhook that fails four times in a row. |
+
+To remove the connection, open the menu of the connector card. Then delete the
+webhook and the access token in GitLab. The Workspaces keep their source files,
+and ctxpipe can read only the public repositories.
+
+On your own deployment, see [Self-host GitLab](/docs/self-hosting/gitlab).
