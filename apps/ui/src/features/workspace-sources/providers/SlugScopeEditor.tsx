@@ -30,10 +30,10 @@ type SlugScopeEditorProps<Key extends string> = Pick<
   /** The scope schema, and its one key: the list of slugs. */
   schema: z.ZodType<Record<Key, string[]>>
   scopeKey: Key
-  query: UseQueryResult<{
-    items: Array<{ slug: string; name: string }>
-    truncated: boolean
-  }>
+  query: UseQueryResult<
+    { items: Array<{ slug: string; name: string }>; truncated: boolean },
+    unknown
+  >
 }
 
 /**
