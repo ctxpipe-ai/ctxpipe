@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { stringify } from "yaml"
 
+import { withoutOwnSentryId } from "../domain/workspaces/mirror-units.js"
 import { sentryProjectFiles } from "../services/sentry/converter.js"
 import { shopIssue as issue, SHOP_SOURCE_PATH } from "../test/github-issue.js"
 import { parseKnowledgeFile, workspaceBlobPath } from "./parse-file.js"
@@ -460,7 +461,7 @@ describe("Sentry issue files (CTX-2291)", () => {
       {
         id: "4501",
         shortId: "WEB-APP-12",
-        title: "TypeError: cart is undefined, see ENG-7",
+        title: "TypeError: cart is undefined, see ENG-7 and APP-123",
         culprit: null,
         url: "https://acme.sentry.io/issues/4501/",
         level: "error",
@@ -496,9 +497,18 @@ describe("Sentry issue files (CTX-2291)", () => {
     expect(keys).toEqual(["iss:sentry:acme/4501", "iss:sentry:acme/WEB-APP-12"])
     const linked = links.map((link) => link.key)
     expect(linked).toContain("ghn:acme/shop#17")
-    // `APP-12` in the short id is no Linear issue. `ENG-7` in the title is.
+    // `APP-12` in the short id is no Linear issue. `ENG-7` and `APP-123` in
+    // the title are.
     expect(linked.filter((key) => key.startsWith("iss:linear:"))).toEqual([
       expect.stringContaining("ENG-7"),
+      expect.stringContaining("APP-123"),
     ])
+  })
+
+  it("keeps a longer Linear identifier that starts with the short id", () => {
+    const path = "sentry/projects/shop/issues/SHOP-12.md"
+    expect(withoutOwnSentryId(path, "SHOP-12: see SHOP-123")).toBe(
+      "       : see SHOP-123",
+    )
   })
 })

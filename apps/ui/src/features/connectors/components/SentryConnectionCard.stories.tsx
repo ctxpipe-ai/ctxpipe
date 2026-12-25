@@ -1,9 +1,8 @@
-import { delay, HttpResponse, http } from "msw"
+import { HttpResponse, http } from "msw"
 import type { ReactNode } from "react"
 import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
 import { signedInHandlers } from "@/mocks/handlers"
-import { sentryStatusHandler, sentryStoryStatus } from "@/mocks/sentry-handlers"
 import {
   connectionUsageHandler,
   connectionUsageItem,
@@ -17,12 +16,17 @@ import { SentryConnectionCard } from "./SentryConnectionCard"
 
 const orgSlug = "acme"
 const connectionId = "con_story_sentry"
+const connection = {
+  id: connectionId,
+  displayName: "acme",
+  status: "connected" as const,
+}
 const onOpenSetup = fn()
 
 const meta = preview.meta({
   title: "Components/Connections/SentryCard",
   component: SentryConnectionCard,
-  args: { orgSlug, connectionId, onOpenSetup },
+  args: { orgSlug, connection, onOpenSetup },
   beforeEach: ({ msw }) => {
     msw.use(
       ...signedInHandlers,
@@ -45,11 +49,11 @@ const meta = preview.meta({
 })
 
 const shell = (story: ReactNode) => <div className="max-w-xl p-6">{story}</div>
-const card = () =>
+const card = (status: "connected" | "needs_reconnect" = "connected") =>
   shell(
     <SentryConnectionCard
       orgSlug={orgSlug}
-      connectionId={connectionId}
+      connection={{ ...connection, status }}
       onOpenSetup={onOpenSetup}
     />,
   )
@@ -59,10 +63,7 @@ const card = () =>
  * card has the Manage action.
  */
 export const Connected = meta.story({
-  render: card,
-  beforeEach: ({ msw }) => {
-    msw.use(sentryStatusHandler(sentryStoryStatus()))
-  },
+  render: () => card(),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await waitFor(() =>
@@ -84,10 +85,7 @@ export const Connected = meta.story({
  * connection shows the webhook steps again and replaces the credentials.
  */
 export const OpenAStepAgain = meta.story({
-  render: card,
-  beforeEach: ({ msw }) => {
-    msw.use(sentryStatusHandler(sentryStoryStatus()))
-  },
+  render: () => card(),
   parameters: {
     visual: { skip: "Behavior test: it ends in the same state as Connected." },
   },
@@ -116,16 +114,7 @@ export const OpenAStepAgain = meta.story({
  */
 export const RevokedOpensReconnect = meta.story({
   name: "Revoked, reconnect opens setup",
-  render: card,
-  beforeEach: ({ msw }) => {
-    msw.use(
-      sentryStatusHandler(
-        sentryStoryStatus({
-          status: "revoked",
-        }),
-      ),
-    )
-  },
+  render: () => card("needs_reconnect"),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await waitFor(() =>
@@ -154,10 +143,9 @@ const deleted = fn()
  * connector through the actions menu and a confirm dialog.
  */
 export const Remove = meta.story({
-  render: card,
+  render: () => card(),
   beforeEach: ({ msw }) => {
     msw.use(
-      sentryStatusHandler(sentryStoryStatus()),
       http.delete(
         ({ request }) =>
           new URL(request.url).pathname.endsWith("/api/v1/connectors/sentry"),
@@ -188,27 +176,5 @@ export const Remove = meta.story({
     // When the dialog closes, the focus goes back to the actions button.
     await waitFor(() => expect(body.queryByRole("alertdialog")).toBeNull())
     await waitFor(() => expect(actions).toHaveFocus())
-  },
-})
-
-/**
- * Sentry connection card on the Connectors page: the status request has not
- * returned, so the card is still checking.
- */
-export const Checking = meta.story({
-  render: card,
-  beforeEach: ({ msw }) => {
-    msw.use(
-      http.get(
-        ({ request }) =>
-          new URL(request.url).pathname.endsWith(
-            "/api/v1/connectors/sentry/status",
-          ),
-        async () => {
-          await delay("infinite")
-          return HttpResponse.json({})
-        },
-      ),
-    )
   },
 })

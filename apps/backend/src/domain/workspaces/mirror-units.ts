@@ -182,11 +182,16 @@ export function confluencePageIdOfPath(path: string): string | null {
 /**
  * The text of a file without its own Sentry short id. The id `SHOP-12` of a
  * Sentry issue looks like a Linear identifier, and `WEB-APP-12` holds one, but
- * neither names a Linear issue. Spaces keep the positions in the text.
+ * neither names a Linear issue. A longer identifier, such as `SHOP-123`, stays.
+ * Spaces keep the positions in the text.
  */
 export function withoutOwnSentryId(path: string, text: string): string {
   const id = /^sentry\/projects\/[^/]+\/issues\/([^/]+)\.md$/.exec(path)?.[1]
-  return id ? text.replaceAll(id, " ".repeat(id.length)) : text
+  if (!id) return text
+  return text.replaceAll(
+    new RegExp(`(?<![\\w-])${id.replace(/[^\w-]/g, "\\$&")}(?!\\w)`, "g"),
+    " ".repeat(id.length),
+  )
 }
 
 /** The Linear issue identifier in a mirror file's front matter, or null. */

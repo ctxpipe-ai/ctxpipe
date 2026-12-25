@@ -41,7 +41,6 @@ const issueEvent = {
 async function post(
   input: {
     body?: Record<string, unknown>
-    resource?: string
     secret?: string
     path?: string
   } = {},
@@ -55,7 +54,7 @@ async function post(
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "sentry-hook-resource": input.resource ?? "issue",
+      "sentry-hook-resource": "issue",
       "sentry-hook-signature": createHmac(
         "sha256",
         input.secret ?? clientSecret,
@@ -194,10 +193,7 @@ describe("Sentry webhook routes to Workspace sources (Postgres)", () => {
     "acks %s without a sync, whatever the header says",
     async (_name, data) => {
       // The signature does not cover the header, so the route reads the body.
-      const response = await post({
-        body: { ...issueEvent, data },
-        resource: "issue",
-      })
+      const response = await post({ body: { ...issueEvent, data } })
       expect(response.status).toBe(200)
       expect(await sourceRuns()).toEqual([])
     },

@@ -1,26 +1,25 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { ConnectorUsedIn } from "@/features/workspace-sources/ConnectorUsedIn"
 import { useConnectorSync } from "@/features/workspace-sources/useConnectorSync"
 
-import { resolveConnectorHealth } from "../connectorHealth"
-import { orgConnectionsKeys } from "../queries/org-connections"
 import {
-  deleteSentryConnector,
-  fetchSentryConnectorStatus,
-  sentryConnectorKeys,
-} from "../queries/sentry-connector"
+  type OrgConnectionListItem,
+  orgConnectionsKeys,
+} from "../queries/org-connections"
+import { deleteSentryConnector } from "../queries/sentry-connector"
 import type { SentrySetupStep } from "../sentry-setup-model"
 import { ConnectorListItem, connectorDash } from "./ConnectorListItem"
 import { SentryMark } from "./SentryMark"
 
 type SentryConnectionCardProps = {
   orgSlug: string
-  connectionId: string
+  /** The row of the connectors list: it has the status and the account name. */
+  connection: Pick<OrgConnectionListItem, "id" | "displayName" | "status">
   /** The catalog Fix marks the card for a moment. */
   marked?: boolean
   onOpenSetup: (openAt?: SentrySetupStep) => void
@@ -34,20 +33,14 @@ type SentryConnectionCardProps = {
  */
 export function SentryConnectionCard({
   orgSlug,
-  connectionId,
+  connection,
   marked,
   onOpenSetup,
 }: SentryConnectionCardProps) {
   const queryClient = useQueryClient()
-  const {
-    data: status,
-    isPending,
-    isError,
-    refetch,
-  } = useQuery({
-    queryKey: sentryConnectorKeys.status(orgSlug, connectionId),
-    queryFn: () => fetchSentryConnectorStatus(orgSlug, connectionId),
-  })
+  const connectionId = connection.id
+  // A connection holds auth only (ADR-050): a saved token is connected.
+  const connected = connection.status === "connected"
   const removeMutation = useMutation({
     mutationFn: () => deleteSentryConnector(orgSlug, connectionId),
     onSuccess: async () => {
@@ -63,17 +56,6 @@ export function SentryConnectionCard({
     connectionId,
     provider: "sentry",
   })
-  // A connection holds auth only (ADR-050): a saved token is connected.
-  const health = resolveConnectorHealth({
-    installationStatus: status?.status,
-    statusError: isError,
-    checking: isPending,
-    connected: status?.status === "installed",
-    draft: false,
-  })
-  // As on the other cards, Manage opens the Workspaces step of the setup.
-  const actionLabel =
-    status && (status.status === "revoked" ? "Reconnect Sentry" : "Manage")
 
   return (
     <ConnectorListItem
@@ -89,28 +71,18 @@ export function SentryConnectionCard({
       sync={sync}
       name="Sentry"
       icon={<SentryMark className="size-5 text-foreground" />}
-      health={health}
+      health={connected ? "connected" : "reconnect"}
       remove={{
         description:
           "This removes the Sentry connection and its saved credentials. The Workspace sources that use it stop syncing. Files already in GitHub stay in place. Delete the internal integration in Sentry too.",
         onConfirm: () => removeMutation.mutate(),
       }}
-      workspace={connectorDash(status?.organizationSlug)}
-      actionLabel={isError ? "Retry" : actionLabel}
-      onAction={
-        isError
-          ? () => void refetch()
-          : actionLabel
-            ? () => onOpenSetup()
-            : undefined
-      }
+      workspace={connectorDash(connection.displayName)}
+      // As on the other cards, Manage opens the Workspaces step of the setup.
+      actionLabel={connected ? "Manage" : "Reconnect Sentry"}
+      onAction={() => onOpenSetup()}
     >
-      {status?.status === "revoked" ? (
-        <p className="type-body text-muted-foreground">
-          Sentry does not accept the saved token. Reconnect with a new token.
-        </p>
-      ) : null}
-      {status?.status === "installed" ? (
+      {connected ? (
         <div className="flex flex-wrap gap-3">
           <Button
             variant="quiet"
@@ -123,7 +95,11 @@ export function SentryConnectionCard({
             Replace the credentials
           </Button>
         </div>
-      ) : null}
+      ) : (
+        <p className="type-body text-muted-foreground">
+          Sentry does not accept the saved token. Reconnect with a new token.
+        </p>
+      )}
     </ConnectorListItem>
   )
 }

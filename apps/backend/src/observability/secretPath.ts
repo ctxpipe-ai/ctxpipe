@@ -1,5 +1,6 @@
 /**
- * Better Auth and app routes that put a credential in the path.
+ * Better Auth and app routes that put a credential in the path, and the
+ * Sentry API paths, which name the organization and the project of a customer.
  * Query strings are stripped by evlog redact patterns in `logger.ts`.
  * Wide-event walks live there too (`initLogger({ redact })`).
  *
@@ -32,6 +33,15 @@ const SECRET_PATH_RULES: { pattern: RegExp; replacement: string }[] = [
   {
     pattern: /\/invite\/[^/?#]+/g,
     replacement: "/invite/{token}",
+  },
+  // The Sentry API (ADR-084). Only its paths start with `/api/0/`.
+  {
+    pattern: /\/api\/0\/projects\/[^/?#]+\/[^/?#]+/g,
+    replacement: "/api/0/projects/{organization}/{project}",
+  },
+  {
+    pattern: /\/api\/0\/organizations\/[^/?#]+/g,
+    replacement: "/api/0/organizations/{organization}",
   },
   // The port bridge of a nitro session: a 48-hex token picks a sandbox port.
   {

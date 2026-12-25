@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+
 import type { Env } from "../../config/env.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { SentrySourceScope } from "../../domain/workspace-sources/providers/sentry.js"
@@ -22,7 +24,9 @@ import { sentryProjectFiles, sentryProjectRoot } from "./converter.js"
 const RECONNECT_DETAIL =
   "Sentry does not accept the token of this connection any more. Reconnect Sentry on the Connectors page."
 
-const failureKey = (projectSlug: string) => `project:${projectSlug}`
+/** The logs hold this key, so it is a hash and does not name the project. */
+const failureKey = (projectSlug: string) =>
+  `project:${createHash("sha256").update(projectSlug).digest("hex").slice(0, 16)}`
 
 function missingDetail(projectSlug: string, reason: "not_found" | "forbidden") {
   return reason === "not_found"
@@ -89,7 +93,7 @@ export const sentrySourceAdapter: SourceAdapter<SentrySourceScope> = {
             project,
             issues: await listSentryIssues({
               ...connection,
-              projectSlug: slug,
+              projectId: project.id,
             }),
           }),
         }

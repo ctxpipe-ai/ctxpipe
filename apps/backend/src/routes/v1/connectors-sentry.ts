@@ -38,8 +38,17 @@ const connectRoute = createRoute({
                 /^(?!\d+$)[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?$/i,
                 "Use the Sentry organization slug, for example acme-inc",
               ),
-            apiToken: z.string().trim().min(1).max(500),
-            clientSecret: z.string().trim().min(1).max(500),
+            // Visible ASCII only: a header does not accept other characters.
+            apiToken: z
+              .string()
+              .trim()
+              .max(500)
+              .regex(/^[!-~]+$/),
+            clientSecret: z
+              .string()
+              .trim()
+              .max(500)
+              .regex(/^[!-~]+$/),
             /** Set to replace the credentials of this connection (a reconnect). */
             connectionId: z.string().min(1).optional(),
           }),

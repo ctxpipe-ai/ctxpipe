@@ -698,7 +698,16 @@ describe("credentials", () => {
     ["x&secret=SECRET&y=1", "x&secret=\\[removed\\]&y=1"],
     ["Sig=SECRET", "Sig=\\[removed\\]"],
     ["client.password=SECRET", "client.password=\\[removed\\]"],
-  ])("removes a credential parameter outside a URL: %s", (text, kept) => {
+    ["Bearer abc123.def-456 failed", "Bearer \\[removed\\] failed"],
+    ["bearer abcdefghijklmnopqrst", "bearer \\[removed\\]"],
+    ["Authorization: Basic dXNlcg==", "Authorization: Basic \\[removed\\]"],
+    [
+      '{"authorization": "Token abc"}',
+      '{"authorization": "Token \\[removed\\]"}',
+    ],
+    ["The bearer token is missing", "The bearer token is missing"],
+    ["Authorization: denied", "Authorization: denied"],
+  ])("removes a credential outside a URL: %s", (text, kept) => {
     expect(body(text)).toBe(kept)
   })
 

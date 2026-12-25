@@ -31,6 +31,8 @@
  *   URL, a URL with no scheme, and a URL inside another URL.
  * - Credential parameters: removed anywhere in the text, not only after
  *   `?`, `&`, or `#` (Plain had the list; Zendesk had none outside URLs).
+ * - Authorization: the value after `Bearer`, and after `Authorization:` with a
+ *   scheme (`Basic`, `Token`), is removed (CTX-2291).
  * - Emails: Unicode local parts and domains. Both converters matched ASCII
  *   only.
  * - Phones: one digit-count rule (Zendesk), which also catches what Plain's
@@ -219,6 +221,25 @@ function withoutCredentialParameters(text: string, to: Output): string {
     new RegExp(`(?<![\\w.-])(${credentialName})=([^\\s&#${to.stop}]*)`, "gi"),
     (_match, name: string, value: string) =>
       `${name}=${to.mark("removed")}${escapeAt(value, value.length)}`,
+  )
+}
+
+/**
+ * Text without the credential of an HTTP authorization: `Authorization: Basic
+ * <value>`, and `Bearer <value>` anywhere. After a bare `Bearer`, a value has 16
+ * characters or more, or a digit, so "bearer token" stays.
+ */
+function withoutAuthorization(text: string, to: Output): string {
+  const value = `[^\\s"',;&#${to.stop}]`
+  return text.replace(
+    new RegExp(
+      `(\\bauthorization["']?\\s*[:=]\\s*["']?(?:basic|bearer|digest|token)\\s+)(${value}+)|(\\bbearer\\s+)(${value}{16,}|(?=[^\\s]*\\d)${value}+)`,
+      "gi",
+    ),
+    (_match, header?: string, a?: string, bearer?: string, b?: string) => {
+      const secret = a ?? b ?? ""
+      return `${header ?? bearer}${to.mark("removed")}${escapeAt(secret, secret.length)}`
+    },
   )
 }
 
@@ -458,7 +479,8 @@ export type ArticlePolicy = "credential-links" | "queries" | "full"
  * The redaction, in the order that the security rule needs: URLs first, so
  * that a userinfo is not an address; then each userinfo that the URL pass
  * kept (in a URL inside another URL, or with no scheme); then credential
- * parameters outside a URL; then addresses and phone numbers.
+ * parameters outside a URL and authorization values; then addresses and phone
+ * numbers.
  */
 function redacted(text: string, policy: ArticlePolicy, to: Output): string {
   const linked = withoutUserinfos(
@@ -467,7 +489,7 @@ function redacted(text: string, policy: ArticlePolicy, to: Output): string {
       : withoutUrlQueries(text, to),
     to,
   )
-  const safe = withoutCredentialParameters(linked, to)
+  const safe = withoutAuthorization(withoutCredentialParameters(linked, to), to)
   return policy === "full"
     ? withoutPhones(withoutEmails(safe, to.mark), to.mark)
     : safe

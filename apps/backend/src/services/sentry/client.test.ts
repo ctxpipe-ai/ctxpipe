@@ -72,7 +72,7 @@ const issue = (n: number, overrides: Record<string, unknown> = {}) => ({
   userCount: 3,
   firstSeen: "2026-11-06T21:19:55Z",
   lastSeen: "2026-12-06T21:19:55Z",
-  lifetime: { count: "345", userCount: 5 },
+  lifetime: { count: "345", userCount: 5, firstSeen: "2025-02-03T04:05:06Z" },
   ...overrides,
 })
 
@@ -85,7 +85,7 @@ afterEach(() => {
 afterAll(() => server.close())
 
 describe("listSentryIssues", () => {
-  const read = () => listSentryIssues({ ...access, projectSlug: "web-app" })
+  const read = () => listSentryIssues({ ...access, projectId: "1" })
   const issuesUrl = `${API}/organizations/acme/issues/`
 
   it("reads a page of issues and all that the files show in one request", async () => {
@@ -131,7 +131,7 @@ describe("listSentryIssues", () => {
 
     expect(requests).toHaveLength(1)
     expect(Object.fromEntries(requests[0]?.searchParams ?? [])).toEqual({
-      project: "web-app",
+      project: "1",
       query: "issue.category:error",
       sort: "date",
       limit: "100",
@@ -143,8 +143,9 @@ describe("listSentryIssues", () => {
       shortId: "WEB-APP-1",
       file: "src/cart.ts",
       function: "checkout",
-      // The count of the full life, not of the 90 days.
+      // The values of the full life, not of the 90 days.
       count: 345,
+      firstSeen: "2025-02-03T04:05:06Z",
       assignee: { type: "user", name: "Sam Rivera" },
       tickets: [
         { name: "SHOP-12", url: "https://linear.app/acme/issue/SHOP-12" },
@@ -162,14 +163,14 @@ describe("listSentryIssues", () => {
     expect(JSON.stringify(issues)).not.toContain("not-mirrored")
   })
 
-  it("reads at most five pages, and keeps one time range", async () => {
+  it("keeps one time range, and one file for an issue on two pages", async () => {
     server.use(
       http.get(issuesUrl, ({ request }) => {
         const url = new URL(request.url)
         requests.push(url)
         const n = requests.length
         return HttpResponse.json([issue(n), issue(n + 1)], {
-          headers: link(`0:${n}00:0`, true),
+          headers: link(`0:${n}00:0`, n < 5),
         })
       }),
     )
@@ -197,7 +198,22 @@ describe("listSentryIssues", () => {
     ])
   })
 
-  it("stops when Sentry gives the same cursor again", async () => {
+  it("reads small pages until it has 500 issues, and no more", async () => {
+    server.use(
+      http.get(issuesUrl, ({ request }) => {
+        requests.push(new URL(request.url))
+        const n = requests.length
+        return HttpResponse.json(
+          Array.from({ length: 80 }, (_, i) => issue(n * 100 + i)),
+          { headers: link(`0:${n}00:0`, true) },
+        )
+      }),
+    )
+    expect(await read()).toHaveLength(500)
+    expect(requests).toHaveLength(7)
+  })
+
+  it("throws when Sentry gives the same cursor again: a missing issue is a delete", async () => {
     server.use(
       http.get(issuesUrl, ({ request }) => {
         requests.push(new URL(request.url))
@@ -206,7 +222,7 @@ describe("listSentryIssues", () => {
         })
       }),
     )
-    await read()
+    await expect(read()).rejects.toThrow("same page cursor twice")
     expect(requests).toHaveLength(2)
   })
 

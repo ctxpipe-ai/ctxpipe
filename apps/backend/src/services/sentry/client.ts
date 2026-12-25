@@ -13,9 +13,6 @@ import type {
 /** The scopes that the token must have, and no other scope (ADR-084). */
 const SENTRY_REQUIRED_SCOPES = ["org:read", "project:read", "event:read"]
 
-/** The largest page that Sentry gives. */
-const SENTRY_PAGE_SIZE = 100
-
 /** The most bytes of one Sentry answer. A page of 100 issues is far below it. */
 const SENTRY_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
@@ -23,7 +20,7 @@ const SENTRY_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 const SENTRY_INTERACTIVE_MAX_WAIT_MS = 10_000
 
 /** The credentials and the place of one Sentry organization. */
-export type SentryAccess = {
+type SentryAccess = {
   apiHost: SentryApiHost
   organizationSlug: string
   apiToken: string
@@ -111,14 +108,16 @@ function nextCursor(response: Response): string | null {
 }
 
 /**
- * Read the pages of one list, at most `maxPages`. A cursor that comes again
- * stops the loop. `truncated`: Sentry has more pages.
+ * Read the pages of one list until `enough`, at most `maxPages`. `truncated`:
+ * Sentry has more pages. A cursor that comes again is an error: a partial list
+ * looks complete, and an issue that is not in it loses its file.
  */
 async function readPages<T>(input: {
   get: (cursor: Record<string, string>) => Promise<Response>
   schema: z.ZodType<T[]>
   what: string
   maxPages: number
+  enough?: (items: T[]) => boolean
 }): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = []
   const seen = new Set<string>()
@@ -127,7 +126,10 @@ async function readPages<T>(input: {
     const response = await input.get(cursor ? { cursor } : {})
     items.push(...(await readJson(response, input.schema, input.what)))
     cursor = nextCursor(response)
-    if (!cursor || seen.has(cursor)) return { items, truncated: false }
+    if (!cursor) return { items, truncated: false }
+    if (input.enough?.(items)) break
+    if (seen.has(cursor))
+      throw new Error(`Sentry ${input.what} gave the same page cursor twice`)
     seen.add(cursor)
   }
   return { items, truncated: true }
@@ -137,7 +139,6 @@ const nullableString = z.string().nullish().default(null)
 
 const projectSchema = z.object({
   id: z.string(),
-  slug: z.string(),
   name: z.string(),
   platform: nullableString,
   teams: z.array(z.object({ slug: z.string() })).default([]),
@@ -157,12 +158,14 @@ const issueSchema = z.object({
   level: z.string(),
   status: z.string(),
   substatus: nullableString,
+  // `firstSeen` and `count` are for the time range of the request, and
+  // `lifetime` is for the full life of the issue.
   firstSeen: nullableString,
   lastSeen: nullableString,
-  /** The events in the time range of the request. */
   count: z.coerce.number(),
-  /** The events of the full life of the issue. */
-  lifetime: z.object({ count: z.coerce.number() }).nullish(),
+  lifetime: z
+    .object({ count: z.coerce.number(), firstSeen: nullableString })
+    .nullish(),
   metadata: z
     .object({ filename: metadataString, function: metadataString })
     .nullish(),
@@ -207,7 +210,7 @@ function toIssue(
     level: issue.level,
     status: issue.status,
     substatus: issue.substatus,
-    firstSeen: issue.firstSeen,
+    firstSeen: issue.lifetime?.firstSeen ?? issue.firstSeen,
     lastSeen: issue.lastSeen,
     count: issue.lifetime?.count ?? issue.count,
     file: issue.metadata?.filename ?? null,
@@ -248,7 +251,6 @@ const organizationPath = (slug: string) =>
 export async function verifySentryAccess(input: {
   apiToken: string
   organizationSlug: string
-  timeoutMs?: number
 }): Promise<
   | { ok: true; apiHost: SentryApiHost; organizationSlug: string }
   | { ok: false; error: string }
@@ -259,7 +261,6 @@ export async function verifySentryAccess(input: {
     apiHost: "sentry.io" as const,
     apiToken: input.apiToken,
     maxWaitMs: SENTRY_INTERACTIVE_MAX_WAIT_MS,
-    timeoutMs: input.timeoutMs,
   }
   let scopes: string[]
   try {
@@ -322,9 +323,7 @@ export async function verifySentryAccess(input: {
 }
 
 /** The projects of the organization, for the scope picker. */
-export async function listSentryProjects(
-  access: SentryAccess & { timeoutMs?: number },
-): Promise<{
+export async function listSentryProjects(access: SentryAccess): Promise<{
   projects: Array<{ slug: string; name: string }>
   truncated: boolean
 }> {
@@ -375,11 +374,11 @@ const sentryTime = (time: Date) => time.toISOString().slice(0, 19)
 
 /**
  * The error issues of one project with an event in the last 90 days, newest
- * event first, at most 500. One request for each page of 100 issues, whatever
- * the issues hold.
+ * event first, at most 500. One request for each page of issues, whatever the
+ * issues hold.
  */
 export async function listSentryIssues(
-  access: SentryAccess & { projectSlug: string; timeoutMs?: number },
+  access: SentryAccess & { projectId: string },
 ): Promise<SentryIssueForMirror[]> {
   // A fixed range: an event that arrives between two pages cannot move an
   // issue from a page that is not read yet to one that is.
@@ -387,17 +386,28 @@ export async function listSentryIssues(
   const start = new Date(end)
   // 90 days and 500 issues: PagerDuty has the same limits (ADR-034).
   start.setUTCDate(start.getUTCDate() - 90)
+  const maxIssues = 500
+  // Two pages can both give an issue.
+  const distinct = (items: z.infer<typeof issueSchema>[]) => {
+    const issues = new Map<string, SentryIssueForMirror>()
+    for (const item of items) {
+      const issue = toIssue(item)
+      if (issue) issues.set(issue.shortId, issue)
+    }
+    return [...issues.values()]
+  }
   const { items } = await readPages({
     get: (cursor) =>
       sentryGet({
         ...access,
         path: `${organizationPath(access.organizationSlug)}/issues/`,
         search: {
-          project: access.projectSlug,
+          project: access.projectId,
           // Each status: without a query, Sentry gives only unresolved issues.
           query: "issue.category:error",
           sort: "date",
-          limit: String(SENTRY_PAGE_SIZE),
+          // The largest page that Sentry gives.
+          limit: "100",
           start: sentryTime(start),
           end: sentryTime(end),
           // No event histogram.
@@ -407,13 +417,9 @@ export async function listSentryIssues(
       }),
     schema: z.array(issueSchema),
     what: "issue list",
-    maxPages: 500 / SENTRY_PAGE_SIZE,
+    // A page can hold fewer issues than the limit.
+    maxPages: 20,
+    enough: (all) => distinct(all).length >= maxIssues,
   })
-  // Two pages can both give an issue.
-  const issues = new Map<string, SentryIssueForMirror>()
-  for (const item of items) {
-    const issue = toIssue(item)
-    if (issue) issues.set(issue.shortId, issue)
-  }
-  return [...issues.values()]
+  return distinct(items).slice(0, maxIssues)
 }

@@ -140,6 +140,13 @@ describe("span and db helpers kept for other lanes", () => {
       "http://127.0.0.1:41234/{bridge-token}/event?x=1",
     )
     expect(redactSecretPath(`/${token}`)).toBe("/{bridge-token}")
+    // The slugs of a Sentry customer.
+    expect(
+      redactSecretPath("https://us.sentry.io/api/0/projects/acme/web-app/"),
+    ).toBe("https://us.sentry.io/api/0/projects/{organization}/{project}/")
+    expect(redactSecretPath("/api/0/organizations/acme/issues/")).toBe(
+      "/api/0/organizations/{organization}/issues/",
+    )
   })
 
   it("drops Drizzle params from the span exception", () => {

@@ -47,6 +47,12 @@ const sentry = {
   reads: [] as string[],
 }
 
+/** The number of each project: the issue list takes numbers. */
+const projectIds = new Map([
+  ["web-app", "101"],
+  ["checkout", "102"],
+])
+
 const unauthorized = () =>
   sentry.unauthorized
     ? HttpResponse.json({ detail: "Invalid token" }, { status: 401 })
@@ -61,11 +67,19 @@ const server = setupServer(
       unauthorized() ??
       (status
         ? HttpResponse.json({ detail: "failed" }, { status })
-        : HttpResponse.json({ id: `id-${slug}`, slug, name: slug, teams: [] }))
+        : HttpResponse.json({
+            id: projectIds.get(slug) ?? "199",
+            slug,
+            name: slug,
+            teams: [],
+          }))
     )
   }),
   http.get(`${API}/organizations/acme/issues/`, ({ request }) => {
-    const slug = new URL(request.url).searchParams.get("project") ?? ""
+    const id = new URL(request.url).searchParams.get("project")
+    const slug = [...projectIds].find(([, number]) => number === id)?.[0]
+    if (!slug)
+      return HttpResponse.json({ detail: "Invalid project" }, { status: 400 })
     sentry.reads.push(`issues:${slug}`)
     return (
       unauthorized() ??

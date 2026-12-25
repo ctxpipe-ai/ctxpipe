@@ -392,7 +392,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 <SentryConnectionCard
                   key={row.id}
                   orgSlug={orgSlug}
-                  connectionId={row.id}
+                  connection={row}
                   marked={marked}
                   onOpenSetup={(openAt) =>
                     openSetup({ type: "sentry", connectionId: row.id, openAt })
