@@ -287,7 +287,7 @@ type SourceSyncFailures = z.infer<typeof sourceSyncFailuresSchema>
  * failed for good, so that a deleted or unreadable item stops after a bounded
  * number of tries. The key is `<kind>:<id>`, for example `service:<id>`.
  */
-const sourceSyncStateSchema = z.object({
+export const sourceSyncStateSchema = z.object({
   failures: sourceSyncFailuresSchema,
 })
 export type SourceSyncState = z.infer<typeof sourceSyncStateSchema>

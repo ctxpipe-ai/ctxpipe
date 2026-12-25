@@ -7,6 +7,12 @@ import type {
   SourceSyncState,
 } from "../lib/connection-config.js"
 
+/** The connection types whose stored config has a {@link SourceSyncState}. */
+export type ItemSyncConnectionType = Exclude<
+  ConnectionType,
+  "forge" | "github" | "linear" | "slack"
+>
+
 /**
  * Save the Workspace sources sync state of a connection (ADR-050). It changes
  * only `config.sourceSync`, so a concurrent edit of other keys (for example a
@@ -15,7 +21,7 @@ import type {
 export async function saveConnectionSourceSync(
   input: { orgId: string; connectionId: string } & (
     | { type: "forge"; sourceSync: ForgeSourceSync }
-    | { type: Exclude<ConnectionType, "forge">; sourceSync: SourceSyncState }
+    | { type: ItemSyncConnectionType; sourceSync: SourceSyncState }
   ),
 ): Promise<void> {
   await withOrgDbContext(input.orgId, (db) =>

@@ -3,7 +3,10 @@ import {
   countSourceFailure,
   type SourceSyncState,
 } from "../../lib/connection-config.js"
-import { saveConnectionSourceSync } from "../../models/connection-source-sync.js"
+import {
+  type ItemSyncConnectionType,
+  saveConnectionSourceSync,
+} from "../../models/connection-source-sync.js"
 import { getLogger } from "../../observability/logger.js"
 import {
   connectorPathMatchesPreservation,
@@ -11,7 +14,6 @@ import {
 } from "../../services/connectors/assets.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
 import type { SourceFetchResult } from "./adapter.js"
-import type { ConnectionType } from "./sources-file.js"
 
 /**
  * An item that is gone or out of reach in this many sync cycles goes out of
@@ -27,13 +29,11 @@ export type SourceItem = {
   root: string
 }
 
-export type SourceItemFiles = {
+type SourceItemFiles = {
   files: GitFileChange[]
   /** Paths and prefixes that stay, for example an asset that did not download. */
   preserve?: string[]
 }
-
-type ExistingFiles = ReadonlyArray<{ path: string; sha: string | null }>
 
 /** The paths of an item that `read` does not write and does not preserve. */
 export function staleSourcePaths(
@@ -57,7 +57,7 @@ export function staleSourcePaths(
  * left their item.
  */
 export async function syncSourceItems<I extends SourceItem>(input: {
-  provider: Exclude<ConnectionType, "forge">
+  provider: ItemSyncConnectionType
   orgId: string
   connectionId: string
   /** Each item that the sources select. The counts of other items go away. */
@@ -66,15 +66,15 @@ export async function syncSourceItems<I extends SourceItem>(input: {
   skip?: (item: I) => boolean
   sourceSync: SourceSyncState | undefined
   countFailures: boolean
-  existing: ExistingFiles | undefined
+  existing: ReadonlyArray<{ path: string; sha: string | null }> | undefined
   /** The files of one item, or why the provider does not give the item. */
   read: (item: I) => Promise<SourceItemFiles | { missing: string }>
   /** True when the provider does not accept the credentials any more. */
   isRevoked: (error: unknown) => boolean
   markRevoked: () => Promise<unknown>
 }): Promise<SourceFetchResult> {
-  const { provider, orgId, connectionId, existing } = input
-  const existingPaths = (existing ?? []).map((file) => file.path)
+  const { provider, orgId, connectionId, existing = [] } = input
+  const existingPaths = existing.map((file) => file.path)
   const failures = { ...input.sourceSync?.failures }
   const files: GitFileChange[] = []
   const deletePaths: string[] = []
@@ -107,15 +107,13 @@ export async function syncSourceItems<I extends SourceItem>(input: {
         continue
       }
       delete failures[item.key]
-      files.push(...withoutUnchanged(read.files, existing ?? []))
+      files.push(...read.files)
       deletePaths.push(
         ...staleSourcePaths(
           existingPaths.filter((path) => path.startsWith(item.root)),
           read,
         ),
       )
-      // Without the existing files, the write must know what to preserve.
-      if (!existing) keepPaths.push(...(read.preserve ?? []))
     } catch (error) {
       keepPaths.push(item.root)
       if (input.isRevoked(error)) {
@@ -143,8 +141,10 @@ export async function syncSourceItems<I extends SourceItem>(input: {
       ),
     },
   })
-  // Without the existing files, the managed paths get exactly `files`.
-  return existing
-    ? { files, deletePaths, keepPaths, unreachable }
-    : { files, keepPaths, unreachable }
+  return {
+    files: withoutUnchanged(files, existing),
+    deletePaths,
+    keepPaths,
+    unreachable,
+  }
 }
