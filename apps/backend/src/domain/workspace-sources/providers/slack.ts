@@ -45,8 +45,12 @@ export function summarizeSlackScope(scope: SlackSourceScope): string {
 }
 
 /** The Slack source scope: a set of channels of the Slack team. */
-export const slackSourceScope: SourceScopeDefinition = {
+export const slackSourceScope: SourceScopeDefinition<
+  Record<string, unknown>,
+  "slack"
+> = {
   connectionType: "slack",
+  syncsContent: false,
   label: "Slack",
   schema: slackScopeSchema,
   // The frame calls summarize only with a scope that the schema accepted.

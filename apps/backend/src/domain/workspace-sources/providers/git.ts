@@ -242,8 +242,12 @@ const gitFileScopeSchema = z.strictObject({
 })
 
 /** The scope of a plain git source file under `sources/git/`. */
-export const gitSourceScope: SourceScopeDefinition = {
+export const gitSourceScope: SourceScopeDefinition<
+  Record<string, unknown>,
+  null
+> = {
   connectionType: null,
+  syncsContent: false,
   label: "Git",
   schema: gitFileScopeSchema,
   summarize: (scope) => {
