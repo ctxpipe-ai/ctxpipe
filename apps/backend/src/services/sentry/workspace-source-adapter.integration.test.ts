@@ -1,0 +1,329 @@
+import { createHash } from "node:crypto"
+
+import { eq } from "drizzle-orm"
+import { HttpResponse, http } from "msw"
+import { setupServer } from "msw/node"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+
+import { parseEnv } from "../../config/env.js"
+import { withOrgDbContext } from "../../db/client.js"
+import { connections } from "../../db/schema/connections.js"
+import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
+import {
+  syncConnectionSources,
+  type WorkspaceSliceWrite,
+} from "../../domain/workspace-sources/sync.js"
+import { sentryConnectionConfigStoredSchema } from "../../lib/connection-config.js"
+import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
+import {
+  listWorkspaceSourceRows,
+  replaceWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
+import { createLogger, withLogger } from "../../observability/logger.js"
+import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
+import { sentrySourceAdapter } from "./workspace-source-adapter.js"
+
+// The organization is in the European Union, so each read goes to its host.
+const API = "https://de.sentry.io/api/0"
+
+/** The Sentry organization that msw serves: issue numbers by project. */
+const sentry = {
+  issues: new Map<string, number[]>([
+    ["web-app", [12, 11]],
+    ["checkout", [3]],
+  ]),
+  eventCount: 150,
+  /** A status for a project read, for example 404 or 503. */
+  projectStatus: new Map<string, number>(),
+  unauthorized: false,
+  reads: [] as string[],
+}
+
+const unauthorized = () =>
+  sentry.unauthorized
+    ? HttpResponse.json({ detail: "Invalid token" }, { status: 401 })
+    : undefined
+
+const server = setupServer(
+  http.get(`${API}/projects/acme/:slug/`, ({ params }) => {
+    const slug = String(params.slug)
+    sentry.reads.push(`project:${slug}`)
+    const status = sentry.projectStatus.get(slug)
+    return (
+      unauthorized() ??
+      (status
+        ? HttpResponse.json({ detail: "failed" }, { status })
+        : HttpResponse.json({ id: `id-${slug}`, slug, name: slug, teams: [] }))
+    )
+  }),
+  http.get(`${API}/organizations/acme/issues/`, ({ request }) => {
+    const slug = new URL(request.url).searchParams.get("project") ?? ""
+    sentry.reads.push(`issues:${slug}`)
+    return (
+      unauthorized() ??
+      HttpResponse.json(
+        (sentry.issues.get(slug) ?? []).map((number) => ({
+          id: String(number),
+          shortId: `${slug.toUpperCase()}-${number}`,
+          title: `Error ${number}`,
+          permalink: `https://acme.sentry.io/issues/${number}/`,
+          level: "error",
+          status: "unresolved",
+          firstSeen: "2026-11-06T21:19:55Z",
+          lastSeen: "2026-12-06T21:19:55Z",
+          count: String(sentry.eventCount),
+          metadata: { value: "do-not-mirror" },
+        })),
+      )
+    )
+  }),
+)
+
+let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
+let env: ReturnType<typeof parseEnv>
+
+const installed = () => ({
+  organizationSlug: "acme",
+  apiHost: "de.sentry.io",
+  apiTokenEnc: encryptConnectionSecret("fixture-api-token", env),
+  clientSecretEnc: encryptConnectionSecret("fixture-client-secret", env),
+  status: "installed",
+})
+
+async function addSource(
+  connectionId: string,
+  slug: string,
+  projects: string[],
+) {
+  const workspaceId = await seed.addWorkspace(slug)
+  await replaceWorkspaceSourceRows({
+    orgId: seed.orgId,
+    workspaceId,
+    revision: "a".repeat(40),
+    rows: [
+      {
+        sourceKey: slug,
+        provider: "sentry",
+        connectionId,
+        scope: { projects },
+        status: "ok",
+        statusDetail: null,
+      },
+    ],
+  })
+  return workspaceId
+}
+
+async function sync(
+  connectionId: string,
+  blobs?: Array<{ path: string; sha: string }>,
+) {
+  const writes: WorkspaceSliceWrite[] = []
+  await withLogger(createLogger({ test: "sentry-sources" }), () =>
+    syncConnectionSources({
+      orgId: seed.orgId,
+      connectionId,
+      env,
+      adapter: sentrySourceAdapter,
+      readExisting: blobs ? async () => blobs : undefined,
+      write: async (write) => {
+        writes.push(write)
+      },
+    }),
+  )
+  return new Map(writes.map((write) => [write.workspaceId, write]))
+}
+
+const paths = (write: WorkspaceSliceWrite | undefined) =>
+  (write?.files ?? []).map((file) => file.path).sort()
+
+const blobSha = (content: string) =>
+  createHash("sha1")
+    .update(`blob ${Buffer.byteLength(content)}\0`)
+    .update(content)
+    .digest("hex")
+
+async function storedConfig(connectionId: string) {
+  const [row] = await withOrgDbContext(seed.orgId, (db) =>
+    db
+      .select({ config: connections.config })
+      .from(connections)
+      .where(eq(connections.id, connectionId)),
+  )
+  return sentryConnectionConfigStoredSchema.parse(row?.config)
+}
+
+describe("Sentry source adapter (Postgres + msw)", () => {
+  beforeAll(async () => {
+    server.listen({ onUnhandledFrame: "error" })
+    seed = await seedSourcesOrg("wsrc_sentry")
+    env = parseEnv(process.env)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    sentry.unauthorized = false
+    sentry.reads.length = 0
+    sentry.projectStatus.clear()
+    sentry.eventCount = 150
+  })
+  afterAll(async () => {
+    server.close()
+    await seed.cleanup()
+  })
+
+  it("reads each project once and writes each Workspace only its projects", async () => {
+    const connection = await seed.addConnection("sentry", installed())
+    const web = await addSource(connection, "sn-web", ["web-app"])
+    const both = await addSource(connection, "sn-both", ["web-app", "checkout"])
+
+    const writes = await sync(connection)
+
+    expect(sentry.reads.sort()).toEqual([
+      "issues:checkout",
+      "issues:web-app",
+      "project:checkout",
+      "project:web-app",
+    ])
+    expect(paths(writes.get(web))).toEqual([
+      "sentry/projects/web-app/issues/WEB-APP-11.md",
+      "sentry/projects/web-app/issues/WEB-APP-12.md",
+      "sentry/projects/web-app/project.md",
+    ])
+    expect(paths(writes.get(both))).toHaveLength(5)
+    const text = writes
+      .get(web)
+      ?.files.map((file) => file.content)
+      .join("\n")
+    expect(text).toContain("# WEB-APP-12: Error 12")
+    expect(text).not.toContain("do-not-mirror")
+  })
+
+  it("skips unchanged files and deletes the issues that left the limits", async () => {
+    const connection = await seed.addConnection("sentry", installed())
+    const web = await addSource(connection, "sn-patch", ["web-app"])
+    const first = (await sync(connection)).get(web)
+    const kept = first?.files.find((file) => file.path.endsWith("-11.md"))
+    const rolledOff = "sentry/projects/web-app/issues/WEB-APP-10.md"
+
+    const write = (
+      await sync(connection, [
+        { path: kept?.path ?? "", sha: blobSha(kept?.content ?? "") },
+        { path: rolledOff, sha: blobSha("old") },
+      ])
+    ).get(web)
+
+    expect(paths(write)).toEqual([
+      "sentry/projects/web-app/issues/WEB-APP-12.md",
+      "sentry/projects/web-app/project.md",
+    ])
+    expect(write?.deletePaths).toEqual([rolledOff])
+  })
+
+  it("writes nothing when an issue only has more events of the same band", async () => {
+    const connection = await seed.addConnection("sentry", installed())
+    const web = await addSource(connection, "sn-events", ["web-app"])
+    const first = (await sync(connection)).get(web)
+    sentry.eventCount = 900
+
+    const second = await sync(
+      connection,
+      (first?.files ?? []).map((file) => ({
+        path: file.path,
+        sha: blobSha(file.content),
+      })),
+    )
+
+    expect(first?.files).toHaveLength(3)
+    expect(paths(second.get(web))).toEqual([])
+    expect(second.get(web)?.deletePaths ?? []).toEqual([])
+  })
+
+  it("keeps a missing project, counts only permanent failures, then marks its source", async () => {
+    const connection = await seed.addConnection("sentry", installed())
+    const web = await addSource(connection, "sn-fail-web", ["web-app"])
+    const mixed = await addSource(connection, "sn-fail-mixed", [
+      "gone",
+      "checkout",
+    ])
+
+    // An outage keeps the copy and does not count.
+    sentry.projectStatus.set("gone", 503)
+    let writes = await sync(connection)
+    expect(writes.get(mixed)?.keepPrefixes).toEqual(["sentry/projects/gone/"])
+    expect((await storedConfig(connection)).sourceSync?.failures).toEqual({})
+
+    sentry.projectStatus.set("gone", 404)
+    vi.useFakeTimers({ toFake: ["Date"] })
+    for (let cycle = 1; cycle <= SOURCE_ITEM_MAX_TRIES; cycle += 1) {
+      vi.setSystemTime(new Date(Date.UTC(2026, 9, 12, cycle * 2)))
+      writes = await sync(connection)
+      expect(paths(writes.get(web))).toHaveLength(3)
+      expect(paths(writes.get(mixed))).toEqual([
+        "sentry/projects/checkout/issues/CHECKOUT-3.md",
+        "sentry/projects/checkout/project.md",
+      ])
+    }
+
+    const [row] = await listWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId: mixed,
+    })
+    expect(row?.status).toBe("out_of_access")
+    expect(row?.statusDetail).toContain("Sentry project gone does not exist")
+    const [webRow] = await listWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId: web,
+    })
+    expect(webRow?.status).toBe("ok")
+  })
+
+  it("names a missing project in the access check", async () => {
+    const connection = await seed.addConnection("sentry", installed())
+    sentry.projectStatus.set("gone", 404)
+    sentry.projectStatus.set("private", 403)
+
+    expect(
+      await sentrySourceAdapter.checkAccess?.({
+        orgId: seed.orgId,
+        connectionId: connection,
+        scope: { projects: ["web-app", "gone", "private"] },
+        env,
+      }),
+    ).toBe(
+      "Sentry project gone does not exist, or it has a new slug. Remove it from the source, or select it again.; ctxpipe cannot read Sentry project private. Give the internal integration access to it, or remove it from the source.",
+    )
+  })
+
+  it("keeps every file and marks the connection revoked when Sentry refuses its token", async () => {
+    const connection = await seed.addConnection("sentry", installed())
+    const web = await addSource(connection, "sn-revoked", ["web-app"])
+    sentry.unauthorized = true
+
+    const writes = await sync(connection)
+
+    expect(writes.has(web)).toBe(false)
+    expect((await storedConfig(connection)).status).toBe("revoked")
+    expect(
+      await sentrySourceAdapter.syncStatus?.({
+        orgId: seed.orgId,
+        connectionId: connection,
+        scope: { projects: ["web-app"] },
+      }),
+    ).toEqual({
+      status: "out_of_access",
+      detail: expect.stringMatching(/Reconnect Sentry/),
+    })
+    // A later sync does not call Sentry with the refused token.
+    sentry.reads.length = 0
+    await sync(connection)
+    expect(sentry.reads).toEqual([])
+  })
+})

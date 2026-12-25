@@ -1,0 +1,75 @@
+---
+title: Sentry
+description: Use the Sentry connector on a self-hosted ctxpipe. It needs no environment variables.
+---
+
+<Callout title="Coming soon">
+  The catalog on **Connectors** shows Sentry as coming soon. You cannot connect
+  it yet.
+</Callout>
+
+## Overview
+
+A self-hosted ctxpipe uses the same Sentry connector flow as hosted ctxpipe. An
+organization owner or admin creates an internal integration in Sentry and pastes
+its token and its client secret. ctxpipe encrypts both on the connection with the
+connection secret key of the deployment.
+
+There is no `SENTRY_*` environment variable for the connector. You do not need to
+change Compose or CDK settings.
+
+## What you need
+
+- A Sentry organization on `sentry.io`. The connector does not call a
+  self-hosted Sentry.
+- A public HTTPS `AUTH_BASE_URL` for the webhook. Without the webhook, the
+  connector syncs once a day and on **Sync now**.
+- A ctxpipe GitHub App connection with write access to each Workspace repository
+  that syncs Sentry issues.
+- Network access over HTTPS from the backend to `sentry.io`, and from the backend
+  and the worker to the host of your Sentry region: `us.sentry.io` or
+  `de.sentry.io`.
+
+## Webhook URL
+
+Each connection has its own webhook URL, because each internal integration has its
+own client secret:
+
+```text
+{AUTH_BASE_URL}/api/v1/webhook/sentry/{connectionId}
+```
+
+The webhook step of the setup shows the full URL. ctxpipe verifies
+`Sentry-Hook-Signature`, the HMAC-SHA256 of the raw request body with the client
+secret. Sentry does not sign the time of a delivery, so ctxpipe cannot refuse an
+old one. A repeated delivery only starts the same sync again.
+
+Sentry waits one second for the answer. ctxpipe checks the signature, queues one
+sync for each 10-minute window, and answers `200`. A failed enqueue returns `503`.
+The next event or the daily sync then gets the issue.
+
+All traffic stays on your deployment. Sentry sends the webhook to your
+`AUTH_BASE_URL`. Your backend and worker call Sentry.
+
+## Verify the connector
+
+1. Follow [Connect Sentry](/docs/connections/source-connectors/sentry#connect-sentry).
+2. Merge the pull request that adds the source file under `sources/sentry/`.
+   Confirm that files appear under `sentry/projects/<slug>/`.
+3. Resolve an issue of a selected project in Sentry. Confirm that
+   `POST /api/v1/webhook/sentry/{connectionId}` returns `200`, and that the issue
+   file changes after the 10-minute window.
+
+## Troubleshooting
+
+### Changed issues do not arrive
+
+- Confirm that Sentry can reach `AUTH_BASE_URL` over public HTTPS.
+- A `401` answer means that the client secret in ctxpipe is not the one of the
+  integration. Rotate it in Sentry, then choose **Replace the credentials** on the
+  connector card.
+- A `503` answer means that ctxpipe could not queue the sync. Read the backend
+  logs.
+
+See [Sentry connector](/docs/connections/source-connectors/sentry) for the files,
+the sync, and product troubleshooting.
