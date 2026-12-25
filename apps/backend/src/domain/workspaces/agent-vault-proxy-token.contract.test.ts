@@ -14,6 +14,7 @@ import {
 } from "./agent-vault.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import { ingestCredentialRules } from "./ingest-sandbox-egress.js"
+import { plainGitFetchRules } from "./sandbox-credential-rules.js"
 
 /*
  * The proxy token of a run vault has no expiry, so a delete must end it: the
@@ -36,14 +37,14 @@ const open = ({ access, upstream }: Fixture) =>
     rules: ingestCredentialRules(
       {
         repositories: [
-          { kind: "git", host: upstream, path: "/public/repo.git" },
+          { kind: "git", url: `https://${upstream}/public/repo.git` },
         ],
         modelProxyUrl: `http://${upstream}:8080/echo/model/v1`,
         capability: "model-capability",
         bridge: { url: `http://${upstream}:8080/echo/bridge`, token: "t" },
       },
       [],
-      { fetchSource: true },
+      plainGitFetchRules(`https://${upstream}/public/repo.git`),
     ),
     unmatchedHosts: "deny",
   })

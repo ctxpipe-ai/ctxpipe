@@ -29,7 +29,16 @@ const connectRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
-            accessToken: z.string().trim().min(1).max(500),
+            // A character that a header refuses would put the token in the
+            // message of the fetch error.
+            accessToken: z
+              .string()
+              .trim()
+              .max(500)
+              .regex(
+                /^[\x21-\x7e]+$/,
+                "Paste the access token as GitLab shows it, with no space.",
+              ),
             /** Set to replace the token of this connection (a reconnect). */
             connectionId: z.string().min(1).optional(),
           }),

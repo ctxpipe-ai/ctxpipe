@@ -24,6 +24,9 @@ export function verifyGitlabWebhookSignature(input: {
     .split(" ")
     .filter((part) => part.startsWith("v1,"))
     .map((part) => Buffer.from(part.slice("v1,".length), "base64"))
+    .filter((signature) => signature.length === 32)
+  // Hash the body only for a delivery that can be good.
+  if (!signatures.length) return false
   return input.signingTokens.some((token) => {
     const expected = createHmac(
       "sha256",
@@ -32,9 +35,6 @@ export function verifyGitlabWebhookSignature(input: {
       .update(`${id}.${timestamp}.`)
       .update(input.rawBody)
       .digest()
-    return signatures.some(
-      (actual) =>
-        actual.length === expected.length && timingSafeEqual(actual, expected),
-    )
+    return signatures.some((actual) => timingSafeEqual(actual, expected))
   })
 }

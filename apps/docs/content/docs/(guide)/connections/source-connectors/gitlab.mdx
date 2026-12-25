@@ -42,7 +42,8 @@ of that user. If you need one, make a GitLab user only for ctxpipe, add it to yo
 group with the Reporter role, and make the token as that user.
 
 By default, a token of GitLab stops after 365 days or less. The connector card
-shows the last day.
+shows the last day. To replace the token before that day, select **Manage** on the
+card, then **Replace token**.
 
 ## Setup flow
 
@@ -103,15 +104,16 @@ You must be an owner or an admin of the ctxpipe organization.
 ## How content stays current
 
 After a push to the default branch, ctxpipe indexes the repository again.
-Without the webhook, ctxpipe indexes it only when you link it or start the
-indexing yourself.
+Without the webhook, ctxpipe looks for a new commit one time each hour.
 
 GitLab sends no push event when one push changes more than three branches or
-tags. Then start the indexing yourself, or push again.
+tags. The hourly check finds such a push.
 
 ## How ctxpipe protects the token
 
 - Only the connections of your organization give a token for your repositories.
+- ctxpipe uses the token only for a repository that a merged source file of a
+  Workspace names.
 - ctxpipe sends the token only to `gitlab.com`, over HTTPS.
 - The token never enters a sandbox. A proxy outside the sandbox adds it to the
   git requests of the one repository, only while the sandbox clones it, before a

@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { assertNotInOrgDbContext } from "../../db/client.js"
 import { readBoundedJson } from "../connectors/bounded-json.js"
 
 /** The token scopes of the connector (ADR-085): each one only reads. */
@@ -23,6 +24,7 @@ async function gitlabGet(
   path: string,
   search: Record<string, string> = {},
 ): Promise<Response> {
+  assertNotInOrgDbContext()
   const url = new URL(`https://gitlab.com/api/v4${path}`)
   for (const [name, value] of Object.entries(search))
     url.searchParams.set(name, value)

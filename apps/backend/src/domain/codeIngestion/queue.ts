@@ -129,7 +129,8 @@ export async function resolveRepositoryRef(input: {
   if (!res.ok) {
     const why = await res.text()
     throw (
-      refused(why) ??
+      // A 404 is the answer of codesearch about its own row, not of the host.
+      (res.status === 404 ? undefined : refused(why)) ??
       createError({
         message: `resolve-ref failed with status ${res.status}`,
         status: res.status,

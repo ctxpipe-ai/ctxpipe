@@ -155,6 +155,14 @@ describe("GitLab connector routes (Postgres + msw)", () => {
     expect(await rows()).toHaveLength(before.length)
   })
 
+  it("refuses a token that a header cannot hold, and never repeats it", async () => {
+    const res = await post("/gitlab", { accessToken: "glpat-one\nglpat-two" })
+    expect(res.status).toBe(400)
+    const text = await res.text()
+    expect(text).toContain("as GitLab shows it")
+    expect(text).not.toContain("glpat")
+  })
+
   it("keeps the signing token of each webhook, also after a reconnect", async () => {
     const connectionId = await connect()
     const tokens = [1, 2].map(
@@ -192,7 +200,6 @@ describe("GitLab connector routes (Postgres + msw)", () => {
     })
     expect(await getGitlabWebhookTarget(connectionId, env)).toEqual({
       orgId: seed.orgId,
-      status: "installed",
       signingTokens: tokens,
     })
   })

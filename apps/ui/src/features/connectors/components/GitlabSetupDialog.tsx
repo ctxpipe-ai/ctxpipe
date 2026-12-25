@@ -52,7 +52,8 @@ export function GitlabSetupDialog({
   onConnectionIdChange,
 }: GitlabSetupDialogProps) {
   const queryClient = useQueryClient()
-  const [addingWebhook, setAddingWebhook] = useState(false)
+  // The step that the user opens again on a connection that works.
+  const [reopened, setReopened] = useState<"connect" | "webhook">()
   const statusQuery = useQuery({
     queryKey: gitlabConnectorKeys.status(orgSlug, connectionId ?? ""),
     queryFn: () => fetchGitlabConnectorStatus(orgSlug, connectionId ?? ""),
@@ -63,9 +64,7 @@ export function GitlabSetupDialog({
   const step =
     status?.status !== "installed"
       ? "connect"
-      : !status.webhookConfigured || addingWebhook
-        ? "webhook"
-        : "repositories"
+      : (reopened ?? (status.webhookConfigured ? "repositories" : "webhook"))
 
   const body = (() => {
     if (connectionId && statusQuery.isPending) {
@@ -73,18 +72,19 @@ export function GitlabSetupDialog({
     }
     if (connectionId && (statusQuery.isError || !status)) {
       return (
-        <div className="space-y-related">
-          <InlineAlert variant="error">
-            Could not load the GitLab connector.
-          </InlineAlert>
-          <Button
-            variant="secondary"
-            className="rounded-md"
-            onPress={() => void statusQuery.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
+        <InlineAlert
+          variant="error"
+          actions={
+            <Button
+              variant="secondary"
+              onPress={() => void statusQuery.refetch()}
+            >
+              Retry
+            </Button>
+          }
+        >
+          Could not load the GitLab connector.
+        </InlineAlert>
       )
     }
     if (step === "connect" || !connectionId || !status) {
@@ -92,7 +92,9 @@ export function GitlabSetupDialog({
         <ConnectStep
           orgSlug={orgSlug}
           connectionId={connectionId}
+          revoked={status?.status === "revoked"}
           onConnected={async (nextConnectionId) => {
+            setReopened(undefined)
             onConnectionIdChange(nextConnectionId)
             await Promise.all([
               queryClient.invalidateQueries({
@@ -112,7 +114,7 @@ export function GitlabSetupDialog({
           orgSlug={orgSlug}
           connectionId={connectionId}
           webhookUrl={status.webhookUrl}
-          onSaved={() => setAddingWebhook(false)}
+          onSaved={() => setReopened(undefined)}
         />
       )
     }
@@ -131,13 +133,22 @@ export function GitlabSetupDialog({
             that ctxpipe opens.
           </li>
         </SetupInstructions>
-        <Button
-          variant="secondary"
-          className="rounded-md"
-          onPress={() => setAddingWebhook(true)}
-        >
-          Add another webhook
-        </Button>
+        <div className="flex flex-wrap gap-3">
+          <Button
+            variant="secondary"
+            className="rounded-md"
+            onPress={() => setReopened("webhook")}
+          >
+            Add another webhook
+          </Button>
+          <Button
+            variant="secondary"
+            className="rounded-md"
+            onPress={() => setReopened("connect")}
+          >
+            Replace token
+          </Button>
+        </div>
       </div>
     )
   })()
@@ -165,10 +176,12 @@ export function GitlabSetupDialog({
   )
 }
 
-/** Paste the access token. With a connection, its saved token is refused. */
+/** Paste the access token. With a connection, it replaces the saved token. */
 function ConnectStep(props: {
   orgSlug: string
   connectionId?: string
+  /** GitLab refuses the saved token. */
+  revoked: boolean
   onConnected: (connectionId: string) => Promise<void>
 }) {
   const [accessToken, setAccessToken] = useState("")
@@ -207,7 +220,7 @@ function ConnectStep(props: {
           </>
         }
       />
-      {props.connectionId ? (
+      {props.revoked ? (
         <InlineAlert variant="warning">
           GitLab does not accept the saved token. Paste a new one.
         </InlineAlert>

@@ -163,8 +163,9 @@ function isGitHttpRedirect(error: unknown): boolean {
 
 /**
  * Runs `read` with the remote of a repository ({@link repositoryGitRemote}).
- * The backend stores a repository URL with no `.git`, and a host such as
- * gitlab.com answers that path with a redirect to the path with `.git`.
+ * The backend stores a repository URL with no `.git`, and some hosts, such as
+ * a self-managed GitLab, answer that path with a redirect to the path with
+ * `.git`. For gitlab.com the backend adds it (`plainGitFetchTarget`).
  * Codesearch follows no redirect, so when a plain git remote whose path has
  * no `.git` answers with a redirect, `read` runs once more with the same URL
  * and `.git` (CTX-1984): the same host, the URL check again, and still no

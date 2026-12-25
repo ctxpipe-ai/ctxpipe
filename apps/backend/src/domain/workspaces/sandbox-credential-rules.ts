@@ -92,23 +92,24 @@ export function sandboxFetchUrl(repo: { url: string; kind?: string }): string {
 }
 
 /**
- * One plain git repository: its host, its path, and the port that git
- * connects to (CTX-815). With no port, the port is 443.
+ * Git fetch only of the plain git repository at the checked URL `url`
+ * (CTX-815): `info/refs` and `git-upload-pack` below the repository path. As
+ * for GitHub, no rule allows `git-receive-pack`, so a push is refused.
+ *
+ * Agent Vault matches the host, the port and the path, not the scheme. So
+ * each rule names the port: 443 for `https://`, 80 for `http://` (self-host
+ * only), or the port of the URL. `token` is the GitLab token that reads the
+ * repository (ADR-085). With no token, the rules add no credential.
  */
-export type PlainGitRepository = { host: string; path: string; port?: number }
-
-/**
- * Git fetch only of one plain git repository (CTX-815): `info/refs` and `git-upload-pack` below the repository path,
- * the paths that git requests for `https://<host><path>`. As for GitHub,
- * no rule allows `git-receive-pack`, so a push is refused.
- */
-export function plainGitFetchRules(
-  repository: PlainGitRepository,
-): Array<Omit<SandboxCredentialRule, "authorization">> {
+export function plainGitFetchRules(url: string, token?: string) {
+  const { hostname, pathname, port, protocol } = new URL(url)
   return ["info/refs", "git-upload-pack"].map((path) => ({
-    name: `git-plain-${createHash("sha256").update(`${repository.host}${repository.path}/${path}`).digest("hex").slice(0, 16)}`,
-    host: repository.host,
-    path: `${repository.path}/${path}`,
+    name: `git-plain-${createHash("sha256").update(`${hostname}${pathname}/${path}`).digest("hex").slice(0, 16)}`,
+    host: `${hostname}:${port || (protocol === "http:" ? 80 : 443)}`,
+    path: `${pathname}/${path}`,
+    authorization: token
+      ? `Basic ${Buffer.from(`oauth2:${token}`).toString("base64")}`
+      : null,
   }))
 }
 

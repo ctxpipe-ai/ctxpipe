@@ -12,6 +12,8 @@ import { repositories } from "../../../db/schema/repositories.js"
 import { generateObjectId } from "../../../lib/id.js"
 import {
   addGitlabSigningToken,
+  getGitlabConnectionConfig,
+  markGitlabConnectionRevoked,
   saveGitlabConnection,
 } from "../../../models/gitlab-connector.js"
 import { createTestLogger } from "../../../test/hono-test-logger.js"
@@ -153,7 +155,13 @@ describe("GitLab webhook (Postgres)", () => {
     expect(await ingested()).toEqual([])
   })
 
-  it("starts the ingestion of the repository of its own organization after a push to the default branch", async () => {
+  it("starts the ingestion of the repository of its own organization after a push to the default branch, also with a revoked token", async () => {
+    const config = await getGitlabConnectionConfig(org.orgId, connectionId)
+    await markGitlabConnectionRevoked({
+      orgId: org.orgId,
+      connectionId,
+      accessTokenEnc: config?.accessTokenEnc ?? "",
+    })
     expect(await push()).toBe(200)
     expect(await ingested()).toEqual([repositoryId])
   })

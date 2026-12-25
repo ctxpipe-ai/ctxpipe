@@ -7,6 +7,43 @@ import { log } from "../../observability/logger.js"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import { gitSourceScopeCommit, gitSourceScopeUrl } from "./providers/git.js"
 
+/** The scopes of the `ok` plain git sources of the org that name `gitUrl`. */
+async function plainGitSourceScopes(
+  orgId: string,
+  gitUrl: string,
+): Promise<unknown[]> {
+  const url = normalizeWorkspaceRepositoryUrl(gitUrl)
+  const rows = await withOrgDbContext(orgId, (db) =>
+    db
+      .select({ scope: workspaceSources.scope })
+      .from(workspaceSources)
+      .where(
+        and(
+          eq(workspaceSources.orgId, orgId),
+          eq(workspaceSources.provider, "git"),
+          eq(workspaceSources.status, "ok"),
+        ),
+      ),
+  )
+  return rows
+    .map((row) => row.scope)
+    .filter((scope) => {
+      const named = gitSourceScopeUrl(scope)
+      return named !== null && normalizeWorkspaceRepositoryUrl(named) === url
+    })
+}
+
+/**
+ * True when an `ok` plain git source of a Workspace of the org names the
+ * repository `gitUrl`: a person merged the source file that selects it.
+ */
+export async function isPlainGitSource(input: {
+  orgId: string
+  gitUrl: string
+}): Promise<boolean> {
+  return (await plainGitSourceScopes(input.orgId, input.gitUrl)).length > 0
+}
+
 /**
  * The pins of the plain git repository `gitUrl` in the org (CTX-1661).
  * `pin` is the commit that each ingestion of the repository reads
@@ -47,26 +84,8 @@ export async function plainGitPins(input: {
             normalizeWorkspaceRepositoryUrl(row.gitUrl) === url,
         )
   if (bound) return { pin: null, pinned: new Set() }
-  const rows = await withOrgDbContext(input.orgId, (db) =>
-    db
-      .select({ scope: workspaceSources.scope })
-      .from(workspaceSources)
-      .where(
-        and(
-          eq(workspaceSources.orgId, input.orgId),
-          eq(workspaceSources.provider, "git"),
-          eq(workspaceSources.status, "ok"),
-        ),
-      ),
-  )
-  const commits = new Set(
-    rows
-      .filter((row) => {
-        const named = gitSourceScopeUrl(row.scope)
-        return named !== null && normalizeWorkspaceRepositoryUrl(named) === url
-      })
-      .map((row) => gitSourceScopeCommit(row.scope)),
-  )
+  const scopes = await plainGitSourceScopes(input.orgId, input.gitUrl)
+  const commits = new Set(scopes.map(gitSourceScopeCommit))
   if (commits.size > 1)
     log.warn({
       step: "workspace_sources.git.pin_conflict",

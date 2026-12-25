@@ -17,6 +17,7 @@ import {
 } from "./agent-vault.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import { ingestCredentialRules } from "./ingest-sandbox-egress.js"
+import { plainGitFetchRules } from "./sandbox-credential-rules.js"
 import {
   bearerUrlRule,
   githubFetchCredentialRules,
@@ -432,14 +433,14 @@ ${fetchStatus("http://example.com/")}
         const rules = ingestCredentialRules(
           {
             repositories: [
-              { kind: "git", host: upstream, path: "/public/repo.git" },
+              { kind: "git", url: `https://${upstream}/public/repo.git` },
             ],
             modelProxyUrl: `${callback}/echo/model/v1`,
             capability: "model-capability",
             bridge: { url: `${callback}/echo/bridge`, token: "bridge-token" },
           },
           [],
-          { fetchSource: true },
+          plainGitFetchRules(`https://${upstream}/public/repo.git`),
         )
         const vault = await openRunVault({
           access,
@@ -579,7 +580,7 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
             rules: ingestCredentialRules(
               {
                 repositories: [
-                  { kind: "git", host: upstream, path: "/public/repo.git" },
+                  { kind: "git", url: `https://${upstream}/public/repo.git` },
                 ],
                 modelProxyUrl: `http://${upstream}:8080/echo/model/v1`,
                 capability: "model-capability",
@@ -589,7 +590,7 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
                 },
               },
               [],
-              { fetchSource: true },
+              plainGitFetchRules(`https://${upstream}/public/repo.git`),
             ),
             unmatchedHosts: "deny",
           })

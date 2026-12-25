@@ -28,7 +28,9 @@ function parseJson(rawBody: Buffer): unknown {
 /**
  * The admin adds this webhook in GitLab, and GitLab makes its signing token,
  * so the URL names the connection (ADR-085). A push to the default branch
- * starts the ingestion of the repository, when the organization has it.
+ * starts the ingestion of the repository, when the organization has it. With a
+ * revoked token, the ingestion of a private repository fails, and a reconnect
+ * starts it again.
  */
 export function registerGitlabWebhookRoute(app: OpenAPIHono<AppEnv>) {
   // The body limit is in `registerWebhookRoutes`, before this handler.
@@ -53,7 +55,6 @@ export function registerGitlabWebhookRoute(app: OpenAPIHono<AppEnv>) {
     // name comes from the signed body.
     const push = pushEventSchema.safeParse(parseJson(rawBody))
     if (
-      target.status !== "installed" ||
       !push.success ||
       push.data.ref !== `refs/heads/${push.data.project.default_branch}`
     )

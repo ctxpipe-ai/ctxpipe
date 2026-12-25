@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQuery } from "@tanstack/react-query"
 import {
   checkPlainGitUrl,
   plainGitSchemeRule,
@@ -8,6 +8,7 @@ import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
 import { TextField } from "@/components/ui/TextField"
+import { orgConnectionsOptions } from "@/features/connectors/queries/org-connections"
 
 import {
   createWorkspaceSource,
@@ -45,6 +46,8 @@ export function AddRepositoryByUrlForm(props: {
   // Check the URL after the user leaves the field or submits, not while they type.
   const [checked, setChecked] = useState(false)
   const [refused, setRefused] = useState<{ url: string; reason: string }>()
+  const { data: connections } = useQuery(orgConnectionsOptions(orgSlug))
+  const hasGitlab = connections?.some(({ type }) => type === "gitlab")
   const value = url.trim()
   const problem = value ? plainGitUrlProblem(value) : null
   const error =
@@ -81,7 +84,11 @@ export function AddRepositoryByUrlForm(props: {
         isInvalid={error !== null}
         errorMessage={error ?? undefined}
         isDisabled={addMutation.isPending}
-        description="Use a public repository. ctxpipe reads it over HTTPS with no credential."
+        description={
+          hasGitlab
+            ? "Use a public repository, or a private one on gitlab.com that your GitLab connection can read."
+            : "Use a public repository. ctxpipe reads it over HTTPS with no credential."
+        }
         autoComplete="off"
       />
       <div className="mt-3 flex justify-end gap-2">

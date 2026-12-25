@@ -22,12 +22,6 @@ import {
   upsertConnectionDirectory,
 } from "./connection-directory.js"
 
-/**
- * The most signing tokens of one connection: one for each project webhook of
- * a team without group webhooks. A new token pushes out the oldest one.
- */
-const GITLAB_MAX_SIGNING_TOKENS = 50
-
 const gitlabRowWhere = (orgId: string, connectionId: string) =>
   and(
     eq(connections.id, connectionId),
@@ -52,12 +46,11 @@ export async function getGitlabConnectionConfig(
 
 /**
  * The connections of the organization whose token GitLab still accepts, the
- * oldest first, each with its access token decrypted.
+ * oldest first, each with its access token still encrypted.
  */
 export async function listInstalledGitlabConnections(
   orgId: string,
-  env: Env,
-): Promise<Array<{ id: string; accessToken: string; accessTokenEnc: string }>> {
+): Promise<Array<{ id: string; accessTokenEnc: string }>> {
   const rows = await withOrgDbContext(orgId, (db) =>
     db
       .select({ id: connections.id, config: connections.config })
@@ -73,15 +66,7 @@ export async function listInstalledGitlabConnections(
   return rows.flatMap(({ id, config }) => {
     const { status, accessTokenEnc } =
       gitlabConnectionConfigStoredSchema.parse(config)
-    return status === "installed"
-      ? [
-          {
-            id,
-            accessToken: decryptConnectionSecret(accessTokenEnc, env),
-            accessTokenEnc,
-          },
-        ]
-      : []
+    return status === "installed" ? [{ id, accessTokenEnc }] : []
   })
 }
 
@@ -133,7 +118,11 @@ export async function saveGitlabConnection(input: {
   return row.id
 }
 
-/** Add the signing token of one more webhook that the admin made in GitLab. */
+/**
+ * Add the signing token of one more webhook that the admin made in GitLab. A
+ * connection keeps the newest 50: one for each project webhook of a team
+ * without group webhooks.
+ */
 export async function addGitlabSigningToken(input: {
   orgId: string
   connectionId: string
@@ -153,7 +142,7 @@ export async function addGitlabSigningToken(input: {
     const signingTokensEnc = [
       ...config.signingTokensEnc,
       signingTokenEnc,
-    ].slice(-GITLAB_MAX_SIGNING_TOKENS)
+    ].slice(-50)
     await db
       .update(connections)
       .set({ config: { ...config, signingTokensEnc }, updatedAt: new Date() })
@@ -209,14 +198,7 @@ export async function deleteGitlabConnection(
 export async function getGitlabWebhookTarget(
   connectionId: string,
   env: Env,
-): Promise<
-  | {
-      orgId: string
-      status: GitlabConnectionConfigStored["status"]
-      signingTokens: string[]
-    }
-  | undefined
-> {
+): Promise<{ orgId: string; signingTokens: string[] } | undefined> {
   const row = await loadConnectionViaDirectory(connectionId)
   if (row?.type !== CONNECTION_TYPE_GITLAB) return undefined
   const parsed = gitlabConnectionConfigStoredSchema.safeParse(row.config)
@@ -224,7 +206,6 @@ export async function getGitlabWebhookTarget(
   try {
     return {
       orgId: row.orgId,
-      status: parsed.data.status,
       signingTokens: parsed.data.signingTokensEnc.map((token) =>
         decryptConnectionSecret(token, env),
       ),

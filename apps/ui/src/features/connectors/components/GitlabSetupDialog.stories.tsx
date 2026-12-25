@@ -67,6 +67,11 @@ async function stepHeading(canvasElement: HTMLElement, name: string) {
  * an access token and moves on to the webhook step.
  */
 export const ConnectWithToken = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as SaveSigningToken.",
+    },
+  },
   beforeEach: ({ msw }) => {
     msw.use(
       recordPost("/api/v1/connectors/gitlab", () =>
@@ -159,6 +164,27 @@ export const SaveSigningToken = meta.story({
     )
     await stepHeading(canvasElement, "Add the GitLab webhook")
     await expect(body.getByLabelText("Signing token")).toHaveValue("")
+  },
+})
+
+/**
+ * GitLab setup dialog of a working connection: before the last day of the
+ * token, the user replaces it, and the signing tokens stay.
+ */
+export const ReplaceToken = meta.story({
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      gitlabStatusHandler(() => gitlabStoryStatus({ webhookConfigured: true })),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const body = await stepHeading(canvasElement, "Add repositories")
+    await userEvent.click(body.getByRole("button", { name: "Replace token" }))
+    await stepHeading(canvasElement, "Connect GitLab")
+    await expect(
+      body.queryByText(/GitLab does not accept the saved token/),
+    ).toBeNull()
   },
 })
 

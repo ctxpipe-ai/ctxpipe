@@ -24,13 +24,14 @@ export { isMetadataAddress, isPublicAddress }
 /*
  * The backend side of a plain git source (CTX-815). ctxpipe reads the
  * repository with no credential, except a gitlab.com repository that a GitLab
- * connection of the organization can read (ADR-085). Before each read, the host must obey the
- * URL policy of the deployment mode (`plainGitUrlPolicy`). Hosted: the
- * host name must resolve only to public addresses. Self-host: the host
- * must not resolve to a cloud metadata or link-local address. Git then
- * does its own DNS lookup, through the proxy of the operator if there is
- * one (self-host). Git follows no redirect. The Docker sandbox is different: it fetches through Agent
- * Vault, which does its own DNS lookup (see `ingest-sandbox-egress.ts`).
+ * connection of the organization can read (ADR-085). Before each read, the
+ * host must obey the URL policy of the deployment mode (`plainGitUrlPolicy`).
+ * Hosted: the host name must resolve only to public addresses. Self-host: the
+ * host must not resolve to a cloud metadata or link-local address. Git then
+ * does its own DNS lookup, through the proxy of the operator if there is one
+ * (self-host). Git follows no redirect. The Docker sandbox is different: it
+ * fetches through Agent Vault, which does its own DNS lookup (see
+ * `ingest-sandbox-egress.ts`).
  */
 
 /** A plain git URL that ctxpipe does not read, with the rule that refused it. */
@@ -169,6 +170,15 @@ export async function resolvePlainGitRemote(
   return { ...url, addresses }
 }
 
+/** The checked URL of a source, with the GitLab token that reads it, if any. */
+async function readableRemote(
+  source: PlainGitSource,
+): Promise<{ url: string; token?: string }> {
+  const { url } = await resolvePlainGitRemote(source.url)
+  const token = await gitlabReadToken({ orgId: source.orgId, url })
+  return { url, ...(token ? { token } : {}) }
+}
+
 /**
  * {@link resolvePlainGitRemote} in the form that codesearch takes in an
  * index request: the checked URL, and whether the deployment mode allows
@@ -178,12 +188,9 @@ export async function resolvePlainGitRemote(
 export async function checkedPlainGitRemote(
   source: PlainGitSource,
 ): Promise<CheckedPlainGitRemote> {
-  const remote = await resolvePlainGitRemote(source.url)
-  const token = await gitlabReadToken({ orgId: source.orgId, url: remote.url })
   return {
-    url: remote.url,
+    ...(await readableRemote(source)),
     http: plainGitUrlPolicy(plainGitDeployment()).http,
-    ...(token ? { token } : {}),
   }
 }
 
@@ -215,8 +222,7 @@ export async function plainGitRemote(
   source: PlainGitSource,
 ): Promise<{ url: string; env: Record<string, string> }> {
   const { gitConfig } = network
-  const { url } = await resolvePlainGitRemote(source.url)
-  const token = await gitlabReadToken({ orgId: source.orgId, url })
+  const { url, token } = await readableRemote(source)
   return { url, env: plainGitRemoteEnvironment(url, gitConfig, token) }
 }
 

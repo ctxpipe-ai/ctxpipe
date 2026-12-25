@@ -114,6 +114,11 @@ const deleted = fn()
  * connector through the actions menu and a confirm dialog.
  */
 export const Remove = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends on the collapsed card, which the Connectors page removes.",
+    },
+  },
   beforeEach: ({ msw }) => {
     msw.use(
       gitlabStatusHandler(() => gitlabStoryStatus({ webhookConfigured: true })),

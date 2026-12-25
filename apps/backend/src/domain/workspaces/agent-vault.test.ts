@@ -13,6 +13,7 @@ import {
   setRunVaultRules,
 } from "./agent-vault.js"
 import { ingestCredentialRules } from "./ingest-sandbox-egress.js"
+import { plainGitFetchRules } from "./sandbox-credential-rules.js"
 import {
   bearerUrlRule,
   githubCredentialRules,
@@ -198,21 +199,19 @@ function hostedAccess(
   }
 }
 
-/** The egress of an ingest step with a plain git source on `host`. */
-const plainGitEgress = (host: string, port?: number) => ({
-  repositories: [
+/** The rules of an ingest step with a plain git source on `host`. */
+const plainGitRules = (host: string) =>
+  ingestCredentialRules(
     {
-      kind: "git" as const,
-      host,
-      path: "/team/repo.git",
-      ...(port ? { port } : {}),
+      repositories: [],
+      modelProxyUrl:
+        "https://api.ctxpipe.test/acme/api/v1/workspace-chat/openai/v1",
+      capability: "ingest-capability",
+      bridge: { url: "https://api.ctxpipe.test/ingest/tools", token: "bridge" },
     },
-  ],
-  modelProxyUrl:
-    "https://api.ctxpipe.test/acme/api/v1/workspace-chat/openai/v1",
-  capability: "ingest-capability",
-  bridge: { url: "https://api.ctxpipe.test/ingest/tools", token: "bridge" },
-})
+    [],
+    plainGitFetchRules(`https://${host}/team/repo.git`),
+  )
 
 describe("run vault rules on hosted (CTX-1287)", () => {
   it("refuses a plain git host that resolves to a private address, before a vault exists", async () => {
@@ -223,9 +222,7 @@ describe("run vault rules on hosted (CTX-1287)", () => {
     const opened = openRunVault({
       access: hostedAccess(address, { "git.example.test": ["10.20.64.5"] }),
       runKey: `test:${crypto.randomUUID()}`,
-      rules: ingestCredentialRules(plainGitEgress("git.example.test"), [], {
-        fetchSource: true,
-      }),
+      rules: plainGitRules("git.example.test"),
       unmatchedHosts: "deny",
     })
     await expect(opened).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
@@ -251,11 +248,7 @@ describe("run vault rules on hosted (CTX-1287)", () => {
         openRunVault({
           access: hostedAccess(address),
           runKey: `test:${crypto.randomUUID()}`,
-          rules: ingestCredentialRules(
-            plainGitEgress("git.example.test", port),
-            [],
-            { fetchSource: true },
-          ),
+          rules: plainGitRules(`git.example.test:${port}`),
           unmatchedHosts: "deny",
         }),
       ).rejects.toThrow(`names port ${port}`)
@@ -361,24 +354,14 @@ describe("run vault rules on hosted (CTX-1287)", () => {
     }
     const sessionId = crypto.randomUUID()
     await expect(
-      setRunVaultRules(
-        nitro,
-        sessionId,
-        ingestCredentialRules(plainGitEgress("git.example.test"), [], {
-          fetchSource: true,
-        }),
-        { replace: true },
-      ),
+      setRunVaultRules(nitro, sessionId, plainGitRules("git.example.test"), {
+        replace: true,
+      }),
     ).rejects.toBeInstanceOf(RunVaultRuleRefusedError)
     await expect(
-      setRunVaultRules(
-        nitro,
-        sessionId,
-        ingestCredentialRules(plainGitEgress("git.other.test", 8080), [], {
-          fetchSource: true,
-        }),
-        { replace: true },
-      ),
+      setRunVaultRules(nitro, sessionId, plainGitRules("git.other.test:8080"), {
+        replace: true,
+      }),
     ).rejects.toThrow("names port 8080")
     // A vault that forwards hosts with no rule is refused too.
     await expect(
@@ -429,9 +412,7 @@ describe("run vault rules on hosted (CTX-1287)", () => {
       await setRunVaultRules(
         access,
         `test:${crypto.randomUUID()}`,
-        ingestCredentialRules(plainGitEgress("git.example.test", 8080), [], {
-          fetchSource: true,
-        }),
+        plainGitRules("git.example.test:8080"),
       )
       expect(calls.hosts[0]).toMatch(/^git\.example\.test:8080\//)
     },

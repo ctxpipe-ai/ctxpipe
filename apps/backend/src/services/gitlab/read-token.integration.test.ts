@@ -11,6 +11,7 @@ import {
   saveGitlabConnection,
 } from "../../models/gitlab-connector.js"
 import { sandboxGitTokenStore } from "../../models/sandbox-git-tokens.js"
+import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { agentVaultServices } from "../../test/agent-vault-services.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import {
@@ -70,6 +71,23 @@ const connect = (org: Org, accessToken: string) =>
     tokenExpiresAt: null,
   })
 
+/** The merged source files of a Workspace of the organization. */
+async function selectRepositories(org: Org, projects: string[]) {
+  await replaceWorkspaceSourceRows({
+    orgId: org.orgId,
+    workspaceId: await org.addWorkspace(`gl-${crypto.randomUUID()}`),
+    revision: "a".repeat(40),
+    rows: projects.map((project) => ({
+      sourceKey: `sources/git/gitlab.com/${project.replaceAll("/", "-")}.md`,
+      provider: "git",
+      connectionId: null,
+      scope: { url: `https://gitlab.com/${project}` },
+      status: "ok",
+      statusDetail: null,
+    })),
+  })
+}
+
 beforeAll(async () => {
   restoreNetwork = usePlainGitNetwork({
     lookup: async () => [{ address: "172.65.251.78" }],
@@ -78,6 +96,13 @@ beforeAll(async () => {
   beta = await seedSourcesOrg("gitlab_beta")
   none = await seedSourcesOrg("gitlab_none")
   revoked = await seedSourcesOrg("gitlab_revoked")
+  for (const org of [alpha, beta, none, revoked])
+    await selectRepositories(org, [
+      "shared/lib",
+      "globex/api",
+      "acme/web",
+      "acme/tools/cli",
+    ])
   await connect(alpha, "glpat-alpha")
   await connect(alpha, "glpat-alpha-two")
   await connect(beta, "glpat-beta")
@@ -113,6 +138,17 @@ describe("gitlabReadToken", () => {
     expect(received).toEqual(["glpat-alpha", "glpat-alpha-two"])
     received.length = 0
     expect(await gitlabReadToken({ orgId: none.orgId, url })).toBeUndefined()
+    expect(received).toEqual([])
+  })
+
+  it("sends no token for a repository that no merged source file names", async () => {
+    readable["glpat-alpha"]?.push("acme/secret")
+    expect(
+      await gitlabReadToken({
+        orgId: alpha.orgId,
+        url: "https://gitlab.com/acme/secret.git",
+      }),
+    ).toBeUndefined()
     expect(received).toEqual([])
   })
 
@@ -166,7 +202,11 @@ describe("the readers of a plain git source", () => {
   })
 
   it("puts the token in the vault of the shard only while the shard fetches its source, and records no run token", async () => {
-    const refresh = async (org: Org, fetchSource: boolean) => {
+    const refresh = async (
+      org: Org,
+      fetchSource: boolean,
+      sourceUrl = "https://gitlab.com/shared/lib.git",
+    ) => {
       const runKey = `ingest:${crypto.randomUUID()}:0`
       await refreshIngestSandboxEgress({
         orgId: org.orgId,
@@ -176,9 +216,7 @@ describe("the readers of a plain git source", () => {
         fetchSource,
         access: { address: vaultAddress, ownerPassword: async () => "owner" },
         egress: {
-          repositories: [
-            { kind: "git", host: "gitlab.com", path: "/shared/lib.git" },
-          ],
+          repositories: [{ kind: "git", url: sourceUrl }],
           modelProxyUrl: "https://app.example.test/acme/openai/v1",
           capability: "cap",
           bridge: { url: "https://app.example.test/bridge", token: "b" },
@@ -224,5 +262,9 @@ describe("the readers of a plain git source", () => {
       ).toEqual([])
     }
     expect((await refresh(none, true)).gitCredentials).toEqual([])
+    // HTTP on the HTTPS port: Agent Vault does not check the scheme.
+    expect(
+      await refresh(alpha, true, "http://gitlab.com:443/shared/lib.git"),
+    ).toMatchObject({ gitCredentials: [] })
   })
 })

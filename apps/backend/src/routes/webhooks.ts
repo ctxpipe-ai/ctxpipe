@@ -41,8 +41,10 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
     // A Plain timeline event can hold a long email, and the route reads none
     // of it.
     ["/api/v1/webhook/plain/*", 5 * MiB],
-    // A GitLab push event holds at most 20 commits, each with its changed paths.
-    ["/api/v1/webhook/gitlab/*", 25 * MiB],
+    // A GitLab push event holds at most 20 commits, each with its changed
+    // paths. The route can hash the body one time for each of the 50 signing
+    // tokens of the connection, so the limit is low.
+    ["/api/v1/webhook/gitlab/*", 1 * MiB],
     // Forge reads only the event envelope; token refresh reads only headers.
     ["/api/v1/webhook/atlassian/*", 1 * MiB],
   ] as const)

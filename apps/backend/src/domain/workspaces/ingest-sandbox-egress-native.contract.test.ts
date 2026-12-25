@@ -281,8 +281,7 @@ async function closedEgressScenario(fixture: VaultFixture): Promise<void> {
       // HTTPS on 443, only while prepare fetches it (CTX-815).
       {
         kind: "git",
-        host: fixture.upstream,
-        path: "/public/repo.git",
+        url: `https://${fixture.upstream}/public/repo.git`,
       },
     ],
   ): IngestEgress => ({
@@ -675,9 +674,7 @@ describe("the Docker ingest sandbox has closed egress", () => {
             repositories: [
               {
                 kind: "git",
-                host: fixture.upstream,
-                path: "/public/repo.git",
-                port: 8080,
+                url: `http://${fixture.upstream}:8080/public/repo.git`,
               },
             ],
             gitHost: `${fixture.upstream}:8080`,
