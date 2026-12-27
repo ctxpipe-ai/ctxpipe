@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { Checkbox } from "@/components/ui/Checkbox"
 import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
@@ -93,6 +94,7 @@ export function GitlabSetupDialog({
           orgSlug={orgSlug}
           connectionId={connectionId}
           revoked={status?.status === "revoked"}
+          replacing={status?.status === "installed"}
           onConnected={async (nextConnectionId) => {
             setReopened(undefined)
             onConnectionIdChange(nextConnectionId)
@@ -114,7 +116,9 @@ export function GitlabSetupDialog({
           orgSlug={orgSlug}
           connectionId={connectionId}
           webhookUrl={status.webhookUrl}
+          canReplace={status.webhookConfigured}
           onSaved={() => setReopened(undefined)}
+          onReplaceToken={() => setReopened("connect")}
         />
       )
     }
@@ -182,6 +186,8 @@ function ConnectStep(props: {
   connectionId?: string
   /** GitLab refuses the saved token. */
   revoked: boolean
+  /** The saved token works, and the user replaces it before its last day. */
+  replacing: boolean
   onConnected: (connectionId: string) => Promise<void>
 }) {
   const [accessToken, setAccessToken] = useState("")
@@ -201,7 +207,7 @@ function ConnectStep(props: {
     <div className="space-y-related">
       <TitleBlock
         size="step"
-        title="Connect GitLab"
+        title={props.replacing ? "Replace the access token" : "Connect GitLab"}
         description={
           <>
             Create an{" "}
@@ -220,6 +226,12 @@ function ConnectStep(props: {
           </>
         }
       />
+      {props.replacing ? (
+        <p className="type-body text-muted-foreground">
+          The saved token works until ctxpipe accepts the new one. The webhooks
+          stay.
+        </p>
+      ) : null}
       {props.revoked ? (
         <InlineAlert variant="warning">
           GitLab does not accept the saved token. Paste a new one.
@@ -242,7 +254,7 @@ function ConnectStep(props: {
         isPending={connect.isPending}
         onPress={() => connect.mutate()}
       >
-        Connect GitLab
+        {props.replacing ? "Replace token" : "Connect GitLab"}
       </Button>
     </div>
   )
@@ -252,15 +264,20 @@ function WebhookStep(props: {
   orgSlug: string
   connectionId: string
   webhookUrl: string
+  /** The connection has signing tokens that a new one can replace. */
+  canReplace: boolean
   onSaved: () => void
+  onReplaceToken: () => void
 }) {
   const queryClient = useQueryClient()
   const [signingToken, setSigningToken] = useState("")
+  const [replace, setReplace] = useState(false)
   const save = useMutation({
     mutationFn: () =>
       addGitlabSigningToken(props.orgSlug, {
         connectionId: props.connectionId,
         signingToken: signingToken.trim(),
+        ...(replace ? { replace } : {}),
       }),
     onSuccess: async () => {
       setSigningToken("")
@@ -313,18 +330,32 @@ function WebhookStep(props: {
         onChange={setSigningToken}
         autoComplete="off"
       />
+      {props.canReplace ? (
+        <Checkbox isSelected={replace} onChange={setReplace}>
+          Stop accepting the signing tokens saved before
+        </Checkbox>
+      ) : null}
       {save.isError ? (
         <InlineAlert variant="error">{save.error.message}</InlineAlert>
       ) : null}
-      <Button
-        variant="primary"
-        className="rounded-md"
-        isDisabled={!signingToken.trim()}
-        isPending={save.isPending}
-        onPress={() => save.mutate()}
-      >
-        Save signing token
-      </Button>
+      <div className="flex flex-wrap gap-3">
+        <Button
+          variant="primary"
+          className="rounded-md"
+          isDisabled={!signingToken.trim()}
+          isPending={save.isPending}
+          onPress={() => save.mutate()}
+        >
+          Save signing token
+        </Button>
+        <Button
+          variant="secondary"
+          className="rounded-md"
+          onPress={props.onReplaceToken}
+        >
+          Replace the access token
+        </Button>
+      </div>
     </div>
   )
 }

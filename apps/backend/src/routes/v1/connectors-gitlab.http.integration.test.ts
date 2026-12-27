@@ -204,6 +204,23 @@ describe("GitLab connector routes (Postgres + msw)", () => {
     })
   })
 
+  it("stops accepting the earlier signing tokens when one replaces them", async () => {
+    const connectionId = await connect()
+    const [old, fresh] = [3, 4].map(
+      (byte) => `whsec_${Buffer.alloc(32, byte).toString("base64")}`,
+    )
+    await post("/gitlab/signing-tokens", { connectionId, signingToken: old })
+    const replaced = await post("/gitlab/signing-tokens", {
+      connectionId,
+      signingToken: fresh,
+      replace: true,
+    })
+    expect(replaced.status).toBe(204)
+    expect(await getGitlabWebhookTarget(connectionId, env)).toMatchObject({
+      signingTokens: [fresh],
+    })
+  })
+
   it("reads a failed GitLab repository again after a connect, and no other one", async () => {
     const [failed, ready, elsewhere] = await withOrgDbContext(
       seed.orgId,

@@ -159,12 +159,21 @@ export async function resolveWorkspaceReadRevision(input: {
   }
 }
 
-/** The commit that a plain git source pins, else the tip of its repository. */
+/**
+ * The commit that a plain git source pins, else the tip of its repository.
+ * Give the `githubConnectionId` of its repository row when you know it, as for
+ * `plainGitPins`.
+ */
 export async function resolvePlainGitReadTip(input: {
   orgId: string
   url: string
+  githubConnectionId?: null
 }): Promise<{ sha: string } | null> {
-  const { pin } = await plainGitPins({ orgId: input.orgId, gitUrl: input.url })
+  const { pin } = await plainGitPins({
+    orgId: input.orgId,
+    gitUrl: input.url,
+    githubConnectionId: input.githubConnectionId,
+  })
   return pin ? { sha: pin } : resolvePlainGitTip(input)
 }
 
@@ -186,7 +195,11 @@ export async function resolveLinkedReadRevision(input: {
           remote: binding.remote,
           branch: binding.ref,
         })
-      : await resolvePlainGitReadTip({ orgId: input.orgId, url })
+      : await resolvePlainGitReadTip({
+          orgId: input.orgId,
+          url,
+          githubConnectionId: null,
+        })
   if (!tip) return null
   const revision = linkedRevisionSchema.parse({ ...binding, sha: tip.sha })
   if (!(await persistLinkedDesiredSha({ binding, resolvedTip: tip.sha })))

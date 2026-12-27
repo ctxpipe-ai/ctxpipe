@@ -58,7 +58,6 @@ describe("resolvePlainGitRemote", () => {
     ).resolves.toEqual({
       url: "https://git.example.org/team/app.git",
       host: "git.example.org",
-      port: 443,
       path: "/team/app.git",
       addresses: answers["git.example.org"],
     })
@@ -161,7 +160,6 @@ describe("the plain git policy of the deployment mode (SANDBOX_PROVIDER)", () =>
     ).resolves.toEqual({
       url: "http://git.internal:3000/team/app.git",
       host: "git.internal",
-      port: 3000,
       path: "/team/app.git",
       addresses: ["10.1.2.3"],
     })
@@ -172,7 +170,7 @@ describe("the plain git policy of the deployment mode (SANDBOX_PROVIDER)", () =>
         looked.push(h)
         return []
       }),
-    ).resolves.toMatchObject({ port: 8080, addresses: ["fd00::5"] })
+    ).resolves.toMatchObject({ addresses: ["fd00::5"] })
     expect(looked).toEqual([])
     // Still no ssh.
     await expect(

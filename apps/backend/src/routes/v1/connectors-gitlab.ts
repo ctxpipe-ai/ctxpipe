@@ -102,6 +102,8 @@ const signingTokenRoute = createRoute({
                 GITLAB_SIGNING_TOKEN,
                 "Paste the signing token of the webhook. It starts with whsec_.",
               ),
+            /** Stop accepting each signing token that was saved before. */
+            replace: z.boolean().optional(),
           }),
         },
       },

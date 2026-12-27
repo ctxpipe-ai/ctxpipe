@@ -76,7 +76,7 @@ export async function resolveRepositoryRef(input: {
     gitRemoteAccessErrorFromStderr({
       hasCredential: false,
       stderr: text,
-      url: repository.gitUrl,
+      plainGitUrl: repository.gitUrl,
     })
   const url = `${codesearchBaseUrl()}/${input.repositoryId}/resolve-ref`
   let res: Response

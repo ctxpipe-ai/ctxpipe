@@ -1,5 +1,6 @@
 import { parseEnv } from "../../config/env.js"
-import { isPlainGitSource } from "../../domain/workspace-sources/plain-git-pin.js"
+import { isApprovedPlainGitSource } from "../../domain/workspace-sources/plain-git-pin.js"
+import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
 import { decryptConnectionSecret } from "../../lib/connection-secrets.js"
 import {
   listInstalledGitlabConnections,
@@ -10,9 +11,10 @@ import { GitlabUnauthorizedError, gitlabTokenReadsCode } from "./client.js"
 /**
  * The GitLab access token that reads the repository `url` for the
  * organization `orgId`, or undefined (ADR-085). It answers only for an
- * `https://gitlab.com/` URL that a merged plain git source of `orgId` names:
- * the API can also add a repository that no source file selects. It reads
- * only the connections of `orgId`.
+ * `https://gitlab.com/` URL that a merged plain git source of `orgId` names,
+ * in a Workspace repository that the GitHub App of the org covers
+ * ({@link isApprovedPlainGitSource}): a member alone cannot select a project.
+ * It reads only the connections of `orgId`.
  * With more than one connection, GitLab tells which token reads the project.
  * A token that GitLab refuses marks its connection revoked. When GitLab does
  * not answer for one token and no other one matches, the function throws:
@@ -26,8 +28,13 @@ export async function gitlabReadToken(input: {
   url: string
 }): Promise<string | undefined> {
   const url = new URL(input.url)
-  if (url.origin !== "https://gitlab.com") return undefined
-  if (!(await isPlainGitSource({ orgId: input.orgId, gitUrl: input.url })))
+  if (url.origin !== GITLAB_ORIGIN) return undefined
+  if (
+    !(await isApprovedPlainGitSource({
+      orgId: input.orgId,
+      gitUrl: input.url,
+    }))
+  )
     return undefined
   const projectPath = url.pathname.slice(1).replace(/\.git$/i, "")
   const env = parseEnv(process.env as Record<string, string | undefined>)

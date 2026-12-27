@@ -917,6 +917,11 @@ describe("clone-tree", { timeout: 30_000 }, () => {
       expect(anonymous.message).toBe(
         "ctxpipe has no access to this repository. Connect GitHub to this Workspace, then retry.",
       )
+      const plainGit = await resolveGitRemoteTip({
+        url,
+        env: { PATH: process.env.PATH, GIT_TERMINAL_PROMPT: "0" },
+      }).catch((e) => e)
+      expect(plainGit.message).toContain("so the repository must be public")
       const denied = await resolveGitRemoteTip({ url, token }).catch((e) => e)
       expect(denied).toBeInstanceOf(GitRemoteAccessError)
       expect(denied.message).toBe(

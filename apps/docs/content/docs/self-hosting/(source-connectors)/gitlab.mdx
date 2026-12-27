@@ -21,8 +21,8 @@ self-managed GitLab server when it needs no credential. See
 
 - Network access to `gitlab.com` over HTTPS from the backend, the worker,
   codesearch, and Agent Vault.
-- A public HTTPS `AUTH_BASE_URL` for the webhook. Without the webhook, a push does
-  not start the indexing.
+- A public HTTPS `AUTH_BASE_URL` for the webhook. Without the webhook, ctxpipe
+  looks for a new commit one time each hour.
 - A ctxpipe GitHub App connection with write access to each Workspace repository.
 
 ## Webhook URL

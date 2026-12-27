@@ -60,6 +60,7 @@ afterAll(async () => {
 /** The tip check of one linked plain git repository. */
 async function check(slug: string, scope: { url: string; commit?: string }) {
   const workspaceId = await org.addWorkspace(slug)
+  await org.coverWorkspaceRepository(workspaceId)
   await withOrgDbContext(org.orgId, async (db) => {
     await db
       .update(workspaces)

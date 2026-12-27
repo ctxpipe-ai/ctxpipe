@@ -2,6 +2,7 @@ import { and, eq, ilike, isNull } from "drizzle-orm"
 
 import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
+import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
 import { enqueueRepositoryIngestionWorkflow } from "../../openworkflow/enqueue-repository-ingestion.js"
 
 type IngestionLog = Parameters<typeof enqueueRepositoryIngestionWorkflow>[1]
@@ -19,7 +20,7 @@ async function gitlabRepositories(orgId: string) {
         and(
           eq(repositories.orgId, orgId),
           isNull(repositories.githubConnectionId),
-          ilike(repositories.gitUrl, "https://gitlab.com/%"),
+          ilike(repositories.gitUrl, `${GITLAB_ORIGIN}/%`),
         ),
       ),
   )
@@ -31,7 +32,7 @@ export async function ingestGitlabProject(
   projectPath: string,
   log: IngestionLog,
 ): Promise<void> {
-  const url = `https://gitlab.com/${projectPath}`.toLowerCase()
+  const url = `${GITLAB_ORIGIN}/${projectPath}`.toLowerCase()
   const repository = (await gitlabRepositories(orgId)).find(
     ({ gitUrl }) => gitUrl.toLowerCase().replace(/\.git$/, "") === url,
   )

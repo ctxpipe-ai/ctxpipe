@@ -4,7 +4,6 @@ import { withAgentVault } from "../../test/agent-vault-fixture.js"
 import { openRunVault, writeProxyCaCommand } from "./agent-vault.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import { ingestCredentialRules } from "./ingest-sandbox-egress.js"
-import { plainGitFetchRules } from "./sandbox-credential-rules.js"
 
 const image = workspaceChatDockerImage()
 
@@ -37,7 +36,7 @@ describe("Agent Vault's pre-auth gate, as ctxpipe deploys it", () => {
               },
             },
             [],
-            plainGitFetchRules(`https://${upstream}/public/repo.git`),
+            { url: `https://${upstream}/public/repo.git` },
           ),
           unmatchedHosts: "deny",
         })

@@ -69,6 +69,27 @@ export async function seedSourcesOrg(name: string) {
       )
       return id
     },
+    /**
+     * What ctxpipe stores when GitHub confirms that a connection of the org
+     * covers the Workspace repository.
+     */
+    async coverWorkspaceRepository(workspaceId: string) {
+      const connectionId = await this.addConnection("github")
+      await withOrgDbContext(orgId, async (db) => {
+        const [workspace] = await db
+          .select({ url: workspaces.workspaceRepositoryUrl })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId))
+        if (!workspace) throw new Error(`No Workspace ${workspaceId}`)
+        await db.insert(repositoriesTable).values({
+          id: `repo_${workspaceId}`,
+          orgId,
+          name: workspaceId,
+          gitUrl: workspace.url,
+          githubConnectionId: connectionId,
+        })
+      })
+    },
     async setRootPath(id: string, rootPath: string) {
       await withOrgDbContext(orgId, (db) =>
         db.update(workspaces).set({ rootPath }).where(eq(workspaces.id, id)),

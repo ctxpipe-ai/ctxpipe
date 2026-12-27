@@ -615,6 +615,7 @@ export function WorkspaceAddRepositoriesDialog(props: {
     ...workspaceUpgradesOptions(orgSlug, workspaceSlug),
     enabled: isOpen && isAdmin === true,
   })
+  const hasGitlab = connectionsQuery.data?.some(({ type }) => type === "gitlab")
   const connections = (connectionsQuery.data ?? [])
     .filter((connection) => connection.type === "github")
     .map(({ id, displayName }) => ({ id, displayName }))
@@ -991,6 +992,7 @@ export function WorkspaceAddRepositoriesDialog(props: {
               <TabPanel id="paste" className="p-0">
                 <AddRepositoryByUrlForm
                   orgSlug={orgSlug}
+                  hasGitlab={hasGitlab}
                   workspaceSlug={workspaceSlug}
                   onAdded={(result) => added([result])}
                   onCancel={close}

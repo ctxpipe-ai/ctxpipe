@@ -5,7 +5,10 @@ import type { AppEnv } from "../../../app/env.js"
 import { getGitlabWebhookTarget } from "../../../models/gitlab-connector.js"
 import { getLogger } from "../../../observability/logger.js"
 import { ingestGitlabProject } from "../../../services/gitlab/repositories.js"
-import { verifyGitlabWebhookSignature } from "../../../services/gitlab/signature.js"
+import {
+  readGitlabWebhookSignature,
+  verifyGitlabWebhookSignature,
+} from "../../../services/gitlab/signature.js"
 import { noteResolvedWebhookConnections } from "../attribution.js"
 
 const pushEventSchema = z.object({
@@ -37,16 +40,12 @@ export function registerGitlabWebhookRoute(app: OpenAPIHono<AppEnv>) {
   app.post("/api/v1/webhook/gitlab/:connectionId", async (c) => {
     const connectionId = c.req.param("connectionId")
     const rawBody = Buffer.from(await c.req.arrayBuffer())
-    const target = await getGitlabWebhookTarget(connectionId, c.var.env)
+    const signature = readGitlabWebhookSignature((name) => c.req.header(name))
+    const target =
+      signature && (await getGitlabWebhookTarget(connectionId, c.var.env))
     if (
       !target ||
-      !verifyGitlabWebhookSignature({
-        rawBody,
-        id: c.req.header("webhook-id"),
-        timestamp: c.req.header("webhook-timestamp"),
-        signatureHeader: c.req.header("webhook-signature"),
-        signingTokens: target.signingTokens,
-      })
+      !verifyGitlabWebhookSignature(signature, rawBody, target.signingTokens)
     )
       return c.json({ error: "Unauthorized" }, 401)
     noteResolvedWebhookConnections([{ orgId: target.orgId, id: connectionId }])

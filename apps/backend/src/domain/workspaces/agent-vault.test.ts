@@ -13,7 +13,6 @@ import {
   setRunVaultRules,
 } from "./agent-vault.js"
 import { ingestCredentialRules } from "./ingest-sandbox-egress.js"
-import { plainGitFetchRules } from "./sandbox-credential-rules.js"
 import {
   bearerUrlRule,
   githubCredentialRules,
@@ -210,7 +209,7 @@ const plainGitRules = (host: string) =>
       bridge: { url: "https://api.ctxpipe.test/ingest/tools", token: "bridge" },
     },
     [],
-    plainGitFetchRules(`https://${host}/team/repo.git`),
+    { url: `https://${host}/team/repo.git` },
   )
 
 describe("run vault rules on hosted (CTX-1287)", () => {

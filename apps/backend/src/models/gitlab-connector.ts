@@ -121,13 +121,14 @@ export async function saveGitlabConnection(input: {
 /**
  * Add the signing token of one more webhook that the admin made in GitLab. A
  * connection keeps the newest 50: one for each project webhook of a team
- * without group webhooks.
+ * without group webhooks. With `replace`, the earlier ones stop at once.
  */
 export async function addGitlabSigningToken(input: {
   orgId: string
   connectionId: string
   env: Env
   signingToken: string
+  replace?: boolean | undefined
 }): Promise<boolean> {
   const signingTokenEnc = encryptConnectionSecret(input.signingToken, input.env)
   return withOrgDbContext(input.orgId, async (db) => {
@@ -140,7 +141,7 @@ export async function addGitlabSigningToken(input: {
     if (!row) return false
     const config = gitlabConnectionConfigStoredSchema.parse(row.config)
     const signingTokensEnc = [
-      ...config.signingTokensEnc,
+      ...(input.replace ? [] : config.signingTokensEnc),
       signingTokenEnc,
     ].slice(-50)
     await db
