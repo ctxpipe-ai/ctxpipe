@@ -12,6 +12,7 @@ import {
   installJiraConnection,
   type JiraConnection,
   listJiraInstallCandidates,
+  revokeReplacedJiraConnections,
   saveJiraSystemToken,
 } from "../../../models/jira-connector.js"
 import { getLogger } from "../../../observability/logger.js"
@@ -118,6 +119,7 @@ async function handleInstall(
     })
     if (!connection) continue
     noteResolvedWebhookConnections([connection])
+    await revokeReplacedJiraConnections(connection)
     await syncAll(connection)
     return c.body(null, 204)
   }

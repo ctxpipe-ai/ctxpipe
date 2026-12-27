@@ -43,8 +43,11 @@ export function directoryValuesFromConnection(row: {
     notionWorkspaceId:
       row.type === "notion" ? nonemptyText(config.workspaceId) : null,
     notionBotId: row.type === "notion" ? nonemptyText(config.botId) : null,
-    forgeCloudId: row.type === "forge" ? nonemptyText(config.cloudId) : null,
     // A Jira connection is also a Forge install. The type tells them apart.
+    forgeCloudId:
+      row.type === "forge" || row.type === "jira"
+        ? nonemptyText(config.cloudId)
+        : null,
     forgeInstallationId:
       row.type === "forge" || row.type === "jira"
         ? nonemptyText(config.installationId)
@@ -175,6 +178,15 @@ export async function listConnectionDirectoryByForgeInstallationId(
     .select()
     .from(connectionDirectory)
     .where(eq(connectionDirectory.forgeInstallationId, installationId))
+}
+
+export async function listConnectionDirectoryByForgeCloudId(
+  cloudId: string,
+): Promise<ConnectionDirectoryRow[]> {
+  return getSystemDb()
+    .select()
+    .from(connectionDirectory)
+    .where(eq(connectionDirectory.forgeCloudId, cloudId))
 }
 
 export async function listConnectionDirectoryByType(

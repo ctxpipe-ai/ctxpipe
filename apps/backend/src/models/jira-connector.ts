@@ -15,6 +15,7 @@ import {
 import { generateObjectId } from "../lib/id.js"
 import {
   deleteConnectionDirectory,
+  listConnectionDirectoryByForgeCloudId,
   listConnectionDirectoryByForgeInstallationId,
   loadConnectionViaDirectory,
   upsertConnectionDirectory,
@@ -319,6 +320,40 @@ export function installJiraConnection(input: {
     },
     sql`coalesce(${configText("cloudId")}, ${input.cloudId}) = ${input.cloudId}`,
   )
+}
+
+/**
+ * Mark each other connection of the same app and site as revoked. A site has
+ * one installation of an app, so a new installation ends the one before it:
+ * the other connection gets no event and no token any more. It must show that
+ * it needs a reconnect at once, not when its last token ends.
+ */
+export async function revokeReplacedJiraConnections(
+  installed: JiraConnection,
+): Promise<void> {
+  if (!installed.cloudId) return
+  for (const entry of await listConnectionDirectoryByForgeCloudId(
+    installed.cloudId,
+  )) {
+    if (entry.connectionId === installed.id) continue
+    const row = await loadConnectionViaDirectory(entry.connectionId)
+    if (row?.type !== CONNECTION_TYPE_JIRA) continue
+    const other = toConnection(row)
+    if (
+      other.appId !== installed.appId ||
+      other.installationId === installed.installationId
+    )
+      continue
+    await patchJiraConnection(
+      other.orgId,
+      other.id,
+      { status: "revoked" },
+      and(
+        sql`${configText("status")} = 'installed'`,
+        sql`${configText("installationId")} = ${other.installationId}`,
+      ),
+    )
+  }
 }
 
 /** Save the hourly token. A refused token before it is no problem any more. */
