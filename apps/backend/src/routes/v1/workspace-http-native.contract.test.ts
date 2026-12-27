@@ -639,14 +639,19 @@ it(
         })
         expect(await newKeys()).toEqual([onRead, onRequest])
 
-        // A second click in the same minute starts no run, so the row keeps
-        // its reason.
+        // The check of this minute ended before the second click, so it did
+        // not see a change on GitHub after it. The next minute gets one.
         await endRuns()
         await failed()
         expect(await checkAgain()).toMatchObject({
-          readOnlyReason: WRITE_STATUS_REASONS.checkFailed,
+          readOnlyReason: null,
+          writeAccessFix: null,
         })
-        expect(await newKeys()).toEqual([onRead, onRequest])
+        expect(await newKeys()).toEqual([
+          onRead,
+          onRequest,
+          `tip-check-requested:${f.org.id}:${minute + 1}`,
+        ])
       } finally {
         now.mockRestore()
       }

@@ -656,6 +656,9 @@ function GithubAppAccessLine(props: {
               aria-hidden
             />
           </Link>
+          {props.repositorySelection === "selected"
+            ? " Keep the ones that are already selected."
+            : null}
         </>
       ) : (
         "."

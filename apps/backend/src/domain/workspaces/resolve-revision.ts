@@ -11,6 +11,7 @@ import {
   persistRevisionResolutionFailure,
 } from "../../models/workspaces.js"
 import {
+  GIT_REMOTE_ACCESS_MESSAGES,
   GitRemoteAccessError,
   resolveGitRemoteTip,
 } from "../../services/git/clone-tree.js"
@@ -39,11 +40,26 @@ export function workspaceGitRead(input: {
   }
 }
 
+/** The files of the Workspace did not load, because the remote refused the read. */
+export function inNoAccessState(workspace: {
+  hydrateStatus: string
+  hydrateError: string | null
+}): boolean {
+  return (
+    workspace.hydrateStatus === "failed" &&
+    Object.values<string | null>(GIT_REMOTE_ACCESS_MESSAGES).includes(
+      workspace.hydrateError,
+    )
+  )
+}
+
 /** Scope a transient read credential to the remote's explicit connection. */
 export async function resolveRepositoryReadCredential(input: {
   orgId: string
   env: Env
   remote: WorkspaceRevision["remote"]
+  /** Make a new token: GitHub can have revoked the cached one. */
+  fresh?: boolean
 }): Promise<string | undefined> {
   assertNotInOrgDbContext()
   const repositoryName = githubRepoFullNameFromWorkspaceUrl(input.remote.url)
@@ -51,6 +67,7 @@ export async function resolveRepositoryReadCredential(input: {
   const token = await getRepoReadCloneToken(input.orgId, input.env, {
     repoFullName: repositoryName,
     githubConnectionId: input.remote.connectionId,
+    fresh: input.fresh,
   }).catch((error: unknown) => {
     // GitHub refuses the token when the installation has no repository of
     // that name (422), for example after a delete, cannot see it (404), or is
@@ -107,16 +124,20 @@ export async function resolveWorkspaceReadRevision(input: {
   try {
     const refresh = input.refresh || !workspace.desiredSha
     const needsTip = refresh || !workspace.desiredDefaultBranch
-    const token = needsTip
-      ? await resolveRepositoryReadCredential({
-          orgId: input.orgId,
-          env: input.env,
-          remote: {
-            url: workspace.workspaceRepositoryUrl,
-            connectionId: workspace.githubConnectionId,
-          },
-        })
-      : undefined
+    // After the access is back, a cached token can be older than the loss.
+    const fresh = inNoAccessState(workspace)
+    const token =
+      needsTip || fresh
+        ? await resolveRepositoryReadCredential({
+            orgId: input.orgId,
+            env: input.env,
+            fresh,
+            remote: {
+              url: workspace.workspaceRepositoryUrl,
+              connectionId: workspace.githubConnectionId,
+            },
+          })
+        : undefined
     const resolved = needsTip
       ? await resolveGitRemoteTip({
           url: workspace.workspaceRepositoryUrl,

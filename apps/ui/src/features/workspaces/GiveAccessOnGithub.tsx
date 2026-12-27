@@ -1,36 +1,56 @@
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
+import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { githubInstallationOptions } from "@/features/connectors/queries/github-connector"
 import {
-  clearGithubPopupFlow,
   GITHUB_SETUP_RESULT_KEY,
   GITHUB_SETUP_RESULT_MESSAGE,
+  type GithubAccessTarget,
+  handleGithubSetupPopupResult,
   openGithubInstallPopup,
   useWatchPopupClose,
 } from "@/lib/popup"
 
+import type { Workspace } from "./types"
+
 /**
  * Opens the page on GitHub where an owner of the account gives the App access
- * to more repositories. The installation stays the same, so nothing registers
- * here: when the user comes back, ctxpipe only checks the access again.
+ * to more repositories. When the user comes back, ctxpipe checks the access
+ * again. After a new install of the App, the connection takes the new
+ * installation first.
  */
 export function GiveAccessOnGithub(props: {
   orgSlug: string
-  connectionId: string | null
+  workspace: Workspace
   checking: boolean
   onReturn: () => void
 }) {
-  const { orgSlug } = props
+  const { orgSlug, workspace } = props
+  const queryClient = useQueryClient()
   const watchPopupClose = useWatchPopupClose()
   const installation = useQuery(
-    githubInstallationOptions(orgSlug, props.connectionId ?? undefined),
+    githubInstallationOptions(
+      orgSlug,
+      workspace.githubConnectionId ?? undefined,
+    ),
   )
+  const comeBack = useMutation({
+    mutationFn: (target: GithubAccessTarget) =>
+      handleGithubSetupPopupResult(orgSlug, queryClient, target),
+    onSuccess: ({ status }) => {
+      // This page goes to GitHub, where the user confirms the new install.
+      if (status === "redirected") return
+      if (status === "registration_failed")
+        toast.error("Could not connect the new GitHub installation. Try again.")
+      props.onReturn()
+    },
+  })
   const navigate = useNavigate()
-  const installUrl = installation.data?.installUrl
+  const { installUrl, id, installationId } = installation.data ?? {}
   // The App is not known here: Connectors shows the GitHub connection.
-  if (!installUrl && !installation.isPending)
+  if (!(installUrl && id) && !installation.isPending)
     return (
       <Button
         variant="secondary"
@@ -55,23 +75,21 @@ export function GiveAccessOnGithub(props: {
     <Button
       variant="secondary"
       size="sm"
-      isPending={installation.isPending || props.checking}
+      isPending={installation.isPending || comeBack.isPending || props.checking}
       onPress={() => {
-        if (!installUrl) return
-        const popup = openGithubInstallPopup(orgSlug, installUrl)
+        if (!installUrl || !id) return
+        const target = {
+          orgSlug,
+          workspaceSlug: workspace.slug,
+          connectionId: id,
+          installationId: installationId ?? null,
+        }
+        const popup = openGithubInstallPopup(orgSlug, installUrl, target)
         if (!popup) return
-        watchPopupClose(
-          popup,
-          () => {
-            localStorage.removeItem(GITHUB_SETUP_RESULT_KEY)
-            clearGithubPopupFlow()
-            props.onReturn()
-          },
-          {
-            resultKey: GITHUB_SETUP_RESULT_KEY,
-            messageType: GITHUB_SETUP_RESULT_MESSAGE,
-          },
-        )
+        watchPopupClose(popup, () => comeBack.mutate(target), {
+          resultKey: GITHUB_SETUP_RESULT_KEY,
+          messageType: GITHUB_SETUP_RESULT_MESSAGE,
+        })
       }}
     >
       Give access on GitHub

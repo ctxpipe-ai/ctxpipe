@@ -15,10 +15,12 @@ import {
 import { ApiError } from "./api-result"
 import {
   beginGithubPopupFlow,
+  consumeGithubSetupReturn,
   GITHUB_SETUP_RESULT_KEY,
   getActiveGithubPopupFlowState,
   githubAuthorizeUrlOf,
   handleGithubSetupPopupResult,
+  openGithubInstallPopup,
 } from "./popup"
 
 const server = setupServer()
@@ -235,5 +237,93 @@ describe("githubAuthorizeUrlOf", () => {
     })
     expect(githubAuthorizeUrlOf(other)).toBeNull()
     expect(githubAuthorizeUrlOf(new Error("network"))).toBeNull()
+  })
+})
+
+const target = {
+  orgSlug: "acme",
+  workspaceSlug: "docs",
+  connectionId: "con_docs",
+  installationId: 41,
+}
+
+describe("handleGithubSetupPopupResult for a connection that exists", () => {
+  it.each([
+    ["GitHub returned the same installation", { installationId: 41 }],
+    ["the user closed the popup", null],
+  ])("registers nothing when %s", async (_name, result) => {
+    // No handler: a request fails the test.
+    if (result)
+      localStorage.setItem(GITHUB_SETUP_RESULT_KEY, JSON.stringify(result))
+
+    expect(
+      await handleGithubSetupPopupResult("acme", new QueryClient(), target),
+    ).toEqual({ status: "unchanged" })
+  })
+
+  it("gives the connection the new installation after a new install of the App", async () => {
+    const bodies: unknown[] = []
+    server.use(
+      http.post("*/acme/api/v1/github/installation", async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ id: "con_docs", installationId: 42 })
+      }),
+    )
+    localStorage.setItem(
+      GITHUB_SETUP_RESULT_KEY,
+      JSON.stringify({ installationId: 42 }),
+    )
+
+    expect(
+      await handleGithubSetupPopupResult("acme", new QueryClient(), target),
+    ).toEqual({ status: "registered" })
+    expect(bodies).toEqual([{ installationId: 42, connectionId: "con_docs" }])
+  })
+})
+
+describe("openGithubInstallPopup", () => {
+  const url = "https://github.com/apps/ctxpipe/installations/new"
+
+  /** The browser answers `window.open` with `popup`. */
+  function stubWindow(popup: unknown) {
+    vi.stubGlobal("window", {
+      location: { assign },
+      open: () => popup,
+      screenX: 0,
+      screenY: 0,
+      outerWidth: 1200,
+      outerHeight: 800,
+    })
+  }
+
+  it("keeps the Workspace for the way back when the browser blocks the popup", () => {
+    stubWindow(null)
+
+    expect(openGithubInstallPopup("acme", url, target)).toBeNull()
+
+    expect(assign).toHaveBeenCalledOnce()
+    expect(consumeGithubSetupReturn()).toEqual(target)
+    // It is good for one way back.
+    expect(consumeGithubSetupReturn()).toBeNull()
+  })
+
+  it("forgets the Workspace after the time of a GitHub flow", () => {
+    vi.useFakeTimers()
+    try {
+      stubWindow(null)
+      openGithubInstallPopup("acme", url, target)
+      vi.advanceTimersByTime(16 * 60_000)
+      expect(consumeGithubSetupReturn()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps nothing when the popup opens", () => {
+    stubWindow({ focus: () => undefined })
+
+    expect(openGithubInstallPopup("acme", url, target)).not.toBeNull()
+
+    expect(consumeGithubSetupReturn()).toBeNull()
   })
 })

@@ -1,15 +1,16 @@
-import { HttpResponse } from "msw"
+import { HttpResponse, http } from "msw"
 import { expect, waitFor, within } from "storybook/test"
 
 import type { StoryRouteParams } from "../../.storybook/decorators/with-story-route"
 import preview from "../../.storybook/preview"
+import { docsWorkspace } from "../features/workspaces/workspace-fixtures"
 import {
   githubInstallationRegisterHandler,
   organizationFullWithOrgHandler,
   signedInHandlers,
 } from "../mocks/handlers"
 import { workspaceListHandler } from "../mocks/workspace-handlers"
-import { ConnectGithubView } from "./[.]github.setup"
+import { ConnectGithubView, WorkspaceReturnView } from "./[.]github.setup"
 
 const meta = preview.meta({
   title: "Pages/GitHub setup",
@@ -154,5 +155,63 @@ export const AuthorizationRequiredAsksToConfirm = meta.story({
       "href",
       "https://github.com/login/oauth/authorize?client_id=Iv1.story&state=gh-installation.story",
     )
+  },
+})
+
+/** The requests of the BlockedPopupReturnsToWorkspace story, in order. */
+const returned: { requests: unknown[] } = { requests: [] }
+
+/**
+ * GitHub setup screen for a user whose browser blocked the GitHub popup of a
+ * read-only Workspace. The App was installed again, so the page registers the
+ * new installation, starts a check of the write access, and opens the settings
+ * of that Workspace.
+ */
+export const BlockedPopupReturnsToWorkspace = meta.story({
+  tags: ["required"],
+  render: () => (
+    <WorkspaceReturnView
+      installationId={42}
+      target={{
+        orgSlug: "acme",
+        workspaceSlug: "docs",
+        connectionId: "con_docs",
+        installationId: 41,
+      }}
+    />
+  ),
+  beforeEach: ({ msw }) => {
+    returned.requests = []
+    msw.use(
+      organizationFullWithOrgHandler,
+      workspaceListHandler([]),
+      http.post("*/api/v1/github/installation", async ({ request }) => {
+        returned.requests.push(await request.json())
+        return HttpResponse.json({ id: "con_docs", installationId: 42 })
+      }),
+      http.post("*/api/v1/workspaces/docs/check-write-access", () => {
+        returned.requests.push("check")
+        return HttpResponse.json(docsWorkspace)
+      }),
+    )
+  },
+  parameters: {
+    storyRoute: { pattern: "orgIndex", orgSlug: "acme" },
+    visual: {
+      skip: "Behavior test: it ends on another page.",
+    },
+    intent:
+      "Catches a user who loses the Workspace after a trip to GitHub in the same tab. The page goes back to its settings and the access check starts. Not for the popup flow.",
+  },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText(
+      "Story route: /acme/ws/docs?pane=settings",
+      undefined,
+      { timeout: 10_000 },
+    )
+    await expect(returned.requests).toEqual([
+      { installationId: 42, connectionId: "con_docs" },
+      "check",
+    ])
   },
 })

@@ -23,6 +23,7 @@ import { pollWhileOk } from "@/lib/api-result"
 import { workspaceCreatedFlag } from "@/lib/session-flags"
 
 import {
+  SLOW_POLL_MS,
   WRITE_CHECK_POLL_CAP_MS,
   writeAccessPollMs,
   writeCheckInFlight,
@@ -266,14 +267,19 @@ function AddSourcesStep(props: {
   const upgradesQuery = useQuery({
     ...workspaceUpgradesOptions(orgSlug, workspaceSlug),
     enabled: !writeCheckPending && workspace.conversationWritable !== false,
-    // The repository has no format yet: poll fast, up to the cap. Once the
-    // format is known, the upgrades poll follows an upgrade item.
-    refetchInterval: (query) =>
-      query.state.data?.formatVersion === null
-        ? withinCap(query.state.dataUpdatedAt)
+    // The repository has no format yet: poll fast, up to the cap. A format file
+    // that is not valid waits for a person, so poll slowly. Once the format is
+    // known, the upgrades poll follows an upgrade item.
+    refetchInterval: (query) => {
+      const format = query.state.data?.formatVersion
+      if (format === null)
+        return withinCap(query.state.dataUpdatedAt)
           ? pollWhileOk(2000)(query)
           : false
-        : upgradesRefetchInterval(query),
+      return format !== undefined && format < 0
+        ? pollWhileOk(SLOW_POLL_MS)(query)
+        : upgradesRefetchInterval(query)
+    },
   })
   const upgrades = upgradesQuery.data
   // With nothing chosen yet, "Add repositories" in Sources is the one primary
@@ -376,7 +382,19 @@ function AddSourcesStep(props: {
     const { formatVersion, codeFormat } = upgrades
     if (formatVersion < 0 || formatVersion > codeFormat)
       return (
-        <InlineAlert variant="warning" title="Read-only">
+        <InlineAlert
+          variant="warning"
+          title="Read-only"
+          actions={
+            formatVersion < 0 ? (
+              <WriteAccessFix
+                orgSlug={orgSlug}
+                workspace={{ ...workspace, writeAccessFix: "format_file" }}
+                onCheck={() => setStartedAt(Date.now())}
+              />
+            ) : null
+          }
+        >
           {formatHealthLine(formatVersion, codeFormat)}
         </InlineAlert>
       )

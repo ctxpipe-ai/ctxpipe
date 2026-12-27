@@ -28,6 +28,7 @@ import {
   createPlaceholderGithubConnection,
   deleteGithubConnectionById,
   listGithubConnectionsForOrg,
+  upsertInstallation,
 } from "../../models/github-installation.js"
 import {
   contextStorage,
@@ -405,6 +406,32 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
     expect(res.status).toBe(200)
     expect(await attachedInstallationIds()).toEqual([ownAppInstallationId])
     expect(installationLookups).toBe(0)
+  })
+
+  it.each([
+    {
+      name: "gives a connection the new installation after a new install of the App",
+      // GitHub answers 404 for it.
+      old: 999_999,
+      after: [installationId],
+    },
+    {
+      name: "keeps a connection on its installation when the user chose another GitHub account",
+      old: ownAppInstallationId,
+      after: [ownAppInstallationId, installationId],
+    },
+  ])("$name", async ({ old, after }) => {
+    const appEnv = { ...env, GITHUB_PRIVATE_KEY: ownAppPrivateKey }
+    await linkGithub(visibleToken)
+    const connection = await upsertInstallation(seed.orgId, old, appEnv)
+
+    const res = await attach(
+      { installationId, connectionId: connection.id },
+      createApp(appEnv),
+    )
+
+    expect(res.status).toBe(200)
+    expect((await attachedInstallationIds()).sort()).toEqual(after.sort())
   })
 
   it("requires a GitHub account to attach to a connection that stores the deployment App's credentials", async () => {

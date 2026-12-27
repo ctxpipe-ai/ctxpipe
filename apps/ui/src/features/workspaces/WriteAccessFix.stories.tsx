@@ -1,7 +1,10 @@
-import { expect, fn, waitFor, within } from "storybook/test"
+import { HttpResponse, http } from "msw"
+import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
 import { InlineAlert } from "@/components/ui/InlineAlert"
+import { GITHUB_SETUP_RESULT_KEY } from "@/lib/popup"
 import {
+  githubInstallationLinkedHandler,
   githubInstallationNoneHandler,
   signedInHandlers,
 } from "@/mocks/handlers"
@@ -58,5 +61,77 @@ export const OpenConnectors = meta.story({
     await expect(
       canvas.queryByRole("button", { name: "Give access on GitHub" }),
     ).toBeNull()
+  },
+})
+
+/** The requests of the AppInstalledAgain story, in order. */
+const installedAgain: { requests: unknown[] } = { requests: [] }
+
+/**
+ * The alert of a read-only Workspace after an owner removed the GitHub App and
+ * installed it again. GitHub returns a new installation, so the connection
+ * takes it before ctxpipe checks the access.
+ */
+export const AppInstalledAgain = meta.story({
+  tags: ["required"],
+  beforeEach: ({ msw }) => {
+    installedAgain.requests = []
+    msw.use(
+      ...signedInHandlers,
+      githubInstallationLinkedHandler,
+      http.post("*/api/v1/github/installation", async ({ request }) => {
+        installedAgain.requests.push(await request.json())
+        return HttpResponse.json({
+          id: "con_story_github",
+          installationId: 5151,
+        })
+      }),
+      http.post("*/api/v1/workspaces/:slug/check-write-access", () => {
+        installedAgain.requests.push("check")
+        return HttpResponse.json({
+          ...readOnlyWorkspace,
+          writeStatus: "unknown",
+          readOnlyReason: null,
+          writeAccessFix: null,
+        })
+      }),
+    )
+  },
+  parameters: {
+    visual: {
+      skip: "Behavior test: it looks the same as OpenConnectors, with another button.",
+    },
+    intent:
+      "Catches a Workspace that stays read-only after the GitHub App was removed and installed again, because its connection keeps the old installation. Not for a repository that returns to the same installation.",
+  },
+  play: async ({ canvasElement, args }) => {
+    const give = await within(canvasElement).findByRole("button", {
+      name: "Give access on GitHub",
+    })
+    await waitFor(() => expect(give).not.toHaveAttribute("data-pending"))
+    const open = window.open
+    window.open = (url) => {
+      // The setup page in the popup writes the result, then closes the popup.
+      localStorage.setItem(
+        GITHUB_SETUP_RESULT_KEY,
+        JSON.stringify({
+          installationId: 5151,
+          popupFlowNonce: new URL(String(url)).searchParams.get("state"),
+        }),
+      )
+      return { closed: true, focus() {} } as Window
+    }
+    try {
+      await userEvent.click(give)
+    } finally {
+      window.open = open
+    }
+    await waitFor(() =>
+      expect(installedAgain.requests).toEqual([
+        { installationId: 5151, connectionId: "con_story_github" },
+        "check",
+      ]),
+    )
+    await expect(args.onCheck).toHaveBeenCalledOnce()
   },
 })

@@ -669,6 +669,47 @@ describe("cron write probe on a GitHub error", () => {
   )
 
   it(
+    "keeps the answer that another check stored while this one waited for GitHub",
+    { timeout: 60_000 },
+    async () => {
+      await withNativeHydrationFixture(
+        { github: true, githubWriteView: "writable" },
+        async (f) => {
+          await f.publish()
+          const access = () =>
+            withOrgDbContext(f.org.id, (db) =>
+              db
+                .select({
+                  writeStatus: workspaces.writeStatus,
+                  readOnlyReason: workspaces.readOnlyReason,
+                })
+                .from(workspaces)
+                .where(eq(workspaces.id, f.workspaceId)),
+            )
+          f.server.use(
+            http.get("https://api.github.com/repos/fixture/:repo", async () => {
+              await withOrgDbContext(f.org.id, (db) =>
+                db
+                  .update(workspaces)
+                  .set({ writeStatus: "writable", readOnlyReason: null })
+                  .where(eq(workspaces.id, f.workspaceId)),
+              )
+              return HttpResponse.json(
+                { message: "Server Error" },
+                { status: 502 },
+              )
+            }),
+          )
+          await runTipCheck(f)
+          expect(await access()).toEqual([
+            { writeStatus: "writable", readOnlyReason: null },
+          ])
+        },
+      )
+    },
+  )
+
+  it(
     "keeps the last known access, and holds a paused write job until GitHub answers",
     { timeout: 60_000 },
     async () => {

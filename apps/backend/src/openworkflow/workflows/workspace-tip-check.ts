@@ -7,6 +7,7 @@ import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { githubRepositoriesWithoutAccess } from "../../domain/workspace-sources/github-access.js"
 import { shouldSkipCommitProjection } from "../../domain/workspaces/commit-activity.js"
 import {
+  inNoAccessState,
   resolveLinkedReadRevision,
   resolveWorkspaceReadRevision,
 } from "../../domain/workspaces/resolve-revision.js"
@@ -57,10 +58,7 @@ import {
 import { log } from "../../observability/logger.js"
 import { planeEmbeddingConfig } from "../../retrieval/embeddings/textEmbeddings.js"
 import { getGithubRepoWriteView } from "../../routes/webhooks/github/github-workspace-tip.js"
-import {
-  GIT_REMOTE_ACCESS_MESSAGES,
-  GitRemoteAccessError,
-} from "../../services/git/clone-tree.js"
+import { GitRemoteAccessError } from "../../services/git/clone-tree.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 import { enqueueWorkspaceCommitProjection } from "../enqueue-workspace-commit-projection.js"
@@ -77,18 +75,6 @@ import { workspaceCaseMerge } from "./workspace-case-merge.js"
 
 /** A Workspace in the no-access state reads its remote again after this, or after a retry, a reconnect, or a write probe that reads the repository. */
 const NO_ACCESS_RETRY_MS = 6 * 60 * 60 * 1000
-
-function inNoAccessState(workspace: {
-  hydrateStatus: string
-  hydrateError: string | null
-}): boolean {
-  return (
-    workspace.hydrateStatus === "failed" &&
-    Object.values<string | null>(GIT_REMOTE_ACCESS_MESSAGES).includes(
-      workspace.hydrateError,
-    )
-  )
-}
 
 function remoteHost(url: string): string {
   return URL.canParse(url) ? new URL(url).host : "local"

@@ -88,7 +88,7 @@ const FAST_POLL_MS = 2000
  * this page. Each read makes the backend check again, at most once a minute,
  * so the page shows the fix without a reload.
  */
-const SLOW_POLL_MS = 30_000
+export const SLOW_POLL_MS = 30_000
 
 /**
  * How often a page reads the write access of a Workspace again: fast while a

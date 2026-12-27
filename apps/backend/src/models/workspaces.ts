@@ -2001,6 +2001,11 @@ export async function persistWriteStatus(
           sql`${workspaces.githubConnectionId} is not distinct from ${expected.githubConnectionId}`,
           sql`${workspaces.desiredDefaultBranch} is not distinct from ${expected.desiredDefaultBranch}`,
           sql`${workspaces.desiredSha} is not distinct from ${expected.desiredSha}`,
+          // Another check can store an answer while this one runs. A failed
+          // check does not replace it.
+          write.readOnlyReason === WRITE_STATUS_REASONS.checkFailed
+            ? eq(workspaces.writeStatus, WORKSPACE_WRITE_STATUSES.unknown)
+            : undefined,
         ),
       )
       .returning({ id: workspaces.id })

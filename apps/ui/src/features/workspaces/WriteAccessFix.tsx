@@ -49,7 +49,7 @@ export function WriteAccessFix(props: {
       return (
         <GiveAccessOnGithub
           orgSlug={orgSlug}
-          connectionId={workspace.githubConnectionId}
+          workspace={workspace}
           checking={check.isPending}
           onReturn={checkAgain}
         />
