@@ -247,8 +247,10 @@ export const teamsMessageHref = (rawUrl: string): string =>
  * null. The URL of a reply names its thread in `parentMessageId`.
  */
 export function parseTeamsMessageUrl(rawUrl: string): string | null {
-  if (!URL.canParse(rawUrl.trim())) return null
-  const url = new URL(rawUrl.trim())
+  // A mirrored file writes `&` as `&amp;`.
+  const text = rawUrl.trim().replaceAll("&amp;", "&")
+  if (!URL.canParse(text)) return null
+  const url = new URL(text)
   if (!TEAMS_HOSTS.has(url.hostname)) return null
   const [, channel, message] =
     /^\/l\/message\/19(?::|%3a)([\w-]{1,100})(?:@|%40)thread\.(?:tacv2|skype)\/(\d{10,15})\/?$/i.exec(

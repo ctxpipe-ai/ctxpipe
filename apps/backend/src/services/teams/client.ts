@@ -11,6 +11,7 @@ import {
   requestMicrosoftAppToken,
 } from "../microsoft-entra/oauth.js"
 import {
+  GraphListTooLongError,
   graphPages,
   graphUrl,
   type MicrosoftGraph,
@@ -201,16 +202,15 @@ const messageSchema = z.object({
 })
 export type TeamsMessage = z.infer<typeof messageSchema>
 
-/** The most replies of one thread. Each page of 50 is one request. */
-const TEAMS_THREAD_MAX_REPLIES = 500
+/** One thread of a channel. The id of its first message names it. */
+export type TeamsThread = { teamId: string; channelId: string; rootId: string }
 
-export const teamsMessageSegments = (input: {
-  teamId: string
-  channelId: string
-  rootId: string
-  /** Not set for the first message of the thread. */
-  replyId?: string
-}) => [
+export const teamsMessageSegments = (
+  input: TeamsThread & {
+    /** Not set for the first message of the thread. */
+    replyId?: string
+  },
+) => [
   "teams",
   input.teamId,
   "channels",
@@ -221,44 +221,36 @@ export const teamsMessageSegments = (input: {
 ]
 
 /**
- * One thread: its first message and its replies, in the order of time. The
- * documentation gives no order for the replies, so a thread that is too long
- * keeps the replies that Microsoft lists first.
+ * One thread: its first message and its replies, in the order of time. A
+ * thread above the size or the time limit of a list keeps the replies that
+ * came before the limit. The documentation gives no order for them.
  * https://learn.microsoft.com/en-us/graph/api/chatmessage-list-replies
  */
 export async function readTeamsThread(
   graph: MicrosoftGraph,
-  thread: { teamId: string; channelId: string; rootId: string },
+  thread: TeamsThread,
 ): Promise<{ root: TeamsMessage; messages: TeamsMessage[]; isCut: boolean }> {
   const segments = teamsMessageSegments(thread)
   const root = await readGraph(graph, messageSchema, graphUrl(segments))
   const replies: TeamsMessage[] = []
   let isCut = false
-  for await (const page of graphPages(
-    graph,
-    pageOf(messageSchema),
-    graphUrl([...segments, "replies"], { $top: "50" }),
-  )) {
-    replies.push(...page.value)
-    if (replies.length < TEAMS_THREAD_MAX_REPLIES) continue
-    isCut =
-      replies.length > TEAMS_THREAD_MAX_REPLIES ||
-      page["@odata.nextLink"] !== undefined
-    break
+  try {
+    for await (const page of graphPages(
+      graph,
+      pageOf(messageSchema),
+      graphUrl([...segments, "replies"], { $top: "50" }),
+    ))
+      replies.push(...page.value)
+  } catch (error) {
+    if (!(error instanceof GraphListTooLongError)) throw error
+    isCut = true
   }
-  const kept = replies
-    .slice(0, TEAMS_THREAD_MAX_REPLIES)
-    .sort((a, b) => Number(a.id) - Number(b.id))
-  return { root, messages: [root, ...kept], isCut }
+  replies.sort((a, b) => Number(a.id) - Number(b.id))
+  return { root, messages: [root, ...replies], isCut }
 }
 
 /** One reply, for a mention that the list of replies does not have yet. */
 export const readTeamsReply = (
   graph: MicrosoftGraph,
-  reply: {
-    teamId: string
-    channelId: string
-    rootId: string
-    replyId: string
-  },
+  reply: TeamsThread & { replyId: string },
 ) => readGraph(graph, messageSchema, graphUrl(teamsMessageSegments(reply)))

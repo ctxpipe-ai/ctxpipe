@@ -138,9 +138,61 @@ describe("teamsThreadFile", () => {
           },
         ),
       ],
-      { capturedBy: null },
+      { capturedBy: "sam@example.com" },
     )
     expect(content).not.toMatch(/secret-|@example\.com/)
+  })
+
+  it.each([
+    "https://acme.sharepoint.com/sites/shop/robin@example.com.docx",
+    "https://acme.sharepoint.com/sites/shop/robin%40example.com.docx",
+    "https://acme.sharepoint.com/sites/shop/a.docx?owner=robin%40example.com",
+    "https://acme-my.sharepoint.com/personal/robin_example_com/Documents/a.docx",
+  ])("holds no link with the address of a person: %s", (url) => {
+    const { content } = render([
+      reply(`<p><a href="${url}">plan</a> and ${url}</p>`, {
+        attachments: [
+          { contentType: "reference", contentUrl: url, name: "a.docx" },
+        ],
+      }),
+    ])
+    expect(content).not.toMatch(/robin/)
+    expect(content).toContain("- File, not copied: a.docx")
+    expect(content).toContain("plan and [private link omitted]")
+  })
+
+  it("gives the model no email address and no private link", () => {
+    expect(
+      teamsMentionText(
+        mentionMessage(
+          "1796119500000",
+          "send to robin@example.com https://files.example.com/b?access_token=secret-2",
+        ) as unknown as TeamsMessage,
+      ),
+    ).toBe("send to [email removed] [private link omitted]")
+  })
+
+  it("shows the sign of a message only as text", () => {
+    const { content } = render([
+      reply('<p><emoji alt="![x](https://evil.example/a.png)"></emoji></p>'),
+    ])
+    expect(content).not.toMatch(/!\[x\]\(/)
+  })
+
+  it("says that a very long text is cut, also with few messages", () => {
+    const short = render([reply("<p>short</p>")])
+    expect(short.isCut).toBe(false)
+    const long = render([reply(`<p>${"word ".repeat(120_000)}</p>`)])
+    expect(long.isCut).toBe(true)
+    expect(long.content).toMatch(/^isCut: true$/m)
+  })
+
+  it("has the time of the last change", () => {
+    const { content } = render([
+      reply("<p>a</p>", { lastModifiedDateTime: "2026-12-03T00:00:00Z" }),
+      reply("<p>b</p>"),
+    ])
+    expect(content).toMatch(/^updatedAt: "?2026-12-03T00:00:00Z"?$/m)
   })
 
   it("keeps a link to another Teams message", () => {

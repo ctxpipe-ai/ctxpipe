@@ -58,9 +58,17 @@ export const teamsMessage = (
 export const mentionMessage = (id = MENTION, text = "") =>
   teamsMessage(id, `<p><at id="0">ctxpipe</at>&nbsp;${text}</p>`)
 
+/** The signing keys of the Bot Connector, for a test that sends a request. */
+let signingKeys: Promise<Record<"teams" | "direct", CryptoKeyPair>> | undefined
+const connectorKeys = () => {
+  signingKeys ??= Promise.all([
+    generateKeyPair("RS256"),
+    generateKeyPair("RS256"),
+  ]).then(([teams, direct]) => ({ teams, direct }))
+  return signingKeys
+}
+
 export async function fakeTeams() {
-  const good = await generateKeyPair("RS256")
-  const direct = await generateKeyPair("RS256")
   const state = {
     tenantId: TENANT,
     accountId: PERSON,
@@ -108,7 +116,7 @@ export async function fakeTeams() {
   }
 
   /** A JWT with the claims of a request token of the Bot Connector. */
-  const requestToken = (
+  const requestToken = async (
     claims: Record<string, unknown> = {},
     options: { kid?: "teams" | "direct"; signWith?: CryptoKey } = {},
   ) => {
@@ -123,10 +131,7 @@ export async function fakeTeams() {
       ...claims,
     })
       .setProtectedHeader({ alg: "RS256", kid })
-      .sign(
-        options.signWith ??
-          (kid === "teams" ? good.privateKey : direct.privateKey),
-      )
+      .sign(options.signWith ?? (await connectorKeys())[kid].privateKey)
   }
 
   /** The body that Teams sends for a message in a channel. */
@@ -244,11 +249,12 @@ export async function fakeTeams() {
           id_token_signing_alg_values_supported: ["RS256"],
         }),
     ),
-    http.get("https://login.botframework.com/v1/.well-known/keys", async () =>
-      HttpResponse.json({
+    http.get("https://login.botframework.com/v1/.well-known/keys", async () => {
+      const { teams, direct } = await connectorKeys()
+      return HttpResponse.json({
         keys: [
           {
-            ...(await exportJWK(good.publicKey)),
+            ...(await exportJWK(teams.publicKey)),
             kid: "teams",
             endorsements: ["msteams"],
           },
@@ -258,8 +264,8 @@ export async function fakeTeams() {
             endorsements: ["directline"],
           },
         ],
-      }),
-    ),
+      })
+    }),
     http.post(
       "https://login.microsoftonline.com/:tenant/oauth2/v2.0/token",
       async ({ request, params }) => {

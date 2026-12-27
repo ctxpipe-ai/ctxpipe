@@ -20,6 +20,8 @@
  *   DevOps. The names are those of a customer.
  * - `/v1.0/teams/…` and `/v3/conversations/…` — the outgoing calls to
  *   Microsoft Teams. The ids name a team and a thread of a customer.
+ * - `login.microsoftonline.com/:tenant/oauth2/v2.0` — the token requests to
+ *   Microsoft Entra ID. The id names a customer.
  * - GitHub and Buildkite webhook `/:connectionId` is an id, not the HMAC
  *   secret.
  * - Forge, Slack, Linear, Notion, and PagerDuty webhook URLs have no secret
@@ -54,6 +56,10 @@ const SECRET_PATH_RULES: { pattern: RegExp; replacement: string }[] = [
   {
     pattern: /(\/v1\.0\/teams|\/v3\/conversations)\/[^?#]+/g,
     replacement: "$1/{item}",
+  },
+  {
+    pattern: /^(https?:\/\/[^/?#]+)?\/[^/?#]+(?=\/oauth2\/v2\.0\/)/g,
+    replacement: "$1/{tenant}",
   },
   // The port bridge of a nitro session: a 48-hex token picks a sandbox port.
   {

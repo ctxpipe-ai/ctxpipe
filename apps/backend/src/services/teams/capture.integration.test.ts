@@ -257,7 +257,7 @@ describe("Teams thread capture (Postgres, msw, git)", () => {
   it("reads and writes nothing for a channel that no source has", async () => {
     const outcome = await capture(SECRET_CHANNEL)
     expect(outcome).toEqual({ kind: "failed", errorCode: "no_source" })
-    expect(teamsAnswer(outcome as never)).toContain(
+    expect(teamsAnswer(outcome)).toContain(
       "Add the channel to a Microsoft Teams source",
     )
     expect(fake.state.requests).toEqual([])
@@ -295,6 +295,26 @@ describe("Teams thread capture (Postgres, msw, git)", () => {
     await capture()
     expect(await files(shop)).toEqual([`${THREAD_DIR}/thread.md`])
     expect(await threadText()).not.toContain("A wrong number")
+  })
+
+  it("links an old image only when each Workspace has it", async () => {
+    fake.state.hosted.set("aW1hZ2U=", PNG)
+    const src = `https://graph.microsoft.com/v1.0/teams/t/channels/c/messages/m/hostedContents/aW1hZ2U=/$value`
+    fake.state.replies.unshift(
+      teamsMessage("1796119300000", `<img src="${src}" alt="chart">`),
+    )
+    await capture()
+    const asset = (await files(shop)).find((path) => path.includes("/assets/"))
+    // A second Workspace selects the channel, and the image does not load now.
+    await setSource(docs, PLANS)
+    fake.state.hosted.clear()
+    await capture()
+    for (const workspaceId of [shop, docs])
+      expect(await threadText(workspaceId)).toContain(
+        "_Image not copied: chart_",
+      )
+    // No copy is lost.
+    expect(await files(shop)).toContain(asset)
   })
 
   it("leaves out its own messages, system messages and files that are no image", async () => {
@@ -338,20 +358,16 @@ describe("Teams thread capture (Postgres, msw, git)", () => {
     fake.state.replies = Array.from({ length: 620 }, (_, index) =>
       teamsMessage(
         String(Number(ROOT) + 1000 + index),
-        `<p>reply-${index}</p>`,
+        `<p>reply-${index} ${"word ".repeat(200)}</p>`,
       ),
     )
     const outcome = await capture()
     expect(outcome).toMatchObject({ kind: "captured", isCut: true })
-    expect(teamsAnswer({ ...outcome, workspaces: [] } as never)).toContain(
-      "very long",
-    )
+    expect(teamsAnswer(outcome)).toContain("very long")
     const text = await threadText()
-    expect(text).toContain("messageCount: 501")
-    expect(text).toContain("This thread is very long")
-    expect(
-      fake.state.requests.filter((line) => line.endsWith("/replies")),
-    ).toHaveLength(10)
+    expect(text).toContain("isCut: true")
+    expect(text).toContain("The text is cut here")
+    expect(text).toContain("reply-0 ")
   })
 
   it("continues after a rate limit in the middle of the replies", async () => {
@@ -447,6 +463,9 @@ describe("Teams thread capture (Postgres, msw, git)", () => {
   it("captures a mention that the list of replies does not have yet", async () => {
     fake.state.replies = []
     expect((await capture()).kind).toBe("captured")
+    const text = await threadText()
+    expect(text).toContain("messageCount: 2")
+    expect(text).toContain("@ctxpipe")
   })
 
   it("needs a model only for a mention with words", async () => {

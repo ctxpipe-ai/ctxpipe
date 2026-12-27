@@ -27,7 +27,6 @@ import {
   deleteMicrosoftConnection,
   saveMicrosoftConnection,
 } from "../../../models/microsoft-connector.js"
-import { forgetConnectorKeys } from "../../../services/teams/verify-request.js"
 import { createTestLogger } from "../../../test/hono-test-logger.js"
 import {
   fakeTeams,
@@ -156,7 +155,6 @@ describe("Teams bot endpoint (Postgres + msw)", () => {
   })
   beforeEach(async () => {
     fake = await fakeTeams()
-    forgetConnectorKeys()
     server.use(...fake.handlers)
     logged.length = 0
   })
@@ -431,9 +429,27 @@ describe("Teams bot endpoint (Postgres + msw)", () => {
   it("asks for a thread when the mention is in the first post", async () => {
     await connect(seed)
     const id = "1796119700006"
-    await send({ body: fake.activity({ id, root: id }) })
-    expect((await answers())[0]).toContain("Capture only works in the replies")
-    expect(await jobs()).toEqual([])
+    const body = fake.activity({ id, root: id })
+    // The job answers, so a retry gets no second answer, on each server.
+    for (const response of [await send({ body }), await send({ body })])
+      expect(response.status).toBe(200)
+    expect(await jobs()).toMatchObject([{ rootId: id, mentionId: id }])
+    expect(fake.state.writes).toEqual([])
+  })
+
+  it("answers again when the first answer did not arrive", async () => {
+    const body = fake.activity({ id: "1796119700009" })
+    fake.state.failures = [{ match: /^POST bot/, status: 400, times: 1 }]
+    await send({ body })
+    await vi.waitFor(() =>
+      expect(
+        fake.state.requests.filter((line) => line.startsWith("POST bot")),
+      ).toHaveLength(1),
+    )
+    await vi.waitFor(async () => {
+      await send({ body })
+      expect(fake.state.writes).toHaveLength(1)
+    })
   })
 
   it("is off without the settings of the bot", async () => {

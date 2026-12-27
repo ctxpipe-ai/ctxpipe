@@ -172,16 +172,17 @@ export const NoTeams = meta.story({
 
 /**
  * Teams scope editor when Microsoft no longer accepts the sign-in: the error
- * tells the user to reconnect, with no list.
+ * tells the user to reconnect on the Connectors page. It offers no retry,
+ * because a retry cannot help.
  */
-export const LoadFailed = meta.story({
+export const ReconnectNeeded = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(
       http.get(teamsPath("/teams"), () =>
         HttpResponse.json(
           {
             error:
-              "Microsoft does not accept the access of this connection. Reconnect Microsoft Teams.",
+              "Microsoft does not accept the access of this connection. Reconnect Microsoft Teams on the Connectors page.",
           },
           { status: 400 },
         ),
@@ -191,8 +192,39 @@ export const LoadFailed = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await waitFor(() =>
-      expect(canvas.getByText(/Reconnect Microsoft Teams/)).toBeVisible(),
+      expect(canvas.getByText(/on the Connectors page/)).toBeVisible(),
     )
+    await expect(canvas.queryByRole("button", { name: "Retry" })).toBeNull()
+  },
+})
+
+/**
+ * Teams scope editor when Microsoft limits the requests of the account: the
+ * error tells the user to wait, and Retry loads the teams again.
+ */
+export const LoadFailed = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.get(teamsPath("/teams"), () =>
+        HttpResponse.json(
+          {
+            error:
+              "Microsoft limits the requests of this account now. Try again in a few minutes.",
+          },
+          { status: 502 },
+        ),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body)
+    // The query asks one more time before it shows the error.
+    await waitFor(
+      () =>
+        expect(canvas.getByText(/Try again in a few minutes/)).toBeVisible(),
+      { timeout: 10_000 },
+    )
+    await expect(canvas.queryByRole("button", { name: "Retry" })).toBeVisible()
   },
 })
 

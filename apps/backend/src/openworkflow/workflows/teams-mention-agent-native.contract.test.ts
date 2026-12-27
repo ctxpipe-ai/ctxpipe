@@ -31,12 +31,15 @@ const THREAD = `teams/${SHOP_TEAM}/channels/shopPlans/threads/2026-12-01-${ROOT}
 it.each([
   "captured",
   "status_deleted",
+  "retried",
+  "dropped",
+  "needs_thread",
   "no_source",
   "removed",
   "bot_removed",
 ] as const)(
   "handles a Teams mention (%s) through durable steps that hold no message text",
-  { timeout: 45_000 },
+  { timeout: 60_000 },
   async (mode) => {
     for (const [name, value] of Object.entries(TEAMS_ENV))
       vi.stubEnv(name, value)
@@ -84,7 +87,8 @@ it.each([
             await replaceWorkspaceSourceRows({
               orgId: f.org.id,
               workspaceId: f.workspaceId,
-              revision: f.sha,
+              // "dropped": the sources of the Workspace changed after the read.
+              revision: mode === "dropped" ? "0".repeat(40) : f.sha,
               rows: [
                 {
                   sourceKey: "sources/teams/shop.md",
@@ -107,6 +111,14 @@ it.each([
           if (mode === "removed") await remove()
           if (mode === "status_deleted")
             fake.state.failures = [{ match: /^PUT bot/, status: 404 }]
+          if (mode === "retried") {
+            // The first answer of Microsoft is not a message.
+            const good = fake.state.root
+            let reads = 0
+            Object.defineProperty(fake.state, "root", {
+              get: () => (++reads <= 2 ? { id: "bad" } : good),
+            })
+          }
           if (mode === "bot_removed") {
             fake.state.appTenants.clear()
             fake.state.failures = [
@@ -129,16 +141,29 @@ it.each([
             teamId: SHOP_TEAM,
             channelId: PLANS,
             rootId: ROOT,
-            mentionId: MENTION,
+            mentionId: mode === "needs_thread" ? ROOT : MENTION,
           })
+          const isCaptured = ["captured", "status_deleted", "retried"].includes(
+            mode,
+          )
           const main = (...args: string[]) =>
             f.git("--git-dir", f.remote, ...args)
           let result: unknown
           try {
             await worker.start()
-            result = await handle.result({ timeoutMs: 25_000 })
+            const ended = handle.result({ timeoutMs: 35_000 })
+            if (mode === "dropped") {
+              await expect(ended).rejects.toThrow()
+              // Only the last try gives an answer.
+              expect(fake.state.writes).toEqual([
+                `POST ${CONVERSATION}: ctxpipe agent working…`,
+                `PUT ${CONVERSATION}: Capture failed. Mention me again.`,
+              ])
+              return
+            }
+            result = await ended
             // The write job makes the commit after the answer.
-            if (mode === "captured" || mode === "status_deleted")
+            if (isCaptured)
               await expect
                 .poll(() => main("ls-tree", "-r", "--name-only", "main"), {
                   timeout: 20_000,
@@ -148,13 +173,13 @@ it.each([
             await worker.stop()
           }
 
-          if (mode === "captured" || mode === "status_deleted") {
+          if (isCaptured) {
             const link =
               /^\[[^\]]+\]\(https?:\/\/[^)]+\?pane=file%3Ateams%252F[^)]+thread\.md\)/
             expect(result).toMatchObject({
               kind: "captured",
               threadPath: THREAD,
-              workspaces: [{ url: expect.stringContaining("?pane=file") }],
+              workspaces: [f.workspaceId],
             })
             const text = main("show", `main:${THREAD}`)
             expect(text).toContain("We keep Postgres.")
@@ -162,7 +187,7 @@ it.each([
             const [first, last, ...others] = fake.state.writes
             expect(others).toEqual([])
             expect(first).toBe(`POST ${CONVERSATION}: ctxpipe agent working…`)
-            const answer = `${mode === "captured" ? "PUT" : "POST"} ${CONVERSATION}: Thread captured into `
+            const answer = `${mode === "status_deleted" ? "POST" : "PUT"} ${CONVERSATION}: Thread captured into `
             expect(last?.startsWith(answer)).toBe(true)
             expect(last?.slice(answer.length)).toMatch(link)
           } else {
@@ -170,9 +195,10 @@ it.each([
             expect(result).toEqual(
               {
                 no_source: { kind: "failed", errorCode: "no_source" },
+                needs_thread: { kind: "failed", errorCode: "needs_thread" },
                 removed: { kind: "removed" },
                 bot_removed: { kind: "failed", errorCode: "app_not_allowed" },
-              }[mode],
+              }[mode as string],
             )
             expect(fake.state.writes).toEqual(
               mode === "no_source"
@@ -181,7 +207,13 @@ it.each([
                       "Nothing captured: no Workspace has this channel.",
                     ),
                   ]
-                : [],
+                : mode === "needs_thread"
+                  ? [
+                      expect.stringContaining(
+                        "Capture only works in the replies",
+                      ),
+                    ]
+                  : [],
             )
           }
           // No text, no name of a person and no token is in the job table.

@@ -152,6 +152,41 @@ describeWithDatabase("reconcileConnectionDirectory (Postgres)", () => {
     expect(await stamps()).toEqual(before)
   })
 
+  it("keeps a team that a bind adds at the same time", async () => {
+    const bind = await owner.connect()
+    try {
+      await bind.query("BEGIN")
+      await bind.query(
+        `UPDATE connections SET config = jsonb_set(config, '{teams,0,threadId}', '"19:b@thread.tacv2"') WHERE id = $1`,
+        [ids.teams],
+      )
+      await bind.query(
+        `UPDATE connection_directory SET microsoft_team_keys = $2 WHERE connection_id = $1`,
+        [ids.teams, [`tenant-${suffix}/19:b@thread.tacv2`]],
+      )
+      const reconciled = reconcileConnectionDirectory(owner)
+      // Until the reconcile waits for the bind.
+      await expect
+        .poll(async () => {
+          const { rows } = await owner.query(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+          )
+          return rows.length
+        })
+        .toBeGreaterThan(0)
+      await bind.query("COMMIT")
+      await reconciled
+    } finally {
+      bind.release()
+    }
+    expect(await directory()).toContainEqual(
+      expect.objectContaining({
+        connection_id: ids.teams,
+        microsoft_team_keys: [`tenant-${suffix}/19:b@thread.tacv2`],
+      }),
+    )
+  })
+
   it("refuses a role that RLS filters, so it never empties the directory", async () => {
     const appUrl = new URL(process.env.DATABASE_URL ?? "")
     if (appUrl.username !== "ctxpipe_app")

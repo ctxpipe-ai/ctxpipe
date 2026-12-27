@@ -18,7 +18,10 @@ import { TeamsBotError, writeTeamsMessage } from "../../services/teams/bot.js"
 import { captureTeamsThread } from "../../services/teams/capture.js"
 import { teamsSourceAdapter } from "../../services/teams/source-adapter.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
-import { isWorkflowControlSignal } from "../isSleepSignal.js"
+import {
+  isStepRetryPending,
+  isWorkflowControlSignal,
+} from "../isSleepSignal.js"
 
 /**
  * The capture of one mention of the bot (ADR-091). The input and the step
@@ -64,7 +67,7 @@ export const teamsMentionAgent = defineWorkflow(
         connectionId,
         status: "ok",
       })
-      return rows.some(({ source }) =>
+      const isSelected = rows.some(({ source }) =>
         teamsSourceAdapter.matchesEvent?.({
           event: channel,
           scope: source.scope as Parameters<
@@ -72,8 +75,11 @@ export const teamsMentionAgent = defineWorkflow(
           >[0],
         }),
       )
-        ? ("ready" as const)
-        : ("no_source" as const)
+      if (!isSelected) return "no_source" as const
+      // The first post of a thread has no discussion yet, as in Slack.
+      return input.mentionId === rootId
+        ? ("needs_thread" as const)
+        : ("ready" as const)
     })
     // The connection went away after the mention: nobody expects an answer.
     if (start === "removed") return { kind: "removed" as const }
@@ -90,8 +96,8 @@ export const teamsMentionAgent = defineWorkflow(
         ),
       )
       try {
-        const captured = await step.run(
-          { name: "capture-thread" },
+        outcome = await step.run(
+          { name: "capture-thread", retryPolicy: { maximumAttempts: 5 } },
           async () => {
             const connection = await boundConnection()
             if (!connection)
@@ -105,37 +111,38 @@ export const teamsMentionAgent = defineWorkflow(
               mentionId: input.mentionId,
               capturedAt: run.createdAt.toISOString(),
               write: async (slice) => {
-                await writeWorkspaceSlice(slice, env)
+                const { queued, isUnchanged } = await writeWorkspaceSlice(
+                  slice,
+                  env,
+                )
+                // The sources changed a moment ago: the next try reads them.
+                if (!queued && !isUnchanged)
+                  throw new Error("The Workspace did not take the capture")
               },
               readExisting: (workspaceId, owners) =>
                 readWorkspaceBlobs({ orgId, workspaceId, env, owners }),
             })
           },
         )
-        outcome =
-          captured.kind === "captured"
-            ? {
-                ...captured,
-                workspaces: await step.run(
-                  { name: "link-captured-workspaces" },
-                  () =>
-                    captureWorkspaceLinks({
-                      orgId,
-                      workspaceIds: captured.workspaces,
-                      threadPath: captured.threadPath,
-                      env,
-                    }),
-                ),
-              }
-            : captured
       } catch (error) {
-        if (isWorkflowControlSignal(error)) throw error
+        if (isWorkflowControlSignal(error) || isStepRetryPending(error))
+          throw error
         failure = error
         outcome = { kind: "failed", errorCode: "capture_failed" }
       }
     }
     await step.run({ name: "publish-answer" }, async () => {
-      const text = teamsAnswer(outcome)
+      const text = teamsAnswer(
+        outcome,
+        outcome.kind === "captured"
+          ? await captureWorkspaceLinks({
+              orgId,
+              workspaceIds: outcome.workspaces,
+              threadPath: outcome.threadPath,
+              env,
+            })
+          : [],
+      )
       try {
         if (statusId) {
           await writeTeamsMessage({ env, address, text, activityId: statusId })

@@ -18,7 +18,7 @@ import {
   fetchTeamsChannels,
   teamsConnectorKeys,
 } from "@/features/connectors/queries/teams-connector"
-import { retryQuery } from "@/lib/api-result"
+import { ApiError, retryQuery } from "@/lib/api-result"
 
 import type {
   SourceProviderUi,
@@ -127,12 +127,16 @@ export function TeamsScopeEditor(props: SourceScopeEditorProps) {
         <InlineAlert
           variant="error"
           actions={
-            <Button
-              variant="secondary"
-              onPress={() => void teamsQuery.refetch()}
-            >
-              Retry
-            </Button>
+            // A refused access needs a reconnect, and a retry cannot help.
+            teamsQuery.error instanceof ApiError &&
+            teamsQuery.error.status === 400 ? undefined : (
+              <Button
+                variant="secondary"
+                onPress={() => void teamsQuery.refetch()}
+              >
+                Retry
+              </Button>
+            )
           }
         >
           {messageOf(teamsQuery.error)}

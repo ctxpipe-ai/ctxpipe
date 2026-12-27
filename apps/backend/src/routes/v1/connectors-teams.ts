@@ -14,6 +14,7 @@ import {
   teamsPersonGraph,
   teamsProvider,
 } from "../../services/teams/client.js"
+import { TEAMS_NEEDS_RECONNECT } from "../../services/teams/source-adapter.js"
 import {
   microsoftConnectorRoutes,
   microsoftOauthCallbackRoutes,
@@ -117,8 +118,7 @@ const channelsRoute = createRoute({
 function graphProblem(caught: unknown): { error: string; status: 400 | 502 } {
   if (caught instanceof MicrosoftRevokedError)
     return {
-      error:
-        "Microsoft does not accept the access of this connection. Reconnect Microsoft Teams.",
+      error: TEAMS_NEEDS_RECONNECT,
       status: 400,
     }
   if (!(caught instanceof MicrosoftGraphError)) throw caught

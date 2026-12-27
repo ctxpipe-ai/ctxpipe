@@ -12,7 +12,6 @@ import { enqueueWorkflow } from "../../../openworkflow/client.js"
 import { teamsMentionAgent } from "../../../openworkflow/workflows/teams-mention-agent.js"
 import { microsoftAppOf } from "../../../services/microsoft-entra/oauth.js"
 import {
-  TEAMS_ANSWER_NEEDS_THREAD,
   TEAMS_ANSWER_NOT_BOUND,
   teamsAnswer,
 } from "../../../services/teams/answers.js"
@@ -56,8 +55,9 @@ const activitySchema = z.object({
 })
 
 /**
- * The mentions that got an answer with no job. Such a mention leaves nothing
- * in the database, so a retry of Teams is known only here, in this process.
+ * The mentions that got an answer with no job: nobody connected the team, so
+ * ctxpipe stores nothing about it, not even an id. Thus a retry of Teams is
+ * known only here, in this process.
  */
 const answered = new Map<string, number>()
 function isFirstAnswer(key: string): boolean {
@@ -143,8 +143,11 @@ export function registerTeamsWebhookRoute(app: OpenAPIHono<AppEnv>) {
     const address: TeamsThreadAddress = { serviceUrl, channelId, rootId }
     /** Answer with no job, after the response, and one time. */
     const answer = (text: string) => {
-      if (!isFirstAnswer(`${tenant.id}/${channelId}/${mentionId}`)) return
+      const key = `${tenant.id}/${channelId}/${mentionId}`
+      if (!isFirstAnswer(key)) return
       void writeTeamsMessage({ env, address, text }).catch((error: unknown) => {
+        // Nobody got this answer, so a retry can send it.
+        answered.delete(key)
         getLogger().warn("teams_webhook_answer_failed", {
           error: error instanceof Error ? error.message : "Unknown error",
         })
@@ -172,11 +175,6 @@ export function registerTeamsWebhookRoute(app: OpenAPIHono<AppEnv>) {
     }
     const { orgId, connectionId } = holder
     noteResolvedWebhookConnections([{ orgId, id: connectionId }])
-    // The first post of a thread has no discussion yet, as in Slack.
-    if (mentionId === rootId) {
-      answer(TEAMS_ANSWER_NEEDS_THREAD)
-      return c.json({}, 200)
-    }
     await enqueueWorkflow(
       teamsMentionAgent.spec,
       {

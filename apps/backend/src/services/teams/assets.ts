@@ -15,7 +15,11 @@ import {
   downloadGraphFile,
   type MicrosoftGraph,
 } from "../microsoft-graph/request.js"
-import { type TeamsMessage, teamsMessageSegments } from "./client.js"
+import {
+  type TeamsMessage,
+  type TeamsThread,
+  teamsMessageSegments,
+} from "./client.js"
 import {
   teamsAssetKey,
   teamsHostedContentId,
@@ -67,9 +71,10 @@ async function readImage(input: {
  */
 export async function captureTeamsImages(input: {
   graph: MicrosoftGraph
-  thread: { teamId: string; channelId: string; rootId: string }
+  thread: TeamsThread
   root: string
   messages: readonly TeamsMessage[]
+  /** `sha` is null when not each Workspace has the same file. */
   existing: ReadonlyArray<{ path: string; sha: string | null }>
 }): Promise<{
   files: GitFileChange[]
@@ -105,7 +110,8 @@ export async function captureTeamsImages(input: {
         )
         if (!old) continue
         keptPaths.push(old)
-        paths.set(key, posix.relative(root, old))
+        // A link must work in each Workspace that gets the file.
+        if (shas.get(old)) paths.set(key, posix.relative(root, old))
         continue
       }
       if (!extension) continue

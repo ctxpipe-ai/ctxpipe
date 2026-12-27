@@ -1,18 +1,20 @@
 import type { CaptureWorkspaceLink } from "../connectors/mention-capture.js"
 
 /** What a mention gave. It holds no text of a message. */
-export type TeamsCaptureOutcome<Workspace = CaptureWorkspaceLink> =
+export type TeamsCaptureOutcome =
   | {
       kind: "captured"
       threadPath: string
       isCut: boolean
-      workspaces: Workspace[]
+      /** The ids of the Workspaces that got the thread. */
+      workspaces: string[]
     }
   | { kind: "capability" }
   | {
       kind: "failed"
       errorCode:
         | "no_source"
+        | "needs_thread"
         | "reconnect"
         | "channel_not_open"
         | "app_not_allowed"
@@ -24,8 +26,6 @@ export type TeamsCaptureOutcome<Workspace = CaptureWorkspaceLink> =
     }
 
 export const TEAMS_ANSWER_WORKING = "ctxpipe agent working…"
-export const TEAMS_ANSWER_NEEDS_THREAD =
-  "Capture only works in the replies of a post. Reply to the post that you want to keep, and mention me there."
 export const TEAMS_ANSWER_NOT_BOUND =
   "This team is not connected to ctxpipe, so I saved nothing. An owner of the team can connect it: open Connectors in ctxpipe and add Microsoft Teams."
 
@@ -35,6 +35,8 @@ const FAILURES: Record<
 > = {
   no_source:
     "Nothing captured: no Workspace has this channel. Add the channel to a Microsoft Teams source in the Workspace settings. If that opens a pull request, merge it. Then mention me again.",
+  needs_thread:
+    "Capture only works in the replies of a post. Reply to the post that you want to keep, and mention me there.",
   reconnect:
     "Capture failed: Microsoft does not accept the ctxpipe connection any more. Ask an admin of ctxpipe to reconnect Microsoft Teams.",
   channel_not_open:
@@ -54,11 +56,15 @@ const FAILURES: Record<
 const escaped = (text: string) => text.replace(/[\\`*_[\]<>#&]/g, "\\$&")
 
 /** The answer in the thread, as Markdown. */
-export function teamsAnswer(outcome: TeamsCaptureOutcome): string {
+export function teamsAnswer(
+  outcome: TeamsCaptureOutcome,
+  /** The links to a captured thread. */
+  workspaces: readonly CaptureWorkspaceLink[] = [],
+): string {
   if (outcome.kind === "capability")
     return "I can capture this thread into your Workspace. Ask me to capture it, or mention me with no other text. For other questions, see the [ctxpipe docs](https://docs.ctxpipe.ai)."
   if (outcome.kind === "failed") return FAILURES[outcome.errorCode]
-  const links = outcome.workspaces
+  const links = workspaces
     .map(({ name, url }) => `[${escaped(name)}](${url})`)
     .join(", ")
   return [

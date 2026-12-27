@@ -10,6 +10,9 @@ import { MicrosoftGraphError } from "../microsoft-graph/request.js"
 import { listTeamsChannels, teamsPersonGraph } from "./client.js"
 import { teamsChannelRoots } from "./converter.js"
 
+export const TEAMS_NEEDS_RECONNECT =
+  "Microsoft does not accept the access of this connection. Reconnect Microsoft Teams on the Connectors page."
+
 /** The frame event of a capture: the channel of the thread. */
 const captureEventSchema = z.object({
   teamId: z.string(),
@@ -33,8 +36,7 @@ async function checkTeamsAccess(input: {
     { type: "teams", orgId, connectionId },
     env,
   )
-  if (connection?.status !== "installed")
-    return "Microsoft does not accept the access of this connection. Reconnect Microsoft Teams."
+  if (connection?.status !== "installed") return TEAMS_NEEDS_RECONNECT
   const graph = teamsPersonGraph(connection, env, { isInteractive: false })
   const problems: string[] = []
   let usable = 0
@@ -63,8 +65,7 @@ async function checkTeamsAccess(input: {
           )
       }
     } catch (error) {
-      if (error instanceof MicrosoftRevokedError)
-        return "Microsoft does not accept the access of this connection. Reconnect Microsoft Teams."
+      if (error instanceof MicrosoftRevokedError) return TEAMS_NEEDS_RECONNECT
       if (error instanceof MicrosoftGraphError && error.isNoAccess) {
         problems.push(`The connected account cannot open the team ${team.name}`)
         continue

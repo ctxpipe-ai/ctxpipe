@@ -86,11 +86,11 @@ export async function captureTeamsThread(input: {
   capturedAt: string
   write: SliceWriter
   readExisting?: Parameters<typeof syncConnectionSources>[0]["readExisting"]
-}): Promise<TeamsCaptureOutcome<string>> {
+}): Promise<TeamsCaptureOutcome> {
   const { orgId, env, connection, channel, rootId, mentionId } = input
   const thread = { ...channel, rootId }
   // The frame calls `fetch` only when a source has the channel.
-  const result: { outcome: TeamsCaptureOutcome<string> } = {
+  const result: { outcome: TeamsCaptureOutcome } = {
     outcome: { kind: "failed", errorCode: "no_source" },
   }
   try {
@@ -118,11 +118,15 @@ export async function captureTeamsThread(input: {
             "app_not_allowed",
             () => readTeamsThread(graph, thread),
           )
-          const mention =
-            messages.find(({ id }) => id === mentionId) ??
-            (await graphRead("app_not_allowed", () =>
+          let mention = messages.find(({ id }) => id === mentionId)
+          if (!mention) {
+            // The list of replies can be older than the mention.
+            mention = await graphRead("app_not_allowed", () =>
               readTeamsReply(graph, { ...thread, replyId: mentionId }),
-            ))
+            )
+            messages.push(mention)
+            messages.sort((a, b) => Number(a.id) - Number(b.id))
+          }
           const intent = await selectMentionIntent({
             env,
             connectionId: connection.id,
@@ -145,28 +149,28 @@ export async function captureTeamsThread(input: {
                 botId?.toLowerCase(),
           )
           if (!shown.length) throw new CaptureProblem("empty")
-          return await threadFiles({
-            graph,
-            scopes: scopes as TeamsSourceScope[],
-            existing: existing ?? [],
-            onPath: (threadPath) => {
-              result.outcome = {
-                kind: "captured",
-                threadPath,
+          const { files, deletePaths, threadPath, ...captured } =
+            await threadFiles({
+              graph,
+              scopes: scopes as TeamsSourceScope[],
+              existing: existing ?? [],
+              file: {
+                rootId,
+                channel: current.name,
+                first: root,
+                messages: shown,
                 isCut,
-                workspaces: [],
-              }
-            },
-            file: {
-              rootId,
-              channel: current.name,
-              first: root,
-              messages: shown,
-              isCut,
-              capturedAt: input.capturedAt,
-              capturedBy: teamsAuthor(mention),
-            },
-          })
+                capturedAt: input.capturedAt,
+                capturedBy: teamsAuthor(mention),
+              },
+            })
+          result.outcome = {
+            kind: "captured",
+            threadPath,
+            isCut: captured.isCut,
+            workspaces: [],
+          }
+          return { files, deletePaths }
         },
       } as Parameters<typeof syncConnectionSources>[0]["adapter"],
     })
@@ -184,7 +188,6 @@ export async function captureTeamsThread(input: {
     graph: MicrosoftGraph
     scopes: readonly TeamsSourceScope[]
     existing: ReadonlyArray<{ path: string; sha: string | null }>
-    onPath: (threadPath: string) => void
     file: Omit<
       Parameters<typeof teamsThreadFile>[0],
       "root" | "team" | "imageOf"
@@ -202,7 +205,7 @@ export async function captureTeamsThread(input: {
       messages: files.file.messages,
       existing,
     })
-    const file = teamsThreadFile({
+    const { isCut, ...file } = teamsThreadFile({
       ...files.file,
       root,
       team:
@@ -211,13 +214,14 @@ export async function captureTeamsThread(input: {
           .find(({ id }) => id === channel.teamId)?.name ?? "Team",
       imageOf: images.imageOf,
     })
-    files.onPath(file.path)
     const stay = new Set([
       file.path,
       ...images.keptPaths,
       ...images.files.map(({ path }) => path),
     ])
     return {
+      isCut,
+      threadPath: file.path,
       files: [file, ...images.files],
       deletePaths: existing
         .map(({ path }) => path)

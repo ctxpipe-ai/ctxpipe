@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
@@ -83,29 +83,53 @@ describe("Teams Graph client", () => {
     ])
   })
 
-  it.each([
-    [500, 501, false, 10],
-    [501, 501, true, 10],
-    [120, 121, false, 3],
-  ])(
-    "reads a thread with %i replies as %i messages (cut: %s)",
-    async (count, messages, isCut, requests) => {
+  it("reads all replies of a thread, in the order of time", async () => {
+    const { app, state } = await setUp()
+    state.replies = Array.from({ length: 620 }, (_, index) =>
+      teamsMessage(String(Number(ROOT) + 1000 + index), "<p>x</p>"),
+    )
+    const read = await readTeamsThread(app, thread)
+    expect(read.messages).toHaveLength(621)
+    expect(read.isCut).toBe(false)
+    const ids = read.messages.map(({ id }) => Number(id))
+    expect(ids).toEqual([...ids].sort((a, b) => a - b))
+    // 13 pages, and one token for all requests.
+    expect(
+      state.requests.filter((line) => line.endsWith("/replies")),
+    ).toHaveLength(13)
+    expect(state.tokenRequests).toHaveLength(1)
+  })
+
+  it("keeps the replies that came before the time limit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
       const { app, state } = await setUp()
-      state.replies = Array.from({ length: count }, (_, index) =>
+      state.replies = Array.from({ length: 120 }, (_, index) =>
         teamsMessage(String(Number(ROOT) + 1000 + index), "<p>x</p>"),
       )
+      state.failures = [
+        {
+          // The third page comes after more than the limit of 30 minutes.
+          match: {
+            test: (line: string) => {
+              const pages = state.requests.filter((sent) =>
+                sent.endsWith("/replies"),
+              ).length
+              if (line.endsWith("/replies") && pages === 3)
+                vi.setSystemTime(Date.now() + 61 * 60_000)
+              return false
+            },
+          } as RegExp,
+          status: 500,
+        },
+      ]
       const read = await readTeamsThread(app, thread)
-      expect(read.messages).toHaveLength(messages)
-      expect(read.isCut).toBe(isCut)
-      const ids = read.messages.map(({ id }) => Number(id))
-      expect(ids).toEqual([...ids].sort((a, b) => a - b))
-      expect(
-        state.requests.filter((line) => line.endsWith("/replies")),
-      ).toHaveLength(requests)
-      // One token for all requests.
-      expect(state.tokenRequests).toHaveLength(1)
-    },
-  )
+      expect(read.isCut).toBe(true)
+      expect(read.messages).toHaveLength(101)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   it("holds no text of Microsoft in an error", async () => {
     const { app, state } = await setUp()

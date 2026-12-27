@@ -757,6 +757,18 @@ describe("Microsoft Teams mirror units", () => {
     })
   })
 
+  it("links a thread to a reply of another thread", () => {
+    const reply = url(PLANS, "1796119500000", `&amp;parentMessageId=${ROOT}`)
+    const from = threadOf(
+      "1796200000000",
+      `<p><a href="${reply}">before</a></p>`,
+    )
+    expect(hydrate([from, thread]).edges).toContainEqual({
+      from: from.path,
+      to: thread.path,
+    })
+  })
+
   it("links a thread to another thread and to a GitHub issue", () => {
     const issue = shopIssue({ title: "A change", body: "Nothing" })
     const issueUrl = /^url: (\S+)$/m.exec(issue.content)?.[1]

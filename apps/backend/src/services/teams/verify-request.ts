@@ -35,11 +35,6 @@ async function connectorKeys(): Promise<KeySet> {
   return keys
 }
 
-/** Tests only: each test has its own keys. */
-export const forgetConnectorKeys = () => {
-  cached = undefined
-}
-
 /**
  * The service URL in the token of a bot request, or null when the token does
  * not prove that Microsoft Teams sent the request to this bot. It throws when

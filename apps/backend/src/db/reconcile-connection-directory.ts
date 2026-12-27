@@ -36,6 +36,9 @@ export async function reconcileConnectionDirectory(
         config: connections.config,
       })
       .from(connections)
+      // A bind of a Teams team at the same time waits, or its new team is in
+      // these rows. Else the upsert below takes the team away again (ADR-091).
+      .for("share")
     const values = rows.map(directoryValuesFromConnection)
     for (let start = 0; start < values.length; start += 500) {
       await tx

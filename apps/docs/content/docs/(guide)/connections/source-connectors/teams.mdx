@@ -86,10 +86,11 @@ the channel, with one commit for each Workspace:
   in SharePoint, and the permission of the app does not include it;
 - a quote of another message, and a card of another app, show only as a short
   note;
-- a very long thread keeps its first message and up to 500 replies. The reply in
-  Teams and the file say so;
-- ctxpipe replaces email addresses with `[email removed]`, and leaves out a link
-  that holds a password or an access key.
+- a very long thread is cut after 500,000 characters. The reply in Teams and the
+  file say so;
+- ctxpipe replaces email addresses with `[email removed]`. It leaves out a link
+  that holds a password, an access key, or the address of a person, for example a
+  link to the OneDrive of a person.
 
 ## Source file
 

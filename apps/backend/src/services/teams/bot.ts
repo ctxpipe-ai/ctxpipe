@@ -78,9 +78,6 @@ async function botToken(env: Env): Promise<string> {
   return token.accessToken
 }
 
-/** The statuses that Microsoft asks to try again. */
-const RETRY_STATUSES = [412, 429, 502, 503, 504]
-
 /**
  * Write a message into a thread, or change the message `activityId` of the
  * bot. It returns the id of the message.
@@ -124,8 +121,8 @@ export async function writeTeamsMessage(input: {
       return id ?? activityId ?? null
     }
     void response.body?.cancel().catch(() => {})
-    const canRetry =
-      RETRY_STATUSES.includes(response.status) || response.status === 401
+    // Microsoft asks to try these again. A 401 can be an old token.
+    const canRetry = [401, 412, 429, 502, 503, 504].includes(response.status)
     if (response.status === 401) cachedToken = undefined
     const wait = (Number(response.headers.get("retry-after")) || 0) * 1000
     if (!canRetry || attempt >= 3 || wait > 60_000)

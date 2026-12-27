@@ -35,14 +35,32 @@ export const teamsChannelRoots = ({ teams }: TeamsSourceScope): string[] =>
 export const teamsThreadRoot = (channelRoot: string, rootId: string) =>
   `${channelRoot}threads/${new Date(Number(rootId)).toISOString().slice(0, 10)}-${rootId}/`
 
+/** True for a URL with a credential, or with the address of a person. */
+function isPrivateUrl(url: string): boolean {
+  const href = teamsMessageHref(url.replace(/^http:/i, "https:"))
+  if (!safeHref(href, "credential-links")) return true
+  // The id of a channel is not an address, and no other `@` is in such a URL.
+  const text = href.replaceAll("%40thread.", "")
+  let decoded = text
+  try {
+    decoded = decodeURIComponent(text)
+  } catch {
+    // Not an encoded URL.
+  }
+  return (
+    withoutEmailAddresses(decoded) !== decoded ||
+    // The OneDrive of a person: `/personal/robin_example_com/`.
+    /\.sharepoint\.com\/(?:.*\/)?personal\/[^/]*_/i.test(decoded)
+  )
+}
+
 const withoutSecrets = (text: string) =>
   withoutEmailAddresses(
     withoutSignatures(
       withoutPrivateUrls(
         // The id of a channel in a link looks like an email address.
         text.replace(/https?:\/\/[^\s<>"()]+/gi, teamsMessageHref),
-        (url) =>
-          !safeHref(url.replace(/^http:/i, "https:"), "credential-links"),
+        isPrivateUrl,
       ),
     ),
   )
@@ -53,7 +71,7 @@ const oneLine = (text: string) =>
 const label = (text: string) => oneLine(text).replace(/[\\[\]]/g, "\\$&")
 
 const linkTarget = (url: string) =>
-  safeHref(teamsMessageHref(url), "credential-links")
+  isPrivateUrl(url) ? null : safeHref(teamsMessageHref(url), "credential-links")
 
 /** The image `src` values that a message shows, each one time. */
 export function teamsImageSources(message: TeamsMessage): string[] {
@@ -122,7 +140,7 @@ function messageMarkdown(
       // The elements of Teams: a mention, a sign, a file or a card, and code.
       at: { prefix: "@" },
       emoji: ({ node }) => ({
-        content: node.getAttribute("alt") ?? "",
+        content: label(node.getAttribute("alt") ?? ""),
         recurse: false,
       }),
       attachment: { ignore: true },
@@ -138,14 +156,17 @@ function messageMarkdown(
   return withoutSecrets(markdown).trim()
 }
 
-/** The text of a message without its mentions: what a person asks the bot. */
+/**
+ * The text of a message without its mentions: what a person asks the bot. A
+ * model reads it, so it has no email address and no private URL.
+ */
 export const teamsMentionText = (message: TeamsMessage): string =>
-  (message.body?.content ?? "")
-    .replace(/<at\b[^>]*>.*?<\/at>/gis, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replaceAll("&nbsp;", " ")
-    .replace(/\s+/g, " ")
-    .trim()
+  oneLine(
+    (message.body?.content ?? "")
+      .replace(/<at\b[^>]*>.*?<\/at>/gis, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replaceAll("&nbsp;", " "),
+  )
 
 /**
  * The files and the cards of a message. The permission of the app cannot read
@@ -155,7 +176,7 @@ function attachmentLines(message: TeamsMessage): string[] {
   return (message.attachments ?? []).flatMap((attachment) => {
     if (attachment.contentType === "reference") {
       const name = label(attachment.name ?? "") || "File"
-      const href = safeHref(attachment.contentUrl ?? "", "credential-links")
+      const href = linkTarget(attachment.contentUrl ?? "")
       return [`- File, not copied: ${href ? `[${name}](${href})` : name}`]
     }
     // A quote can be from another thread.
@@ -184,9 +205,9 @@ export function teamsThreadFile(input: {
   messages: readonly TeamsMessage[]
   isCut: boolean
   capturedAt: string
-  capturedBy: string | null
+  capturedBy: string
   imageOf: (message: TeamsMessage, src: string) => string | null
-}): { path: string; content: string } {
+}): { path: string; content: string; isCut: boolean } {
   const { first, messages } = input
   const team = oneLine(input.team)
   const channel = oneLine(input.channel)
@@ -194,7 +215,6 @@ export function teamsThreadFile(input: {
   const title =
     (first.deletedDateTime ? "" : oneLine(first.subject ?? "")) ||
     `Thread in ${team} / ${channel}`
-  const last = messages.at(-1)
   const sections = messages.map((message) => {
     const text = messageMarkdown(message, (src) => input.imageOf(message, src))
     const files = attachmentLines(message)
@@ -215,7 +235,13 @@ export function teamsThreadFile(input: {
       : []),
     ...sections,
   ].join("\n\n")
+  const text = cutMirrorText(body, {
+    product: "Microsoft Teams",
+    url: url ?? "",
+  })
+  const isCut = input.isCut || text !== body
   return {
+    isCut,
     path: `${input.root}thread.md`,
     content: `${mirrorFrontMatter({
       source: "teams",
@@ -226,11 +252,16 @@ export function teamsThreadFile(input: {
       team,
       channel,
       createdAt: first.createdDateTime,
-      updatedAt: last?.createdDateTime,
+      updatedAt: messages
+        .map(
+          (message) => message.lastModifiedDateTime ?? message.createdDateTime,
+        )
+        .sort()
+        .at(-1),
       capturedAt: input.capturedAt,
-      capturedBy: input.capturedBy,
+      capturedBy: oneLine(input.capturedBy),
       messageCount: messages.length,
-      isCut: input.isCut || null,
-    })}\n\n${cutMirrorText(body, { product: "Microsoft Teams", url: url ?? "" })}\n`,
+      isCut: isCut || null,
+    })}\n\n${text}\n`,
   }
 }
