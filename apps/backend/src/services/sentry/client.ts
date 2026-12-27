@@ -34,6 +34,14 @@ export class SentryUnauthorizedError extends Error {
   }
 }
 
+/** Sentry gave no usable answer: an outage, a rate limit, or a timeout. */
+export class SentryUnavailableError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = "SentryUnavailableError"
+  }
+}
+
 /**
  * One GET. On a rate limit, wait for the reset that Sentry gives and send the
  * same request again, so the caller's step still succeeds.
@@ -66,6 +74,8 @@ async function sentryGet(input: {
       },
       redirect: "manual",
       signal: AbortSignal.timeout(input.timeoutMs ?? 30_000),
+    }).catch((cause: unknown) => {
+      throw new SentryUnavailableError("Sentry did not answer", { cause })
     })
     if (response.status === 401) throw new SentryUnauthorizedError()
     if (response.status !== 429 || attempt >= 4) return response
@@ -88,7 +98,9 @@ async function readJson<T>(
   what: string,
 ): Promise<T> {
   if (!response.ok)
-    throw new Error(`Sentry ${what} failed (${response.status})`)
+    throw new SentryUnavailableError(
+      `Sentry ${what} failed (${response.status})`,
+    )
   return schema.parse(
     await readBoundedJson(response, SENTRY_MAX_RESPONSE_BYTES),
   )

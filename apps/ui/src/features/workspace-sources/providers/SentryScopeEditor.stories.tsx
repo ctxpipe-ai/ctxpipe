@@ -173,6 +173,30 @@ export const OverTheProjectLimit = meta.story({
 })
 
 /**
+ * Sentry scope editor in the Add source dialog: the Sentry organization has no
+ * project, so the editor says what to check.
+ */
+export const NoProjects = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.get(
+        ({ request }) =>
+          new URL(request.url).pathname.endsWith(
+            "/api/v1/connectors/sentry/projects",
+          ),
+        () => HttpResponse.json({ items: [], truncated: false }),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body)
+    await waitFor(() =>
+      expect(canvas.getByText(/No projects found/)).toBeVisible(),
+    )
+  },
+})
+
+/**
  * Sentry scope editor, where the user picks the projects of a Workspace
  * source: the project list still loads.
  */

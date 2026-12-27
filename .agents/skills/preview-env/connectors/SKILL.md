@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # preview-env connectors
 
-`/{orgSlug}/connectors`. Types: GitHub, Buildkite, Confluence, Notion, Linear, Slack, Plain, PagerDuty. **Add connection** opens the connector catalog: one row for each connector, with its state for the org and one action (**Connect**, **Add another**, or **Ask for it**). The cards on the page show each connection. Content connectors fetch provider content and hand it to a typed mirror job that commits it into a Workspace repository (`linear/`, `notion/`, `slack/`, `confluence/`, `pagerduty/`, `github/`); scope is a `<connector>/config.yaml` reviewed in a pull request. [Harness](../harness.md) is `PASS`. Flow format: [run-setup](../run-setup.md#flow-format).
+`/{orgSlug}/connectors`. Types: GitHub, Buildkite, Confluence, Notion, Linear, Slack, Plain, PagerDuty, Sentry. **Add connection** opens the connector catalog: one row for each connector, with its state for the org and one action (**Connect**, **Add another**, or **Ask for it**). The cards on the page show each connection. Content connectors fetch provider content and hand it to a typed mirror job that commits it into a Workspace repository (`linear/`, `notion/`, `slack/`, `confluence/`, `pagerduty/`, `github/`); scope is a `<connector>/config.yaml` reviewed in a pull request. [Harness](../harness.md) is `PASS`. Flow format: [run-setup](../run-setup.md#flow-format).
 
 Provider flows (CON-3 to CON-7) depend on the `ready-for-human` test workspaces in [run-setup](../run-setup.md#connector-test-workspaces): each is `SKIP(needs-human)` until the user supplies them and a human is at the OAuth consent screen. A flow that completes OAuth also needs flag `live-oauth` and this origin's OAuth and webhook URLs registered with that provider (hosted previews: *uncertain*; ask before assuming).
 
@@ -19,7 +19,7 @@ Health chips on a closed card: **Connected** · **Not yet connected** · **Could
 2. Select each view in the left pane: **All**, **Connected**, each group, and **Coming soon**. Type a connector name in the search field. Do not select **Connect**.
 3. Close the catalog. Expand each card on the page once; do not click Remove.
 
-**Expect (UI)** the catalog fits the screen. **All** lists 13 rows: 8 connectors with **Connect** or **Add another**, and 5 planned connectors with **Coming soon** and **Ask for it**. GitHub is the first row, with **Connected** and **Add another**. Each view shows its count. A search finds a connector in any group. The catalog shows no connection cards and no Workspace detail. On the page, each expanded card shows its Workspaces, scope, and sync destination (or a connect or setup action). With no connector, the empty state shows.
+**Expect (UI)** the catalog fits the screen. **All** lists 13 rows: 9 connectors with **Connect** or **Add another**, and 4 planned connectors with **Coming soon** and **Ask for it**. GitHub is the first row, with **Connected** and **Add another**. Each view shows its count. A search finds a connector in any group. The catalog shows no connection cards and no Workspace detail. On the page, each expanded card shows its Workspaces, scope, and sync destination (or a connect or setup action). With no connector, the empty state shows.
 **Expect (backend)** `GET` of the org connections returns the GitHub `connections` row (`con_*`).
 **Budget** 3 s / 10 s, navigation to cards visible.
 **Evidence** `CON-1-1.png`; trace of the connections request.

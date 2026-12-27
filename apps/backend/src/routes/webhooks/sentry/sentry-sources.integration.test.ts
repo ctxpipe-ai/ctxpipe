@@ -199,6 +199,24 @@ describe("Sentry webhook routes to Workspace sources (Postgres)", () => {
     },
   )
 
+  it("acks an issue event of a revoked connection without a sync", async () => {
+    const revoked = await seed.addConnection("sentry", {
+      organizationSlug: "acme",
+      apiHost: "us.sentry.io",
+      apiTokenEnc: encryptConnectionSecret("fixture-api-token", env),
+      clientSecretEnc: encryptConnectionSecret(clientSecret, env),
+      status: "revoked",
+    })
+    await getSystemDb().insert(connectionDirectory).values({
+      connectionId: revoked,
+      orgId: seed.orgId,
+      type: "sentry",
+    })
+    const response = await post({ path: `/api/v1/webhook/sentry/${revoked}` })
+    expect(response.status).toBe(200)
+    expect(await sourceRuns()).toEqual([])
+  })
+
   it("queues one sync at the end of the window for many issue events", async () => {
     expect((await post({})).status).toBe(200)
     expect((await post({})).status).toBe(200)

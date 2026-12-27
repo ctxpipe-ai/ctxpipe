@@ -1,6 +1,6 @@
 # ADR-084: Sentry connector, Workspace sources only
 
-**Status:** Proposed (accepted when the live proof on a real Sentry organization passes) | **Date:** 2026-12-25 | **Tags:** connectors, sentry, webhooks, git, workspace-sources, personal-data
+**Status:** Proposed (accepted when the evaluation on a real Sentry organization passes) | **Date:** 2026-12-25 | **Tags:** connectors, sentry, webhooks, git, workspace-sources, personal-data
 
 ## Context
 
@@ -43,5 +43,5 @@ Sentry facts that set the design (read on 2026-12-25):
 - The files do not say since which release an issue exists. They say when it started, and which release resolved it.
 - A wrong client secret shows only as a `401` in Sentry. The daily sync still works.
 - Removing the connection does not delete the integration in Sentry. The card tells the admin to delete it.
-- The catalog shows Sentry as coming soon until a person proves the connector on a real Sentry organization.
-- The MCP text that names the searchable content (`mcp/framework/searchable-content.ts`) does not name Sentry yet. That entry changes the tool surface, so it needs a paid OrgBench run. It comes with the change that makes Sentry available.
+- The pull request does not merge before the owner evaluates the connector in a preview with a real Sentry organization.
+- The MCP text that names the searchable content (`mcp/framework/searchable-content.ts`) does not name Sentry yet. That entry changes the tool surface, so it needs a paid OrgBench run, which waits for the approval of the owner.

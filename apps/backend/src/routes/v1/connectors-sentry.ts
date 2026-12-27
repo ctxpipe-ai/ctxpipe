@@ -1,15 +1,19 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../../app/env.js"
+import { requestConnectionSourcesSync } from "../../domain/workspace-sources/enqueue.js"
 import {
   deleteSentryConnection,
   getSentryConnection,
   getSentryConnectionConfig,
+  markSentryConnectionRevoked,
   saveSentryConnection,
 } from "../../models/sentry-connector.js"
+import { getLogger } from "../../observability/logger.js"
 import {
   listSentryProjects,
   SentryUnauthorizedError,
+  SentryUnavailableError,
   verifySentryAccess,
 } from "../../services/sentry/client.js"
 
@@ -20,6 +24,7 @@ const errorResponse = (description: string) => ({
   description,
 })
 const UNKNOWN_CONNECTION = "Unknown Sentry connection"
+const UNAVAILABLE_MESSAGE = "Sentry did not answer. Try again in a minute."
 const RECONNECT_MESSAGE =
   "Sentry does not accept the token of this connection. Reconnect Sentry."
 
@@ -43,12 +48,15 @@ const connectRoute = createRoute({
               .string()
               .trim()
               .max(500)
-              .regex(/^[!-~]+$/),
+              .regex(/^[!-~]+$/, "Paste the token again, with no spaces"),
             clientSecret: z
               .string()
               .trim()
               .max(500)
-              .regex(/^[!-~]+$/),
+              .regex(
+                /^[!-~]+$/,
+                "Paste the client secret again, with no spaces",
+              ),
             /** Set to replace the credentials of this connection (a reconnect). */
             connectionId: z.string().min(1).optional(),
           }),
@@ -69,6 +77,7 @@ const connectRoute = createRoute({
     401: errorResponse("Unauthorized"),
     404: errorResponse(UNKNOWN_CONNECTION),
     409: errorResponse("The connection is for another Sentry organization"),
+    502: errorResponse(UNAVAILABLE_MESSAGE),
   },
 })
 
@@ -115,6 +124,7 @@ const projectsRoute = createRoute({
     400: errorResponse(RECONNECT_MESSAGE),
     401: errorResponse("Unauthorized"),
     404: errorResponse(UNKNOWN_CONNECTION),
+    502: errorResponse(UNAVAILABLE_MESSAGE),
   },
 })
 
@@ -129,6 +139,15 @@ const deleteRoute = createRoute({
   },
 })
 
+/** Logs that Sentry gave no answer. Another error goes on. */
+function unavailable(error: unknown): undefined {
+  if (!(error instanceof SentryUnavailableError)) throw error
+  getLogger().warn("Sentry did not answer a setup request", {
+    step: "sentry.setup",
+    error: error.message,
+  })
+}
+
 /**
  * Org-admin routes of the Sentry connector (ADR-084). The connection holds
  * auth only; each Workspace selects its projects in its sources.
@@ -140,7 +159,8 @@ export const sentryConnectorRoutes = new OpenAPIHono<AppEnv>()
       const orgId = c.get("orgId")
       if (!orgId) return c.json({ error: "Unauthorized" }, 401)
       const body = c.req.valid("json")
-      const access = await verifySentryAccess(body)
+      const access = await verifySentryAccess(body).catch(unavailable)
+      if (!access) return c.json({ error: UNAVAILABLE_MESSAGE }, 502)
       if (!access.ok) return c.json({ error: access.error }, 400)
       const saved = await saveSentryConnection({
         orgId,
@@ -151,7 +171,16 @@ export const sentryConnectorRoutes = new OpenAPIHono<AppEnv>()
         apiToken: body.apiToken,
         clientSecret: body.clientSecret,
       })
-      if (saved.ok) return c.json({ connectionId: saved.connectionId }, 200)
+      if (saved.ok) {
+        // The files are old after a revoke, so a reconnect syncs the sources.
+        if (body.connectionId)
+          await requestConnectionSourcesSync({
+            orgId,
+            connectionId: saved.connectionId,
+            now: new Date(),
+          })
+        return c.json({ connectionId: saved.connectionId }, 200)
+      }
       return saved.status === 404
         ? c.json({ error: UNKNOWN_CONNECTION }, 404)
         : c.json(
@@ -197,9 +226,16 @@ export const sentryConnectorRoutes = new OpenAPIHono<AppEnv>()
       const { projects, truncated } = await listSentryProjects(connection)
       return c.json({ items: projects, truncated }, 200)
     } catch (error) {
-      if (error instanceof SentryUnauthorizedError)
+      if (error instanceof SentryUnauthorizedError) {
+        await markSentryConnectionRevoked({
+          orgId,
+          connectionId,
+          apiTokenEnc: connection.apiTokenEnc,
+        })
         return c.json({ error: RECONNECT_MESSAGE }, 400)
-      throw error
+      }
+      unavailable(error)
+      return c.json({ error: UNAVAILABLE_MESSAGE }, 502)
     }
   })
   .openapi(deleteRoute, async (c) => {

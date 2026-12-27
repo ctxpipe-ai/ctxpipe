@@ -95,7 +95,7 @@ export type ConnectorEntry =
     })
   | (EntryBase & {
       /** A planned connector: the catalog offers "Ask for it". */
-      id: "backstage" | "figma" | "google-drive" | "sentry" | "zendesk"
+      id: "backstage" | "figma" | "google-drive" | "zendesk"
       availability: "coming_soon"
     })
 
@@ -220,13 +220,13 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
     availability: "coming_soon",
   },
   {
-    // "available" after a live proof on a real Sentry organization (CTX-2291).
     id: "sentry",
     name: "Sentry",
     description: "Sync the error issues of selected projects.",
     group: "operations",
     Mark: SentryMark,
-    availability: "coming_soon",
+    availability: "available",
+    start: openSetup,
   },
   {
     id: "pagerduty",

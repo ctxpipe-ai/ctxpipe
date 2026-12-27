@@ -13,6 +13,7 @@ import {
   vi,
 } from "vitest"
 
+import { advanceTimersAndNetwork } from "../../../../../shared/msw-fake-timers.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
@@ -44,6 +45,8 @@ const sentry = {
   /** A status for a project read, for example 404 or 503. */
   projectStatus: new Map<string, number>(),
   unauthorized: false,
+  /** The issue list answers 429 from this page on. */
+  limitedFromPage: Number.POSITIVE_INFINITY,
   reads: [] as string[],
 }
 
@@ -81,6 +84,12 @@ const server = setupServer(
     if (!slug)
       return HttpResponse.json({ detail: "Invalid project" }, { status: 400 })
     sentry.reads.push(`issues:${slug}`)
+    const page = Number(new URL(request.url).searchParams.get("cursor") ?? 1)
+    if (page >= sentry.limitedFromPage)
+      return HttpResponse.json(
+        { detail: "Too many requests for acme" },
+        { status: 429 },
+      )
     return (
       unauthorized() ??
       HttpResponse.json(
@@ -96,6 +105,14 @@ const server = setupServer(
           count: String(sentry.eventCount),
           metadata: { value: "do-not-mirror" },
         })),
+        // A second page exists only in the rate limit test.
+        Number.isFinite(sentry.limitedFromPage)
+          ? {
+              headers: {
+                Link: `<${API}/x/>; rel="next"; results="true"; cursor="${page + 1}"`,
+              },
+            }
+          : undefined,
       )
     )
   }),
@@ -184,6 +201,7 @@ describe("Sentry source adapter (Postgres + msw)", () => {
   afterEach(() => {
     vi.useRealTimers()
     sentry.unauthorized = false
+    sentry.limitedFromPage = Number.POSITIVE_INFINITY
     sentry.reads.length = 0
     sentry.projectStatus.clear()
     sentry.eventCount = 150
@@ -297,6 +315,61 @@ describe("Sentry source adapter (Postgres + msw)", () => {
       workspaceId: web,
     })
     expect(webRow?.status).toBe("ok")
+  })
+
+  it("deletes nothing when Sentry limits the requests in the middle of a list", async () => {
+    const connection = await seed.addConnection("sentry", installed())
+    const web = await addSource(connection, "sn-limited", ["web-app"])
+    sentry.limitedFromPage = 2
+    vi.useFakeTimers({ toFake: ["setTimeout"] })
+
+    const running = sync(connection, [
+      { path: "sentry/projects/web-app/issues/WEB-APP-10.md", sha: "a" },
+    ])
+    let done = false
+    void running.finally(() => {
+      done = true
+    })
+    while (!done) await advanceTimersAndNetwork({ vi, server }, 1_000)
+    const write = (await running).get(web)
+
+    // The first page, then five tries of the second one.
+    expect(
+      sentry.reads.filter((read) => read === "issues:web-app"),
+    ).toHaveLength(6)
+    expect(paths(write)).toEqual([])
+    expect(write?.deletePaths ?? []).toEqual([])
+    expect((await storedConfig(connection)).sourceSync?.failures).toEqual({})
+  })
+
+  it("logs no token, no project, and no text of Sentry", async () => {
+    const connection = await seed.addConnection("sentry", installed())
+    await addSource(connection, "sn-logs", ["web-app", "checkout"])
+    sentry.projectStatus.set("web-app", 503)
+    const lines: string[] = []
+    const spies = (["log", "info", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args) => {
+        lines.push(JSON.stringify(args))
+      }),
+    )
+    const logger = createLogger({ test: "sentry-logs" })
+    try {
+      await withLogger(logger, () =>
+        syncConnectionSources({
+          orgId: seed.orgId,
+          connectionId: connection,
+          env,
+          adapter: sentrySourceAdapter,
+          write: async () => undefined,
+        }),
+      )
+      logger.emit()
+    } finally {
+      for (const spy of spies) spy.mockRestore()
+    }
+    const text = lines.join("\n")
+    expect(text).toContain("Sentry project failed (503)")
+    expect(text).not.toMatch(/fixture-api-token|web-app|acme|Error 3/)
   })
 
   it("names a missing project in the access check", async () => {

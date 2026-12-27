@@ -201,6 +201,57 @@ describe("Sentry connector routes (Postgres + msw)", () => {
     expect(after).toHaveLength(before.length)
   })
 
+  it.each([
+    [
+      "too many",
+      ["org:read", "project:read", "event:read", "org:admin"],
+      "Remove these permissions from the integration: org:admin.",
+    ],
+    [
+      "too few",
+      ["org:read"],
+      "Give the integration these permissions: project:read, event:read.",
+    ],
+  ])(
+    "refuses a token with %s scopes, and names them",
+    async (_name, scopes, reason) => {
+      server.use(
+        http.get(`${API}/`, () => HttpResponse.json({ auth: { scopes } })),
+      )
+      const res = await connect({
+        organizationSlug: "acme",
+        apiToken: GOOD_TOKEN,
+      })
+      expect(res.status).toBe(400)
+      expect(((await res.json()) as { error: string }).error).toContain(reason)
+    },
+  )
+
+  it("asks to try again when Sentry does not answer, and saves nothing", async () => {
+    server.use(
+      http.get(`${API}/`, () => HttpResponse.json({}, { status: 503 })),
+    )
+    const res = await connect({
+      organizationSlug: "acme",
+      apiToken: GOOD_TOKEN,
+    })
+    expect(res.status).toBe(502)
+    expect(await res.json()).toEqual({
+      error: "Sentry did not answer. Try again in a minute.",
+    })
+  })
+
+  it("refuses a token that a header cannot hold, and does not repeat it", async () => {
+    const res = await connect({
+      organizationSlug: "acme",
+      apiToken: "secret\nfixture",
+    })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({
+      error: "Paste the token again, with no spaces",
+    })
+  })
+
   it("refuses an organization slug that is not a slug, and calls no Sentry API", async () => {
     const calls: string[] = []
     server.use(
@@ -251,6 +302,47 @@ describe("Sentry connector routes (Postgres + msw)", () => {
       ],
       truncated: false,
     })
+  })
+
+  it("gives an empty list for an organization with no project", async () => {
+    const { connectionId } = (await (
+      await connect({ organizationSlug: "acme", apiToken: GOOD_TOKEN })
+    ).json()) as { connectionId: string }
+    server.use(
+      http.get(`${REGION_API}/organizations/acme/projects/`, () =>
+        HttpResponse.json([]),
+      ),
+    )
+    const res = await request(`/sentry/projects?connectionId=${connectionId}`)
+    expect(await res.json()).toEqual({ items: [], truncated: false })
+  })
+
+  it("marks the connection when Sentry revoked its token, and a reconnect repairs it", async () => {
+    const { connectionId } = (await (
+      await connect({ organizationSlug: "acme", apiToken: GOOD_TOKEN })
+    ).json()) as { connectionId: string }
+    const status = async () =>
+      (
+        (await (
+          await request(`/sentry/status?connectionId=${connectionId}`)
+        ).json()) as { status: string }
+      ).status
+    server.use(
+      http.get(`${REGION_API}/organizations/acme/projects/`, () =>
+        HttpResponse.json({ detail: "Invalid token" }, { status: 401 }),
+      ),
+    )
+
+    const res = await request(`/sentry/projects?connectionId=${connectionId}`)
+
+    expect(res.status).toBe(400)
+    expect(await status()).toBe("revoked")
+    await connect({
+      connectionId,
+      organizationSlug: "acme",
+      apiToken: GOOD_TOKEN,
+    })
+    expect(await status()).toBe("installed")
   })
 
   it("replaces the token on a reconnect, but not for another organization", async () => {
