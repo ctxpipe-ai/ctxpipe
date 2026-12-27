@@ -223,7 +223,7 @@ describe("Google Drive source adapter (Postgres + msw)", () => {
       `${root(SHEET, "numbers")}index.md`,
     ])
     expect(writes.get(plan)?.files[0]?.content).toContain(
-      "Ship it. Ask [email address].",
+      "Ship it. Ask [email removed].",
     )
   })
 

@@ -180,7 +180,7 @@ function withoutPhones(text: string, mark: Marker): string {
  * of non-Latin letters in an unbounded Unicode class fills the V8 backtrack
  * stack, so the bounds also keep a long article from a crash.
  */
-function withoutEmails(text: string, mark: Marker): string {
+export function withoutEmails(text: string, mark: Marker): string {
   let out = ""
   let copied = 0
   for (const match of text.matchAll(

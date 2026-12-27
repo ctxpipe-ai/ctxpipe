@@ -9,7 +9,7 @@ export default defineConfig({
     exclude: ["**/*.contract.test.ts", "**/*.integration.test.ts"],
     include: [
       "src/services/*/{assets,client,converter,incremental,markdown-images,page-tree,signature,sync}.test.ts",
-      "src/config/env-pagerduty.test.ts",
+      "src/config/env-{google-drive,pagerduty}.test.ts",
       "src/services/confluence/forge-confluence-webhook.test.ts",
       "src/services/github/installation-write-client.test.ts",
       "src/lib/forge-app-manifest.test.ts",

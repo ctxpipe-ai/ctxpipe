@@ -11,6 +11,7 @@ import {
   connectorAssetCommitFile,
   consumeConnectorAssetBytePool,
 } from "../connectors/assets.js"
+import { withoutEmails } from "../connectors/customer-text.js"
 import type { GitFileChange } from "../git/file-change.js"
 import type { GoogleDriveFile } from "./client.js"
 
@@ -48,17 +49,22 @@ const TYPES = {
 } as const satisfies Record<GoogleDriveFile["mimeType"], object>
 
 /**
- * A text without the email addresses in it. The Markdown export of Google
- * writes a `\` before some characters of an address. A link to an address
- * keeps its text. An SSH clone URL (`git@github.com:acme/web.git`) stays.
+ * A text without the email addresses in it. A link to an address keeps its
+ * text. An SSH clone URL (`git@github.com:acme/web.git`) is not an address,
+ * and stays.
  */
 export function withoutEmailAddresses(text: string): string {
-  return text
-    .replace(/(?<!!)\[([^\][\n]*)\]\(<?mailto:[^)\n]*\)/gi, "$1")
-    .replace(
-      /(?<![\p{L}\p{N}_.+%\\-])(?!git@[\w.-]+:[\w./~-])[\p{L}\p{N}_.+%\\-]+@(?:[\p{L}\p{N}\\-]+\.)+\p{L}{2,}/gu,
-      "[email address]",
-    )
+  return (
+    text
+      .replace(/(?<!!)\[([^\][\n]*)\]\(<?mailto:[^)\n]*\)/gi, "$1")
+      // The Markdown export of Google writes a needless `\` inside a word.
+      .replace(/(?<=[\p{L}\p{N}])\\([.-])(?=[\p{L}\p{N}])/gu, "$1")
+      .split(/((?<![\w.+%-])git@[\w.-]{1,253}:[\w./~-]+)/)
+      .map((part, index) =>
+        index % 2 ? part : withoutEmails(part, (label) => `[${label}]`),
+      )
+      .join("")
+  )
 }
 
 const line = (text: string) =>

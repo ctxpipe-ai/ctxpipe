@@ -1,0 +1,197 @@
+---
+title: Google Drive
+description: Make a Google Cloud project with an OAuth client and a Picker key, and set them on a self-hosted ctxpipe.
+---
+
+## Overview
+
+Self-hosted Google Drive needs a Google Cloud project that you own. It holds an
+OAuth client, which gives ctxpipe access to the picked files, and an API key,
+which opens the file window of Google. The values are deployment settings. The
+traffic goes between your deployment, the browser, and Google.
+
+ctxpipe asks for one scope, `https://www.googleapis.com/auth/drive.file`. It
+gives access only to the files that a person picks. Google lists it as
+non-sensitive, so it needs
+[no security assessment](https://developers.google.com/workspace/drive/api/guides/api-specific-auth).
+
+## What you need
+
+- Permission to create a project in the
+  [Google Cloud console](https://console.cloud.google.com).
+- The public HTTPS address of ctxpipe (`AUTH_BASE_URL`).
+- Network access from the backend and the worker to `oauth2.googleapis.com` and
+  `www.googleapis.com`, and from the browser to `accounts.google.com`,
+  `apis.google.com`, and `docs.google.com`.
+
+## Set up Google Cloud
+
+<Steps>
+  <Step>
+    ### Enable the APIs
+
+    Create a project, or select one that holds no other app. In **APIs &
+    Services → Library**, enable the **Google Drive API** and the **Google
+    Picker API**.
+  </Step>
+
+  <Step>
+    ### Set the consent screen
+
+    Open **Google Auth Platform**. Set the app name and the support email.
+
+    - Under **Audience**, select **Internal** when all users are in your Google
+      Workspace organization. Else select **External**, and publish the app to
+      **In production**. In the status **Testing**, Google ends each connection
+      after seven days.
+    - Under **Data access**, add only the scope
+      `https://www.googleapis.com/auth/drive.file`.
+  </Step>
+
+  <Step>
+    ### Create the OAuth client
+
+    Under **Clients**, create a client of the type **Web application**. Add this
+    authorized redirect URI exactly:
+
+    ```text
+    {AUTH_BASE_URL}/api/v1/integrations/google-drive/callback
+    ```
+
+    Copy the client ID and the client secret. Do not use the client of the
+    Google sign-in (`GOOGLE_CLIENT_ID`).
+  </Step>
+
+  <Step>
+    ### Create the Picker key
+
+    In **APIs & Services → Credentials**, create an API key in the same project.
+    The browser gets this key, so restrict it:
+
+    - **Application restrictions:** websites, with the address of ctxpipe
+      (`https://ctxpipe.example.com/*`) and `https://docs.google.com/*`.
+    - **API restrictions:** only the **Google Picker API**.
+  </Step>
+</Steps>
+
+## Set the values
+
+Set all three values on the backend and the worker. The worker needs them to
+refresh the access.
+
+### Docker Compose
+
+Add the values to the root `.env`, then restart the backend and the worker:
+
+```bash
+GOOGLE_DRIVE_CLIENT_ID=123456789012-example.apps.googleusercontent.com
+GOOGLE_DRIVE_CLIENT_SECRET=...
+GOOGLE_DRIVE_PICKER_API_KEY=...
+pnpm start
+```
+
+### AWS CDK
+
+Pass the values through `connectorSecrets`:
+
+```ts
+new CtxPipe(stack, "CtxPipe", {
+  // other required settings
+  connectorSecrets: {
+    googleDriveClientId: cdk.SecretValue.secretsManager("google-drive/client-id"),
+    googleDriveClientSecret: cdk.SecretValue.secretsManager(
+      "google-drive/client-secret",
+    ),
+    googleDrivePickerApiKey: cdk.SecretValue.secretsManager(
+      "google-drive/picker-api-key",
+    ),
+  },
+});
+```
+
+ctxpipe encrypts the tokens of each connection in its database, with the
+connection secret key of the deployment. There is no webhook.
+
+## Verify the connector
+
+1. Open **Connectors**, select **Add connection**, then select **Connect** on
+   the **Google Drive** row.
+2. Select **Connect Google Drive** and allow the access. The setup goes to **Add
+   to Workspaces**.
+3. Select a Workspace, then **Pick files in Google Drive**. Pick a Google Docs
+   file.
+4. Choose **Add to Workspaces**, and merge the pull request that adds
+   `sources/google-drive/<name>.md`.
+5. Confirm that the source shows **Connected** in the Workspace settings, and
+   that files appear under `google-drive/files/`.
+6. Change the text in Google Docs and select **Sync now** in the menu of the
+   connector card. Confirm the commit with the change.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### “Google Drive is not set up on this ctxpipe deployment”
+
+</summary>
+
+One of the three values is missing on the backend, or the client ID does not
+start with the number of its project. Set the values and restart.
+
+</details>
+
+<details>
+<summary>
+
+### Google shows “redirect_uri_mismatch”
+
+</summary>
+
+The redirect URI of the client must be the same as
+`{AUTH_BASE_URL}/api/v1/integrations/google-drive/callback`, with the same
+scheme and host, and with no slash at the end.
+
+</details>
+
+<details>
+<summary>
+
+### Connect fails with “accessNotConfigured”
+
+</summary>
+
+The **Google Drive API** is not enabled in the project of the client. Enable it,
+wait a few minutes, and connect again.
+
+</details>
+
+<details>
+<summary>
+
+### The file window shows an error, or picked files cannot be read
+
+</summary>
+
+Check that the **Google Picker API** is enabled, that the key and the client are
+in the same project, and that the website restriction has the address of ctxpipe
+and `https://docs.google.com/*`.
+
+</details>
+
+<details>
+<summary>
+
+### Each connection needs a reconnect after a week
+
+</summary>
+
+The consent screen is **External** with the status **Testing**. Publish the app,
+then reconnect.
+
+</details>
+
+## User guide
+
+See [Google Drive connector](/docs/connections/source-connectors/google-drive)
+for the scope, the files, and product troubleshooting.

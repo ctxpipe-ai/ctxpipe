@@ -92,7 +92,7 @@ describe("googleDriveFileChanges", () => {
         owners: [{ displayName: "robin@example.com" }],
       },
     )
-    expect(content).toContain("Ask Robin or [email address].")
+    expect(content).toContain("Ask Robin or [email removed].")
     expect(content).not.toMatch(/@example/)
   })
 
@@ -165,7 +165,12 @@ describe("withoutEmailAddresses", () => {
     expect(withoutEmailAddresses(text)).toBe(text)
   })
 
+  it("reads a long text with no spaces", () => {
+    const text = "文".repeat(5_000_000)
+    expect(withoutEmailAddresses(text)).toBe(text)
+  })
+
   it("removes an address with letters that are not ASCII", () => {
-    expect(withoutEmailAddresses("jörg@exämple.de")).toBe("[email address]")
+    expect(withoutEmailAddresses("jörg@exämple.de")).toBe("[email removed]")
   })
 })

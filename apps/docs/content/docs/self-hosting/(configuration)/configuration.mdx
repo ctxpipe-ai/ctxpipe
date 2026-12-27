@@ -403,6 +403,20 @@ Put the OAuth credentials on every service that refreshes tokens or does
 connector work. Then register the single deployment webhook.
 See [Notion](/docs/self-hosting/notion) for provisioning and verification.
 
+### Google Drive
+
+Google Drive uses an OAuth client and an API key of a Google Cloud project that
+you own. Set all three variables. Without them, the setup of the connector says
+that Google Drive is not set up on the deployment.
+
+| Variable | Description |
+|---|---|
+| `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET` | OAuth client of the type **Web application**. It is not the sign-in client of `GOOGLE_CLIENT_ID`. |
+| `GOOGLE_DRIVE_PICKER_API_KEY` | API key for the Google Picker, from the same project. The browser gets it, so restrict it to your ctxpipe address. |
+
+See [Google Drive](/docs/self-hosting/google-drive) for the steps in Google
+Cloud.
+
 ### PagerDuty
 
 PagerDuty can use an OAuth application that your deployment owns. After a user

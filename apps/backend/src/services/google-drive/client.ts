@@ -156,8 +156,7 @@ export async function getGoogleDriveFile(
       (error.status === 404 || NO_FILE_ACCESS_REASONS.has(error.reason))
     )
       return {
-        missing:
-          "it is deleted, or it is not shared with ctxpipe any more",
+        missing: "it is deleted, or it is not shared with ctxpipe any more",
       }
     throw error
   }

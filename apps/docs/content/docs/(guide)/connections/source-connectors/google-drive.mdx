@@ -1,0 +1,186 @@
+---
+title: Google Drive connector
+description: Connect a Google account, pick Google Docs, Slides, and Sheets, and sync their text into a Workspace.
+---
+
+The **Google Drive connector** copies the text of the files that you pick into a
+[Workspace's](/docs/workspaces) GitHub repository. ctxpipe then indexes them
+like other knowledge files. A source file in the Workspace holds the list of
+files. A pull request adds it, so a person reviews the list before content
+syncs.
+
+ctxpipe can open only the files that you pick. It cannot see or search the rest
+of your Drive. It only reads, and it changes nothing in Google Drive.
+
+<Callout type="warn" title="Everyone in the Workspace can read the picked files">
+  ctxpipe copies the text into the Workspace repository. Everyone who can read
+  the Workspace or its repository can read the text, even people who cannot
+  open the file in Google Drive. Git keeps every version of a file.
+</Callout>
+
+## What is mirrored
+
+| File | What ctxpipe writes |
+| --- | --- |
+| Google Docs | The text as Markdown, with the images that the export holds |
+| Google Slides | The text of the slides |
+| Google Sheets | The first sheet, as CSV |
+
+- Each file also has its title, its link, the name of its owner, and its dates.
+  A file in a shared drive has no owner.
+- ctxpipe replaces email addresses in the text with `[email removed]`. Other
+  personal data in the text can remain.
+- ctxpipe does not read folders, comments, PDF files, or Office files.
+- Google exports at most 10 MB of one file. For a Google Docs file above the
+  limit, ctxpipe tries the text without images. When that is also too large,
+  the file in the repository says so and links to Google Drive. ctxpipe also
+  cuts a text after 500,000 characters.
+
+## Prerequisites
+
+On your own deployment, [do the operator setup](/docs/self-hosting/google-drive)
+first.
+
+- You are an organization owner or admin.
+- A Google account that can open the files and download them.
+- A [Workspace](/docs/workspaces) whose repository the ctxpipe GitHub App can
+  write to.
+
+## Setup flow
+
+<Steps>
+  <Step>
+    ### Connect a Google account
+
+    In ctxpipe, open **Connectors**, select **Add connection**, then select
+    **Connect** on the **Google Drive** row. Select **Connect Google Drive**.
+    Google opens in a new window and asks for access to the files that you use
+    with ctxpipe. Allow it.
+  </Step>
+
+  <Step>
+    ### Pick the files
+
+    In **Add to Workspaces**, select a Workspace, then select **Pick files in
+    Google Drive**. Select one or more files in the window of Google. The files
+    appear in the list, and you can select them for each Workspace.
+
+    Only the person who connected the account can pick files. Another admin can
+    select from the files in the list, or add a connection with their own Google
+    account.
+  </Step>
+
+  <Step>
+    ### Merge the pull request
+
+    Choose **Add to Workspaces**. ctxpipe opens one pull request for each
+    Workspace. The first sync starts after the merge.
+  </Step>
+</Steps>
+
+## The source file
+
+```markdown
+---
+provider: google-drive
+connection: con_example
+files:
+  - id: 1AbCdEfGhIjKlMnOpQrStUvWxYz
+    title: Launch plan
+---
+
+Plans of the launch team.
+```
+
+The `title` names the folder of the file in the repository. When the file gets
+a new name in Google Drive, the folder stays, and the heading in the file
+changes. A file id that nobody picked for the connection does not sync.
+
+## Files in the repository
+
+```text
+google-drive/files/<title>--<file-id>/index.md
+google-drive/files/<title>--<file-id>/assets/<image>
+```
+
+The source owns these folders. Do not edit the files. ctxpipe writes them again
+on each sync.
+
+## Keeping content current
+
+ctxpipe syncs each connection once a day. To get a change at once, select
+**Sync now** in the menu of the connector card. A sync that finds no change
+makes no commit.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### “Google Drive is not set up on this ctxpipe deployment”
+
+</summary>
+
+The operator must add the Google Drive settings. See
+[Self-host Google Drive](/docs/self-hosting/google-drive).
+
+</details>
+
+<details>
+<summary>
+
+### The card shows “Needs reconnect”
+
+</summary>
+
+Google does not accept the access any more. For example, the person removed
+ctxpipe in their Google Account, or an admin of Google Workspace blocked the
+app. ctxpipe keeps the files and stops the sync. Select **Reconnect Google
+Drive** on the card, and use the same Google account. The sync starts at once.
+
+ctxpipe refuses another Google account, because it cannot open the picked files.
+To change the account, add a new connection and pick the files again.
+
+</details>
+
+<details>
+<summary>
+
+### The source shows “Out of access”
+
+</summary>
+
+A selected file is deleted, in the trash, or not shared with the account any
+more, or its owner does not allow downloads. ctxpipe tries the file in three
+sync cycles and keeps its copy. Pick the file again, or remove it from the
+source.
+
+</details>
+
+<details>
+<summary>
+
+### The Google window does not open
+
+</summary>
+
+Allow pop-ups for ctxpipe. The file window also needs `apis.google.com` and
+`docs.google.com`: a content blocker can stop them.
+
+</details>
+
+<details>
+<summary>
+
+### Removing the connector
+
+</summary>
+
+Choose **Remove connector** in the menu of the connector card. ctxpipe deletes
+the saved access. See
+[How content stays current](/docs/connections#how-content-stays-current) for
+what stays in Git. ctxpipe does not end the access at Google, because that would
+also stop your connections in other organizations. To end it, remove ctxpipe
+under **Third-party apps & services** in your Google Account.
+
+</details>

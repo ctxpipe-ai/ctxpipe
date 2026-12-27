@@ -264,7 +264,7 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
     expect(page).toContain(row?.id)
     expect(row?.config).toMatchObject({
       accountId: "account-1",
-      accountName: "Robin Lee [email address]",
+      accountName: "Robin Lee [email removed]",
       ownerUserId: seed.userId,
       status: "installed",
       pickedFiles: [],
@@ -274,7 +274,7 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
     ).then((answer) => answer.text())
     expect(JSON.parse(status)).toEqual({
       status: "installed",
-      accountName: "Robin Lee [email address]",
+      accountName: "Robin Lee [email removed]",
     })
     const list = await (await request("")).text()
     expect(list).toContain(row?.id)
