@@ -2,7 +2,7 @@
 
 import HyperDX from "@hyperdx/browser"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
@@ -11,6 +11,7 @@ import { Modal } from "@/components/ui/Modal"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
 
+import { useOAuthPopupResult } from "../../hooks/useOAuthPopupResult"
 import {
   getLinearSetupCurrentIndex,
   getLinearSetupSteps,
@@ -63,63 +64,19 @@ export function LinearSetupWizard({
   if (!isOpen && pullRequests.length) setPullRequests([])
   const close = () => onOpenChange(false)
 
-  useEffect(() => {
-    if (!isOpen) return
-    const acceptResult = (value: unknown) => {
-      if (!value || typeof value !== "object") return
-      const data = value as Record<string, unknown>
-      if (
-        data.type === "linear-oauth-error" &&
-        data.orgSlug === orgSlug &&
-        typeof data.error === "string"
-      ) {
-        toast.error(data.error)
-        return
-      }
-      if (
-        data.type !== "linear-oauth-complete" ||
-        data.orgSlug !== orgSlug ||
-        typeof data.connectionId !== "string"
-      ) {
-        return
-      }
-      onConnectionIdChange(data.connectionId)
+  useOAuthPopupResult({
+    provider: "linear",
+    orgSlug,
+    isEnabled: isOpen,
+    onConnected: (nextConnectionId) => {
+      onConnectionIdChange(nextConnectionId)
       HyperDX.addAction("connector_connect", { connector: "linear" })
       void queryClient.invalidateQueries({
         queryKey: linearConnectorKeys.allStatusForOrg(orgSlug),
       })
-    }
-    const handleMessage = (event: MessageEvent<unknown>) => {
-      if (event.origin !== window.location.origin) return
-      acceptResult(event.data)
-    }
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key !== "linear-setup-result" || !event.newValue) return
-      try {
-        acceptResult(JSON.parse(event.newValue) as unknown)
-      } catch {
-        // The signed OAuth callback is the only writer; ignore malformed values.
-      } finally {
-        window.localStorage.removeItem("linear-setup-result")
-      }
-    }
-    const storedResult = window.localStorage.getItem("linear-setup-result")
-    if (storedResult) {
-      try {
-        acceptResult(JSON.parse(storedResult) as unknown)
-      } catch {
-        // The signed OAuth callback is the only writer; ignore malformed values.
-      } finally {
-        window.localStorage.removeItem("linear-setup-result")
-      }
-    }
-    window.addEventListener("message", handleMessage)
-    window.addEventListener("storage", handleStorage)
-    return () => {
-      window.removeEventListener("message", handleMessage)
-      window.removeEventListener("storage", handleStorage)
-    }
-  }, [isOpen, onConnectionIdChange, orgSlug, queryClient])
+    },
+    onError: (error) => toast.error(error),
+  })
 
   const oauthMeta = oauthQuery.data
   const setupSteps = getLinearSetupSteps(oauthMeta)

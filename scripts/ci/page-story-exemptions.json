@@ -7,7 +7,6 @@
   "/$orgSlug/repositories/$": "redirect: an old bookmark that opens the org home",
   "/.auth/account": "layout: renders only the outlet of the account views",
   "/.auth/organization/$organizationView": "redirect relay: sends the user to the organization settings of the selected org",
-  "/.notion/setup": "redirect relay: a server route that returns a small document, with no React page",
   "/.slack/setup": "popup relay: stores the setup result and closes its own window",
   "/.otel/v1/$signal": "API route: a server proxy for browser telemetry, with no page"
 }

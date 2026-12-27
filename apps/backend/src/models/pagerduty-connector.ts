@@ -35,6 +35,10 @@ import {
   pagerdutyConnectionToShape,
   pagerdutyShapeToConfig,
 } from "./connection-rows.js"
+import {
+  type ConnectionTokens,
+  refreshConnectionTokens,
+} from "./connection-token-refresh.js"
 import { listGithubConnectionsForOrg } from "./github-installation.js"
 import { DEFAULT_CHECKOUT_KEY } from "./repositories.js"
 
@@ -487,85 +491,37 @@ export async function persistPagerdutyWebhookSubscriptionIfAbsent(input: {
   return saved.subscriptionId
 }
 
-export async function refreshPagerdutyConnectionTokensWithLock(input: {
+/** Call it outside `withOrgDbContext`: it calls PagerDuty. */
+export function refreshPagerdutyConnectionTokensWithLock(input: {
   orgId: string
   connectionId: string
   env: Env
   expectedRefreshToken: string
   expectedAccessToken: string
-  refresh: (refreshToken: string) => Promise<{
-    accessToken: string
-    refreshToken: string | null
-    accessTokenExpiresAt?: string | null
-  }>
-}): Promise<{
-  accessToken: string
-  refreshToken: string | null
-  accessTokenExpiresAt: string | null
-}> {
-  const db = getOrgDb()
-  return db.transaction(async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${input.connectionId}, 0))`,
-    )
-    const [row] = await tx
-      .select()
-      .from(connections)
-      .where(
-        and(
-          eq(connections.id, input.connectionId),
-          eq(connections.orgId, input.orgId),
-          eq(connections.type, CONNECTION_TYPE_PAGERDUTY),
-        ),
-      )
-      .limit(1)
-    if (!row) throw new Error("PagerDuty connection not found")
-    const current = pagerdutyConnectionToShape(row, input.env)
-    if (
-      current.accessToken !== input.expectedAccessToken ||
-      current.refreshToken !== input.expectedRefreshToken
-    ) {
-      if (!current.accessToken) {
-        throw new Error("PagerDuty connection has no access token")
-      }
-      return {
-        accessToken: current.accessToken,
-        refreshToken: current.refreshToken,
-        accessTokenExpiresAt: current.accessTokenExpiresAt,
-      }
-    }
-    if (!current.refreshToken) {
-      throw new Error("PagerDuty connection has no refresh token")
-    }
-    const refreshed = await input.refresh(current.refreshToken)
-    const tokens = {
-      accessToken: refreshed.accessToken,
-      refreshToken: refreshed.refreshToken ?? current.refreshToken,
-      accessTokenExpiresAt:
-        refreshed.accessTokenExpiresAt ?? current.accessTokenExpiresAt,
-    }
-    const config = pagerdutyShapeToConfig(
-      {
-        ...current,
-        ...tokens,
-      },
-      input.env,
-    )
-    const [updated] = await tx
-      .update(connections)
-      .set({ config, updatedAt: new Date() })
-      .where(
-        and(
-          eq(connections.id, input.connectionId),
-          eq(connections.orgId, input.orgId),
-          eq(connections.type, CONNECTION_TYPE_PAGERDUTY),
-        ),
-      )
-      .returning({ id: connections.id })
-    if (!updated) {
-      throw new Error("PagerDuty connection was removed during token refresh")
-    }
-    return tokens
+  refresh: Parameters<typeof refreshConnectionTokens>[0]["refresh"]
+}): Promise<ConnectionTokens> {
+  return refreshConnectionTokens({
+    type: CONNECTION_TYPE_PAGERDUTY,
+    label: "PagerDuty",
+    orgId: input.orgId,
+    connectionId: input.connectionId,
+    expected: {
+      accessToken: input.expectedAccessToken,
+      refreshToken: input.expectedRefreshToken,
+    },
+    readTokens: (row) => pagerdutyConnectionToShape(row, input.env),
+    // PagerDuty accepted the refresh. A slower caller that PagerDuty refused
+    // can have marked the row as revoked before this save.
+    withTokens: (row, tokens) =>
+      pagerdutyShapeToConfig(
+        {
+          ...pagerdutyConnectionToShape(row, input.env),
+          ...tokens,
+          status: "installed",
+        },
+        input.env,
+      ),
+    refresh: input.refresh,
   })
 }
 

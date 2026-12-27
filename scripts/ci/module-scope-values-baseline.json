@@ -134,9 +134,6 @@
     "ATLASSIAN_ME",
     "ATLASSIAN_TOKEN"
   ],
-  "apps/backend/src/routes/v1/connectors-notion.ts": [
-    "NOTION_SETUP_RESULT_KEY"
-  ],
   "apps/backend/src/routes/v1/connectors-slack.ts": ["SLACK_SETUP_RESULT_KEY"],
   "apps/backend/src/routes/v1/github-installation.ts": [
     "GITHUB_INSTALLATION_UNAVAILABLE_MESSAGE"
@@ -245,7 +242,6 @@
     "UNICORN_SCRIPT_SELECTOR",
     "UNICORN_SDK_URL"
   ],
-  "apps/ui/src/routes/[.]notion.setup.tsx": ["NOTION_SETUP_RESULT_KEY"],
   "apps/ui/src/routes/onboarding.tsx": ["FINISH_ERROR"],
   "packages/cli/src/auth.ts": ["KEYRING_SERVICE"],
   "packages/cli/src/memory/seed.ts": ["GITIGNORE_EVENTS_BLOCK"],

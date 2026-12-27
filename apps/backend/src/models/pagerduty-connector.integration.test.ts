@@ -4,11 +4,17 @@ import { fileURLToPath } from "node:url"
 import { config } from "dotenv"
 import { eq } from "drizzle-orm"
 import pg from "pg"
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
 import { describeWithDatabase } from "../../test/db.js"
 import type { Env } from "../config/env.js"
-import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
+import {
+  assertNotInOrgDbContext,
+  closeDb,
+  getSystemDb,
+  initDb,
+  withOrgDbContext,
+} from "../db/client.js"
 import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
 import { reconcileConnectionDirectory } from "../db/reconcile-connection-directory.js"
 import { organizations } from "../db/schema/auth.js"
@@ -904,71 +910,96 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
     expect(listed).toHaveLength(1)
   })
 
-  it("serialises stale refreshes", async () => {
-    const connectionId = generateObjectId("con")
-    await insertConnection(
-      connectionId,
-      storedConfig({
-        accountId: "acme",
-        status: "installed",
-        setupPhase: "live",
-        repositoryId: "repo_rebound",
-        branch: "release",
-        accessToken: "access-old",
-        refreshToken: "refresh-old",
-      }),
-    )
-    let refreshCalls = 0
-    const refresh = async () => {
-      refreshCalls += 1
-      return {
-        accessToken: "access-fresh",
-        refreshToken: "refresh-rotated",
-        accessTokenExpiresAt: "2026-09-15T00:00:00.000Z",
+  describe("two token refreshes at the same time", () => {
+    async function refreshTwice(
+      refresh: (refreshToken: string) => Promise<{
+        accessToken: string
+        refreshToken: string | null
+        accessTokenExpiresAt: string | null
+      }>,
+    ) {
+      const connectionId = generateObjectId("con")
+      await insertConnection(
+        connectionId,
+        storedConfig({
+          accountId: "acme",
+          status: "installed",
+          setupPhase: "live",
+          repositoryId: "repo_rebound",
+          branch: "release",
+          accessToken: "access-old",
+          refreshToken: "refresh-old",
+        }),
+      )
+      const refreshOnce = () =>
+        refreshPagerdutyConnectionTokensWithLock({
+          orgId: storageOrgId,
+          connectionId,
+          env: storageEnv,
+          expectedRefreshToken: "refresh-old",
+          expectedAccessToken: "access-old",
+          refresh: async (refreshToken) => {
+            // It throws when an org transaction is open.
+            assertNotInOrgDbContext()
+            return refresh(refreshToken)
+          },
+        })
+      const results = await Promise.all([refreshOnce(), refreshOnce()])
+      return { connectionId, results }
+    }
+    /** Each call waits here until both calls are at the provider. */
+    function bothArrive() {
+      let calls = 0
+      let release = () => {}
+      const both = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return async () => {
+        calls += 1
+        const call = calls
+        if (call === 2) release()
+        await both
+        return call
       }
     }
+    const expires = "2026-09-15T00:00:00.000Z"
 
-    const results = await Promise.all([
-      withOrgDbContext(storageOrgId, () =>
-        refreshPagerdutyConnectionTokensWithLock({
-          orgId: storageOrgId,
-          connectionId,
-          env: storageEnv,
-          expectedRefreshToken: "refresh-old",
-          expectedAccessToken: "access-old",
-          refresh,
-        }),
-      ),
-      withOrgDbContext(storageOrgId, () =>
-        refreshPagerdutyConnectionTokensWithLock({
-          orgId: storageOrgId,
-          connectionId,
-          env: storageEnv,
-          expectedRefreshToken: "refresh-old",
-          expectedAccessToken: "access-old",
-          refresh,
-        }),
-      ),
-    ])
+    it("keep the first tokens when the provider accepts both", async () => {
+      const arrive = bothArrive()
+      const { connectionId, results } = await refreshTwice(async () => {
+        const call = await arrive()
+        return {
+          accessToken: `access-${call}`,
+          refreshToken: `refresh-${call}`,
+          accessTokenExpiresAt: expires,
+        }
+      })
+      expect(results[0]).toEqual(results[1])
+      await expect(readConnection(connectionId)).resolves.toMatchObject({
+        ...results[0],
+        repositoryId: "repo_rebound",
+        status: "installed",
+      })
+    })
 
-    expect(refreshCalls).toBe(1)
-    expect(results).toEqual([
-      {
+    it("give the refused caller the tokens that the other one saves later", async () => {
+      const arrive = bothArrive()
+      const { connectionId, results } = await refreshTwice(async () => {
+        if ((await arrive()) === 2) throw new Error("invalid_grant")
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        return {
+          accessToken: "access-fresh",
+          refreshToken: "refresh-rotated",
+          accessTokenExpiresAt: expires,
+        }
+      })
+      const fresh = {
         accessToken: "access-fresh",
         refreshToken: "refresh-rotated",
-        accessTokenExpiresAt: "2026-09-15T00:00:00.000Z",
-      },
-      {
-        accessToken: "access-fresh",
-        refreshToken: "refresh-rotated",
-        accessTokenExpiresAt: "2026-09-15T00:00:00.000Z",
-      },
-    ])
-    const stored = await readConnection(connectionId)
-    expect(stored).toMatchObject({
-      accessToken: "access-fresh",
-      refreshToken: "refresh-rotated",
-      accessTokenExpiresAt: "2026-09-15T00:00:00.000Z",
+        accessTokenExpiresAt: expires,
+      }
+      expect(results).toEqual([fresh, fresh])
+      await expect(readConnection(connectionId)).resolves.toMatchObject(fresh)
     })
   })
 

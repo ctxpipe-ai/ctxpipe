@@ -1,5 +1,3 @@
-import { createHmac, timingSafeEqual } from "node:crypto"
-
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 import { and, eq } from "drizzle-orm"
 
@@ -37,6 +35,11 @@ import { enqueueConnectorConfigSync } from "../../openworkflow/enqueue-connector
 import { enqueueConnectorContentSync } from "../../openworkflow/enqueue-connector-content-sync.js"
 import { notionSyncConfig } from "../../openworkflow/workflows/notion-sync-config.js"
 import { notionSyncContent } from "../../openworkflow/workflows/notion-sync-content.js"
+import { oauthRelayResponse } from "../../services/connectors/oauth/relay.js"
+import {
+  OAUTH_FLOW_MAX_AGE_MS,
+  signedOAuthState,
+} from "../../services/connectors/oauth/state.js"
 import { getPullRequestHeadBranch } from "../../services/github/installation-write-client.js"
 import {
   exchangeNotionOAuthCode,
@@ -64,8 +67,6 @@ const NotionOAuthCallbackQuerySchema = z.object({
   state: z.string().optional(),
   error: z.string().optional(),
 })
-
-const NOTION_SETUP_RESULT_KEY = "notion-setup-result"
 
 const NotionStatusResponseSchema = z
   .object({
@@ -557,122 +558,45 @@ const retryNotionConfigRoute = createRoute({
   },
 })
 
-function encodeBase64Url(value: string): string {
-  return Buffer.from(value, "utf8").toString("base64url")
+/** The connection is required, so no other state has this shape. */
+const notionOAuthState = signedOAuthState(
+  "notion",
+  z.object({
+    orgId: z.string(),
+    userId: z.string(),
+    orgSlug: z.string(),
+    ts: z.number(),
+    connectionId: z.string().min(1),
+  }),
+  { allowUnnamed: true },
+)
+
+function parseOAuthState(state: string, secret: string) {
+  const payload = notionOAuthState.read(state, secret)
+  return payload && Date.now() - payload.ts <= OAUTH_FLOW_MAX_AGE_MS
+    ? payload
+    : undefined
 }
 
-function decodeBase64Url(value: string): string {
-  return Buffer.from(value, "base64url").toString("utf8")
-}
-
-function signState(payload: string, secret: string): string {
-  return createHmac("sha256", secret).update(payload).digest("base64url")
-}
-
-function makeOAuthState(input: {
-  orgId: string
-  userId: string
-  orgSlug: string
-  secret: string
-  connectionId: string
-}): string {
-  const payload = encodeBase64Url(
-    JSON.stringify({
-      orgId: input.orgId,
-      userId: input.userId,
-      orgSlug: input.orgSlug,
-      ts: Date.now(),
-      connectionId: input.connectionId,
-    }),
+function notionSetupRelayResponse(
+  env: AppEnv["Variables"]["env"],
+  orgSlug: string,
+  result: { connectionId: string } | { error: string },
+) {
+  // Without a popup, the flow ran in the main window: go back to the page.
+  const fallback = new URLSearchParams(
+    "connectionId" in result
+      ? { notionConnectionId: result.connectionId }
+      : result,
   )
-  return `${payload}.${signState(payload, input.secret)}`
-}
-
-function parseOAuthState(
-  state: string,
-  secret: string,
-):
-  | {
-      orgId: string
-      userId: string
-      orgSlug: string
-      ts: number
-      connectionId: string
-    }
-  | undefined {
-  const [payload, signature] = state.split(".")
-  if (!payload || !signature) return undefined
-  const expected = signState(payload, secret)
-  const sig = Buffer.from(signature)
-  const exp = Buffer.from(expected)
-  if (sig.length !== exp.length || !timingSafeEqual(sig, exp)) return undefined
-  const parsed = z
-    .object({
-      orgId: z.string(),
-      userId: z.string(),
-      orgSlug: z.string(),
-      ts: z.number(),
-      connectionId: z.string().min(1),
-    })
-    .safeParse(JSON.parse(decodeBase64Url(payload)))
-  if (!parsed.success) return undefined
-  if (Date.now() - parsed.data.ts > 10 * 60 * 1000) return undefined
-  return parsed.data
-}
-
-function notionSetupRelayPath(input: {
-  orgSlug: string
-  connectionId?: string
-  error?: string
-}) {
-  const params = new URLSearchParams({ orgSlug: input.orgSlug })
-  if (input.connectionId) params.set("connectionId", input.connectionId)
-  if (input.error) params.set("error", input.error)
-  return `/.notion/setup?${params.toString()}`
-}
-
-function notionSetupRelayResponse(input: {
-  orgSlug: string
-  connectionId?: string
-  error?: string
-}) {
-  const result = {
-    connectionId: input.connectionId,
-    error: input.error,
-  }
-  const fallbackPath = notionSetupRelayPath(input)
-
-  return new Response(
-    `<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <title>Notion connected</title>
-  </head>
-  <body>
-    <script>
-      (function () {
-        try {
-          window.localStorage.setItem(
-            ${JSON.stringify(NOTION_SETUP_RESULT_KEY)},
-            JSON.stringify(${JSON.stringify(result)})
-          );
-        } catch (_) {}
-        window.close();
-        window.setTimeout(function () {
-          window.location.replace(${JSON.stringify(fallbackPath)});
-        }, 500);
-      })();
-    </script>
-  </body>
-</html>`,
-    {
-      headers: {
-        "cache-control": "no-store",
-        "content-type": "text/html; charset=utf-8",
-      },
-    },
-  )
+  return oauthRelayResponse({
+    provider: "notion",
+    label: "Notion",
+    baseUrl: env.AUTH_BASE_URL,
+    orgSlug,
+    result,
+    fallbackPath: `/${encodeURIComponent(orgSlug)}/connectors?${fallback}`,
+  })
 }
 
 async function resolveInstalledNotion(
@@ -859,13 +783,10 @@ const notionOAuthStartRoutes = new OpenAPIHono<AppEnv>().openapi(
       redirectUri,
       hasRedirectUriOverride: Boolean(env.NOTION_REDIRECT_URI),
     })
-    const state = makeOAuthState({
-      orgId,
-      userId: user.id,
-      orgSlug,
-      secret: env.AUTH_SECRET,
-      connectionId,
-    })
+    const state = notionOAuthState.sign(
+      { orgId, userId: user.id, orgSlug, ts: Date.now(), connectionId },
+      env.AUTH_SECRET,
+    )
     return c.json(
       {
         authorizationUrl: getNotionOAuthAuthorizeUrl({
@@ -894,8 +815,7 @@ export const notionOAuthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
       ? parseOAuthState(query.state, env.AUTH_SECRET)
       : undefined
     if (query.error && state) {
-      return notionSetupRelayResponse({
-        orgSlug: state.orgSlug,
+      return notionSetupRelayResponse(env, state.orgSlug, {
         error: query.error,
       })
     }
@@ -964,8 +884,7 @@ export const notionOAuthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
         connectionId: state.connectionId,
       }),
     )
-    return notionSetupRelayResponse({
-      orgSlug: state.orgSlug,
+    return notionSetupRelayResponse(env, state.orgSlug, {
       connectionId: connection.id,
     })
   },

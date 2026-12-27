@@ -35,6 +35,7 @@ import { enqueueConnectorConfigSync } from "../../openworkflow/enqueue-connector
 import { enqueueConnectorContentSync } from "../../openworkflow/enqueue-connector-content-sync.js"
 import { linearSyncConfig } from "../../openworkflow/workflows/linear-sync-config.js"
 import { linearSyncContent } from "../../openworkflow/workflows/linear-sync-content.js"
+import { oauthRelayResponse } from "../../services/connectors/oauth/relay.js"
 import {
   closePullRequest,
   getPullRequestHeadBranch,
@@ -536,25 +537,6 @@ const getOAuthCallbackRoute = createRoute({
     },
   },
 })
-
-function setupRelayResponse(input: {
-  origin: string
-  orgSlug: string
-  result:
-    | { type: "linear-oauth-complete"; connectionId: string }
-    | { type: "linear-oauth-error"; error: string }
-}): Response {
-  const payload = JSON.stringify({
-    orgSlug: input.orgSlug,
-    ...input.result,
-  }).replaceAll("<", "\\u003c")
-  const origin = JSON.stringify(input.origin)
-  const connected = input.result.type === "linear-oauth-complete"
-  return new Response(
-    `<!doctype html><meta charset="utf-8"><title>${connected ? "Linear connected" : "Linear authorization failed"}</title><script>const result=${payload};try{window.opener?.postMessage(result,${origin});localStorage.setItem("linear-setup-result",JSON.stringify(result))}finally{window.close()}</script><p>${connected ? "Linear connected." : "Linear authorization failed."} You can close this window.</p>`,
-    { headers: { "content-type": "text/html; charset=utf-8" } },
-  )
-}
 
 async function resolveInstalledLinear(
   orgId: string,
@@ -1296,13 +1278,15 @@ export const linearOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
     if (!state || state.userId !== user.id) {
       return c.json({ error: "Invalid Linear OAuth state" }, 400)
     }
-    const origin = new URL(c.var.env.AUTH_BASE_URL).origin
-    const relayError = (error: string) =>
-      setupRelayResponse({
-        origin,
+    const relay = (result: { connectionId: string } | { error: string }) =>
+      oauthRelayResponse({
+        provider: "linear",
+        label: "Linear",
+        baseUrl: c.var.env.AUTH_BASE_URL,
         orgSlug: state.orgSlug,
-        result: { type: "linear-oauth-error", error },
+        result,
       })
+    const relayError = (error: string) => relay({ error })
     if (query.error) {
       return relayError(`Linear authorization failed: ${query.error}`)
     }
@@ -1357,14 +1341,7 @@ export const linearOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
           connectionId: state.connectionId,
         }),
       )
-      return setupRelayResponse({
-        origin,
-        orgSlug: state.orgSlug,
-        result: {
-          type: "linear-oauth-complete",
-          connectionId: connection.id,
-        },
-      })
+      return relay({ connectionId: connection.id })
     } catch (error) {
       getLogger().error(
         error instanceof Error ? error : new Error(String(error)),
