@@ -178,7 +178,8 @@ export function storedConnectionStatus(
       if (!parsed.success) return "setup_pending"
       return statusFrom(parsed.data.status, parsed.data.status === "installed")
     }
-    case "azure-devops": {
+    case "azure-devops":
+    case "sharepoint": {
       // A row exists only after the tokens are saved.
       const parsed = microsoftConnectionConfigStoredSchema.safeParse(config)
       if (!parsed.success) return "setup_pending"

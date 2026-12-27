@@ -345,6 +345,7 @@ function sourceTypeOf(file: {
     case "notion":
     case "confluence":
     case "google-drive":
+    case "sharepoint":
       return "docs"
     case "github":
       if (folder === "pulls") return file.merged ? "merged-pr" : "open-pr"

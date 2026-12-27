@@ -7,6 +7,7 @@ import {
   type AzureDevOpsCheckpoint,
   type MicrosoftConnectionConfigStored,
   microsoftConnectionConfigStoredSchema,
+  type SharePointCheckpoint,
 } from "../lib/connection-config.js"
 import {
   decryptConnectionSecret,
@@ -24,7 +25,10 @@ import {
 } from "./connection-token-refresh.js"
 
 /** The connectors that sign in with Microsoft Entra ID (ADR-089). */
-export type MicrosoftConnectionType = Extract<ConnectionType, "azure-devops">
+export type MicrosoftConnectionType = Extract<
+  ConnectionType,
+  "azure-devops" | "sharepoint"
+>
 
 /** A connection with its tokens decrypted. Never return it from a route. */
 export type MicrosoftConnection = Omit<
@@ -170,7 +174,7 @@ export async function saveMicrosoftConnection(input: {
     const [row] = await db
       .update(connections)
       .set({
-        config: sql`(${connections.config} - 'checkpoints') || ${JSON.stringify(patch)}::jsonb`,
+        config: sql`(${connections.config} - 'checkpoints' - 'sharePointCheckpoints') || ${JSON.stringify(patch)}::jsonb`,
         updatedAt: new Date(),
       })
       .where(rowWhere({ type, orgId, connectionId: current.id }))
@@ -248,20 +252,22 @@ export async function markMicrosoftConnectionRevoked(
 }
 
 /**
- * Save where the last sync of each Azure DevOps project ended. A connection
- * that changed its person during the sync keeps none: that person can see
- * other work items.
+ * Save where the last sync of each Azure DevOps project, or of each part of a
+ * SharePoint site, ended. A connection that changed its person during the sync
+ * keeps none: that person can see other content.
  */
-export async function saveAzureDevOpsCheckpoints(
+export async function saveMicrosoftCheckpoints(
   connection: MicrosoftConnection,
-  checkpoints: Record<string, AzureDevOpsCheckpoint>,
+  saved:
+    | { checkpoints: Record<string, AzureDevOpsCheckpoint> }
+    | { sharePointCheckpoints: Record<string, SharePointCheckpoint> },
 ): Promise<void> {
   const { type, orgId, id } = connection
   await withOrgDbContext(orgId, (db) =>
     db
       .update(connections)
       .set({
-        config: sql`jsonb_set(${connections.config}, '{checkpoints}', ${JSON.stringify(checkpoints)}::jsonb)`,
+        config: sql`${connections.config} || ${JSON.stringify(saved)}::jsonb`,
       })
       .where(
         and(

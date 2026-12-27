@@ -38,6 +38,10 @@ import {
 } from "./connectors-pagerduty.js"
 import { plainConnectorRoutes } from "./connectors-plain.js"
 import {
+  sharePointConnectorRoutes,
+  sharePointOauthCallbackRoutes,
+} from "./connectors-sharepoint.js"
+import {
   slackConnectorRoutes,
   slackOAuthCallbackRoutes,
 } from "./connectors-slack.js"
@@ -124,6 +128,10 @@ const azureDevOpsConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", azureDevOpsConnectorRoutes)
 
+const sharePointConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", sharePointConnectorRoutes)
+
 const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
@@ -153,6 +161,10 @@ function createOrgScopedV1<BasePath extends string>(
         "/connectors/azure-devops/*",
         browserSessionOnly("Sign in to manage Azure DevOps"),
       )
+      .use(
+        "/connectors/sharepoint/*",
+        browserSessionOnly("Sign in to manage SharePoint"),
+      )
       .use("*", withCookieAuth)
       .use("*", withBearerAuth)
       .use("*", requireAuth)
@@ -174,6 +186,7 @@ function createOrgScopedV1<BasePath extends string>(
       .route("/connectors/plain", plainConnectorScoped)
       .route("/connectors/google-drive", googleDriveConnectorScoped)
       .route("/connectors/azure-devops", azureDevOpsConnectorScoped)
+      .route("/connectors/sharepoint", sharePointConnectorScoped)
       .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
       .route("/connectors/slack", slackConnectorScoped)
       .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
@@ -228,6 +241,10 @@ function createUserScopedV1() {
         "/integrations/azure-devops/*",
         browserSessionOnly("Sign in to connect Azure DevOps"),
       )
+      .use(
+        "/integrations/sharepoint/*",
+        browserSessionOnly("Sign in to connect SharePoint"),
+      )
       .use("*", withCookieAuth)
       .use("*", withBearerAuth)
       .use("*", requireAuth)
@@ -237,6 +254,7 @@ function createUserScopedV1() {
       .route("/integrations/pagerduty", pagerdutyOauthCallbackRoutes)
       .route("/integrations/google-drive", googleDriveOauthCallbackRoutes)
       .route("/integrations/azure-devops", azureDevOpsOauthCallbackRoutes)
+      .route("/integrations/sharepoint", sharePointOauthCallbackRoutes)
       .route("/me/github/installations", meGithubInstallationsRoutes)
       .route("/me/connected-apps", meConnectedAppsRoutes)
       .route("/me/api-keys", meApiKeysRoutes)

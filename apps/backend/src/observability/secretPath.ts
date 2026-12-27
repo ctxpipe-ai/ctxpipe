@@ -18,6 +18,9 @@
  *   file that its owner shares by link.
  * - `dev.azure.com/:organization/:project/_apis` — the outgoing calls to Azure
  *   DevOps. The names are those of a customer.
+ * - `/v1.0/sites/…` and `/v1.0/drives/…` — the outgoing calls to Microsoft
+ *   Graph. The names are those of a customer. A SharePoint download names
+ *   the site too, and its credential is in the query.
  * - GitHub and Buildkite webhook `/:connectionId` is an id, not the HMAC
  *   secret.
  * - Forge, Slack, Linear, Notion, and PagerDuty webhook URLs have no secret
@@ -48,6 +51,14 @@ const SECRET_PATH_RULES: { pattern: RegExp; replacement: string }[] = [
   {
     pattern: /\/_apis\/projects\/[^/?#]+/g,
     replacement: "/_apis/projects/{project}",
+  },
+  {
+    pattern: /(\/v1\.0\/(?:sites|drives))\/[^?#]+/g,
+    replacement: "$1/{item}",
+  },
+  {
+    pattern: /^(https?:\/\/[^/?#]+)?\/.*(?=\/_layouts\/15\/download\.aspx)/g,
+    replacement: "$1/{site}",
   },
   // The port bridge of a nitro session: a 48-hex token picks a sandbox port.
   {

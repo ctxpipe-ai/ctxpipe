@@ -419,10 +419,10 @@ const fileVersion = (blobSha: string, variant: string) =>
  *   resolves to a Workspace path (`workspaceBlobPath`);
  * - the source repositories of the tree, because the `CHANGED` keys of a
  *   package file come from them;
- * - `google-drive` and `azure-devops`, each if the tree has a source of it. A
- *   file that an earlier code version stored has no key for a link to such
+ * - `google-drive`, `azure-devops` and `sharepoint`, each if the tree has a
+ *   source of it. A file that an earlier code version stored has no key for a link to such
  *   content. Only a Workspace with this source can use the key, so only its
- *   files are written again (ADR-086, ADR-089), and
+ *   files are written again (ADR-086, ADR-089, ADR-090), and
  *   `KNOWLEDGE_PROJECTION_CODE_VERSION` stays;
  * - that the sources name two or more Azure DevOps organizations, because a
  *   work item then has no key for `AB#123`.
@@ -523,10 +523,11 @@ async function applyChangeSet(input: {
       {
         remoteUrl: input.remote.url,
         sourceRepositories,
-        linkedProviders: ["google-drive", "azure-devops"].filter((provider) =>
-          [...tree.keys()].some((path) =>
-            path.startsWith(`${SOURCES_FOLDER_PREFIX}${provider}/`),
-          ),
+        linkedProviders: ["google-drive", "azure-devops", "sharepoint"].filter(
+          (provider) =>
+            [...tree.keys()].some((path) =>
+              path.startsWith(`${SOURCES_FOLDER_PREFIX}${provider}/`),
+            ),
         ),
         hasSharedWorkItemIds,
       },

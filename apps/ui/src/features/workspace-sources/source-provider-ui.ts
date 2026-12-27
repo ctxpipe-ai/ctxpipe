@@ -16,6 +16,7 @@ import { linearSourceUi } from "./providers/linear"
 import { notionSourceUi } from "./providers/notion"
 import { pagerdutySourceUi } from "./providers/pagerduty"
 import { plainSourceUi } from "./providers/plain"
+import { sharePointSourceUi } from "./providers/sharepoint"
 import { slackSourceUi } from "./providers/slack"
 
 /**
@@ -62,6 +63,7 @@ export const SOURCE_PROVIDER_UI: Record<SourceProvider, SourceProviderUi> = {
   plain: plainSourceUi,
   "google-drive": googleDriveSourceUi,
   "azure-devops": azureDevOpsSourceUi,
+  sharepoint: sharePointSourceUi,
   git: gitSourceUi,
 }
 

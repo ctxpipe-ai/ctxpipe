@@ -1,10 +1,13 @@
-import { createHash } from "node:crypto"
-
 import type { Env } from "../../config/env.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { AzureDevOpsSourceScope } from "../../domain/workspace-sources/providers/azure-devops.js"
 import {
-  SOURCE_ITEM_MAX_TRIES,
+  type ExistingSourceFile as ExistingFile,
+  type ExistingSourceFiles as ExistingFiles,
+  sourceFilesHash,
+} from "../../domain/workspace-sources/source-files-hash.js"
+import {
+  lostSourceItems,
   type SourceItem,
   staleSourcePaths,
   syncSourceItems,
@@ -15,7 +18,7 @@ import {
   getMicrosoftConnection,
   getMicrosoftConnectionConfig,
   type MicrosoftConnection,
-  saveAzureDevOpsCheckpoints,
+  saveMicrosoftCheckpoints,
 } from "../../models/microsoft-connector.js"
 import { getLogger } from "../../observability/logger.js"
 import {
@@ -93,24 +96,9 @@ const itemsOf = (scopes: readonly AzureDevOpsSourceScope[]): Item[] => [
   ).values(),
 ]
 
-type ExistingFile = { path: string; sha: string | null; bytes?: number }
-/** The files of one item in the repository, by path. */
-type ExistingFiles = ReadonlyMap<string, ExistingFile>
-
-/**
- * A hash of files. A file with no hash is not the same in each Workspace, so
- * the result is null.
- */
-function filesHash(files: ReadonlyMap<string, string | null>): string | null {
-  // The version of the text of a work item file. Raise it when the converter
-  // changes, so that the next sync reads each work item again.
-  const hash = createHash("sha256").update("1")
-  for (const [path, sha] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    if (!sha) return null
-    hash.update(`\0${path}\0${sha}`)
-  }
-  return hash.digest("hex")
-}
+// Raise it when the converter changes the text of a work item file, so that
+// the next sync reads each work item again.
+const FILE_VERSION = "1"
 
 const textBytesOf = (files: readonly GitFileChange[]) =>
   files.reduce(
@@ -256,7 +244,9 @@ async function readWorkItems(input: {
     }
   const shas = new Map([...existing].map(([path, { sha }]) => [path, sha]))
   const last =
-    input.checkpoint?.files === filesHash(shas) ? input.checkpoint : undefined
+    input.checkpoint?.files === sourceFilesHash(FILE_VERSION, shas)
+      ? input.checkpoint
+      : undefined
   const changed = new Set(
     last && [
       ...(
@@ -339,7 +329,7 @@ async function readWorkItems(input: {
   }))
     after.delete(path)
   for (const file of files) after.set(file.path, gitBlobSha(gitFileBytes(file)))
-  const hash = filesHash(after)
+  const hash = sourceFilesHash(FILE_VERSION, after)
   return {
     files,
     preserve,
@@ -420,21 +410,6 @@ async function loadConnection(
 
 const noAccess = (organization: string, name: string) =>
   `The connected account cannot read the Azure DevOps project ${name} of ${organization}. Give it access, or remove the project from the source.`
-
-/** The items of a scope that failed in too many sync cycles. */
-const lostContent = (
-  config: Pick<MicrosoftConnection, "sourceSync">,
-  scope: AzureDevOpsSourceScope,
-): string[] => [
-  ...new Set(
-    itemsOf([scope]).flatMap(({ key }) => {
-      const failure = config.sourceSync?.failures[key]
-      return failure && failure.tries >= SOURCE_ITEM_MAX_TRIES
-        ? [failure.detail]
-        : []
-    }),
-  ),
-]
 
 /**
  * The Azure DevOps adapter of the Workspace sources sync (ADR-089). It writes
@@ -526,12 +501,11 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
       markRevoked: async () => {},
     })
     const roots = new Set(items.map((item) => item.root))
-    await saveAzureDevOpsCheckpoints(
-      connection,
-      Object.fromEntries(
+    await saveMicrosoftCheckpoints(connection, {
+      checkpoints: Object.fromEntries(
         Object.entries(checkpoints).filter(([root]) => roots.has(root)),
       ),
-    )
+    })
     // One lost project must not stop the sync of the others, so the source
     // stays `ok`, and `syncStatus` shows the problem.
     // A sync with a list that did not come to its end deletes nothing.
@@ -563,7 +537,10 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
     } catch (error) {
       if (error instanceof MicrosoftRevokedError) return RECONNECT_DETAIL
       // During an outage, a failure that the sync recorded still shows.
-      const detail = lostContent(connection, scope).join(" ")
+      const detail = lostSourceItems(
+        connection.sourceSync,
+        itemsOf([scope]),
+      ).join(" ")
       return detail ? { okDetail: detail } : null
     }
   },
@@ -577,7 +554,7 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
     const detail =
       config.status === "revoked"
         ? RECONNECT_DETAIL
-        : lostContent(config, scope).join(" ")
+        : lostSourceItems(config.sourceSync, itemsOf([scope])).join(" ")
     return detail ? { status: "out_of_access" as const, detail } : null
   },
 }

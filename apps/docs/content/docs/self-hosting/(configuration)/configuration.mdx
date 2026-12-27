@@ -417,19 +417,19 @@ that Google Drive is not set up on the deployment.
 See [Google Drive](/docs/self-hosting/google-drive) for the steps in Google
 Cloud.
 
-### Azure DevOps
+### Azure DevOps and SharePoint
 
-Azure DevOps uses an app registration in Microsoft Entra ID that you own.
-Without the first two variables, the setup of the connector says that Azure
-DevOps is not set up on the deployment.
+Azure DevOps and SharePoint use one app registration in Microsoft Entra ID that
+you own. Without the first two variables, the setup of each connector says that
+it is not set up on the deployment.
 
 | Variable | Description |
 |---|---|
 | `MICROSOFT_ENTRA_CLIENT_ID`, `MICROSOFT_ENTRA_CLIENT_SECRET` | Application (client) ID and client secret of the app registration. |
 | `MICROSOFT_ENTRA_TENANT_ID` | Optional. The id of your tenant, a GUID. With it, only the accounts of that tenant can connect. A single-tenant app registration needs it. |
 
-See [Azure DevOps](/docs/self-hosting/azure-devops) for the steps in Microsoft
-Entra ID.
+See [Azure DevOps](/docs/self-hosting/azure-devops) and
+[SharePoint](/docs/self-hosting/sharepoint) for the steps in Microsoft Entra ID.
 
 ### PagerDuty
 

@@ -907,6 +907,27 @@ const azureDevOpsCheckpointSchema = z.object({
 export type AzureDevOpsCheckpoint = z.infer<typeof azureDevOpsCheckpointSchema>
 
 /**
+ * Where the last sync of the pages, or of one document library, of a
+ * SharePoint site ended (ADR-090). It counts only when the files in the
+ * repository are the files of that sync (`files`).
+ */
+const sharePointCheckpointSchema = z.object({
+  /** A hash of the paths and the contents of all files of the content. */
+  files: z.string(),
+  /** A library: the link of Microsoft Graph that gives the later changes. */
+  deltaLink: z.string().optional(),
+  /** A library: a hash of the names and the places of its folders. */
+  folders: z.string().optional(),
+  /** Pages: the newest time of a change that the sync saw. */
+  changedSince: z.string().optional(),
+  /** Changed items that the sync could not read. Their old files stay. */
+  retryIds: z.array(z.string()),
+  /** False when the sync stopped before it read each item. */
+  isComplete: z.boolean(),
+})
+export type SharePointCheckpoint = z.infer<typeof sharePointCheckpointSchema>
+
+/**
  * Stored in `connections.config` for each connector that signs in with
  * Microsoft Entra ID (ADR-089). A row exists only after a person connected a
  * Microsoft account.
@@ -927,6 +948,10 @@ export const microsoftConnectionConfigStoredSchema = z.object({
    * reconnect removes them: another person can see other work items.
    */
   checkpoints: z.record(z.string(), azureDevOpsCheckpointSchema).optional(),
+  /** SharePoint only, by the root path. A reconnect removes them too. */
+  sharePointCheckpoints: z
+    .record(z.string(), sharePointCheckpointSchema)
+    .optional(),
 })
 
 export type MicrosoftConnectionConfigStored = z.infer<

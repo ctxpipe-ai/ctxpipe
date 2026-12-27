@@ -1,0 +1,183 @@
+---
+title: SharePoint
+description: Set up the app registration in Microsoft Entra ID for SharePoint, and set it on a self-hosted ctxpipe.
+---
+
+## Overview
+
+Self-hosted SharePoint needs an app registration in Microsoft Entra ID that you
+own. People sign in with it, and a SharePoint administrator grants each site to
+it. The traffic goes between your deployment, the browser, and Microsoft.
+
+SharePoint and [Azure DevOps](/docs/self-hosting/azure-devops) use the same app
+registration. If you have it, add the redirect URI and the permission of this
+page to it.
+
+## What you need
+
+- Permission to register an app in the
+  [Microsoft Entra admin center](https://entra.microsoft.com).
+- A SharePoint administrator who can grant sites.
+- The public HTTPS address of ctxpipe (`AUTH_BASE_URL`).
+- Network access from the backend and the worker to
+  `login.microsoftonline.com`, `graph.microsoft.com`, `*.sharepoint.com`, and
+  `*.svc.ms`. The files come from the last two.
+
+## Set up Microsoft Entra ID
+
+<Steps>
+  <Step>
+    ### Register the app
+
+    Open **Entra ID → App registrations → New registration**. Set the name, for
+    example ctxpipe.
+
+    - Select **Single tenant** when all users are in your tenant. You must then
+      also set `MICROSOFT_ENTRA_TENANT_ID`.
+    - Select **Multiple Entra ID tenants** when people of other companies connect
+      their own SharePoint.
+
+    Under **Redirect URI**, select the platform **Web**, and add this URI
+    exactly:
+
+    ```text
+    {AUTH_BASE_URL}/api/v1/integrations/sharepoint/callback
+    ```
+
+    Copy the **Application (client) ID** and the **Directory (tenant) ID**.
+  </Step>
+
+  <Step>
+    ### Add the permission
+
+    Open **API permissions → Add a permission → Microsoft Graph → Delegated
+    permissions**. Add `Sites.Selected`.
+
+    Do not add `Sites.Read.All` or another permission for all sites: ctxpipe could
+    then read each site that the connected account can open.
+
+    ctxpipe also asks for `openid`, `profile`, and `offline_access`. They give the
+    tenant and the name of the account, and the refresh of the access.
+  </Step>
+
+  <Step>
+    ### Approve the app for the company
+
+    When your tenant lets only an admin approve apps, a Microsoft Entra admin
+    selects **Grant admin consent** on the same page. This approves all
+    permissions of the app registration, also those of Azure DevOps.
+  </Step>
+
+  <Step>
+    ### Create the client secret
+
+    Under **Certificates & secrets**, create a client secret and copy its
+    **Value**, not its ID. Write down the day on which it expires: after that day
+    no connection can sync until you set a new one.
+  </Step>
+</Steps>
+
+## Set the values
+
+Set the values on the backend and the worker. The worker needs them to refresh
+the access.
+
+### Docker Compose
+
+Add the values to the root `.env`, then restart the backend and the worker:
+
+```bash
+MICROSOFT_ENTRA_CLIENT_ID=00000000-0000-0000-0000-000000000000
+MICROSOFT_ENTRA_CLIENT_SECRET=...
+# Optional: only accounts of this tenant can connect.
+MICROSOFT_ENTRA_TENANT_ID=11111111-1111-1111-1111-111111111111
+pnpm start
+```
+
+### AWS CDK
+
+Pass `microsoftEntraClientId`, `microsoftEntraClientSecret`, and the optional
+`microsoftEntraTenantId` through `connectorSecrets`, as for
+[Azure DevOps](/docs/self-hosting/azure-devops#aws-cdk).
+
+ctxpipe encrypts the tokens of each connection in its database, with the
+connection secret key of the deployment. There is no webhook.
+
+## Grant the sites
+
+The permission `Sites.Selected` gives no site. After the first person connected,
+a SharePoint administrator grants each site. See
+[Grant a site](/docs/connections/source-connectors/sharepoint#grant-a-site).
+
+## Verify the connector
+
+1. Open **Connectors**, select **Add connection**, then select **Connect** on the
+   **SharePoint** row.
+2. Select **Connect Microsoft account** and accept the access. The setup goes to
+   **Add to Workspaces**.
+3. Select a Workspace, paste the address of a small site, and select **Add
+   site**. Grant the site when ctxpipe asks for it, then select **Add site** again.
+4. Choose **Add to Workspaces**, and merge the pull request that adds
+   `sources/sharepoint/<name>.md`.
+5. Confirm that files appear under `sharepoint/` in the Workspace repository.
+6. Change a page and select **Sync now** in the menu of the connector card.
+   Confirm the commit with the change.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### “SharePoint is not set up on this ctxpipe deployment”
+
+</summary>
+
+The client ID or the client secret is missing on the backend. Set the values and
+restart.
+
+</details>
+
+<details>
+<summary>
+
+### Microsoft shows AADSTS50011
+
+</summary>
+
+The redirect URI of the app must be the same as
+`{AUTH_BASE_URL}/api/v1/integrations/sharepoint/callback`, with the same scheme and
+host, and with no slash at the end. Its platform must be **Web**.
+
+</details>
+
+<details>
+<summary>
+
+### Microsoft shows AADSTS650053 or “invalid_scope”
+
+</summary>
+
+The delegated permission `Sites.Selected` is missing in the app. Add it, then
+connect again.
+
+</details>
+
+<details>
+<summary>
+
+### The pages sync, but the documents have no text
+
+</summary>
+
+The worker cannot reach `*.sharepoint.com` or `*.svc.ms`. Microsoft Graph sends
+each file from there.
+
+</details>
+
+For an expired client secret and other errors of the app registration, see
+[Azure DevOps](/docs/self-hosting/azure-devops#troubleshooting).
+
+## User guide
+
+See [SharePoint connector](/docs/connections/source-connectors/sharepoint) for the
+scope, the files, and product troubleshooting.

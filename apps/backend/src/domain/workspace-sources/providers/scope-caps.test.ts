@@ -19,6 +19,7 @@ import {
 } from "./notion.js"
 import { PAGERDUTY_SOURCE_MAX_SERVICES } from "./pagerduty.js"
 import { PLAIN_SOURCE_MAX_ITEMS } from "./plain.js"
+import { SHAREPOINT_SOURCE_MAX_SITES } from "./sharepoint.js"
 import { SLACK_SOURCE_MAX_CHANNELS } from "./slack.js"
 
 const ids = (count: number, make: (i: number) => string) =>
@@ -131,6 +132,18 @@ const lists = [
       ).map((id) => ({ id, name: id, include: ["wiki"] })),
     }),
     message: `projects: Select at most ${AZURE_DEVOPS_SOURCE_MAX_PROJECTS} Azure DevOps projects`,
+  },
+  {
+    provider: "sharepoint",
+    max: SHAREPOINT_SOURCE_MAX_SITES,
+    scope: (n: number) => ({
+      sites: ids(
+        n,
+        (i) =>
+          `acme.sharepoint.com,11111111-2222-4333-8444-000000000001,11111111-2222-4333-8444-${String(i).padStart(12, "0")}`,
+      ).map((id) => ({ id, name: "Handbook", pages: true, libraries: [] })),
+    }),
+    message: `sites: Select at most ${SHAREPOINT_SOURCE_MAX_SITES} SharePoint sites`,
   },
 ]
 
