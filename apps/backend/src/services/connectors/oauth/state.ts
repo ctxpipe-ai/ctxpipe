@@ -1,4 +1,11 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  hkdfSync,
+  randomBytes,
+  timingSafeEqual,
+} from "node:crypto"
 
 import { z } from "zod"
 
@@ -55,6 +62,30 @@ export function signedOAuthState<S extends z.ZodType<object>>(
   }
 }
 
+const sealKey = (authSecret: string) =>
+  Buffer.from(hkdfSync("sha256", authSecret, "", "connector-oauth-state", 32))
+
+function seal(text: string, authSecret: string): string {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv("aes-256-gcm", sealKey(authSecret), iv)
+  const sealed = Buffer.concat([cipher.update(text, "utf8"), cipher.final()])
+  return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString("base64url")
+}
+
+function unseal(value: string, authSecret: string): string {
+  const raw = Buffer.from(value, "base64url")
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    sealKey(authSecret),
+    raw.subarray(0, 12),
+  )
+  decipher.setAuthTag(raw.subarray(12, 28))
+  return Buffer.concat([
+    decipher.update(raw.subarray(28)),
+    decipher.final(),
+  ]).toString("utf8")
+}
+
 const connectorStateSchema = z.object({
   exp: z.number().int().positive(),
   nonce: z.string().min(1),
@@ -68,9 +99,10 @@ const connectorStateSchema = z.object({
  * The state that a connector uses when it needs no fields of its own. It
  * binds the flow to one person, one organization and, for a reconnect, one
  * connection. The callback must compare `userId` with the signed-in user.
+ * The payload is encrypted, because the provider does not need these ids.
  */
 export function connectorOAuthState(provider: string) {
-  const state = signedOAuthState(provider, connectorStateSchema)
+  const state = signedOAuthState(provider, z.object({ sealed: z.string() }))
   return {
     create(input: {
       authSecret: string
@@ -86,16 +118,27 @@ export function connectorOAuthState(provider: string) {
         nonce,
         state: state.sign(
           {
-            ...binding,
-            nonce,
-            exp: (now ?? Date.now()) + OAUTH_FLOW_MAX_AGE_MS,
+            sealed: seal(
+              JSON.stringify({
+                ...binding,
+                nonce,
+                exp: (now ?? Date.now()) + OAUTH_FLOW_MAX_AGE_MS,
+              } satisfies z.infer<typeof connectorStateSchema>),
+              authSecret,
+            ),
           },
           authSecret,
         ),
       }
     },
     verify(input: { authSecret: string; state: string; now?: number }) {
-      const payload = state.read(input.state, input.authSecret)
+      // The signature is good, so the sealed value is from `create`.
+      const signed = state.read(input.state, input.authSecret)
+      const payload =
+        signed &&
+        connectorStateSchema.parse(
+          JSON.parse(unseal(signed.sealed, input.authSecret)),
+        )
       return payload && payload.exp > (input.now ?? Date.now())
         ? payload
         : undefined

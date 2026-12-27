@@ -34,6 +34,15 @@ describe("the signed state of a connector", () => {
     ).toBeUndefined()
   })
 
+  it("shows no id to the provider", () => {
+    const { state } = connectorOAuthState("example").create({
+      ...flow,
+      connectionId: "con_1",
+    })
+    const readable = Buffer.from(state.split(".")[0] ?? "", "base64url")
+    expect(readable.toString()).not.toMatch(/org_1|acme|user_1|con_1/)
+  })
+
   it("ends 10 minutes after its start", () => {
     const provider = connectorOAuthState("example")
     const { state } = provider.create({ ...flow, now: 1_000 })

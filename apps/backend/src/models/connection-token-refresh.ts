@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto"
+
 import { and, eq, sql } from "drizzle-orm"
+import { z } from "zod"
 
 import {
   assertNotInOrgDbContext,
@@ -25,7 +28,10 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  * that the row has at the end:
  * - Both calls succeed: the first save stays, and the second caller gets it.
  * - The provider accepts a refresh token only one time: the second call is
- *   refused, and that caller waits a short time for the save of the first.
+ *   refused, and that caller waits for the save of the first. The key
+ *   `tokenRefreshes` of the config holds the start of each refresh that runs,
+ *   so a refused caller with no other refresh beside it fails at once. A save
+ *   of the tokens removes the key, because no config schema has it.
  */
 export async function refreshConnectionTokens(input: {
   type: ConnectionType
@@ -70,20 +76,40 @@ export async function refreshConnectionTokens(input: {
     }
   }
 
-  const before = await withOrgDbContext(orgId, read)
+  const refreshId = randomUUID()
+  const before = await withOrgDbContext(orgId, async (tx) => {
+    const stored = await read(tx)
+    if (stored.isExpected)
+      await tx.execute(
+        sql`update ${connections} set config = jsonb_set(config, '{tokenRefreshes}', coalesce(config->'tokenRefreshes', '{}'::jsonb) || ${JSON.stringify({ [refreshId]: Date.now() })}::jsonb) where ${where}`,
+      )
+    return stored
+  })
   if (!before.isExpected) return before.tokens
 
   let refreshed: ConnectionTokens
   try {
     refreshed = await input.refresh(expected.refreshToken)
   } catch (error) {
-    // The caller that used the token first normally saves it within this
-    // time. When its save comes later, `withTokens` sets the row to installed.
-    const deadline = Date.now() + 2_000
+    await withOrgDbContext(orgId, (tx) =>
+      tx.execute(
+        sql`update ${connections} set config = config #- array['tokenRefreshes', ${refreshId}::text] where ${where}`,
+      ),
+    )
     for (;;) {
       const stored = await withOrgDbContext(orgId, read).catch(() => null)
       if (stored && !stored.isExpected) return stored.tokens
-      if (!stored || Date.now() >= deadline) throw error
+      const others = z
+        .record(z.string(), z.number())
+        .catch({})
+        .parse(stored?.row.config.tokenRefreshes)
+      // A refresh of more than a minute ended without a save.
+      if (
+        !Object.values(others).some(
+          (startedAt) => Date.now() - startedAt < 60_000,
+        )
+      )
+        throw error
       await wait(200)
     }
   }

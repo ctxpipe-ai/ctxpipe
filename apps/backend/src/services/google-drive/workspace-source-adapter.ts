@@ -12,7 +12,7 @@ import { mapWithConcurrency } from "../../lib/mapWithConcurrency.js"
 import {
   type GoogleDriveConnection,
   getGoogleDriveConnection,
-  getGoogleDriveConnectionStatus,
+  getGoogleDriveConnectionConfig,
 } from "../../models/google-drive-connector.js"
 import { createConnectorAssetBytePool } from "../connectors/assets.js"
 import { withGoogleDriveToken } from "./access.js"
@@ -47,6 +47,18 @@ const items = (scopes: readonly GoogleDriveSourceScope[]): Item[] => [
       }),
   ).values(),
 ]
+
+/** The files of a scope that failed in too many sync cycles, with the reason. */
+const lostFiles = (
+  config: Pick<GoogleDriveConnection, "sourceSync">,
+  scope: GoogleDriveSourceScope,
+): string[] =>
+  scope.files.flatMap(({ id }) => {
+    const failure = config.sourceSync?.failures[failureKey(id)]
+    return failure && failure.tries >= SOURCE_ITEM_MAX_TRIES
+      ? [failure.detail]
+      : []
+  })
 
 async function loadConnection(
   orgId: string,
@@ -123,7 +135,7 @@ export const googleDriveSourceAdapter: SourceAdapter<GoogleDriveSourceScope> = {
     // Two sources can give one file two titles, and so two folders. Google
     // gets one request for it, and both folders share one text.
     const reads = new Map<string, ReturnType<typeof read>>()
-    return syncSourceItems({
+    const { unreachable: _unreachable, ...result } = await syncSourceItems({
       provider: "google-drive",
       orgId,
       connectionId,
@@ -149,6 +161,9 @@ export const googleDriveSourceAdapter: SourceAdapter<GoogleDriveSourceScope> = {
       // `withGoogleDriveToken` marked the row before it threw the error.
       markRevoked: async () => {},
     })
+    // One lost file must not stop the sync of the others, so the source stays
+    // `ok`, and `syncStatus` shows the problem.
+    return result
   },
   async checkAccess({ orgId, connectionId, scope, env }) {
     const connection = await loadConnection(orgId, connectionId, env)
@@ -177,22 +192,25 @@ export const googleDriveSourceAdapter: SourceAdapter<GoogleDriveSourceScope> = {
             isDown = true
           }
           // During an outage, a failure that the sync recorded still shows.
-          const recorded = connection.sourceSync?.failures[failureKey(file.id)]
-          return recorded && recorded.tries >= SOURCE_ITEM_MAX_TRIES
-            ? [recorded.detail]
-            : []
+          return lostFiles(connection, { files: [file] })
         },
       )
-      return problems.flat().join(" ") || null
+      const lost = problems.flat()
+      const detail = lost.join(" ")
+      if (!detail) return null
+      return lost.length < scope.files.length ? { okDetail: detail } : detail
     } catch (error) {
       if (error instanceof GoogleDriveRevokedError) return RECONNECT_DETAIL
       throw error
     }
   },
-  async syncStatus({ orgId, connectionId }) {
-    const status = await getGoogleDriveConnectionStatus(orgId, connectionId)
-    return status === "revoked"
-      ? { status: "out_of_access" as const, detail: RECONNECT_DETAIL }
-      : null
+  async syncStatus({ orgId, connectionId, scope }) {
+    const config = await getGoogleDriveConnectionConfig(orgId, connectionId)
+    if (!config) return null
+    const detail =
+      config.status === "revoked"
+        ? RECONNECT_DETAIL
+        : lostFiles(config, scope).join(" ")
+    return detail ? { status: "out_of_access" as const, detail } : null
   },
 }

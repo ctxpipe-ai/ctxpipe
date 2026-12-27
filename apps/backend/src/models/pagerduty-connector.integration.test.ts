@@ -4,7 +4,15 @@ import { fileURLToPath } from "node:url"
 import { config } from "dotenv"
 import { eq } from "drizzle-orm"
 import pg from "pg"
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import { describeWithDatabase } from "../../test/db.js"
 import type { Env } from "../config/env.js"
@@ -982,27 +990,14 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
       })
     })
 
-    it("give the refused caller the tokens that the other one saves later", async () => {
-      const arrive = bothArrive()
-      const { connectionId, results } = await refreshTwice(async () => {
-        if ((await arrive()) === 2) throw new Error("invalid_grant")
-        await new Promise((resolve) => setTimeout(resolve, 500))
-        return {
-          accessToken: "access-fresh",
-          refreshToken: "refresh-rotated",
-          accessTokenExpiresAt: expires,
-        }
-      })
-      const fresh = {
-        accessToken: "access-fresh",
-        refreshToken: "refresh-rotated",
-        accessTokenExpiresAt: expires,
-      }
-      expect(results).toEqual([fresh, fresh])
-      await expect(readConnection(connectionId)).resolves.toMatchObject(fresh)
-    })
+    const storedConfigOf = async (connectionId: string) => {
+      const [row] = await withOrgDbContext(storageOrgId, (db) =>
+        db.select().from(connections).where(eq(connections.id, connectionId)),
+      )
+      return row?.config
+    }
 
-    it("end with an installed row when the save comes after the wait of the refused caller", async () => {
+    it("make the refused caller wait for the save of the other one, however late", async () => {
       const connectionId = generateObjectId("con")
       const failures = { "service:PSVC": { tries: 2, detail: "Not found" } }
       await insertConnection(connectionId, {
@@ -1014,6 +1009,8 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
         }),
         sourceSync: { failures },
       })
+      const running = async () =>
+        Object.keys((await storedConfigOf(connectionId))?.tokenRefreshes ?? {})
       const refreshWith = (
         refresh: Parameters<
           typeof refreshPagerdutyConnectionTokensWithLock
@@ -1027,45 +1024,52 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
           expectedAccessToken: "access-old",
           refresh,
         })
+      const fresh = {
+        accessToken: "access-fresh",
+        refreshToken: "refresh-rotated",
+        accessTokenExpiresAt: expires,
+      }
       let save = () => {}
       const answer = new Promise<void>((resolve) => {
         save = resolve
       })
       const first = refreshWith(async () => {
         await answer
-        return {
-          accessToken: "access-fresh",
-          refreshToken: "refresh-rotated",
-          accessTokenExpiresAt: expires,
-        }
+        return fresh
       })
+      await vi.waitFor(async () => expect(await running()).toHaveLength(1))
+      let isRefused = false
+      const second = refreshWith(async () => {
+        expect(await running()).toHaveLength(2)
+        isRefused = true
+        throw new Error("invalid_grant")
+      })
+      // The refused caller took its own mark away, and now it waits.
+      await vi.waitFor(async () => {
+        expect(isRefused).toBe(true)
+        expect(await running()).toHaveLength(1)
+      })
+      save()
+
+      expect(await Promise.all([first, second])).toEqual([fresh, fresh])
+      await expect(readConnection(connectionId)).resolves.toMatchObject({
+        ...fresh,
+        status: "installed",
+      })
+      const config = await storedConfigOf(connectionId)
+      expect(config).not.toHaveProperty("tokenRefreshes")
+      // The refresh keeps the failure counts of the sync.
+      expect(config?.sourceSync).toEqual({ failures })
+    })
+
+    it("both fail at once when the provider refuses both", async () => {
+      const arrive = bothArrive()
       await expect(
-        refreshWith(async () => {
+        refreshTwice(async () => {
+          await arrive()
           throw new Error("invalid_grant")
         }),
       ).rejects.toThrow("invalid_grant")
-      // The refused caller marks the row, as `resolveFreshAccessToken` does.
-      await withOrgDbContext(storageOrgId, () =>
-        recordPagerdutyOAuthRevocation({
-          orgId: storageOrgId,
-          connectionId,
-          env: storageEnv,
-          expectedAccessToken: "access-old",
-        }),
-      )
-      save()
-      await first
-
-      await expect(readConnection(connectionId)).resolves.toMatchObject({
-        status: "installed",
-        accessToken: "access-fresh",
-        refreshToken: "refresh-rotated",
-      })
-      const [row] = await withOrgDbContext(storageOrgId, (db) =>
-        db.select().from(connections).where(eq(connections.id, connectionId)),
-      )
-      // The refresh keeps the failure counts of the sync.
-      expect(row?.config.sourceSync).toEqual({ failures })
     })
   })
 

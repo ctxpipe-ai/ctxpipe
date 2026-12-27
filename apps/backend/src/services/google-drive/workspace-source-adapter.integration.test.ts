@@ -17,14 +17,13 @@ import { parseEnv } from "../../config/env.js"
 import { GOOGLE_DRIVE_MIME_TYPES } from "../../domain/workspace-sources/providers/google-drive.js"
 import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
-  cleanupRemovedSources,
   syncConnectionSources,
   type WorkspaceSliceWrite,
 } from "../../domain/workspace-sources/sync.js"
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
 import {
   getGoogleDriveConnection,
-  getGoogleDriveConnectionStatus,
+  getGoogleDriveConnectionConfig,
 } from "../../models/google-drive-connector.js"
 import {
   listWorkspaceSourceRows,
@@ -259,34 +258,6 @@ describe("Google Drive source adapter (Postgres + msw)", () => {
     ])
   })
 
-  it("deletes the folders of a removed source, but not of a file that another source selects", async () => {
-    const connection = await connect()
-    const workspaceId = await addSource(connection, "gd-removed", PLAN)
-    const writes: WorkspaceSliceWrite[] = []
-
-    await cleanupRemovedSources({
-      orgId: seed.orgId,
-      workspaceId,
-      revision: "b".repeat(40),
-      removed: [
-        {
-          provider: "google-drive",
-          connectionId: connection,
-          scope: scopeOf(PLAN, DECK),
-        },
-      ],
-      adapters: { "google-drive": googleDriveSourceAdapter },
-      write: async (write) => {
-        writes.push(write)
-      },
-    })
-
-    // The prefix also holds the `assets/` of the file.
-    expect(writes).toMatchObject([
-      { workspaceId, files: [], ownedPrefixes: [root(DECK, "deck")] },
-    ])
-  })
-
   it("keeps a source usable during an outage of Google and without the settings", async () => {
     const connection = await connect()
     drive.answers.set(PLAN, "rateLimit")
@@ -332,13 +303,13 @@ describe("Google Drive source adapter (Postgres + msw)", () => {
     expect(write?.deletePaths).toEqual([oldImage])
   })
 
-  it("keeps the copy of a deleted file, then marks its source", async () => {
+  it("keeps the copy of a deleted file, shows it, and still syncs the other files", async () => {
     const connection = await connect()
     const workspace = await addSource(connection, "gd-gone", PLAN, DECK)
     drive.answers.set(PLAN, "deleted")
     vi.useFakeTimers({ toFake: ["Date"] })
 
-    for (let cycle = 1; cycle <= SOURCE_ITEM_MAX_TRIES; cycle += 1) {
+    for (let cycle = 1; cycle <= SOURCE_ITEM_MAX_TRIES + 1; cycle += 1) {
       vi.setSystemTime(new Date(Date.UTC(2026, 9, 14, cycle * 2)))
       const write = (await sync(connection)).get(workspace)
       expect(paths(write)).toEqual([`${root(DECK, "deck")}index.md`])
@@ -349,8 +320,19 @@ describe("Google Drive source adapter (Postgres + msw)", () => {
       orgId: seed.orgId,
       workspaceId: workspace,
     })
-    expect(row?.status).toBe("out_of_access")
-    expect(row?.statusDetail).toContain('Google Drive file "Launch plan"')
+    // The next sync reads the source again, and the page shows the problem.
+    expect(row?.status).toBe("ok")
+    const shown = (...ids: string[]) =>
+      googleDriveSourceAdapter.syncStatus?.({
+        orgId: seed.orgId,
+        connectionId: connection,
+        scope: scopeOf(...ids),
+      })
+    expect(await shown(PLAN, DECK)).toEqual({
+      status: "out_of_access",
+      detail: expect.stringContaining('Google Drive file "Launch plan"'),
+    })
+    expect(await shown(DECK)).toBeNull()
   })
 
   it("does not ask Google for a file that nobody picked for this connection", async () => {
@@ -363,16 +345,18 @@ describe("Google Drive source adapter (Postgres + msw)", () => {
 
     expect(drive.reads).toEqual([DECK])
     expect(paths(write)).toEqual([`${root(DECK, "deck")}index.md`])
-    expect(
-      await googleDriveSourceAdapter.checkAccess?.({
+    const check = (...ids: string[]) =>
+      googleDriveSourceAdapter.checkAccess?.({
         orgId: seed.orgId,
         connectionId: connection,
-        scope: scopeOf(PLAN, DECK),
+        scope: scopeOf(...ids),
         env,
-      }),
-    ).toBe(
-      'Google Drive file "Launch plan": nobody picked it for this connection. Pick it again, or remove it from the source.',
-    )
+      })
+    const detail =
+      'Google Drive file "Launch plan": nobody picked it for this connection. Pick it again, or remove it from the source.'
+    // The other file can still sync.
+    expect(await check(PLAN, DECK)).toEqual({ okDetail: detail })
+    expect(await check(PLAN)).toBe(detail)
   })
 
   it("refreshes a token that Google refuses, and keeps the refresh token", async () => {
@@ -396,9 +380,9 @@ describe("Google Drive source adapter (Postgres + msw)", () => {
 
     expect((await sync(connection)).has(workspace)).toBe(false)
 
-    expect(await getGoogleDriveConnectionStatus(seed.orgId, connection)).toBe(
-      "revoked",
-    )
+    expect(
+      (await getGoogleDriveConnectionConfig(seed.orgId, connection))?.status,
+    ).toBe("revoked")
     expect(
       await googleDriveSourceAdapter.syncStatus?.({
         orgId: seed.orgId,

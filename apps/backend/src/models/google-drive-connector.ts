@@ -85,11 +85,11 @@ export async function getGoogleDriveConnection(
   return row ? toConnection(row, env) : undefined
 }
 
-/** The status of a connection, without a decrypt of its tokens. */
-export async function getGoogleDriveConnectionStatus(
+/** The config of a connection, without a decrypt of its tokens. */
+export async function getGoogleDriveConnectionConfig(
   orgId: string,
   connectionId: string,
-): Promise<GoogleDriveConnectionConfigStored["status"] | undefined> {
+): Promise<GoogleDriveConnectionConfigStored | undefined> {
   const [row] = await withOrgDbContext(orgId, (db) =>
     db
       .select({ config: connections.config })
@@ -97,7 +97,7 @@ export async function getGoogleDriveConnectionStatus(
       .where(rowWhere(orgId, connectionId))
       .limit(1),
   )
-  return row ? parseConfig(row).status : undefined
+  return row ? parseConfig(row) : undefined
 }
 
 /**

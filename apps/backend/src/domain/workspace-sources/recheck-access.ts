@@ -6,7 +6,10 @@ import {
 } from "../../models/workspace-sources.js"
 import { getLogger } from "../../observability/logger.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
-import { enqueueConnectionSourcesSync } from "./enqueue.js"
+import {
+  enqueueConnectionSourcesSync,
+  requestConnectionSourcesSync,
+} from "./enqueue.js"
 import { SOURCE_SCOPES, type SourceProvider } from "./sources-file.js"
 
 /**
@@ -21,10 +24,10 @@ export async function resumeConnectionSources(input: {
   provider: SourceProvider
   env: Env
   /**
-   * `restored`: sync only when a source has its access back, so that a request
-   * that a person can repeat does not queue a sync each time.
+   * Resume only the sources that this accepts. A person can repeat such a
+   * request, so its sync has the limit of "Sync now".
    */
-  sync: "always" | "restored"
+  onlyScopes?: (scope: Record<string, unknown>) => boolean
 }): Promise<void> {
   const { orgId, connectionId, provider, env } = input
   const adapter = SOURCE_ADAPTERS[provider]
@@ -34,14 +37,14 @@ export async function resumeConnectionSources(input: {
       connectionId,
       error: formatUnknownError(error),
     })
-  let hasRestored = false
   try {
-    const lost = await listConnectionSourceRows({
-      orgId,
-      connectionId,
-      status: "out_of_access",
-    })
-    for (const { source } of lost) {
+    const { onlyScopes } = input
+    const sources = (await listConnectionSourceRows({ orgId, connectionId }))
+      .map((row) => row.source)
+      .filter((source) => !onlyScopes || onlyScopes(source.scope))
+    if (onlyScopes && !sources.length) return
+    for (const source of sources) {
+      if (source.status !== "out_of_access") continue
       const scope = SOURCE_SCOPES[provider].schema.safeParse(source.scope)
       if (!scope.success || !adapter?.checkAccess) continue
       try {
@@ -59,13 +62,19 @@ export async function resumeConnectionSources(input: {
           status: "ok",
           statusDetail: problem?.okDetail ?? null,
         })
-        hasRestored = true
       } catch (error) {
         // One source must not stop the sync of the others.
         logFailure(error)
       }
     }
-    if (input.sync === "restored" && !hasRestored) return
+    if (onlyScopes) {
+      await requestConnectionSourcesSync({
+        orgId,
+        connectionId,
+        now: new Date(),
+      })
+      return
+    }
     // Not "Sync now": that one starts nothing within a minute of the last.
     await enqueueConnectionSourcesSync({
       orgId,

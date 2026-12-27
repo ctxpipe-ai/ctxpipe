@@ -109,6 +109,8 @@ async function exchangePagerdutyToken(
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
+    // Another worker waits for the end of a refresh.
+    signal: AbortSignal.timeout(30_000),
   })
   if (!response.ok) {
     const text = await response.text().catch(() => "")

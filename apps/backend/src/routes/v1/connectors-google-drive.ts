@@ -5,6 +5,7 @@ import { hasOrgAdminOrOwnerRole } from "../../auth/withAuth.js"
 import {
   GOOGLE_DRIVE_SOURCE_MAX_FILES,
   googleDriveFileIdSchema,
+  googleDriveSourceScopeSchema,
 } from "../../domain/workspace-sources/providers/google-drive.js"
 import { resumeConnectionSources } from "../../domain/workspace-sources/recheck-access.js"
 import { mapWithConcurrency } from "../../lib/mapWithConcurrency.js"
@@ -323,13 +324,19 @@ export const googleDriveConnectorRoutes = new OpenAPIHono<AppEnv>()
           },
           409,
         )
+      const readable = new Set(
+        read.flatMap((file) => ("missing" in file ? [] : [file.id])),
+      )
       // A file that was out of access can be readable again.
       await resumeConnectionSources({
         orgId,
         connectionId,
         provider: "google-drive",
         env,
-        sync: "restored",
+        onlyScopes: (scope) =>
+          googleDriveSourceScopeSchema
+            .safeParse(scope)
+            .data?.files.some((file) => readable.has(file.id)) ?? false,
       })
       return c.json(
         {
@@ -452,7 +459,6 @@ export const googleDriveOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
           connectionId: saved.connectionId,
           provider: "google-drive",
           env,
-          sync: "always",
         })
       return relay({ connectionId: saved.connectionId })
     } catch (caught) {

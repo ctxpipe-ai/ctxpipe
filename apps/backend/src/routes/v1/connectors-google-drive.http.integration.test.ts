@@ -467,15 +467,25 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
     expect((await pick(connectionId, ["../secret-path"])).status).toBe(400)
   })
 
-  it("starts a sync after a pick only when a source has its access back", async () => {
+  it("starts one sync after picks of a file that a source selects", async () => {
     const connectionId = await connected()
+    await pick(connectionId, [PLAN])
+    const sourceStatus = await addLostSource(connectionId, "gdrive-pick")
 
-    expect((await pick(connectionId, [PLAN])).status).toBe(200)
+    // No source selects this file, and Google refuses the next one.
+    await pick(connectionId, [OTHER])
+    google.unreadable.add(PLAN)
+    await pick(connectionId, [PLAN])
+    expect(await sourceStatus()).toBe("out_of_access")
     expect(await queuedSyncs(connectionId)).toBe(0)
 
-    const sourceStatus = await addLostSource(connectionId, "gdrive-pick")
-    expect((await pick(connectionId, [PLAN])).status).toBe(200)
-    expect((await pick(connectionId, [PLAN])).status).toBe(200)
+    google.unreadable.clear()
+    const answers = await Promise.all([
+      pick(connectionId, [PLAN]),
+      pick(connectionId, [PLAN]),
+      pick(connectionId, [PLAN]),
+    ])
+    expect(answers.map((res) => res.status)).toEqual([200, 200, 200])
     expect(await sourceStatus()).toBe("ok")
     expect(await queuedSyncs(connectionId)).toBe(1)
   })
