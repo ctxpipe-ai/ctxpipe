@@ -107,7 +107,10 @@ export async function refreshConnectionTokens(input: {
         sql`update ${connections} set config = jsonb_set(config, array['tokenRefreshes', ${refreshId}::text], ${JSON.stringify(Date.now())}::jsonb) where ${where} and config #> array['tokenRefreshes', ${refreshId}::text] is not null`,
       ),
     ).catch(() => {
-      // The next renewal is in 10 seconds, and a mark lives for 2 minutes.
+      // The next renewal is in 10 seconds. A live refresh also ends its request
+      // and asks for the save lock in less than the 2 minutes of a mark: its
+      // request has a limit of 30 seconds, and so has each wait for a database
+      // connection, one before the request and one after it.
     })
   }, 10_000)
 
