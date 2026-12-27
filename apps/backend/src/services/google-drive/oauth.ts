@@ -5,7 +5,6 @@ import { assertNotInOrgDbContext } from "../../db/client.js"
 import { readBoundedJson } from "../connectors/bounded-json.js"
 import { pkceCookie, pkceVerifierFromHeader } from "../connectors/oauth/pkce.js"
 import { connectorOAuthState } from "../connectors/oauth/state.js"
-import { TOKEN_REQUEST_MAX_MS } from "../connectors/oauth/token-request.js"
 
 /**
  * The only scope of the connector (ADR-086): the files that a person picked
@@ -113,7 +112,7 @@ async function requestTokens(
     method: "POST",
     // A redirect must not take the client secret to another host.
     redirect: "error",
-    signal: AbortSignal.timeout(TOKEN_REQUEST_MAX_MS),
+    signal: AbortSignal.timeout(30_000),
     body: new URLSearchParams({
       ...body,
       client_id: app.clientId,
