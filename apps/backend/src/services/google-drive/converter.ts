@@ -118,32 +118,56 @@ function withImageFiles(
   const notCopied = (alt: string) =>
     `_Image not copied${alt.trim() ? `: ${alt.trim()}` : ""}_`
 
-  // A reference definition: `[image1]: <data:image/png;base64,…>`.
+  // A reference definition: `[image1]: <data:image/png;base64,…>`. The label
+  // of a definition has no upper and lower case.
   const references = new Map<string, string | null>()
-  const body = markdown.replace(
-    /^\[([^\]\n]+)\]:[ \t]*<?(data:[^\s>]+)>?[ \t]*$/gm,
+  const text = markdown.replace(
+    /^ {0,3}\[([^\]\n]+)\]:[ \t]*<?(data:[^\s>]+)>?[ \t]*$/gm,
     (_match, label: string, url: string) => {
-      references.set(label, save(url))
+      references.set(label.toLowerCase(), save(url))
       return ""
     },
   )
+  // The other definitions, for example of a remote image.
+  const definition = /^ {0,3}\[([^\]\n]+)\]:[^\n]*$/gm
+  const remote = new Set(
+    [...text.matchAll(definition)].map(([, label = ""]) => label.toLowerCase()),
+  )
+  const images = new Set<string>()
+  const withoutReferences = text.replace(
+    /!\[((?:\\.|[^\][\\\n]){0,2000})\](?:\[([^\][\n]{0,200})\])?(?!\()/g,
+    (match, alt: string, label: string | undefined) => {
+      const key = (label || alt).toLowerCase()
+      // `![text]` with no definition is only a text.
+      if (label === undefined && !references.has(key) && !remote.has(key))
+        return match
+      images.add(key)
+      const path = references.get(key)
+      return path ? `![${alt}](${path})` : notCopied(alt)
+    },
+  )
+  // The URL of an image that is not copied must not stay in Git (ADR-028). A
+  // definition that a link uses too stays.
+  const links = new Set(
+    [
+      ...withoutReferences
+        .replace(definition, "")
+        .matchAll(/\[([^\][\n]{1,200})\](?!\()/g),
+    ].map(([, label = ""]) => label.toLowerCase()),
+  )
+  const body = withoutReferences.replace(definition, (match, label: string) => {
+    const key = label.toLowerCase()
+    return images.has(key) && !links.has(key) ? "" : match
+  })
   return {
-    markdown: body
-      .replace(
-        /!\[((?:\\.|[^\][\\\n]){0,2000})\]\[([^\][\n]{0,200})\]/g,
-        (_match, alt: string, label: string) => {
-          const path = references.get(label)
-          return path ? `![${alt}](${path})` : notCopied(alt)
-        },
-      )
-      .replace(
-        /!\[((?:\\.|[^\][\\\n]){0,2000})\]\(<?([^()\s>]+(?:\([^()\s>]*\)[^()\s>]*)*)>?(?:[ \t]+"[^"\n]{0,2000}")?\)/g,
-        (match, alt: string, url: string) => {
-          if (assets.has(url)) return match
-          const path = save(url)
-          return path ? `![${alt}](${path})` : notCopied(alt)
-        },
-      ),
+    markdown: body.replace(
+      /!\[((?:\\.|[^\][\\\n]){0,2000})\]\(<?([^()\s>]+(?:\([^()\s>]*\)[^()\s>]*)*)>?(?:[ \t]+"[^"\n]{0,2000}")?\)/g,
+      (match, alt: string, url: string) => {
+        if (assets.has(url)) return match
+        const path = save(url)
+        return path ? `![${alt}](${path})` : notCopied(alt)
+      },
+    ),
     assets: [...assets.values()],
   }
 }

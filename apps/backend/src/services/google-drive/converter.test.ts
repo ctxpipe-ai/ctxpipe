@@ -129,6 +129,28 @@ describe("googleDriveFileChanges", () => {
     expect(content).toContain("_Image not copied: By reference_")
   })
 
+  it("keeps no URL of an image that it does not copy", () => {
+    const { content } = convert(
+      [
+        "![One][image1], ![two][], ![Three] and ![Both][both]",
+        "[A link][both], [another][site] and ![no image]",
+        "",
+        "[image1]: https://example.com/private-1.png",
+        "[TWO]: <https://example.com/private-2.png>",
+        '[three]: https://example.com/private-3.png "Title"',
+        "[both]: https://example.com/both",
+        "[site]: https://example.com/site",
+      ].join("\n"),
+    )
+    expect(content).not.toContain("private-")
+    expect(content).toContain(
+      "_Image not copied: One_, _Image not copied: two_, _Image not copied: Three_ and _Image not copied: Both_",
+    )
+    expect(content).toContain("[A link][both], [another][site] and ![no image]")
+    expect(content).toContain("[both]: https://example.com/both")
+    expect(content).toContain("[site]: https://example.com/site")
+  })
+
   it("stops at the image limit of one file", () => {
     const images = Array.from(
       { length: CONNECTOR_ENTITY_MAX_ASSETS + 1 },
@@ -166,7 +188,18 @@ describe("googleDriveFileChanges", () => {
     expect(content).toContain("```csv\n` `")
   })
 
-  it.each(["![", "![](", "![a][", "![](a(b)", "[a](mailto:", "[", "`"])(
+  it.each([
+    "![",
+    "![a]",
+    "[a]",
+    "[a]: b\n",
+    "![](",
+    "![a][",
+    "![](a(b)",
+    "[a](mailto:",
+    "[",
+    "`",
+  ])(
     "reads a very long line of %j in a short time",
     (part) => {
       const start = performance.now()
