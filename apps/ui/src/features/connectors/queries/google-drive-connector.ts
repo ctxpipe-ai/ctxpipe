@@ -1,18 +1,12 @@
 import { client } from "@/lib/api"
 import { readApiJson } from "@/lib/api-result"
 
-export type GoogleDriveConnectorStatus = Awaited<
-  ReturnType<typeof fetchGoogleDriveStatus>
->
-
 export type GoogleDrivePickedFiles = Awaited<
   ReturnType<typeof fetchGoogleDriveFiles>
 >
 
 export const googleDriveConnectorKeys = {
   setup: (orgSlug: string) => ["google-drive-setup", orgSlug] as const,
-  status: (orgSlug: string, connectionId: string) =>
-    ["google-drive-connector-status", orgSlug, connectionId] as const,
   files: (orgSlug: string, connectionId: string) =>
     ["google-drive-picked-files", orgSlug, connectionId] as const,
 }
@@ -37,18 +31,6 @@ export async function startGoogleDriveOAuth(
     query: connectionId ? { connectionId } : {},
   })
   return readApiJson(res, { message: "Failed to connect Google Drive" })
-}
-
-export async function fetchGoogleDriveStatus(
-  orgSlug: string,
-  connectionId: string,
-) {
-  const res = await client[":orgSlug"].api.v1.connectors[
-    "google-drive"
-  ].status.$get({ param: { orgSlug }, query: { connectionId } })
-  return readApiJson(res, {
-    message: "Failed to fetch Google Drive connector status",
-  })
 }
 
 export async function fetchGoogleDriveFiles(

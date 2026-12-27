@@ -1,24 +1,23 @@
 "use client"
 
 import { IconBrandGoogleDrive } from "@tabler/icons-react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { ConnectorUsedIn } from "@/features/workspace-sources/ConnectorUsedIn"
 import { useConnectorSync } from "@/features/workspace-sources/useConnectorSync"
 
 import { resolveConnectorHealth } from "../connectorHealth"
+import { deleteGoogleDriveConnector } from "../queries/google-drive-connector"
 import {
-  deleteGoogleDriveConnector,
-  fetchGoogleDriveStatus,
-  googleDriveConnectorKeys,
-} from "../queries/google-drive-connector"
-import { orgConnectionsKeys } from "../queries/org-connections"
+  type OrgConnectionListItem,
+  orgConnectionsKeys,
+} from "../queries/org-connections"
 import { ConnectorListItem, connectorDash } from "./ConnectorListItem"
 
 type GoogleDriveConnectionCardProps = {
   orgSlug: string
-  connectionId: string
+  connection: OrgConnectionListItem
   /** The catalog Fix marks the card for a moment. */
   marked?: boolean
   onOpenSetup: () => void
@@ -32,20 +31,12 @@ type GoogleDriveConnectionCardProps = {
  */
 export function GoogleDriveConnectionCard({
   orgSlug,
-  connectionId,
+  connection,
   marked,
   onOpenSetup,
 }: GoogleDriveConnectionCardProps) {
   const queryClient = useQueryClient()
-  const {
-    data: status,
-    isPending,
-    isError,
-    refetch,
-  } = useQuery({
-    queryKey: googleDriveConnectorKeys.status(orgSlug, connectionId),
-    queryFn: () => fetchGoogleDriveStatus(orgSlug, connectionId),
-  })
+  const connectionId = connection.id
   const removeMutation = useMutation({
     mutationFn: () => deleteGoogleDriveConnector(orgSlug, connectionId),
     onSuccess: async () => {
@@ -61,7 +52,7 @@ export function GoogleDriveConnectionCard({
     connectionId,
     provider: "google-drive",
   })
-  const isRevoked = status?.status === "revoked"
+  const isRevoked = connection.status === "needs_reconnect"
 
   return (
     <ConnectorListItem
@@ -78,10 +69,10 @@ export function GoogleDriveConnectionCard({
       name="Google Drive"
       icon={<IconBrandGoogleDrive className="size-5 text-foreground" />}
       health={resolveConnectorHealth({
-        installationStatus: status?.status,
-        statusError: isError,
-        checking: isPending,
-        connected: status?.status === "installed",
+        installationStatus: isRevoked ? "revoked" : "installed",
+        statusError: false,
+        checking: false,
+        connected: connection.status === "connected",
         draft: false,
       })}
       remove={{
@@ -89,23 +80,9 @@ export function GoogleDriveConnectionCard({
           "This removes the Google Drive connection and its saved access. The Workspace sources that use it stop syncing. Files already in GitHub stay in place. To end the access at Google too, remove ctxpipe in the settings of the Google account.",
         onConfirm: () => removeMutation.mutate(),
       }}
-      workspace={connectorDash(status?.accountName)}
-      actionLabel={
-        isError
-          ? "Retry"
-          : status
-            ? isRevoked
-              ? "Reconnect Google Drive"
-              : "Manage"
-            : undefined
-      }
-      onAction={
-        isError
-          ? () => void refetch()
-          : status
-            ? () => onOpenSetup()
-            : undefined
-      }
+      workspace={connectorDash(connection.displayName)}
+      actionLabel={isRevoked ? "Reconnect Google Drive" : "Manage"}
+      onAction={onOpenSetup}
     >
       {isRevoked ? (
         <p className="type-body text-muted-foreground">

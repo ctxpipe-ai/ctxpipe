@@ -419,7 +419,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 <GoogleDriveConnectionCard
                   key={row.id}
                   orgSlug={orgSlug}
-                  connectionId={row.id}
+                  connection={row}
                   marked={marked}
                   onOpenSetup={() =>
                     openSetup({ type: "google-drive", connectionId: row.id })

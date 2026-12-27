@@ -1,9 +1,6 @@
 import { HttpResponse, http } from "msw"
 
-import type {
-  GoogleDriveConnectorStatus,
-  GoogleDrivePickedFiles,
-} from "@/features/connectors/queries/google-drive-connector"
+import type { GoogleDrivePickedFiles } from "@/features/connectors/queries/google-drive-connector"
 
 /** True for a request to this path of the Google Drive connector routes. */
 export const googleDrivePath =
@@ -13,34 +10,20 @@ export const googleDrivePath =
       `/api/v1/connectors/google-drive${path}`,
     )
 
-const DOCUMENT = "application/vnd.google-apps.document"
-
 /** The files that a person picked for the story connection. */
 export const GOOGLE_DRIVE_STORY_FILES = [
-  { id: "1LaunchPlan0001", name: "Launch plan", mimeType: DOCUMENT },
-  {
-    id: "1RoadmapDeck002",
-    name: "Roadmap 2027",
-    mimeType: "application/vnd.google-apps.presentation",
-  },
+  { id: "1LaunchPlan0001", name: "Launch plan" },
+  { id: "1RoadmapDeck002", name: "Roadmap 2027" },
 ]
 
 /** The file that the Google Picker of the stories picks. */
 export const GOOGLE_DRIVE_STORY_PICK = {
   id: "1OnCallNotes003",
   name: "On-call handover notes",
-  mimeType: DOCUMENT,
 }
 
 export const googleDriveSetupHandler = (isConfigured = true) =>
   http.get(googleDrivePath("/setup"), () => HttpResponse.json({ isConfigured }))
-
-export const googleDriveStatusHandler = (
-  status: GoogleDriveConnectorStatus["status"] = "installed",
-) =>
-  http.get(googleDrivePath("/status"), () =>
-    HttpResponse.json({ status, accountName: "Robin Lee" }),
-  )
 
 export const googleDriveFilesHandler = (
   answer: Partial<GoogleDrivePickedFiles> = {},

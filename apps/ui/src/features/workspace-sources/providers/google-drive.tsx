@@ -9,12 +9,9 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
+import { EmptyState } from "@/components/ui/EmptyState"
 import { InlineAlert } from "@/components/ui/InlineAlert"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { pickGoogleDriveFiles } from "@/features/connectors/lib/google-picker"
 import {
@@ -30,6 +27,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopeListSkeleton } from "./ScopeListSkeleton"
 
 type SelectedFile = GoogleDriveSourceScope["files"][number]
 
@@ -120,20 +118,8 @@ export function GoogleDriveScopeEditor(props: SourceScopeEditorProps) {
             : "Could not load the picked files. Try again."}
         </InlineAlert>
       ) : loading ? (
-        <div
-          className="flex flex-col gap-2 rounded-md border border-border p-3"
-          aria-busy
-        >
-          <span className="sr-only">Loading the picked files</span>
-          {[0, 1, 2].map((row) => (
-            <div key={row} className="flex h-5 items-center gap-2">
-              <Skeleton className="size-4.5 shrink-0" />
-              <SkeletonText
-                className="min-w-0 flex-1 text-sm"
-                boneClassName="h-3.5 w-48"
-              />
-            </div>
-          ))}
+        <div className="rounded-md border border-border p-3">
+          <ScopeListSkeleton label="Loading the picked files" />
         </div>
       ) : options.length ? (
         <div className="max-h-[min(320px,calc(var(--visual-viewport-height)*0.45))] min-h-0 overflow-auto rounded-md border border-border p-3">
@@ -150,9 +136,12 @@ export function GoogleDriveScopeEditor(props: SourceScopeEditorProps) {
           </CheckboxGroup>
         </div>
       ) : (
-        <p className="type-body text-muted-foreground">
-          No files are picked for this connection yet.
-        </p>
+        <EmptyState
+          align="start"
+          size="step"
+          title="No files are picked yet"
+          description="The files that you pick in Google Drive show here."
+        />
       )}
       {filesQuery.data?.canPick ? (
         <Button
@@ -177,6 +166,10 @@ export function GoogleDriveScopeEditor(props: SourceScopeEditorProps) {
           {[...new Set(pick.data.refused)].map((reason) => (
             <p key={reason}>ctxpipe cannot read a file: {reason}.</p>
           ))}
+          <p>
+            Ask the file owner to correct this in Google Drive, then pick the
+            file again. Or pick another file.
+          </p>
         </InlineAlert>
       ) : null}
       <ScopeLimitAlert

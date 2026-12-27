@@ -12,10 +12,7 @@ import {
   buildkiteStatusHandler,
   buildkiteStoryStatus,
 } from "@/mocks/buildkite-handlers"
-import {
-  googleDriveSetupHandler,
-  googleDriveStatusHandler,
-} from "@/mocks/google-drive-handlers"
+import { googleDriveSetupHandler } from "@/mocks/google-drive-handlers"
 import { githubAppInstalledHandlers, signedInHandlers } from "@/mocks/handlers"
 import { linearOauthAppHandler } from "@/mocks/linear-handlers"
 import { plainStatusHandler, plainStoryStatus } from "@/mocks/plain-handlers"
@@ -941,7 +938,6 @@ export const GoogleDriveNotConfigured = meta.story({
             ],
           }),
       ),
-      googleDriveStatusHandler(),
       googleDriveSetupHandler(false),
       // The org shell lists the Workspaces.
       workspaceListHandler([]),

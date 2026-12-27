@@ -7,12 +7,12 @@ import {
   googleDriveFilesHandler,
   googleDrivePath,
   googleDriveSetupHandler,
-  googleDriveStatusHandler,
 } from "@/mocks/google-drive-handlers"
 import { signedInHandlers } from "@/mocks/handlers"
 import { workspaceListHandler } from "@/mocks/workspace-handlers"
 import {
   connectionUsageHandler,
+  orgConnectionsHandler,
   workspaceSourceAddHandlers,
 } from "@/mocks/workspace-sources-handlers"
 import { pendingWorkspaceUpgradesHandler } from "@/mocks/workspace-upgrades-handlers"
@@ -79,11 +79,11 @@ const popupResult = (result: Record<string, string>) =>
 async function pressConnect(body: ReturnType<typeof within>) {
   await waitFor(() =>
     expect(
-      body.getByRole("button", { name: "Connect Google Drive" }),
+      body.getByRole("button", { name: "Connect Google account" }),
     ).toBeVisible(),
   )
   await userEvent.click(
-    body.getByRole("button", { name: "Connect Google Drive" }),
+    body.getByRole("button", { name: "Connect Google account" }),
   )
 }
 
@@ -109,9 +109,6 @@ export const Connect = meta.story({
     // An error of this org comes after it, so the first result was read.
     popupResult({ type: "google-drive-oauth-error", error: "Not connected." })
     await waitFor(() => expect(body.getByText("Not connected.")).toBeVisible())
-    await expect(
-      body.getByRole("heading", { name: "Connect Google Drive" }),
-    ).toBeVisible()
     await pressConnect(body)
     await waitFor(() => expect(body.queryByText("Not connected.")).toBeNull())
     await expect(
@@ -128,7 +125,7 @@ export const Connect = meta.story({
 export const ConsentRefused = meta.story({
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body)
-    await body.findByRole("button", { name: "Connect Google Drive" })
+    await body.findByRole("button", { name: "Connect Google account" })
     popupResult({
       type: "google-drive-oauth-error",
       error:
@@ -150,11 +147,14 @@ const addCalls: { method: string; path: string; body: unknown }[] = []
 export const ConnectThenAddToWorkspaces = meta.story({
   beforeEach: ({ msw }) => {
     addCalls.length = 0
-    msw.use(googleDriveStatusHandler(), ...workspaceSourceAddHandlers(addCalls))
+    msw.use(
+      orgConnectionsHandler([{ id: connectionId, type: "google-drive" }]),
+      ...workspaceSourceAddHandlers(addCalls),
+    )
   },
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body)
-    await body.findByRole("button", { name: "Connect Google Drive" })
+    await body.findByRole("button", { name: "Connect Google account" })
     // Google can cut the link to this page: the popup then only saves it.
     const saved = JSON.stringify({
       type: "google-drive-oauth-complete",
@@ -205,7 +205,11 @@ export const ConnectThenAddToWorkspaces = meta.story({
 export const Reconnect = meta.story({
   args: { connectionId },
   beforeEach: ({ msw }) => {
-    msw.use(googleDriveStatusHandler("revoked"))
+    msw.use(
+      orgConnectionsHandler([
+        { id: connectionId, type: "google-drive", status: "needs_reconnect" },
+      ]),
+    )
   },
   play: async ({ canvasElement }) => {
     spyOn(window, "open").mockReturnValue(window)

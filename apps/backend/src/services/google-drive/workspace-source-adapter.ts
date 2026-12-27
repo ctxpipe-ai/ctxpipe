@@ -27,14 +27,6 @@ import { GoogleDriveRevokedError, googleDriveApp } from "./oauth.js"
 
 const RECONNECT_DETAIL =
   "Google does not accept the ctxpipe access any more. Reconnect Google Drive on the Connectors page."
-const NOT_CONFIGURED_DETAIL =
-  "The operator of this ctxpipe deployment removed the Google Drive settings, so the files do not sync."
-
-/**
- * The most text that one sync of a connection holds. It is 200 files of the
- * longest text, and it bounds the memory of the worker.
- */
-const SYNC_MAX_CHARS = 100_000_000
 
 /**
  * The key of the failure count of a file. The logs show it, so it does not
@@ -116,7 +108,8 @@ export const googleDriveSourceAdapter: SourceAdapter<GoogleDriveSourceScope> = {
         )
         const files = googleDriveFileChanges({ file, text, assetPool })
         chars += files[0]?.content?.length ?? 0
-        return chars > SYNC_MAX_CHARS
+        // 200 files of the longest text. It bounds the memory of the worker.
+        return chars > 100_000_000
           ? {
               missing: `Google Drive file "${item.title}": the picked files of this connection have too much text together. Remove files from the source.`,
             }
@@ -161,24 +154,33 @@ export const googleDriveSourceAdapter: SourceAdapter<GoogleDriveSourceScope> = {
     const connection = await loadConnection(orgId, connectionId, env)
     if (connection.status === "revoked") return RECONNECT_DETAIL
     // The source stays `ok`, so that it syncs when the settings are back.
-    if (!googleDriveApp(env)) return { okDetail: NOT_CONFIGURED_DETAIL }
+    if (!googleDriveApp(env))
+      return {
+        okDetail:
+          "The operator of this ctxpipe deployment removed the Google Drive settings, so the files do not sync.",
+      }
+    // A request fails only after all its tries. The next files would wait as
+    // long, so they are not asked for any more.
+    let isDown = false
     try {
       const problems = await mapWithConcurrency(
         scope.files,
         5,
         async (file) => {
           try {
-            const read = await readFile(connection, env, file)
-            return "missing" in read ? [read.missing] : []
+            if (!isDown) {
+              const read = await readFile(connection, env, file)
+              return "missing" in read ? [read.missing] : []
+            }
           } catch (error) {
             if (error instanceof GoogleDriveRevokedError) throw error
-            // During an outage, a failure that the sync recorded still shows.
-            const recorded =
-              connection.sourceSync?.failures[failureKey(file.id)]
-            return recorded && recorded.tries >= SOURCE_ITEM_MAX_TRIES
-              ? [recorded.detail]
-              : []
+            isDown = true
           }
+          // During an outage, a failure that the sync recorded still shows.
+          const recorded = connection.sourceSync?.failures[failureKey(file.id)]
+          return recorded && recorded.tries >= SOURCE_ITEM_MAX_TRIES
+            ? [recorded.detail]
+            : []
         },
       )
       return problems.flat().join(" ") || null

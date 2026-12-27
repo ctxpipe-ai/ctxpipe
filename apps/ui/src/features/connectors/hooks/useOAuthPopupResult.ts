@@ -15,6 +15,18 @@ export function clearOAuthPopupResult(provider: string) {
   window.localStorage.removeItem(storageKey(provider))
 }
 
+/** Opens the page of a provider that asks for the access. */
+export function openOAuthPopup(provider: string, authorizationUrl: string) {
+  if (
+    !window.open(
+      authorizationUrl,
+      `ctxpipe-${provider}-oauth`,
+      "popup,width=640,height=760",
+    )
+  )
+    throw new Error("Allow pop-ups for this site, then try again.")
+}
+
 /**
  * Listens for the result of the OAuth popup of one connector, while
  * `isEnabled`. The relay page of the backend (`oauthRelayResponse`) sends the

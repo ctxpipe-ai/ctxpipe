@@ -9,22 +9,24 @@ import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
-import { TitleBlock } from "@/components/ui/TitleBlock"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
 import { retryQuery } from "@/lib/api-result"
 
 import {
   clearOAuthPopupResult,
+  openOAuthPopup,
   useOAuthPopupResult,
 } from "../hooks/useOAuthPopupResult"
 import {
   fetchGoogleDriveSetup,
-  fetchGoogleDriveStatus,
   googleDriveConnectorKeys,
   startGoogleDriveOAuth,
 } from "../queries/google-drive-connector"
-import { orgConnectionsKeys } from "../queries/org-connections"
+import {
+  orgConnectionsKeys,
+  orgConnectionsOptions,
+} from "../queries/org-connections"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 
@@ -54,25 +56,28 @@ export function GoogleDriveSetupDialog({
 }: GoogleDriveSetupDialogProps) {
   const [pullRequests, setPullRequests] = useState<OpenedPullRequest[]>([])
   const workspacesDone = pullRequests.length > 0
-  const statusQuery = useQuery({
-    queryKey: googleDriveConnectorKeys.status(orgSlug, connectionId ?? ""),
-    queryFn: () => fetchGoogleDriveStatus(orgSlug, connectionId ?? ""),
+  const connectionsQuery = useQuery({
+    ...orgConnectionsOptions(orgSlug),
     enabled: isOpen && Boolean(connectionId),
     retry: retryQuery,
   })
-  const isConnected = statusQuery.data?.status === "installed"
+  const connection = connectionsQuery.data?.find(
+    (item) => item.id === connectionId,
+  )
+  const isConnected = connection?.status === "connected"
 
   const body = (() => {
-    if (connectionId && statusQuery.isPending)
+    // A new connection comes into the list with the next read of it.
+    if (connectionId && !connection && connectionsQuery.isFetching)
       return <InlineLoader label="Loading the Google Drive connector" />
-    if (connectionId && statusQuery.isError)
+    if (connectionId && connectionsQuery.isError)
       return (
         <InlineAlert
           variant="error"
           actions={
             <Button
               variant="secondary"
-              onPress={() => void statusQuery.refetch()}
+              onPress={() => void connectionsQuery.refetch()}
             >
               Retry
             </Button>
@@ -153,9 +158,6 @@ function ConnectStep(props: {
       setRefusal(null)
       props.onConnected(nextConnectionId)
       void queryClient.invalidateQueries({
-        queryKey: googleDriveConnectorKeys.status(orgSlug, nextConnectionId),
-      })
-      void queryClient.invalidateQueries({
         queryKey: orgConnectionsKeys.list(orgSlug),
       })
     },
@@ -169,14 +171,7 @@ function ConnectStep(props: {
         orgSlug,
         connectionId,
       )
-      if (
-        !window.open(
-          authorizationUrl,
-          "ctxpipe-google-drive-oauth",
-          "popup,width=640,height=760",
-        )
-      )
-        throw new Error("Allow pop-ups for this site, then try again.")
+      openOAuthPopup("google-drive", authorizationUrl)
     },
   })
   const problem = connect.error?.message ?? refusal
@@ -200,24 +195,16 @@ function ConnectStep(props: {
 
   return (
     <div className="space-y-related">
-      <TitleBlock
-        size="step"
-        title="Connect Google Drive"
-        description={
-          <div className="space-y-related">
-            <p className="type-body">
-              Google opens in a new window. ctxpipe gets access only to the
-              files that you pick in the next step, and it only reads them.
-            </p>
-            <p className="type-body">
-              <strong className="font-medium text-foreground">
-                Everyone in a Workspace can read the files that you pick for it
-              </strong>
-              , even people who cannot open them in Google Drive.
-            </p>
-          </div>
-        }
-      />
+      <p className="type-body text-muted-foreground">
+        Google opens in a new window. ctxpipe gets access only to the files that
+        you pick in the next step, and it only reads them.
+      </p>
+      <p className="type-body text-muted-foreground">
+        <strong className="font-medium text-foreground">
+          Everyone in a Workspace can read the files that you pick for it
+        </strong>
+        , even people who cannot open them in Google Drive.
+      </p>
       {connectionId ? (
         <InlineAlert variant="warning">
           Google does not accept the access of this connection any more. Connect
@@ -230,7 +217,7 @@ function ConnectStep(props: {
         isPending={connect.isPending}
         onPress={() => connect.mutate()}
       >
-        Connect Google Drive
+        Connect Google account
       </Button>
     </div>
   )

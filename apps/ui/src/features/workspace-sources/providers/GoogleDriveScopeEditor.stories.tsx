@@ -141,6 +141,22 @@ export const PickInGoogleDrive = meta.story({
 })
 
 /**
+ * Google Drive scope editor right after the user connected a Google account:
+ * no file is picked, so the list tells where the picked files will show.
+ */
+export const NoFilesPicked = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(googleDriveFilesHandler({ files: [] }))
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body)
+    await waitFor(() =>
+      expect(canvas.getByText("No files are picked yet")).toBeVisible(),
+    )
+  },
+})
+
+/**
  * Google Drive scope editor for an admin who did not connect the Google
  * account: the admin can select the picked files, and reads who can pick more.
  */

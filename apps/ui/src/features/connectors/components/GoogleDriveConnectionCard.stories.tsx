@@ -1,10 +1,7 @@
 import { HttpResponse, http } from "msw"
 import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
-import {
-  googleDrivePath,
-  googleDriveStatusHandler,
-} from "@/mocks/google-drive-handlers"
+import { googleDrivePath } from "@/mocks/google-drive-handlers"
 import { signedInHandlers } from "@/mocks/handlers"
 import {
   activeMemberRoleHandler,
@@ -18,12 +15,19 @@ import preview from "../../../../.storybook/preview"
 import { GoogleDriveConnectionCard } from "./GoogleDriveConnectionCard"
 
 const orgSlug = "acme"
-const connectionId = "con_story_drive"
+const connection = {
+  id: "con_story_drive",
+  type: "google-drive" as const,
+  displayName: "Robin Lee",
+  status: "connected" as const,
+  createdAt: "2026-08-15T10:00:00.000Z",
+  updatedAt: "2026-08-15T10:00:00.000Z",
+}
 
 const meta = preview.meta({
   title: "Components/Connections/GoogleDriveCard",
   component: GoogleDriveConnectionCard,
-  args: { orgSlug, connectionId, onOpenSetup: fn() },
+  args: { orgSlug, connection, onOpenSetup: fn() },
   decorators: [
     (Story) => (
       <div className="max-w-xl p-6">
@@ -55,9 +59,6 @@ const meta = preview.meta({
  * Manage.
  */
 export const Connected = meta.story({
-  beforeEach: ({ msw }) => {
-    msw.use(googleDriveStatusHandler())
-  },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await canvas.findByText("Connected")
@@ -74,9 +75,7 @@ export const Connected = meta.story({
  * it to see the cause.
  */
 export const NeedsReconnect = meta.story({
-  beforeEach: ({ msw }) => {
-    msw.use(googleDriveStatusHandler("revoked"))
-  },
+  args: { connection: { ...connection, status: "needs_reconnect" } },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await canvas.findByText("Needs reconnect")
@@ -119,9 +118,6 @@ async function openRemoveDialog(canvasElement: HTMLElement) {
  * Google.
  */
 export const Remove = meta.story({
-  beforeEach: ({ msw }) => {
-    msw.use(googleDriveStatusHandler())
-  },
   play: async ({ canvasElement }) => {
     await openRemoveDialog(canvasElement)
   },
@@ -142,7 +138,6 @@ export const RemoveConfirmed = meta.story({
   beforeEach: ({ msw }) => {
     deleted.mockClear()
     msw.use(
-      googleDriveStatusHandler(),
       http.delete(googleDrivePath(""), ({ request }) => {
         deleted(new URL(request.url).searchParams.get("connectionId"))
         return new HttpResponse(null, { status: 204 })
@@ -154,6 +149,6 @@ export const RemoveConfirmed = meta.story({
     await userEvent.click(
       dialog.getByRole("button", { name: "Remove connector" }),
     )
-    await waitFor(() => expect(deleted).toHaveBeenCalledWith(connectionId))
+    await waitFor(() => expect(deleted).toHaveBeenCalledWith(connection.id))
   },
 })
