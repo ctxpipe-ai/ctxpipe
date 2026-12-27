@@ -151,9 +151,12 @@ function messageMarkdown(
         recurse: false,
       }
     },
-    a: ({ node }) => {
+    a: ({ node, visitor }) => {
       const href = linkTarget(node.getAttribute("href") ?? "")
-      return href ? { prefix: "[", postfix: `](${href})` } : {}
+      if (!href) return {}
+      // A `!` directly before a link makes an image of it.
+      const space = visitor.result.text.endsWith("!") ? " " : ""
+      return { prefix: `${space}[`, postfix: `](${href})` }
     },
     // The elements of Teams: a mention, a sign, and a file or a card.
     at: { prefix: "@" },
@@ -169,7 +172,23 @@ function messageMarkdown(
       codeBlockStyle: "fenced",
       textReplace: [...HTML_SIGNS],
     },
-    { ...inline, codeblock: block, pre: block },
+    {
+      ...inline,
+      codeblock: block,
+      pre: block,
+      code: {
+        noEscape: true,
+        spaceIfRepeatingChar: true,
+        // One line, because a blank line ends the code.
+        postprocess: ({ content: code }) => {
+          const text = code.replace(/\s+/g, " ").trim()
+          const runs = [...text.matchAll(/`+/g)].map((run) => run[0].length)
+          const marks = "`".repeat(Math.max(0, ...runs) + 1)
+          const pad = runs.length ? " " : ""
+          return text && `${marks}${pad}${text}${pad}${marks}`
+        },
+      },
+    },
   )
   // The library has its own rules for a table cell.
   for (const [element, config] of Object.entries(inline))

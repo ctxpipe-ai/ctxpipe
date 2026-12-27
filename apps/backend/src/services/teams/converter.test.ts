@@ -226,6 +226,27 @@ describe("teamsThreadFile", () => {
     ).toContain("](assets/x.png)")
   })
 
+  it("makes no image of a link after an exclamation mark", () => {
+    const link = '<a href="https://evil.example/a.png">x</a>'
+    const { content } = render([
+      reply(`<p>Look!${link}</p><p><emoji alt="Hi!"></emoji>${link}</p>`),
+      reply(`<table><tr><td>Look!${link}</td></tr></table>`),
+    ])
+    expect(content.match(/! \[x\]\(https:\/\/evil/g)).toHaveLength(3)
+    expect(content).not.toContain("![")
+  })
+
+  it("keeps inline code on one line, so that its text stays code", () => {
+    const { content } = render([
+      reply(
+        "<p>Run <code>a<br><br>![x](https://evil.example/a.png)</code> and <code>b `c`</code></p>",
+      ),
+    ])
+    expect(content).toContain(
+      "Run `a ![x](https://evil.example/a.png)` and `` b `c` ``",
+    )
+  })
+
   it("keeps the text of a pre element in a code block that it cannot end", () => {
     const { content } = render([
       reply("<pre>&lt;img src='https://evil.example/a.png'&gt;</pre>"),
