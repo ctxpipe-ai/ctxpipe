@@ -1744,7 +1744,8 @@ describe("reference keys (CTX-1400)", () => {
       ).toMatchObject({
         mode: "full",
         fullReason: "sources_config",
-        documentsChanged: 1,
+        // The source file, and the file that did not change.
+        documentsChanged: 2,
       })
       const mergeRequest = gitlabMergeRequestFile("acme/web", {
         iid: "12",
