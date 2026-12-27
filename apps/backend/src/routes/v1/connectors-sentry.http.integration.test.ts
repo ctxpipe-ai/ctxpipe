@@ -247,6 +247,16 @@ describe("Sentry connector routes (Postgres + msw)", () => {
     })
   })
 
+  it("needs the client secret for a new connection", async () => {
+    const res = await connect({
+      organizationSlug: "acme",
+      apiToken: GOOD_TOKEN,
+      clientSecret: undefined,
+    })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: "Paste the client secret" })
+  })
+
   it("refuses a token that a header cannot hold, and does not repeat it", async () => {
     const res = await connect({
       organizationSlug: "acme",
@@ -369,17 +379,31 @@ describe("Sentry connector routes (Postgres + msw)", () => {
         },
       ],
     })
+    const secretOf = async () =>
+      (await storedConfig(connectionId))?.clientSecretEnc
+    const savedSecret = await secretOf()
+    // A Sync now a moment ago does not hold back the sync of the reconnect.
+    const { requestConnectionSourcesSync } =
+      await import("../../domain/workspace-sources/enqueue.js")
+    await requestConnectionSourcesSync({
+      orgId: seed.orgId,
+      connectionId,
+      now: new Date(),
+    })
+    // Sentry no longer shows the client secret, so the user leaves it empty.
     await connect({
       connectionId,
       organizationSlug: "acme",
       apiToken: GOOD_TOKEN,
+      clientSecret: undefined,
     })
     expect(await status()).toBe("installed")
+    expect(await secretOf()).toBe(savedSecret)
     // The files are old after a revoke, so the reconnect queues a sync.
     const runs = await getSystemDb().execute(
       sql`select id from openworkflow.workflow_runs where workflow_name = 'workspace-sources-sync' and input->>'connectionId' = ${connectionId}`,
     )
-    expect(runs.rows).toHaveLength(1)
+    expect(runs.rows).toHaveLength(2)
   })
 
   it("replaces the token on a reconnect, but not for another organization", async () => {

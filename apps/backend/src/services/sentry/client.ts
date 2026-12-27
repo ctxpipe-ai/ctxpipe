@@ -116,7 +116,10 @@ function nextCursor(response: Response): string | null {
     ?.split(/,\s*(?=<)/)
     .find((link) => link.includes('rel="next"'))
   if (!next?.includes('results="true"')) return null
-  return /cursor="([^"]+)"/.exec(next)?.[1] ?? null
+  const cursor = /cursor="([^"]+)"/.exec(next)?.[1]
+  // Without the next page, a partial list would look complete.
+  if (!cursor) throw new Error("Sentry gave a next page without a cursor")
+  return cursor
 }
 
 /**

@@ -104,7 +104,10 @@ export const sentrySourceAdapter: SourceAdapter<SentrySourceScope> = {
   },
   async checkAccess({ orgId, connectionId, scope, env }) {
     const connection = await loadConnection(orgId, connectionId, env)
-    if (connection.status === "revoked") return RECONNECT_DETAIL
+    // The access check writes its answer to the source row, and only a
+    // projection changes it back. `syncStatus` shows a revoked connection at
+    // each read, so the source is `ok` again right after a reconnect.
+    if (connection.status === "revoked") return null
     const problems: string[] = []
     for (const projectSlug of scope.projects) {
       try {
@@ -114,7 +117,7 @@ export const sentrySourceAdapter: SourceAdapter<SentrySourceScope> = {
       } catch (error) {
         if (error instanceof SentryUnauthorizedError) {
           await markRevoked(connection)
-          return RECONNECT_DETAIL
+          return null
         }
         // During an outage, a failure that the sync recorded still shows.
         const recorded =

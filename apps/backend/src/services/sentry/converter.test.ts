@@ -220,6 +220,9 @@ updated_at: "2026-12-06"
     'Error: 401 {"token":"fixture-value"}',
     'Error: 401 {"Authorization":["Basic fixture-value"]}',
     "Error: X-API-Key: fixture-value",
+    "Error: { password: 'a fixture-value' }",
+    `Error: {"Cookie":"a=O'Reilly; sid=fixture-value"}`,
+    'Error: {\\"token\\":\\"fixture-value\\"}',
     "Error: Authorization: ApiKey fixture-value",
   ])("removes a credential from the title of an error: %s", (title) => {
     const text = render({ title })

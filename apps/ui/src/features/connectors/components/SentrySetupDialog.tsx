@@ -176,6 +176,7 @@ function ConnectStep(props: {
   const [organizationSlug, setOrganizationSlug] = useState(
     props.organizationSlug ?? "",
   )
+  const reconnect = Boolean(props.connectionId)
   const [apiToken, setApiToken] = useState("")
   const [clientSecret, setClientSecret] = useState("")
   const connect = useMutation({
@@ -183,7 +184,7 @@ function ConnectStep(props: {
       connectSentry(props.orgSlug, {
         organizationSlug: organizationSlug.trim(),
         apiToken: apiToken.trim(),
-        clientSecret: clientSecret.trim(),
+        ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
         ...(props.connectionId ? { connectionId: props.connectionId } : {}),
       }),
     onSuccess: async ({ connectionId }) => {
@@ -198,46 +199,71 @@ function ConnectStep(props: {
       <TitleBlock
         size="step"
         title="Connect Sentry"
-        description="Create an internal integration in Sentry, and paste its credentials. ctxpipe only reads with the token, and keeps both values encrypted."
+        description={
+          reconnect
+            ? "Paste a new token of the internal integration in Sentry. ctxpipe only reads with the token, and keeps it encrypted."
+            : "Create an internal integration in Sentry, and paste its credentials. ctxpipe only reads with the token, and keeps both values encrypted."
+        }
       />
       {props.revoked ? (
         <InlineAlert variant="warning">
-          Sentry does not accept the saved token. Paste a new token and the
-          client secret.
+          Sentry does not accept the saved token. Paste a new token.
         </InlineAlert>
       ) : null}
-      <SetupInstructions>
-        <li>
-          In Sentry, open{" "}
-          <ExternalLink href="https://sentry.io/orgredirect/organizations/:orgslug/settings/developer-settings/">
-            Custom Integrations
-          </ExternalLink>{" "}
-          in the organization settings, and create an{" "}
-          <strong className="font-medium text-foreground">
-            internal integration
-          </strong>
-          . Leave the webhook fields empty for now.
-        </li>
-        <li>
-          <strong className="font-medium text-foreground">Permissions</strong>:
-          set <strong className="font-medium text-foreground">Project</strong>,{" "}
-          <strong className="font-medium text-foreground">Issue & Event</strong>{" "}
-          and{" "}
-          <strong className="font-medium text-foreground">Organization</strong>{" "}
-          to <strong className="font-medium text-foreground">Read</strong>.
-          ctxpipe refuses a token with more permissions.
-        </li>
-        <li>
-          Save the integration, then copy the token and the client secret.
-          Sentry shows them for a short time only.
-        </li>
-      </SetupInstructions>
+      {reconnect ? (
+        <SetupInstructions>
+          <li>
+            In Sentry, open{" "}
+            <ExternalLink href="https://sentry.io/orgredirect/organizations/:orgslug/settings/developer-settings/">
+              Custom Integrations
+            </ExternalLink>{" "}
+            in the organization settings, then open the internal integration of
+            ctxpipe.
+          </li>
+          <li>
+            Create a new token and copy it. Sentry shows it for a short time
+            only.
+          </li>
+        </SetupInstructions>
+      ) : (
+        <SetupInstructions>
+          <li>
+            In Sentry, open{" "}
+            <ExternalLink href="https://sentry.io/orgredirect/organizations/:orgslug/settings/developer-settings/">
+              Custom Integrations
+            </ExternalLink>{" "}
+            in the organization settings, and create an{" "}
+            <strong className="font-medium text-foreground">
+              internal integration
+            </strong>
+            . Leave the webhook fields empty for now.
+          </li>
+          <li>
+            <strong className="font-medium text-foreground">Permissions</strong>
+            : set{" "}
+            <strong className="font-medium text-foreground">Project</strong>,{" "}
+            <strong className="font-medium text-foreground">
+              Issue & Event
+            </strong>{" "}
+            and{" "}
+            <strong className="font-medium text-foreground">
+              Organization
+            </strong>{" "}
+            to <strong className="font-medium text-foreground">Read</strong>.
+            ctxpipe refuses a token with more permissions.
+          </li>
+          <li>
+            Save the integration, then copy the token and the client secret.
+            Sentry shows them for a short time only.
+          </li>
+        </SetupInstructions>
+      )}
       <TextField
         label="Organization slug"
         description="The name in your Sentry URL, for example acme in acme.sentry.io."
         value={organizationSlug}
         onChange={setOrganizationSlug}
-        isReadOnly={Boolean(props.connectionId)}
+        isReadOnly={reconnect}
         autoComplete="off"
       />
       <TextField
@@ -248,7 +274,12 @@ function ConnectStep(props: {
         autoComplete="off"
       />
       <TextField
-        label="Client secret"
+        label={reconnect ? "Client secret (optional)" : "Client secret"}
+        description={
+          reconnect
+            ? "Leave it empty to keep the saved secret. Paste it only if you changed it in Sentry."
+            : undefined
+        }
         type="password"
         value={clientSecret}
         onChange={setClientSecret}
@@ -261,7 +292,9 @@ function ConnectStep(props: {
         variant="primary"
         className="rounded-md"
         isDisabled={
-          !organizationSlug.trim() || !apiToken.trim() || !clientSecret.trim()
+          !organizationSlug.trim() ||
+          !apiToken.trim() ||
+          (!reconnect && !clientSecret.trim())
         }
         isPending={connect.isPending}
         onPress={() => connect.mutate()}

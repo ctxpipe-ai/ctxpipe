@@ -90,7 +90,8 @@ export async function saveSentryConnection(input: {
   organizationSlug: string
   apiHost: SentryApiHost
   apiToken: string
-  clientSecret: string
+  /** Without it, a reconnect keeps the saved secret. */
+  clientSecret?: string
 }): Promise<
   { ok: true; connectionId: string } | { ok: false; status: 404 | 409 }
 > {
@@ -98,9 +99,16 @@ export async function saveSentryConnection(input: {
     organizationSlug: input.organizationSlug,
     apiHost: input.apiHost,
     apiTokenEnc: encryptConnectionSecret(input.apiToken, input.env),
-    clientSecretEnc: encryptConnectionSecret(input.clientSecret, input.env),
+    ...(input.clientSecret
+      ? {
+          clientSecretEnc: encryptConnectionSecret(
+            input.clientSecret,
+            input.env,
+          ),
+        }
+      : {}),
     status: "installed",
-  } satisfies SentryConnectionConfigStored
+  } satisfies Partial<SentryConnectionConfigStored>
   const row = await withOrgDbContext(input.orgId, async (db) => {
     if (!input.connectionId) {
       const [inserted] = await db

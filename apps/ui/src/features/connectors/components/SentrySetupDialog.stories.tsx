@@ -273,7 +273,8 @@ export const Reconnect = meta.story({
     )
     // The organization of a connection does not change on a reconnect.
     await expect(body.getByLabelText("Organization slug")).toHaveValue("acme")
-    await typeCredentials(body, "token-new")
+    // Without a client secret, ctxpipe keeps the saved one.
+    await userEvent.type(body.getByLabelText("Token"), "token-new")
     await userEvent.click(body.getByRole("button", { name: "Connect Sentry" }))
     await waitFor(() =>
       expect(calls).toEqual([
@@ -282,7 +283,6 @@ export const Reconnect = meta.story({
           body: {
             organizationSlug: "acme",
             apiToken: "token-new",
-            clientSecret: "secret-fixture",
             connectionId,
           },
         },

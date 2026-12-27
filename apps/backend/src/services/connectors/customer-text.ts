@@ -227,45 +227,52 @@ function withoutCredentialParameters(text: string, to: Output): string {
 }
 
 /** The headers whose full value is a credential. */
-const credentialHeader = /(?:proxy-)?authorization|(?:set-)?cookie/.source
+const credentialHeader = /(?:(?:proxy-)?authorization|(?:set-)?cookie)/.source
 
-/**
- * The names of a credential in a header or an object key (`X-API-Key: …`). A
- * bare `token` or `secret` counts only in quotes: "Unexpected token: x" stays.
- */
+/** The names of a credential in a header or an object key (`X-API-Key: …`). */
 const credentialKey =
-  /[\w.-]*(?:api[-_]?key|(?:client|secret|private)[-_]?key|password|passwd)|[\w.-]+(?:token|secret)/
+  /[\w.-]*(?:api[-_]?key|(?:access|client|private|secret)[-_]?(?:access[-_]?)?key|password|passwd)|[\w.-]+(?:token|secret)/
     .source
 
+/** These names count only with quotes: "Unexpected token: x" stays. */
+const quotedCredentialKey = "token|secret|signature|pwd|sig|auth"
+
 /**
- * Text without the credentials of HTTP headers and JSON keys: the full value
- * of `Authorization` and `Cookie`, the value of a key such as `X-API-Key` or
- * `"token"`, and `Bearer <value>` anywhere. A value in quotes ends at the
- * closing quote, a list ends at `]`, and the value of a header ends with the
- * line. After a bare `Bearer`, a value has 16 characters or more, or a digit,
- * so "bearer token" stays.
+ * Text without the credentials of HTTP headers and object keys, as JSON, YAML,
+ * or an inspected object writes them: the full value of `Authorization` and
+ * `Cookie`, the value of a key such as `X-API-Key` or `"token"`, and `Bearer
+ * <value>` anywhere. A value in quotes ends at the same quote, a list ends at
+ * `]`, and the value of a header ends with the line. After a bare `Bearer`, a
+ * value has 16 characters or more, or a digit, so "bearer token" stays.
  */
 function withoutHeaderCredentials(text: string, to: Output): string {
   const start = String.raw`(?<![\w.-])`
-  const quoted = `(${credentialHeader}|${credentialKey}|token|secret|signature|pwd|sig|auth)`
-  const colon = String.raw`(\\*["']\s*[:=]\s*`
-  const value = String.raw`[^\s"',;&#${to.stop}]`
+  const names = `(?:${credentialHeader}|${credentialKey}`
+  const colon = String.raw`\s*[:=]\s*`
+  const inQuotes = String.raw`${names})\\*["']${colon}|(?:${quotedCredentialKey})\\*["']${colon}`
+  const beforeQuote = String.raw`${names}|${quotedCredentialKey})\\*["']?${colon}`
+  const line = String.raw`\r\n${to.stop}`
+  const word = String.raw`[^\s"',;&#${to.stop}]`
   const patterns = [
-    String.raw`${start}${quoted}${colon}\[)([^\]\r\n${to.stop}]+)`,
-    String.raw`${start}${quoted}${colon}(?:\\*["'])?)([^"'\r\n[{${to.stop}][^"'\r\n${to.stop}]*)`,
-    String.raw`${start}(${credentialHeader})(\s*:\s*)([^\s${to.stop}][^\r\n${to.stop}]*)`,
-    String.raw`${start}(${credentialKey})(\s*:\s*)(${value}+)`,
-    String.raw`\b(bearer)(\s+)(${value}{16,}|(?=\S*\d)${value}+)`,
+    String.raw`${start}((?:${inQuotes})\[)([^\]${line}]+)`,
+    String.raw`${start}(${beforeQuote}")((?:\\.|[^"\\${line}])+)`,
+    String.raw`${start}(${beforeQuote}')((?:\\.|[^'\\${line}])+)`,
+    // A quote with a backslash (JSON in a JSON string) ends at the next one.
+    String.raw`${start}(${beforeQuote}\\+["'])((?:[^\\${line}]|\\(?!\\*["']))+)`,
+    String.raw`${start}(${inQuotes})((?!\[|\{)${word}+)`,
+    String.raw`${start}(${credentialHeader}\s*:\s*)([^\s"'\[${to.stop}][^${line}]*)`,
+    String.raw`${start}((?:${credentialKey})\s*:\s*)(${word}+)`,
+    String.raw`\b(bearer\s+)(${word}{16,}|(?=\S*\d)${word}+)`,
   ]
   return patterns.reduce(
     (rest, pattern) =>
       rest.replace(
         new RegExp(pattern, "gi"),
-        (match, name: string, separator: string, secret: string) =>
+        (match, before: string, secret: string) =>
           // The marker of an earlier pattern stays as it is.
           secret.startsWith(to.mark("removed"))
             ? match
-            : `${name}${separator}${to.mark("removed")}${escapeAt(secret, secret.length)}`,
+            : `${before}${to.mark("removed")}${escapeAt(secret, secret.length)}`,
       ),
     text,
   )
@@ -507,7 +514,7 @@ export type ArticlePolicy = "credential-links" | "queries" | "full"
  * The redaction, in the order that the security rule needs: URLs first, so
  * that a userinfo is not an address; then each userinfo that the URL pass
  * kept (in a URL inside another URL, or with no scheme); then credential
- * parameters outside a URL and header credentials; then addresses and phone
+ * header credentials and parameters outside a URL; then addresses and phone
  * numbers.
  */
 function redacted(text: string, policy: ArticlePolicy, to: Output): string {
@@ -517,8 +524,9 @@ function redacted(text: string, policy: ArticlePolicy, to: Output): string {
       : withoutUrlQueries(text, to),
     to,
   )
-  const safe = withoutHeaderCredentials(
-    withoutCredentialParameters(linked, to),
+  // Quoted values first: a parameter value ends at a space.
+  const safe = withoutCredentialParameters(
+    withoutHeaderCredentials(linked, to),
     to,
   )
   return policy === "full"

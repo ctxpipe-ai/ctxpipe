@@ -440,6 +440,15 @@ describe("Sentry source adapter (Postgres + msw)", () => {
       status: "out_of_access",
       detail: expect.stringMatching(/Reconnect Sentry/),
     })
+    // The row stays `ok`, so a sync after the reconnect selects it.
+    expect(
+      await sentrySourceAdapter.checkAccess?.({
+        orgId: seed.orgId,
+        connectionId: connection,
+        scope: { projects: ["web-app"] },
+        env,
+      }),
+    ).toBeNull()
     // A later sync does not call Sentry with the refused token.
     sentry.reads.length = 0
     await sync(connection)

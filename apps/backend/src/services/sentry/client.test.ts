@@ -213,6 +213,17 @@ describe("listSentryIssues", () => {
     expect(requests).toHaveLength(7)
   })
 
+  it("throws when a next page has no cursor", async () => {
+    server.use(
+      http.get(issuesUrl, () =>
+        HttpResponse.json([issue(1)], {
+          headers: { Link: `<${API}/x/>; rel="next"; results="true"` },
+        }),
+      ),
+    )
+    await expect(read()).rejects.toThrow("without a cursor")
+  })
+
   it("throws when the pages do not end and hold few issues", async () => {
     server.use(
       http.get(issuesUrl, ({ request }) => {

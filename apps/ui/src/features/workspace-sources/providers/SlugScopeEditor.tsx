@@ -139,8 +139,10 @@ export function SlugScopeEditor<Key extends string>({
           The organization has more {noun}s than this list shows.
         </p>
       ) : null}
-      {/* A failed load shows its error alone: the user cannot select now. */}
-      {selected.length === 0 && !query.isError ? (
+      {/* After a failed load, or with no item, the user cannot select now. */}
+      {selected.length === 0 &&
+      !query.isError &&
+      query.data?.items.length !== 0 ? (
         <p className="type-body text-muted-foreground">
           Select at least one {noun}.
         </p>

@@ -1,7 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../../app/env.js"
-import { requestConnectionSourcesSync } from "../../domain/workspace-sources/enqueue.js"
+import { enqueueConnectionSourcesSync } from "../../domain/workspace-sources/enqueue.js"
 import {
   deleteSentryConnection,
   getSentryConnection,
@@ -56,7 +56,10 @@ const connectRoute = createRoute({
               .regex(
                 /^[!-~]+$/,
                 "Paste the client secret again, with no spaces",
-              ),
+              )
+              // Sentry hides the secret soon after it makes the integration, so
+              // a reconnect without one keeps the saved secret.
+              .optional(),
             /** Set to replace the credentials of this connection (a reconnect). */
             connectionId: z.string().min(1).optional(),
           }),
@@ -159,6 +162,8 @@ export const sentryConnectorRoutes = new OpenAPIHono<AppEnv>()
       const orgId = c.get("orgId")
       if (!orgId) return c.json({ error: "Unauthorized" }, 401)
       const body = c.req.valid("json")
+      if (!body.connectionId && !body.clientSecret)
+        return c.json({ error: "Paste the client secret" }, 400)
       const access = await verifySentryAccess(body).catch(unavailable)
       if (!access) return c.json({ error: UNAVAILABLE_MESSAGE }, 502)
       if (!access.ok) return c.json({ error: access.error }, 400)
@@ -174,10 +179,11 @@ export const sentryConnectorRoutes = new OpenAPIHono<AppEnv>()
       if (saved.ok) {
         // The files are old after a revoke, so a reconnect syncs the sources.
         if (body.connectionId)
-          await requestConnectionSourcesSync({
+          await enqueueConnectionSourcesSync({
             orgId,
             connectionId: saved.connectionId,
-            now: new Date(),
+            provider: "sentry",
+            manual: true,
           })
         return c.json({ connectionId: saved.connectionId }, 200)
       }

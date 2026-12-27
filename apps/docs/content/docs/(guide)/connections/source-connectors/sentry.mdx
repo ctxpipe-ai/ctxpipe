@@ -91,6 +91,13 @@ and the client secret of an integration.
 ctxpipe works with Sentry organizations on `sentry.io`, in the United States and
 in the European Union. It does not work with a self-hosted Sentry.
 
+## Replace the token
+
+When Sentry does not accept the token any more, the card shows **Needs
+reconnect**, and the files stay. Create a new token in the internal integration,
+choose **Reconnect Sentry**, and paste it. Leave the client secret empty to keep
+the saved one. ctxpipe then syncs at once.
+
 ## Source file
 
 The scope is in `sources/sentry/<name>.md` in each Workspace. One source holds at

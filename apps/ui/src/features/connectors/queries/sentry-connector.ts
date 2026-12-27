@@ -40,7 +40,7 @@ export async function connectSentry(
   body: {
     organizationSlug: string
     apiToken: string
-    clientSecret: string
+    clientSecret?: string
     connectionId?: string
   },
 ) {
