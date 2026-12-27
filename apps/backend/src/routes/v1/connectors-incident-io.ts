@@ -1,4 +1,4 @@
-import { createRoute, type Hook, OpenAPIHono, z } from "@hono/zod-openapi"
+import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../../app/env.js"
 import { formatUnknownError } from "../../db/transientDbRetry.js"
@@ -156,18 +156,9 @@ const deleteRoute = createRoute({
 })
 
 /** A readable reason for the setup form, without the text that failed. */
-const readableInputError: Hook<
-  unknown,
-  AppEnv,
-  string,
-  Response | undefined
-> = (result, c) =>
-  result.success
-    ? undefined
-    : c.json(
-        { error: result.error.issues[0]?.message ?? "Check the input" },
-        400,
-      )
+const inputError = (error: z.ZodError) => ({
+  error: error.issues[0]?.message ?? "Check the input",
+})
 
 /**
  * Org-admin routes of the incident.io connector (ADR-088). The connection
@@ -216,7 +207,8 @@ export const incidentIoConnectorRoutes = new OpenAPIHono<AppEnv>()
         )
       return c.json({ connectionId: saved.connectionId }, 200)
     },
-    readableInputError,
+    (result, c) =>
+      result.success ? undefined : c.json(inputError(result.error), 400),
   )
   .openapi(statusRoute, async (c) => {
     const orgId = c.get("orgId")
@@ -253,7 +245,8 @@ export const incidentIoConnectorRoutes = new OpenAPIHono<AppEnv>()
         ? c.body(null, 204)
         : c.json({ error: UNKNOWN_CONNECTION }, 404)
     },
-    readableInputError,
+    (result, c) =>
+      result.success ? undefined : c.json(inputError(result.error), 400),
   )
   .openapi(severitiesRoute, async (c) => {
     const orgId = c.get("orgId")
