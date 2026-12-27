@@ -28,6 +28,7 @@ type OrgConnectionListItem = {
 const DISPLAY_NAME_KEYS: Record<ConnectionType, readonly string[]> = {
   github: ["accountSlug"],
   forge: ["confluenceSiteHost"],
+  jira: ["siteHost"],
   slack: ["teamName"],
   linear: ["workspaceName"],
   notion: ["workspaceName"],

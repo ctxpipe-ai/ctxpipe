@@ -21,6 +21,7 @@ export const CONNECTION_TYPE_LINEAR = "linear" as const
 export const CONNECTION_TYPE_NOTION = "notion" as const
 export const CONNECTION_TYPE_PAGERDUTY = "pagerduty" as const
 export const CONNECTION_TYPE_BUILDKITE = "buildkite" as const
+export const CONNECTION_TYPE_JIRA = "jira" as const
 export const CONNECTION_TYPE_PLAIN = "plain" as const
 
 export type { ConnectionType }

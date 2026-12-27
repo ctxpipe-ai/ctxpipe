@@ -44,8 +44,11 @@ export function directoryValuesFromConnection(row: {
       row.type === "notion" ? nonemptyText(config.workspaceId) : null,
     notionBotId: row.type === "notion" ? nonemptyText(config.botId) : null,
     forgeCloudId: row.type === "forge" ? nonemptyText(config.cloudId) : null,
+    // A Jira connection is also a Forge install. The type tells them apart.
     forgeInstallationId:
-      row.type === "forge" ? nonemptyText(config.installationId) : null,
+      row.type === "forge" || row.type === "jira"
+        ? nonemptyText(config.installationId)
+        : null,
     updatedAt: new Date(),
   }
 }

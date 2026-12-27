@@ -55,8 +55,9 @@ export const jiraSourceScopeSchema = z
 export type JiraSourceScope = z.infer<typeof jiraSourceScopeSchema>
 
 /** The Jira source scope: projects, and the custom fields to show. */
-export const jiraSourceScope: SourceScopeDefinition<JiraSourceScope> = {
+export const jiraSourceScope: SourceScopeDefinition<JiraSourceScope, "jira"> = {
   connectionType: "jira",
+  syncsContent: true,
   label: "Jira",
   schema: jiraSourceScopeSchema,
   summarize: ({ projects }) =>
