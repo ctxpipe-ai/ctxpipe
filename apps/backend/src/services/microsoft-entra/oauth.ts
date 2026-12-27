@@ -6,7 +6,6 @@ import type { MicrosoftConnectionType } from "../../models/microsoft-connector.j
 import { readBoundedJson } from "../connectors/bounded-json.js"
 import { pkceCookie, pkceVerifierFromHeader } from "../connectors/oauth/pkce.js"
 import { connectorOAuthState } from "../connectors/oauth/state.js"
-import { TOKEN_REQUEST_MAX_MS } from "../connectors/oauth/token-request.js"
 
 /*
  * The sign-in with Microsoft Entra ID (ADR-089), with the authorization code
@@ -151,7 +150,7 @@ async function requestTokens(
     method: "POST",
     // A redirect must not take the client secret to another host.
     redirect: "error",
-    signal: AbortSignal.timeout(TOKEN_REQUEST_MAX_MS),
+    signal: AbortSignal.timeout(30_000),
     body: new URLSearchParams({
       ...body,
       scope: scopeOf(provider),
