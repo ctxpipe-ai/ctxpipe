@@ -423,7 +423,10 @@ export function textReferences(prose: string, path: string): TextReference[] {
  * too. The keys that only the front matter names have none.
  */
 export function textsOfKey(key: string, path: string): string[] {
-  if (key.startsWith(REPOSITORY_KEY_PREFIX) || key.startsWith(ENTITY_ID_KEY_PREFIX))
+  if (
+    key.startsWith(REPOSITORY_KEY_PREFIX) ||
+    key.startsWith(ENTITY_ID_KEY_PREFIX)
+  )
     return []
   const [, repository, number] = /^ghn:(.*)#(\d+)$/.exec(key) ?? []
   if (repository && number)

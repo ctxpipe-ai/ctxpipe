@@ -14,6 +14,7 @@ import { atlassianOauthCallbackRoutes } from "./atlassian-oauth-callback.js"
 import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
+import { datadogConnectorRoutes } from "./connectors-datadog.js"
 import {
   linearConnectorRoutes,
   linearOauthCallbackRoutes,
@@ -28,7 +29,6 @@ import {
   pagerdutyConnectorRoutes,
   pagerdutyOauthCallbackRoutes,
 } from "./connectors-pagerduty.js"
-import { datadogConnectorRoutes } from "./connectors-datadog.js"
 import { plainConnectorRoutes } from "./connectors-plain.js"
 import {
   slackConnectorRoutes,

@@ -86,11 +86,9 @@ type Origin = { site: DatadogSite; datadogOrgId: string }
  * compares names with no case, so the segment is in lowercase.
  */
 function segment(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/^\.|[^a-z0-9._-]/gu, (char) => {
-      return `~${char.codePointAt(0)?.toString(16)}`
-    })
+  return name.toLowerCase().replace(/^\.|[^a-z0-9._-]/gu, (char) => {
+    return `~${char.codePointAt(0)?.toString(16)}`
+  })
 }
 
 /**
@@ -177,7 +175,9 @@ function link(label: string, url: string): string {
 function repositoryUrl(remote: string): string | null {
   return (
     githubRepositoryUrl(remote) ??
-    webUrl(remote.trim())?.replace(/\/+$/, "").replace(/\.git$/, "") ??
+    webUrl(remote.trim())
+      ?.replace(/\/+$/, "")
+      .replace(/\.git$/, "") ??
     null
   )
 }
@@ -250,7 +250,9 @@ function serviceFile(
   service: DatadogService,
 ): GitFileChange {
   // An owner can be a person. Their address is not a team.
-  const owners = service.owners.filter((owner) => withoutEmails(owner) === owner)
+  const owners = service.owners.filter(
+    (owner) => withoutEmails(owner) === owner,
+  )
   const links = service.links.toSorted((a, b) => a.url.localeCompare(b.url))
   // A repository is a code location, or a link of the type `repo`.
   const code = [
@@ -301,7 +303,11 @@ function serviceFile(
             [
               `[${line(repository)}](${repository})`,
               ...(paths.length
-                ? [paths.map((item) => `\`${item.replace(/`/g, "")}\``).join(", ")]
+                ? [
+                    paths
+                      .map((item) => `\`${item.replace(/`/g, "")}\``)
+                      .join(", "),
+                  ]
                 : []),
             ].join(": "),
           ),
@@ -368,7 +374,10 @@ function monitorFile(
             ? null
             : `after ${monitor.noDataMinutes} minutes`,
         ],
-        ["On missing data", monitor.onMissingData && line(monitor.onMissingData)],
+        [
+          "On missing data",
+          monitor.onMissingData && line(monitor.onMissingData),
+        ],
         [
           "Notifies again",
           monitor.renotifyMinutes
@@ -387,7 +396,9 @@ function monitorFile(
       ),
       section(
         "Runbooks",
-        list(monitor.runbooks.map((item) => link(item.name || item.url, item.url))),
+        list(
+          monitor.runbooks.map((item) => link(item.name || item.url, item.url)),
+        ),
       ),
       section("Message", markdown(monitor.message ?? "")),
       section("Escalation message", markdown(monitor.escalationMessage ?? "")),

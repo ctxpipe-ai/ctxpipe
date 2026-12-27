@@ -37,7 +37,10 @@ const RECONNECT_DETAIL =
   "Datadog does not accept the access token of this connection any more. Reconnect Datadog on the Connectors page."
 
 type Item = SourceItem &
-  ({ kind: "team" | "service"; name: string } | { kind: "notebook"; id: number })
+  (
+    | { kind: "team" | "service"; name: string }
+    | { kind: "notebook"; id: number }
+  )
 
 /** One item for each folder: two scopes can name a team in another case. */
 function items(scopes: readonly DatadogSourceScope[]): Item[] {

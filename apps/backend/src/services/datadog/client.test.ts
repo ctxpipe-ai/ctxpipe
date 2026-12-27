@@ -19,7 +19,8 @@ import {
 const API = "https://api.us5.datadoghq.com"
 const TOKEN = "ddsat_fixture_token"
 const access: DatadogAccess = { site: "us5.datadoghq.com", accessToken: TOKEN }
-const forbidden = () => HttpResponse.json({ errors: ["Forbidden"] }, { status: 403 })
+const forbidden = () =>
+  HttpResponse.json({ errors: ["Forbidden"] }, { status: 403 })
 
 const server = useMswServer(
   http.get(`${API}/api/v2/validate_keys`, () =>
@@ -352,7 +353,11 @@ describe("verifyDatadogAccess", () => {
         relationships: { org: { data: { id: "org-1", type: "orgs" } } },
       },
       included: [
-        { id: "org-1", type: "orgs", attributes: { name: "Acme Observability" } },
+        {
+          id: "org-1",
+          type: "orgs",
+          attributes: { name: "Acme Observability" },
+        },
       ],
     }),
   )

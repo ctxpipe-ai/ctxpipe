@@ -149,12 +149,7 @@ async function read<T>(
   input: Read<T>,
 ): Promise<T | "not_found"> {
   const maxWaitMs = input.maxWaitMs ?? Number.POSITIVE_INFINITY
-  const response = await send(
-    access,
-    input.path,
-    input.search ?? {},
-    maxWaitMs,
-  )
+  const response = await send(access, input.path, input.search ?? {}, maxWaitMs)
   if (response.ok) return parseBody(response, input.schema, input.what)
   response.body?.cancel().catch(() => {})
   if (response.status === 404) return "not_found"
@@ -163,7 +158,9 @@ async function read<T>(
       throw new DatadogForbiddenError(input.scope)
     throw new DatadogUnauthorizedError()
   }
-  throw new Error(`The Datadog read of ${input.what} failed (${response.status})`)
+  throw new Error(
+    `The Datadog read of ${input.what} failed (${response.status})`,
+  )
 }
 
 type Page<T> = {
@@ -238,9 +235,7 @@ const entitySchema = z.object({
   metadata: z
     .object({
       additionalOwners: list(z.object({ name: z.string() })),
-      links: list(
-        z.object({ name: text, type: text, url: z.string() }),
-      ),
+      links: list(z.object({ name: text, type: text, url: z.string() })),
       contacts: list(z.object({ name: text, type: text, contact: z.string() })),
     })
     .nullish(),
@@ -400,29 +395,27 @@ const monitorSchema = z
       })
       .nullish(),
   })
-  .transform(
-    (monitor): DatadogMonitor => ({
-      id: String(monitor.id),
-      name: monitor.name,
-      type: monitor.type,
-      query: monitor.query,
-      message: monitor.message,
-      escalationMessage: monitor.options?.escalation_message ?? null,
-      tags: monitor.tags,
-      priority: monitor.priority,
-      draft: monitor.draft_status === "draft",
-      thresholds: Object.entries(monitor.options?.thresholds ?? {}).flatMap(
-        ([name, value]) => (value === null ? [] : [{ name, value }]),
-      ),
-      noDataMinutes: monitor.options?.notify_no_data
-        ? monitor.options.no_data_timeframe
-        : null,
-      onMissingData: monitor.options?.on_missing_data ?? null,
-      renotifyMinutes: monitor.options?.renotify_interval ?? null,
-      runbooks: monitor.assets,
-      createdAt: monitor.created,
-    }),
-  )
+  .transform((monitor): DatadogMonitor => ({
+    id: String(monitor.id),
+    name: monitor.name,
+    type: monitor.type,
+    query: monitor.query,
+    message: monitor.message,
+    escalationMessage: monitor.options?.escalation_message ?? null,
+    tags: monitor.tags,
+    priority: monitor.priority,
+    draft: monitor.draft_status === "draft",
+    thresholds: Object.entries(monitor.options?.thresholds ?? {}).flatMap(
+      ([name, value]) => (value === null ? [] : [{ name, value }]),
+    ),
+    noDataMinutes: monitor.options?.notify_no_data
+      ? monitor.options.no_data_timeframe
+      : null,
+    onMissingData: monitor.options?.on_missing_data ?? null,
+    renotifyMinutes: monitor.options?.renotify_interval ?? null,
+    runbooks: monitor.assets,
+    createdAt: monitor.created,
+  }))
 
 /**
  * The monitors with one tag, for example `service:web`. Datadog gives no
@@ -598,15 +591,13 @@ const notebookSchema = z
       }),
     }),
   })
-  .transform(
-    ({ data: { attributes } }): Omit<DatadogNotebook, "id"> => ({
-      name: attributes.name,
-      type: attributes.metadata?.type ?? null,
-      cells: attributes.cells.map((cell) => cell.attributes.definition),
-      createdAt: attributes.created,
-      updatedAt: attributes.modified,
-    }),
-  )
+  .transform(({ data: { attributes } }): Omit<DatadogNotebook, "id"> => ({
+    name: attributes.name,
+    type: attributes.metadata?.type ?? null,
+    cells: attributes.cells.map((cell) => cell.attributes.definition),
+    createdAt: attributes.created,
+    updatedAt: attributes.modified,
+  }))
 
 /**
  * One notebook with its cells, or `not_found`. The v2 read of a notebook is
@@ -701,9 +692,8 @@ export async function verifyDatadogAccess(
         ok: false,
         error: `The access token cannot read all the content. Give the token, and the role of its owner, these permissions: ${missing.join(", ")}.`,
       }
-    const name = included.find(
-      (item) => item.type === "orgs" && item.id === id,
-    )?.attributes?.name
+    const name = included.find((item) => item.type === "orgs" && item.id === id)
+      ?.attributes?.name
     return { ok: true, organization: { id, name: name?.trim() || id } }
   } catch (error) {
     if (error instanceof DatadogRateLimitedError)

@@ -444,3 +444,77 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
     ).toEqual([])
   })
 })
+
+describe("Datadog items (ADR-087)", () => {
+  const file = (fields: Record<string, unknown>) =>
+    `---\n${stringify({ source: "datadog", datadog_org: "org-1", ...fields })}---\n# Item\n`
+
+  it("links a service to its owner team, its repository, and the package of its code path", () => {
+    const service = referencesOf(
+      "datadog/services/checkout/service.md",
+      file({
+        type: "service",
+        service: "checkout",
+        teams: ["payments"],
+        code_locations: [
+          {
+            repository: "https://github.com/Acme/Shop",
+            paths: ["services/checkout/**", "**"],
+          },
+        ],
+      }),
+    )
+    expect(service.keys).toEqual(["ent:datadog:org-1:service:checkout"])
+    expect(service.links.map(({ key, predicate }) => [key, predicate])).toEqual(
+      [
+        ["ent:datadog:org-1:team:payments", "LINKS_TO"],
+        [`changed:${SHOP}`, "LINKS_TO"],
+        [`changed:${SHOP}#services/checkout`, "LINKS_TO"],
+      ],
+    )
+    // The Repository unit of that source states the same key.
+    expect(
+      referencesOf(
+        "knowledge/repositories/shop.md",
+        `---\n${stringify({ kind: "Repository", name: "shop", sources: [SHOP_SOURCE_PATH] })}---\n`,
+      ).keys,
+    ).toContain(`changed:${SHOP}`)
+    expect(
+      referencesOf(
+        "datadog/teams/payments/team.md",
+        file({ type: "team", team: "payments" }),
+      ).keys,
+    ).toEqual(["ent:datadog:org-1:team:payments"])
+  })
+
+  it("links a monitor to its service and team, and an SLO to its monitors", () => {
+    const keysOf = (path: string, fields: Record<string, unknown>) =>
+      referencesOf(path, file(fields)).links.map(({ key }) => key)
+    expect(
+      keysOf("datadog/teams/payments/monitors/7.md", {
+        type: "monitor",
+        monitor_id: "7",
+        services: ["checkout"],
+        teams: ["payments"],
+      }),
+    ).toEqual([
+      "ent:datadog:org-1:team:payments",
+      "ent:datadog:org-1:service:checkout",
+    ])
+    expect(
+      keysOf("datadog/teams/payments/slos/a.md", {
+        type: "slo",
+        slo_id: "a",
+        monitors: ["7"],
+      }),
+    ).toEqual(["ent:datadog:org-1:monitor:7"])
+  })
+
+  it("makes no Datadog key from a file of another folder", () => {
+    const { keys, links } = referencesOf(
+      "docs/checkout.md",
+      file({ type: "service", service: "checkout", teams: ["payments"] }),
+    )
+    expect([...keys, ...links]).toEqual([])
+  })
+})

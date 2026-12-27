@@ -29,7 +29,11 @@ const service = (overrides: Partial<DatadogService> = {}): DatadogService => ({
   dependsOn: ["service:ledger"],
   componentOf: [],
   links: [
-    { name: "Runbook", type: "runbook", url: "https://wiki.example.com/x?id=3" },
+    {
+      name: "Runbook",
+      type: "runbook",
+      url: "https://wiki.example.com/x?id=3",
+    },
     { name: "Source", type: "repo", url: "https://github.com/acme/shop" },
   ],
   contacts: [
@@ -135,7 +139,9 @@ describe("Datadog files", () => {
       ],
       tags: ["env:prod"],
     })
-    expect(content).toContain("- runbook: [Runbook](https://wiki.example.com/x?id=3)")
+    expect(content).toContain(
+      "- runbook: [Runbook](https://wiki.example.com/x?id=3)",
+    )
     expect(content).toContain(
       "- slack: [Payments channel](https://acme.slack.com/archives/C1)",
     )
@@ -166,9 +172,7 @@ describe("Datadog files", () => {
     // A long number in a query or a threshold is not a phone number.
     expect(content).toContain("{service:checkout} > 1000000000")
     expect(content).toContain("- critical: 1000000000\n- warning: 500")
-    expect(content).toContain(
-      "[runbook](https://wiki.example.com/pages?id=9)",
-    )
+    expect(content).toContain("[runbook](https://wiki.example.com/pages?id=9)")
     expect(content).toContain("@slack-payments @pagerduty-Checkout")
     expect(content).toContain("{{#is_alert}}")
     expect(content).not.toContain("example.com\n")
@@ -230,7 +234,11 @@ describe("Datadog files", () => {
           owners: ["payments", address],
           tags: [`owner:${address}`],
           links: [
-            { name: address, type: "doc", url: `https://x.example/?u=${address}` },
+            {
+              name: address,
+              type: "doc",
+              url: `https://x.example/?u=${address}`,
+            },
           ],
           contacts: [{ name: null, type: "chat", contact: address }],
         }),
@@ -273,7 +281,8 @@ describe("Datadog files", () => {
       ],
     }).map((file) => file.path)
     expect(new Set(paths).size).toBe(4)
-    for (const path of paths) expect(path).toMatch(/^datadog\/teams\/payments\/(services\/)?[^/]+\.md$/)
+    for (const path of paths)
+      expect(path).toMatch(/^datadog\/teams\/payments\/(services\/)?[^/]+\.md$/)
   })
 
   it("says that the catalog has no definition of a selected service", () => {

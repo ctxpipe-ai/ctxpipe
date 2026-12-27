@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest"
 import { buildkitePipelineFiles } from "../../services/buildkite/converter.js"
 import { toConfluenceMarkdownFile } from "../../services/confluence/converter.js"
 import {
+  datadogNotebookFile,
+  datadogTeamFiles,
+} from "../../services/datadog/converter.js"
+import {
   type LinearIssueForMirror,
   renderLinearEntity,
   renderLinearIssue,
@@ -483,6 +487,99 @@ describe("Buildkite mirror units", () => {
     expect(unit(pipeline.path).kind).toBe("Pipeline")
     expect(unit(build.path).kind).toBe("Build")
     expect(edges).toContainEqual({ from: build.path, to: pipeline.path })
+  })
+})
+
+describe("Datadog mirror units", () => {
+  const origin = { site: "datadoghq.com", datadogOrgId: "org-1" } as const
+  const files = [
+    ...datadogTeamFiles("payments", {
+      origin,
+      services: [
+        {
+          id: "entity-1",
+          name: "checkout",
+          namespace: "default",
+          displayName: null,
+          description: null,
+          owners: ["payments"],
+          tags: [],
+          tier: null,
+          lifecycle: null,
+          type: null,
+          languages: [],
+          dependsOn: [],
+          componentOf: [],
+          links: [],
+          contacts: [],
+          onCall: [],
+          code: [],
+        },
+      ],
+      monitors: [
+        {
+          id: "7",
+          name: "Errors",
+          type: "query alert",
+          query: "avg(last_5m):avg:errors{*} > 5",
+          message: null,
+          escalationMessage: null,
+          tags: ["team:payments", "service:checkout"],
+          priority: null,
+          draft: false,
+          thresholds: [],
+          noDataMinutes: null,
+          onMissingData: null,
+          renotifyMinutes: null,
+          runbooks: [],
+          createdAt: null,
+        },
+      ],
+      slos: [
+        {
+          id: "slo1",
+          name: "Availability",
+          description: null,
+          type: "monitor",
+          tags: ["team:payments"],
+          groups: [],
+          monitorIds: ["7"],
+          targets: [],
+          indicator: [],
+          queries: [],
+          createdAt: null,
+          updatedAt: null,
+        },
+      ],
+    }),
+    datadogNotebookFile(origin, {
+      id: "42",
+      name: "Runbook",
+      type: null,
+      cells: [],
+      createdAt: null,
+      updatedAt: null,
+    }),
+  ]
+  const root = "datadog/teams/payments/"
+
+  it("gives each file its kind, and links the team, its services, and the monitors of an SLO", () => {
+    const { unit, edges } = hydrate(files)
+    expect(files.map(({ path }) => [path, unit(path).kind])).toEqual([
+      [`${root}team.md`, "Team"],
+      [`${root}services/checkout.md`, "Service"],
+      [`${root}monitors/7.md`, "Monitor"],
+      [`${root}slos/slo1.md`, "SLO"],
+      ["datadog/notebooks/42/notebook.md", "Notebook"],
+    ])
+    expect(edges).toContainEqual({
+      from: `${root}team.md`,
+      to: `${root}services/checkout.md`,
+    })
+    expect(edges).toContainEqual({
+      from: `${root}slos/slo1.md`,
+      to: `${root}monitors/7.md`,
+    })
   })
 })
 

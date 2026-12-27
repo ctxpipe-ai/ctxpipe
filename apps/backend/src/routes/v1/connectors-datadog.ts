@@ -195,7 +195,11 @@ export const datadogConnectorRoutes = new OpenAPIHono<AppEnv>({
     const orgId = c.get("orgId")
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
     const { connectionId } = c.req.valid("query")
-    const connection = await getDatadogConnection(orgId, connectionId, c.var.env)
+    const connection = await getDatadogConnection(
+      orgId,
+      connectionId,
+      c.var.env,
+    )
     if (!connection) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     try {
       return c.json(await listDatadogCatalog(connection), 200)
