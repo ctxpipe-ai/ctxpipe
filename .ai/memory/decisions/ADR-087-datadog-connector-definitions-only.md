@@ -17,7 +17,7 @@ Datadog facts that set the design (from its documentation, December 2026):
 
 ## Decision
 
-1. **Auth: a pasted access token and a site from a fixed list.** The site selects the host that gets the token, so there is no free URL. The list has US1, US3, US5, EU1, AP1, AP2, and UK1. A redirect is an error. At connect, ctxpipe checks the token and one read for each of the four scopes, names each scope that is missing, and saves the token encrypted. The setup asks for only the four scopes, but ctxpipe cannot refuse a token with more.
+1. **Auth: a pasted access token and a site from a fixed list.** The site selects the host that gets the token, so there is no free URL. The list has US1, US3, US5, EU1, AP1, AP2, and UK1. A redirect is an error. At connect, ctxpipe checks the token and one read for each of the four scopes, names each scope that is missing, and saves the token encrypted. The setup asks for only the four scopes. ctxpipe cannot refuse a token with more, because it cannot see them, and the setup says so.
 2. **A reconnect keeps the site and the Datadog organization.** Another organization gets `409`, because its files would replace the files of the first one. A reconnect checks the sources that are `out_of_access` again and queues a sync at once.
 3. **Scope:** a source selects team names, service names, or notebook ids. The caps are 20 teams, 50 services, and 50 notebooks. A list of one item has at most 2,000 entries.
 4. **One folder for each scope item:** `datadog/teams/<team>/`, `datadog/services/<service>/`, and `datadog/notebooks/<id>/`. The sources sync gives ownership by folder, so a flat `datadog/monitors/<id>.md`, which CTX-2293 proposed, cannot have two owners. A monitor that a team and a service share has a file in each folder.
@@ -27,6 +27,13 @@ Datadog facts that set the design (from its documentation, December 2026):
 8. **Text of people:** ctxpipe drops creators, editors, and email contacts. Monitor messages, descriptions, and notebook text lose email addresses. The shared `articleText` with the policy `"credential-links"` removes HTML, credentials, and links that are not https. The shared phone rule is not in use, because it also removes thresholds and account ids. An image becomes its alt text.
 9. **Graph:** the kinds are `Service`, `Team`, `Monitor`, `SLO`, and `Notebook`. A file has the key `ent:datadog:<organization>:<kind>:<id>`. A service links to its owner teams, and to the repository and the package of its code locations. A monitor links to its services and teams, and an SLO to its monitors. A key with no document is not a broken link: the scope does not have to hold the target. The projection version does not change, because no Workspace has a Datadog file yet.
 10. **No webhook.** The daily sync and **Sync now** update the files. Datadog documents no signature for its webhooks, and a definition changes rarely.
+
+## Differences from CTX-2293
+
+1. The paths have one folder for each scope item (decision 4), not one flat folder for each kind.
+2. The US government sites are not in the list of sites (decision 1).
+3. ctxpipe cannot refuse a token with more scopes (decision 1).
+4. The notebooks use version 1 of the API, because version 2 of the read is a preview.
 
 ## Alternatives not taken
 

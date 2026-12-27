@@ -57,6 +57,9 @@ On your own deployment, [check the operator requirements](/docs/self-hosting/dat
     - `slos_read`
     - `notebooks_read`
 
+    ctxpipe finds a missing scope, but it cannot see if the token has more
+    scopes. Check the list in Datadog before you continue.
+
     Copy the token. It starts with `ddsat_`. A
     [personal access token](https://docs.datadoghq.com/account_management/personal-access-tokens/)
     (`ddpat_`) also works, but it stops when that person leaves.

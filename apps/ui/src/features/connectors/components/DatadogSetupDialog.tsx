@@ -249,6 +249,10 @@ function ConnectStep(props: {
           .
         </li>
         <li>
+          Check the scopes in Datadog before you continue. ctxpipe finds a
+          missing scope, but it cannot see if the token has more scopes.
+        </li>
+        <li>
           Copy the token, and paste it here. When it expires, the connector card
           asks you to reconnect.
         </li>

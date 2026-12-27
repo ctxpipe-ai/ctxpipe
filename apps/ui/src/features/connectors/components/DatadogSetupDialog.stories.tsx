@@ -108,6 +108,9 @@ export const ConnectWithToken = meta.story({
       "notebooks_read",
     ])
       await expect(body.getByText(scope)).toBeVisible()
+    await expect(
+      body.getByText(/cannot see if the token has more scopes/),
+    ).toBeVisible()
     await userEvent.click(body.getByRole("button", { name: /Datadog site/ }))
     await userEvent.click(
       await body.findByRole("option", { name: "EU1 (datadoghq.eu)" }),
