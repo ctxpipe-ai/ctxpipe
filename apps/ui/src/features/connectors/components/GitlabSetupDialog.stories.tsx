@@ -150,14 +150,14 @@ export const AddWebhook = meta.story({
   },
   play: async ({ canvasElement }) => {
     const body = await stepHeading(canvasElement, "Add the GitLab webhook")
-    const save = body.getByRole("button", { name: "Save signing token" })
+    const save = () => body.getByRole("button", { name: "Save signing token" })
     await userEvent.type(body.getByLabelText("Signing token"), "whsec_fixture")
-    await expect(save).toBeDisabled()
+    await waitFor(() => expect(save()).toBeDisabled())
     await userEvent.type(
       body.getByLabelText("Project or group path"),
       "acme/platform",
     )
-    await expect(save).toBeEnabled()
+    await waitFor(() => expect(save()).toBeEnabled())
   },
 })
 
@@ -195,9 +195,9 @@ export const SkipWebhook = meta.story({
     await userEvent.click(
       await body.findByRole("checkbox", { name: docsWorkspace.displayName }),
     )
-    await expect(
-      await body.findByRole("checkbox", { name: "acme/web" }),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(body.getByRole("checkbox", { name: "acme/web" })).toBeVisible(),
+    )
   },
 })
 
