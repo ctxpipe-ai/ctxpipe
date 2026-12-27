@@ -8,7 +8,7 @@ GitHub is an ingest source **and** today’s rich write adapter (config PRs, `co
 
 An optional **pull-request scoped mirror** (ADR-031) binds a context repository on the same GitHub connection (`connections.config.prMirror`) and writes `github/config.yaml` plus `github/pulls/…` Markdown. That is a scoped-mirror job on the GitHub row, not a second connection type. Linear still treats GitHub PRs as references only. Connector warehouse prefixes are never instruction-extracted; hydrate reads each connector's Markdown into knowledge units (`domain/workspaces/mirror-units.ts`), and cross-tool references resolve through `domain/codeIngestion/referenceResolver.ts` (ADR-032, ADR-033).
 
-The doctrine is git. GitLab (ADR-085) is a read-only native git source: a pasted access token on the connection, and each repository is a plain git source (`sources/git/…`). `gitlabReadToken` gives the token to each reader. ctxpipe does not write to GitLab.
+The doctrine is git. GitLab (ADR-085) is a read-only native git source: a pasted access token on the connection, and each repository is a plain git source (`sources/git/…`). `gitlabReadToken` gives the token to each reader. ctxpipe does not write to GitLab. The same connection has a scoped mirror of merged merge requests, issues and epics on Workspace sources (`sources/gitlab/<name>.md`, files under `gitlab/`): one GraphQL page holds the items with their comments, and a webhook event reads one item.
 
 ## Scoped mirror — Linear, Notion, PagerDuty
 

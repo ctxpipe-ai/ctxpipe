@@ -8,6 +8,8 @@ export type GitlabConnectorStatus = Awaited<
 export const gitlabConnectorKeys = {
   status: (orgSlug: string, connectionId: string) =>
     ["gitlab-connector-status", orgSlug, connectionId] as const,
+  catalog: (orgSlug: string, connectionId: string) =>
+    ["gitlab-connector-catalog", orgSlug, connectionId] as const,
 }
 
 const gitlab = () => client[":orgSlug"].api.v1.connectors.gitlab
@@ -35,6 +37,20 @@ export async function connectGitlab(
 ) {
   const res = await gitlab().$post({ param: { orgSlug }, json: body })
   return readApiJson(res, { message: "Failed to connect GitLab" })
+}
+
+/** The full paths of the projects and groups that a source can select. */
+export async function fetchGitlabCatalog(
+  orgSlug: string,
+  connectionId: string,
+) {
+  const res = await gitlab().catalog.$get({
+    param: { orgSlug },
+    query: { connectionId },
+  })
+  return readApiJson(res, {
+    message: "Failed to load GitLab projects and groups",
+  })
 }
 
 /** Add the signing token of one webhook. The others stay. */

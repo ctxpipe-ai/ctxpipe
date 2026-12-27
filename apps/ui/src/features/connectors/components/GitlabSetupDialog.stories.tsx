@@ -2,11 +2,22 @@ import { HttpResponse, http } from "msw"
 import { useState } from "react"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
-import { gitlabStatusHandler, gitlabStoryStatus } from "@/mocks/gitlab-handlers"
+import {
+  gitlabCatalogHandler,
+  gitlabStatusHandler,
+  gitlabStoryStatus,
+} from "@/mocks/gitlab-handlers"
 import { signedInHandlers } from "@/mocks/handlers"
+import { workspaceListHandler } from "@/mocks/workspace-handlers"
+import {
+  connectionUsageHandler,
+  workspaceSourceAddHandlers,
+} from "@/mocks/workspace-sources-handlers"
+import { pendingWorkspaceUpgradesHandler } from "@/mocks/workspace-upgrades-handlers"
 
 import type { StoryRouteParams } from "../../../../.storybook/decorators/with-story-route"
 import preview from "../../../../.storybook/preview"
+import { docsWorkspace } from "../../workspaces/workspace-fixtures"
 import { GitlabSetupDialog } from "./GitlabSetupDialog"
 
 const orgSlug = "acme"
@@ -185,6 +196,59 @@ export const ReplaceToken = meta.story({
     await expect(
       body.queryByText(/GitLab does not accept the saved token/),
     ).toBeNull()
+  },
+})
+
+const addCalls: { method: string; path: string; body: unknown }[] = []
+
+/**
+ * GitLab setup dialog after Add merge requests and issues: the user selected a
+ * project and a group for a Workspace, and the pull request waits for a merge.
+ */
+export const AddToWorkspaces = meta.story({
+  name: "Add GitLab to Workspaces",
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      gitlabStatusHandler(() => gitlabStoryStatus({ webhookConfigured: true })),
+      gitlabCatalogHandler,
+      workspaceListHandler([docsWorkspace]),
+      connectionUsageHandler([]),
+      pendingWorkspaceUpgradesHandler({}),
+      ...workspaceSourceAddHandlers(addCalls),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    addCalls.length = 0
+    const body = await stepHeading(canvasElement, "Add repositories")
+    await userEvent.click(
+      body.getByRole("button", { name: "Add merge requests and issues" }),
+    )
+    await stepHeading(canvasElement, "Add GitLab to Workspaces")
+    await userEvent.click(
+      await body.findByRole("checkbox", { name: docsWorkspace.displayName }),
+    )
+    await userEvent.click(
+      await body.findByRole("checkbox", { name: "acme/web" }),
+    )
+    await userEvent.click(body.getByRole("checkbox", { name: "acme/platform" }))
+    await userEvent.click(
+      body.getByRole("button", { name: "Add to Workspaces" }),
+    )
+    await stepHeading(canvasElement, "Merge the pull request")
+    await expect(addCalls).toEqual([
+      {
+        method: "POST",
+        path: `/${orgSlug}/api/v1/workspaces/${docsWorkspace.slug}/sources`,
+        body: {
+          source: {
+            provider: "gitlab",
+            connectionId,
+            scope: { projects: ["acme/web"], groups: ["acme/platform"] },
+          },
+        },
+      },
+    ])
   },
 })
 

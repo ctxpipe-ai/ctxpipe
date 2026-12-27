@@ -421,7 +421,11 @@ const fileVersion = (blobSha: string, variant: string) =>
  * - the URL of the Workspace repository, because a blob URL of it in a link
  *   resolves to a Workspace path (`workspaceBlobPath`);
  * - the source repositories of the tree, because the `CHANGED` keys of a
- *   package file come from them.
+ *   package file come from them;
+ * - whether the tree has a GitLab source, because the keys of GitLab merge
+ *   requests, issues and epics came after version 19 (ADR-085). The commit
+ *   that adds the first one starts a full rebuild, and this value makes that
+ *   rebuild write the keys of the files that did not change.
  *
  * A full rebuild after lost rows also adds its `rebuildId` (ADR-067 decision
  * 8), so that it writes each file version again. Without it, the variant is
@@ -432,6 +436,7 @@ const fileVariant = (
   knowledge: {
     remoteUrl: string
     sourceRepositories: ReadonlyMap<string, string>
+    gitlabSource: boolean
   } | null,
   rebuildId: string | null,
 ) =>
@@ -442,6 +447,7 @@ const fileVariant = (
         knowledge && [
           knowledge.remoteUrl,
           [...knowledge.sourceRepositories].sort(),
+          ...(knowledge.gitlabSource ? ["gitlab"] : []),
         ],
         ...(rebuildId ? [rebuildId] : []),
       ]),
@@ -512,7 +518,13 @@ async function applyChangeSet(input: {
   const variants = {
     knowledge: fileVariant(
       input.projectionVersion,
-      { remoteUrl: input.remote.url, sourceRepositories },
+      {
+        remoteUrl: input.remote.url,
+        sourceRepositories,
+        gitlabSource: [...tree.keys()].some((path) =>
+          path.startsWith(`${SOURCES_FOLDER_PREFIX}gitlab/`),
+        ),
+      },
       input.rebuildId,
     ),
     other: fileVariant(input.projectionVersion, null, input.rebuildId),

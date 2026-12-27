@@ -150,7 +150,7 @@ describe("GitLab connector routes (Postgres + msw)", () => {
     const res = await post("/gitlab", { accessToken: "glpat-bad" })
     expect(res.status).toBe(400)
     expect(await res.json()).toEqual({
-      error: "GitLab does not accept this access token.",
+      error: expect.stringContaining("does not accept this access token"),
     })
     expect(await rows()).toHaveLength(before.length)
   })

@@ -1,28 +1,39 @@
 ---
 title: GitLab connector
-description: Connect gitlab.com with an access token, so that ctxpipe can read the private repositories that you link to a Workspace.
+description: Connect gitlab.com with an access token, so that ctxpipe can read your private repositories, merge requests, issues, and epics.
 ---
 
-The **GitLab connector** lets ctxpipe read private repositories on gitlab.com.
-You link each repository to a [Workspace](/docs/workspaces) with a source file.
-ctxpipe then indexes its code and docs, as for a repository on GitHub.
+The **GitLab connector** lets ctxpipe read gitlab.com. It does two things:
+
+- **Private repositories.** You link each repository to a
+  [Workspace](/docs/workspaces) with a source file. ctxpipe then indexes its code
+  and docs, as for a repository on GitHub.
+- **Merge requests, issues, and epics.** You select projects and groups for a
+  Workspace. ctxpipe writes each item as a Markdown file into the Workspace
+  repository, and links it to the code and to the other items.
 
 ctxpipe only reads from GitLab. It does not push, comment, or change a project.
 The repository of a Workspace itself must be on GitHub.
-
-<Callout type="info" title="Coming soon">
-The connector is not in the connector catalog yet. This page describes how it
-works.
-</Callout>
 
 ## What ctxpipe reads
 
 - The code and docs of each repository that you link: its default branch, or the
   commit that the source file pins.
 - The names of the token's scopes, its name, and its last day.
+- The 200 merged merge requests of each selected project that changed last: the
+  title, the description, the labels, the comments, the approvals, the branches,
+  and the paths of the changed files.
+- The 200 issues of each selected project that changed last: the title, the
+  description, the state, the labels, and the comments.
+- The 200 epics of each selected group that changed last, when the plan of the
+  group has epics. The epics of a subgroup need their own entry.
 
-ctxpipe does not read merge requests, issues, epics, job logs, or snippets. A
-self-managed GitLab server works only for a repository that needs no credential.
+Each file holds the 50 newest comments, the display names of the people, and the
+dates. ctxpipe replaces each email address in the text.
+
+ctxpipe leaves out open and closed merge requests that nobody merged, draft merge
+requests, confidential issues and epics, internal notes, job logs, snippets, the
+diffs, and uploaded files. A link to an uploaded file stays a link. A self-managed GitLab server works only for a repository that needs no credential.
 See [Plain git repositories](/docs/workspaces/linked-repositories#plain-git-repositories).
 
 ## Select a token
@@ -65,14 +76,16 @@ You must be an owner or an admin of the ctxpipe organization.
   <Step>
     ### Add the webhook
 
-    The webhook tells ctxpipe about a push. In GitLab, open **Settings →
+    The webhook tells ctxpipe about a push, and about a changed merge request or
+    issue. In GitLab, open **Settings →
     Webhooks** of the group. Group webhooks need Premium or Ultimate. Without
     them, add one webhook in each project.
 
     1. **URL:** paste the URL that the setup shows.
     2. **Signing token:** select **Generate signing token**, and copy it. GitLab
        shows it one time. ctxpipe refuses a webhook with only a secret token.
-    3. **Trigger:** select only **Push events**. Then save the webhook.
+    3. **Trigger:** select **Push events**, **Comments**, **Issues events**, and
+       **Merge request events**. Then save the webhook.
     4. Paste the signing token into the setup.
 
     Each webhook has its own signing token. For the webhook of one more project,
@@ -82,6 +95,8 @@ You must be an owner or an admin of the ctxpipe organization.
 
   <Step>
     ### Add repositories
+
+    This step is for the code of a project.
 
     In the Workspace, open the **Settings** tab. Under **Sources**, choose **Add
     repositories**, then **Paste URL**. Paste the HTTPS clone URL of the project,
@@ -99,12 +114,50 @@ You must be an owner or an admin of the ctxpipe organization.
 
     The file holds no token and no connection.
   </Step>
+
+  <Step>
+    ### Add merge requests and issues
+
+    In the setup, select **Add merge requests and issues**. Select the Workspaces,
+    then the projects and the groups for each. Merge the pull request that ctxpipe
+    opens. It adds a source file under `sources/gitlab/`:
+
+    ```markdown
+    ---
+    provider: gitlab
+    connection: con_example
+    projects:
+      - acme/platform/web
+    groups:
+      - acme/platform
+    ---
+    ```
+
+    After the merge, ctxpipe writes the files under `gitlab/`:
+
+    | Item | File |
+    | --- | --- |
+    | Merge request | `gitlab/merge-requests/<project path>/<number>.md` |
+    | Issue | `gitlab/issues/<project path>/<number>.md` |
+    | Epic | `gitlab/epics/<group path>/-/<number>.md` |
+
+    In these files, `!12` is a link to merge request 12 of the same project, and
+    `#12` is a link to issue 12. A full GitLab URL is a link too. When the project
+    is also a repository of the Workspace, a merge request links to the packages
+    whose files it changed.
+  </Step>
 </Steps>
 
 ## How content stays current
 
 After a push to the default branch, ctxpipe indexes the repository again.
 Without the webhook, ctxpipe looks for a new commit one time each hour.
+
+After a merge request, an issue, or a comment changes, ctxpipe updates the one
+file. It joins the changes of 10 minutes into one commit. GitLab sends no event
+for an epic to a project webhook, so the daily full sync updates the epics. The
+daily sync also removes the file of an issue that became confidential, and the
+file of an item that is not one of the 200 newest any more.
 
 GitLab sends no push event when one push changes more than three branches or
 tags. The hourly check finds such a push.
@@ -125,10 +178,15 @@ tags. The hourly check finds such a push.
 | --- | --- |
 | **Needs reconnect** on the card | The token expired, or someone revoked it. Make a new token and select **Reconnect GitLab**. The repositories, the sources, and the webhooks stay. ctxpipe then reads the failed repositories again. |
 | "ctxpipe has no access to this GitLab repository" | Give the user of the token the Reporter role in the project. If a group token cannot read the project, add a connection with a token that can. |
+| You renamed or moved a project in GitLab | GitLab redirects the old path, so ctxpipe still reads the repository, one time each hour. A push event has the new path and does not match. Change the `url` in the source file to the new URL. The merge requests and issues do not sync from an old path: change the path in `projects` or `groups` too. |
+| "The repository has no commit yet" | Push a first commit to the project. |
+| A very large repository does not finish its indexing | Each file that git downloads must be smaller than 2 GiB, and each download must finish in 10 minutes. Link a smaller repository. |
+| "ctxpipe cannot read the merge requests of the GitLab project" | Check the path of the project in the source file, and the role of the token's user. The files of the project stay for some syncs, then ctxpipe removes them. |
 | A push does not start the indexing | In GitLab, open the webhook and read **Recent events**. A `401` means that the setup does not have the signing token of this webhook. GitLab turns off a webhook that fails four times in a row. |
 
 To remove the connection, open the menu of the connector card. Then delete the
-webhook and the access token in GitLab. The Workspaces keep their source files,
-and ctxpipe can read only the public repositories.
+webhook and the access token in GitLab. The Workspaces keep their source files
+and the files under `gitlab/`. ctxpipe can then read only the public repositories,
+and the merge requests and issues stop syncing.
 
 On your own deployment, see [Self-host GitLab](/docs/self-hosting/gitlab).

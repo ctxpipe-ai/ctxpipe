@@ -11,6 +11,7 @@ import {
   vi,
 } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
@@ -24,7 +25,6 @@ import {
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
-import { useMswServer } from "../../test/msw.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import type { GitlabSourceEvent } from "./source-event.js"
 import { gitlabSourceAdapter } from "./workspace-source-adapter.js"

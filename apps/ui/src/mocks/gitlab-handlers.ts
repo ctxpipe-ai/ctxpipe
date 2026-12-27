@@ -13,6 +13,16 @@ export const gitlabStoryStatus = (
   ...overrides,
 })
 
+export const gitlabCatalogHandler = http.get(
+  ({ request }) =>
+    new URL(request.url).pathname.endsWith("/api/v1/connectors/gitlab/catalog"),
+  () =>
+    HttpResponse.json({
+      projects: ["acme/web", "acme/platform/api"],
+      groups: ["acme", "acme/platform"],
+    }),
+)
+
 /** Answers each status read with the current value of `status`. */
 export function gitlabStatusHandler(status: () => GitlabConnectorStatus) {
   return http.get(

@@ -141,7 +141,7 @@ async function gitlabQuery<T>(
   accessToken: string,
   query: string,
   variables: Record<string, unknown>,
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  schema: z.ZodType<T>,
 ): Promise<T> {
   assertNotInOrgDbContext()
   const response = await gitlabRequest(accessToken, "/api/graphql", {

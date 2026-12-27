@@ -4,6 +4,9 @@ import { IconBrandGitlab } from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
+import { ConnectorUsedIn } from "@/features/workspace-sources/ConnectorUsedIn"
+import { useConnectorSync } from "@/features/workspace-sources/useConnectorSync"
+
 import { resolveConnectorHealth } from "../connectorHealth"
 import {
   deleteGitlabConnector,
@@ -52,6 +55,7 @@ export function GitlabConnectionCard({
     },
     onError: (error: Error) => toast.error(error.message),
   })
+  const sync = useConnectorSync({ orgSlug, connectionId, provider: "gitlab" })
   const health = resolveConnectorHealth({
     installationStatus: status?.status,
     statusError: isError,
@@ -71,12 +75,20 @@ export function GitlabConnectionCard({
     <ConnectorListItem
       connectionId={connectionId}
       marked={marked}
+      usedIn={
+        <ConnectorUsedIn
+          orgSlug={orgSlug}
+          connectionId={connectionId}
+          provider="gitlab"
+        />
+      }
+      sync={sync}
       name="GitLab"
       icon={<IconBrandGitlab className="size-5 text-foreground" />}
       health={health}
       remove={{
         description:
-          "This removes the GitLab connection and its saved tokens. ctxpipe can then read only the public repositories on GitLab. Delete the webhook and the access token in GitLab too.",
+          "This removes the GitLab connection and its saved tokens. ctxpipe can then read only the public repositories on GitLab, and the merge requests and issues stop syncing. Files already in GitHub stay in place. Delete the webhook and the access token in GitLab too.",
         onConfirm: () => removeMutation.mutate(),
       }}
       workspace={connectorDash(status?.tokenName)}
@@ -97,7 +109,8 @@ export function GitlabConnectionCard({
       ) : null}
       {status?.status === "installed" && !status.webhookConfigured ? (
         <p className="type-body text-muted-foreground">
-          A push does not start the indexing until you add the webhook.
+          Until you add the webhook, a push does not start the indexing, and
+          merge requests and issues sync once a day.
         </p>
       ) : null}
     </ConnectorListItem>

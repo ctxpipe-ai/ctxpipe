@@ -3,6 +3,12 @@ import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
 import { gitlabStatusHandler, gitlabStoryStatus } from "@/mocks/gitlab-handlers"
 import { signedInHandlers } from "@/mocks/handlers"
+import {
+  activeMemberRoleHandler,
+  connectionUsageHandler,
+  connectionUsageItem,
+} from "@/mocks/workspace-sources-handlers"
+import { pendingWorkspaceUpgradesHandler } from "@/mocks/workspace-upgrades-handlers"
 
 import type { StoryRouteParams } from "../../../../.storybook/decorators/with-story-route"
 import preview from "../../../../.storybook/preview"
@@ -17,7 +23,14 @@ const meta = preview.meta({
   component: GitlabConnectionCard,
   args: { orgSlug, connectionId, onOpenSetup },
   beforeEach: ({ msw }) => {
-    msw.use(...signedInHandlers)
+    msw.use(
+      ...signedInHandlers,
+      activeMemberRoleHandler("admin"),
+      pendingWorkspaceUpgradesHandler({}),
+      connectionUsageHandler([
+        connectionUsageItem({ workspaceSlug: "docs", workspaceName: "Docs" }),
+      ]),
+    )
   },
   render: (args) => (
     <div className="max-w-xl p-6">
@@ -69,7 +82,7 @@ export const Connected = meta.story({
 
 /**
  * GitLab connection card on the Connectors page: connected with no webhook, so
- * the card says that a push starts nothing and offers Add the webhook.
+ * the card says that a push starts nothing and that items sync once a day, and offers Add the webhook.
  */
 export const WebhookMissing = meta.story({
   beforeEach: ({ msw }) => {
@@ -81,7 +94,7 @@ export const WebhookMissing = meta.story({
     await pressAction(canvasElement, "Add the webhook")
     await waitFor(() =>
       expect(
-        canvas.getByText(/A push does not start the indexing/),
+        canvas.getByText(/a push does not start the indexing/),
       ).toBeVisible(),
     )
   },

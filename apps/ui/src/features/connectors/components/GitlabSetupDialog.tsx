@@ -12,6 +12,8 @@ import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
 import { TextField } from "@/components/ui/TextField"
 import { TitleBlock } from "@/components/ui/TitleBlock"
+import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
+import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
 import { retryQuery } from "@/lib/api-result"
 
 import {
@@ -29,6 +31,7 @@ const STEPS = [
   { id: "connect", label: "Connect GitLab" },
   { id: "webhook", label: "Add the webhook" },
   { id: "repositories", label: "Add repositories" },
+  { id: "workspaces", label: "Add merge requests and issues" },
 ] as const
 
 type GitlabSetupDialogProps = {
@@ -41,8 +44,8 @@ type GitlabSetupDialogProps = {
 
 /**
  * Connect GitLab with an access token, add the webhook, then add repositories
- * in a Workspace (ADR-085). The connection holds auth only; each Workspace
- * names its repositories in its sources.
+ * and the merge request and issue mirror to Workspaces (ADR-085). The
+ * connection holds auth only; each Workspace names its content in its sources.
  */
 export function GitlabSetupDialog({
   orgSlug,
@@ -53,7 +56,11 @@ export function GitlabSetupDialog({
 }: GitlabSetupDialogProps) {
   const queryClient = useQueryClient()
   // The step that the user opens again on a connection that works.
-  const [reopened, setReopened] = useState<"connect" | "webhook">()
+  const [reopened, setReopened] = useState<
+    "connect" | "webhook" | "workspaces"
+  >()
+  const [pullRequests, setPullRequests] = useState<OpenedPullRequest[]>([])
+  const done = pullRequests.length > 0
   const statusQuery = useQuery({
     queryKey: gitlabConnectorKeys.status(orgSlug, connectionId ?? ""),
     queryFn: () => fetchGitlabConnectorStatus(orgSlug, connectionId ?? ""),
@@ -118,6 +125,21 @@ export function GitlabSetupDialog({
         />
       )
     }
+    // The merge step is the last item of the setup steps.
+    if (done) return null
+    if (step === "workspaces") {
+      return (
+        <AddToWorkspacesStep
+          orgSlug={orgSlug}
+          provider="gitlab"
+          connectionId={connectionId}
+          label="GitLab"
+          description="the projects and groups for each"
+          items="the projects and groups"
+          onDone={setPullRequests}
+        />
+      )
+    }
     return (
       <div className="space-y-related">
         <TitleBlock
@@ -134,6 +156,13 @@ export function GitlabSetupDialog({
           </li>
         </SetupInstructions>
         <div className="flex flex-wrap gap-3">
+          <Button
+            variant="primary"
+            className="rounded-md"
+            onPress={() => setReopened("workspaces")}
+          >
+            Add merge requests and issues
+          </Button>
           <Button
             variant="secondary"
             className="rounded-md"
@@ -163,12 +192,17 @@ export function GitlabSetupDialog({
       <ConnectorSetupFrame
         icon={<IconBrandGitlab className="size-5 text-foreground" />}
         title="Set up GitLab connector"
-        description="Connect GitLab, then add private repositories to your Workspaces."
+        description="Connect GitLab, then add repositories, merge requests, and issues to your Workspaces."
         onClose={() => onOpenChange(false)}
       >
         <ConnectorSetupStepper
           steps={STEPS}
-          currentIndex={STEPS.findIndex((candidate) => candidate.id === step)}
+          currentIndex={
+            done
+              ? STEPS.length
+              : STEPS.findIndex((candidate) => candidate.id === step)
+          }
+          mergeStep={done ? { orgSlug, pullRequests } : undefined}
         />
         {body}
       </ConnectorSetupFrame>
@@ -276,7 +310,7 @@ function WebhookStep(props: {
       <TitleBlock
         size="step"
         title="Add the GitLab webhook"
-        description="With the webhook, ctxpipe indexes a repository after each push. To add it later, close this dialog: the connector card shows Add the webhook."
+        description="With the webhook, ctxpipe indexes a repository after each push, and updates a merge request or issue after each change. To add it later, close this dialog: the connector card shows Add the webhook."
       />
       <SetupInstructions>
         <li>
@@ -302,7 +336,8 @@ function WebhookStep(props: {
         </li>
         <li>
           <strong className="font-medium text-foreground">Trigger</strong>:
-          select only Push events. Then save the webhook.
+          select Push events, Comments, Issues events, and Merge request events.
+          Then save the webhook.
         </li>
       </SetupInstructions>
       <TextField

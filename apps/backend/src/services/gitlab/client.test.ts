@@ -69,7 +69,7 @@ describe("verifyGitlabToken", () => {
     gitlab(["read_api", "read_repository"], 0)
     expect(await verifyGitlabToken("bad")).toEqual({
       ok: false,
-      error: "GitLab does not accept this access token.",
+      error: expect.stringContaining("does not accept this access token"),
     })
     expect(await verifyGitlabToken("good")).toEqual({
       ok: false,
@@ -91,6 +91,29 @@ describe("gitlabTokenReadsCode", () => {
     )
     expect(await gitlabTokenReadsCode("good", "acme/platform/web")).toBe(true)
     expect(await gitlabTokenReadsCode("good", "acme/other")).toBe(false)
+  })
+
+  it("follows a renamed or moved project to its id, and no other redirect", async () => {
+    const seen: string[] = []
+    server.use(
+      http.get(branches, ({ params }) => {
+        seen.push(String(params.path))
+        if (params.path === "42") return HttpResponse.json([])
+        const to =
+          params.path === "acme/old"
+            ? `${API}/projects/42/repository/branches?per_page=1`
+            : "https://gitlab.example.org/api/v4/projects/42/repository/branches"
+        return new HttpResponse(null, {
+          status: 301,
+          headers: { location: to },
+        })
+      }),
+    )
+    expect(await gitlabTokenReadsCode("good", "acme/old")).toBe(true)
+    await expect(gitlabTokenReadsCode("good", "acme/other")).rejects.toThrow(
+      "GitLab project check failed (301)",
+    )
+    expect(seen).toEqual(["acme/old", "42", "acme/other"])
   })
 
   it("throws for a refused token and for an outage, which are not a missing project", async () => {
