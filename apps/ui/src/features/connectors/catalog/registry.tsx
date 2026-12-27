@@ -9,6 +9,7 @@ import {
 import type { ComponentType } from "react"
 
 import { BuildkiteMark } from "../components/BuildkiteMark"
+import { ClaudeMark } from "../components/ClaudeMark"
 import { ConfluenceMark } from "../components/ConfluenceMark"
 import { LinearMark } from "../components/LinearMark"
 import { PagerdutyMark } from "../components/PagerdutyMark"
@@ -159,6 +160,16 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
       const draft = await createDraftNotionConnection(orgSlug)
       return { connectionId: draft.id }
     },
+  },
+  {
+    id: "claude",
+    name: "Claude artifacts",
+    description:
+      "Sync artifacts shared with your organization. Needs Claude Enterprise.",
+    group: "docs",
+    Mark: ClaudeMark,
+    availability: "available",
+    start: openSetup,
   },
   {
     id: "google-drive",

@@ -1899,9 +1899,7 @@ describe("safe links of converted Markdown", () => {
   })
 
   it("replaces an image with its text, also in a link", () => {
-    expect(safe("![A [b]](x.png) ![](y.png)")).toBe(
-      "\\[Image: A \\[b\\]\\] ",
-    )
+    expect(safe("![A [b]](x.png) ![](y.png)")).toBe("\\[Image: A \\[b\\]\\] ")
     expect(safe("[![logo](x.png) home](https://example.com/)")).toBe(
       "[\\[Image: logo\\] home](https://example.com/)",
     )

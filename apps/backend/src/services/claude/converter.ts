@@ -76,7 +76,8 @@ function replaceBlocks(
     if (at < 0) break
     const tagEnd = lower.indexOf(">", at)
     const end = tagEnd < 0 ? text.length : tagEnd + 1
-    out += text.slice(copied, match.index) + replace(text.slice(match.index, at))
+    out +=
+      text.slice(copied, match.index) + replace(text.slice(match.index, at))
     copied = end
     open.lastIndex = end
   }

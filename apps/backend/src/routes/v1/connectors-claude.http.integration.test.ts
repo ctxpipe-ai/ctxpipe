@@ -53,7 +53,12 @@ const claude = {
   requests: [] as string[],
 }
 
-const artifact = (id: string, name: string | null, mode: string, org = ORG) => ({
+const artifact = (
+  id: string,
+  name: string | null,
+  mode: string,
+  org = ORG,
+) => ({
   id,
   artifact_type: "code",
   name,
@@ -87,7 +92,9 @@ const server = setupServer(
             artifact("cart_1", "Design", "org"),
           ]
     return HttpResponse.json({
-      data: all.filter((a) => !orgs.length || orgs.includes(a.organization_uuid)),
+      data: all.filter(
+        (a) => !orgs.length || orgs.includes(a.organization_uuid),
+      ),
       has_more: false,
       next_page: null,
     })

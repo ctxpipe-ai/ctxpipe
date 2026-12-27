@@ -123,7 +123,10 @@ API \\& queue
     const sample = (name: string) =>
       new Uint8Array(
         readFileSync(
-          new URL(`../../knowledge-plane/fixtures/convert/${name}`, import.meta.url),
+          new URL(
+            `../../knowledge-plane/fixtures/convert/${name}`,
+            import.meta.url,
+          ),
         ),
       )
     const doc = await render(
@@ -255,7 +258,11 @@ describe("readClaudeArchive", () => {
     const zip = zipSync({ a: new Uint8Array(1024 * 1024) })
     const view = new DataView(zip.buffer, zip.byteOffset)
     // The central directory entry: the real size is at offset 24.
-    const entry = Buffer.from(zip).lastIndexOf("PK\x01\x02", undefined, "latin1")
+    const entry = Buffer.from(zip).lastIndexOf(
+      "PK\x01\x02",
+      undefined,
+      "latin1",
+    )
     view.setUint32(entry + 24, 10, true)
     expect(readClaudeArchive(zip, all)?.[0]?.bytes).toHaveLength(10)
   })

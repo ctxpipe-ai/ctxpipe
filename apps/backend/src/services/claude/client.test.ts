@@ -216,9 +216,7 @@ describe("listClaudeArtifacts", () => {
     server.use(
       http.get(LIST, () => page([artifact({ published_version_id: ".." })])),
     )
-    await expect(listClaudeArtifacts({ apiKey })).rejects.toThrow(
-      "cannot read",
-    )
+    await expect(listClaudeArtifacts({ apiKey })).rejects.toThrow("cannot read")
   })
 
   it("does not follow a redirect with the key", async () => {
@@ -258,9 +256,7 @@ describe("downloadClaudeArtifact", () => {
 
   it("tells a deleted artifact from content that cannot be exported", async () => {
     let status = 404
-    server.use(
-      http.get(`${LIST}/*`, () => HttpResponse.json({}, { status })),
-    )
+    server.use(http.get(`${LIST}/*`, () => HttpResponse.json({}, { status })))
     const read = () =>
       downloadClaudeArtifact(apiKey, { id: "cart_01Plan", versionId: "1" })
     expect(await read()).toBeNull()
@@ -273,9 +269,7 @@ describe("downloadClaudeArtifact", () => {
   it("refuses a body that is not the one of the checksum, or that is too large", async () => {
     let body: Buffer = Buffer.from("half")
     let headers: Record<string, string> = { "content-md5": "AAAA" }
-    server.use(
-      http.get(`${LIST}/*`, () => new HttpResponse(body, { headers })),
-    )
+    server.use(http.get(`${LIST}/*`, () => new HttpResponse(body, { headers })))
     const read = () =>
       downloadClaudeArtifact(apiKey, { id: "cart_01Plan", versionId: "1" })
     await expect(read()).rejects.toThrow("not complete")

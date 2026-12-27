@@ -220,9 +220,7 @@ describe("Claude source adapter (Postgres + msw)", () => {
       "cart_01Runbook/runbook.md",
     ])
     expect(names(trees, one)).toEqual(["cart_01Plan/rollout-plan.md"])
-    const written = JSON.stringify(
-      [...trees.values()].map((tree) => [...tree]),
-    )
+    const written = JSON.stringify([...trees.values()].map((tree) => [...tree]))
     expect(written + logged).not.toMatch(/Layoffs|owner@example\.com|user_01/)
     expect(written + logged).not.toContain(KEY)
     for (const hidden of ["cart_01Secret", "cart_01Few", "cart_01Web"])
@@ -262,9 +260,9 @@ describe("Claude source adapter (Postgres + msw)", () => {
       "cart_01Plan/rollout-plan.md",
       "cart_01Runbook/on-call-runbook.md",
     ])
-    expect(
-      trees.get(all)?.get(`${root}cart_01Plan/rollout-plan.md`),
-    ).toContain("New text")
+    expect(trees.get(all)?.get(`${root}cart_01Plan/rollout-plan.md`)).toContain(
+      "New text",
+    )
 
     const later = await addSource(connection, "cl-change-later")
     await sync(connection, trees)

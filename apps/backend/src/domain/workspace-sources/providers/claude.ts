@@ -53,7 +53,7 @@ export const claudeSourceScope: SourceScopeDefinition<
 > = {
   connectionType: "claude",
   syncsContent: true,
-  label: "Claude",
+  label: "Claude artifacts",
   schema: claudeSourceScopeSchema,
   summarize: ({ artifacts }) =>
     artifacts

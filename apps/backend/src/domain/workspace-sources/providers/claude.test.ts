@@ -24,7 +24,10 @@ describe("Claude source scope", () => {
     ["an empty list", { organization: ORG, artifacts: [] }],
     ["a path as an artifact", { organization: ORG, artifacts: ["cart_/.."] }],
     ["a chat id", { organization: ORG, artifacts: ["claude_chat_01A"] }],
-    ["one id two times", { organization: ORG, artifacts: ["cart_1", "cart_1"] }],
+    [
+      "one id two times",
+      { organization: ORG, artifacts: ["cart_1", "cart_1"] },
+    ],
     ["another key", { organization: ORG, chats: true }],
   ])("rejects %s", (_name, scope) => {
     expect(entry(scope).ok).toBe(false)
