@@ -39,7 +39,7 @@ Facts from the documentation of Microsoft (read 2026-12-28):
 
 ### A capture
 
-The worker reads the mention again. When a person deleted it, or it mentions no app any more, nothing is saved and no model reads it.
+The worker reads the mention again. When a person deleted it, or it does not mention the bot any more, nothing is saved and no model reads it.
 
 9. **Only the thread of the mention, and only in a channel that a source selects.** A source has the teams and their channels, at most 100 channels. A mention in another channel gets an answer that says how to select it. A source or a connection that goes away keeps its files, as for Slack: a thread cannot come again without a person. This is one setting, `keepFilesOnRemove`, in the adapter.
 10. **File:** `teams/<team id>/channels/<channel>/threads/<date>-<message id>/thread.md` with `assets/`. A new capture writes the same file, and removes a message that a person deleted. In the graph it is a `Thread`. The URL of a Teams message in another mirrored file is an edge to it.
@@ -65,4 +65,4 @@ One hosted bot must serve many tenants. The documentation does not say how a new
 - ctxpipe receives messages that it does not need. It drops them, and the setup says so before a person installs the app.
 - The terms of the Microsoft APIs ask for the deletion of data when a customer leaves, and for a local copy that follows the deletions ([terms, section 5](https://learn.microsoft.com/en-us/legal/microsoft-apis/terms-of-use)). A captured thread stays in the Git repository of the customer. The owner decides whether decision 9 stays.
 - A private or shared channel needs the app in that channel, and the connected person as a member.
-- To confirm on a real tenant: the consent screens, the order of the replies, the name of the service URL claim (ctxpipe accepts each letter case), the team id in a request from a private channel, the id of a mentioned bot in Graph (the docs do not name it, so the check accepts each app), the path of an image, the error when the consent is missing, and when Teams sends a request again. Microsoft has no official text for the last one.
+- To confirm on a real tenant: the consent screens, the order of the replies, the name of the service URL claim (ctxpipe accepts each letter case), the team id in a request from a private channel, the id of a mentioned bot in Graph (the check expects the app id, which only forum answers show), the path of an image, the error when the consent is missing, and when Teams sends a request again. Microsoft has no official text for the last one.

@@ -526,6 +526,27 @@ describe("text that a person types", () => {
     }
   })
 
+  it("makes no link of typed Markdown with the target of a real link", () => {
+    for (const typed of [
+      "[typed](https://good.example/)",
+      "![typed](assets/x.png)",
+    ]) {
+      // The private link takes the end of the first code with it, so the
+      // typed text of the second code is live.
+      const live = liveNodes(
+        file(
+          reply(
+            `<p>${own}</p><p><code>https://f.example/?access_token=a</code>b <code>${typed}</code></p>`,
+          ),
+        ),
+      )
+      for (const nodes of live)
+        expect(nodes.filter((node) => /good|assets/.test(node))).toEqual([
+          "image assets/x.png",
+        ])
+    }
+  })
+
   it("reads a long message with many bold parts in a short time", () => {
     const start = performance.now()
     render([reply(`<p>${"x<b>a</b><s>b</s>".repeat(4_000)}</p>`)])

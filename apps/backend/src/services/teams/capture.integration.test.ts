@@ -375,6 +375,18 @@ describe("Teams thread capture (Postgres, msw, git)", () => {
       () =>
         teamsMessage(MENTION, "", { deletedDateTime: "2026-12-01T11:00:00Z" }),
     ],
+    [
+      "changed to a mention of another app",
+      () =>
+        teamsMessage(MENTION, '<p><at id="0">other</at> do this</p>', {
+          mentions: [
+            {
+              id: 0,
+              mentioned: { application: { id: "another-app" } },
+            },
+          ],
+        }),
+    ],
     ["changed to other text", () => teamsMessage(MENTION, "<p>Never mind</p>")],
   ])("saves nothing when the mention is %s before the job", async (_, now) => {
     fake.state.replies = [

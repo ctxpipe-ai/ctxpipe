@@ -201,7 +201,11 @@ const messageSchema = z.object({
   mentions: z
     .array(
       z.object({
-        mentioned: z.object({ application: z.object({}).nullish() }).nullish(),
+        mentioned: z
+          .object({
+            application: z.object({ id: z.string().nullish() }).nullish(),
+          })
+          .nullish(),
       }),
     )
     .nullish(),

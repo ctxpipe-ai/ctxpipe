@@ -18,7 +18,12 @@ import {
   withoutSignatures,
 } from "../connectors/mirror-text.js"
 import type { TeamsMessage } from "./client.js"
-import { hasOnlyOwnLinks, ownMarkdown, visibleText } from "./own-markdown.js"
+import {
+  isPlainText,
+  ownMarkdown,
+  ownTargets,
+  visibleText,
+} from "./own-markdown.js"
 
 /**
  * The folder of a channel. It has only ids, so a team or a channel with a new
@@ -88,9 +93,7 @@ const label = (text: string) =>
 /** A value of the front matter. A viewer can show it as Markdown. */
 const metadataText = (text: string) => {
   const line = oneLine(text)
-  return hasOnlyOwnLinks(line, { links: [], images: [] })
-    ? line
-    : line.replace(/[[\]<>`]/g, " ").trim()
+  return isPlainText(line) ? line : line.replace(/[[\]<>`]/g, " ").trim()
 }
 
 const linkTarget = (url: string) =>
@@ -144,7 +147,7 @@ function messageMarkdown(
   imageOf: (src: string) => string | null,
 ): string {
   const content = message.body?.content ?? ""
-  const own = { links: [] as string[], images: [] as string[] }
+  const own = ownTargets()
   /** `<pre>` or a code block of Teams. Its text cannot end the block. */
   const block = ({ node }: { node: object }) => ({
     content: codeBlock(
@@ -157,19 +160,17 @@ function messageMarkdown(
     img: ({ node }) => {
       const path = imageOf(node.getAttribute("src") ?? "")
       const alt = label(node.getAttribute("alt") ?? "")
-      if (path) own.images.push(path)
       return {
-        content: path ? `![${alt}](${path})` : imageNotCopied(alt),
+        content: path ? `![${alt}](${own.add(path)})` : imageNotCopied(alt),
         recurse: false,
       }
     },
     a: ({ node, visitor }) => {
       const href = linkTarget(node.getAttribute("href") ?? "")
       if (!href) return {}
-      own.links.push(href)
       // A `!` directly before a link makes an image of it.
       const space = visitor.result.text.endsWith("!") ? " " : ""
-      return { prefix: `${space}[`, postfix: `](${href})` }
+      return { prefix: `${space}[`, postfix: `](${own.add(href)})` }
     },
     // The elements of Teams: a mention, a sign, and a file or a card.
     at: { prefix: "@" },
@@ -231,15 +232,17 @@ export const teamsMentionText = (message: TeamsMessage): string => {
 }
 
 /**
- * Whether a message still mentions an app: a person can delete or change it
- * before the job reads it. The token of the bot request proved that the app
- * was this bot. Microsoft does not document which id a mentioned bot has here
- * (https://learn.microsoft.com/en-us/graph/api/resources/teamworkapplicationidentity),
- * so this check does not compare it.
+ * Whether a message still mentions the bot: a person can delete or change it
+ * before the job reads it. The id of a mentioned bot is its app id, as in the
+ * messages that it sends
+ * (https://learn.microsoft.com/en-us/graph/api/resources/teamworkapplicationidentity).
  */
-export const mentionsAnApp = (message: TeamsMessage): boolean =>
+export const mentionsBot = (message: TeamsMessage, botId: string): boolean =>
   !message.deletedDateTime &&
-  (message.mentions ?? []).some(({ mentioned }) => mentioned?.application)
+  (message.mentions ?? []).some(
+    ({ mentioned }) =>
+      mentioned?.application?.id?.toLowerCase() === botId.toLowerCase(),
+  )
 
 /**
  * The files and the cards of a message. The permission of the app cannot read
@@ -286,7 +289,7 @@ export function teamsThreadFile(input: {
   const title =
     (first.deletedDateTime ? "" : oneLine(first.subject ?? "")) ||
     `Thread in ${oneLine(input.team)} / ${oneLine(input.channel)}`
-  const sections = messages.map((message) => {
+  const section = (message: TeamsMessage) => {
     const text = messageMarkdown(message, (src) => input.imageOf(message, src))
     const files = attachmentLines(message)
     return [
@@ -296,8 +299,13 @@ export function teamsThreadFile(input: {
     ]
       .filter(Boolean)
       .join("\n\n")
-  })
-  const body = sections.join("\n\n")
+  }
+  let body = ""
+  for (const message of messages) {
+    // The file is cut before this, so nobody waits for the other messages.
+    if (body.length > 1_000_000) break
+    body += `${body && "\n\n"}${section(message)}`
+  }
   const text = cutMirrorText(body, {
     product: "Microsoft Teams",
     url: url ?? "",

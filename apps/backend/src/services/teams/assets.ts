@@ -1,4 +1,5 @@
 import { posix } from "node:path"
+import { setImmediate } from "node:timers/promises"
 
 import {
   type ConnectorAssetBudget,
@@ -95,7 +96,9 @@ export async function captureTeamsImages(input: {
   const files: GitFileChange[] = []
   const keptPaths: string[] = []
   const paths = new Map<string, string>()
-  for (const message of input.messages)
+  for (const message of input.messages) {
+    // Other jobs of the worker get a turn in a long thread.
+    await setImmediate()
     for (const src of teamsImageSources(message)) {
       const key = teamsAssetKey(message.id, src)
       if (paths.has(key)) continue
@@ -125,6 +128,7 @@ export async function captureTeamsImages(input: {
       if (connectorBlobUnchanged(path, bytes, shas)) keptPaths.push(path)
       else files.push(connectorAssetCommitFile(path, bytes))
     }
+  }
   return {
     files,
     keptPaths,

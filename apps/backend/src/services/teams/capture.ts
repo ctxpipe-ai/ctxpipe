@@ -27,7 +27,7 @@ import {
 import {
   teamsAuthor,
   teamsChannelRoot,
-  mentionsAnApp,
+  mentionsBot,
   teamsMentionText,
   teamsThreadFile,
   teamsThreadRoot,
@@ -128,7 +128,9 @@ export async function captureTeamsThread(input: {
             messages.push(mention)
             messages.sort((a, b) => Number(a.id) - Number(b.id))
           }
-          if (!mentionsAnApp(mention)) throw new CaptureProblem("mention_gone")
+          const botId = microsoftAppOf(teamsProvider, env)?.clientId ?? ""
+          if (!mentionsBot(mention, botId))
+            throw new CaptureProblem("mention_gone")
           const intent = await selectMentionIntent({
             env,
             connectionId: connection.id,
@@ -142,13 +144,12 @@ export async function captureTeamsThread(input: {
                 : intent
             return nothing
           }
-          const botId = microsoftAppOf(teamsProvider, env)?.clientId
           const shown = messages.filter(
             (message) =>
               message.messageType === "message" &&
               !message.deletedDateTime &&
               message.from?.application?.id?.toLowerCase() !==
-                botId?.toLowerCase(),
+                botId.toLowerCase(),
           )
           const { files, deletePaths, threadPath, ...captured } =
             await threadFiles({
