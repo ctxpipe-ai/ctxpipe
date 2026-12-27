@@ -5,6 +5,7 @@ import {
   IconBrandGoogleDrive,
   IconBrandNotion,
   IconBrandSlack,
+  IconBrandTeams,
   IconComponents,
 } from "@tabler/icons-react"
 import type { ComponentType } from "react"
@@ -208,6 +209,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
     description: "Capture a thread into a Workspace when you mention the bot.",
     group: "conversations",
     Mark: IconBrandSlack,
+    availability: "available",
+    start: openSetup,
+  },
+  {
+    id: "teams",
+    name: "Microsoft Teams",
+    description: "Capture a thread into a Workspace when you mention the app.",
+    group: "conversations",
+    Mark: IconBrandTeams,
     availability: "available",
     start: openSetup,
   },
