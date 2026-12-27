@@ -13,7 +13,9 @@ package. The traffic goes between your deployment, the browser, and Microsoft.
   The app has the permission `ChannelMessage.Read.Group`, because it must read the
   thread of a mention. With it, Teams sends the bot each message of a team that has
   the app. ctxpipe checks the sender, then looks only for a mention of the bot. It
-  writes nothing of another message to the database, a job, a log, or a trace. If
+  writes nothing of another message to the database, a job, a log, or a trace. When
+  a mention has more words than the name of the app, the model provider that you
+  configure gets these words, without email addresses and private links. If
   you have a proxy in front of ctxpipe, do not log the request bodies of
   `/api/v1/webhook/teams` in it.
 </Callout>
@@ -249,8 +251,9 @@ the backend. Set the values and restart.
 - A status 401 of this path means that the token is not for this bot. The client ID
   of the Azure Bot, of the manifest, and of `MICROSOFT_ENTRA_CLIENT_ID` must be the
   same.
-- A status 503 means that the settings are missing, or that the backend cannot
-  reach `login.botframework.com`.
+- A status 503 means that the settings are missing, that the backend cannot reach
+  `login.botframework.com`, or that it could not start the job. The backend log has
+  the cause.
 - When the file comes but no answer does, check `MICROSOFT_TEAMS_BOT_TENANT_ID`.
 
 </details>

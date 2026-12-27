@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
+import { trace } from "@opentelemetry/api"
 import { parseKeyPairsIntoRecord } from "@opentelemetry/core"
 import {
   createLogger,
@@ -15,6 +16,7 @@ import { getContext } from "hono/context-storage"
 
 import { isPreviewDeployment } from "../../../../shared/deployment-environment.js"
 import type { AppEnv } from "../app/env.js"
+import { DROP_TELEMETRY } from "./betterAuthSpanFilter.js"
 import { ecsTaskId } from "./ecsTask.js"
 import { exportFailureReport } from "./exportFailures.js"
 import { applyLogContract } from "./logContract.js"
@@ -139,6 +141,7 @@ export function initEvlog(options?: {
     redact: evlogRedact,
     // Synchronous so the contract reads the active span; the export is batched.
     drain: (ctx) => {
+      if (ctx.event[DROP_TELEMETRY] === true) return
       applyLogContract(ctx.event)
       if (!pretty)
         (options?.stderr ? process.stderr : process.stdout).write(
@@ -251,6 +254,16 @@ function currentLogger(): RequestLogger | undefined {
     // Not in Hono context
     return undefined
   }
+}
+
+/**
+ * Leave no log event and no server span of the current request. Use it only
+ * for data that ctxpipe gets and must not keep: Microsoft Teams sends each
+ * message of a team, also the ones that do not mention the bot (ADR-091).
+ */
+export function dropRequestTelemetry(): void {
+  trace.getActiveSpan()?.setAttribute(DROP_TELEMETRY, true)
+  currentLogger()?.set({ [DROP_TELEMETRY]: true })
 }
 
 /**

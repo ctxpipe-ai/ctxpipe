@@ -15,17 +15,12 @@ import { teamsProvider } from "./client.js"
  */
 
 /**
- * The hosts that Microsoft documents for Teams in the public cloud and in GCC
+ * A service URL without its last `/`, or null when it is not of Teams. The
+ * hosts are the ones that Microsoft documents for the public cloud and for GCC
  * (https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/conversations/send-proactive-messages).
  * The other clouds of the US government have their own sign-in, which ctxpipe
  * does not support.
  */
-const SERVICE_HOSTS = new Set([
-  "smba.trafficmanager.net",
-  "smba.infra.gcc.teams.microsoft.com",
-])
-
-/** A service URL without its last `/`, or null when it is not of Teams. */
 export function teamsServiceUrl(value: string): string | null {
   if (!URL.canParse(value)) return null
   const url = new URL(value)
@@ -36,7 +31,9 @@ export function teamsServiceUrl(value: string): string | null {
     !url.password &&
     !url.search &&
     !url.hash &&
-    SERVICE_HOSTS.has(url.hostname)
+    ["smba.trafficmanager.net", "smba.infra.gcc.teams.microsoft.com"].includes(
+      url.hostname,
+    )
   return isTeams ? url.href.replace(/\/+$/, "") : null
 }
 

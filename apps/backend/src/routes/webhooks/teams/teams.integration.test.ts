@@ -1,5 +1,10 @@
+import { createHash } from "node:crypto"
+
 import { OpenAPIHono } from "@hono/zod-openapi"
+import { SpanKind } from "@opentelemetry/api"
 import { eq, sql } from "drizzle-orm"
+import { initLogger } from "evlog"
+import { evlog } from "evlog/hono"
 import { contextStorage } from "hono/context-storage"
 import { generateKeyPair } from "jose"
 import {
@@ -18,6 +23,7 @@ import { recordSpans } from "../../../../test/spans.js"
 import type { AppEnv } from "../../../app/env.js"
 import { parseEnv } from "../../../config/env.js"
 import { getSystemDb, initDb, withOrgDbContext } from "../../../db/client.js"
+import { verifications } from "../../../db/schema/auth.js"
 import {
   connectionDirectory,
   connections,
@@ -27,6 +33,9 @@ import {
   deleteMicrosoftConnection,
   saveMicrosoftConnection,
 } from "../../../models/microsoft-connector.js"
+import { BetterAuthSpanFilter } from "../../../observability/betterAuthSpanFilter.js"
+import { backendOtelMiddleware } from "../../../observability/http.js"
+import { initEvlog } from "../../../observability/logger.js"
 import { createTestLogger } from "../../../test/hono-test-logger.js"
 import {
   fakeTeams,
@@ -329,6 +338,75 @@ describe("Teams bot endpoint (Postgres + msw)", () => {
       expect(text).not.toMatch(/private-words|Sam Park|shopPlans/)
   })
 
+  it("leaves no request log and no server span of a message with no mention", async () => {
+    const written: string[] = []
+    const stdout = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation((chunk) => {
+        written.push(String(chunk))
+        return true
+      })
+    initEvlog()
+    try {
+      // The middleware of the server, in its order (`app/app.ts`).
+      const app = new OpenAPIHono<AppEnv>()
+      app.use(contextStorage())
+      app.use("*", backendOtelMiddleware())
+      app.use(evlog())
+      app.use("*", async (c, next) => {
+        c.set("env", parseEnv({ ...process.env, ...TEAMS_ENV }))
+        await next()
+      })
+      webhooks.registerWebhookRoutes(app)
+      const post = async (body: unknown, token: string) => {
+        written.length = 0
+        spans.reset()
+        const response = await app.request(
+          "http://backend.test/api/v1/webhook/teams",
+          {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(body),
+          },
+        )
+        const exported: string[] = []
+        const filter = new BetterAuthSpanFilter({
+          onStart: () => {},
+          onEnd: (span) => exported.push(span.name),
+          shutdown: async () => {},
+          forceFlush: async () => {},
+        })
+        for (const span of spans.finishedSpans())
+          if (span.kind === SpanKind.SERVER) filter.onEnd(span)
+        const logs = written.filter((line) => line.includes("/webhook/teams"))
+        return {
+          status: response.status,
+          logs: logs.length,
+          spans: exported.length,
+        }
+      }
+
+      const plain = fake.activity({ mentions: false })
+      expect(await post(plain, await fake.requestToken())).toEqual({
+        status: 200,
+        logs: 0,
+        spans: 0,
+      })
+      // A refused request keeps its record.
+      expect(await post(plain, "no-token")).toEqual({
+        status: 401,
+        logs: 1,
+        spans: 1,
+      })
+    } finally {
+      stdout.mockRestore()
+      initLogger({ enabled: false, env: { service: "ctxpipe-backend-test" } })
+    }
+  })
+
   it("ignores a private chat, and an event that is no message", async () => {
     await connect(seed)
     const chat = fake.activity({
@@ -350,10 +428,10 @@ describe("Teams bot endpoint (Postgres + msw)", () => {
     expect(fake.state.writes).toEqual([])
   })
 
-  it("answers one time in a team that nobody connected, and stores nothing", async () => {
+  it("answers one time in a team that nobody connected, and stores only a hash that expires", async () => {
     const body = fake.activity({ id: "1796119700001" })
-    await send({ body })
-    await send({ body })
+    // The same request, on two servers at the same time.
+    await Promise.all([send({ body }), send({ body })])
     const [answer, ...others] = await answers()
     expect(others).toEqual([])
     expect(answer).toContain(`POST ${THREAD}: This team is not connected`)
@@ -362,6 +440,17 @@ describe("Teams bot endpoint (Postgres + msw)", () => {
       sql`select connection_id from connection_directory where org_id in (${seed.orgId}, ${otherSeed.orgId})`,
     )
     expect(rows).toEqual([])
+    const hash = createHash("sha256")
+      .update(`${TENANT}/${PLANS}/1796119700001`)
+      .digest("hex")
+    const kept = await getSystemDb()
+      .select()
+      .from(verifications)
+      .where(eq(verifications.id, `teams-answer:${hash}`))
+    expect(kept).toHaveLength(1)
+    expect(kept[0]?.expiresAt.getTime()).toBeLessThan(Date.now() + 3_600_001)
+    expect(JSON.stringify(kept)).not.toContain(TENANT)
+    expect(JSON.stringify(kept)).not.toMatch(/shopPlans|1796119700001/)
   })
 
   it("never gives a request of one tenant to the organization of another one", async () => {
@@ -450,6 +539,24 @@ describe("Teams bot endpoint (Postgres + msw)", () => {
       await send({ body })
       expect(fake.state.writes).toHaveLength(1)
     })
+  })
+
+  it("asks for the request again when the job of a connected team cannot start", async () => {
+    await connect(seed)
+    await send({})
+    // A run of another version holds the key, so the start of the job fails.
+    await getSystemDb().execute(
+      sql`update openworkflow.workflow_runs set version = 'old' where input->>'orgId' = ${seed.orgId}`,
+    )
+    expect((await send({})).status).toBe(503)
+    expect(fake.state.writes).toEqual([])
+
+    await getSystemDb().execute(
+      sql`delete from openworkflow.workflow_runs where input->>'orgId' = ${seed.orgId}`,
+    )
+    expect((await send({})).status).toBe(200)
+    expect(await jobs()).toHaveLength(1)
+    expect(fake.state.writes).toEqual([])
   })
 
   it("is off without the settings of the bot", async () => {

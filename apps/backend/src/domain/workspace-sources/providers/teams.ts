@@ -16,6 +16,9 @@ const CHANNEL_ID = /^19:([A-Za-z0-9_-]{1,100})@thread\.(?:tacv2|skype)$/
 export const teamsChannelKey = (channelId: string): string | null =>
   CHANNEL_ID.exec(channelId)?.[1] ?? null
 
+/** The id of a Teams message: its time in milliseconds. */
+export const TEAMS_MESSAGE_ID = /^\d{10,15}$/
+
 const isUnique = (items: readonly string[]) =>
   new Set(items).size === items.length
 

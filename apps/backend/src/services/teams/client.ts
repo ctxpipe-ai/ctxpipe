@@ -1,9 +1,13 @@
 import { z } from "zod"
 
 import type { Env } from "../../config/env.js"
-import { teamsChannelKey } from "../../domain/workspace-sources/providers/teams.js"
+import {
+  TEAMS_MESSAGE_ID,
+  teamsChannelKey,
+} from "../../domain/workspace-sources/providers/teams.js"
 import type { BoundTeam } from "../../lib/connection-config.js"
 import type { MicrosoftConnection } from "../../models/microsoft-connector.js"
+import { withoutEmailAddresses } from "../connectors/customer-text.js"
 import { withMicrosoftToken } from "../microsoft-entra/access.js"
 import {
   type MicrosoftProvider,
@@ -83,6 +87,10 @@ async function listAll<T>(
   return items
 }
 
+/** The name of a team or a channel. A source file in Git holds it. */
+const nameOf = (displayName: string, fallback: string) =>
+  withoutEmailAddresses(displayName).trim().slice(0, 100).trim() || fallback
+
 const ownedObjectSchema = z.object({
   id: z.string(),
   "@odata.type": z.string().optional(),
@@ -117,7 +125,7 @@ export async function listOwnedTeams(
   return joined
     .map(({ id, displayName }) => ({
       id: id.toLowerCase(),
-      name: displayName.trim().slice(0, 100).trim() || "Team",
+      name: nameOf(displayName, "Team"),
     }))
     .filter(({ id }) => owned.has(id))
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -164,7 +172,7 @@ export async function listTeamsChannels(
     .filter(({ id }) => teamsChannelKey(id))
     .map((channel) => ({
       id: channel.id,
-      name: channel.displayName.trim().slice(0, 100).trim() || "Channel",
+      name: nameOf(channel.displayName, "Channel"),
       isPrivate: (channel.membershipType ?? "standard") !== "standard",
       isArchived: channel.isArchived === true,
     }))
@@ -172,7 +180,7 @@ export async function listTeamsChannels(
 
 const messageSchema = z.object({
   /** The time of the message in milliseconds. It is also a path segment. */
-  id: z.string().regex(/^\d{10,15}$/),
+  id: z.string().regex(TEAMS_MESSAGE_ID),
   messageType: z.string(),
   createdDateTime: z.string(),
   lastModifiedDateTime: z.string().nullish(),

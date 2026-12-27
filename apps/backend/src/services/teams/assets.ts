@@ -10,10 +10,12 @@ import {
   createConnectorAssetBudget,
   downloadConnectorAsset,
 } from "../connectors/assets.js"
+import { readBoundedBytes } from "../connectors/bounded-json.js"
 import type { GitFileChange } from "../git/file-change.js"
 import {
-  downloadGraphFile,
+  graphUrl,
   type MicrosoftGraph,
+  requestGraph,
 } from "../microsoft-graph/request.js"
 import {
   type TeamsMessage,
@@ -50,11 +52,16 @@ async function readImage(input: {
   if (!consumeConnectorAssetCandidate(budget)) return null
   try {
     // https://learn.microsoft.com/en-us/graph/api/chatmessagehostedcontent-get
-    const bytes = await downloadGraphFile(
+    const response = await requestGraph(
       graph,
-      [...input.segments, "hostedContents", hosted, "$value"],
-      connectorAssetDownloadLimit(budget).maxBytes,
+      graphUrl([...input.segments, "hostedContents", hosted, "$value"]),
       budget.deadlineAt,
+    )
+    // Graph sends the image itself, so a redirect is not followed.
+    if (!response.ok) return null
+    const bytes = await readBoundedBytes(
+      response,
+      connectorAssetDownloadLimit(budget).maxBytes,
     )
     return consumeConnectorAssetTransferBytes(budget, bytes.length)
       ? bytes

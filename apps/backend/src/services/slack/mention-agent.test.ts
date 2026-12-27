@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
+import { isMentionModelConfigured } from "../connectors/mention-capture.js"
 import { SlackApiError } from "./client.js"
 import {
   formatSlackMentionStatusText,
-  isSlackModelConfigured,
   selectSlackMentionIntent,
   stripSlackMentionText,
 } from "./mention-agent.js"
@@ -70,15 +70,15 @@ describe("formatSlackMentionStatusText", () => {
   })
 })
 
-describe("isSlackModelConfigured", () => {
+describe("isMentionModelConfigured", () => {
   it("accepts an API key or Bedrock", () => {
     expect(
-      isSlackModelConfigured({ MODEL_PROVIDER_API_KEY: "sk" } as never),
+      isMentionModelConfigured({ MODEL_PROVIDER_API_KEY: "sk" } as never),
     ).toBe(true)
-    expect(isSlackModelConfigured({ MODEL_PROVIDER: "bedrock" } as never)).toBe(
-      true,
-    )
-    expect(isSlackModelConfigured({} as never)).toBe(false)
+    expect(
+      isMentionModelConfigured({ MODEL_PROVIDER: "bedrock" } as never),
+    ).toBe(true)
+    expect(isMentionModelConfigured({} as never)).toBe(false)
   })
 })
 

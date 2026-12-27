@@ -83,6 +83,22 @@ describe("Teams Graph client", () => {
     ])
   })
 
+  it("takes an email address out of the names, because a source file has them", async () => {
+    const { person, state } = await setUp()
+    state.joined.set(SHOP_TEAM, "Shop robin@example.com")
+    state.channels = [
+      { id: PLANS, displayName: "Ask kim@example.com" },
+      { id: SHOP_THREAD_ID, displayName: "  " },
+    ]
+    expect(await listOwnedTeams(person)).toContainEqual({
+      id: SHOP_TEAM,
+      name: "Shop [email removed]",
+    })
+    expect(
+      (await listTeamsChannels(person, SHOP_TEAM)).map(({ name }) => name),
+    ).toEqual(["Ask [email removed]", "Channel"])
+  })
+
   it("reads all replies of a thread, in the order of time", async () => {
     const { app, state } = await setUp()
     state.replies = Array.from({ length: 620 }, (_, index) =>

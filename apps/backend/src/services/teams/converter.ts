@@ -219,27 +219,29 @@ export function teamsThreadFile(input: {
     const text = messageMarkdown(message, (src) => input.imageOf(message, src))
     const files = attachmentLines(message)
     return [
-      `### ${teamsAuthor(message)} · ${message.createdDateTime}`,
+      `### ${label(teamsAuthor(message))} · ${message.createdDateTime}`,
       text || (files.length ? "" : "_No text._"),
       files.join("\n"),
     ]
       .filter(Boolean)
       .join("\n\n")
   })
-  const body = [
-    `# ${title}`,
-    ...(input.isCut
-      ? [
-          "_This thread is very long. ctxpipe captured a part of its replies. See all of them in Teams._",
-        ]
-      : []),
-    ...sections,
-  ].join("\n\n")
+  const body = sections.join("\n\n")
   const text = cutMirrorText(body, {
     product: "Microsoft Teams",
     url: url ?? "",
   })
   const isCut = input.isCut || text !== body
+  const rest = url
+    ? `[See the whole thread in Microsoft Teams](${url}).`
+    : "See the whole thread in Microsoft Teams."
+  const parts = [
+    `# ${label(title)}`,
+    ...(isCut
+      ? [`**This thread is not complete**, because it is very long. ${rest}`]
+      : []),
+    text,
+  ]
   return {
     isCut,
     path: `${input.root}thread.md`,
@@ -262,6 +264,6 @@ export function teamsThreadFile(input: {
       capturedBy: oneLine(input.capturedBy),
       messageCount: messages.length,
       isCut: isCut || null,
-    })}\n\n${text}\n`,
+    })}\n\n${parts.join("\n\n")}\n`,
   }
 }

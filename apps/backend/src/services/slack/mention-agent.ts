@@ -1,8 +1,6 @@
 import type { Env } from "../../config/env.js"
 import {
   type CaptureWorkspaceLink,
-  captureWorkspaceLinks,
-  isMentionModelConfigured,
   selectMentionIntent,
 } from "../connectors/mention-capture.js"
 import {
@@ -32,8 +30,6 @@ export type SlackMentionAgentResult =
       error?: string
     }
 
-export const slackCaptureWorkspaceLinks = captureWorkspaceLinks
-
 /** Slack mrkdwn treats `&`, `<` and `>` as control characters. */
 function escapeSlackText(text: string): string {
   return text
@@ -48,8 +44,6 @@ export function stripSlackMentionText(text: string | undefined): string {
     .replace(/\s+/g, " ")
     .trim()
 }
-
-export const isSlackModelConfigured = isMentionModelConfigured
 
 export function formatSlackMentionStatusText(
   result: SlackMentionAgentResult,

@@ -199,7 +199,7 @@ function TeamRow(props: {
   return (
     <li className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-4">
-        <span className="type-body min-w-0 truncate font-medium text-foreground">
+        <span className="type-body min-w-0 wrap-anywhere font-medium text-foreground">
           {team.name}
         </span>
         {team.isBound || team.isGone ? null : (
@@ -216,7 +216,8 @@ function TeamRow(props: {
       {team.isGone ? (
         <p className="type-body text-muted-foreground">
           The connected account does not own this team, so a mention in it saves
-          nothing.
+          nothing. Clear the channels below to remove them from this source, or
+          make the account an owner of the team in Teams.
         </p>
       ) : null}
       {loading ? (

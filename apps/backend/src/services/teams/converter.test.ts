@@ -172,6 +172,23 @@ describe("teamsThreadFile", () => {
     ).toBe("send to [email removed] [private link omitted]")
   })
 
+  it("shows a title and a name only as text", () => {
+    const { content } = render(
+      [
+        reply("<p>a</p>", {
+          from: { user: { displayName: "[Sam](https://evil.example)" } },
+        }),
+      ],
+      {
+        first: teamsMessage(ROOT, "<p>First</p>", {
+          subject: "![x](https://evil.example/a.png)",
+        }) as unknown as TeamsMessage,
+      },
+    )
+    expect(content).toContain("# !\\[x\\](https://evil.example/a.png)")
+    expect(content).toContain("### \\[Sam\\](https://evil.example)")
+  })
+
   it("shows the sign of a message only as text", () => {
     const { content } = render([
       reply('<p><emoji alt="![x](https://evil.example/a.png)"></emoji></p>'),
@@ -184,6 +201,11 @@ describe("teamsThreadFile", () => {
     expect(short.isCut).toBe(false)
     const long = render([reply(`<p>${"word ".repeat(120_000)}</p>`)])
     expect(long.isCut).toBe(true)
+    // The reader sees it before the text, with the link to the rest.
+    expect(long.content).toMatch(
+      /# Database choice\n\n\*\*This thread is not complete\*\*.*\(https:\/\/teams\.microsoft\.com\/l\/message\/.*\)\.\n/,
+    )
+    expect(short.content).not.toContain("not complete")
     expect(long.content).toMatch(/^isCut: true$/m)
   })
 
@@ -213,7 +235,9 @@ describe("teamsThreadFile", () => {
     expect(teamsHostedContentId(src)).toBe("aWQ9eA==")
     const missing = render([message], { isCut: true }).content
     expect(missing).toContain("_Image not copied: chart_")
-    expect(missing).toContain("This thread is very long")
+    expect(missing).toMatch(
+      /This thread is not complete.*https:\/\/teams\.microsoft\.com\/l\/message\//,
+    )
     expect(
       render([message], { imageOf: () => "assets/x.png" }).content,
     ).toContain("![chart](assets/x.png)")
