@@ -179,12 +179,8 @@ export const OverTheProjectLimit = meta.story({
 export const NoProjects = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(
-      http.get(
-        ({ request }) =>
-          new URL(request.url).pathname.endsWith(
-            "/api/v1/connectors/sentry/projects",
-          ),
-        () => HttpResponse.json({ items: [], truncated: false }),
+      http.get(projectsPath, () =>
+        HttpResponse.json({ items: [], truncated: false }),
       ),
     )
   },
