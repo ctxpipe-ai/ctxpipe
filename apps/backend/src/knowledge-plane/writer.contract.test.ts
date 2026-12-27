@@ -53,6 +53,7 @@ import {
 } from "../services/linear/converter.js"
 import { startClickHouse, userUrl } from "../test/clickhouse.js"
 import { shopIssue } from "../test/github-issue.js"
+import { jiraIssue } from "../test/jira-issue.js"
 import { Remote } from "../test/knowledge-remote.js"
 import { linearIssueFile } from "../test/linear-issue.js"
 import { cleanUpKnowledgePlane } from "./cleanup.js"
