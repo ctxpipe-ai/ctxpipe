@@ -109,8 +109,8 @@ export function GitlabConnectionCard({
       ) : null}
       {status?.status === "installed" && !status.webhookConfigured ? (
         <p className="type-body text-muted-foreground">
-          Until you add the webhook, a push does not start the indexing, and
-          merge requests and issues sync once a day.
+          Until you add the webhook, ctxpipe looks for a push one time each
+          hour, and merge requests and issues sync once a day.
         </p>
       ) : null}
     </ConnectorListItem>

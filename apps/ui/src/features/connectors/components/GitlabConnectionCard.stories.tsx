@@ -82,7 +82,8 @@ export const Connected = meta.story({
 
 /**
  * GitLab connection card on the Connectors page: connected with no webhook, so
- * the card says that a push starts nothing and that items sync once a day, and offers Add the webhook.
+ * the card says that ctxpipe looks for a push each hour and syncs items once a
+ * day, and offers Add the webhook.
  */
 export const WebhookMissing = meta.story({
   beforeEach: ({ msw }) => {
@@ -94,7 +95,7 @@ export const WebhookMissing = meta.story({
     await pressAction(canvasElement, "Add the webhook")
     await waitFor(() =>
       expect(
-        canvas.getByText(/a push does not start the indexing/),
+        canvas.getByText(/looks for a push one time each hour/),
       ).toBeVisible(),
     )
   },

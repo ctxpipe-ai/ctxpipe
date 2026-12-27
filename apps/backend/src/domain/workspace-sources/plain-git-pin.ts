@@ -1,47 +1,85 @@
-import { and, eq } from "drizzle-orm"
+import { and, eq, isNotNull } from "drizzle-orm"
 
 import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
+import { workspaces } from "../../db/schema/workspaces.js"
 import { log } from "../../observability/logger.js"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import { gitSourceScopeCommit, gitSourceScopeUrl } from "./providers/git.js"
+
+const okPlainGitSource = (orgId: string) =>
+  and(
+    eq(workspaceSources.orgId, orgId),
+    eq(workspaceSources.provider, "git"),
+    eq(workspaceSources.status, "ok"),
+  )
+
+function scopeNames(scope: unknown, gitUrl: string): boolean {
+  const named = gitSourceScopeUrl(scope)
+  return (
+    named !== null &&
+    normalizeWorkspaceRepositoryUrl(named) ===
+      normalizeWorkspaceRepositoryUrl(gitUrl)
+  )
+}
 
 /** The scopes of the `ok` plain git sources of the org that name `gitUrl`. */
 async function plainGitSourceScopes(
   orgId: string,
   gitUrl: string,
 ): Promise<unknown[]> {
-  const url = normalizeWorkspaceRepositoryUrl(gitUrl)
   const rows = await withOrgDbContext(orgId, (db) =>
     db
       .select({ scope: workspaceSources.scope })
       .from(workspaceSources)
-      .where(
-        and(
-          eq(workspaceSources.orgId, orgId),
-          eq(workspaceSources.provider, "git"),
-          eq(workspaceSources.status, "ok"),
-        ),
-      ),
+      .where(okPlainGitSource(orgId)),
   )
   return rows
     .map((row) => row.scope)
-    .filter((scope) => {
-      const named = gitSourceScopeUrl(scope)
-      return named !== null && normalizeWorkspaceRepositoryUrl(named) === url
-    })
+    .filter((scope) => scopeNames(scope, gitUrl))
 }
 
 /**
- * True when an `ok` plain git source of a Workspace of the org names the
- * repository `gitUrl`: a person merged the source file that selects it.
+ * True when a person with write access to a repository of the org's GitHub App
+ * merged a plain git source that names the repository `gitUrl`. Each member
+ * can make a Workspace from a public repository of their own, so an `ok`
+ * source counts only when GitHub confirmed that a connection of the org covers
+ * the Workspace repository. `ensureOrgRepositoryForGitUrl` stores that on the
+ * repository row. The connection id on the Workspace is not that proof: the
+ * API takes it from the member.
  */
-export async function isPlainGitSource(input: {
+export async function isApprovedPlainGitSource(input: {
   orgId: string
   gitUrl: string
 }): Promise<boolean> {
-  return (await plainGitSourceScopes(input.orgId, input.gitUrl)).length > 0
+  const { rows, bound } = await withOrgDbContext(input.orgId, async (db) => ({
+    rows: await db
+      .select({
+        scope: workspaceSources.scope,
+        workspaceUrl: workspaces.workspaceRepositoryUrl,
+      })
+      .from(workspaceSources)
+      .innerJoin(workspaces, eq(workspaces.id, workspaceSources.workspaceId))
+      .where(okPlainGitSource(input.orgId)),
+    bound: await db
+      .select({ gitUrl: repositories.gitUrl })
+      .from(repositories)
+      .where(
+        and(
+          eq(repositories.orgId, input.orgId),
+          isNotNull(repositories.githubConnectionId),
+        ),
+      ),
+  }))
+  const covered = new Set(
+    bound.map((row) => normalizeWorkspaceRepositoryUrl(row.gitUrl)),
+  )
+  return rows.some(
+    (row) =>
+      covered.has(normalizeWorkspaceRepositoryUrl(row.workspaceUrl)) &&
+      scopeNames(row.scope, input.gitUrl),
+  )
 }
 
 /**

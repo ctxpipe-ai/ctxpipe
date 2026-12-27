@@ -8,6 +8,7 @@ description: How connections and sources bring content from your tools into a Wo
 | Connector | Type | What enters the Workspace | Scope |
 | --- | --- | --- | --- |
 | [GitHub](/docs/connections/source-connectors/github) | Git source | Linked repositories, indexed for code search and extraction, and their issues and closed pull requests | One repository, and an optional `ref` |
+| [GitLab](/docs/connections/source-connectors/gitlab) | Git source | Private repositories on gitlab.com, indexed for code search and extraction | A URL |
 | [Linear](/docs/connections/source-connectors/linear) | Scoped mirror | Issues, projects, cycles, and related content | Teams and projects |
 | [Notion](/docs/connections/source-connectors/notion) | Scoped mirror | Pages and databases | Pages and databases |
 | [Confluence](/docs/connections/source-connectors/confluence) | Scoped mirror | Spaces and pages | Spaces, with all pages or a page list |
@@ -16,7 +17,7 @@ description: How connections and sources bring content from your tools into a Wo
 | [Plain](/docs/connections/source-connectors/plain) | Scoped mirror | Help Center articles and the newest threads of selected labels | Help Centers and thread labels |
 | [GitLab](/docs/connections/source-connectors/gitlab) | Scoped mirror, and access for git sources | Merged merge requests and issues of the selected projects, epics of the selected groups, and private repositories | Projects and groups |
 | [Slack](/docs/connections/source-connectors/slack) | Capture on request | One thread at a time, when someone mentions the bot | Channels |
-| [Plain git](/docs/workspaces/linked-repositories#plain-git-repositories) | Git source | A public repository on any git host, with no connection. With the [GitLab connector](/docs/connections/source-connectors/gitlab), also a private repository on gitlab.com | A URL |
+| [Plain git](/docs/workspaces/linked-repositories#plain-git-repositories) | Git source | A public repository on any git host, with no connection | A URL |
 
 ctxpipe indexes the docs in linked repositories with the code: README files,
 `docs/**`, ADRs, `AGENTS.md`, and skills.

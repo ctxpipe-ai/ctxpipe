@@ -90,7 +90,9 @@ You must be an owner or an admin of the ctxpipe organization.
 
     Each webhook has its own signing token. For the webhook of one more project,
     select **Manage** on the connector card, then **Add another webhook**. ctxpipe
-    keeps the newest 50 signing tokens of a connection.
+    keeps the newest 50 signing tokens of a connection. To replace a signing token,
+    select **Stop accepting the signing tokens saved before** when you save the new
+    one. Then add the signing token of each other webhook again.
   </Step>
 
   <Step>
@@ -151,7 +153,8 @@ You must be an owner or an admin of the ctxpipe organization.
 ## How content stays current
 
 After a push to the default branch, ctxpipe indexes the repository again.
-Without the webhook, ctxpipe looks for a new commit one time each hour.
+Without the webhook, ctxpipe looks for a new commit one time each hour, and
+indexes the repository when it finds one.
 
 After a merge request, an issue, or a comment changes, ctxpipe updates the one
 file. It joins the changes of 10 minutes into one commit. GitLab sends no event
@@ -166,7 +169,10 @@ tags. The hourly check finds such a push.
 
 - Only the connections of your organization give a token for your repositories.
 - ctxpipe uses the token only for a repository that a merged source file of a
-  Workspace names.
+  Workspace names. The GitHub App of your organization must cover the Workspace
+  repository. So a member cannot use the token through a repository of their own.
+- Each member who can open that Workspace can read what ctxpipe indexed from the
+  repository.
 - ctxpipe sends the token only to `gitlab.com`, over HTTPS.
 - The token never enters a sandbox. A proxy outside the sandbox adds it to the
   git requests of the one repository, only while the sandbox clones it, before a
@@ -177,7 +183,7 @@ tags. The hourly check finds such a push.
 | What you see | What to do |
 | --- | --- |
 | **Needs reconnect** on the card | The token expired, or someone revoked it. Make a new token and select **Reconnect GitLab**. The repositories, the sources, and the webhooks stay. ctxpipe then reads the failed repositories again. |
-| "ctxpipe has no access to this GitLab repository" | Give the user of the token the Reporter role in the project. If a group token cannot read the project, add a connection with a token that can. |
+| "ctxpipe has no access to this GitLab repository" | Give the user of the token the Reporter role in the project. If a group token cannot read the project, add a connection with a token that can. Also check that the GitHub App covers the Workspace repository. |
 | You renamed or moved a project in GitLab | GitLab redirects the old path, so ctxpipe still reads the repository, one time each hour. A push event has the new path and does not match. Change the `url` in the source file to the new URL. The merge requests and issues do not sync from an old path: change the path in `projects` or `groups` too. |
 | "The repository has no commit yet" | Push a first commit to the project. |
 | A very large repository does not finish its indexing | Each file that git downloads must be smaller than 2 GiB, and each download must finish in 10 minutes. Link a smaller repository. |

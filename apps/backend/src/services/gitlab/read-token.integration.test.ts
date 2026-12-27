@@ -1,9 +1,11 @@
+import { eq } from "drizzle-orm"
 import { HttpResponse, http } from "msw"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
-import { initDb } from "../../db/client.js"
+import { initDb, withOrgDbContext } from "../../db/client.js"
+import { workspaces } from "../../db/schema/workspaces.js"
 import { runVaultName } from "../../domain/workspaces/agent-vault.js"
 import { refreshIngestSandboxEgress } from "../../domain/workspaces/ingest-sandbox-egress.js"
 import {
@@ -76,10 +78,16 @@ const connect = (org: Org, accessToken: string) =>
   })
 
 /** The merged source files of a Workspace of the organization. */
-async function selectRepositories(org: Org, projects: string[]) {
+async function selectRepositories(
+  org: Org,
+  projects: string[],
+  covered = true,
+) {
+  const workspaceId = await org.addWorkspace(`gl-${crypto.randomUUID()}`)
+  if (covered) await org.coverWorkspaceRepository(workspaceId)
   await replaceWorkspaceSourceRows({
     orgId: org.orgId,
-    workspaceId: await org.addWorkspace(`gl-${crypto.randomUUID()}`),
+    workspaceId,
     revision: "a".repeat(40),
     rows: projects.map((project) => ({
       sourceKey: `sources/git/gitlab.com/${project.replaceAll("/", "-")}.md`,
@@ -90,6 +98,7 @@ async function selectRepositories(org: Org, projects: string[]) {
       statusDetail: null,
     })),
   })
+  return workspaceId
 }
 
 beforeAll(async () => {
@@ -155,6 +164,28 @@ describe("gitlabReadToken", () => {
       }),
     ).toBeUndefined()
     expect(received).toEqual([])
+  })
+
+  it("sends no token for a project that only a Workspace of a member's own public repository names", async () => {
+    readable["glpat-alpha"]?.push("acme/payroll")
+    const url = "https://gitlab.com/acme/payroll.git"
+    const workspaceId = await selectRepositories(alpha, ["acme/payroll"], false)
+    expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBeUndefined()
+    // The API stores the connection id that the member sends, with no check.
+    const connectionId = await alpha.addConnection("github")
+    await withOrgDbContext(alpha.orgId, (db) =>
+      db
+        .update(workspaces)
+        .set({ githubConnectionId: connectionId })
+        .where(eq(workspaces.id, workspaceId)),
+    )
+    expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBeUndefined()
+    expect(received).toEqual([])
+    // GitHub confirms that the App of the org covers the repository.
+    await alpha.coverWorkspaceRepository(workspaceId)
+    expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBe(
+      "glpat-alpha",
+    )
   })
 
   it("selects the connection whose token reads the project", async () => {

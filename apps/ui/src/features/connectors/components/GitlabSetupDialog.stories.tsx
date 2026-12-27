@@ -170,11 +170,75 @@ export const SaveSigningToken = meta.story({
         body: { connectionId, signingToken: "whsec_fixture" },
       },
     ])
+    await expect(
+      body.getByRole("button", { name: "Add another webhook" }),
+    ).toBeVisible()
+  },
+})
+
+/**
+ * GitLab setup dialog of a connection with a webhook: the user saves a new
+ * signing token, and ctxpipe stops accepting the earlier ones.
+ */
+export const ReplaceSigningTokens = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as SaveSigningToken.",
+    },
+  },
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      gitlabStatusHandler(() => gitlabStoryStatus({ webhookConfigured: true })),
+      recordPost(
+        "/api/v1/connectors/gitlab/signing-tokens",
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    calls.length = 0
+    const body = await stepHeading(canvasElement, "Add repositories")
     await userEvent.click(
       body.getByRole("button", { name: "Add another webhook" }),
     )
     await stepHeading(canvasElement, "Add the GitLab webhook")
-    await expect(body.getByLabelText("Signing token")).toHaveValue("")
+    await userEvent.type(body.getByLabelText("Signing token"), "whsec_new")
+    await userEvent.click(
+      body.getByRole("checkbox", { name: /Stop accepting the signing tokens/ }),
+    )
+    await userEvent.click(
+      body.getByRole("button", { name: "Save signing token" }),
+    )
+    await waitFor(() =>
+      expect(calls.map(({ body: sent }) => sent)).toEqual([
+        { connectionId, signingToken: "whsec_new", replace: true },
+      ]),
+    )
+    await stepHeading(canvasElement, "Add repositories")
+  },
+})
+
+/**
+ * GitLab setup dialog of a connection with no webhook: the user replaces the
+ * access token from the webhook step.
+ */
+export const ReplaceTokenWithNoWebhook = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as ReplaceToken.",
+    },
+  },
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    msw.use(gitlabStatusHandler(() => gitlabStoryStatus()))
+  },
+  play: async ({ canvasElement }) => {
+    const body = await stepHeading(canvasElement, "Add the GitLab webhook")
+    await userEvent.click(
+      body.getByRole("button", { name: "Replace the access token" }),
+    )
+    await stepHeading(canvasElement, "Replace the access token")
   },
 })
 
@@ -192,7 +256,7 @@ export const ReplaceToken = meta.story({
   play: async ({ canvasElement }) => {
     const body = await stepHeading(canvasElement, "Add repositories")
     await userEvent.click(body.getByRole("button", { name: "Replace token" }))
-    await stepHeading(canvasElement, "Connect GitLab")
+    await stepHeading(canvasElement, "Replace the access token")
     await expect(
       body.queryByText(/GitLab does not accept the saved token/),
     ).toBeNull()
@@ -254,9 +318,31 @@ export const AddToWorkspaces = meta.story({
 
 /**
  * GitLab setup dialog of a revoked connection: GitLab refuses the saved token,
- * and the user pastes a new one for the same connection.
+ * and the dialog asks for a new one.
  */
 export const Reconnect = meta.story({
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    msw.use(gitlabStatusHandler(() => gitlabStoryStatus({ status: "revoked" })))
+  },
+  play: async ({ canvasElement }) => {
+    const body = await stepHeading(canvasElement, "Connect GitLab")
+    await expect(
+      body.getByText(/GitLab does not accept the saved token/),
+    ).toBeVisible()
+  },
+})
+
+/**
+ * GitLab setup dialog of a revoked connection: the user pastes a new token for
+ * the same connection, and the signing tokens stay.
+ */
+export const ReconnectWithToken = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as SaveSigningToken.",
+    },
+  },
   args: { connectionId },
   beforeEach: ({ msw }) => {
     let status: "installed" | "revoked" = "revoked"

@@ -151,20 +151,24 @@ export async function ingestGitAccess(input: {
   return access
 }
 
+/** The plain git source of a shard, with the GitLab token that reads it. */
+type IngestPlainGitSource = { url: string; token?: string | undefined }
+
 /**
- * The fetch rules of the plain git source of a shard, if it has one, with the
- * GitLab token that reads it (ADR-085). ctxpipe did not mint that token, so it
+ * The plain git source of a shard, if it has one (ADR-085). ctxpipe did not mint that token, so it
  * is not recorded as a run token: the revoke of the shard would send it to
  * GitHub.
  */
-async function ingestSourceRules(
+async function ingestPlainGitSource(
   orgId: string,
   egress: IngestEgress,
-): Promise<RunVaultRule[]> {
+): Promise<IngestPlainGitSource | undefined> {
   const source = egress.repositories.find(({ kind }) => kind === "git")
-  if (source?.kind !== "git") return []
-  const token = await gitlabReadToken({ orgId, url: source.url })
-  return plainGitFetchRules(source.url, token)
+  if (source?.kind !== "git") return undefined
+  return {
+    url: source.url,
+    token: await gitlabReadToken({ orgId, url: source.url }),
+  }
 }
 
 /** Revoke each recorded GitHub token of one shard; returns the count left. */
@@ -182,8 +186,7 @@ export function revokeIngestGitTokens(input: {
 /**
  * The credential rules of one ingest step; the only requests it can send.
  *
- * `sourceRules` are the rules of the plain git source ({@link ingestSourceRules}),
- * only while `prepareIngestShard` clones it. A step's agent never gets them: a Git
+ * `source` is the plain git source ({@link ingestPlainGitSource}), only while `prepareIngestShard` clones it. A step's agent never gets them: a Git
  * fetch POSTs a body that no rule checks, so a host that an attacker runs
  * could get Workspace content in it. The rules have no credential but
  * the GitLab token of the source, if any.
@@ -199,7 +202,7 @@ export function revokeIngestGitTokens(input: {
 export function ingestCredentialRules(
   egress: IngestEgress,
   git: IngestGitAccess[],
-  sourceRules: RunVaultRule[] = [],
+  source?: IngestPlainGitSource,
 ): RunVaultRule[] {
   return [
     ...git.flatMap((entry) =>
@@ -209,7 +212,7 @@ export function ingestCredentialRules(
         egress.gitHost,
       ),
     ),
-    ...sourceRules,
+    ...(source ? plainGitFetchRules(source.url, source.token) : []),
     ...modelProxyCredentialRules(egress.modelProxyUrl, egress.capability),
     bearerUrlRule("tool-bridge", egress.bridge.url, egress.bridge.token),
   ]
@@ -338,7 +341,7 @@ export function dockerIngestSandboxProvider(
           rules: ingestCredentialRules(
             egress,
             git,
-            await ingestSourceRules(input.orgId, egress),
+            await ingestPlainGitSource(input.orgId, egress),
           ),
           unmatchedHosts: "deny",
         })
@@ -458,7 +461,7 @@ export function nitroIngestSandboxProvider(
           ingestCredentialRules(
             egress,
             git,
-            await ingestSourceRules(input.orgId, egress),
+            await ingestPlainGitSource(input.orgId, egress),
           ),
           { replace: true },
         )
@@ -518,8 +521,8 @@ export async function refreshIngestSandboxEgress(input: {
       input.egress,
       git,
       input.fetchSource
-        ? await ingestSourceRules(input.orgId, input.egress)
-        : [],
+        ? await ingestPlainGitSource(input.orgId, input.egress)
+        : undefined,
     ),
     { replace: true },
   )

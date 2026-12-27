@@ -372,7 +372,7 @@ export const repositoryIndex = defineWorkflow(
               ? undefined
               : gitRemoteAccessErrorFromStderr({
                   hasCredential: false,
-                  url: repository.gitUrl,
+                  plainGitUrl: repository.gitUrl,
                   stderr: error instanceof Error ? error.message : "",
                 })
           if (!refused) throw error

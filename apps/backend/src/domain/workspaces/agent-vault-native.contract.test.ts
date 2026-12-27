@@ -17,7 +17,6 @@ import {
 } from "./agent-vault.js"
 import { workspaceChatDockerImage } from "./chat-runtime.js"
 import { ingestCredentialRules } from "./ingest-sandbox-egress.js"
-import { plainGitFetchRules } from "./sandbox-credential-rules.js"
 import {
   bearerUrlRule,
   githubFetchCredentialRules,
@@ -440,7 +439,7 @@ ${fetchStatus("http://example.com/")}
             bridge: { url: `${callback}/echo/bridge`, token: "bridge-token" },
           },
           [],
-          plainGitFetchRules(`https://${upstream}/public/repo.git`),
+          { url: `https://${upstream}/public/repo.git` },
         )
         const vault = await openRunVault({
           access,
@@ -590,7 +589,7 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
                 },
               },
               [],
-              plainGitFetchRules(`https://${upstream}/public/repo.git`),
+              { url: `https://${upstream}/public/repo.git` },
             ),
             unmatchedHosts: "deny",
           })

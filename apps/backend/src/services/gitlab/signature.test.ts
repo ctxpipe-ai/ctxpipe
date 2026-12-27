@@ -2,7 +2,10 @@ import { createHmac } from "node:crypto"
 
 import { describe, expect, it } from "vitest"
 
-import { verifyGitlabWebhookSignature } from "./signature.js"
+import {
+  readGitlabWebhookSignature,
+  verifyGitlabWebhookSignature,
+} from "./signature.js"
 
 const key = Buffer.from("0123456789abcdef0123456789abcdef")
 const token = `whsec_${key.toString("base64")}`
@@ -20,18 +23,32 @@ function delivery(change: { ageSeconds?: number; header?: string } = {}) {
   return {
     rawBody: Buffer.from(body),
     id,
-    timestamp,
+    timestamp: timestamp as string | undefined,
     signatureHeader: change.header ?? `v1,${signature}`,
     signingTokens: [token],
   }
 }
 
+/** The answer for one delivery, with the headers as the route reads them. */
+function verify(sent: ReturnType<typeof delivery>) {
+  const headers: Record<string, string | undefined> = {
+    "webhook-id": sent.id,
+    "webhook-timestamp": sent.timestamp,
+    "webhook-signature": sent.signatureHeader,
+  }
+  const signature = readGitlabWebhookSignature((name) => headers[name])
+  return (
+    signature !== undefined &&
+    verifyGitlabWebhookSignature(signature, sent.rawBody, sent.signingTokens)
+  )
+}
+
 describe("verifyGitlabWebhookSignature", () => {
   it("accepts the signature of one of the signing tokens, also next to another signature", () => {
     const good = delivery()
-    expect(verifyGitlabWebhookSignature(good)).toBe(true)
+    expect(verify(good)).toBe(true)
     expect(
-      verifyGitlabWebhookSignature({
+      verify({
         ...good,
         signatureHeader: `v1,b3RoZXI= ${good.signatureHeader}`,
         signingTokens: [`whsec_${"A".repeat(44)}`, token],
@@ -52,6 +69,6 @@ describe("verifyGitlabWebhookSignature", () => {
       { ...good, signingTokens: [] },
       { ...good, signingTokens: [`whsec_${"A".repeat(44)}`] },
     ])
-      expect(verifyGitlabWebhookSignature(bad)).toBe(false)
+      expect(verify(bad)).toBe(false)
   })
 })

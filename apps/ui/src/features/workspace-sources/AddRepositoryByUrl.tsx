@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useMutation } from "@tanstack/react-query"
 import {
   checkPlainGitUrl,
   plainGitSchemeRule,
@@ -8,7 +8,6 @@ import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
 import { TextField } from "@/components/ui/TextField"
-import { orgConnectionsOptions } from "@/features/connectors/queries/org-connections"
 
 import {
   createWorkspaceSource,
@@ -38,16 +37,16 @@ function plainGitUrlProblem(raw: string): string | null {
 export function AddRepositoryByUrlForm(props: {
   orgSlug: string
   workspaceSlug: string
+  /** The org has a GitLab connection, which reads private repositories. */
+  hasGitlab: boolean | undefined
   onAdded: (result: WorkspaceSourceChangeResult) => void
   onCancel: () => void
 }) {
-  const { orgSlug, workspaceSlug, onAdded, onCancel } = props
+  const { orgSlug, workspaceSlug, hasGitlab, onAdded, onCancel } = props
   const [url, setUrl] = useState("")
   // Check the URL after the user leaves the field or submits, not while they type.
   const [checked, setChecked] = useState(false)
   const [refused, setRefused] = useState<{ url: string; reason: string }>()
-  const { data: connections } = useQuery(orgConnectionsOptions(orgSlug))
-  const hasGitlab = connections?.some(({ type }) => type === "gitlab")
   const value = url.trim()
   const problem = value ? plainGitUrlProblem(value) : null
   const error =
