@@ -8,7 +8,7 @@ import type { SourceScopeDefinition } from "./scope.js"
  */
 export const SHAREPOINT_SOURCE_MAX_SITES = 25
 /** The most document libraries of one site in a source. */
-export const SHAREPOINT_SITE_MAX_LIBRARIES = 20
+const SHAREPOINT_SITE_MAX_LIBRARIES = 20
 
 const GUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 

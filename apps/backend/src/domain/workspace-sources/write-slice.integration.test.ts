@@ -11,6 +11,10 @@ import { workspaceWriteJobs } from "../../db/schema/workspaces.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
+import {
+  sharePointLibraryRoot,
+  sharePointPagesRoot,
+} from "../../services/sharepoint/converter.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
 import { stampSources } from "./stamp-sources.js"
@@ -316,43 +320,78 @@ it(
   },
 )
 
-it(
-  "removes the wiki of an Azure DevOps project with its source, but not the work items that another source selects",
-  { timeout: 90_000 },
-  async () => {
-    const project = {
-      id: "5c1f0a52-3a0e-4d0b-9f0c-6a1f2b3c4d5e",
-      name: "Storefront",
-    }
-    const root = `azure-devops/acme/storefront--${project.id}/`
-    const scopeOf = (include: string[]) => ({
+const azureProject = {
+  id: "5c1f0a52-3a0e-4d0b-9f0c-6a1f2b3c4d5e",
+  name: "Storefront",
+}
+const sharePointSite = {
+  id: "acme.sharepoint.com,8d2e1b63-4b1f-4e1c-8a1d-7b2a3c4d5e6f,9e3f2c74-5c2a-4f2d-9b2e-8c3b4d5e6f7a",
+  name: "Handbook",
+}
+const sharePointLibrary = {
+  id: "b!AcmeHandbookDocumentsLibrary",
+  name: "Documents",
+}
+
+it.each([
+  {
+    title: "the wiki of an Azure DevOps project, but not its work items",
+    provider: "azure-devops" as const,
+    kept: `azure-devops/acme/storefront--${azureProject.id}/work-items/1.md`,
+    gone: `azure-devops/acme/storefront--${azureProject.id}/wiki/index.md`,
+    scopeOf: (isRemaining: boolean) => ({
       organization: "acme",
-      projects: [{ ...project, include }],
-    })
+      projects: [
+        {
+          ...azureProject,
+          include: isRemaining ? ["work-items"] : ["work-items", "wiki"],
+        },
+      ],
+    }),
+  },
+  {
+    title: "a document library of a SharePoint site, but not its pages",
+    provider: "sharepoint" as const,
+    kept: `${sharePointPagesRoot(sharePointSite)}home--1/index.md`,
+    gone: `${sharePointLibraryRoot(sharePointSite, sharePointLibrary)}index.md`,
+    scopeOf: (isRemaining: boolean) => ({
+      sites: [
+        {
+          ...sharePointSite,
+          pages: true,
+          libraries: isRemaining ? [] : [sharePointLibrary],
+        },
+      ],
+    }),
+  },
+])(
+  "removes with a source $title that another source selects",
+  { timeout: 90_000 },
+  async ({ provider, kept, gone, scopeOf }) => {
     await withNativeHydrationFixture(
       {
         github: true,
         githubWriteView: "writable",
         writeStatus: "writable",
         files: [
-          { path: `${root}work-items/1.md`, body: "# Checkout\n" },
-          { path: `${root}wiki/index.md`, body: "# Not all pages\n" },
+          { path: kept, body: "# Checkout\n" },
+          { path: gone, body: "# Not all pages\n" },
         ],
       },
       async (f) => {
         await f.publish()
         const revision = f.git("rev-parse", "HEAD")
-        const connectionId = "con_azure"
+        const connectionId = "con_mirror"
         await replaceWorkspaceSourceRows({
           orgId: f.org.id,
           workspaceId: f.workspaceId,
           revision,
           rows: [
             {
-              sourceKey: "boards",
-              provider: "azure-devops",
+              sourceKey: "remaining",
+              provider,
               connectionId,
-              scope: scopeOf(["work-items"]),
+              scope: scopeOf(true),
               status: "ok",
               statusDetail: null,
             },
@@ -365,9 +404,9 @@ it(
           revision,
           removed: [
             {
-              provider: "azure-devops",
+              provider,
               connectionId,
-              scope: scopeOf(["work-items", "wiki"]),
+              scope: scopeOf(false),
             },
           ],
           adapters: SOURCE_ADAPTERS,
@@ -383,8 +422,8 @@ it(
           f
             .git("--git-dir", f.remote, "ls-tree", "-r", "--name-only", "main")
             .split("\n")
-            .filter((path) => path.startsWith("azure-devops/")),
-        ).toEqual([`${root}work-items/1.md`])
+            .filter((path) => path.startsWith(`${provider}/`)),
+        ).toEqual([kept])
       },
     )
   },

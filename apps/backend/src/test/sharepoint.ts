@@ -377,5 +377,5 @@ export function fakeSharePoint() {
 }
 
 /** The id that the URL of an Office file has. */
-export const sourceDoc = (itemId: string) =>
+const sourceDoc = (itemId: string) =>
   `33333333-2222-4333-8444-${Buffer.from(itemId).toString("hex").slice(-12)}`

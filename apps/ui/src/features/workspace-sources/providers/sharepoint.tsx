@@ -211,7 +211,7 @@ function SiteRow(props: {
   return (
     <li className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-4">
-        <h4 className="type-label min-w-0 truncate text-foreground">
+        <h4 className="type-label min-w-0 break-words text-foreground">
           {site.name}
         </h4>
         <Button
