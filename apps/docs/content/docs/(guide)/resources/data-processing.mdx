@@ -24,8 +24,16 @@ model traffic.
     words to find out what the person asks. Our traces can keep these words. In
     Teams, ctxpipe first removes email addresses and private links from them. In a
     selected Teams channel, ctxpipe also reads the thread before it decides. When it
-    captures nothing, it writes no file, and keeps only the ids of the thread and of
-    the mention with the job.
+    captures nothing, it writes no file.
+
+    Each mention of the app in a connected team makes a job, also when it captures
+    nothing. The job holds no message text. It keeps the result, the address of the
+    Microsoft service that gets the answer, and these ids: the ctxpipe organization,
+    the connection, the team, the channel, the first post of the thread, the message
+    with the mention, and the answer of the app. After a capture, it also keeps the
+    ids of the Workspaces and the path of the file. For a mention in a team that is
+    not connected, ctxpipe makes no job. It keeps only a hash of the ids of the
+    tenant, the channel, and the message, which expires after one hour.
 
   ctxpipe writes this content into the Workspace repository, which you control.
   Then it indexes the content.

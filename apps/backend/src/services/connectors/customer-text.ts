@@ -623,7 +623,7 @@ function hasAutolinkCredential(url: string): boolean {
  * seconds. Each hostile shape that passes takes at most about 3 seconds
  * (Node 26, slow JIT state).
  */
-function isParseable(markdown: string): boolean {
+export function isParseable(markdown: string): boolean {
   return markdown.length <= 200_000 && parseCost(markdown) <= 2e9
 }
 
@@ -742,7 +742,7 @@ export function isUnsafeMarkdown(markdown: string): boolean {
  * stays with it (the `\[removed\]` marker of an article). The text is inert
  * by construction, and it is still redacted.
  */
-function inert(text: string): string {
+export function inert(text: string): string {
   return text.replace(/\\?[!-/:-@[-`{-~]/g, (mark) =>
     mark.length === 2 ? mark : `\\${mark}`,
   )

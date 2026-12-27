@@ -18,6 +18,7 @@ import {
   withoutSignatures,
 } from "../connectors/mirror-text.js"
 import type { TeamsMessage } from "./client.js"
+import { hasOnlyOwnLinks, ownMarkdown } from "./own-markdown.js"
 
 /**
  * The folder of a channel. It has only ids, so a team or a channel with a new
@@ -71,17 +72,26 @@ const withoutSecrets = (text: string) =>
 const oneLine = (text: string) =>
   withoutSecrets(text.replace(/\s+/g, " ").trim())
 
-/** HTML that a person types stays text: a viewer must not load its images. */
+/** `<` and `>` as text, so that no HTML can form. */
 const HTML_SIGNS: Array<[RegExp, string]> = [
   [/</g, "&lt;"],
   [/>/g, "&gt;"],
 ]
 
+/** One line that a person typed, as text inside a line of Markdown. */
 const label = (text: string) =>
   HTML_SIGNS.reduce(
     (result, [sign, entity]) => result.replace(sign, entity),
-    oneLine(text).replace(/[\\[\]]/g, "\\$&"),
+    oneLine(text).replace(/[\\[\]`]/g, "\\$&"),
   )
+
+/** A value of the front matter. A viewer can show it as Markdown. */
+const metadataText = (text: string) => {
+  const line = oneLine(text)
+  return hasOnlyOwnLinks(line, { links: [], images: [] })
+    ? line
+    : line.replace(/[[\]<>`]/g, " ").trim()
+}
 
 const linkTarget = (url: string) =>
   isPrivateUrl(url) ? null : safeHref(teamsMessageHref(url), "credential-links")
@@ -134,6 +144,7 @@ function messageMarkdown(
   imageOf: (src: string) => string | null,
 ): string {
   const content = message.body?.content ?? ""
+  const own = { links: [] as string[], images: [] as string[] }
   /** `<pre>` or a code block of Teams. Its text cannot end the block. */
   const block = ({ node }: { node: object }) => ({
     content: codeBlock(
@@ -146,6 +157,7 @@ function messageMarkdown(
     img: ({ node }) => {
       const path = imageOf(node.getAttribute("src") ?? "")
       const alt = label(node.getAttribute("alt") ?? "")
+      if (path) own.images.push(path)
       return {
         content: path ? `![${alt}](${path})` : imageNotCopied(alt),
         recurse: false,
@@ -154,6 +166,7 @@ function messageMarkdown(
     a: ({ node, visitor }) => {
       const href = linkTarget(node.getAttribute("href") ?? "")
       if (!href) return {}
+      own.links.push(href)
       // A `!` directly before a link makes an image of it.
       const space = visitor.result.text.endsWith("!") ? " " : ""
       return { prefix: `${space}[`, postfix: `](${href})` }
@@ -196,7 +209,8 @@ function messageMarkdown(
   const markdown = translator.translate(
     message.body?.contentType === "html" ? content : escapedHtml(content),
   )
-  return withoutSecrets(markdown).trim()
+  // The last step, because the markers of the redaction are text too.
+  return ownMarkdown(withoutSecrets(markdown).trim(), own)
 }
 
 /**
@@ -252,12 +266,10 @@ export function teamsThreadFile(input: {
   imageOf: (message: TeamsMessage, src: string) => string | null
 }): { path: string; content: string; isCut: boolean } {
   const { first, messages } = input
-  const team = oneLine(input.team)
-  const channel = oneLine(input.channel)
   const url = linkTarget(first.webUrl ?? "")
   const title =
     (first.deletedDateTime ? "" : oneLine(first.subject ?? "")) ||
-    `Thread in ${team} / ${channel}`
+    `Thread in ${oneLine(input.team)} / ${oneLine(input.channel)}`
   const sections = messages.map((message) => {
     const text = messageMarkdown(message, (src) => input.imageOf(message, src))
     const files = attachmentLines(message)
@@ -293,9 +305,9 @@ export function teamsThreadFile(input: {
       type: "thread",
       id: input.rootId,
       url,
-      title,
-      team,
-      channel,
+      title: metadataText(title),
+      team: metadataText(input.team),
+      channel: metadataText(input.channel),
       createdAt: first.createdDateTime,
       updatedAt: messages
         .map(
@@ -304,7 +316,7 @@ export function teamsThreadFile(input: {
         .sort()
         .at(-1),
       capturedAt: input.capturedAt,
-      capturedBy: oneLine(input.capturedBy),
+      capturedBy: metadataText(input.capturedBy),
       messageCount: messages.length,
       isCut: isCut || null,
     })}\n\n${parts.join("\n\n")}\n`,

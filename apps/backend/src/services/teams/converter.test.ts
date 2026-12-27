@@ -1,5 +1,9 @@
+import { fromMarkdown } from "mdast-util-from-markdown"
+import { gfmFromMarkdown } from "mdast-util-gfm"
+import { gfm } from "micromark-extension-gfm"
 import { describe, expect, it } from "vitest"
 
+import { markdownBodyOf } from "../../domain/workspaces/markdown-links.js"
 import {
   mentionMessage,
   PLANS,
@@ -334,4 +338,183 @@ it("teamsMentionText gives the words beside the mention", () => {
   expect(text(mentionMessage(at, "please <b>save</b> this"))).toBe(
     "please save this",
   )
+})
+
+describe("text that a person types", () => {
+  const EVIL = "https://evil.example/a.png"
+  const image = `![x](${EVIL})`
+  const signs = {
+    image,
+    link: `[x](${EVIL})`,
+    "reference with its definition": `![x][y]\n\n[y]: ${EVIL}`,
+    footnote: `[^1]\n\n[^1]: ${image}`,
+    html: `<img src="${EVIL}">`,
+    "html link": `<a href="${EVIL}">x</a>`,
+    "html comment": "<!-- ",
+    autolink: `<${EVIL}>`,
+    "exclamation mark": "!",
+    bracket: "[",
+    backslash: "\\",
+    backtick: "`",
+    fence: "```",
+    tildes: "~~~",
+    pipe: `a | b ${image} | c`,
+    entities: `&#33;&#91;x&#93;(${EVIL}) &lt;img src="${EVIL}"&gt;`,
+    "email address before a colon": `robin@example.com: ${EVIL}`,
+    "email address after a mark": "!robin@example.com",
+    "email address in brackets": `![robin@example.com](${EVIL})`,
+    "private link before a colon": `https://f.example/?token=secret-1: ${EVIL}`,
+    "private link after a mark": "!https://f.example/?token=secret-1",
+    "private link and an image": `https://f.example/?token=secret-1${image}`,
+  }
+  const html = (text: string) =>
+    text
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll('"', "&quot;")
+  const code = `<code>${image}</code>`
+  const own = `<a href="https://good.example/">good</a>`
+  /** The HTML of a message with the text in one place. */
+  const places: Record<string, (text: string) => string> = {
+    paragraph: (text) => `<p>${text}</p>`,
+    "before inline code": (text) => `<p>${text}${code}b${code}</p>`,
+    "before a link": (text) => `<p>${text}${own}</p>`,
+    "after a link": (text) => `<p>${own}${text}</p>`,
+    "text of a link": (text) =>
+      `<p><a href="https://good.example/">${text}</a></p>`,
+    bold: (text) => `<p><b>${text}</b>${code}</p>`,
+    "list item": (text) => `<ul><li>${text}</li><li>${code}</li></ul>`,
+    quote: (text) => `<blockquote>${text}<br>${code}</blockquote>`,
+    heading: (text) => `<h1>${text}</h1>${code}`,
+    table: (text) =>
+      `<table><tr><td>${text}</td><td>${code}</td></tr><tr><td>${own}</td><td>${text}</td></tr></table>`,
+    "inline code": (text) => `<p><code>${text}</code>b${code}</p>`,
+    "inline code with blank lines": (text) =>
+      `<p><code>a<br><br>${text}<br><br>${image}</code></p>`,
+    "code in a table": (text) =>
+      `<table><tr><td><code>${text}</code></td><td>${code}</td></tr></table>`,
+    "code block": (text) =>
+      `<codeblock><code>${text}<br>${image}</code></codeblock>`,
+    pre: (text) => `<pre>${text}\n${image}</pre>`,
+    "code block in a list": (text) =>
+      `<ul><li>a<codeblock><code>${text}<br>- ${image}</code></codeblock></li></ul>`,
+    "alt text of an image": (text) =>
+      `<p><img src="https://other.example/b.png" alt="${text}">${code}</p>`,
+    "alt text of a sign": (text) =>
+      `<p><emoji alt="${text}"></emoji>${own}${code}</p>`,
+    "name in a mention": (text) =>
+      `<p><at id="0">${text}</at>${own}${code}</p>`,
+  }
+  type Root = ReturnType<typeof fromMarkdown>
+  type Nodes = Root | Root["children"][number]
+  /** The live nodes of the final file, as each parser reads them. */
+  const liveNodes = (content: string) =>
+    [
+      fromMarkdown(markdownBodyOf(content)),
+      fromMarkdown(markdownBodyOf(content), {
+        extensions: [gfm()],
+        mdastExtensions: [gfmFromMarkdown()],
+      }),
+      // A viewer that does not know a front matter reads all of the file.
+      fromMarkdown(content),
+    ].map((tree) => {
+      const live: string[] = []
+      const visit = (node: Nodes) => {
+        if (node.type === "image") live.push(`image ${node.url}`)
+        else if (node.type === "link") {
+          const text = node.children
+            .map((child) => ("value" in child ? child.value : ""))
+            .join("")
+          if (![node.url, node.url.replace("http://", "")].includes(text))
+            live.push(`link ${node.url}`)
+        } else if (
+          /^(?:html|definition|footnote|imageRef|linkRef)/.test(node.type)
+        )
+          live.push(node.type)
+        if ("children" in node) node.children.forEach(visit)
+      }
+      visit(tree)
+      return live
+    })
+  /** The message in the middle, and a copied image in the message after it. */
+  const file = (
+    message: TeamsMessage,
+    over: Partial<Parameters<typeof teamsThreadFile>[0]> = {},
+  ) =>
+    render([message, reply('<p>After</p><img src="copied" alt="chart">')], {
+      imageOf: (_, src) => (src === "copied" ? "assets/x.png" : null),
+      ...over,
+    }).content
+  const allowed =
+    /^(?:image assets\/x\.png|link https:\/\/good\.example\/|link https:\/\/teams\.microsoft\.com\/.*)$/
+
+  function expectOnlyOwn(content: string) {
+    for (const live of liveNodes(content)) {
+      expect(live.filter((node) => !allowed.test(node))).toEqual([])
+      // The next message is whole: no block of the text took it.
+      expect(live).toContain("image assets/x.png")
+    }
+    expect(content).not.toMatch(/secret-1|robin@/)
+  }
+
+  describe.each(Object.entries(signs))("%s", (_, sign) => {
+    it.each(Object.entries(places))("makes nothing live in: %s", (_, place) => {
+      expectOnlyOwn(file(reply(place(html(sign)))))
+    })
+
+    it("makes nothing live in a plain text", () => {
+      expectOnlyOwn(
+        file(
+          reply("", {
+            body: {
+              contentType: "text",
+              content: `${sign}\n${image}\n\n${sign}`,
+            },
+          }),
+        ),
+      )
+    })
+
+    it("makes nothing live in a name or a title", () => {
+      expectOnlyOwn(
+        file(
+          reply(`<p>${code}</p>`, {
+            from: { user: { displayName: sign } },
+            attachments: [
+              {
+                contentType: "reference",
+                contentUrl: "https://good.example/",
+                name: sign,
+              },
+              {
+                contentType: "reference",
+                contentUrl: "https://f.example/?token=secret-1",
+                name: sign,
+              },
+            ],
+          }),
+          {
+            team: sign,
+            channel: sign,
+            capturedBy: sign,
+            first: teamsMessage(ROOT, "<p>First</p>", {
+              subject: sign,
+            }) as unknown as TeamsMessage,
+          },
+        ),
+      )
+    })
+  })
+
+  it("keeps the form of a normal message", () => {
+    const { content } = render([
+      reply(
+        `<p>See <b>this</b>: https://good.example/a_b?x=1&amp;y=2 and ${own}!</p><ul><li>One <code>a[0]</code></li></ul><codeblock><code>x &lt; y</code></codeblock>`,
+      ),
+    ])
+    expect(content).toContain("See **this**: https://good.example/")
+    expect(content).toContain("[good](https://good.example/)!")
+    expect(content).toContain("- One `a[0]`")
+    expect(content).toContain("```\nx < y\n```")
+  })
 })
