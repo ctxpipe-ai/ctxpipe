@@ -202,7 +202,7 @@ const messageSchema = z.object({
 export type TeamsMessage = z.infer<typeof messageSchema>
 
 /** The most replies of one thread. Each page of 50 is one request. */
-export const TEAMS_THREAD_MAX_REPLIES = 500
+const TEAMS_THREAD_MAX_REPLIES = 500
 
 export const teamsMessageSegments = (input: {
   teamId: string

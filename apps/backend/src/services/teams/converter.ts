@@ -12,6 +12,7 @@ import {
   imageNotCopied,
   mirrorFrontMatter,
   withoutPrivateUrls,
+  withoutSignatures,
 } from "../connectors/mirror-text.js"
 import type { TeamsMessage } from "./client.js"
 
@@ -36,10 +37,13 @@ export const teamsThreadRoot = (channelRoot: string, rootId: string) =>
 
 const withoutSecrets = (text: string) =>
   withoutEmailAddresses(
-    withoutPrivateUrls(
-      // The id of a channel in a link looks like an email address.
-      text.replace(/https?:\/\/[^\s<>"()]+/gi, teamsMessageHref),
-      (url) => !safeHref(url.replace(/^http:/i, "https:"), "credential-links"),
+    withoutSignatures(
+      withoutPrivateUrls(
+        // The id of a channel in a link looks like an email address.
+        text.replace(/https?:\/\/[^\s<>"()]+/gi, teamsMessageHref),
+        (url) =>
+          !safeHref(url.replace(/^http:/i, "https:"), "credential-links"),
+      ),
     ),
   )
 

@@ -7,8 +7,8 @@ import { HttpResponse, http, type HttpResponseResolver } from "msw"
  * A Microsoft Entra, a Microsoft Graph and a Bot Connector that msw serves,
  * with the answers of the documentation (ADR-091). Each test changes `state`.
  */
-export const ENTRA_CLIENT_ID = "aaaaaaaa-bbbb-4ccc-8ddd-00000000000c"
-export const BOT_TENANT = "aaaaaaaa-bbbb-4ccc-8ddd-0000000000b0"
+const ENTRA_CLIENT_ID = "aaaaaaaa-bbbb-4ccc-8ddd-00000000000c"
+const BOT_TENANT = "aaaaaaaa-bbbb-4ccc-8ddd-0000000000b0"
 /** New in each test file: one team has one connection in the database. */
 export const TENANT = randomUUID()
 export const OTHER_TENANT = randomUUID()
@@ -16,7 +16,7 @@ const PERSON = "aaaaaaaa-bbbb-4ccc-8ddd-000000000003"
 export const SHOP_TEAM = "11111111-2222-4333-8444-000000000001"
 export const OPS_TEAM = "11111111-2222-4333-8444-000000000002"
 export const SHOP_THREAD_ID = "19:shopGeneral@thread.tacv2"
-export const OPS_THREAD_ID = "19:opsGeneral@thread.tacv2"
+const OPS_THREAD_ID = "19:opsGeneral@thread.tacv2"
 export const PLANS = "19:shopPlans@thread.tacv2"
 export const SECRET_CHANNEL = "19:shopSecret@thread.tacv2"
 export const SERVICE_URL = "https://smba.trafficmanager.net/emea/"

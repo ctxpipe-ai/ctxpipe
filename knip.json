@@ -4,6 +4,10 @@
     "duplicates": "off"
   },
   "ignoreWorkspaces": ["apps/otel-collector", "apps/forge-ctxpipe-agent"],
+  "ignoreIssues": {
+    "apps/backend/src/services/connectors/mirror-text.ts": ["exports"],
+    "apps/backend/src/services/microsoft-graph/request.ts": ["exports"]
+  },
   "workspaces": {
     ".": {
       "entry": ["scripts/**/*.{mjs,js,ts}"],

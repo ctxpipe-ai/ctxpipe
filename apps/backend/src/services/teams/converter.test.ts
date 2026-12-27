@@ -112,6 +112,14 @@ describe("teamsThreadFile", () => {
     expect(content).not.toMatch(/another thread|card words/)
   })
 
+  it("leaves out the signature of a URL that a space cuts in two", () => {
+    const { content } = render([
+      reply("<p>https://files.example.com/a?sv=1 &amp;sig=secret-3</p>"),
+    ])
+    expect(content).not.toContain("secret-3")
+    expect(content).toContain("sig=removed")
+  })
+
   it("holds no email address and no URL with a credential", () => {
     const { content } = render(
       [
