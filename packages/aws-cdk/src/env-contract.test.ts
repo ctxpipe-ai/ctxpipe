@@ -85,6 +85,7 @@ function taskEnvironments(
       microsoftEntraClientId: secret("microsoft-entra-client-id"),
       microsoftEntraClientSecret: secret("microsoft-entra-client-secret"),
       microsoftEntraTenantId: secret("microsoft-entra-tenant-id"),
+      microsoftTeamsBotTenantId: secret("microsoft-teams-bot-tenant-id"),
     },
     otel: {
       endpoint: "https://otel.example.com",

@@ -1,26 +1,16 @@
-import { chat } from "@tanstack/ai"
-import { z } from "zod"
-
 import type { Env } from "../../config/env.js"
-import { withOrgDbContext } from "../../db/client.js"
-import { abortAfter } from "../../lib/abortAfter.js"
-import { oneShotThreadId } from "../../lib/oneShotThreadId.js"
-import { getOrganizationSlugByOrgId } from "../../models/organizations.js"
-import { getWorkspaceById } from "../../models/workspaces.js"
-import { getLogger } from "../../observability/logger.js"
-import { getModel } from "../../retrieval/services/modelProvider.js"
+import {
+  type CaptureWorkspaceLink,
+  captureWorkspaceLinks,
+  isMentionModelConfigured,
+  selectMentionIntent,
+} from "../connectors/mention-capture.js"
 import {
   SLACK_CAPTURE_STATUS_CAPTURED,
   SLACK_CAPTURE_STATUS_FAILED,
   SLACK_MENTION_CAPABILITY_REPLY,
 } from "./client.js"
 import type { SlackCaptureResult } from "./sync.js"
-
-const SLACK_MENTION_SYSTEM_PROMPT = `You are ctxpipe's Slack mention agent for one thread.
-Decide whether the user wants ctxpipe to capture this Slack thread into the organization's context git repository.
-
-Set capture to true when the user wants to persist, save, capture, snapshot, or keep this thread, including terse confirmations like "yes", "do it", or "please".
-Set capture to false if the message is a question, joke, greeting, or any request that capture cannot fulfill. Do not invent answers about the repository or product.`
 
 type SlackMentionErrorCode =
   | SlackCaptureResult["errorCode"]
@@ -33,7 +23,7 @@ export type SlackMentionAgentResult =
       kind: "captured"
       capture: SlackCaptureResult
       /** The Workspaces that got the thread through their sources. */
-      workspaces?: SlackCaptureWorkspaceLink[]
+      workspaces?: CaptureWorkspaceLink[]
     }
   | { kind: "capability" }
   | {
@@ -42,41 +32,7 @@ export type SlackMentionAgentResult =
       error?: string
     }
 
-/** A Workspace that got a capture, and its thread file in the app. */
-export type SlackCaptureWorkspaceLink = { name: string; url: string }
-
-/**
- * The thread file in each Workspace, at the public origin `AUTH_BASE_URL`.
- * The link opens the file in the Workspace, where the user can edit it.
- */
-export async function slackCaptureWorkspaceLinks(input: {
-  orgId: string
-  workspaceIds: readonly string[]
-  threadPath: string
-  env: Env
-}): Promise<SlackCaptureWorkspaceLink[]> {
-  const orgSlug = await getOrganizationSlugByOrgId(input.orgId)
-  if (!orgSlug) return []
-  const origin = input.env.AUTH_BASE_URL.replace(/\/+$/, "")
-  const pane = encodeURIComponent(
-    `file:${encodeURIComponent(input.threadPath)}`,
-  )
-  const workspaces = await withOrgDbContext(input.orgId, () =>
-    Promise.all(
-      input.workspaceIds.map((id) => getWorkspaceById(id, input.orgId)),
-    ),
-  )
-  return workspaces.flatMap((workspace) =>
-    workspace
-      ? [
-          {
-            name: workspace.displayName,
-            url: `${origin}/${orgSlug}/ws/${workspace.slug}?pane=${pane}`,
-          },
-        ]
-      : [],
-  )
-}
+export const slackCaptureWorkspaceLinks = captureWorkspaceLinks
 
 /** Slack mrkdwn treats `&`, `<` and `>` as control characters. */
 function escapeSlackText(text: string): string {
@@ -93,10 +49,7 @@ export function stripSlackMentionText(text: string | undefined): string {
     .trim()
 }
 
-export function isSlackModelConfigured(env: Env): boolean {
-  if (env.MODEL_PROVIDER_API_KEY?.trim()) return true
-  return env.MODEL_PROVIDER === "bedrock"
-}
+export const isSlackModelConfigured = isMentionModelConfigured
 
 export function formatSlackMentionStatusText(
   result: SlackMentionAgentResult,
@@ -144,53 +97,14 @@ export function formatSlackMentionStatusText(
   }
 }
 
-type SlackMentionIntent =
-  | { kind: "capture" }
-  | Exclude<SlackMentionAgentResult, { kind: "captured" }>
-
-export async function selectSlackMentionIntent(input: {
+export const selectSlackMentionIntent = (input: {
   env: Env
   connectionId: string
   mentionText?: string
-}): Promise<SlackMentionIntent> {
-  const remainder = stripSlackMentionText(input.mentionText)
-  if (remainder.length === 0) return { kind: "capture" }
-  if (!isSlackModelConfigured(input.env))
-    return {
-      kind: "failed",
-      errorCode: "model_not_configured",
-      error: "MODEL_PROVIDER is not configured",
-    }
-  try {
-    const { capture } = await chat({
-      adapter: getModel("fast", {
-        name: "slack.mention-intent",
-        effort: "low",
-        outputName: "mention_intent",
-        temperature: 0,
-      }),
-      threadId: oneShotThreadId("slack.mention-intent"),
-      systemPrompts: [SLACK_MENTION_SYSTEM_PROMPT],
-      messages: [
-        {
-          role: "user",
-          content: `The user mentioned the bot in a Slack thread with this extra text:\n${remainder}`,
-        },
-      ],
-      outputSchema: z.object({ capture: z.boolean() }),
-      abortController: abortAfter(30_000),
-      stream: false,
-    })
-    return capture ? { kind: "capture" } : { kind: "capability" }
-  } catch (error) {
-    getLogger().error(
-      error instanceof Error ? error : new Error(String(error)),
-      { step: "slack_mention_agent.invoke", connectionId: input.connectionId },
-    )
-    return {
-      kind: "failed",
-      errorCode: "capture_failed",
-      error: error instanceof Error ? error.message : String(error),
-    }
-  }
-}
+}) =>
+  selectMentionIntent({
+    env: input.env,
+    connectionId: input.connectionId,
+    chat: { id: "slack", label: "Slack" },
+    text: stripSlackMentionText(input.mentionText),
+  })

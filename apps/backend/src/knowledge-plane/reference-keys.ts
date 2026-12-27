@@ -28,6 +28,7 @@ import {
   parseAzureDevOpsUrl,
   parseGoogleDriveUrl,
   parseNotionPageUrl,
+  parseTeamsMessageUrl,
 } from "../domain/workspaces/mirror-units.js"
 import {
   changeTargetOf,
@@ -100,6 +101,8 @@ export function referenceKeysOfUrl(url: string): string[] {
   if (drive) keys.push(drive)
   const azureDevOps = parseAzureDevOpsUrl(url)
   if (azureDevOps) keys.push(azureDevOps)
+  const teams = parseTeamsMessageUrl(url)
+  if (teams) keys.push(teams)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
   return keys

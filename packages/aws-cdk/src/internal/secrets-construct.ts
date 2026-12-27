@@ -504,6 +504,12 @@ export class SecretsConstruct extends Construct {
                     props.connectorSecrets.microsoftEntraTenantId,
                 }
               : {}),
+            ...(props.connectorSecrets.microsoftTeamsBotTenantId
+              ? {
+                  MICROSOFT_TEAMS_BOT_TENANT_ID:
+                    props.connectorSecrets.microsoftTeamsBotTenantId,
+                }
+              : {}),
           },
         })
       : undefined
@@ -667,6 +673,13 @@ export class SecretsConstruct extends Construct {
           connectorSecret,
           "MICROSOFT_ENTRA_TENANT_ID",
         )
+      }
+      if (props.connectorSecrets?.microsoftTeamsBotTenantId) {
+        connectorEnv.MICROSOFT_TEAMS_BOT_TENANT_ID =
+          ecs.Secret.fromSecretsManager(
+            connectorSecret,
+            "MICROSOFT_TEAMS_BOT_TENANT_ID",
+          )
       }
     }
 

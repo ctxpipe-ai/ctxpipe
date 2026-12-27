@@ -74,6 +74,8 @@ export const connectionDirectory = pgTable(
     notionBotId: text("notion_bot_id"),
     forgeCloudId: text("forge_cloud_id"),
     forgeInstallationId: text("forge_installation_id"),
+    /** The bound teams of a Microsoft Teams connection: `<tenant>/<team>`. */
+    microsoftTeamKeys: text("microsoft_team_keys").array(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()
       .defaultNow(),
@@ -97,6 +99,10 @@ export const connectionDirectory = pgTable(
     index("connection_directory_forge_cloud_id_idx").on(t.forgeCloudId),
     index("connection_directory_forge_installation_id_idx").on(
       t.forgeInstallationId,
+    ),
+    index("connection_directory_microsoft_team_keys_idx").using(
+      "gin",
+      t.microsoftTeamKeys,
     ),
   ],
 )

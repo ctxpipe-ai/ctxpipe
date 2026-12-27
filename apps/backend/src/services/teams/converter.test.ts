@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  mentionMessage,
+  PLANS,
+  ROOT,
+  SHOP_TEAM,
+  teamsMessage,
+} from "../../test/teams.js"
+import type { TeamsMessage } from "./client.js"
+import {
+  teamsChannelRoot,
+  teamsHostedContentId,
+  teamsImageSources,
+  teamsMentionText,
+  teamsThreadFile,
+  teamsThreadRoot,
+} from "./converter.js"
+
+const at = "1796119300000"
+const reply = (content: string, extra: Record<string, unknown> = {}) =>
+  teamsMessage(at, content, extra) as unknown as TeamsMessage
+
+function render(
+  messages: TeamsMessage[],
+  over: Partial<Parameters<typeof teamsThreadFile>[0]> = {},
+) {
+  return teamsThreadFile({
+    root: teamsThreadRoot(teamsChannelRoot(SHOP_TEAM, PLANS), ROOT),
+    rootId: ROOT,
+    team: "Web Shop",
+    channel: "Plans",
+    first: teamsMessage(ROOT, "<p>First</p>", {
+      subject: "Database choice",
+    }) as unknown as TeamsMessage,
+    messages,
+    isCut: false,
+    capturedAt: "2026-12-01T10:10:00.000Z",
+    capturedBy: "Sam Park",
+    imageOf: () => null,
+    ...over,
+  })
+}
+
+describe("teamsThreadFile", () => {
+  it("writes the thread with its people, its times and its link", () => {
+    const { path, content } = render([
+      reply("<p>We keep <strong>Postgres</strong>.</p><ul><li>One</li></ul>"),
+    ])
+    expect(path).toBe(
+      `teams/${SHOP_TEAM}/channels/shopPlans/threads/2026-12-01-${ROOT}/thread.md`,
+    )
+    expect(content).toContain("# Database choice")
+    expect(content).toContain("### Sam Park · 2026-12-01T10:01:40.000Z")
+    expect(content).toContain("We keep **Postgres**.")
+    expect(content).toContain("- One")
+    expect(content).toMatch(
+      /^url: https:\/\/teams\.microsoft\.com\/l\/message\//m,
+    )
+    expect(content).toContain("source: teams")
+    expect(content).toContain("capturedBy: Sam Park")
+  })
+
+  it("keeps mentions, signs, code and links", () => {
+    const { content } = render([
+      reply(
+        '<p><at id="0">Kim Doe</at> ok <emoji alt="👍"></emoji> see <a href="https://github.com/acme/shop/pull/7">the change</a></p><codeblock class="Sql"><code>select 1;<br>select `x`;</code></codeblock>',
+      ),
+    ])
+    expect(content).toContain("@Kim Doe ok 👍 see")
+    expect(content).toContain(
+      "[the change](https://github.com/acme/shop/pull/7)",
+    )
+    expect(content).toContain("```\nselect 1;\nselect `x`;\n```")
+  })
+
+  it("shows a plain text as text", () => {
+    const { content } = render([
+      reply("", {
+        body: { contentType: "text", content: "a <b>c</b>\nnext" },
+      }),
+    ])
+    expect(content).toMatch(/a \\?<b\\?>c\\?<\/b\\?>/)
+    expect(content).toContain("next")
+  })
+
+  it("writes a file as its name and link, and no card or quote", () => {
+    const { content } = render([
+      reply('<p>See</p><attachment id="1"></attachment>', {
+        attachments: [
+          {
+            contentType: "reference",
+            contentUrl: "https://acme.sharepoint.com/sites/shop/plan.docx",
+            name: "plan.docx",
+          },
+          {
+            contentType: "messageReference",
+            content: '{"messagePreview":"words of another thread"}',
+          },
+          {
+            contentType: "application/vnd.microsoft.card.adaptive",
+            content: '{"text":"card words"}',
+          },
+        ],
+      }),
+    ])
+    expect(content).toContain(
+      "- File, not copied: [plan.docx](https://acme.sharepoint.com/sites/shop/plan.docx)",
+    )
+    expect(content).toContain("- Quote of another message, not copied")
+    expect(content).toContain("- Card of an app, not copied")
+    expect(content).not.toMatch(/another thread|card words/)
+  })
+
+  it("holds no email address and no URL with a credential", () => {
+    const { content } = render(
+      [
+        reply(
+          '<p>Ask robin@example.com, see <a href="https://files.example.com/a?sv=1&amp;sp=r&amp;sig=secret-1">this</a> and https://files.example.com/b?access_token=secret-2</p>',
+          {
+            from: { user: { displayName: "sam@example.com" } },
+            attachments: [
+              {
+                contentType: "reference",
+                contentUrl:
+                  "https://acme.sharepoint.com/x?tempauth=1&sig=secret-3&sv=2&sp=r",
+                name: "kim@example.com.docx",
+              },
+            ],
+          },
+        ),
+      ],
+      { capturedBy: null },
+    )
+    expect(content).not.toMatch(/secret-|@example\.com/)
+  })
+
+  it("keeps a link to another Teams message", () => {
+    const { content } = render([
+      reply(
+        "<p>As in https://teams.microsoft.com/l/message/19:opsGeneral@thread.tacv2/1796000000000?context=x</p>",
+      ),
+    ])
+    expect(content).toContain(
+      "https://teams.microsoft.com/l/message/19:opsGeneral%40thread.tacv2/1796000000000",
+    )
+  })
+
+  it("says when an image is not copied, and when the thread is cut", () => {
+    const src = `https://graph.microsoft.com/v1.0/teams/t/channels/c/messages/1/hostedContents/aWQ9eA==/$value`
+    const message = reply(`<p><img src="${src}" alt="chart"></p>`)
+    expect(teamsImageSources(message)).toEqual([src])
+    expect(teamsHostedContentId(src)).toBe("aWQ9eA==")
+    const missing = render([message], { isCut: true }).content
+    expect(missing).toContain("_Image not copied: chart_")
+    expect(missing).toContain("This thread is very long")
+    expect(
+      render([message], { imageOf: () => "assets/x.png" }).content,
+    ).toContain("![chart](assets/x.png)")
+    // Only Microsoft Graph gets the token of the app.
+    expect(
+      teamsHostedContentId(src.replace("graph.microsoft.com", "evil.example")),
+    ).toBeNull()
+  })
+
+  it("does not show the subject of a deleted first message", () => {
+    const { content } = render([reply("<p>Still here</p>")], {
+      first: teamsMessage(ROOT, "", {
+        subject: "Removed words",
+        deletedDateTime: "2026-12-01T11:00:00Z",
+      }) as unknown as TeamsMessage,
+    })
+    expect(content).toContain("# Thread in Web Shop / Plans")
+    expect(content).not.toContain("Removed words")
+  })
+})
+
+it("teamsMentionText gives the words beside the mention", () => {
+  const text = (message: unknown) => teamsMentionText(message as TeamsMessage)
+  expect(text(mentionMessage())).toBe("")
+  expect(text(mentionMessage(at, "please <b>save</b> this"))).toBe(
+    "please save this",
+  )
+})

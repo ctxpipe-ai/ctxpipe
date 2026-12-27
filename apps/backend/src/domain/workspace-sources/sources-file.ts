@@ -15,6 +15,7 @@ import { pagerdutySourceScope } from "./providers/pagerduty.js"
 import { plainSourceScope } from "./providers/plain.js"
 import type { SourceScopeDefinition } from "./providers/scope.js"
 import { slackSourceScope } from "./providers/slack.js"
+import { teamsSourceScope } from "./providers/teams.js"
 
 /**
  * The shared schema of `.ctxpipe/sources.yaml`, the source of truth for the
@@ -40,6 +41,7 @@ const PROVIDER_SCOPES = {
   plain: plainSourceScope,
   "google-drive": googleDriveSourceScope,
   "azure-devops": azureDevOpsSourceScope,
+  teams: teamsSourceScope,
   git: gitSourceScope,
 }
 

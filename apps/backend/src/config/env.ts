@@ -123,6 +123,12 @@ const envSchema = z
     MICROSOFT_ENTRA_CLIENT_ID: z.string().min(1).optional(),
     MICROSOFT_ENTRA_CLIENT_SECRET: z.string().min(1).optional(),
     MICROSOFT_ENTRA_TENANT_ID: z.guid().toLowerCase().optional(),
+    /**
+     * The tenant that has the Azure Bot of the Microsoft Teams connector
+     * (ADR-091). The bot uses the Entra app above. Without this id, Teams is
+     * not configured.
+     */
+    MICROSOFT_TEAMS_BOT_TENANT_ID: z.guid().toLowerCase().optional(),
     /** HMAC signing secret for the deployment's single Notion webhook subscription (Notion "verification token"). Set from the Notion developer UI after the first delivery. */
     NOTION_WEBHOOK_SECRET: z.string().min(1).optional(),
     /** Optional fallback when a forge `connections.config` row has no `confluenceForgeInstallUrl` (capabilities / Install step). */

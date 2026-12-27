@@ -11,6 +11,7 @@ import { registerNotionWebhookRoute } from "./webhooks/notion/notion.js"
 import { registerPagerdutyWebhookRoute } from "./webhooks/pagerduty/pagerduty.js"
 import { registerPlainWebhookRoute } from "./webhooks/plain/plain.js"
 import { registerSlackWebhookRoute } from "./webhooks/slack/slack.js"
+import { registerTeamsWebhookRoute } from "./webhooks/teams/teams.js"
 
 export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
   app.use("/api/v1/webhook/*", async (_c, next) => {
@@ -40,6 +41,9 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
     // A Plain timeline event can hold a long email, and the route reads none
     // of it.
     ["/api/v1/webhook/plain/*", 5 * MiB],
+    // Teams limits a message to about 100 KB.
+    // https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/format-your-bot-messages
+    ["/api/v1/webhook/teams/*", 1 * MiB],
     // Forge reads only the event envelope; token refresh reads only headers.
     ["/api/v1/webhook/atlassian/*", 1 * MiB],
   ] as const)
@@ -58,4 +62,5 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
   registerPagerdutyWebhookRoute(app)
   registerBuildkiteWebhookRoute(app)
   registerPlainWebhookRoute(app)
+  registerTeamsWebhookRoute(app)
 }

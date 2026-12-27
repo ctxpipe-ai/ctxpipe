@@ -1,10 +1,15 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, arrayContains, eq, sql } from "drizzle-orm"
 
 import type { Env } from "../config/env.js"
 import { type Db, withOrgDbContext } from "../db/client.js"
-import { type ConnectionType, connections } from "../db/schema/connections.js"
+import {
+  type ConnectionType,
+  connectionDirectory,
+  connections,
+} from "../db/schema/connections.js"
 import {
   type AzureDevOpsCheckpoint,
+  type BoundTeam,
   type MicrosoftConnectionConfigStored,
   microsoftConnectionConfigStoredSchema,
 } from "../lib/connection-config.js"
@@ -15,6 +20,7 @@ import {
 import { generateObjectId } from "../lib/id.js"
 import {
   deleteConnectionDirectory,
+  microsoftTeamKey,
   upsertConnectionDirectory,
 } from "./connection-directory.js"
 import type { ConnectionRow } from "./connection-rows.js"
@@ -24,7 +30,10 @@ import {
 } from "./connection-token-refresh.js"
 
 /** The connectors that sign in with Microsoft Entra ID (ADR-089). */
-export type MicrosoftConnectionType = Extract<ConnectionType, "azure-devops">
+export type MicrosoftConnectionType = Extract<
+  ConnectionType,
+  "azure-devops" | "teams"
+>
 
 /** A connection with its tokens decrypted. Never return it from a route. */
 export type MicrosoftConnection = Omit<
@@ -270,6 +279,82 @@ export async function saveAzureDevOpsCheckpoints(
         ),
       ),
   )
+}
+
+/**
+ * Bind a team of Microsoft Teams to the organization of a connection
+ * (ADR-091). The caller proved that the connected person owns the team. A team
+ * has one connection in all organizations: it is free again only when that
+ * connection is removed.
+ */
+export async function bindMicrosoftTeam(
+  key: Omit<ConnectionKey, "type">,
+  team: BoundTeam,
+  /** The person whose ownership the caller proved. */
+  account: { tenantId: string; accountId: string },
+): Promise<"bound" | "taken" | "changed"> {
+  const result = await tryBindMicrosoftTeam(key, team, account)
+  if (typeof result === "string") return result
+  const { holder } = result
+  if (await getMicrosoftConnectionConfig({ type: "teams", ...holder }))
+    return "taken"
+  // The deletion of an organization removes its connections, and leaves their
+  // directory rows until the next migrate. Such a row holds no team.
+  await deleteConnectionDirectory(holder.connectionId)
+  const again = await tryBindMicrosoftTeam(key, team, account)
+  return typeof again === "string" ? again : "taken"
+}
+
+/** Binds the team, or names the other connection that has it. */
+async function tryBindMicrosoftTeam(
+  key: Omit<ConnectionKey, "type">,
+  team: BoundTeam,
+  { tenantId, accountId }: { tenantId: string; accountId: string },
+): Promise<"bound" | "changed" | { holder: Omit<ConnectionKey, "type"> }> {
+  const teamKey = microsoftTeamKey(tenantId, team.threadId)
+  return withOrgDbContext(key.orgId, async (db) => {
+    // Two organizations can bind one team at the same time.
+    await db.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`teams:${teamKey}`}, 0))`,
+    )
+    const [holder] = await db
+      .select({
+        orgId: connectionDirectory.orgId,
+        connectionId: connectionDirectory.connectionId,
+      })
+      .from(connectionDirectory)
+      .where(arrayContains(connectionDirectory.microsoftTeamKeys, [teamKey]))
+      .limit(1)
+    if (holder)
+      return holder.connectionId === key.connectionId ? "bound" : { holder }
+    const where = rowWhere({ type: "teams", ...key })
+    const [row] = await db
+      .select()
+      .from(connections)
+      .where(where)
+      .limit(1)
+      .for("update")
+    const config = row && parseConfig(row)
+    // Another person connected during the proof, or the row is gone.
+    if (config?.tenantId !== tenantId || config.accountId !== accountId)
+      return "changed"
+    const teams = [
+      ...(config.teams ?? []).filter(({ id }) => id !== team.id),
+      team,
+    ]
+    const [bound] = await db
+      .update(connections)
+      .set({
+        config: sql`jsonb_set(${connections.config}, '{teams}', ${JSON.stringify(teams)}::jsonb)`,
+        updatedAt: new Date(),
+      })
+      .where(where)
+      .returning()
+    if (!bound) return "changed"
+    // In this transaction, so that the lock also covers the directory.
+    await upsertConnectionDirectory(bound)
+    return "bound"
+  })
 }
 
 export async function deleteMicrosoftConnection(

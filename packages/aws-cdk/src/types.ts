@@ -248,6 +248,8 @@ export interface CtxPipeConnectorSecretsProps {
   readonly microsoftEntraClientSecret?: cdk.SecretValue
   /** Set it to let only the accounts of this Microsoft Entra tenant connect. */
   readonly microsoftEntraTenantId?: cdk.SecretValue
+  /** The Microsoft Entra tenant that has the Azure Bot of Microsoft Teams. */
+  readonly microsoftTeamsBotTenantId?: cdk.SecretValue
 }
 
 /**

@@ -906,6 +906,15 @@ const azureDevOpsCheckpointSchema = z.object({
 })
 export type AzureDevOpsCheckpoint = z.infer<typeof azureDevOpsCheckpointSchema>
 
+const boundTeamSchema = z.object({
+  /** The id of the team, which is the id of its Entra group. */
+  id: z.string(),
+  /** The id of its General channel, which names the team in a bot request. */
+  threadId: z.string(),
+  name: z.string(),
+})
+export type BoundTeam = z.infer<typeof boundTeamSchema>
+
 /**
  * Stored in `connections.config` for each connector that signs in with
  * Microsoft Entra ID (ADR-089). A row exists only after a person connected a
@@ -927,6 +936,13 @@ export const microsoftConnectionConfigStoredSchema = z.object({
    * reconnect removes them: another person can see other work items.
    */
   checkpoints: z.record(z.string(), azureDevOpsCheckpointSchema).optional(),
+  /**
+   * Microsoft Teams only (ADR-091): the teams that a person bound to this
+   * organization, with a proof that the person owns each one. Only the bot
+   * requests of these teams reach the organization. The connection directory
+   * has the same teams, and one team has one connection.
+   */
+  teams: z.array(boundTeamSchema).optional(),
 })
 
 export type MicrosoftConnectionConfigStored = z.infer<

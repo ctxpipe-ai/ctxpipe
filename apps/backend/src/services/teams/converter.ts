@@ -1,0 +1,232 @@
+import { NodeHtmlMarkdown } from "node-html-markdown"
+
+import {
+  type TeamsSourceScope,
+  teamsChannelKey,
+} from "../../domain/workspace-sources/providers/teams.js"
+import { teamsMessageHref } from "../../domain/workspaces/mirror-units.js"
+import { gitBlobSha } from "../connectors/assets.js"
+import { safeHref, withoutEmailAddresses } from "../connectors/customer-text.js"
+import {
+  cutMirrorText,
+  imageNotCopied,
+  mirrorFrontMatter,
+  withoutPrivateUrls,
+} from "../connectors/mirror-text.js"
+import type { TeamsMessage } from "./client.js"
+
+/**
+ * The folder of a channel. It has only ids, so a team or a channel with a new
+ * name moves nothing.
+ */
+export function teamsChannelRoot(teamId: string, channelId: string): string {
+  const key = teamsChannelKey(channelId)
+  if (!key) throw new Error("This is not the id of a Teams channel")
+  return `teams/${teamId}/channels/${key}/`
+}
+
+export const teamsChannelRoots = ({ teams }: TeamsSourceScope): string[] =>
+  teams.flatMap((team) =>
+    team.channels.map((channel) => teamsChannelRoot(team.id, channel.id)),
+  )
+
+/** The folder of a thread. The id of a message is its time in milliseconds. */
+export const teamsThreadRoot = (channelRoot: string, rootId: string) =>
+  `${channelRoot}threads/${new Date(Number(rootId)).toISOString().slice(0, 10)}-${rootId}/`
+
+const withoutSecrets = (text: string) =>
+  withoutEmailAddresses(
+    withoutPrivateUrls(
+      // The id of a channel in a link looks like an email address.
+      text.replace(/https?:\/\/[^\s<>"()]+/gi, teamsMessageHref),
+      (url) => !safeHref(url.replace(/^http:/i, "https:"), "credential-links"),
+    ),
+  )
+
+const oneLine = (text: string) =>
+  withoutSecrets(text.replace(/\s+/g, " ").trim())
+
+const label = (text: string) => oneLine(text).replace(/[\\[\]]/g, "\\$&")
+
+const linkTarget = (url: string) =>
+  safeHref(teamsMessageHref(url), "credential-links")
+
+/** The image `src` values that a message shows, each one time. */
+export function teamsImageSources(message: TeamsMessage): string[] {
+  const sources = new Set<string>()
+  messageMarkdown(message, (src) => {
+    sources.add(src)
+    return null
+  })
+  return [...sources]
+}
+
+/** The id of an image that Teams holds, from its `src`, or null. */
+export const teamsHostedContentId = (src: string): string | null =>
+  /^https:\/\/graph\.microsoft\.com\/[^?#]*\/hostedContents\/([\w=+-]{1,2000})\/\$value$/.exec(
+    src,
+  )?.[1] ?? null
+
+/** A stable name for the image of a message. */
+export const teamsAssetKey = (messageId: string, src: string) =>
+  gitBlobSha(
+    Buffer.from(`${messageId}:${teamsHostedContentId(src) ?? src}`),
+  ).slice(0, 16)
+
+const codeBlock = (code: string) => {
+  const text = code.trim()
+  const longest = Math.max(
+    2,
+    ...[...text.matchAll(/`+/g)].map((run) => run[0].length),
+  )
+  const fence = "`".repeat(longest + 1)
+  return `\n\n${fence}\n${text}\n${fence}\n\n`
+}
+
+const escapedHtml = (text: string) =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replace(/\r?\n/g, "<br>")
+
+/**
+ * The text of a message as Markdown. `imageOf` gives the path of a copied
+ * image, or null.
+ */
+function messageMarkdown(
+  message: TeamsMessage,
+  imageOf: (src: string) => string | null,
+): string {
+  const content = message.body?.content ?? ""
+  const markdown = NodeHtmlMarkdown.translate(
+    message.body?.contentType === "html" ? content : escapedHtml(content),
+    { bulletMarker: "-", codeBlockStyle: "fenced" },
+    {
+      img: ({ node }) => {
+        const path = imageOf(node.getAttribute("src") ?? "")
+        const alt = label(node.getAttribute("alt") ?? "")
+        return {
+          content: path ? `![${alt}](${path})` : imageNotCopied(alt),
+          recurse: false,
+        }
+      },
+      a: ({ node }) => {
+        const href = linkTarget(node.getAttribute("href") ?? "")
+        return href ? { prefix: "[", postfix: `](${href})` } : {}
+      },
+      // The elements of Teams: a mention, a sign, a file or a card, and code.
+      at: { prefix: "@" },
+      emoji: ({ node }) => ({
+        content: node.getAttribute("alt") ?? "",
+        recurse: false,
+      }),
+      attachment: { ignore: true },
+      codeblock: ({ node }) => ({
+        content: codeBlock(
+          // The parser of the library keeps each line break here.
+          "structuredText" in node ? node.structuredText : "",
+        ),
+        recurse: false,
+      }),
+    },
+  )
+  return withoutSecrets(markdown).trim()
+}
+
+/** The text of a message without its mentions: what a person asks the bot. */
+export const teamsMentionText = (message: TeamsMessage): string =>
+  (message.body?.content ?? "")
+    .replace(/<at\b[^>]*>.*?<\/at>/gis, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replaceAll("&nbsp;", " ")
+    .replace(/\s+/g, " ")
+    .trim()
+
+/**
+ * The files and the cards of a message. The permission of the app cannot read
+ * a file, so a file is its name and its link (ADR-091).
+ */
+function attachmentLines(message: TeamsMessage): string[] {
+  return (message.attachments ?? []).flatMap((attachment) => {
+    if (attachment.contentType === "reference") {
+      const name = label(attachment.name ?? "") || "File"
+      const href = safeHref(attachment.contentUrl ?? "", "credential-links")
+      return [`- File, not copied: ${href ? `[${name}](${href})` : name}`]
+    }
+    // A quote can be from another thread.
+    if (attachment.contentType === "messageReference")
+      return ["- Quote of another message, not copied"]
+    return ["- Card of an app, not copied"]
+  })
+}
+
+export const teamsAuthor = (message: TeamsMessage): string =>
+  oneLine(
+    message.from?.user?.displayName ??
+      message.from?.application?.displayName ??
+      "",
+  ) || "Unknown"
+
+/** The file of a captured thread. */
+export function teamsThreadFile(input: {
+  root: string
+  rootId: string
+  team: string
+  channel: string
+  /** The first message, also when it is deleted. */
+  first: TeamsMessage
+  /** The messages to show, in the order of time. */
+  messages: readonly TeamsMessage[]
+  isCut: boolean
+  capturedAt: string
+  capturedBy: string | null
+  imageOf: (message: TeamsMessage, src: string) => string | null
+}): { path: string; content: string } {
+  const { first, messages } = input
+  const team = oneLine(input.team)
+  const channel = oneLine(input.channel)
+  const url = linkTarget(first.webUrl ?? "")
+  const title =
+    (first.deletedDateTime ? "" : oneLine(first.subject ?? "")) ||
+    `Thread in ${team} / ${channel}`
+  const last = messages.at(-1)
+  const sections = messages.map((message) => {
+    const text = messageMarkdown(message, (src) => input.imageOf(message, src))
+    const files = attachmentLines(message)
+    return [
+      `### ${teamsAuthor(message)} · ${message.createdDateTime}`,
+      text || (files.length ? "" : "_No text._"),
+      files.join("\n"),
+    ]
+      .filter(Boolean)
+      .join("\n\n")
+  })
+  const body = [
+    `# ${title}`,
+    ...(input.isCut
+      ? [
+          "_This thread is very long. ctxpipe captured a part of its replies. See all of them in Teams._",
+        ]
+      : []),
+    ...sections,
+  ].join("\n\n")
+  return {
+    path: `${input.root}thread.md`,
+    content: `${mirrorFrontMatter({
+      source: "teams",
+      type: "thread",
+      id: input.rootId,
+      url,
+      title,
+      team,
+      channel,
+      createdAt: first.createdDateTime,
+      updatedAt: last?.createdDateTime,
+      capturedAt: input.capturedAt,
+      capturedBy: input.capturedBy,
+      messageCount: messages.length,
+      isCut: input.isCut || null,
+    })}\n\n${cutMirrorText(body, { product: "Microsoft Teams", url: url ?? "" })}\n`,
+  }
+}

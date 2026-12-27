@@ -146,6 +146,14 @@ describe("span and db helpers kept for other lanes", () => {
     expect(redactSecretPath("/acme/_apis/projects/shop")).toBe(
       "/{organization}/_apis/projects/{project}",
     )
+    expect(
+      redactSecretPath(
+        "https://graph.microsoft.com/v1.0/teams/team-1/channels/19%3Aa/messages/1?%24top=50",
+      ),
+    ).toBe("https://graph.microsoft.com/v1.0/teams/{item}?%24top=50")
+    expect(redactSecretPath("/amer/v3/conversations/19%3Aa/activities")).toBe(
+      "/amer/v3/conversations/{item}",
+    )
     const token = "ab".repeat(24)
     expect(redactSecretPath(`http://127.0.0.1:41234/${token}/event?x=1`)).toBe(
       "http://127.0.0.1:41234/{bridge-token}/event?x=1",

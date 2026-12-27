@@ -53,6 +53,7 @@ export async function reconcileConnectionDirectory(
             notionBotId: sql`excluded.notion_bot_id`,
             forgeCloudId: sql`excluded.forge_cloud_id`,
             forgeInstallationId: sql`excluded.forge_installation_id`,
+            microsoftTeamKeys: sql`excluded.microsoft_team_keys`,
             updatedAt: sql`excluded.updated_at`,
           },
           // A row that already agrees keeps its updated_at, so a second
@@ -62,12 +63,14 @@ export async function reconcileConnectionDirectory(
             ${connectionDirectory.githubInstallationId}, ${connectionDirectory.slackTeamId},
             ${connectionDirectory.linearWorkspaceId}, ${connectionDirectory.notionWorkspaceId},
             ${connectionDirectory.notionBotId}, ${connectionDirectory.forgeCloudId},
-            ${connectionDirectory.forgeInstallationId}
+            ${connectionDirectory.forgeInstallationId},
+            ${connectionDirectory.microsoftTeamKeys}
           ) IS DISTINCT FROM (
             excluded.org_id, excluded.type, excluded.github_installation_id,
             excluded.slack_team_id, excluded.linear_workspace_id,
             excluded.notion_workspace_id, excluded.notion_bot_id,
-            excluded.forge_cloud_id, excluded.forge_installation_id
+            excluded.forge_cloud_id, excluded.forge_installation_id,
+            excluded.microsoft_team_keys
           )`,
         })
     }
