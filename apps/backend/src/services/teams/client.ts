@@ -198,6 +198,13 @@ const messageSchema = z.object({
   body: z
     .object({ contentType: z.string(), content: z.string().nullish() })
     .nullish(),
+  mentions: z
+    .array(
+      z.object({
+        mentioned: z.object({ application: z.object({}).nullish() }).nullish(),
+      }),
+    )
+    .nullish(),
   attachments: z
     .array(
       z.object({

@@ -18,7 +18,7 @@ import {
   withoutSignatures,
 } from "../connectors/mirror-text.js"
 import type { TeamsMessage } from "./client.js"
-import { hasOnlyOwnLinks, ownMarkdown } from "./own-markdown.js"
+import { hasOnlyOwnLinks, ownMarkdown, visibleText } from "./own-markdown.js"
 
 /**
  * The folder of a channel. It has only ids, so a team or a channel with a new
@@ -183,6 +183,7 @@ function messageMarkdown(
     {
       bulletMarker: "-",
       codeBlockStyle: "fenced",
+      emDelimiter: "*",
       textReplace: [...HTML_SIGNS],
     },
     {
@@ -210,20 +211,35 @@ function messageMarkdown(
     message.body?.contentType === "html" ? content : escapedHtml(content),
   )
   // The last step, because the markers of the redaction are text too.
-  return ownMarkdown(withoutSecrets(markdown).trim(), own)
+  return ownMarkdown(withoutSecrets(markdown).trim(), own, withoutSecrets)
 }
 
 /**
  * The text of a message without its mentions: what a person asks the bot. A
  * model reads it, so it has no email address and no private URL.
  */
-export const teamsMentionText = (message: TeamsMessage): string =>
-  oneLine(
-    (message.body?.content ?? "")
-      .replace(/<at\b[^>]*>.*?<\/at>/gis, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replaceAll("&nbsp;", " "),
+export const teamsMentionText = (message: TeamsMessage): string => {
+  const content = (message.body?.content ?? "").replace(
+    /<(at|emoji|attachment)\b[^>]*>.*?<\/\1>|<img\b[^>]*>/gis,
+    " ",
   )
+  const markdown = messageMarkdown(
+    { ...message, body: { contentType: "html", ...message.body, content } },
+    () => null,
+  )
+  return visibleText(markdown, oneLine)
+}
+
+/**
+ * Whether a message still mentions an app: a person can delete or change it
+ * before the job reads it. The token of the bot request proved that the app
+ * was this bot. Microsoft does not document which id a mentioned bot has here
+ * (https://learn.microsoft.com/en-us/graph/api/resources/teamworkapplicationidentity),
+ * so this check does not compare it.
+ */
+export const mentionsAnApp = (message: TeamsMessage): boolean =>
+  !message.deletedDateTime &&
+  (message.mentions ?? []).some(({ mentioned }) => mentioned?.application)
 
 /**
  * The files and the cards of a message. The permission of the app cannot read

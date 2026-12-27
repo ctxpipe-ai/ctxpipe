@@ -20,7 +20,7 @@ export type TeamsCaptureOutcome =
         | "app_not_allowed"
         | "rate_limit"
         | "no_answer"
-        | "empty"
+        | "mention_gone"
         | "model_not_configured"
         | "capture_failed"
     }
@@ -47,7 +47,8 @@ const FAILURES: Record<
     "Capture failed: Microsoft limits the requests now. Mention me again in a few minutes.",
   no_answer:
     "Capture failed: Microsoft Teams does not answer now. Mention me again in a few minutes.",
-  empty: "Nothing captured: this thread has no messages to keep.",
+  mention_gone:
+    "Nothing captured: the message that mentioned me was deleted or changed. Mention me again to capture this thread.",
   model_not_configured:
     "Capture failed: this deployment has no model configured (set MODEL_PROVIDER*). Mention me with no other text to capture without a model.",
   capture_failed: "Capture failed. Mention me again.",

@@ -507,7 +507,7 @@ function cutAt(text: string, maxChars: number): { text: string; cut: boolean } {
 }
 
 /** A node of a Markdown tree, with the fields that the checks read. */
-type MarkdownNode = {
+export type MarkdownNode = {
   type: string
   url?: string
   value?: string
@@ -521,7 +521,7 @@ type MarkdownNode = {
  * Emphasis and strikethrough cannot change a link (links bind first), so
  * the parser skips them: on `*a*a…` and `~a~a…` they cost quadratic time.
  */
-function parsed(markdown: string, github = false): MarkdownNode | null {
+export function parsed(markdown: string, github = false): MarkdownNode | null {
   try {
     return fromMarkdown(markdown, {
       extensions: [
@@ -536,7 +536,7 @@ function parsed(markdown: string, github = false): MarkdownNode | null {
 }
 
 /** Each node of the tree. A loop, not a recursion: a deep tree overflows the stack. */
-function* nodesOf(tree: MarkdownNode): Generator<MarkdownNode> {
+export function* nodesOf(tree: MarkdownNode): Generator<MarkdownNode> {
   const nodes = [tree]
   for (let node = nodes.pop(); node; node = nodes.pop()) {
     yield node

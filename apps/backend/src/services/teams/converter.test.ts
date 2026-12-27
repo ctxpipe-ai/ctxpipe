@@ -506,6 +506,32 @@ describe("text that a person types", () => {
     })
   })
 
+  it.each([
+    "<strong>robin</strong>@example.com",
+    "robin<em>@example</em>.com",
+    "<b><i>rob</i></b><s>in</s>@<code>example.com</code>",
+    '<a href="https://good.example/">robin</a>@example.com',
+    "robin&#64;example.com",
+    "https://f.example/?access_<b>token=secret-1</b>",
+  ])("redacts what only the visible text shows: %s", (text) => {
+    for (const content of [
+      `<p>Ask ${text} now</p>`,
+      `<table><tr><td>${text}</td></tr></table>`,
+      `<ul><li>${text}</li></ul>`,
+    ]) {
+      const shown = file(reply(content)).replace(/[\\*~`]/g, "")
+      expect(shown).not.toMatch(/robin|secret-1/)
+      expect(shown).toMatch(/\[(?:email removed|private link omitted)\]/)
+      expect(teamsMentionText(reply(content))).not.toMatch(/robin|secret-1/)
+    }
+  })
+
+  it("reads a long message with many bold parts in a short time", () => {
+    const start = performance.now()
+    render([reply(`<p>${"x<b>a</b><s>b</s>".repeat(4_000)}</p>`)])
+    expect(performance.now() - start).toBeLessThan(3_000)
+  })
+
   it("keeps the form of a normal message", () => {
     const { content } = render([
       reply(

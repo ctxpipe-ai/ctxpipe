@@ -56,7 +56,22 @@ export const teamsMessage = (
 })
 
 export const mentionMessage = (id = MENTION, text = "") =>
-  teamsMessage(id, `<p><at id="0">ctxpipe</at>&nbsp;${text}</p>`)
+  teamsMessage(id, `<p><at id="0">ctxpipe</at>&nbsp;${text}</p>`, {
+    mentions: [
+      {
+        id: 0,
+        mentionText: "ctxpipe",
+        mentioned: {
+          user: null,
+          application: {
+            id: ENTRA_CLIENT_ID,
+            displayName: "ctxpipe",
+            applicationIdentityType: "bot",
+          },
+        },
+      },
+    ],
+  })
 
 /** The signing keys of the Bot Connector, for a test that sends a request. */
 let signingKeys: Promise<Record<"teams" | "direct", CryptoKeyPair>> | undefined

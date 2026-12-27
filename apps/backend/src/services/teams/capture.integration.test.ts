@@ -369,6 +369,25 @@ describe("Teams thread capture (Postgres, msw, git)", () => {
     expect(followed).toEqual([])
   })
 
+  it.each([
+    [
+      "deleted",
+      () =>
+        teamsMessage(MENTION, "", { deletedDateTime: "2026-12-01T11:00:00Z" }),
+    ],
+    ["changed to other text", () => teamsMessage(MENTION, "<p>Never mind</p>")],
+  ])("saves nothing when the mention is %s before the job", async (_, now) => {
+    fake.state.replies = [
+      ...fake.state.replies.filter(({ id }) => id !== MENTION),
+      now(),
+    ]
+    expect(await capture()).toEqual({
+      kind: "failed",
+      errorCode: "mention_gone",
+    })
+    expect(await commits(shop)).toBe(0)
+  })
+
   it("leaves out an image that is too large", async () => {
     const src = `https://graph.microsoft.com/v1.0/teams/t/channels/c/messages/m/hostedContents/YmlnCg==/$value`
     fake.state.hosted.set(
@@ -452,7 +471,7 @@ describe("Teams thread capture (Postgres, msw, git)", () => {
         fake.state.root = teamsMessage(ROOT, "", { deletedDateTime })
         fake.state.replies = [{ ...mentionMessage(), deletedDateTime }]
       },
-      "empty",
+      "mention_gone",
     ],
   ])("writes nothing when %s", async (_, change, errorCode) => {
     change()

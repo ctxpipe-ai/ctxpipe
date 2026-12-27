@@ -40,8 +40,10 @@ For Teams:
    access. ctxpipe can then read the names of your teams and channels. This
    sign-in gives no access to messages.
 2. In **Add to Workspaces**, select the Workspaces. Select **Connect team** next
-   to your team, then select its channels. When captures can include private
-   channels, use a separate Workspace with a private repository.
+   to your team, then select its channels. Everyone in the ctxpipe
+   organization can open each of its Workspaces. A private repository limits only
+   the access in Git. So connect a private channel only in an organization whose
+   members can all read it.
 3. Merge the pull request that adds `sources/teams/<name>.md`. Captures start
    after the merge.
 4. In Teams, open **Apps**, find the ctxpipe app, and add it to the team. Teams
@@ -67,7 +69,9 @@ has the channel. ctxpipe does not answer other questions in Teams. It replies wi
 what it can do.
 
 ctxpipe does not capture later replies by itself. Mention the app again to capture
-the thread again. The same file then changes. A message that a person deleted in
+the thread again. The same file then changes. When a person deletes the
+mention, or takes the app out of it, before ctxpipe reads it, ctxpipe saves nothing.
+A message that a person deleted in
 Teams goes out of the file, but git history keeps it.
 
 ## What is captured
