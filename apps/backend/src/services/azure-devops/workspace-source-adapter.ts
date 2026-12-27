@@ -41,6 +41,7 @@ import {
   AzureDevOpsApiError,
   type AzureDevOpsWorkItem,
   azureDevOpsApi,
+  didWorkItemsLeave,
   downloadWorkItemAttachment,
   getAzureDevOpsProject,
   getWikiPageText,
@@ -214,6 +215,8 @@ async function readWorkItem(input: {
 async function readWorkItems(input: {
   api: AzureDevOpsApi
   item: Item
+  /** The name of today, and not the one of the source. */
+  projectName: string
   existing: ExistingFiles
   pool: ConnectorAssetBytePool
   checkpoint: AzureDevOpsCheckpoint | undefined
@@ -228,8 +231,26 @@ async function readWorkItems(input: {
   const { api, item, existing, pool } = input
   const { organization, project, root } = item
   const { ids, asOf } = await listWorkItemIds(api, organization, project.id)
+  const pathsOf = new Map<number, string[]>()
+  for (const path of existing.keys()) {
+    const id = Number(
+      /^(?:assets\/)?(\d+)(?:\.md$|\/)/.exec(path.slice(root.length))?.[1],
+    )
+    const paths = pathsOf.get(id)
+    if (paths) paths.push(path)
+    else pathsOf.set(id, [path])
+  }
   // Azure DevOps gives the same empty list to a person who lost the access.
-  if (!ids.length && existing.size)
+  if (
+    !ids.length &&
+    existing.size &&
+    !(await didWorkItemsLeave(
+      api,
+      organization,
+      { id: project.id, name: input.projectName },
+      [...pathsOf.keys()].filter(Number.isInteger),
+    ))
+  )
     return {
       missing: `Azure DevOps gives no work items of the project ${project.name}. Give the connected account access to them, or remove them from the source.`,
     }
@@ -244,15 +265,6 @@ async function readWorkItems(input: {
       ...last.retryIds,
     ],
   )
-  const pathsOf = new Map<number, string[]>()
-  for (const path of existing.keys()) {
-    const id = Number(
-      /^(?:assets\/)?(\d+)(?:\.md$|\/)/.exec(path.slice(root.length))?.[1],
-    )
-    const paths = pathsOf.get(id)
-    if (paths) paths.push(path)
-    else pathsOf.set(id, [path])
-  }
   const storedBytes = (id: number) => existing.get(`${root}${id}.md`)?.bytes
   const isUnchanged = (id: number) => last && !changed.has(id)
   /** The size of the work item where the last sync stopped. */
@@ -490,6 +502,7 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
           const read = await readWorkItems({
             api,
             item,
+            projectName: current.name,
             existing: own,
             pool,
             checkpoint: checkpoints[root],

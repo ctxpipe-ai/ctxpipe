@@ -223,6 +223,11 @@ Fixed in \`#4\`, not in [#5](https://dev.azure.com/acme/_workitems/edit/5)
     "https://files.example/a?sig=abc123&se=2027-01-01",
     "https://robin:secret@files.example/a",
     "https://files.example/a?access_token=abc123",
+    "https://files.example/Report%20(1).pdf?sv=1&sig=abc123",
+    "https://files.example/Robin's%20(1)(2).pdf?sig=abc123",
+    "https://files.example/a#access_token=abc123",
+    "https://files.example/token/abc123",
+    "http://files.example/a?sig=abc123",
   ])("leaves out the private URL %s", (url) => {
     const html = url.replaceAll("&", "&amp;")
     for (const [text, format] of [
@@ -242,6 +247,63 @@ Fixed in \`#4\`, not in [#5](https://dev.azure.com/acme/_workitems/edit/5)
       expect(content).toContain("[private link omitted]")
       expect(content).not.toMatch(/abc123|secret/)
     }
+    const { content } = render(
+      workItem(
+        { "System.Title": `See ${url}`, "System.Tags": url },
+        {
+          relations: [
+            {
+              rel: "AttachedFile",
+              url: attachmentUrl(FILE),
+              attributes: { name: url },
+            },
+          ],
+        },
+      ),
+      [],
+      [FILE],
+    )
+    expect(content).toContain("# See [private link omitted]")
+    expect(content).not.toMatch(/abc123|secret/)
+  })
+
+  it("keeps the marks around a URL", () => {
+    const { content } = render(
+      workItem(
+        {
+          "System.Description":
+            "(see https://example.com/a(1)) and (https://files.example/a?sig=abc123).",
+        },
+        { multilineFieldsFormat: { "System.Description": 0 } },
+      ),
+    )
+    expect(content).toContain(
+      "(see https://example.com/a(1)) and ([private link omitted]).",
+    )
+  })
+
+  it("copies no image that a text shows as code", () => {
+    const image = `![x](${attachmentUrl(IMAGE)})`
+    for (const text of [
+      `\`${image}\``,
+      `\`a\n${image}\``,
+      `\`\`\`\n${image}\n\`\`\``,
+      `\`\`\`\`\n\`\`\`\n${image}\n\`\`\`\n\`\`\`\``,
+      `~~~\n${image}\n~~~`,
+    ])
+      expect(
+        workItemAttachments(workItem({}), [
+          { id: 1, text, format: "markdown" },
+        ]),
+      ).toEqual([])
+    expect(
+      workItemAttachments(
+        workItem({
+          "System.Description": `<pre>&lt;img src="${attachmentUrl(IMAGE)}"&gt;</pre>`,
+        }),
+        [],
+      ),
+    ).toEqual([])
   })
 
   it("cuts a very long text, and stays fast for a text with no end of a mark", () => {

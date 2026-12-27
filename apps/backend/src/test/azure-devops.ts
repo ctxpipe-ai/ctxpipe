@@ -42,6 +42,8 @@ export function fakeAzureDevOps() {
     ]),
     now: "2026-12-01T10:00:00Z",
     items: new Map<number, FakeItem>(),
+    /** The ids in the recycle bin. */
+    deleted: new Set<number>(),
     /** Work items that a list gives, but a batch read leaves out. */
     omitted: new Set<number>(),
     /** The ids of each batch read. */
@@ -181,40 +183,51 @@ export function fakeAzureDevOps() {
         })
       }),
     ),
-    http.post(
-      `${project}/wit/workitemsbatch`,
-      api(async ({ request }) => {
-        const body = (await request.json()) as {
-          ids: number[]
-          $expand: string
-          errorPolicy: string
-        }
-        if (body.ids.length > 200 || body.errorPolicy !== "Omit")
-          return HttpResponse.json({}, { status: 400 })
-        state.batches.push(body.ids)
-        return HttpResponse.json({
-          count: body.ids.length,
-          value: body.ids.map((id) => {
-            const item = state.items.get(id)
-            return item && !state.omitted.has(id)
-              ? {
-                  id,
-                  rev: 1,
-                  fields: {
-                    "System.Title": `Item ${id}`,
-                    "System.WorkItemType": "User Story",
-                    "System.State": "Active",
-                    "System.CreatedDate": "2026-11-01T08:00:00Z",
-                    "System.ChangedDate": item.changed,
-                    "System.CommentCount": item.comments?.length ?? 0,
-                    ...item.fields,
-                  },
-                  relations: item.relations,
-                }
-              : null
-          }),
-        })
-      }),
+    http.get(
+      `${project}/wit/recyclebin`,
+      api(() =>
+        HttpResponse.json({
+          value: [...state.deleted].map((id) => ({ id: String(id) })),
+        }),
+      ),
+    ),
+    ...[project, "https://dev.azure.com/acme/_apis"].map((path) =>
+      http.post(
+        `${path}/wit/workitemsbatch`,
+        api(async ({ request }) => {
+          const body = (await request.json()) as {
+            ids: number[]
+            $expand: string
+            errorPolicy: string
+          }
+          if (body.ids.length > 200 || body.errorPolicy !== "Omit")
+            return HttpResponse.json({}, { status: 400 })
+          state.batches.push(body.ids)
+          return HttpResponse.json({
+            count: body.ids.length,
+            value: body.ids.map((id) => {
+              const item = state.items.get(id)
+              return item && !state.omitted.has(id)
+                ? {
+                    id,
+                    rev: 1,
+                    fields: {
+                      "System.Title": `Item ${id}`,
+                      "System.WorkItemType": "User Story",
+                      "System.TeamProject": state.projects.get(item.projectId),
+                      "System.State": "Active",
+                      "System.CreatedDate": "2026-11-01T08:00:00Z",
+                      "System.ChangedDate": item.changed,
+                      "System.CommentCount": item.comments?.length ?? 0,
+                      ...item.fields,
+                    },
+                    relations: item.relations,
+                  }
+                : null
+            }),
+          })
+        }),
+      ),
     ),
     http.get(
       `${project}/wit/workItems/:id/comments`,
