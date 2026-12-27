@@ -3,11 +3,6 @@ import { pkceCookie, pkceVerifierFromHeader } from "../connectors/oauth/pkce.js"
 import { connectorOAuthState } from "../connectors/oauth/state.js"
 import { pagerdutyRedirectUri } from "./client.js"
 
-export {
-  parsePkceCookie as parsePagerdutyPkceCookie,
-  serializePkceCookie as serializePagerdutyPkceCookie,
-} from "../connectors/oauth/pkce.js"
-
 export const {
   create: createPagerdutyOAuthState,
   verify: verifyPagerdutyOAuthState,

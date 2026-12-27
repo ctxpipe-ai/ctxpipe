@@ -4,10 +4,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { AppEnv } from "../../app/env.js"
 import type { Env } from "../../config/env.js"
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
+import { serializePkceCookie } from "../../services/connectors/oauth/pkce.js"
 import {
   createPagerdutyOAuthState,
   PAGERDUTY_PKCE_COOKIE,
-  serializePagerdutyPkceCookie,
 } from "../../services/pagerduty/oauth-state.js"
 import {
   pagerdutyConnectorRoutes,
@@ -192,7 +192,7 @@ function signedState(
 }
 
 function pkceCookie(nonce: string, verifier = "verifier") {
-  return `${PAGERDUTY_PKCE_COOKIE}=${serializePagerdutyPkceCookie({
+  return `${PAGERDUTY_PKCE_COOKIE}=${serializePkceCookie({
     nonce,
     codeVerifier: verifier,
   })}`

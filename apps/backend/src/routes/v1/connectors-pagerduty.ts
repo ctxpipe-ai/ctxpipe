@@ -34,7 +34,10 @@ import { enqueueWorkflow } from "../../openworkflow/client.js"
 import { pagerdutySyncConfig } from "../../openworkflow/workflows/pagerduty-sync-config.js"
 import { pagerdutySyncContent } from "../../openworkflow/workflows/pagerduty-sync-content.js"
 import { pkcePair } from "../../services/connectors/oauth/pkce.js"
-import { oauthRelayResponse } from "../../services/connectors/oauth/relay.js"
+import {
+  oauthInvalidStateResponse,
+  oauthRelayResponse,
+} from "../../services/connectors/oauth/relay.js"
 import { getPullRequestHeadBranch } from "../../services/github/installation-write-client.js"
 import {
   deletePagerdutyWebhookSubscription,
@@ -1202,7 +1205,7 @@ export const pagerdutyOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
       state: query.state,
     })
     if (!state || state.userId !== user.id) {
-      return c.json({ error: "Invalid PagerDuty OAuth state" }, 400)
+      return oauthInvalidStateResponse("PagerDuty")
     }
     const relay = (result: { connectionId: string } | { error: string }) =>
       oauthRelayResponse({

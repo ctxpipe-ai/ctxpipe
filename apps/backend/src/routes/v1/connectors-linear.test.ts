@@ -471,6 +471,36 @@ describe("Linear connector routes", () => {
     expect(mocks.upsertConnection).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ["another person", { userId: "user_2" }],
+    ["an organization in which the person is no admin", { orgId: "org_2" }],
+  ])("refuses a valid state of %s", async (_, binding) => {
+    mocks.hasAdminRole.mockImplementation(
+      async ({ orgId }: { orgId: string }) => orgId === "org_1",
+    )
+    const app = appWithVariables().route(
+      "/api/v1/integrations/linear",
+      linearOauthCallbackRoutes,
+    )
+    const state = createLinearOAuthState({
+      authSecret: env.AUTH_SECRET,
+      orgId: "org_1",
+      orgSlug: "acme",
+      userId: "user_1",
+      ...binding,
+    })
+
+    const response = await app.request(
+      `/api/v1/integrations/linear/callback?code=oauth-code&state=${encodeURIComponent(state)}`,
+    )
+
+    expect(await response.text()).toMatch(
+      /connect Linear again|no longer have permission/,
+    )
+    expect(mocks.exchangeCode).not.toHaveBeenCalled()
+    expect(mocks.upsertConnection).not.toHaveBeenCalled()
+  })
+
   it("reads draft config scopes from the pending pull request head", async () => {
     mocks.getTarget.mockResolvedValueOnce({
       repositoryId: "repo_1",

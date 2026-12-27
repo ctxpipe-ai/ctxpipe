@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  parsePkceCookie,
+  serializePkceCookie,
+} from "../connectors/oauth/pkce.js"
+import {
   createPagerdutyOAuthState,
   PAGERDUTY_PKCE_COOKIE,
   pagerdutyPkceCookieFromHeader,
-  parsePagerdutyPkceCookie,
-  serializePagerdutyPkceCookie,
   verifyPagerdutyOAuthState,
 } from "./oauth-state.js"
 
@@ -79,17 +81,17 @@ describe("PagerDuty OAuth state", () => {
 
 describe("PagerDuty PKCE cookie", () => {
   it("returns the verifier only when the nonce matches", () => {
-    const value = serializePagerdutyPkceCookie({
+    const value = serializePkceCookie({
       nonce: "nonce-1",
       codeVerifier: "verifier-1",
     })
-    expect(parsePagerdutyPkceCookie(value, "nonce-1")).toBe("verifier-1")
-    expect(parsePagerdutyPkceCookie(value, "other")).toBeUndefined()
-    expect(parsePagerdutyPkceCookie(undefined, "nonce-1")).toBeUndefined()
+    expect(parsePkceCookie(value, "nonce-1")).toBe("verifier-1")
+    expect(parsePkceCookie(value, "other")).toBeUndefined()
+    expect(parsePkceCookie(undefined, "nonce-1")).toBeUndefined()
   })
 
   it("reads the verifier from a Cookie header only for the matching nonce", () => {
-    const value = serializePagerdutyPkceCookie({
+    const value = serializePkceCookie({
       nonce: "nonce-1",
       codeVerifier: "verifier-1",
     })

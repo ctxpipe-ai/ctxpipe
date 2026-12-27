@@ -35,7 +35,10 @@ import { enqueueConnectorConfigSync } from "../../openworkflow/enqueue-connector
 import { enqueueConnectorContentSync } from "../../openworkflow/enqueue-connector-content-sync.js"
 import { linearSyncConfig } from "../../openworkflow/workflows/linear-sync-config.js"
 import { linearSyncContent } from "../../openworkflow/workflows/linear-sync-content.js"
-import { oauthRelayResponse } from "../../services/connectors/oauth/relay.js"
+import {
+  oauthInvalidStateResponse,
+  oauthRelayResponse,
+} from "../../services/connectors/oauth/relay.js"
 import {
   closePullRequest,
   getPullRequestHeadBranch,
@@ -1276,7 +1279,7 @@ export const linearOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
       state: query.state,
     })
     if (!state || state.userId !== user.id) {
-      return c.json({ error: "Invalid Linear OAuth state" }, 400)
+      return oauthInvalidStateResponse("Linear")
     }
     const relay = (result: { connectionId: string } | { error: string }) =>
       oauthRelayResponse({

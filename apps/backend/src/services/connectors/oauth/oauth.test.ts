@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm"
 
 import { describe, expect, it, vi } from "vitest"
+import { z } from "zod"
 
 import {
   createLinearOAuthState,
@@ -12,7 +13,7 @@ import {
 } from "../../pagerduty/oauth-state.js"
 import { pkceCookie, pkcePair, pkceVerifierFromHeader } from "./pkce.js"
 import { oauthRelayResponse } from "./relay.js"
-import { connectorOAuthState } from "./state.js"
+import { connectorOAuthState, signedOAuthState } from "./state.js"
 
 const authSecret = "oauth-state-secret"
 const flow = { authSecret, orgId: "org_1", orgSlug: "acme", userId: "user_1" }
@@ -41,6 +42,22 @@ describe("the signed state of a connector", () => {
     })
     const readable = Buffer.from(state.split(".")[0] ?? "", "base64url")
     expect(readable.toString()).not.toMatch(/org_1|acme|user_1|con_1/)
+  })
+
+  it("refuses the readable form of an earlier release", () => {
+    const old = signedOAuthState("example", z.looseObject({})).sign(
+      {
+        orgId: "org_1",
+        orgSlug: "acme",
+        userId: "user_1",
+        nonce: "n1",
+        exp: Date.now() + 60_000,
+      },
+      authSecret,
+    )
+    expect(
+      connectorOAuthState("example").verify({ authSecret, state: old }),
+    ).toBeUndefined()
   })
 
   it("ends 10 minutes after its start", () => {

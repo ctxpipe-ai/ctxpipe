@@ -5,6 +5,25 @@ const scriptJson = (value: unknown) =>
   JSON.stringify(value).replaceAll("<", "\\u003c")
 
 /**
+ * The page for a state that is not valid: it is too old, or it is from another
+ * person or from an earlier release. No result goes to the setup dialog,
+ * because nothing in such a request is proven.
+ */
+export function oauthInvalidStateResponse(label: string): Response {
+  const title = `This ${label} sign-in is not valid any more`
+  return new Response(
+    `<!doctype html><meta charset="utf-8"><title>${title}</title><p>${title}. Close this window, then connect ${label} again.</p>`,
+    {
+      status: 400,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    },
+  )
+}
+
+/**
  * The page that ends an OAuth popup. It gives the result to the page that
  * opened the popup, in a message and in `localStorage`, and closes itself.
  * `useOAuthPopupResult` of the UI reads both.

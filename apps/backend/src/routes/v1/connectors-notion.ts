@@ -35,7 +35,10 @@ import { enqueueConnectorConfigSync } from "../../openworkflow/enqueue-connector
 import { enqueueConnectorContentSync } from "../../openworkflow/enqueue-connector-content-sync.js"
 import { notionSyncConfig } from "../../openworkflow/workflows/notion-sync-config.js"
 import { notionSyncContent } from "../../openworkflow/workflows/notion-sync-content.js"
-import { oauthRelayResponse } from "../../services/connectors/oauth/relay.js"
+import {
+  oauthInvalidStateResponse,
+  oauthRelayResponse,
+} from "../../services/connectors/oauth/relay.js"
 import {
   OAUTH_FLOW_MAX_AGE_MS,
   signedOAuthState,
@@ -568,7 +571,6 @@ const notionOAuthState = signedOAuthState(
     ts: z.number(),
     connectionId: z.string().min(1),
   }),
-  { allowUnnamed: true },
 )
 
 function parseOAuthState(state: string, secret: string) {
@@ -820,13 +822,13 @@ export const notionOAuthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
       })
     }
     if (query.error) {
-      return c.json({ error: query.error }, 400)
+      return oauthInvalidStateResponse("Notion")
     }
     if (!query.code || !query.state) {
       return c.json({ error: "Missing Notion OAuth code or state" }, 400)
     }
     if (!state || state.userId !== user.id) {
-      return c.json({ error: "Invalid Notion OAuth state" }, 400)
+      return oauthInvalidStateResponse("Notion")
     }
     const [member] = await getSystemDb()
       .select()
@@ -842,7 +844,7 @@ export const notionOAuthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
       return c.json({ error: "Not a member of this organization" }, 403)
     }
     if (!state.connectionId) {
-      return c.json({ error: "Invalid Notion OAuth state" }, 400)
+      return oauthInvalidStateResponse("Notion")
     }
     const stored = await withOrgDbContext(state.orgId, () =>
       getNotionStoredConfigByConnectionId(state.orgId, state.connectionId),

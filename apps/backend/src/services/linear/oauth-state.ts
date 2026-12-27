@@ -8,9 +8,4 @@ export function createLinearOAuthState(
   return linearState.create(input).state
 }
 
-export function verifyLinearOAuthState(
-  input: Parameters<typeof linearState.verify>[0] & { orgId?: string },
-) {
-  const state = linearState.verify(input)
-  return input.orgId && state?.orgId !== input.orgId ? undefined : state
-}
+export const verifyLinearOAuthState = linearState.verify

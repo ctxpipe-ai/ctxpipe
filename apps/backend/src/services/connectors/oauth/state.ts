@@ -24,10 +24,6 @@ const sign = (encodedPayload: string, secret: string) =>
 export function signedOAuthState<S extends z.ZodType<object>>(
   provider: string,
   schema: S,
-  options?: {
-    /** Read a state with no provider name too. Its schema must be unique. */
-    allowUnnamed: true
-  },
 ) {
   return {
     sign(payload: z.infer<S>, authSecret: string): string {
@@ -51,9 +47,7 @@ export function signedOAuthState<S extends z.ZodType<object>>(
         const payload = JSON.parse(
           Buffer.from(encoded, "base64url").toString("utf8"),
         ) as { provider?: unknown }
-        const unnamed =
-          options?.allowUnnamed === true && payload.provider === undefined
-        if (payload.provider !== provider && !unnamed) return undefined
+        if (payload.provider !== provider) return undefined
         return schema.parse(payload)
       } catch {
         return undefined

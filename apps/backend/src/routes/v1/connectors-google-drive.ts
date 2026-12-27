@@ -17,7 +17,10 @@ import {
 } from "../../models/google-drive-connector.js"
 import { getLogger } from "../../observability/logger.js"
 import { pkcePair } from "../../services/connectors/oauth/pkce.js"
-import { oauthRelayResponse } from "../../services/connectors/oauth/relay.js"
+import {
+  oauthInvalidStateResponse,
+  oauthRelayResponse,
+} from "../../services/connectors/oauth/relay.js"
 import { withGoogleDriveToken } from "../../services/google-drive/access.js"
 import {
   GoogleDriveApiError,
@@ -402,7 +405,7 @@ export const googleDriveOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
     const codeVerifier =
       state && googleDrivePkceVerifier(c.req.header("cookie"), state.nonce)
     if (!state || state.userId !== user.id || !codeVerifier)
-      return c.json({ error: "Invalid Google Drive OAuth state" }, 400)
+      return oauthInvalidStateResponse("Google Drive")
     const { orgId, connectionId } = state
     const relay = (result: { connectionId: string } | { error: string }) =>
       oauthRelayResponse({
