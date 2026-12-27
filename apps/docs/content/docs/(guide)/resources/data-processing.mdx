@@ -20,6 +20,10 @@ model traffic.
   - The Slack and Microsoft Teams threads that a person captures. Teams also sends
     ctxpipe the other messages of a team that has the app. ctxpipe ignores them and
     stores nothing from them.
+    When a mention has more words than the name of the app, a model reads these
+    words to find out what the person asks, also when ctxpipe then captures
+    nothing. Our traces can keep them. In Teams, email addresses and private links
+    are removed first.
 
   ctxpipe writes this content into the Workspace repository, which you control.
   Then it indexes the content.

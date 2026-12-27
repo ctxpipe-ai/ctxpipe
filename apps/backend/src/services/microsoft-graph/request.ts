@@ -193,7 +193,7 @@ export async function* graphPages<
           : error
       },
     )
-    bytes += JSON.stringify(page).length
+    bytes += Buffer.byteLength(JSON.stringify(page))
     if (bytes > 128 * 1024 * 1024 || Date.now() > deadlineAt)
       throw new GraphListTooLongError()
     yield page

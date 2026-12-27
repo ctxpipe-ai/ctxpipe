@@ -141,7 +141,6 @@ export function initEvlog(options?: {
     redact: evlogRedact,
     // Synchronous so the contract reads the active span; the export is batched.
     drain: (ctx) => {
-      if (ctx.event[DROP_TELEMETRY] === true) return
       applyLogContract(ctx.event)
       if (!pretty)
         (options?.stderr ? process.stderr : process.stdout).write(
@@ -263,7 +262,9 @@ function currentLogger(): RequestLogger | undefined {
  */
 export function dropRequestTelemetry(): void {
   trace.getActiveSpan()?.setAttribute(DROP_TELEMETRY, true)
-  currentLogger()?.set({ [DROP_TELEMETRY]: true })
+  const logger = currentLogger()
+  // evlog prints and exports only what `emit` returns.
+  if (logger) logger.emit = () => null
 }
 
 /**

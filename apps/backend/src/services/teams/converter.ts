@@ -68,7 +68,17 @@ const withoutSecrets = (text: string) =>
 const oneLine = (text: string) =>
   withoutSecrets(text.replace(/\s+/g, " ").trim())
 
-const label = (text: string) => oneLine(text).replace(/[\\[\]]/g, "\\$&")
+/** HTML that a person types stays text: a viewer must not load its images. */
+const HTML_SIGNS: Array<[RegExp, string]> = [
+  [/</g, "&lt;"],
+  [/>/g, "&gt;"],
+]
+
+const label = (text: string) =>
+  HTML_SIGNS.reduce(
+    (result, [sign, entity]) => result.replace(sign, entity),
+    oneLine(text).replace(/[\\[\]]/g, "\\$&"),
+  )
 
 const linkTarget = (url: string) =>
   isPrivateUrl(url) ? null : safeHref(teamsMessageHref(url), "credential-links")
@@ -123,7 +133,11 @@ function messageMarkdown(
   const content = message.body?.content ?? ""
   const markdown = NodeHtmlMarkdown.translate(
     message.body?.contentType === "html" ? content : escapedHtml(content),
-    { bulletMarker: "-", codeBlockStyle: "fenced" },
+    {
+      bulletMarker: "-",
+      codeBlockStyle: "fenced",
+      textReplace: [...HTML_SIGNS],
+    },
     {
       img: ({ node }) => {
         const path = imageOf(node.getAttribute("src") ?? "")

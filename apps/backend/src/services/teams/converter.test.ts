@@ -80,7 +80,7 @@ describe("teamsThreadFile", () => {
         body: { contentType: "text", content: "a <b>c</b>\nnext" },
       }),
     ])
-    expect(content).toMatch(/a \\?<b\\?>c\\?<\/b\\?>/)
+    expect(content).toContain("a &lt;b&gt;c&lt;/b&gt;")
     expect(content).toContain("next")
   })
 
@@ -187,6 +187,28 @@ describe("teamsThreadFile", () => {
     )
     expect(content).toContain("# !\\[x\\](https://evil.example/a.png)")
     expect(content).toContain("### \\[Sam\\](https://evil.example)")
+  })
+
+  it("shows HTML that a person types only as text, and keeps it in code", () => {
+    const image = "<img src='https://evil.example/a.png'>"
+    const typed = image.replace("<", "&lt;").replace(">", "&gt;")
+    const { content } = render(
+      [
+        reply(`<p>${typed}</p><codeblock><code>a &lt; b</code></codeblock>`, {
+          from: { user: { displayName: image } },
+        }),
+        reply("", { body: { contentType: "text", content: image } }),
+      ],
+      {
+        first: teamsMessage(ROOT, "<p>First</p>", {
+          subject: image,
+        }) as unknown as TeamsMessage,
+      },
+    )
+    const body = content.slice(content.indexOf("\n---\n"))
+    expect(body).not.toContain("<img")
+    expect(body.match(/&lt;img/g)).toHaveLength(4)
+    expect(body).toContain("a < b")
   })
 
   it("shows the sign of a message only as text", () => {

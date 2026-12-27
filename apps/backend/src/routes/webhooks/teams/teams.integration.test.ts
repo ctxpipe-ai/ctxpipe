@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto"
 
 import { OpenAPIHono } from "@hono/zod-openapi"
-import { SpanKind } from "@opentelemetry/api"
 import { eq, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { evlog } from "evlog/hono"
 import { contextStorage } from "hono/context-storage"
 import { generateKeyPair } from "jose"
+import { http, HttpResponse } from "msw"
 import {
   afterAll,
   afterEach,
@@ -35,7 +35,8 @@ import {
 } from "../../../models/microsoft-connector.js"
 import { BetterAuthSpanFilter } from "../../../observability/betterAuthSpanFilter.js"
 import { backendOtelMiddleware } from "../../../observability/http.js"
-import { initEvlog } from "../../../observability/logger.js"
+import { flushEvlog, initEvlog } from "../../../observability/logger.js"
+import { tracedOutgoingFetch } from "../../../observability/otel.js"
 import { createTestLogger } from "../../../test/hono-test-logger.js"
 import {
   fakeTeams,
@@ -338,14 +339,27 @@ describe("Teams bot endpoint (Postgres + msw)", () => {
       expect(text).not.toMatch(/private-words|Sam Park|shopPlans/)
   })
 
-  it("leaves no request log and no server span of a message with no mention", async () => {
-    const written: string[] = []
-    const stdout = vi
-      .spyOn(process.stdout, "write")
-      .mockImplementation((chunk) => {
-        written.push(String(chunk))
-        return true
-      })
+  it("leaves no log and no span of a message with no mention, also when it reads the keys", async () => {
+    const exported: string[] = []
+    server.use(
+      http.post("http://127.0.0.1:4318/v1/logs", async ({ request }) => {
+        exported.push(JSON.stringify(await request.json()))
+        return HttpResponse.json({})
+      }),
+    )
+    // The log of development prints too.
+    vi.stubEnv("NODE_ENV", "development")
+    vi.stubEnv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://127.0.0.1:4318")
+    const printed = vi.spyOn(console, "log").mockImplementation(() => {})
+    // The fetch of the server, which makes a span for each request.
+    const original = globalThis.fetch
+    const fetched = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        tracedOutgoingFetch(original, input, init),
+      )
+    // The keys of an earlier request are too old now.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 13 * 3_600_000 })
     initEvlog()
     try {
       // The middleware of the server, in its order (`app/app.ts`).
@@ -358,9 +372,10 @@ describe("Teams bot endpoint (Postgres + msw)", () => {
         await next()
       })
       webhooks.registerWebhookRoutes(app)
-      const post = async (body: unknown, token: string) => {
-        written.length = 0
+      const post = async (token: string) => {
+        printed.mockClear()
         spans.reset()
+        exported.length = 0
         const response = await app.request(
           "http://backend.test/api/v1/webhook/teams",
           {
@@ -369,40 +384,51 @@ describe("Teams bot endpoint (Postgres + msw)", () => {
               "content-type": "application/json",
               authorization: `Bearer ${token}`,
             },
-            body: JSON.stringify(body),
+            body: JSON.stringify(fake.activity({ mentions: false })),
           },
         )
-        const exported: string[] = []
+        await flushEvlog()
+        const kept: string[] = []
         const filter = new BetterAuthSpanFilter({
           onStart: () => {},
-          onEnd: (span) => exported.push(span.name),
+          onEnd: (span) => kept.push(span.name),
           shutdown: async () => {},
           forceFlush: async () => {},
         })
-        for (const span of spans.finishedSpans())
-          if (span.kind === SpanKind.SERVER) filter.onEnd(span)
-        const logs = written.filter((line) => line.includes("/webhook/teams"))
+        for (const span of spans.finishedSpans()) filter.onEnd(span)
         return {
           status: response.status,
-          logs: logs.length,
-          spans: exported.length,
+          printed: printed.mock.calls.length,
+          exported: exported.length,
+          spans: kept.length,
         }
       }
 
-      const plain = fake.activity({ mentions: false })
-      expect(await post(plain, await fake.requestToken())).toEqual({
+      const token = await fake.requestToken()
+      expect(await post(token)).toEqual({
         status: 200,
-        logs: 0,
+        printed: 0,
+        exported: 0,
         spans: 0,
       })
+      expect(
+        fetched.mock.calls.filter(([url]) =>
+          String(url).startsWith("https://login.botframework.com/"),
+        ),
+      ).toHaveLength(2)
       // A refused request keeps its record.
-      expect(await post(plain, "no-token")).toEqual({
+      expect(await post("no-token")).toEqual({
         status: 401,
-        logs: 1,
+        printed: 1,
+        exported: 1,
         spans: 1,
       })
     } finally {
-      stdout.mockRestore()
+      vi.useRealTimers()
+      vi.unstubAllEnvs()
+      printed.mockRestore()
+      fetched.mockRestore()
+      initEvlog({ silent: true })
       initLogger({ enabled: false, env: { service: "ctxpipe-backend-test" } })
     }
   })

@@ -7,7 +7,10 @@ description: Make a Microsoft Entra app, a bot, and a Teams app package, and set
 
 Self-hosted Microsoft Teams needs three things that you own: an app registration
 in Microsoft Entra ID, an Azure Bot that uses this registration, and a Teams app
-package. The traffic goes between your deployment, the browser, and Microsoft.
+package. The traffic goes between your deployment, the browser, and Microsoft. When
+a captured message shows an image from a public website, the worker also reads the
+image from that website over HTTPS. If you block this, the file says that the image
+is not copied.
 
 <Callout title="Teams sends the app every message of a team">
   The app has the permission `ChannelMessage.Read.Group`, because it must read the
@@ -289,7 +292,7 @@ host, and with no slash at the end. Its platform must be **Web**.
 <details>
 <summary>
 
-### All mentions stop to work on the same day
+### All mentions fail from the same day
 
 </summary>
 

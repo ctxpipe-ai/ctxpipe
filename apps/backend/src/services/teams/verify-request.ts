@@ -1,3 +1,4 @@
+import { context, ROOT_CONTEXT } from "@opentelemetry/api"
 import { createRemoteJWKSet, errors, jwtVerify } from "jose"
 import { z } from "zod"
 
@@ -52,15 +53,19 @@ export async function verifyTeamsRequestToken(
     authorization ?? "",
   )?.[1]
   if (!token) return null
-  const keys = await connectorKeys()
+  // The read of the keys is not in the trace of the request: a message with no
+  // mention leaves no span, and this check comes first.
+  const keys = await context.with(ROOT_CONTEXT, connectorKeys)
   try {
-    const { payload, protectedHeader } = await jwtVerify(token, keys, {
-      algorithms: ["RS256"],
-      issuer: "https://api.botframework.com",
-      audience: botId,
-      clockTolerance: 5 * 60,
-      requiredClaims: ["exp"],
-    })
+    const { payload, protectedHeader } = await context.with(ROOT_CONTEXT, () =>
+      jwtVerify(token, keys, {
+        algorithms: ["RS256"],
+        issuer: "https://api.botframework.com",
+        audience: botId,
+        clockTolerance: 5 * 60,
+        requiredClaims: ["exp"],
+      }),
+    )
     const key = keys.jwks()?.keys.find(({ kid }) => kid === protectedHeader.kid)
     const { endorsements } = z
       .object({ endorsements: z.array(z.string()).catch([]) })

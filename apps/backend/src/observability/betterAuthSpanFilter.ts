@@ -5,7 +5,7 @@ import type {
   SpanProcessor,
 } from "@opentelemetry/sdk-trace-base"
 
-/** The mark of `dropRequestTelemetry` on a span and on a log event. */
+/** The mark of `dropRequestTelemetry` on a span. */
 export const DROP_TELEMETRY = "ctxpipe.telemetry.drop"
 
 /**
