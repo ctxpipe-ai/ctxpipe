@@ -15,6 +15,7 @@ import { createConnectorAssetBytePool } from "../connectors/assets.js"
 import { withGoogleDriveToken } from "./access.js"
 import {
   exportGoogleDriveFile,
+  GoogleDriveApiError,
   type GoogleDriveFile,
   getGoogleDriveFile,
 } from "./client.js"
@@ -84,27 +85,37 @@ export const googleDriveSourceAdapter: SourceAdapter<GoogleDriveSourceScope> = {
     if (connection.status === "revoked")
       return { files: [], keepPaths: all.map((item) => item.root) }
     const assetPool = createConnectorAssetBytePool()
+    // A file fails with a rate limit only after all its tries. The next files
+    // would wait as long, so they stay as they are until the next sync.
+    let isRateLimited = false
     return syncSourceItems({
       provider: "google-drive",
       orgId,
       connectionId,
       items: all,
+      skip: () => isRateLimited,
       sourceSync: connection.sourceSync,
       countFailures,
       existing,
       read: async (item) => {
-        const file = await readFile(connection, env, item)
-        if ("missing" in file) return file
-        const text = await withGoogleDriveToken(connection, env, (token) =>
-          exportGoogleDriveFile(token, file),
-        )
-        return {
-          files: googleDriveFileChanges({
-            root: item.root,
-            file,
-            text,
-            assetPool,
-          }),
+        try {
+          const file = await readFile(connection, env, item)
+          if ("missing" in file) return file
+          const text = await withGoogleDriveToken(connection, env, (token) =>
+            exportGoogleDriveFile(token, file),
+          )
+          return {
+            files: googleDriveFileChanges({
+              root: item.root,
+              file,
+              text,
+              assetPool,
+            }),
+          }
+        } catch (error) {
+          isRateLimited =
+            error instanceof GoogleDriveApiError && error.isRateLimit
+          throw error
         }
       },
       isRevoked: (error) => error instanceof GoogleDriveRevokedError,

@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest"
 
 import { buildkitePipelineFiles } from "../../services/buildkite/converter.js"
 import { toConfluenceMarkdownFile } from "../../services/confluence/converter.js"
+import { createConnectorAssetBytePool } from "../../services/connectors/assets.js"
+import {
+  googleDriveFileChanges,
+  googleDriveFileRoot,
+} from "../../services/google-drive/converter.js"
 import {
   type LinearIssueForMirror,
   renderLinearEntity,
@@ -17,6 +22,7 @@ import {
   toSlackChannelIndexFile,
   toSlackThreadMarkdownFile,
 } from "../../services/slack/converter.js"
+import { GOOGLE_DRIVE_MIME_TYPES } from "../workspace-sources/providers/google-drive.js"
 import { claimsUpgradeRemainder } from "./hydrate-write-jobs.js"
 import {
   hydrateKnowledgeTree,
@@ -520,5 +526,46 @@ describe("Plain mirror units", () => {
     const { unit } = hydrate([article, thread])
     expect(unit(article.path).kind).toBe("Article")
     expect(unit(thread.path).kind).toBe("Ticket")
+  })
+})
+
+describe("Google Drive mirror units", () => {
+  const driveFile = (id: string, title: string, text: string) => {
+    const [index] = googleDriveFileChanges({
+      root: googleDriveFileRoot({ id, title }),
+      file: {
+        id,
+        name: title,
+        mimeType: GOOGLE_DRIVE_MIME_TYPES.document,
+        createdTime: "2026-10-01T08:00:00.000Z",
+        modifiedTime: "2026-10-14T08:00:00.000Z",
+      },
+      text,
+      assetPool: createConnectorAssetBytePool(),
+    })
+    if (!index?.content) throw new Error("no Google Drive file")
+    return { path: index.path, content: index.content }
+  }
+
+  it("links a document to a picked file by each form of its URL", () => {
+    const deck = driveFile("1DeckSlides0002", "Deck", "Slides")
+    const plan = driveFile(
+      "1PlanDoc000001",
+      "Launch plan",
+      "See [the deck](https://docs.google.com/presentation/d/1DeckSlides0002/edit#slide=id.p).",
+    )
+    const notes = driveFile(
+      "1NotesDoc00003",
+      "Notes",
+      "See https://drive.google.com/file/d/1PlanDoc000001/view?usp=sharing and https://drive.google.com/open?id=1DeckSlides0002.",
+    )
+    const { unit, edges } = hydrate([deck, plan, notes])
+    expect(unit(plan.path)).toMatchObject({
+      kind: "Document",
+      title: "Launch plan",
+    })
+    expect(edges).toContainEqual({ from: plan.path, to: deck.path })
+    expect(edges).toContainEqual({ from: notes.path, to: plan.path })
+    expect(edges).toContainEqual({ from: notes.path, to: deck.path })
   })
 })

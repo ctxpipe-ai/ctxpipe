@@ -29,12 +29,15 @@ export class GoogleDriveApiError extends Error {
     super(`The Google Drive request failed (${status} ${reason})`)
     this.name = "GoogleDriveApiError"
   }
-}
 
-const RATE_LIMIT_REASONS = new Set([
-  "rateLimitExceeded",
-  "userRateLimitExceeded",
-])
+  get isRateLimit(): boolean {
+    return (
+      this.status === 429 ||
+      (this.status === 403 &&
+        ["rateLimitExceeded", "userRateLimitExceeded"].includes(this.reason))
+    )
+  }
+}
 
 /**
  * The 403 reasons that name one file. Another reason, for example a Drive API
@@ -88,10 +91,7 @@ async function driveGet(
     if (response.ok) return response
     if (response.status === 401) throw new GoogleDriveUnauthorizedError()
     const error = await apiErrorOf(response)
-    const canRetry =
-      error.status === 429 ||
-      error.status >= 500 ||
-      (error.status === 403 && RATE_LIMIT_REASONS.has(error.reason))
+    const canRetry = error.isRateLimit || error.status >= 500
     if (!canRetry || attempt >= maxRetries) throw error
     await new Promise((resolve) =>
       setTimeout(resolve, 2 ** attempt * 1000 + Math.random() * 1000),
