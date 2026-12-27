@@ -1,6 +1,7 @@
 import type { ConnectionType } from "../db/schema/connections.js"
 import {
   buildkiteConnectionConfigStoredSchema,
+  claudeConnectionConfigStoredSchema,
   forgeConnectionConfigSchema,
   githubConnectionConfigStoredSchema,
   linearConnectionConfigStoredSchema,
@@ -167,6 +168,12 @@ export function storedConnectionStatus(
     case "buildkite": {
       // A row exists only after the token is saved.
       const parsed = buildkiteConnectionConfigStoredSchema.safeParse(config)
+      if (!parsed.success) return "setup_pending"
+      return statusFrom(parsed.data.status, parsed.data.status === "installed")
+    }
+    case "claude": {
+      // A row exists only after the key is saved.
+      const parsed = claudeConnectionConfigStoredSchema.safeParse(config)
       if (!parsed.success) return "setup_pending"
       return statusFrom(parsed.data.status, parsed.data.status === "installed")
     }

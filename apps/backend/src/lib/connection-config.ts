@@ -862,3 +862,25 @@ export const plainConnectionConfigStoredSchema = z.object({
 export type PlainConnectionConfigStored = z.infer<
   typeof plainConnectionConfigStoredSchema
 >
+
+/**
+ * Stored in `connections.config` for `type === "claude"` (ADR-093). The
+ * Compliance Access Key is encrypted.
+ */
+export const claudeConnectionConfigStoredSchema = z.object({
+  apiKeyEnc: z.string().min(1),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+  /**
+   * What the last sync wrote for each artifact id: the version that it read,
+   * and the blob id of the file. The next sync reads the content of an
+   * artifact again only when one of them is different.
+   */
+  artifacts: z
+    .record(z.string(), z.object({ version: z.string(), sha: z.string() }))
+    .optional(),
+})
+
+export type ClaudeConnectionConfigStored = z.infer<
+  typeof claudeConnectionConfigStoredSchema
+>

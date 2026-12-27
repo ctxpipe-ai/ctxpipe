@@ -34,6 +34,8 @@ const DISPLAY_NAME_KEYS: Record<ConnectionType, readonly string[]> = {
   pagerduty: ["accountName", "accountSubdomain"],
   buildkite: ["organizationSlug"],
   plain: ["workspaceName"],
+  // The API gives no name for a Claude organization that ctxpipe may read.
+  claude: [],
 }
 
 /** Read only the non-secret name keys of a connection config. */
