@@ -467,12 +467,14 @@ describe("SecretsConstruct connector secrets", () => {
       microsoftEntraClientSecret:
         cdk.SecretValue.unsafePlainText("client-secret"),
       microsoftEntraTenantId: cdk.SecretValue.unsafePlainText("tenant-id"),
+      microsoftTeamsBotTenantId: cdk.SecretValue.unsafePlainText("bot-tenant"),
     })
 
     for (const name of [
       "MICROSOFT_ENTRA_CLIENT_ID",
       "MICROSOFT_ENTRA_CLIENT_SECRET",
       "MICROSOFT_ENTRA_TENANT_ID",
+      "MICROSOFT_TEAMS_BOT_TENANT_ID",
     ]) {
       template.hasResourceProperties("AWS::ECS::TaskDefinition", {
         ContainerDefinitions: Match.arrayWith([

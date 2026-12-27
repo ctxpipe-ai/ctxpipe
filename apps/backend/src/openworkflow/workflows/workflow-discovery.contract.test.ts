@@ -44,6 +44,7 @@ it(
         "notion-sync-content",
         "notion-sync-entity",
         "slack-mention-agent",
+        "teams-mention-agent",
         "workspace-hydrate",
         "knowledge-maintenance",
         "knowledge-projection",

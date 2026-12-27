@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 import { exportJWK, generateKeyPair, SignJWT } from "jose"
 import { HttpResponse, http, type HttpResponseResolver } from "msw"
 
@@ -7,8 +9,9 @@ import { HttpResponse, http, type HttpResponseResolver } from "msw"
  */
 export const ENTRA_CLIENT_ID = "aaaaaaaa-bbbb-4ccc-8ddd-00000000000c"
 export const BOT_TENANT = "aaaaaaaa-bbbb-4ccc-8ddd-0000000000b0"
-export const TENANT = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001"
-export const OTHER_TENANT = "aaaaaaaa-bbbb-4ccc-8ddd-000000000002"
+/** New in each test file: one team has one connection in the database. */
+export const TENANT = randomUUID()
+export const OTHER_TENANT = randomUUID()
 const PERSON = "aaaaaaaa-bbbb-4ccc-8ddd-000000000003"
 export const SHOP_TEAM = "11111111-2222-4333-8444-000000000001"
 export const OPS_TEAM = "11111111-2222-4333-8444-000000000002"
