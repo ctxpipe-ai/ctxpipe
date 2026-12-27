@@ -152,8 +152,14 @@ async function addSource(connectionId: string, folders = [GRANOLA_FOLDER]) {
 
 type Files = ReadonlyMap<string, string>
 
-/** Sync, and give what each Workspace gets. `files` are the files in git. */
-async function sync(connectionId: string, files: Files = new Map()) {
+/**
+ * Sync, and give what each Workspace gets. `files` are the files in git, of
+ * all Workspaces or for each Workspace id.
+ */
+async function sync(
+  connectionId: string,
+  files: Files | ReadonlyMap<string, Files> = new Map(),
+) {
   granola.requests.length = 0
   const writes = new Map<string, WorkspaceSliceWrite>()
   const logger = createLogger({ test: "granola-sources" })
@@ -163,11 +169,15 @@ async function sync(connectionId: string, files: Files = new Map()) {
       connectionId,
       env,
       adapter: granolaSourceAdapter,
-      readExisting: async () =>
-        [...files].map(([path, content]) => ({
-          path,
-          sha: gitBlobSha(content),
-        })),
+      readExisting: async (workspaceId) => {
+        const own = files.get(workspaceId)
+        const tree = typeof own === "object" ? own : files
+        return [...tree].flatMap(([path, content]) =>
+          typeof content === "string"
+            ? [{ path, sha: gitBlobSha(content) }]
+            : [],
+        )
+      },
       write: async (write) => {
         writes.set(write.workspaceId, write)
       },
@@ -436,6 +446,38 @@ describe("Granola source adapter (Postgres + msw)", () => {
 
     granola.notes.pop()
     expect((await synced(connection, one, files)).size).toBe(0)
+  })
+
+  it("starts each Workspace with its own 90 days", async () => {
+    const connection = await addConnection()
+    const old = await addSource(connection)
+    const files = await synced(connection, old)
+    vi.setSystemTime(new Date("2027-03-01T00:00:00Z"))
+    const recent = pathOf(4, ROOT, "2027-02-20")
+    granola.notes.push(note(4, { created_at: "2027-02-20T00:00:00Z" }))
+    const later = await synced(connection, old, files)
+    expect(names(later)).toEqual([pathOf(1), pathOf(2), recent].sort())
+
+    const young = await addSource(connection)
+    const trees = new Map<string, Files>([
+      [old, later],
+      [young, new Map()],
+    ])
+    const writes = await sync(connection, trees)
+    expect(writes.has(old)).toBe(true)
+    expect(writes.get(old)?.deletePaths).toEqual([])
+    expect(writes.get(young)?.files.map(({ path }) => path)).toEqual([recent])
+    // The old notes are current where they are wanted: no read again.
+    expect(noteReads()).toBe(1)
+
+    // An edit of an old note reaches only the Workspace that has it.
+    trees.set(young, new Map([[recent, String(later.get(recent))]]))
+    expect((await sync(connection, trees)).size).toBe(0)
+    expect(noteReads()).toBe(0)
+    granola.notes[0] = note(1, { updated_at: "2027-02-25T00:00:00Z" })
+    const edited = await sync(connection, trees)
+    expect([...edited.keys()]).toEqual([old])
+    expect(edited.get(old)?.files.map(({ path }) => path)).toEqual([pathOf(1)])
   })
 
   it("syncs with a file in the folder that ctxpipe did not write", async () => {

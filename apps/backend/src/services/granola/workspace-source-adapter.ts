@@ -45,6 +45,28 @@ export const GRANOLA_PROBLEMS: Record<GranolaSyncProblem, string> = {
 const missingDetail = (folderId: string) =>
   `The Granola API key cannot read folder ${folderId}. Check that the folder exists and that the key can read it, or remove it from the source.`
 
+/** The day in the name of a note file of a folder, or null. */
+function noteDay(root: string, path: string): string | null {
+  const day = path.startsWith(root)
+    ? /^\d{4}-\d{2}-\d{2}(?=-)/.exec(path.slice(root.length))?.[0]
+    : undefined
+  return day && !Number.isNaN(Date.parse(day)) ? day : null
+}
+
+/**
+ * The first day of the notes of a folder. The first sync takes 90 days. Later,
+ * the oldest copy sets the start, so a copy stays while its note stays in the
+ * folder.
+ */
+function firstNoteDay(root: string, existing: readonly string[]): string {
+  let first = new Date(Date.now() - 90 * DAY_MS).toISOString().slice(0, 10)
+  for (const path of existing) {
+    const day = noteDay(root, path)
+    if (day && day < first) first = day
+  }
+  return first
+}
+
 /** The folders of one sync, with their newest notes. No note is read here. */
 async function listFolders(input: {
   apiKey: string
@@ -61,18 +83,12 @@ async function listFolders(input: {
   for (const folderId of input.folderIds) {
     const name = names.get(folderId)
     if (name === undefined) continue
-    // The first sync takes 90 days. Later, the oldest copy sets the start, so
-    // a copy stays while its note stays in the folder.
-    const root = granolaFolderRoot(folderId)
-    const [firstDay] = [
-      new Date(Date.now() - 90 * DAY_MS).toISOString().slice(0, 10),
-      ...input.existing.flatMap(({ path }) => {
-        const day = path.startsWith(root)
-          ? /^\d{4}-\d{2}-\d{2}(?=-)/.exec(path.slice(root.length))?.[0]
-          : undefined
-        return day && !Number.isNaN(Date.parse(day)) ? [day] : []
-      }),
-    ].sort() as [string, ...string[]]
+    // The start of the Workspace with the oldest copy. `wantsFile` applies the
+    // start of each Workspace.
+    const firstDay = firstNoteDay(
+      granolaFolderRoot(folderId),
+      input.existing.map(({ path }) => path),
+    )
     const notes = await listGranolaFolderNotes({
       apiKey: input.apiKey,
       folderId,
@@ -215,6 +231,11 @@ function noteReader(input: {
 export const granolaSourceAdapter: SourceAdapter<GranolaSourceScope> = {
   provider: "granola",
   managedPaths: (scope) => scope.folders.map(granolaFolderRoot),
+  wantsFile: ({ path, existing }) => {
+    const root = `${path.split("/").slice(0, 3).join("/")}/`
+    const day = noteDay(root, path)
+    return !day || day >= firstNoteDay(root, existing)
+  },
   async fetch({
     orgId,
     connectionId,

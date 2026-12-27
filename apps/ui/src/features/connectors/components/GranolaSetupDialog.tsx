@@ -193,7 +193,7 @@ function ConnectStep(props: {
       <TitleBlock
         size="step"
         title="Connect Granola"
-        description="ctxpipe reads the meeting summaries of the folders that you select. It never copies a transcript or a private note. It only reads with the key, and keeps it encrypted."
+        description="ctxpipe reads the meeting summaries of the folders that you select. Everyone who can read the Workspace can then read them. ctxpipe never copies a transcript or a private note. It only reads with the key, and keeps the key encrypted."
       />
       {props.revoked ? (
         <InlineAlert variant="warning">

@@ -95,6 +95,7 @@ updated_at: "2026-10-20T16:45:00.000Z"
       "https://meet.google.com/abc-defg-hij",
       "https://acme.zoom.us/j/99999",
       "teams.microsoft.com/l/meetup-join/1",
+      "https://whereby.com/meetup-join",
     ]
     for (const join of joins) {
       const file = granolaNoteFile(
@@ -107,7 +108,7 @@ updated_at: "2026-10-20T16:45:00.000Z"
       )
       const text = `${file.path}\n${file.content}`
       expect(text).not.toMatch(
-        /abc-defg-hij|99999|meetup-join|zoom|google|microsoft/,
+        /abc-defg-hij|99999|meetup-join|zoom|google|microsoft|whereby/,
       )
       expect(text).toContain("Join or")
       expect(text).toContain("Agreed: ship it.")
@@ -147,6 +148,23 @@ updated_at: "2026-10-20T16:45:00.000Z"
     expect(performance.now() - started).toBeLessThan(5_000)
     expect(text.length).toBeLessThan(400_000)
     expect(text).toContain("The rest of this summary is in Granola.")
+  })
+
+  it("keeps each person and link, and says when a very long list is cut", () => {
+    const list = (length: number) => ({
+      attendees: Array.from({ length }, (_, n) => `Person ${n}`),
+      links: Array.from({ length }, (_, n) => ({
+        url: `https://example.com/${n}`,
+        label: `Doc ${n}`,
+      })),
+    })
+    const text = content(list(300))
+    expect(text).toContain("Person 299")
+    expect(text).toContain("- [Doc 299](https://example.com/299)")
+    expect(text).not.toContain("The rest is in Granola.")
+    const cut = content(list(20_000))
+    expect(cut.length).toBeLessThan(250_000)
+    expect(cut.match(/The rest is in Granola\./g)).toHaveLength(2)
   })
 
   it("does not let a title or a folder name add front matter or a heading", () => {

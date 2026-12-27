@@ -37,7 +37,8 @@ These items never sync:
 - **transcripts**: ctxpipe does not ask Granola for them;
 - **private notes**: see [Use a workspace API key](#use-a-workspace-api-key);
 - photos, and snapshots of a shared screen;
-- calendar details, and links to join a call;
+- calendar details, and links to join a call in Zoom, Google Meet, Microsoft
+  Teams, Webex, Whereby, Jitsi Meet, Chime, and GoTo;
 - notes that have no summary yet;
 - notes in the other folders.
 
@@ -45,8 +46,8 @@ In text, ctxpipe removes email addresses, phone numbers in common formats, and
 links that carry a credential. Other personal data in a summary can remain.
 
 The first sync copies the notes of the last 90 days. ctxpipe keeps a copy when it
-gets older, while its note stays in the folder. When one of your other Workspaces
-already has older notes of a folder, a new source of that folder gets them too.
+gets older, while its note stays in the folder. Each Workspace
+has its own 90 days.
 
 When a note is deleted, or leaves the selected folders, the next sync deletes its
 file. Git keeps every version of a file, so the old text stays in the history of

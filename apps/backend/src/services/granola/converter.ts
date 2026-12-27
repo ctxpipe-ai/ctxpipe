@@ -66,7 +66,7 @@ const emailsShown = (text: string) =>
  */
 const withoutCallLinks = (text: string) =>
   text.replace(
-    /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]{1,63}\.){0,5}(?:zoom\.us|zoomgov\.com|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com)(?::\d{1,5})?[/?#][^\s<>()[\]"]*/gi,
+    /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]{1,63}\.){0,5}(?:zoom\.us|zoomgov\.com|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si|chime\.aws|gotomeeting\.com|meet\.goto\.com)(?::\d{1,5})?[/?#][^\s<>()[\]"]*/gi,
     "(call link)",
   )
 
@@ -129,6 +129,15 @@ function granolaUrl(url: string | null): string | null {
     : null
 }
 
+/** The first items, to 100,000 characters. A cut list says so at its end. */
+function withinLimit(items: readonly string[]): string[] {
+  let size = 0
+  const kept = items.filter((item) => (size += item.length) <= 100_000)
+  return kept.length < items.length
+    ? [...kept, "\\[The rest is in Granola.\\]"]
+    : kept
+}
+
 /** The Markdown file of a note in one selected folder. */
 export function granolaNoteFile(
   folder: { id: string; name: string },
@@ -138,14 +147,12 @@ export function granolaNoteFile(
   // Granola can give an email address in place of a name.
   const attendees = note.attendees
     .filter((name) => name.trim() && !name.includes("@"))
-    .slice(0, 100)
     .map((name) => line(name, 200))
   const links = new Map<string, string>()
   for (const { url: address, label } of note.links) {
     const href = linkHref(address)
     if (!href) continue
-    if (links.size < 50 && !links.has(href))
-      links.set(href, line(label, 500) || "Link")
+    if (!links.has(href)) links.set(href, line(label, 500) || "Link")
   }
   const frontMatter = [
     ["source", "granola"],
@@ -156,6 +163,10 @@ export function granolaNoteFile(
     ["updated_at", note.updatedAt],
   ].map(([name, value]) => `${name}: ${JSON.stringify(value)}`)
   const summary = summaryBody(note.summary)
+  const people = withinLimit(attendees)
+  const linkLines = withinLimit(
+    [...links].map(([href, label]) => `- [${label}](${href})`),
+  )
   const lines = [
     "---",
     ...frontMatter,
@@ -165,17 +176,10 @@ export function granolaNoteFile(
     "",
     `- Date: ${note.createdAt.slice(0, 10)}`,
     `- Folder: ${line(folder.name)}`,
-    ...(attendees.length ? [`- Attendees: ${attendees.join(", ")}`] : []),
+    ...(people.length ? [`- Attendees: ${people.join(", ")}`] : []),
     "",
     ...(summary ? [summary, ""] : []),
-    ...(links.size
-      ? [
-          "## Links",
-          "",
-          ...[...links].map(([href, label]) => `- [${label}](${href})`),
-          "",
-        ]
-      : []),
+    ...(linkLines.length ? ["## Links", "", ...linkLines, ""] : []),
   ]
   return {
     path: granolaNotePath(folder.id, note),
