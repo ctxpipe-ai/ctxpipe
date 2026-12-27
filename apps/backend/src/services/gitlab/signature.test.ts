@@ -25,11 +25,11 @@ function delivery(change: { ageSeconds?: number; header?: string } = {}) {
     id,
     timestamp: timestamp as string | undefined,
     signatureHeader: change.header ?? `v1,${signature}`,
-    signingTokens: [token],
+    signingTokens: [{ path: "acme/web", token }],
   }
 }
 
-/** The answer for one delivery, with the headers as the route reads them. */
+/** The paths of the tokens that signed one delivery, with the headers as the route reads them. */
 function verify(sent: ReturnType<typeof delivery>) {
   const headers: Record<string, string | undefined> = {
     "webhook-id": sent.id,
@@ -37,23 +37,25 @@ function verify(sent: ReturnType<typeof delivery>) {
     "webhook-signature": sent.signatureHeader,
   }
   const signature = readGitlabWebhookSignature((name) => headers[name])
-  return (
-    signature !== undefined &&
-    verifyGitlabWebhookSignature(signature, sent.rawBody, sent.signingTokens)
-  )
+  return signature
+    ? verifyGitlabWebhookSignature(signature, sent.rawBody, sent.signingTokens)
+    : []
 }
 
 describe("verifyGitlabWebhookSignature", () => {
   it("accepts the signature of one of the signing tokens, also next to another signature", () => {
     const good = delivery()
-    expect(verify(good)).toBe(true)
+    expect(verify(good)).toEqual(["acme/web"])
     expect(
       verify({
         ...good,
         signatureHeader: `v1,b3RoZXI= ${good.signatureHeader}`,
-        signingTokens: [`whsec_${"A".repeat(44)}`, token],
+        signingTokens: [
+          { path: "globex", token: `whsec_${"A".repeat(44)}` },
+          { path: "acme", token },
+        ],
       }),
-    ).toBe(true)
+    ).toEqual(["acme"])
   })
 
   it("refuses a changed body, id or time, an old delivery, and a missing signature or token", () => {
@@ -67,8 +69,11 @@ describe("verifyGitlabWebhookSignature", () => {
       delivery({ header: "" }),
       delivery({ header: "v1," }),
       { ...good, signingTokens: [] },
-      { ...good, signingTokens: [`whsec_${"A".repeat(44)}`] },
+      {
+        ...good,
+        signingTokens: [{ path: "acme", token: `whsec_${"A".repeat(44)}` }],
+      },
     ])
-      expect(verify(bad)).toBe(false)
+      expect(verify(bad)).toEqual([])
   })
 })

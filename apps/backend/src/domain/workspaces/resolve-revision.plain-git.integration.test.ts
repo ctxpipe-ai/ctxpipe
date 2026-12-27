@@ -12,12 +12,14 @@ import { generateObjectId } from "../../lib/id.js"
 import { saveGitlabConnection } from "../../models/gitlab-connector.js"
 import { listOrgLinkedRepositories } from "../../models/workspaces.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { insertProjectedSourceRows } from "../../test/workspace-links-fixture.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { resolveLinkedReadRevision } from "./resolve-revision.js"
 
 const tokens: string[] = []
 useMswServer(
+  ...githubCoverage().handlers,
   http.get(
     "https://gitlab.com/api/v4/projects/:path/repository/branches",
     ({ request }) => {

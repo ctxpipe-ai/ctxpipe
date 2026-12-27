@@ -123,6 +123,21 @@ const signingTokenRoute = createRoute({
         "application/json": {
           schema: z.object({
             connectionId: z.string().min(1),
+            /** The project or group of the webhook, as a path or a URL. */
+            path: z
+              .string()
+              .trim()
+              .max(500)
+              .transform((value) =>
+                value
+                  .replace(/^https:\/\/gitlab\.com\/(groups\/)?/i, "")
+                  .replace(/\/+$/, "")
+                  .replace(/\.git$/, ""),
+              )
+              .refine(
+                (value) => /^[\w.-]+(\/[\w.-]+)*$/.test(value),
+                "Give the path of the project or group in GitLab, for example acme/platform.",
+              ),
             signingToken: z
               .string()
               .trim()
@@ -131,8 +146,6 @@ const signingTokenRoute = createRoute({
                 GITLAB_SIGNING_TOKEN,
                 "Paste the signing token of the webhook. It starts with whsec_.",
               ),
-            /** Stop accepting each signing token that was saved before. */
-            replace: z.boolean().optional(),
           }),
         },
       },
@@ -140,7 +153,7 @@ const signingTokenRoute = createRoute({
   },
   responses: {
     204: { description: "The signing token is added" },
-    400: errorResponse("The value is not a signing token"),
+    400: errorResponse("The value is not a path or not a signing token"),
     401: errorResponse("Unauthorized"),
     404: errorResponse(UNKNOWN_CONNECTION),
   },
@@ -210,7 +223,7 @@ export const gitlabConnectorRoutes = new OpenAPIHono<AppEnv>({
         tokenName: config.tokenName,
         tokenExpiresAt: config.tokenExpiresAt,
         webhookUrl: `${c.var.env.AUTH_BASE_URL.replace(/\/$/, "")}/api/v1/webhook/gitlab/${connectionId}`,
-        webhookConfigured: config.signingTokensEnc.length > 0,
+        webhookConfigured: config.signingTokens.length > 0,
       },
       200,
     )

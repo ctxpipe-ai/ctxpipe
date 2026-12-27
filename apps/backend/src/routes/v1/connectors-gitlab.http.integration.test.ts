@@ -170,16 +170,22 @@ describe("GitLab connector routes (Postgres + msw)", () => {
     )
     const bad = await post("/gitlab/signing-tokens", {
       connectionId,
+      path: "acme",
       signingToken: "my-secret",
     })
     expect(bad.status).toBe(400)
     expect(await bad.json()).toEqual({
       error: "Paste the signing token of the webhook. It starts with whsec_.",
     })
-    for (const signingToken of tokens)
+    for (const [index, signingToken] of tokens.entries())
       expect(
-        (await post("/gitlab/signing-tokens", { connectionId, signingToken }))
-          .status,
+        (
+          await post("/gitlab/signing-tokens", {
+            connectionId,
+            path: `https://gitlab.com/groups/Acme/team-${index}/`,
+            signingToken,
+          })
+        ).status,
       ).toBe(204)
 
     const stored = (await rows()).find((row) => row.id === connectionId)
@@ -200,24 +206,43 @@ describe("GitLab connector routes (Postgres + msw)", () => {
     })
     expect(await getGitlabWebhookTarget(connectionId, env)).toEqual({
       orgId: seed.orgId,
-      signingTokens: tokens,
+      signingTokens: tokens.map((token, index) => ({
+        path: `acme/team-${index}`,
+        token,
+      })),
     })
   })
 
-  it("stops accepting the earlier signing tokens when one replaces them", async () => {
+  it("replaces the signing token of the same path, and keeps the ones of other paths", async () => {
     const connectionId = await connect()
     const [old, fresh] = [3, 4].map(
       (byte) => `whsec_${Buffer.alloc(32, byte).toString("base64")}`,
     )
-    await post("/gitlab/signing-tokens", { connectionId, signingToken: old })
-    const replaced = await post("/gitlab/signing-tokens", {
+    for (const [path, signingToken] of [
+      ["acme/web", old],
+      ["acme/api", old],
+      ["Acme/Web", fresh],
+    ])
+      expect(
+        (
+          await post("/gitlab/signing-tokens", {
+            connectionId,
+            path,
+            signingToken,
+          })
+        ).status,
+      ).toBe(204)
+    const refused = await post("/gitlab/signing-tokens", {
       connectionId,
+      path: "https://git.example.org/acme",
       signingToken: fresh,
-      replace: true,
     })
-    expect(replaced.status).toBe(204)
+    expect(refused.status).toBe(400)
     expect(await getGitlabWebhookTarget(connectionId, env)).toMatchObject({
-      signingTokens: [fresh],
+      signingTokens: [
+        { path: "acme/api", token: old },
+        { path: "acme/web", token: fresh },
+      ],
     })
   })
 
@@ -307,6 +332,7 @@ describe("GitLab connector routes (Postgres + msw)", () => {
         "/gitlab/signing-tokens",
         {
           connectionId,
+          path: "acme",
           signingToken: `whsec_${Buffer.alloc(32).toString("base64")}`,
         },
         otherSeed,

@@ -126,6 +126,7 @@ describe("GitLab webhook (Postgres)", () => {
       orgId: org.orgId,
       connectionId,
       env,
+      path: "Acme/platform",
       signingToken,
     })
     repositoryId = await addRepository(
@@ -168,8 +169,25 @@ describe("GitLab webhook (Postgres)", () => {
   it("starts nothing for another branch, another event, or a repository of another organization", async () => {
     expect(await push({ ref: "refs/heads/feature" })).toBe(200)
     expect(await push({ kind: "pipeline" })).toBe(200)
-    expect(await push({ project: "globex/api" })).toBe(200)
+    expect(await push({ project: "acme/platform/other" })).toBe(200)
     expect(await ingested()).toEqual([])
+  })
+
+  it("refuses a push and an item event of a project outside the group of the signing token", async () => {
+    const outside = await addRepository(
+      org.orgId,
+      "https://gitlab.com/acme/platform-two/api",
+    )
+    expect(await push({ project: "acme/platform-two/api" })).toBe(403)
+    expect(
+      await push({
+        project: "acme/platform-two/api",
+        kind: "issue",
+        item: { object_attributes: { iid: 7 } },
+      }),
+    ).toBe(403)
+    expect(await ingested()).not.toContain(outside)
+    expect((await queuedChanges()) ?? []).toEqual([])
   })
 
   it("queues the one item of a merge request, issue or comment event, and nothing for an open merge request or a commit comment", async () => {

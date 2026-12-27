@@ -131,7 +131,7 @@ const addConnection = () =>
     tokenName: "reader",
     tokenExpiresAt: null,
     accessTokenEnc: encryptConnectionSecret("token-1", env),
-    signingTokensEnc: [],
+    signingTokens: [],
     status: "installed",
   })
 

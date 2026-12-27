@@ -25,6 +25,10 @@ const pushEventSchema = z.object({
   }),
 })
 
+const projectSchema = z.object({
+  project: z.object({ path_with_namespace: z.string() }),
+})
+
 function parseJson(rawBody: Buffer): unknown {
   try {
     return JSON.parse(rawBody.toString("utf8"))
@@ -49,16 +53,27 @@ export function registerGitlabWebhookRoute(app: OpenAPIHono<AppEnv>) {
     const signature = readGitlabWebhookSignature((name) => c.req.header(name))
     const target =
       signature && (await getGitlabWebhookTarget(connectionId, c.var.env))
-    if (
-      !target ||
-      !verifyGitlabWebhookSignature(signature, rawBody, target.signingTokens)
-    )
-      return c.json({ error: "Unauthorized" }, 401)
+    const paths = target
+      ? verifyGitlabWebhookSignature(signature, rawBody, target.signingTokens)
+      : []
+    if (!target || !paths.length) return c.json({ error: "Unauthorized" }, 401)
     noteResolvedWebhookConnections([{ orgId: target.orgId, id: connectionId }])
 
     // The signature does not cover the `X-Gitlab-Event` header, so the event
     // name comes from the signed body.
     const payload = parseJson(rawBody)
+    // A signing token counts only for the project or group that it was saved for.
+    const project = projectSchema
+      .safeParse(payload)
+      .data?.project.path_with_namespace.toLowerCase()
+    if (!project) return c.body(null, 200)
+    if (
+      !paths.some((path) => project === path || project.startsWith(`${path}/`))
+    )
+      return c.json(
+        { error: "The signing token is saved for another project or group" },
+        403,
+      )
     const push = pushEventSchema.safeParse(payload).data
     const change = gitlabItemChange(payload)
     try {

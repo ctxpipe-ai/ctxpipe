@@ -53,10 +53,10 @@ export async function fetchGitlabCatalog(
   })
 }
 
-/** Add the signing token of one webhook. The others stay, unless `replace`. */
+/** Save the signing token of the webhook of one project or group. */
 export async function addGitlabSigningToken(
   orgSlug: string,
-  body: { connectionId: string; signingToken: string; replace?: boolean },
+  body: { connectionId: string; path: string; signingToken: string },
 ): Promise<void> {
   const res = await gitlab()["signing-tokens"].$post({
     param: { orgSlug },

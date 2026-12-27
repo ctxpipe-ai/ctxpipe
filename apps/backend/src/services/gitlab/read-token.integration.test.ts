@@ -6,6 +6,7 @@ import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import { initDb, withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
+import { plainGitPins } from "../../domain/workspace-sources/plain-git-pin.js"
 import { runVaultName } from "../../domain/workspaces/agent-vault.js"
 import { refreshIngestSandboxEgress } from "../../domain/workspaces/ingest-sandbox-egress.js"
 import {
@@ -15,6 +16,7 @@ import {
 import { sandboxGitTokenStore } from "../../models/sandbox-git-tokens.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { agentVaultServices } from "../../test/agent-vault-services.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import {
   checkedPlainGitRemote,
@@ -39,7 +41,9 @@ const readable: Record<string, string[]> = {
 const received: string[] = []
 const vaultAddress = "http://agent-vault-gitlab.test"
 const vault = agentVaultServices(vaultAddress)
+const github = githubCoverage()
 useMswServer(
+  ...github.handlers,
   ...vault.handlers,
   http.get(
     "https://gitlab.com/api/v4/projects/:path/repository/branches",
@@ -82,6 +86,7 @@ async function selectRepositories(
   org: Org,
   projects: string[],
   covered = true,
+  commit?: string,
 ) {
   const workspaceId = await org.addWorkspace(`gl-${crypto.randomUUID()}`)
   if (covered) await org.coverWorkspaceRepository(workspaceId)
@@ -93,7 +98,10 @@ async function selectRepositories(
       sourceKey: `sources/git/gitlab.com/${project.replaceAll("/", "-")}.md`,
       provider: "git",
       connectionId: null,
-      scope: { url: `https://gitlab.com/${project}` },
+      scope: {
+        url: `https://gitlab.com/${project}`,
+        ...(commit ? { commit } : {}),
+      },
       status: "ok",
       statusDetail: null,
     })),
@@ -185,6 +193,68 @@ describe("gitlabReadToken", () => {
     await alpha.coverWorkspaceRepository(workspaceId)
     expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBe(
       "glpat-alpha",
+    )
+  })
+
+  it("sends no token after a member links the Workspace to a covered repository, until that repository is hydrated", async () => {
+    readable["glpat-alpha"]?.push("acme/salaries")
+    const url = "https://gitlab.com/acme/salaries.git"
+    const read = () => gitlabReadToken({ orgId: alpha.orgId, url })
+    const covered = await alpha.addWorkspace("gl-covered")
+    await alpha.coverWorkspaceRepository(covered)
+    const workspaceId = await selectRepositories(alpha, ["acme/salaries"])
+    const setWorkspace = (
+      id: string,
+      values: Partial<typeof workspaces.$inferInsert>,
+    ) =>
+      withOrgDbContext(alpha.orgId, (db) =>
+        db.update(workspaces).set(values).where(eq(workspaces.id, id)),
+      )
+    const [target] = await withOrgDbContext(alpha.orgId, (db) =>
+      db.select().from(workspaces).where(eq(workspaces.id, covered)),
+    )
+    const targetUrl = target?.workspaceRepositoryUrl ?? ""
+    await setWorkspace(covered, { workspaceRepositoryUrl: `${targetUrl}-old` })
+    // The rows and the active revision are still those of the old repository.
+    await setWorkspace(workspaceId, { workspaceRepositoryUrl: targetUrl })
+    expect(await read()).toBeUndefined()
+    // The hydrate made its revision active, and did not write the rows yet.
+    await setWorkspace(workspaceId, {
+      activeProjectionUrl: targetUrl,
+      activeProjectionSha: "b".repeat(40),
+    })
+    await expect(read()).rejects.toThrow("updating its sources")
+    expect(received).toEqual([])
+  })
+
+  it("sends no token when the GitHub App lost the Workspace repository, and tries again during an outage of GitHub", async () => {
+    readable["glpat-alpha"]?.push("acme/lost")
+    const url = "https://gitlab.com/acme/lost.git"
+    const read = () => gitlabReadToken({ orgId: alpha.orgId, url })
+    const workspaceId = await selectRepositories(alpha, ["acme/lost"])
+    const [workspace] = await withOrgDbContext(alpha.orgId, (db) =>
+      db.select().from(workspaces).where(eq(workspaces.id, workspaceId)),
+    )
+    const name = (workspace?.workspaceRepositoryUrl ?? "")
+      .replace("https://github.com/", "")
+      .replace(/\.git$/, "")
+    github.lost.add(name)
+    expect(await read()).toBeUndefined()
+    github.lost.delete(name)
+    github.down.add(name)
+    await expect(read()).rejects.toThrow("GitHub did not confirm")
+    expect(received).toEqual([])
+    github.down.delete(name)
+    expect(await read()).toBe("glpat-alpha")
+  })
+
+  it("keeps the pin of an approved source when a member's own Workspace names the repository with no pin", async () => {
+    const gitUrl = "https://gitlab.com/acme/pinned"
+    const commit = "c".repeat(40)
+    await selectRepositories(alpha, ["acme/pinned"], true, commit)
+    await selectRepositories(alpha, ["acme/pinned"], false)
+    expect((await plainGitPins({ orgId: alpha.orgId, gitUrl })).pin).toBe(
+      commit,
     )
   })
 

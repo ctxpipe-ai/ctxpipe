@@ -54,7 +54,6 @@ All traffic stays on your deployment. GitLab sends the webhook to your
 4. Push a commit to the default branch. Confirm that
    `POST /api/v1/webhook/gitlab/{connectionId}` returns `200`, and that the
    indexing starts.
-
 5. Select a project in **Add merge requests and issues**, and merge the pull
    request. Confirm that files appear under `gitlab/` in the Workspace repository.
 6. Add a comment to a merged merge request. Confirm that its file has the comment
@@ -65,5 +64,7 @@ All traffic stays on your deployment. GitLab sends the webhook to your
 - A `401` answer to the webhook has two causes: the signing token in the setup is
   not the token of this webhook, or the clock of the backend is more than five
   minutes off.
+- A `403` answer means that the signing token is saved for another project or
+  group. Save it again with the path of this one.
 - A `503` answer means that ctxpipe could not queue the indexing. Read the backend
   logs, then send the event again from **Recent events** in GitLab.

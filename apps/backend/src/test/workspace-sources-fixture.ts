@@ -70,11 +70,16 @@ export async function seedSourcesOrg(name: string) {
       return id
     },
     /**
-     * What ctxpipe stores when GitHub confirms that a connection of the org
-     * covers the Workspace repository.
+     * What ctxpipe stores after a hydrate of `sha`, when GitHub confirms that
+     * a connection of the org covers the Workspace repository. The test
+     * answers for GitHub with `githubCoverage`.
      */
-    async coverWorkspaceRepository(workspaceId: string) {
-      const connectionId = await this.addConnection("github")
+    async coverWorkspaceRepository(workspaceId: string, sha = "a".repeat(40)) {
+      const connectionId = await this.addConnection("github", {
+        installationId: 1,
+        ingestAllRepositories: false,
+        includeFutureRepos: false,
+      })
       await withOrgDbContext(orgId, async (db) => {
         const [workspace] = await db
           .select({ url: workspaces.workspaceRepositoryUrl })
@@ -88,6 +93,10 @@ export async function seedSourcesOrg(name: string) {
           gitUrl: workspace.url,
           githubConnectionId: connectionId,
         })
+        await db
+          .update(workspaces)
+          .set({ activeProjectionUrl: workspace.url, activeProjectionSha: sha })
+          .where(eq(workspaces.id, workspaceId))
       })
     },
     async setRootPath(id: string, rootPath: string) {

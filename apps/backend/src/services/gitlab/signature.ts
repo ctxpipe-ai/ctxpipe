@@ -3,6 +3,9 @@ import { createHmac, timingSafeEqual } from "node:crypto"
 /** The form of a signing token: `whsec_`, then base64. */
 export const GITLAB_SIGNING_TOKEN = /^whsec_[A-Za-z0-9+/]{16,}={0,2}$/
 
+/** The signing token of the webhook of one project or group. */
+export type GitlabSigningToken = { path: string; token: string }
+
 type GitlabWebhookSignature = {
   id: string
   timestamp: string
@@ -32,15 +35,16 @@ export function readGitlabWebhookSignature(
 
 /**
  * Verify a delivery of GitLab (the Standard Webhooks form): an HMAC-SHA256 of
- * `<webhook-id>.<webhook-timestamp>.<raw body>`. The delivery is good when one
- * of `signingTokens` made one of its signatures.
+ * `<webhook-id>.<webhook-timestamp>.<raw body>`. Gives the paths of the
+ * projects and groups whose token made one of its signatures: none for a
+ * delivery that is not good.
  */
 export function verifyGitlabWebhookSignature(
   { id, timestamp, signatures }: GitlabWebhookSignature,
   rawBody: Buffer,
-  signingTokens: readonly string[],
-): boolean {
-  return signingTokens.some((token) => {
+  signingTokens: readonly GitlabSigningToken[],
+): string[] {
+  const good = signingTokens.filter(({ token }) => {
     const expected = createHmac(
       "sha256",
       Buffer.from(token.replace(/^whsec_/, ""), "base64"),
@@ -50,4 +54,5 @@ export function verifyGitlabWebhookSignature(
       .digest()
     return signatures.some((actual) => timingSafeEqual(actual, expected))
   })
+  return good.map(({ path }) => path)
 }

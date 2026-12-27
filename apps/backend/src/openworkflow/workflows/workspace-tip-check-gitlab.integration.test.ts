@@ -9,6 +9,7 @@ import { repositories } from "../../db/schema/repositories.js"
 import { generateObjectId } from "../../lib/id.js"
 import { saveGitlabConnection } from "../../models/gitlab-connector.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { insertProjectedSourceRows } from "../../test/workspace-links-fixture.js"
 import { workspaceTipCheck } from "./workspace-tip-check.js"
@@ -24,6 +25,7 @@ it(
       await f.publish()
       const orgId = f.org.id
       f.server.use(
+        ...githubCoverage().handlers,
         http.get(
           "https://gitlab.com/api/v4/projects/:path/repository/branches",
           ({ params }) =>
@@ -59,9 +61,16 @@ it(
             .delete(repositories)
             .where(eq(repositories.gitUrl, f.workspaceUrl))
           const connectionId = generateObjectId("con")
-          await db
-            .insert(connections)
-            .values({ id: connectionId, orgId, type: "github", config: {} })
+          await db.insert(connections).values({
+            id: connectionId,
+            orgId,
+            type: "github",
+            config: {
+              installationId: 1,
+              ingestAllRepositories: false,
+              includeFutureRepos: false,
+            },
+          })
           await db.insert(repositories).values({
             id: generateObjectId("repo"),
             orgId,

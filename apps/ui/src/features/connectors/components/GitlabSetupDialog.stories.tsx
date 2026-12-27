@@ -159,6 +159,10 @@ export const SaveSigningToken = meta.story({
   play: async ({ canvasElement }) => {
     calls.length = 0
     const body = await stepHeading(canvasElement, "Add the GitLab webhook")
+    await userEvent.type(
+      body.getByLabelText("Project or group path"),
+      "acme/platform",
+    )
     await userEvent.type(body.getByLabelText("Signing token"), "whsec_fixture")
     await userEvent.click(
       body.getByRole("button", { name: "Save signing token" }),
@@ -167,55 +171,16 @@ export const SaveSigningToken = meta.story({
     await expect(calls).toEqual([
       {
         path: `/${orgSlug}/api/v1/connectors/gitlab/signing-tokens`,
-        body: { connectionId, signingToken: "whsec_fixture" },
+        body: {
+          connectionId,
+          path: "acme/platform",
+          signingToken: "whsec_fixture",
+        },
       },
     ])
     await expect(
       body.getByRole("button", { name: "Add another webhook" }),
     ).toBeVisible()
-  },
-})
-
-/**
- * GitLab setup dialog of a connection with a webhook: the user saves a new
- * signing token, and ctxpipe stops accepting the earlier ones.
- */
-export const ReplaceSigningTokens = meta.story({
-  parameters: {
-    visual: {
-      skip: "Behavior test: it ends in the same state as SaveSigningToken.",
-    },
-  },
-  args: { connectionId },
-  beforeEach: ({ msw }) => {
-    msw.use(
-      gitlabStatusHandler(() => gitlabStoryStatus({ webhookConfigured: true })),
-      recordPost(
-        "/api/v1/connectors/gitlab/signing-tokens",
-        () => new HttpResponse(null, { status: 204 }),
-      ),
-    )
-  },
-  play: async ({ canvasElement }) => {
-    calls.length = 0
-    const body = await stepHeading(canvasElement, "Add repositories")
-    await userEvent.click(
-      body.getByRole("button", { name: "Add another webhook" }),
-    )
-    await stepHeading(canvasElement, "Add the GitLab webhook")
-    await userEvent.type(body.getByLabelText("Signing token"), "whsec_new")
-    await userEvent.click(
-      body.getByRole("checkbox", { name: /Stop accepting the signing tokens/ }),
-    )
-    await userEvent.click(
-      body.getByRole("button", { name: "Save signing token" }),
-    )
-    await waitFor(() =>
-      expect(calls.map(({ body: sent }) => sent)).toEqual([
-        { connectionId, signingToken: "whsec_new", replace: true },
-      ]),
-    )
-    await stepHeading(canvasElement, "Add repositories")
   },
 })
 

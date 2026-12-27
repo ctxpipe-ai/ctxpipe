@@ -5,7 +5,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
-import { Checkbox } from "@/components/ui/Checkbox"
 import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
@@ -123,7 +122,6 @@ export function GitlabSetupDialog({
           orgSlug={orgSlug}
           connectionId={connectionId}
           webhookUrl={status.webhookUrl}
-          canReplace={status.webhookConfigured}
           onSaved={() => setReopened(undefined)}
           onReplaceToken={() => setReopened("connect")}
         />
@@ -298,20 +296,18 @@ function WebhookStep(props: {
   orgSlug: string
   connectionId: string
   webhookUrl: string
-  /** The connection has signing tokens that a new one can replace. */
-  canReplace: boolean
   onSaved: () => void
   onReplaceToken: () => void
 }) {
   const queryClient = useQueryClient()
   const [signingToken, setSigningToken] = useState("")
-  const [replace, setReplace] = useState(false)
+  const [path, setPath] = useState("")
   const save = useMutation({
     mutationFn: () =>
       addGitlabSigningToken(props.orgSlug, {
         connectionId: props.connectionId,
+        path: path.trim(),
         signingToken: signingToken.trim(),
-        ...(replace ? { replace } : {}),
       }),
     onSuccess: async () => {
       setSigningToken("")
@@ -358,6 +354,13 @@ function WebhookStep(props: {
         </li>
       </SetupInstructions>
       <TextField
+        label="Project or group path"
+        description="The path of the webhook's project or group, for example acme/platform. A new signing token replaces the one saved for the same path."
+        value={path}
+        onChange={setPath}
+        autoComplete="off"
+      />
+      <TextField
         label="Signing token"
         description="It starts with whsec_."
         type="password"
@@ -365,11 +368,6 @@ function WebhookStep(props: {
         onChange={setSigningToken}
         autoComplete="off"
       />
-      {props.canReplace ? (
-        <Checkbox isSelected={replace} onChange={setReplace}>
-          Stop accepting the signing tokens saved before
-        </Checkbox>
-      ) : null}
       {save.isError ? (
         <InlineAlert variant="error">{save.error.message}</InlineAlert>
       ) : null}
@@ -377,7 +375,7 @@ function WebhookStep(props: {
         <Button
           variant="primary"
           className="rounded-md"
-          isDisabled={!signingToken.trim()}
+          isDisabled={!path.trim() || !signingToken.trim()}
           isPending={save.isPending}
           onPress={() => save.mutate()}
         >

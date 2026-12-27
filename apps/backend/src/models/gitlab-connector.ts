@@ -16,6 +16,7 @@ import {
 } from "../lib/connection-secrets.js"
 import { generateObjectId } from "../lib/id.js"
 import { log } from "../observability/logger.js"
+import type { GitlabSigningToken } from "../services/gitlab/signature.js"
 import {
   deleteConnectionDirectory,
   loadConnectionViaDirectory,
@@ -127,7 +128,7 @@ export async function saveGitlabConnection(input: {
             type: CONNECTION_TYPE_GITLAB,
             config: {
               ...token,
-              signingTokensEnc: [],
+              signingTokens: [],
             } satisfies GitlabConnectionConfigStored,
           })
           .returning(),
@@ -138,18 +139,19 @@ export async function saveGitlabConnection(input: {
 }
 
 /**
- * Add the signing token of one more webhook that the admin made in GitLab. A
- * connection keeps the newest 50: one for each project webhook of a team
- * without group webhooks. With `replace`, the earlier ones stop at once.
+ * Save the signing token of the webhook of one project or group. It replaces
+ * the earlier one of the same path, which stops at once. A connection keeps
+ * the newest 50: one for each project of a team without group webhooks.
  */
 export async function addGitlabSigningToken(input: {
   orgId: string
   connectionId: string
   env: Env
+  path: string
   signingToken: string
-  replace?: boolean | undefined
 }): Promise<boolean> {
-  const signingTokenEnc = encryptConnectionSecret(input.signingToken, input.env)
+  const path = input.path.toLowerCase()
+  const tokenEnc = encryptConnectionSecret(input.signingToken, input.env)
   return withOrgDbContext(input.orgId, async (db) => {
     const where = gitlabRowWhere(input.orgId, input.connectionId)
     const [row] = await db
@@ -159,13 +161,13 @@ export async function addGitlabSigningToken(input: {
       .for("update")
     if (!row) return false
     const config = gitlabConnectionConfigStoredSchema.parse(row.config)
-    const signingTokensEnc = [
-      ...(input.replace ? [] : config.signingTokensEnc),
-      signingTokenEnc,
+    const signingTokens = [
+      ...config.signingTokens.filter((saved) => saved.path !== path),
+      { path, tokenEnc },
     ].slice(-50)
     await db
       .update(connections)
-      .set({ config: { ...config, signingTokensEnc }, updatedAt: new Date() })
+      .set({ config: { ...config, signingTokens }, updatedAt: new Date() })
       .where(where)
     return true
   })
@@ -218,7 +220,7 @@ export async function deleteGitlabConnection(
 export async function getGitlabWebhookTarget(
   connectionId: string,
   env: Env,
-): Promise<{ orgId: string; signingTokens: string[] } | undefined> {
+): Promise<{ orgId: string; signingTokens: GitlabSigningToken[] } | undefined> {
   const row = await loadConnectionViaDirectory(connectionId)
   if (row?.type !== CONNECTION_TYPE_GITLAB) return undefined
   const parsed = gitlabConnectionConfigStoredSchema.safeParse(row.config)
@@ -226,9 +228,10 @@ export async function getGitlabWebhookTarget(
   try {
     return {
       orgId: row.orgId,
-      signingTokens: parsed.data.signingTokensEnc.map((token) =>
-        decryptConnectionSecret(token, env),
-      ),
+      signingTokens: parsed.data.signingTokens.map(({ path, tokenEnc }) => ({
+        path,
+        token: decryptConnectionSecret(tokenEnc, env),
+      })),
     }
   } catch {
     // A secret that does not decrypt (a changed key) gets the same answer as
