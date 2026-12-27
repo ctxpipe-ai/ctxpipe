@@ -235,7 +235,7 @@ describe("incidentIoPostmortemFile", () => {
 
   it("keeps no link whose address holds an email address", () => {
     const { content } = write(
-      "[a](https://x.example/u/robin@example.com) [b](https://x.example/u/robin%2540example.com) [c](https://x.example/@robin)",
+      "[a](https://x.example/u/robin@example.com) [b](https://x.example/u/robin%2540example.com) [c](https://x.example/@robin) See https://x.example/u/robin%40example.com and https://x.example/u/robin%2540example%252Ecom now",
     )
     expect(content).not.toMatch(/robin(@|%2540|%40)example/)
     expect(content).toContain("[c](https://x.example/@robin)")
@@ -244,7 +244,9 @@ describe("incidentIoPostmortemFile", () => {
   it("reads a long text with open brackets in a short time", () => {
     const started = performance.now()
     for (const part of ["![", "![](", "[a](", '[a](b "', "[a]( "])
-      write(part.repeat(400_000 / part.length))
+      expect(
+        write(part.repeat(Math.floor(199_000 / part.length))).content.length,
+      ).toBeGreaterThan(190_000)
     expect(performance.now() - started).toBeLessThan(10_000)
   })
 

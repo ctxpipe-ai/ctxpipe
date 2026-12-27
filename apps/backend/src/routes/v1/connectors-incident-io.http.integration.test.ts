@@ -271,6 +271,14 @@ describe("incident.io connector routes (Postgres + msw)", () => {
     },
   )
 
+  it("refuses a key with a line break, and does not repeat it", async () => {
+    const res = await connect({ apiKey: "inc_first\nsecond" })
+    expect(res.status).toBe(400)
+    const { error } = (await res.json()) as { error: string }
+    expect(error).toContain("Paste the API key")
+    expect(error).not.toMatch(/inc_first|second/)
+  })
+
   it("refuses a text that is not a signing secret, and does not repeat it", async () => {
     const { connectionId } = await connected()
     const res = await saveSecret({ connectionId, webhookSecret: "my-secret" })

@@ -66,6 +66,8 @@ const io = {
   requests: [] as string[],
   /** Runs when a post-mortem is read. */
   onContent: () => {},
+  /** The status of the answer to a post-mortem read. */
+  contentStatus: 200,
 }
 
 const server = setupServer(
@@ -81,9 +83,10 @@ const server = setupServer(
       HttpResponse.json({ [rows]: list, pagination_meta: { page_size: 250 } })
     if (url.pathname.endsWith("/content")) {
       io.onContent()
-      return HttpResponse.json({
-        markdown: "## Cause\n\nThe pool was too small.",
-      })
+      return HttpResponse.json(
+        { markdown: "## Cause\n\nThe pool was too small." },
+        { status: io.contentStatus },
+      )
     }
     switch (url.pathname) {
       case "/v1/severities":
@@ -219,6 +222,7 @@ describe("incident.io source adapter (Postgres + msw)", () => {
     io.postmortems = [incidentIoApiPostmortem()]
     io.status.clear()
     io.onContent = () => {}
+    io.contentStatus = 200
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -309,29 +313,33 @@ describe("incident.io source adapter (Postgres + msw)", () => {
     expect(output).not.toMatch(/HIDDEN|INC-666|Quiet breach|Tell legal/)
   })
 
-  it("drops an incident that becomes private during the read of its post-mortem", async () => {
-    const connection = await addConnection()
-    const one = await addSource(connection, "io-race", ["01SEV1"])
-    const files = applied(new Map(), (await sync(connection)).get(one))
-    io.incidents.push(
-      incidentIoApiIncident({ id: "01INC3", reference: "INC-3" }),
-    )
-    io.postmortems = [
-      incidentIoApiPostmortem({ updated_at: "2026-10-20T10:00:00Z" }),
-    ]
-    io.onContent = () => {
-      io.incidents = io.incidents.map((incident) =>
-        incident.id === "01INC1"
-          ? { ...incident, visibility: "private" }
-          : incident,
+  it.each([200, 403])(
+    "drops an incident that becomes private during a post-mortem read that gives %i",
+    async (status) => {
+      const connection = await addConnection()
+      const one = await addSource(connection, `io-race-${status}`, ["01SEV1"])
+      const files = applied(new Map(), (await sync(connection)).get(one))
+      io.incidents.push(
+        incidentIoApiIncident({ id: "01INC3", reference: "INC-3" }),
       )
-    }
+      io.postmortems = [
+        incidentIoApiPostmortem({ updated_at: "2026-10-20T10:00:00Z" }),
+      ]
+      io.onContent = () => {
+        io.incidents = io.incidents.map((incident) =>
+          incident.id === "01INC1"
+            ? { ...incident, visibility: "private" }
+            : incident,
+        )
+        io.contentStatus = status
+      }
 
-    const write = (await sync(connection, files)).get(one)
+      const write = (await sync(connection, files)).get(one)
 
-    expect(contentReads()).toBe(1)
-    expect([...applied(files, write).keys()]).toEqual([`${SEV1}INC-3.md`])
-  })
+      expect(contentReads()).toBe(1)
+      expect([...applied(files, write).keys()]).toEqual([`${SEV1}INC-3.md`])
+    },
+  )
 
   it("deletes the files of an incident that became private, moved, or left", async () => {
     const connection = await addConnection()

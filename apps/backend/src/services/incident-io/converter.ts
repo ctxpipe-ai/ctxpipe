@@ -77,7 +77,17 @@ const incidentPath = (incident: IncidentIoIncident) =>
 export const incidentIoPostmortemPath = (incident: IncidentIoIncident) =>
   `${incidentIoSeverityRoot(incident.severity.id)}${incident.reference}.post-mortem.md`
 
-const line = (text: string) => customerLine(text, { maxChars: 1_000 })
+/**
+ * Text in which an encoded `@` or `.` of a URL is the character, so that the
+ * shared redaction finds the email address in the path of a URL.
+ */
+const emailsShown = (text: string) =>
+  text
+    .replace(/%(?:25){0,3}40/g, "@")
+    .replace(/(@[^\s/@%]{1,200})%(?:25){0,3}2e/gi, "$1.")
+
+const line = (text: string, maxChars = 1_000) =>
+  customerLine(emailsShown(text), { maxChars })
 
 function frontMatter(fields: Array<[string, string | null]>): string[] {
   return [
@@ -90,18 +100,10 @@ function frontMatter(fields: Array<[string, string | null]>): string[] {
   ]
 }
 
-/**
- * The https address of a link, without a credential, or null. An address that
- * holds an email address, encoded or not, is also null.
- */
+/** The https address of a link, without a credential or an email, or null. */
 function linkHref(url: string): string | null {
-  const href = safeHref(url, "full")
-  let decoded = href ?? ""
-  for (let pass = 0; pass < 3; pass += 1)
-    decoded = decoded.replace(/%([0-7][\da-f])/gi, (_match, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16)),
-    )
-  return /[^\s/@]@[^\s/@]+\.[^\s/@]/.test(decoded) ? null : href
+  const href = safeHref(emailsShown(url), "full")
+  return href && !/[^\s/@]@[^\s/@]+\.[^\s/@]/.test(href) ? href : null
 }
 
 /** A link, or only its text when the address is not a safe https address. */
@@ -125,7 +127,7 @@ function followUpLines(followUp: IncidentIoFollowUp): string[] {
   const ticket = followUp.ticket
     ? `: ${link(followUp.ticket.name, followUp.ticket.url)}`
     : ""
-  const description = customerText(followUp.description.trim(), {
+  const description = customerText(emailsShown(followUp.description.trim()), {
     maxChars: 2_000,
   })
   return [
@@ -157,10 +159,7 @@ function catalogLines(
       `- ${line(entry.name)}`,
       ...entry.attributes
         .slice(0, 20)
-        .map(
-          ({ name, value }) =>
-            `  - ${line(name)}: ${customerLine(value, { maxChars: 500 })}`,
-        ),
+        .map(({ name, value }) => `  - ${line(name)}: ${line(value, 500)}`),
     ]),
     "",
   ]
@@ -182,7 +181,9 @@ export function incidentIoIncidentFile(
   const { incident, followUps, postmortems } = input
   const inApp = postmortems.filter((document) => document.inApp)
   const external = postmortems.filter((document) => !document.inApp)
-  const summary = customerText(incident.summary.trim(), { maxChars: 20_000 })
+  const summary = customerText(emailsShown(incident.summary.trim()), {
+    maxChars: 20_000,
+  })
   const postmortemFile = incidentIoPostmortemPath(incident).split("/").at(-1)
   const lines = [
     ...frontMatter([
@@ -211,7 +212,7 @@ export function incidentIoIncidentFile(
     `- Status: ${line(incident.status)}`,
     ...(incident.type ? [`- Type: ${line(incident.type)}`] : []),
     ...(incident.leads.length
-      ? [`- Lead: ${incident.leads.map(line).join(", ")}`]
+      ? [`- Lead: ${incident.leads.map((name) => line(name)).join(", ")}`]
       : []),
     ...(incident.ticket
       ? [`- Ticket: ${link(incident.ticket.name, incident.ticket.url)}`]
@@ -279,7 +280,7 @@ function postmortemBody(markdown: string): string {
     ? markdown.slice(0, Math.max(markdown.lastIndexOf("\n", limit), 0))
     : markdown
   const body = articleText(
-    head
+    emailsShown(head)
       .replace(
         /!\[([^\]\n]{0,500})\]\([^)\n]{0,2000}\)/g,
         (_image, alt: string) => `\\[Image: ${line(alt) || "image"}\\]`,

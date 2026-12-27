@@ -159,7 +159,8 @@ function severityReader(input: {
           result.problem =
             status === 402 ? "postmortem_credits" : "postmortem_permission"
         } else {
-          failuresInARow += 1
+          // A 404 is about one document. It must not stop the others.
+          if (status !== 404) failuresInARow += 1
           getLogger().warn("incident.io post-mortem read failed", {
             step: "incident-io.sources.postmortem",
             error: formatUnknownError(error),
@@ -197,9 +198,11 @@ function severityReader(input: {
       })
     }
     // An incident can become private before the read of its post-mortem. The
-    // text is safe only when the incident is still public after the read.
+    // text is safe only when the incident is still public after the read. A
+    // refused read can also mean that the incident became private.
     const isPublic = mirrors.some(
-      ({ postmortem }) => typeof postmortem === "object",
+      ({ postmortem }) =>
+        typeof postmortem === "object" || postmortem === "waiting",
     )
       ? new Set(
           (await listIncidentIoIncidents({ apiKey, severityId, since })).map(

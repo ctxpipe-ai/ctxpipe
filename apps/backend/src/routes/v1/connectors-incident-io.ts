@@ -1,4 +1,4 @@
-import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
+import { createRoute, type Hook, OpenAPIHono, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../../app/env.js"
 import { formatUnknownError } from "../../db/transientDbRetry.js"
@@ -39,7 +39,13 @@ const connectRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
-            apiKey: z.string().trim().min(1).max(500),
+            // It goes into a header, and the error of a bad header value
+            // quotes the value.
+            apiKey: z
+              .string()
+              .trim()
+              .max(500)
+              .regex(/^[\x21-\x7e]+$/, "Paste the API key with no space in it"),
             /** Set to replace the key of this connection (a reconnect). */
             connectionId: z.string().min(1).optional(),
           }),
@@ -149,51 +155,69 @@ const deleteRoute = createRoute({
   },
 })
 
+/** A readable reason for the setup form, without the text that failed. */
+const readableInputError: Hook<
+  unknown,
+  AppEnv,
+  string,
+  Response | undefined
+> = (result, c) =>
+  result.success
+    ? undefined
+    : c.json(
+        { error: result.error.issues[0]?.message ?? "Check the input" },
+        400,
+      )
+
 /**
  * Org-admin routes of the incident.io connector (ADR-088). The connection
  * holds auth only; each Workspace selects its severities in its sources.
  */
 export const incidentIoConnectorRoutes = new OpenAPIHono<AppEnv>()
-  .openapi(connectRoute, async (c) => {
-    const orgId = c.get("orgId")
-    if (!orgId) return c.json({ error: "Unauthorized" }, 401)
-    const body = c.req.valid("json")
-    const access = await verifyIncidentIoApiKey(body.apiKey)
-    if (!access.ok) return c.json({ error: access.error }, 400)
-    const saved = await saveIncidentIoConnection({
-      orgId,
-      env: c.var.env,
-      connectionId: body.connectionId,
-      organizationSlug: access.organizationSlug,
-      apiKey: body.apiKey,
-    })
-    if (!saved.ok)
-      return saved.status === 404
-        ? c.json({ error: UNKNOWN_CONNECTION }, 404)
-        : c.json(
-            {
-              error:
-                "This connection is for another incident.io organization. Add a new connection for it.",
-            },
-            409,
-          )
-    // A reconnect syncs at once: the sources missed each change since the
-    // key stopped. The key is saved, so a failed enqueue is not an error for
-    // the user, and the daily sync still runs.
-    if (body.connectionId)
-      await enqueueConnectionSourcesSync({
+  .openapi(
+    connectRoute,
+    async (c) => {
+      const orgId = c.get("orgId")
+      if (!orgId) return c.json({ error: "Unauthorized" }, 401)
+      const body = c.req.valid("json")
+      const access = await verifyIncidentIoApiKey(body.apiKey)
+      if (!access.ok) return c.json({ error: access.error }, 400)
+      const saved = await saveIncidentIoConnection({
         orgId,
-        connectionId: saved.connectionId,
-        provider: "incident-io",
-        manual: true,
-      }).catch((error: unknown) =>
-        getLogger().warn("incident_io_reconnect_sync_failed", {
+        env: c.var.env,
+        connectionId: body.connectionId,
+        organizationSlug: access.organizationSlug,
+        apiKey: body.apiKey,
+      })
+      if (!saved.ok)
+        return saved.status === 404
+          ? c.json({ error: UNKNOWN_CONNECTION }, 404)
+          : c.json(
+              {
+                error:
+                  "This connection is for another incident.io organization. Add a new connection for it.",
+              },
+              409,
+            )
+      // A reconnect syncs at once: the sources missed each change since the
+      // key stopped. The key is saved, so a failed enqueue is not an error for
+      // the user, and the daily sync still runs.
+      if (body.connectionId)
+        await enqueueConnectionSourcesSync({
+          orgId,
           connectionId: saved.connectionId,
-          error: formatUnknownError(error),
-        }),
-      )
-    return c.json({ connectionId: saved.connectionId }, 200)
-  })
+          provider: "incident-io",
+          manual: true,
+        }).catch((error: unknown) =>
+          getLogger().warn("incident_io_reconnect_sync_failed", {
+            connectionId: saved.connectionId,
+            error: formatUnknownError(error),
+          }),
+        )
+      return c.json({ connectionId: saved.connectionId }, 200)
+    },
+    readableInputError,
+  )
   .openapi(statusRoute, async (c) => {
     const orgId = c.get("orgId")
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
@@ -229,15 +253,7 @@ export const incidentIoConnectorRoutes = new OpenAPIHono<AppEnv>()
         ? c.body(null, 204)
         : c.json({ error: UNKNOWN_CONNECTION }, 404)
     },
-    // A readable reason for the setup form, without the text that failed.
-    (result, c) => {
-      if (!result.success)
-        return c.json(
-          { error: result.error.issues[0]?.message ?? "Check the input" },
-          400,
-        )
-      return undefined
-    },
+    readableInputError,
   )
   .openapi(severitiesRoute, async (c) => {
     const orgId = c.get("orgId")
