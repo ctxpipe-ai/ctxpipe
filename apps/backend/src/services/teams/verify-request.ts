@@ -10,7 +10,6 @@ import { readBoundedJson } from "../connectors/bounded-json.js"
 
 const METADATA_URL =
   "https://login.botframework.com/v1/.well-known/openidconfiguration"
-const ISSUER = "https://api.botframework.com"
 /** Microsoft asks for a new read of the keys at least one time each day. */
 const KEYS_MAX_AGE_MS = 12 * 60 * 60 * 1000
 
@@ -62,7 +61,7 @@ export async function verifyTeamsRequestToken(
   try {
     const { payload, protectedHeader } = await jwtVerify(token, keys, {
       algorithms: ["RS256"],
-      issuer: ISSUER,
+      issuer: "https://api.botframework.com",
       audience: botId,
       clockTolerance: 5 * 60,
       requiredClaims: ["exp"],

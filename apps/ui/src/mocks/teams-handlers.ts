@@ -7,12 +7,15 @@ export const teamsPath =
     new URL(request.url).pathname.endsWith(`/api/v1/connectors/teams${path}`)
 
 const STORE = "5c1f0a52-3a0e-4d0b-9f0c-6a1f2b3c4d5e"
-const OPERATIONS = "8d2e1b63-4b1f-4e1c-8a1d-7b2a3c4d5e6f"
 
 /** The first story team is connected. The second one is not connected yet. */
 export const TEAMS_STORY_TEAMS = [
   { id: STORE, name: "Web shop", isBound: true },
-  { id: OPERATIONS, name: "Operations", isBound: false },
+  {
+    id: "8d2e1b63-4b1f-4e1c-8a1d-7b2a3c4d5e6f",
+    name: "Operations",
+    isBound: false,
+  },
 ]
 
 export const TEAMS_STORY_CHANNELS = [
