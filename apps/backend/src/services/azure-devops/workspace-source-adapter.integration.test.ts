@@ -300,6 +300,43 @@ describe("Azure DevOps source adapter (Postgres + msw)", () => {
     expect(workspace.paths()).toEqual([itemPath(1), asset].sort())
   })
 
+  it("follows an attachment to the Azure storage with no token, and to no other host", async () => {
+    addItem(1, {
+      fields: {
+        "System.Description": `<img src="https://dev.azure.com/acme/_apis/wit/attachments/${SCREENSHOT}?fileName=a.png">`,
+      },
+    })
+    const tokens: Array<string | null> = []
+    let target = "https://login.example/_signin"
+    server.use(
+      http.get(
+        "https://dev.azure.com/acme/:project/_apis/wit/attachments/:id",
+        () =>
+          new HttpResponse(null, {
+            status: 302,
+            headers: { location: target },
+          }),
+      ),
+      http.get("https://shop1.blob.core.windows.net/files/a", ({ request }) => {
+        tokens.push(request.headers.get("authorization"))
+        return HttpResponse.arrayBuffer(new Uint8Array([4, 5]).buffer)
+      }),
+    )
+    const workspace = await setUp("ado-storage", scopeOf([SHOP, "work-items"]))
+    await workspace.sync()
+    expect(workspace.paths()).toEqual([itemPath(1)])
+
+    target = "https://shop1.blob.core.windows.net/files/a?sig=abc"
+    addItem(1, { ...fake.state.items.get(1), changed: "2026-12-04T08:00:00Z" })
+    await workspace.sync()
+    expect(tokens).toEqual([null])
+    expect(
+      workspace.repository.get(
+        `${rootOf(SHOP, "work-items")}assets/1/${SCREENSHOT}--a.png`,
+      ),
+    ).toEqual(Buffer.from([4, 5]))
+  })
+
   it("mirrors the wiki tree, and moves a page that moved", async () => {
     fake.state.pages.set(1, { path: "/Home", content: "Welcome" })
     fake.state.pages.set(2, { path: "/Home/Rules", content: "Be kind" })

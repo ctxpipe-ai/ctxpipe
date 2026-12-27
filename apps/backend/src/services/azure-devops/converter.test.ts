@@ -228,6 +228,7 @@ Fixed in \`#4\`, not in [#5](https://dev.azure.com/acme/_workitems/edit/5)
     "https://files.example/a#access_token=abc123",
     "https://files.example/token/abc123",
     "http://files.example/a?sig=abc123",
+    "HTTPS://files.example/a?sig=abc123",
   ])("leaves out the private URL %s", (url) => {
     const html = url.replaceAll("&", "&amp;")
     for (const [text, format] of [
@@ -267,6 +268,21 @@ Fixed in \`#4\`, not in [#5](https://dev.azure.com/acme/_workitems/edit/5)
     expect(content).not.toMatch(/abc123|secret/)
   })
 
+  it.each([
+    "[Report](<https://files.example/Q3 Report.pdf?sv=1&sig=abc123>)",
+    "[Report](https://files.example/Q3 Report.pdf?sv=1&sig=abc123)",
+    "See https://files.example/Q3 Report.pdf?X-Amz-Signature=abc123.",
+  ])("leaves out the signature of a URL with a space: %s", (text) => {
+    const { content } = render(
+      workItem(
+        { "System.Description": text, "System.Title": text },
+        { multilineFieldsFormat: { "System.Description": 0 } },
+      ),
+    )
+    expect(content).toContain("Report")
+    expect(content).not.toContain("abc123")
+  })
+
   it("keeps the marks around a URL", () => {
     const { content } = render(
       workItem(
@@ -282,11 +298,26 @@ Fixed in \`#4\`, not in [#5](https://dev.azure.com/acme/_workitems/edit/5)
     )
   })
 
+  it("copies an image with a size", () => {
+    expect(
+      workItemAttachments(workItem({}), [
+        {
+          id: 1,
+          text: `![x](${attachmentUrl(IMAGE)}?fileName=a.png =500x250)`,
+          format: "markdown",
+        },
+      ]),
+    ).toEqual([{ id: IMAGE, name: "a.png", size: 0 }])
+  })
+
   it("copies no image that a text shows as code", () => {
     const image = `![x](${attachmentUrl(IMAGE)})`
     for (const text of [
       `\`${image}\``,
       `\`a\n${image}\``,
+      `\`${"a ".repeat(2_000)}${image}\``,
+      `\`\`a \` ${image}\`\``,
+      `Text\n\n    ${image}`,
       `\`\`\`\n${image}\n\`\`\``,
       `\`\`\`\`\n\`\`\`\n${image}\n\`\`\`\n\`\`\`\``,
       `~~~\n${image}\n~~~`,

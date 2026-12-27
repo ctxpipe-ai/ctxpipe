@@ -153,7 +153,7 @@ See [the rules](https://acme.sharepoint.com/sites/handbook/SitePages/Rules.aspx)
   it("removes email addresses, scripts, and URLs with a credential", () => {
     const content = pageText(
       textPart(
-        '<p>Ask robin@example.com or <a href="mailto:sam@example.com">Sam</a></p><script>alert(1)</script><p>https://acme.sharepoint.com/sites/handbook/_layouts/15/download.aspx?a=1&amp;tempauth=v1.secret</p><p><a href="javascript:alert(1)">run</a></p>',
+        '<p>Ask robin@example.com or <a href="mailto:sam@example.com">Sam</a></p><script>alert(1)</script><p>https://acme.sharepoint.com/sites/handbook/_layouts/15/download.aspx?a=1&amp;tempauth=v1.secret</p><p><a href="javascript:alert(1)">run</a></p><p>https://example.com/a.png? sig=secret</p>',
       ),
     )
     expect(content).not.toMatch(/@example|secret|alert\(1\)|javascript/)

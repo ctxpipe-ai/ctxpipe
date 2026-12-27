@@ -544,6 +544,18 @@ function* nodesOf(tree: MarkdownNode): Generator<MarkdownNode> {
   }
 }
 
+/**
+ * The URLs of the images that a Markdown text shows. An image in code is text.
+ * A text that the parser cannot read in a bounded time gives none.
+ */
+export function markdownImageUrls(markdown: string): string[] {
+  const tree = isParseable(markdown) ? parsed(markdown) : null
+  if (!tree) return []
+  return [...nodesOf(tree)].flatMap(({ type, url }) =>
+    type === "image" && url ? [url] : [],
+  )
+}
+
 /** The start and end offsets of each code span and code block of the tree. */
 function codeRangesOf(tree: MarkdownNode): [number, number][] {
   const ranges: [number, number][] = []

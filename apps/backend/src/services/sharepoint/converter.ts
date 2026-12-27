@@ -11,6 +11,7 @@ import {
   mirrorFrontMatter as frontMatter,
   mirrorSlug as slug,
   withoutPrivateUrls,
+  withoutSignatures,
 } from "../connectors/mirror-text.js"
 import type { GitFileChange } from "../git/file-change.js"
 import type {
@@ -61,14 +62,16 @@ const label = (text: string | null | undefined) =>
  */
 const publicText = (text: string) =>
   withoutEmailAddresses(
-    withoutPrivateUrls(
-      text.replace(
-        /\[([^\][\n]{0,1000})\]\(<?mailto:[^()\s<>]{0,1000}>?\)/gi,
-        "$1",
+    withoutSignatures(
+      withoutPrivateUrls(
+        text.replace(
+          /\[([^\][\n]{0,1000})\]\(<?mailto:[^()\s<>]{0,1000}>?\)/gi,
+          "$1",
+        ),
+        (url) =>
+          /[?&]tempauth=/i.test(url) ||
+          !safeHref(url.replace(/^http:/i, "https:"), "credential-links"),
       ),
-      (url) =>
-        /[?&]tempauth=/i.test(url) ||
-        !safeHref(url.replace(/^http:/i, "https:"), "credential-links"),
     ),
   )
 

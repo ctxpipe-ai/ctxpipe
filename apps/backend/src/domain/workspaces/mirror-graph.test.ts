@@ -738,7 +738,7 @@ describe("SharePoint mirror units", () => {
       library: { id: "b!AcmeHandbookDocumentsLibrary", name: "Documents" },
       libraryUrl: `${host}/sites/handbook/Shared%20Documents`,
       document: {
-        folders: ["Specs"],
+        folders: [{ id: "01SPECS", name: "Specs", size: 0 }],
         path: `specs/plan--${id}.md`,
         item: { id, name, size: 1, webUrl } as SharePointItem,
       },

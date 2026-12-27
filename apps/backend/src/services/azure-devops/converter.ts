@@ -3,13 +3,18 @@ import { posix } from "node:path"
 import { NodeHtmlMarkdown } from "node-html-markdown"
 
 import { sanitizeConnectorAssetName } from "../connectors/assets.js"
-import { safeHref, withoutEmailAddresses } from "../connectors/customer-text.js"
+import {
+  markdownImageUrls,
+  safeHref,
+  withoutEmailAddresses,
+} from "../connectors/customer-text.js"
 import {
   cutMirrorText,
   imageNotCopied as notCopied,
   mirrorFrontMatter as frontMatter,
   mirrorSlug as slug,
   withoutPrivateUrls as withoutUrls,
+  withoutSignatures,
 } from "../connectors/mirror-text.js"
 import type { GitFileChange } from "../git/file-change.js"
 import type {
@@ -37,7 +42,9 @@ export const azureDevOpsContentRoot = (
 ) => `${projectRoot(organization, project)}${content}/`
 
 const oneLine = (text: string) =>
-  withoutEmailAddresses(withoutPrivateUrls(text.replace(/\s+/g, " ").trim()))
+  withoutEmailAddresses(
+    withoutSignatures(withoutPrivateUrls(text.replace(/\s+/g, " ").trim())),
+  )
 
 const label = (text: string) => oneLine(text).replace(/[\\[\]]/g, "\\$&")
 
@@ -102,11 +109,12 @@ function localMarkdown(
   const converted = markdown
     .replace(/\r\n?/g, "\n")
     .replace(
-      /(?<code>(?<fence>`{3,}|~{3,})[^]*?(?:\k<fence>|$)|`(?:[^`\n]|\n(?!\s)){1,1000}`)|\[\[_TO(?:C|SP)_\]\]|(?<image>!?)\[(?<text>(?:\\.|[^\][\\\n]){0,1000})\]\([ \t]*<?(?<url>[^()\s<>]{1,4000}(?:\([^()\s<>]{0,1000}\)[^()\s<>]{0,1000})?)>?(?:[ \t]+"[^"\n]{0,1000}")?(?:[ \t]+=\d{0,5}(?:%|x\d{0,5})?)?[ \t]*\)|(?<bare>https?:\/\/[^\s<>"]+)|(?<person>@<[0-9A-Fa-f-]{36}>)|(?<![\w&#/\\-])#(?<id>[1-9]\d{0,9})(?![\w-])/g,
+      /(?<code>(?<fence>`{3,}|~{3,})[^]*?(?:\k<fence>|$)|`(?:[^`\n]|\n(?!\s)){1,1000}`)|\[\[_TO(?:C|SP)_\]\]|(?<image>!?)\[(?<text>(?:\\.|[^\][\\\n]){0,1000})\]\([ \t]*(?:<(?<angled>[^<>\n]{1,4000})>|(?<plain>[^()\s<>]{1,4000}(?:\([^()\s<>]{0,1000}\)[^()\s<>]{0,1000})?))(?:[ \t]+"[^"\n]{0,1000}")?(?:[ \t]+=\d{0,5}(?:%|x\d{0,5})?)?[ \t]*\)|(?<bare>https?:\/\/[^\s<>"]+)|(?<person>@<[0-9A-Fa-f-]{36}>)|(?<![\w&#/\\-])#(?<id>[1-9]\d{0,9})(?![\w-])/gi,
       (match, ...rest) => {
-        const { code, image, text, url, bare, person, id } = rest.at(
+        const { code, image, text, angled, plain, bare, person, id } = rest.at(
           -1,
         ) as Record<string, string | undefined>
+        const url = angled ?? plain
         if (code || bare) return withoutPrivateUrls(match)
         if (person) return "@person"
         if (id) return `[#${id}](${workItemUrl(organization, id)})`
@@ -117,7 +125,7 @@ function localMarkdown(
         return image ? notCopied(shown) : shown
       },
     )
-  return withoutEmailAddresses(converted).trim()
+  return withoutEmailAddresses(withoutSignatures(converted)).trim()
 }
 
 /** The id in the URL of a file of a work item, for each form of the host. */
@@ -174,14 +182,20 @@ export function workItemAttachments(
     ...TEXT_FIELDS.map(([field]) => fieldMarkdown(item, field)),
     ...comments.map(commentMarkdown),
   ])
-    localMarkdown(markdown, "", (url, isImage) => {
-      const id = isImage && attachmentIdOf(url)
-      if (id && !attachments.has(id)) {
-        const name = new URLSearchParams(url.split("?")[1]).get("fileName")
-        attachments.set(id, { id, name: name || "image.png", size: 0 })
-      }
-      return null
-    })
+    for (const url of /_apis\/wit\/attachments/i.test(markdown)
+      ? // A size after the URL (`=500x250`) is not in the Markdown standard.
+        markdownImageUrls(
+          markdown.replace(
+            /(\]\([^()\s]{1,4000})[ \t]+=[\dx%]{1,11}(?=\))/g,
+            "$1",
+          ),
+        )
+      : []) {
+      const id = attachmentIdOf(url)
+      if (!id || attachments.has(id)) continue
+      const name = new URLSearchParams(url.split("?")[1]).get("fileName")
+      attachments.set(id, { id, name: name || "image.png", size: 0 })
+    }
   return [...attachments.values()]
 }
 

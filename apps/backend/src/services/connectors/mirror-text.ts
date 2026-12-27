@@ -47,3 +47,10 @@ export const withoutPrivateUrls = (
     const marks = /(?<![)\].,;:!?*_`'~])[)\].,;:!?*_`'~]+$/.exec(url)?.[0] ?? ""
     return `[private link omitted]${marks}`
   })
+
+/** The signature of a URL that a space cuts in two is not in a URL. */
+export const withoutSignatures = (text: string) =>
+  text.replace(
+    /(?<![\w.-])((?:(?:x-(?:amz|goog)-)?sig(?:nature)?|access_token)=)[^\s&#<>()[\]"'`]+/gi,
+    "$1removed",
+  )
