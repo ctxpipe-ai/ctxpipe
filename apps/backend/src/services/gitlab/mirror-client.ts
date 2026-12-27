@@ -5,7 +5,7 @@ import { gitlabRequest, readGitlabJson } from "./client.js"
 import type { GitlabIssue, GitlabMergeRequest } from "./converter.js"
 
 /** The most merge requests, issues or epics of one project or group. */
-export const GITLAB_MIRROR_MAX_ITEMS = 200
+const GITLAB_MIRROR_MAX_ITEMS = 200
 
 const time = z.string().refine((value) => !Number.isNaN(Date.parse(value)), {
   message: "Use an ISO 8601 time",

@@ -19,7 +19,7 @@ export function gitlabEpicsRoot(group: string): string {
   return `gitlab/epics/${group.toLowerCase()}/-/`
 }
 
-export type GitlabComment = {
+type GitlabComment = {
   author: string | null
   createdAt: string
   body: string
