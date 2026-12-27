@@ -1,9 +1,11 @@
+import { sql } from "drizzle-orm"
 import { HttpResponse, http } from "msw"
 import { expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../../auth/withAuth.js"
 import { parseEnv } from "../../../config/env.js"
-import { withOrgDbContext } from "../../../db/client.js"
+import { getSystemDb, withOrgDbContext } from "../../../db/client.js"
+import { organizations } from "../../../db/schema/auth.js"
 import { workspaces } from "../../../db/schema/workspaces.js"
 import { upsertInstallation } from "../../../models/github-installation.js"
 import { getWorkspaceById } from "../../../models/workspaces.js"
@@ -90,5 +92,62 @@ it(
         expect(errors).toEqual([])
       },
     )
+  },
+)
+
+it.each([
+  ["installation_repositories", "removed"],
+  ["installation_repositories", "added"],
+  ["installation", "suspend"],
+  ["installation", "unsuspend"],
+  ["installation", "new_permissions_accepted"],
+])(
+  "%s %s checks the access of each organization on the installation, once for each delivery",
+  { timeout: 45_000 },
+  async (eventName, action) => {
+    await withNativeHydrationFixture({ github: true }, async (f) => {
+      await f.handle.cancel()
+      const env = parseEnv(process.env)
+      const installationId = Math.floor(Math.random() * 1_000_000_000)
+      const second = {
+        id: `${f.org.id}_b`,
+        slug: `${f.id}-b`,
+        name: "Second",
+        createdAt: new Date(),
+      }
+      await getSystemDb().insert(organizations).values(second)
+      const orgIds = [f.org.id, second.id]
+      for (const orgId of orgIds)
+        await upsertInstallation(orgId, installationId, env)
+      const errors: string[] = []
+      const deliver = () =>
+        processGithubWebhookPayload(
+          eventName,
+          {
+            action,
+            installation: { id: installationId },
+            repositories_added: [],
+            repositories_removed: [{ full_name: "fixture/knowledge" }],
+          },
+          {
+            env,
+            log: { error: (error: Error) => errors.push(error.message) },
+          } as unknown as Parameters<typeof processGithubWebhookPayload>[2],
+          { deliveryId: `delivery-${f.id}` },
+        )
+      await deliver()
+      await deliver()
+
+      const { rows } = await getSystemDb().execute<{ org: string }>(sql`
+        select input->>'orgId' as org
+        from openworkflow.workflow_runs
+        where workflow_name = 'workspace-tip-check'
+          and input->>'orgId' in (${f.org.id}, ${second.id})
+          and idempotency_key like 'workspace-tip-check-access:%'
+        order by 1
+      `)
+      expect(rows.map((row) => row.org)).toEqual([...orgIds].sort())
+      expect(errors).toEqual([])
+    })
   },
 )

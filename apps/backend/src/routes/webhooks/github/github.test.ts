@@ -709,6 +709,7 @@ describe("POST /api/v1/webhook/github/:connectionId", () => {
     runWorkflowMock.mockResolvedValue({ workflowRun: { id: "wr_1" } })
     enqueueIngestionMock.mockResolvedValue(undefined)
     listInstallationsMock.mockReset()
+    listInstallationsMock.mockResolvedValue([])
     findRepoMock.mockReset()
     getRowByConMock.mockReset()
     registerInstallMock.mockReset()

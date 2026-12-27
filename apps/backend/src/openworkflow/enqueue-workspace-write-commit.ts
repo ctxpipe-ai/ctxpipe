@@ -117,13 +117,16 @@ async function storeProbedWriteStatus(input: {
         probe,
       })
       const stored = await withOrgDbContext(input.orgId, () =>
-        persistWriteStatus(workspace, write, input.orgId),
+        write
+          ? persistWriteStatus(workspace, write, input.orgId)
+          : Promise.resolve(true),
       )
-      // The format gate is on top of the stored probe result.
+      // The format gate is on top of the probe result. Without an answer from
+      // GitHub, the job pauses, also when the stored status is writable.
       if (stored)
         return {
           writeStatus: withFormatWriteGate({
-            ...write,
+            ...probe,
             formatVersion: workspace.formatVersion,
           }).writeStatus,
           desiredSha: workspace.desiredSha,

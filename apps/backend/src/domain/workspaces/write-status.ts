@@ -15,9 +15,9 @@ export const WRITE_STATUS_REASONS = {
   githubNotConnected:
     "GitHub is not connected for this organization. An owner or admin must install the GitHub App and add this repository to the installation.",
   notInInstallation:
-    "This repository is not in the GitHub App installation. An installation owner or admin must add it, then refresh.",
+    "The GitHub App has no access to this repository. An owner of the GitHub account can give access.",
   contentsWriteDenied:
-    "The GitHub App cannot write to this repository. Grant Contents: write so ctxpipe can push a conversation branch.",
+    "The GitHub App cannot write to this repository. An owner of the GitHub account can approve the permission Contents: Read and write.",
   protectedBranch:
     "The default branch is protected. Jobs cannot push it; conversation chat can still push a session branch and open a pull request.",
   /** The format file names a newer format than this code (`workspace-format.ts`). */
@@ -26,10 +26,40 @@ export const WRITE_STATUS_REASONS = {
   /** The format file is not valid (`workspace-format.ts`). */
   formatInvalid:
     "The file .ctxpipe/workspace.yaml is not valid. ctxpipe can read this Workspace, but it cannot write to it until the file is repaired.",
-  /** Kept with `unknown`: GitHub failed or limited the probe, so the UI stops its poll. */
+  /** Kept with `unknown`: GitHub failed or limited the probe, and no earlier answer is known. */
   checkFailed:
-    "ctxpipe could not check write access because GitHub returned an error or a rate limit. Check again later.",
+    "ctxpipe could not check write access because GitHub returned an error or a rate limit. ctxpipe checks again automatically.",
 } as const
+
+/** The step that ends a Workspace state that blocks writes. */
+export const WRITE_ACCESS_FIXES = [
+  /** Give the GitHub App access, on GitHub. */
+  "github_access",
+  "select_repository",
+  /** Repair `.ctxpipe/workspace.yaml` in the repository. */
+  "format_file",
+  "check_again",
+] as const
+
+type WriteAccessFix = (typeof WRITE_ACCESS_FIXES)[number]
+
+/** The fix for a stored reason, or null when no step of a user ends the state. */
+export function writeAccessFix(reason: string | null): WriteAccessFix | null {
+  switch (reason) {
+    case WRITE_STATUS_REASONS.notInInstallation:
+    case WRITE_STATUS_REASONS.contentsWriteDenied:
+      return "github_access"
+    case WRITE_STATUS_REASONS.nonGithubHost:
+    case WRITE_STATUS_REASONS.githubNotConnected:
+      return "select_repository"
+    case WRITE_STATUS_REASONS.formatInvalid:
+      return "format_file"
+    case WRITE_STATUS_REASONS.checkFailed:
+      return "check_again"
+    default:
+      return null
+  }
+}
 
 export type WorkspaceWriteProbe = {
   writeStatus: WorkspaceWriteStatus
@@ -104,6 +134,22 @@ function isGithubRateLimitError(error: {
 }
 
 /**
+ * GitHub refuses a token (422) for a repository that the installation does
+ * not have, and any token (403) for a suspended installation.
+ */
+function isNoGithubAccessError(error: {
+  status?: number
+  message?: string
+}): boolean {
+  const message = (error.message ?? "").toLowerCase()
+  return (
+    error.status === 404 ||
+    (error.status === 422 && !message.includes("permissions requested")) ||
+    (error.status === 403 && message.includes("suspended"))
+  )
+}
+
+/**
  * Maps a live GitHub error to Workspace writeStatus.
  * Protected default is not read-only: the App can still push a session branch.
  * Other errors (5xx, rate limit, network) keep `unknown` with the
@@ -113,7 +159,7 @@ export function writeStatusFromGithubProbeError(error: {
   status?: number
   message?: string
 }): WorkspaceWriteProbe {
-  if (error.status === 404) {
+  if (isNoGithubAccessError(error)) {
     return {
       writeStatus: WORKSPACE_WRITE_STATUSES.read_only,
       readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
@@ -122,7 +168,10 @@ export function writeStatusFromGithubProbeError(error: {
   if (isProtectedDefaultBranchGithubError(error)) {
     return writableWorkspaceWriteProbe()
   }
-  if (error.status === 403 && !isGithubRateLimitError(error)) {
+  if (
+    error.status === 422 ||
+    (error.status === 403 && !isGithubRateLimitError(error))
+  ) {
     return {
       writeStatus: WORKSPACE_WRITE_STATUSES.read_only,
       readOnlyReason: WRITE_STATUS_REASONS.contentsWriteDenied,
@@ -195,40 +244,23 @@ type WorkspaceWriteViewFetcher = (input: {
   repoFullName: string
 }) => Promise<GithubRepoWriteView>
 
-/** Live GitHub permission/default-branch probe. Classification is not enough. */
-/** Persist a live probe without downgrading writable to read_only on a miss. */
+/**
+ * The write access to store after a probe, or null to keep the stored one:
+ * when GitHub does not answer, the last answer stays. An outage is not a
+ * change of access.
+ */
 export function nextPersistedWriteProbe(input: {
   currentStatus: string
   probe: WorkspaceWriteProbe
-}): WorkspaceWriteProbe {
-  if (input.probe.writeStatus === WORKSPACE_WRITE_STATUSES.writable) {
-    return {
-      writeStatus: WORKSPACE_WRITE_STATUSES.writable,
-      readOnlyReason: null,
-    }
-  }
-  if (
-    input.probe.writeStatus === WORKSPACE_WRITE_STATUSES.read_only &&
-    input.probe.readOnlyReason === WRITE_STATUS_REASONS.notInInstallation &&
-    input.currentStatus === WORKSPACE_WRITE_STATUSES.writable
-  ) {
-    return {
-      writeStatus: WORKSPACE_WRITE_STATUSES.unknown,
-      readOnlyReason: null,
-    }
-  }
-  if (input.probe.writeStatus === WORKSPACE_WRITE_STATUSES.read_only) {
-    return {
-      writeStatus: WORKSPACE_WRITE_STATUSES.read_only,
-      readOnlyReason: input.probe.readOnlyReason,
-    }
-  }
-  return {
-    writeStatus: WORKSPACE_WRITE_STATUSES.unknown,
-    readOnlyReason: input.probe.readOnlyReason,
-  }
+}): WorkspaceWriteProbe | null {
+  const { currentStatus, probe } = input
+  return probe.readOnlyReason === WRITE_STATUS_REASONS.checkFailed &&
+    currentStatus !== WORKSPACE_WRITE_STATUSES.unknown
+    ? null
+    : probe
 }
 
+/** Live GitHub permission/default-branch probe. Classification is not enough. */
 export async function probeWorkspaceWriteAccess(input: {
   workspaceRepositoryUrl: string
   githubConnectionId: string | null | undefined

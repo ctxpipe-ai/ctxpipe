@@ -20,6 +20,7 @@ import {
 import { findRepositoryByGithubInstallation } from "../../../models/repositories.js"
 import { startLostAccessRebuilds } from "../../../openworkflow/enqueue-codesearch-rebuild.js"
 import { enqueueRepositoryIngestionWorkflow } from "../../../openworkflow/enqueue-repository-ingestion.js"
+import { enqueueWorkspaceTipCheck } from "../../../openworkflow/enqueue-workspace-tip-check.js"
 import { noteResolvedWebhookConnections } from "../attribution.js"
 import { maybeEnqueueConfluenceSyncOnConfigPush } from "./github-confluence-push.js"
 import {
@@ -431,6 +432,33 @@ async function processInstallationRepositoriesEvent(
   )
 }
 
+/**
+ * An installation event can change the access of each org on the
+ * installation: one org can remove a repository that another org uses. Check
+ * the access of all of them now, so that no Workspace waits for the hourly
+ * check. A redelivery queues no second check.
+ */
+async function enqueueAccessTipChecks(
+  payload: unknown,
+  ctx: GithubWebhookContext,
+  opts: ProcessGithubWebhookOpts | undefined,
+) {
+  const parsed = z
+    .object({ installation: z.object({ id: z.number() }) })
+    .safeParse(payload)
+  if (!parsed.success) return
+  const installations = await listInstallationsByGithubInstallationId(
+    parsed.data.installation.id,
+    opts?.connectionId,
+    ctx.env,
+  )
+  const cause = opts?.deliveryId ?? new Date().toISOString()
+  for (const orgId of new Set(installations.map((row) => row.orgId)))
+    await enqueueWorkspaceTipCheck(orgId, ctx.log, {
+      idempotencyKey: `workspace-tip-check-access:${orgId}:${cause}`,
+    })
+}
+
 export async function processGithubWebhookPayload(
   eventName: string,
   payload: unknown,
@@ -463,6 +491,7 @@ export async function processGithubWebhookPayload(
         githubConnectionId: opts?.connectionId,
         deliveryId: opts?.deliveryId,
       })
+      await enqueueAccessTipChecks(payload, ctx, opts)
       return
     case "installation_repositories":
       await processInstallationRepositoriesEvent(
@@ -471,6 +500,7 @@ export async function processGithubWebhookPayload(
         ctx,
         opts?.deliveryId,
       )
+      await enqueueAccessTipChecks(payload, ctx, opts)
       return
     case "pull_request":
       await maybeEnqueueUpgradeScanForPullRequest({

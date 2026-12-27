@@ -866,13 +866,19 @@ export function isGithubInstallationTokenError(error: unknown): boolean {
   )
 }
 
-/** Read metadata with the same repository-scoped credential used for native Git. */
+/**
+ * Read metadata with a repository-scoped credential of the same scope as native
+ * Git. The token is new: a cached one can be older than an access change.
+ */
 export async function getRepoReadOctokit(
   orgId: string,
   env: Env,
   input: { githubConnectionId?: string; repoFullName: string },
 ) {
-  const token = await getRepoReadCloneToken(orgId, env, input)
+  const token = await getRepoReadCloneToken(orgId, env, {
+    ...input,
+    fresh: true,
+  })
   if (!token) return undefined
   return new Octokit({
     auth: token,

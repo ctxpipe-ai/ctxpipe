@@ -75,23 +75,18 @@ import { scheduleSweepBackstop } from "./conversation-sandbox-sweep.js"
 import { knowledgeProjection } from "./knowledge-projection.js"
 import { workspaceCaseMerge } from "./workspace-case-merge.js"
 
-/** A Workspace in the no-access state reads its remote again after this, or after a retry or a reconnect. */
+/** A Workspace in the no-access state reads its remote again after this, or after a retry, a reconnect, or a write probe that reads the repository. */
 const NO_ACCESS_RETRY_MS = 6 * 60 * 60 * 1000
 
-function inNoAccessBackoff(
-  workspace: {
-    hydrateStatus: string
-    hydrateError: string | null
-    updatedAt: Date
-  },
-  now: Date,
-): boolean {
+function inNoAccessState(workspace: {
+  hydrateStatus: string
+  hydrateError: string | null
+}): boolean {
   return (
     workspace.hydrateStatus === "failed" &&
     Object.values<string | null>(GIT_REMOTE_ACCESS_MESSAGES).includes(
       workspace.hydrateError,
-    ) &&
-    now.getTime() - workspace.updatedAt.getTime() < NO_ACCESS_RETRY_MS
+    )
   )
 }
 
@@ -135,6 +130,8 @@ export const workspaceTipCheck = defineWorkflow(
       )
       const quietLog = { error: () => undefined }
       const writeStatusById = new Map<string, string>()
+      /** The Workspaces whose repository GitHub gave in this check. */
+      const readable = new Set<string>()
       const writeCommitsToEnqueue: EnqueueWorkspaceWriteCommitInput[] = []
       /** The Workspaces whose stored write access changed, as `id:status`. */
       const writeAccessChanges: string[] = []
@@ -149,6 +146,7 @@ export const workspaceTipCheck = defineWorkflow(
               env,
             }),
         })
+        if (probe.defaultBranch !== null) readable.add(workspace.id)
         const write = nextPersistedWriteProbe({
           currentStatus: workspace.writeStatus,
           probe,
@@ -157,6 +155,7 @@ export const workspaceTipCheck = defineWorkflow(
           // An upgrade run that stopped without its result shows as
           // `failed`. The upgrades read writes nothing, so this check does it.
           await failStoppedUpgradeRun(workspace.id)
+          if (!write) return []
           if (!(await persistWriteStatus(workspace, write, input.orgId)))
             return []
           // The scan reads the stored status to block or open the upgrades,
@@ -235,7 +234,13 @@ export const workspaceTipCheck = defineWorkflow(
         })
       }
       for (const workspace of workspaces) {
-        if (inNoAccessBackoff(workspace, startedAt)) {
+        // GitHub gave the repository in this check, so access is back.
+        if (
+          inNoAccessState(workspace) &&
+          !readable.has(workspace.id) &&
+          startedAt.getTime() - workspace.updatedAt.getTime() <
+            NO_ACCESS_RETRY_MS
+        ) {
           noAccess.add(workspace.id)
           continue
         }
@@ -288,6 +293,9 @@ export const workspaceTipCheck = defineWorkflow(
           desired &&
           !unfinishedHydrates.has(`${workspace.id}:${desired.sha}`) &&
           (servedSha(projection, desired) !== desired.sha ||
+            // The remote answered above, so access is back. Only a hydrate
+            // clears the no-access error, also when the tip did not move.
+            inNoAccessState(workspace) ||
             shouldEnqueueCronHydrate({
               projection,
               retry: {

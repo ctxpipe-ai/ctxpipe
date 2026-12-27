@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { workspaces, workspaceWriteJobs } from "../../db/schema/workspaces.js"
 import { WRITE_STATUS_REASONS } from "../../domain/workspaces/write-status.js"
+import { invalidateGithubAppCacheForConnection } from "../../models/github-installation.js"
 import { GIT_REMOTE_ACCESS_MESSAGES } from "../../services/git/clone-tree.js"
 import {
   type NativeHydrationFixture,
@@ -164,8 +165,80 @@ it(
         )
         expect(row).toEqual({
           writeStatus: "read_only",
-          readOnlyReason:
-            "This repository is not in the GitHub App installation. An installation owner or admin must add it, then refresh.",
+          readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+        })
+      },
+    )
+  },
+)
+
+it(
+  "cron names lost access when GitHub refuses the token, then clears it and loads the files again in the same hour",
+  { timeout: 90_000 },
+  async () => {
+    await withNativeHydrationFixture(
+      { github: true, githubWriteView: "writable", writeStatus: "writable" },
+      async (f) => {
+        await f.publish()
+        let covered = false
+        f.server.use(
+          http.post(
+            "https://api.github.com/app/installations/123456789/access_tokens",
+            () =>
+              covered
+                ? undefined
+                : HttpResponse.json(
+                    {
+                      message:
+                        "There is at least one repository that does not exist or is not accessible to the parent installation.",
+                    },
+                    { status: 422 },
+                  ),
+          ),
+        )
+        const access = async () => {
+          const [row] = await withOrgDbContext(f.org.id, (db) =>
+            db
+              .select({
+                writeStatus: workspaces.writeStatus,
+                readOnlyReason: workspaces.readOnlyReason,
+                hydrateStatus: workspaces.hydrateStatus,
+                hydrateError: workspaces.hydrateError,
+              })
+              .from(workspaces)
+              .where(eq(workspaces.id, f.workspaceId)),
+          )
+          return row
+        }
+        const hour = "2026-01-01T10"
+
+        // GitHub refuses the old read token too. The fixture remote does not
+        // check tokens, so drop the cached one.
+        invalidateGithubAppCacheForConnection(f.connectionId)
+        await runTipCheck(f, hour)
+        expect(await access()).toEqual({
+          writeStatus: "read_only",
+          readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+          hydrateStatus: "failed",
+          hydrateError: GIT_REMOTE_ACCESS_MESSAGES.denied,
+        })
+
+        covered = true
+        await runTipCheck(f, hour)
+        // The tip did not move, and the check still loads the files again.
+        // The fixture worker does not run queued jobs, so run the job here.
+        expect(await tipHydrateRuns(f, f.sha)).toHaveLength(1)
+        const hydrate = await f.runner.runWorkflow(workspaceHydrate.spec, {
+          orgId: f.org.id,
+          workspaceId: f.workspaceId,
+          revision: await f.resolveRevision(true),
+        })
+        await hydrate.result({ timeoutMs: 30_000 })
+        expect(await access()).toEqual({
+          writeStatus: "writable",
+          readOnlyReason: null,
+          hydrateStatus: "ready",
+          hydrateError: null,
         })
       },
     )
@@ -566,12 +639,63 @@ describe("cron write probe on a GitHub error", () => {
               .from(workspaces)
               .where(eq(workspaces.id, f.workspaceId)),
           )
-          // A definite state: the UI stops its poll and shows the reason.
+          // No answer of GitHub is known yet, so the Workspace shows the reason.
           expect(row).toEqual({
             writeStatus: "unknown",
             readOnlyReason: WRITE_STATUS_REASONS.checkFailed,
           })
           if (requests !== undefined) expect(githubRequests).toBe(requests)
+        },
+      )
+    },
+  )
+
+  it(
+    "keeps the last known access, and holds a paused write job until GitHub answers",
+    { timeout: 60_000 },
+    async () => {
+      await withNativeHydrationFixture(
+        { github: true, githubWriteView: "writable", writeStatus: "writable" },
+        async (f) => {
+          await f.publish()
+          const jobId = `wjob_${f.id}`
+          await withOrgDbContext(f.org.id, (db) =>
+            db.insert(workspaceWriteJobs).values({
+              id: jobId,
+              orgId: f.org.id,
+              workspaceId: f.workspaceId,
+              kind: "claims_upgrade",
+              generation: 1,
+              desiredSha: f.sha,
+              status: "paused",
+              payload: { jobWorkspaceUrl: f.workspaceUrl },
+            }),
+          )
+          f.server.use(
+            http.get("https://api.github.com/repos/fixture/:repo", () =>
+              HttpResponse.json({ message: "Server Error" }, { status: 502 }),
+            ),
+          )
+          await runTipCheck(f)
+          const [row] = await withOrgDbContext(f.org.id, (db) =>
+            db
+              .select({
+                writeStatus: workspaces.writeStatus,
+                readOnlyReason: workspaces.readOnlyReason,
+                jobStatus: workspaceWriteJobs.status,
+              })
+              .from(workspaces)
+              .innerJoin(
+                workspaceWriteJobs,
+                eq(workspaceWriteJobs.workspaceId, workspaces.id),
+              )
+              .where(eq(workspaceWriteJobs.id, jobId)),
+          )
+          expect(row).toEqual({
+            writeStatus: "writable",
+            readOnlyReason: null,
+            jobStatus: "paused",
+          })
         },
       )
     },

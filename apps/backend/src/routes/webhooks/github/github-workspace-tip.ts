@@ -74,7 +74,9 @@ export async function getGithubRepoWriteView(input: {
     repoFullName: input.repoFullName,
   })
   if (!octokit) {
-    throw new Error("GitHub installation not found")
+    throw Object.assign(new Error("GitHub installation not found"), {
+      status: 404,
+    })
   }
   const [owner, repo] = input.repoFullName.split("/")
   if (!owner || !repo) {

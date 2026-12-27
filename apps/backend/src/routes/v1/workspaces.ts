@@ -18,6 +18,8 @@ import { withDestroyedWorkspaceSandboxes } from "../../domain/workspaces/workspa
 import {
   githubRepoFullNameFromWorkspaceUrl,
   WORKSPACE_WRITE_STATUSES,
+  WRITE_ACCESS_FIXES,
+  writeAccessFix,
 } from "../../domain/workspaces/write-status.js"
 import { readyKnowledgeHeads } from "../../models/knowledge-state.js"
 import { isRepositoryLostAccess } from "../../models/repositories.js"
@@ -96,6 +98,10 @@ const WorkspaceSchema = z
     hydrateStatus: z.string(),
     hydrateError: z.string().nullable(),
     readOnlyReason: z.string().nullable(),
+    writeAccessFix: z.enum(WRITE_ACCESS_FIXES).nullable().openapi({
+      description:
+        "The step that ends the state in `readOnlyReason`. `github_access`: give the GitHub App access on GitHub. `select_repository`: select the repository of the Workspace again. `format_file`: repair `.ctxpipe/workspace.yaml`. `check_again`: GitHub did not answer, and ctxpipe checks again. `null` when no step is necessary or a user cannot end the state.",
+    }),
     mostRecentConversationId: z.string().nullable().optional(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
@@ -217,6 +223,7 @@ function serializeWorkspace(row: {
     hydrateStatus: row.hydrateStatus,
     hydrateError: row.hydrateError ?? null,
     readOnlyReason: row.readOnlyReason,
+    writeAccessFix: writeAccessFix(row.readOnlyReason),
     mostRecentConversationId: row.mostRecentConversationId ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -476,17 +483,15 @@ export const workspaceRoutes = new OpenAPIHono<AppEnv>()
     const orgId = c.get("orgId")
     if (
       orgId &&
-      (workspace.writeStatus === WORKSPACE_WRITE_STATUSES.read_only ||
-        (workspace.writeStatus === WORKSPACE_WRITE_STATUSES.unknown &&
-          !workspace.readOnlyReason) ||
+      (workspace.writeStatus !== WORKSPACE_WRITE_STATUSES.writable ||
         (await listWorkspaceUpgradeRows(workspace.id)).some(
           (row) => row.status === UPGRADE_STATUSES.pr_open,
         ))
     ) {
-      // A read-only Workspace needs a new probe after an admin fix ("Then
-      // refresh"). The UI also polls this route while a check runs. Any caller
-      // can reach this route, so queue at most one probe per org each minute.
-      // A failed check (with a reason) waits for an explicit "Check again".
+      // A Workspace that is not writable needs a new probe: a person can fix
+      // the access, and GitHub can answer again. The UI polls this route in
+      // these states. Any caller can reach this route, so queue at most one
+      // probe per org each minute.
       // An open upgrade pull request needs a probe too. A lost webhook leaves
       // a merged upgrade open. The probe finds the new tip and starts the
       // hydrate, and the next scan completes the row.
@@ -686,12 +691,13 @@ export const workspaceRoutes = new OpenAPIHono<AppEnv>()
     const { workspaceSlug } = workspaceSlugParams(c)
     const workspace = await getWorkspaceBySlug(workspaceSlug)
     if (!workspace) return c.json({ error: "Not found" }, 404)
-    // The probe checks every Workspace in the org. Start one each minute.
+    // The probe checks every Workspace in the org. Start one each minute. The
+    // key is not the key of a page load, which can use the same minute first.
     const started = await enqueueWorkspaceTipCheck(
       workspace.orgId,
       c.get("log"),
       {
-        idempotencyKey: `tip-check-on-demand:${workspace.orgId}:${Math.floor(Date.now() / 60_000)}`,
+        idempotencyKey: `tip-check-requested:${workspace.orgId}:${Math.floor(Date.now() / 60_000)}`,
       },
     )
     // Clear the failed state only when a new run will replace it.

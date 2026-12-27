@@ -7,6 +7,7 @@ import {
   inArray,
   isNotNull,
   ne,
+  or,
   type SQL,
   sql,
 } from "drizzle-orm"
@@ -1975,18 +1976,31 @@ export async function persistHydrateRetry(
   })
 }
 
-/** Clear a failed write-access check so the UI shows a new check in progress. */
+/**
+ * Clear a failed write-access check, or access that GitHub refused, so that
+ * the UI shows a new check in progress.
+ */
 export async function persistWriteCheckRetry(
   workspaceId: string,
 ): Promise<WorkspaceRecord | undefined> {
   return orgSql(async () => {
     const [updated] = await getOrgDb()
       .update(workspaces)
-      .set({ readOnlyReason: null, updatedAt: new Date() })
+      .set({
+        writeStatus: "unknown",
+        readOnlyReason: null,
+        updatedAt: new Date(),
+      })
       .where(
         and(
           eq(workspaces.id, workspaceId),
-          eq(workspaces.writeStatus, "unknown"),
+          or(
+            eq(workspaces.writeStatus, "unknown"),
+            inArray(workspaces.readOnlyReason, [
+              WRITE_STATUS_REASONS.notInInstallation,
+              WRITE_STATUS_REASONS.contentsWriteDenied,
+            ]),
+          ),
         ),
       )
       .returning()
