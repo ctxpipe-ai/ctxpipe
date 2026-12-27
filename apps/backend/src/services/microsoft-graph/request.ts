@@ -156,8 +156,9 @@ export class GraphListTooLongError extends Error {
 
 /**
  * Each page of a list, from its first URL. A list that does not come to its
- * end throws: a caller must not take a part of it for all of it. The limits are
- * for the memory of the worker and for a list with no end.
+ * end throws: a caller must not take a part of it for all of it. The limits of
+ * size and time are for the memory of the worker and for a list with no end. A
+ * caller that catches `GraphListTooLongError` has the start of the list.
  */
 export async function* graphPages<
   T extends { "@odata.nextLink"?: string | undefined },
@@ -167,7 +168,7 @@ export async function* graphPages<
   first: string,
 ): AsyncGenerator<T> {
   const seen = new Set<string>()
-  const deadlineAt = Date.now() + 60 * 60 * 1000
+  const deadlineAt = Date.now() + 30 * 60 * 1000
   let bytes = 0
   for (let url: string | undefined = first; url;) {
     if (seen.has(url)) throw new Error("Microsoft Graph repeated a list page")

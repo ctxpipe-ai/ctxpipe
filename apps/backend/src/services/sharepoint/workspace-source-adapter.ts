@@ -8,7 +8,7 @@ import {
   sourceFilesHash,
 } from "../../domain/workspace-sources/source-files-hash.js"
 import {
-  SOURCE_ITEM_MAX_TRIES,
+  lostSourceItems,
   type SourceItem,
   staleSourcePaths,
   syncSourceItems,
@@ -42,7 +42,6 @@ import {
   microsoftApp,
 } from "../microsoft-entra/oauth.js"
 import {
-  GraphListTooLongError,
   type MicrosoftGraph,
   MicrosoftGraphError,
 } from "../microsoft-graph/request.js"
@@ -125,6 +124,8 @@ type Sync = {
   libraries: Map<string, ReturnType<typeof listSharePointLibraries>>
   /** The reads of one page, document or image that failed, for the log. */
   failures: unknown[]
+  /** Set after a list that did not come to its end. The sync deletes nothing. */
+  hasCutList: boolean
   /** Set after a rate limit that stayed for all tries. */
   isRateLimited: boolean
 }
@@ -402,6 +403,23 @@ type ItemResult =
       checkpoint: Omit<SharePointCheckpoint, "files">
     }
 
+/**
+ * What a sync writes when a list is above the limits: the content that fits, a
+ * file that says so, and each file that is there now.
+ */
+const withCutList = (
+  root: string,
+  what: string,
+  read: ContentRead,
+  existing: ExistingSourceFiles,
+) => ({
+  files: [
+    ...read.files.filter((file) => file.path !== `${root}index.md`),
+    sharePointLimitFile(root, what),
+  ],
+  preserve: [...existing.keys()],
+})
+
 /** The site is open, but not this part of it. */
 const refusedPart = ({ site, library }: Item) => ({
   missing: `SharePoint does not let ctxpipe read the ${library ? `library ${library.name}` : "pages"} of the site ${site.name}. Give the connected account access, or remove this part from the source.`,
@@ -419,7 +437,8 @@ async function readPages(
   last: SharePointCheckpoint | undefined,
 ): Promise<ItemResult> {
   const { site, root } = item
-  const pages = await listSharePointPages(sync.graph, site.id)
+  const { pages, isCut } = await listSharePointPages(sync.graph, site.id)
+  if (isCut) sync.hasCutList = true
   if (!pages.length && existing.size)
     return {
       missing: `SharePoint gives no pages of the site ${site.name}. Give the connected account access to them, or remove them from the source.`,
@@ -460,12 +479,12 @@ async function readPages(
     (page) => !isPublished(page) && pathsOf.has(page.id),
   )
   return {
-    files: read.files,
-    preserve: read.preserve,
+    ...(isCut ? withCutList(root, "pages", read, existing) : read),
     checkpoint: {
-      changedSince: pages.map(changedOf).sort().at(-1),
+      // A page that a cut list does not name can have an older change.
+      changedSince: isCut ? since : pages.map(changedOf).sort().at(-1),
       retryIds: [...read.retryIds, ...drafts.map((page) => page.id)],
-      isComplete: read.isComplete,
+      isComplete: read.isComplete && !isCut,
     },
   }
 }
@@ -546,7 +565,7 @@ async function readLibrary(
       files: [],
       preserve: [...existing.keys()],
       checkpoint: {
-        deltaLink: first.deltaLink,
+        deltaLink: first.deltaLink ?? undefined,
         folders: last.folders,
         retryIds: [],
         isComplete: true,
@@ -554,14 +573,18 @@ async function readLibrary(
     }
   const all = await readSharePointDelta(graph, library.id)
   if (!all) throw new Error("Microsoft Graph gave no list of the library")
+  const isCut = !all.deltaLink
+  if (isCut) sync.hasCutList = true
   // Read again, so that it names each change that the full list shows.
   const changes = first && (await changesAfter(last?.deltaLink))
-  const documents = sharePointDocuments(all.items, library.folder?.id)
+  // The items of a cut list whose folders are not in it have no place.
+  const documents =
+    sharePointDocuments(all.items, library.folder?.id) ?? (isCut ? [] : null)
   if (!documents)
     return {
       missing: `The folder ${library.folder?.name} is not in the library ${library.name} of the site ${site.name} any more. Select another folder, or remove the library from the source.`,
     }
-  if (!documents.length && existing.size)
+  if (!documents.length && existing.size && !isCut)
     return {
       missing: `SharePoint gives no files of the library ${library.name} of the site ${site.name}. Give the connected account access to them, or remove the library from the source.`,
     }
@@ -620,14 +643,13 @@ async function readLibrary(
     })),
   })
   return {
-    files: read.files,
-    preserve: read.preserve,
+    ...(isCut ? withCutList(root, "documents", read, existing) : read),
     checkpoint: {
       retryIds: read.retryIds,
-      isComplete: read.isComplete,
+      isComplete: read.isComplete && !isCut,
       folders,
       // The older link: a change between the lists comes again.
-      deltaLink: (first ?? all).deltaLink,
+      deltaLink: (first ?? all).deltaLink ?? undefined,
     },
   }
 }
@@ -647,21 +669,6 @@ async function loadConnection(
 
 const noAccess = (name: string) =>
   `ctxpipe cannot read the SharePoint site ${name}. A SharePoint administrator must grant the site to ctxpipe, and the connected account must be able to open it. Or remove the site from the source.`
-
-/** The parts of a scope that failed in too many sync cycles. */
-const lostContent = (
-  config: Pick<MicrosoftConnection, "sourceSync">,
-  scope: SharePointSourceScope,
-): string[] => [
-  ...new Set(
-    itemsOf([scope]).flatMap(({ key }) => {
-      const failure = config.sourceSync?.failures[key]
-      return failure && failure.tries >= SOURCE_ITEM_MAX_TRIES
-        ? [failure.detail]
-        : []
-    }),
-  ),
-]
 
 /**
  * The SharePoint adapter of the Workspace sources sync (ADR-090). It writes
@@ -692,6 +699,7 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
       sites: new Map(),
       libraries: new Map(),
       failures: [],
+      hasCutList: false,
       isRateLimited: false,
     }
     const saved = connection.sharePointCheckpoints ?? {}
@@ -706,7 +714,6 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
         ),
       ]),
     )
-    let hasFailedRead = false
     const { unreachable: _unreachable, ...result } = await syncSourceItems({
       provider: "sharepoint",
       orgId,
@@ -744,13 +751,9 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
           return read
         } catch (error) {
           if (isRefusal(error)) return refusedPart(item)
-          hasFailedRead = true
+          sync.hasCutList = true
           sync.isRateLimited ||=
             error instanceof MicrosoftGraphError && error.isRateLimit
-          if (error instanceof GraphListTooLongError)
-            return {
-              missing: `The ${library ? `library ${library.name}` : "list of pages"} of the site ${site.name} is larger than ctxpipe can list. Remove it from the source, or put the content to share in a smaller library.`,
-            }
           throw error
         }
       },
@@ -777,7 +780,7 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
     // One lost site must not stop the sync of the others, so the source stays
     // `ok`, and `syncStatus` shows the problem.
     // A sync with a list that did not come to its end deletes nothing.
-    return hasFailedRead ? { ...result, deletePaths: [] } : result
+    return sync.hasCutList ? { ...result, deletePaths: [] } : result
   },
   async checkAccess({ orgId, connectionId, scope, env }) {
     const connection = await loadConnection(orgId, connectionId, env)
@@ -803,7 +806,10 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
     } catch (error) {
       if (error instanceof MicrosoftRevokedError) return RECONNECT_DETAIL
       // During an outage, a failure that the sync recorded still shows.
-      const detail = lostContent(connection, scope).join(" ")
+      const detail = lostSourceItems(
+        connection.sourceSync,
+        itemsOf([scope]),
+      ).join(" ")
       return detail ? { okDetail: detail } : null
     }
   },
@@ -817,7 +823,7 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
     const detail =
       config.status === "revoked"
         ? RECONNECT_DETAIL
-        : lostContent(config, scope).join(" ")
+        : lostSourceItems(config.sourceSync, itemsOf([scope])).join(" ")
     return detail ? { status: "out_of_access" as const, detail } : null
   },
 }

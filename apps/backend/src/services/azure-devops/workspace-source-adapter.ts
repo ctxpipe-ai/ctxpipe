@@ -7,7 +7,7 @@ import {
   sourceFilesHash,
 } from "../../domain/workspace-sources/source-files-hash.js"
 import {
-  SOURCE_ITEM_MAX_TRIES,
+  lostSourceItems,
   type SourceItem,
   staleSourcePaths,
   syncSourceItems,
@@ -411,21 +411,6 @@ async function loadConnection(
 const noAccess = (organization: string, name: string) =>
   `The connected account cannot read the Azure DevOps project ${name} of ${organization}. Give it access, or remove the project from the source.`
 
-/** The items of a scope that failed in too many sync cycles. */
-const lostContent = (
-  config: Pick<MicrosoftConnection, "sourceSync">,
-  scope: AzureDevOpsSourceScope,
-): string[] => [
-  ...new Set(
-    itemsOf([scope]).flatMap(({ key }) => {
-      const failure = config.sourceSync?.failures[key]
-      return failure && failure.tries >= SOURCE_ITEM_MAX_TRIES
-        ? [failure.detail]
-        : []
-    }),
-  ),
-]
-
 /**
  * The Azure DevOps adapter of the Workspace sources sync (ADR-089). It writes
  * the work items and the wiki pages of the selected projects under
@@ -552,7 +537,10 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
     } catch (error) {
       if (error instanceof MicrosoftRevokedError) return RECONNECT_DETAIL
       // During an outage, a failure that the sync recorded still shows.
-      const detail = lostContent(connection, scope).join(" ")
+      const detail = lostSourceItems(
+        connection.sourceSync,
+        itemsOf([scope]),
+      ).join(" ")
       return detail ? { okDetail: detail } : null
     }
   },
@@ -566,7 +554,7 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
     const detail =
       config.status === "revoked"
         ? RECONNECT_DETAIL
-        : lostContent(config, scope).join(" ")
+        : lostSourceItems(config.sourceSync, itemsOf([scope])).join(" ")
     return detail ? { status: "out_of_access" as const, detail } : null
   },
 }

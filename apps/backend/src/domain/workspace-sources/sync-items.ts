@@ -29,6 +29,21 @@ export type SourceItem = {
   root: string
 }
 
+/** Why items of a source failed in too many sync cycles, each reason once. */
+export const lostSourceItems = (
+  sourceSync: SourceSyncState | undefined,
+  items: readonly SourceItem[],
+): string[] => [
+  ...new Set(
+    items.flatMap(({ key }) => {
+      const failure = sourceSync?.failures[key]
+      return failure && failure.tries >= SOURCE_ITEM_MAX_TRIES
+        ? [failure.detail]
+        : []
+    }),
+  ),
+]
+
 type SourceItemFiles = {
   files: GitFileChange[]
   /** Paths and prefixes that stay, for example an asset that did not download. */

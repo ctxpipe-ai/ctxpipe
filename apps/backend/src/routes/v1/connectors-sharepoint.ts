@@ -11,7 +11,6 @@ import {
 } from "../../services/microsoft-entra/oauth.js"
 import { MicrosoftGraphError } from "../../services/microsoft-graph/request.js"
 import {
-  findSharePointSite,
   getSharePointSite,
   listSharePointFolders,
   listSharePointLibraries,
@@ -103,7 +102,7 @@ function readProblem(caught: unknown): { error: string; status: 400 | 502 } {
   return caught.isNoAccess
     ? {
         error:
-          "The connected account cannot open this document library. Give it access in SharePoint.",
+          "The connected account cannot open the document libraries. Give it access in SharePoint.",
         status: 400,
       }
     : {
@@ -127,9 +126,10 @@ export const sharePointConnectorRoutes = microsoftConnectorRoutes(
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
     const env = c.var.env
     const { connectionId, site: wanted } = c.req.valid("query")
-    const siteId = sharePointSiteIdSchema.safeParse(wanted).data
-    const address = siteId ? null : parseSharePointSiteUrl(wanted)
-    if (!siteId && !address)
+    const address =
+      sharePointSiteIdSchema.safeParse(wanted).data ??
+      parseSharePointSiteUrl(wanted)
+    if (!address)
       return c.json(
         {
           error:
@@ -145,9 +145,7 @@ export const sharePointConnectorRoutes = microsoftConnectorRoutes(
     const applicationId = microsoftApp(env)?.clientId ?? ""
     try {
       const graph = sharePointGraph(connection, env, { isInteractive: true })
-      const site = address
-        ? await findSharePointSite(graph, address)
-        : await getSharePointSite(graph, siteId ?? "")
+      const site = await getSharePointSite(graph, address)
       if (!site) return c.json({ applicationId, site: null }, 200)
       const libraries = await listSharePointLibraries(graph, site.id)
       return c.json(
@@ -162,8 +160,6 @@ export const sharePointConnectorRoutes = microsoftConnectorRoutes(
         200,
       )
     } catch (caught) {
-      if (caught instanceof MicrosoftGraphError && caught.isNoAccess)
-        return c.json({ applicationId, site: null }, 200)
       const { error, status } = readProblem(caught)
       return c.json({ error }, status)
     }

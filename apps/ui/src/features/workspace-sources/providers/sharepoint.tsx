@@ -301,7 +301,7 @@ function LibraryRow(props: {
     ...found,
   ]
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <Checkbox
           className="min-w-0"
@@ -339,21 +339,26 @@ function LibraryRow(props: {
         ) : null}
       </div>
       {library && foldersQuery.isError ? (
-        <div className="type-meta flex items-center justify-between gap-4 pl-6.5 text-muted-foreground">
-          <span>
+        <div className="pl-6.5">
+          <InlineAlert
+            variant="error"
+            framed={false}
+            actionsPlacement="end"
+            actions={
+              <Button
+                variant="quiet"
+                size="sm"
+                aria-label={`Load the folders of ${name} again`}
+                isPending={foldersQuery.isFetching}
+                onPress={() => void foldersQuery.refetch()}
+              >
+                Try again
+              </Button>
+            }
+          >
             Could not load the folders.{" "}
             {folder ? `Only ${folder.name} is` : "All folders are"} selected.
-          </span>
-          <Button
-            variant="quiet"
-            size="sm"
-            className="shrink-0"
-            aria-label={`Load the folders of ${name} again`}
-            isPending={foldersQuery.isFetching}
-            onPress={() => void foldersQuery.refetch()}
-          >
-            Try again
-          </Button>
+          </InlineAlert>
         </div>
       ) : null}
     </div>

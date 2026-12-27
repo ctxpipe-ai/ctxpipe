@@ -1,3 +1,4 @@
+import { http } from "msw"
 import { setupServer } from "msw/node"
 import {
   afterAll,
@@ -622,6 +623,52 @@ describe("SharePoint source adapter (Postgres + msw)", () => {
       expect(workspace.paths()).toHaveLength(before.length - 1)
     },
   )
+
+  it("copies the start of a list above the limits, says so, and deletes nothing", async () => {
+    fake.state.pageSize = 2
+    for (const n of [1, 2, 3, 4, 5]) {
+      addPage(n)
+      addFile(n)
+    }
+    const workspace = await setUp("sp-list-limit", both)
+    await workspace.sync()
+    const before = workspace.paths()
+
+    // The second page of each list comes after the time limit.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    let now = Date.now()
+    server.use(
+      http.get(/root\/delta|microsoft\.graph\.sitePage$/, ({ request }) => {
+        if (/[?&]skip=/.test(request.url)) now += 31 * 60 * 1000
+        vi.setSystemTime(now)
+      }),
+    )
+    fake.state.isDeltaExpired = true
+    addPage(1, { changed: "2026-11-08T08:00:00Z", webparts: [] })
+    addFile(1, { bytes: Buffer.from("Changed") })
+    fake.state.pages.delete(pageId(2))
+    const later = await setUp("sp-list-limit-new", onlyDocuments)
+    await later.sync()
+    // The top of the library is the other item of the first page.
+    expect(later.paths()).toEqual([docPath(1), `${DOCS}index.md`])
+
+    now = Date.now()
+    await workspace.sync()
+    expect(workspace.paths()).toEqual(
+      [...before, `${PAGES}index.md`, `${DOCS}index.md`].sort(),
+    )
+    expect(workspace.text(pagePath(1))).toContain("has no text")
+    expect(workspace.text(`${PAGES}index.md`)).toContain("Not all pages")
+
+    // With the whole list, the sync is as before.
+    vi.useRealTimers()
+    server.resetHandlers(...fake.handlers)
+    await workspace.sync()
+    expect(workspace.paths()).toEqual(
+      before.filter((path) => path !== pagePath(2)),
+    )
+    expect(workspace.text(docPath(1))).toContain("Changed")
+  })
 
   it("keeps what it read before a rate limit, and continues in the next sync", async () => {
     for (let n = 1; n <= 30; n += 1) addFile(n)

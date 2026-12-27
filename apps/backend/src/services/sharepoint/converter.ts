@@ -456,5 +456,5 @@ export function sharePointDocumentFile(input: {
 /** Tells where the mirror of very much content stops. */
 export const sharePointLimitFile = (root: string, what: string) => ({
   path: `${root}index.md`,
-  content: `# Not all ${what} are here\n\nThere is more text here than ctxpipe copies. See the older ${what} in SharePoint.\n`,
+  content: `# Not all ${what} are here\n\nThere is more content than ctxpipe copies. See the other ${what} in SharePoint.\n`,
 })

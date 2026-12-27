@@ -19,7 +19,6 @@ import {
 import type { MicrosoftGraph } from "../microsoft-graph/request.js"
 import {
   downloadSharePointFile,
-  findSharePointSite,
   getSharePointPage,
   getSharePointSite,
   listSharePointFolders,
@@ -89,13 +88,13 @@ describe("SharePoint client", () => {
     fake.state.files.set("01SPECS00001", { name: "Specs", isFolder: true })
     fake.state.files.set("01PLAN000001", { name: "Plan.docx" })
 
-    const site = await findSharePointSite(graph(), {
+    const site = await getSharePointSite(graph(), {
       host: "acme.sharepoint.com",
       path: "sites/handbook",
     })
 
     expect(site).toMatchObject({ id: HANDBOOK, displayName: "Handbook" })
-    expect(await listSharePointLibraries(graph(), site.id)).toMatchObject([
+    expect(await listSharePointLibraries(graph(), HANDBOOK)).toMatchObject([
       { id: LIBRARY, name: "Documents" },
     ])
     expect(await listSharePointFolders(graph(), LIBRARY)).toEqual([
@@ -107,13 +106,14 @@ describe("SharePoint client", () => {
     fake.state.sites.clear()
     expect(await getSharePointSite(graph(), HANDBOOK)).toBeNull()
     expect(
-      await messageOf(
-        findSharePointSite(graph(), {
-          host: "acme.sharepoint.com",
-          path: "sites/handbook",
-        }),
-      ),
-    ).toBe("MicrosoftGraphError: The Microsoft Graph request failed (403)")
+      await getSharePointSite(graph(), {
+        host: "acme.sharepoint.com",
+        path: "sites/handbook",
+      }),
+    ).toBeNull()
+    expect(await messageOf(listSharePointLibraries(graph(), HANDBOOK))).toBe(
+      "MicrosoftGraphError: The Microsoft Graph request failed (403)",
+    )
   })
 
   it("reads each page of a list, and gives a web part with a wrong form no text", async () => {
@@ -127,7 +127,10 @@ describe("SharePoint client", () => {
           { data: { serverProcessedContent: { links: "no" } } },
         ],
       })
-    expect(await listSharePointPages(graph(), HANDBOOK)).toHaveLength(2)
+    expect(await listSharePointPages(graph(), HANDBOOK)).toMatchObject({
+      pages: [{ id: PAGE }, {}],
+      isCut: false,
+    })
     const page = await getSharePointPage(graph(), HANDBOOK, PAGE)
     const parts = page?.canvasLayout?.horizontalSections?.[0]?.columns?.[0]
     expect(parts?.webparts).toMatchObject([

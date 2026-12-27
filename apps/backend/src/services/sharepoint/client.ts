@@ -11,6 +11,7 @@ import { withMicrosoftToken } from "../microsoft-entra/access.js"
 import type { MicrosoftProvider } from "../microsoft-entra/oauth.js"
 import {
   downloadGraphFile,
+  GraphListTooLongError,
   graphPages,
   graphUrl,
   type MicrosoftGraph,
@@ -84,33 +85,22 @@ export function parseSharePointSiteUrl(
   }
 }
 
-/** A site by its address. It throws a no-access error without a grant. */
-export function findSharePointSite(
-  graph: MicrosoftGraph,
-  site: { host: string; path: string | null },
-): Promise<SharePointSite> {
-  return readGraph(
-    graph,
-    siteSchema,
-    graphUrl(
-      site.path
-        ? ["sites", `${site.host}:`, ...site.path.split("/")]
-        : ["sites", site.host],
-    ),
-  )
-}
-
-/** A site by its id, or null when the app or the person cannot read it. */
+/**
+ * A site by its id or its address, or null when the app or the person cannot
+ * read it.
+ */
 export async function getSharePointSite(
   graph: MicrosoftGraph,
-  id: string,
+  site: string | { host: string; path: string | null },
 ): Promise<SharePointSite | null> {
+  const path =
+    typeof site === "string"
+      ? [sharePointSiteIdSchema.parse(site)]
+      : site.path
+        ? [`${site.host}:`, ...site.path.split("/")]
+        : [site.host]
   try {
-    return await readGraph(
-      graph,
-      siteSchema,
-      graphUrl(["sites", sharePointSiteIdSchema.parse(id)]),
-    )
+    return await readGraph(graph, siteSchema, graphUrl(["sites", ...path]))
   } catch (error) {
     if (error instanceof MicrosoftGraphError && error.isNoAccess) return null
     throw error
@@ -195,14 +185,18 @@ export type SharePointItem = z.infer<typeof driveItemSchema>
 /**
  * The items of a library with the delta query: all of them, or those that
  * changed after `deltaLink`. Null when Microsoft does not accept that link any
- * more, and all items must be read again
- * (https://learn.microsoft.com/en-us/graph/api/driveitem-delta).
+ * more, or when too much changed, and all items must be read again
+ * (https://learn.microsoft.com/en-us/graph/api/driveitem-delta). A library above
+ * the limits of a list gives its first items and no link.
  */
 export async function readSharePointDelta(
   graph: MicrosoftGraph,
   driveId: string,
   deltaLink?: string,
-): Promise<{ items: Map<string, SharePointItem>; deltaLink: string } | null> {
+): Promise<{
+  items: Map<string, SharePointItem>
+  deltaLink: string | null
+} | null> {
   const items = new Map<string, SharePointItem>()
   let end: string | undefined
   try {
@@ -227,6 +221,8 @@ export async function readSharePointDelta(
       end = page["@odata.deltaLink"]
     }
   } catch (error) {
+    if (error instanceof GraphListTooLongError)
+      return deltaLink ? null : { items, deltaLink: null }
     if (
       deltaLink &&
       error instanceof MicrosoftGraphError &&
@@ -303,27 +299,36 @@ const pageFields = {
 const pageSummarySchema = z.object(pageFields)
 export type SharePointPageSummary = z.infer<typeof pageSummarySchema>
 
-/** The pages of a site. The list has no content. */
+/**
+ * The pages of a site. The list has no content. `isCut` tells that the list is
+ * above the limits, and that only its first pages are here.
+ */
 export async function listSharePointPages(
   graph: MicrosoftGraph,
   siteId: string,
-): Promise<SharePointPageSummary[]> {
+): Promise<{ pages: SharePointPageSummary[]; isCut: boolean }> {
   const pages = new Map<string, SharePointPageSummary>()
-  for await (const page of graphPages(
-    graph,
-    z.object({ value: z.array(pageSummarySchema), ...nextLink }),
-    graphUrl(
-      [
-        "sites",
-        sharePointSiteIdSchema.parse(siteId),
-        "pages",
-        "microsoft.graph.sitePage",
-      ],
-      { $select: Object.keys(pageFields).join(",") },
-    ),
-  ))
-    for (const item of page.value) pages.set(item.id, item)
-  return [...pages.values()]
+  let isCut = false
+  try {
+    for await (const page of graphPages(
+      graph,
+      z.object({ value: z.array(pageSummarySchema), ...nextLink }),
+      graphUrl(
+        [
+          "sites",
+          sharePointSiteIdSchema.parse(siteId),
+          "pages",
+          "microsoft.graph.sitePage",
+        ],
+        { $select: Object.keys(pageFields).join(",") },
+      ),
+    ))
+      for (const item of page.value) pages.set(item.id, item)
+  } catch (error) {
+    if (!(error instanceof GraphListTooLongError)) throw error
+    isCut = true
+  }
+  return { pages: [...pages.values()], isCut }
 }
 
 const pairs = z
