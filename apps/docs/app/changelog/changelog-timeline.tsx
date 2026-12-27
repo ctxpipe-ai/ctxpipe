@@ -37,8 +37,8 @@ function KindSection({
   children?: ReactNode
 }) {
   const kind = kindName ? kinds[kindName] : undefined
-  // A <section> that the rehype step did not make stays as it is.
-  if (!kind) return <section>{children}</section>
+  // The text of an entry outside its kinds.
+  if (!kind) return <div className="prose changelog-text">{children}</div>
   const count = Number(countText)
 
   const heading = (

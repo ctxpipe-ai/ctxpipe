@@ -1849,6 +1849,23 @@ pre {
   border: 1px solid var(--color-fd-border);
 }
 
+#nd-page .changelog-text {
+  max-width: 42rem;
+  font-size: 0.9375rem;
+  line-height: 1.65;
+}
+
+#nd-page .changelog-text > p:first-child {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+#nd-page .changelog-text h2 {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
 .changelog-section {
   padding-top: 1rem;
   border-top: 1px solid var(--color-fd-border);
@@ -1959,7 +1976,7 @@ details[open] > summary .changelog-chevron {
  * changelog also render in the light theme: the title gradient gets dark
  * stops, and inline code uses the light tokens.
  */
-html:not(.dark) .changelog-section-body :not(pre) > code {
+html:not(.dark) .changelog-entry :not(pre) > code {
   background-color: var(--color-fd-muted);
   color: var(--color-fd-foreground);
 }
