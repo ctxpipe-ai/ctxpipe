@@ -17,7 +17,7 @@ export const sentryStoryStatus = (
 ): SentryConnectorStatus => ({
   status: "installed",
   organizationSlug: "acme",
-  webhookUrl: "https://app.example.com/api/v1/webhook/sentry/con_story_sentry",
+  webhookUrl: "https://app.example.com/api/v1/webhook/sentry/con_8s2k4m9x1q7d",
   ...overrides,
 })
 

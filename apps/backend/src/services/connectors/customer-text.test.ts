@@ -700,13 +700,22 @@ describe("credentials", () => {
     ["client.password=SECRET", "client.password=\\[removed\\]"],
     ["Bearer abc123.def-456 failed", "Bearer \\[removed\\] failed"],
     ["bearer abcdefghijklmnopqrst", "bearer \\[removed\\]"],
-    ["Authorization: Basic dXNlcg==", "Authorization: Basic \\[removed\\]"],
+    ["Authorization: Basic dXNlcg==", "Authorization: \\[removed\\]"],
+    ["Authorization: ApiKey abc123", "Authorization: \\[removed\\]"],
     [
-      '{"authorization": "Token abc"}',
-      '{"authorization": "Token \\[removed\\]"}',
+      'Authorization: Digest username="jo", response="abc"',
+      "Authorization: \\[removed\\]",
     ],
+    ["Cookie: sid=abc; theme=dark", "Cookie: \\[removed\\]"],
+    [
+      '{"authorization": "Token abc", "a": 1}',
+      '{"authorization": "\\[removed\\]", "a": 1}',
+    ],
+    ["X-API-Key: fixture-value failed", "X-API-Key: \\[removed\\] failed"],
+    ['{"api_key":"fixture value"}', '{"api_key":"\\[removed\\]"}'],
     ["The bearer token is missing", "The bearer token is missing"],
-    ["Authorization: denied", "Authorization: denied"],
+    ["Unexpected token: punc", "Unexpected token: punc"],
+    ["The authorization failed", "The authorization failed"],
   ])("removes a credential outside a URL: %s", (text, kept) => {
     expect(body(text)).toBe(kept)
   })

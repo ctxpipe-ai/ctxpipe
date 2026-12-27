@@ -213,6 +213,19 @@ describe("listSentryIssues", () => {
     expect(requests).toHaveLength(7)
   })
 
+  it("throws when the pages do not end and hold few issues", async () => {
+    server.use(
+      http.get(issuesUrl, ({ request }) => {
+        requests.push(new URL(request.url))
+        return HttpResponse.json([issue(1)], {
+          headers: link(`0:${requests.length}00:0`, true),
+        })
+      }),
+    )
+    await expect(read()).rejects.toThrow("too many pages")
+    expect(requests).toHaveLength(50)
+  })
+
   it("throws when Sentry gives the same cursor again: a missing issue is a delete", async () => {
     server.use(
       http.get(issuesUrl, ({ request }) => {
@@ -443,7 +456,7 @@ describe("verifySentryAccess", () => {
     )
     expect(await verify()).toMatchObject({
       ok: false,
-      error: expect.stringContaining('organization "acme"'),
+      error: expect.stringContaining("Check the organization slug"),
     })
   })
 })

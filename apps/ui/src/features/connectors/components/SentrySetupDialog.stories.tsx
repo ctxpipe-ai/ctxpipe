@@ -22,7 +22,7 @@ import type { SentrySetupStep } from "../sentry-setup-model"
 import { SentrySetupDialog } from "./SentrySetupDialog"
 
 const orgSlug = "acme"
-const connectionId = "con_story_sentry"
+const connectionId = "con_8s2k4m9x1q7d"
 
 /** The dialog with its connection id in state, as the Connectors page holds it. */
 function Dialog(props: { connectionId?: string; openAt?: SentrySetupStep }) {
@@ -115,7 +115,7 @@ export const ConnectWithCredentials = meta.story({
     )
     await expect(
       body.getByText(
-        "https://app.example.com/api/v1/webhook/sentry/con_story_sentry",
+        "https://app.example.com/api/v1/webhook/sentry/con_8s2k4m9x1q7d",
       ),
     ).toBeVisible()
     await expect(calls).toEqual([

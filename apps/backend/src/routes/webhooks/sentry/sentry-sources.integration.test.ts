@@ -3,14 +3,19 @@ import { createHmac } from "node:crypto"
 import { OpenAPIHono } from "@hono/zod-openapi"
 import { sql } from "drizzle-orm"
 import { contextStorage } from "hono/context-storage"
+import { HttpResponse, http } from "msw"
+import { setupServer } from "msw/node"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import type { AppEnv } from "../../../app/env.js"
 import { parseEnv } from "../../../config/env.js"
 import { getSystemDb } from "../../../db/client.js"
 import { connectionDirectory } from "../../../db/schema/connections.js"
+import { syncConnectionSources } from "../../../domain/workspace-sources/sync.js"
 import { encryptConnectionSecret } from "../../../lib/connection-secrets.js"
 import { replaceWorkspaceSourceRows } from "../../../models/workspace-sources.js"
+import { createLogger, withLogger } from "../../../observability/logger.js"
+import { sentrySourceAdapter } from "../../../services/sentry/workspace-source-adapter.js"
 import { createTestLogger } from "../../../test/hono-test-logger.js"
 import { seedSourcesOrg } from "../../../test/workspace-sources-fixture.js"
 
@@ -215,6 +220,89 @@ describe("Sentry webhook routes to Workspace sources (Postgres)", () => {
     const response = await post({ path: `/api/v1/webhook/sentry/${revoked}` })
     expect(response.status).toBe(200)
     expect(await sourceRuns()).toEqual([])
+  })
+
+  it("reads and writes nothing of a project that is not selected", async () => {
+    const connection = await seed.addConnection("sentry", {
+      organizationSlug: "acme",
+      apiHost: "us.sentry.io",
+      apiTokenEnc: encryptConnectionSecret("fixture-api-token", env),
+      clientSecretEnc: encryptConnectionSecret(clientSecret, env),
+      status: "installed",
+    })
+    await getSystemDb().insert(connectionDirectory).values({
+      connectionId: connection,
+      orgId: seed.orgId,
+      type: "sentry",
+    })
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId: await seed.addWorkspace("sn-other"),
+      revision: "e".repeat(40),
+      rows: [
+        {
+          sourceKey: "errors",
+          provider: "sentry",
+          connectionId: connection,
+          scope: { projects: ["web-app"] },
+          status: "ok",
+          statusDetail: null,
+        },
+      ],
+    })
+    const event = {
+      ...issueEvent,
+      data: {
+        issue: { id: "77", project: { id: "202", slug: "not-selected" } },
+      },
+    }
+    const path = `/api/v1/webhook/sentry/${connection}`
+
+    expect((await post({ path, body: event })).status).toBe(200)
+    expect((await post({ path, body: event })).status).toBe(200)
+
+    const runs = await sourceRuns()
+    expect(runs.filter((run) => run.connectionId === connection)).toHaveLength(
+      1,
+    )
+    // The sync that the event queued.
+    const requests: string[] = []
+    const server = setupServer(
+      http.get("https://us.sentry.io/api/0/*", ({ request }) => {
+        const url = new URL(request.url)
+        requests.push(
+          `${url.pathname}?project=${url.searchParams.get("project")}`,
+        )
+        return url.pathname.endsWith("/issues/")
+          ? HttpResponse.json([])
+          : HttpResponse.json({ id: "101", name: "Web App" })
+      }),
+    )
+    server.listen({ onUnhandledFrame: "error" })
+    const files: string[] = []
+    try {
+      await withLogger(createLogger({ test: "sentry-not-selected" }), () =>
+        syncConnectionSources({
+          orgId: seed.orgId,
+          connectionId: connection,
+          env,
+          adapter: sentrySourceAdapter,
+          write: async (write) => {
+            files.push(...write.files.map((file) => file.path))
+          },
+        }),
+      )
+    } finally {
+      server.close()
+    }
+    expect(requests).toEqual([
+      "/api/0/projects/acme/web-app/?project=null",
+      "/api/0/organizations/acme/issues/?project=101",
+    ])
+    expect(files).toEqual(["sentry/projects/web-app/project.md"])
+    await getSystemDb().execute(
+      sql`delete from openworkflow.workflow_runs where input->>'connectionId' = ${connection}`,
+    )
   })
 
   it("queues one sync at the end of the window for many issue events", async () => {

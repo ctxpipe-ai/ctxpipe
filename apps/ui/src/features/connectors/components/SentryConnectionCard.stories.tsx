@@ -15,7 +15,7 @@ import preview from "../../../../.storybook/preview"
 import { SentryConnectionCard } from "./SentryConnectionCard"
 
 const orgSlug = "acme"
-const connectionId = "con_story_sentry"
+const connectionId = "con_8s2k4m9x1q7d"
 const connection = {
   id: connectionId,
   displayName: "acme",

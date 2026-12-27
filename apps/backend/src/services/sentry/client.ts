@@ -311,7 +311,8 @@ export async function verifySentryAccess(input: {
   if (response.status === 403 || response.status === 404)
     return {
       ok: false,
-      error: `The token cannot read the Sentry organization "${input.organizationSlug}". Check the slug.`,
+      error:
+        "The token cannot read this Sentry organization. Check the organization slug.",
     }
   const organization = await readJson(
     response,
@@ -408,7 +409,7 @@ export async function listSentryIssues(
     }
     return [...issues.values()]
   }
-  const { items } = await readPages({
+  const { items, truncated } = await readPages({
     get: (cursor) =>
       sentryGet({
         ...access,
@@ -430,8 +431,12 @@ export async function listSentryIssues(
     schema: z.array(issueSchema),
     what: "issue list",
     // A page can hold fewer issues than the limit.
-    maxPages: 20,
+    maxPages: 50,
     enough: (all) => distinct(all).length >= maxIssues,
   })
-  return distinct(items).slice(0, maxIssues)
+  const issues = distinct(items)
+  // An issue that is not in the list loses its file, so a partial list fails.
+  if (truncated && issues.length < maxIssues)
+    throw new Error("Sentry gave too many pages with few issues")
+  return issues.slice(0, maxIssues)
 }

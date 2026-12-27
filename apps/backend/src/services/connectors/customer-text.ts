@@ -31,8 +31,8 @@
  *   URL, a URL with no scheme, and a URL inside another URL.
  * - Credential parameters: removed anywhere in the text, not only after
  *   `?`, `&`, or `#` (Plain had the list; Zendesk had none outside URLs).
- * - Authorization: the value after `Bearer`, and after `Authorization:` with a
- *   scheme (`Basic`, `Token`), is removed (CTX-2291).
+ * - Headers and JSON keys: the value of `Authorization` and `Cookie`, of a key
+ *   such as `X-API-Key`, and after `Bearer`, is removed (CTX-2291).
  * - Emails: Unicode local parts and domains. Both converters matched ASCII
  *   only.
  * - Phones: one digit-count rule (Zendesk), which also catches what Plain's
@@ -44,6 +44,8 @@
  * Known costs in normal text:
  * - Any run of 9 to 15 digits becomes `[phone removed]`: an order number, a
  *   Unix time, a SKU, an ISBN, a ZIP+4 code, or a `Ref:` number.
+ * - `Authorization:` and `Cookie:` remove the rest of the line, and
+ *   `password: too short` becomes `password: [removed] short`.
  * - `code=` is a credential name, so `status code=404` becomes
  *   `code=[removed]`.
  * - An `@` in a query reads as the end of a userinfo:
@@ -224,22 +226,38 @@ function withoutCredentialParameters(text: string, to: Output): string {
   )
 }
 
+/** The names of a credential in a header or a JSON key (`X-API-Key: …`). */
+const credentialKey =
+  /[\w.-]*(?:api[-_]?key|(?:access|auth|refresh|session)[-_]?token|(?:client|secret|private)[-_]?(?:secret|key)|password|passwd)/
+    .source
+
 /**
- * Text without the credential of an HTTP authorization: `Authorization: Basic
- * <value>`, and `Bearer <value>` anywhere. After a bare `Bearer`, a value has 16
- * characters or more, or a digit, so "bearer token" stays.
+ * Text without the credentials of HTTP headers and JSON keys: the full value
+ * of `Authorization`, `Cookie` and `Set-Cookie` (to the end of the line, or to
+ * the closing quote of a JSON value), the value of a key such as `X-API-Key`
+ * or `"client_secret"`, and `Bearer <value>` anywhere. After a bare `Bearer`,
+ * a value has 16 characters or more, or a digit, so "bearer token" stays.
  */
-function withoutAuthorization(text: string, to: Output): string {
-  const value = `[^\\s"',;&#${to.stop}]`
-  return text.replace(
-    new RegExp(
-      `(\\bauthorization["']?\\s*[:=]\\s*["']?(?:basic|bearer|digest|token)\\s+)(${value}+)|(\\bbearer\\s+)(${value}{16,}|(?=[^\\s]*\\d)${value}+)`,
-      "gi",
-    ),
-    (_match, header?: string, a?: string, bearer?: string, b?: string) => {
-      const secret = a ?? b ?? ""
-      return `${header ?? bearer}${to.mark("removed")}${escapeAt(secret, secret.length)}`
-    },
+function withoutHeaderCredentials(text: string, to: Output): string {
+  const value = `[^\\s"',;&#${to.stop}]+`
+  const patterns = [
+    `(?<![\\w.-])((?:proxy-)?authorization|(?:set-)?cookie)(["']\\s*[:=]\\s*["'])([^"'\\r\\n${to.stop}]+)`,
+    `(?<![\\w.-])((?:proxy-)?authorization|(?:set-)?cookie)(\\s*:\\s*)([^\\s${to.stop}][^\\r\\n${to.stop}]*)`,
+    `(?<![\\w.-])(${credentialKey})(["']\\s*[:=]\\s*["'])([^"'\\r\\n${to.stop}]+)`,
+    `(?<![\\w.-])(${credentialKey})(["']?\\s*:\\s*)(${value})`,
+    `\\b(bearer)(\\s+)(${value.slice(0, -1)}{16,}|(?=[^\\s]*\\d)${value})`,
+  ]
+  return patterns.reduce(
+    (rest, pattern) =>
+      rest.replace(
+        new RegExp(pattern, "gi"),
+        (match, name: string, separator: string, secret: string) =>
+          // The marker of an earlier pattern stays as it is.
+          secret.startsWith(to.mark("removed"))
+            ? match
+            : `${name}${separator}${to.mark("removed")}${escapeAt(secret, secret.length)}`,
+      ),
+    text,
   )
 }
 
@@ -479,7 +497,7 @@ export type ArticlePolicy = "credential-links" | "queries" | "full"
  * The redaction, in the order that the security rule needs: URLs first, so
  * that a userinfo is not an address; then each userinfo that the URL pass
  * kept (in a URL inside another URL, or with no scheme); then credential
- * parameters outside a URL and authorization values; then addresses and phone
+ * parameters outside a URL and header credentials; then addresses and phone
  * numbers.
  */
 function redacted(text: string, policy: ArticlePolicy, to: Output): string {
@@ -489,7 +507,10 @@ function redacted(text: string, policy: ArticlePolicy, to: Output): string {
       : withoutUrlQueries(text, to),
     to,
   )
-  const safe = withoutAuthorization(withoutCredentialParameters(linked, to), to)
+  const safe = withoutHeaderCredentials(
+    withoutCredentialParameters(linked, to),
+    to,
+  )
   return policy === "full"
     ? withoutPhones(withoutEmails(safe, to.mark), to.mark)
     : safe
