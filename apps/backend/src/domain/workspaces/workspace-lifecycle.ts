@@ -169,7 +169,8 @@ export async function relinkWorkspaceLifecycle(input: {
   if (!updated) {
     return { workspace: null, changed: false }
   }
-  if (changed) await startRelinkedWorkspace(updated, input.log)
+  if (changed)
+    await startRelinkedWorkspace(updated, input.log, { checkTip: true })
   return { workspace: updated, changed }
 }
 
@@ -187,6 +188,8 @@ export async function rebindUnboundWorkspaces(input: {
   log: WorkspaceLog
   /** Check only these `owner/name` repositories (an access change names them). */
   repoFullNames?: string[]
+  /** The caller queues one tip check of the org after this call. */
+  callerChecksTip?: boolean
 }): Promise<void> {
   const logError = (error: unknown) =>
     input.log.error(error instanceof Error ? error : new Error(String(error)))
@@ -218,7 +221,10 @@ export async function rebindUnboundWorkspaces(input: {
           workspace,
           githubConnectionId: input.connectionId,
         })
-        if (updated) await startRelinkedWorkspace(updated, input.log)
+        if (updated)
+          await startRelinkedWorkspace(updated, input.log, {
+            checkTip: !input.callerChecksTip,
+          })
       }
     })
   } catch (error) {
@@ -229,6 +235,7 @@ export async function rebindUnboundWorkspaces(input: {
 async function startRelinkedWorkspace(
   workspace: WorkspaceRecord,
   log: WorkspaceLog,
+  options: { checkTip: boolean },
 ): Promise<void> {
   void destroySandboxesForWorkspace(workspace.id)
   await attachOrgRepository({
@@ -238,10 +245,11 @@ async function startRelinkedWorkspace(
     log,
   })
   // The jobs are queued after the response, so each gets a log of its own.
-  void enqueueWorkspaceTipCheck(
-    workspace.orgId,
-    detachedErrorLog("workspace.tip_check.enqueue"),
-  )
+  if (options.checkTip)
+    void enqueueWorkspaceTipCheck(
+      workspace.orgId,
+      detachedErrorLog("workspace.tip_check.enqueue"),
+    )
   void enqueueWorkspaceHydrate(
     { orgId: workspace.orgId, workspaceId: workspace.id },
     detachedErrorLog("workspace.hydrate.enqueue"),

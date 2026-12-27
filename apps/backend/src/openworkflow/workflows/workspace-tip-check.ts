@@ -287,15 +287,18 @@ export const workspaceTipCheck = defineWorkflow(
         // served SHA, not the tip with `desired_sha`. A hydrate of the same
         // SHA that is not finished blocks a second one. The key names the
         // served SHA, the desired SHA and the UTC hour, so a failed or stale
-        // pair is queued again at most once an hour. A failed index waits
+        // pair is queued again at most once an hour. A Workspace whose access
+        // is back adds the time of its failure, so that a second loss in the
+        // same hour also loads the files again. A failed index waits
         // longer after each check (`failedPhaseRetryDue`).
+        const accessReturned = inNoAccessState(workspace)
         if (
           desired &&
           !unfinishedHydrates.has(`${workspace.id}:${desired.sha}`) &&
           (servedSha(projection, desired) !== desired.sha ||
             // The remote answered above, so access is back. Only a hydrate
             // clears the no-access error, also when the tip did not move.
-            inNoAccessState(workspace) ||
+            accessReturned ||
             shouldEnqueueCronHydrate({
               projection,
               retry: {
@@ -325,7 +328,7 @@ export const workspaceTipCheck = defineWorkflow(
             { error: () => undefined },
             {
               idempotencyKey: (revision) =>
-                `workspace-tip-hydrate:${revision.workspaceId}:${revision.generation}:${revision.defaultBranch}:${servedSha(projection, revision) ?? "none"}:${revision.sha}:${hour}`,
+                `workspace-tip-hydrate:${revision.workspaceId}:${revision.generation}:${revision.defaultBranch}:${servedSha(projection, revision) ?? "none"}:${revision.sha}:${hour}${accessReturned ? `:${workspace.updatedAt.getTime()}` : ""}`,
             },
           )
         }

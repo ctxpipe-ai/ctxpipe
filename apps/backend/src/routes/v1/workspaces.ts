@@ -30,7 +30,6 @@ import {
   listLinkedRepositories,
   listWorkspaces,
   persistHydrateRetry,
-  persistWriteCheckRetry,
   touchLastUsedWorkspace,
   type WorkspaceRecord,
 } from "../../models/workspaces.js"
@@ -38,7 +37,11 @@ import { detachedErrorLog } from "../../observability/logger.js"
 import { startLostAccessRebuilds } from "../../openworkflow/enqueue-codesearch-rebuild.js"
 import { enqueueKnowledgePurge } from "../../openworkflow/enqueue-knowledge-purge.js"
 import { enqueueWorkspaceHydrate } from "../../openworkflow/enqueue-workspace-hydrate.js"
-import { enqueueWorkspaceTipCheck } from "../../openworkflow/enqueue-workspace-tip-check.js"
+import {
+  enqueueRequestedTipCheck,
+  enqueueWorkspaceTipCheck,
+  requestedTipCheckRunning,
+} from "../../openworkflow/enqueue-workspace-tip-check.js"
 import { workspaceActivityRoutes } from "./workspace-activity-routes.js"
 import { workspaceBranchesRoutes } from "./workspace-branches-routes.js"
 import { workspaceFilesRoutes } from "./workspace-files-routes.js"
@@ -228,6 +231,29 @@ function serializeWorkspace(row: {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
+}
+
+/**
+ * While a write check that a person asked for runs, access that the check can
+ * change shows as "checking" (`unknown` with no reason). The row keeps the last
+ * answer, so the cause is there again when GitHub does not answer.
+ */
+async function showRequestedCheck<
+  T extends {
+    orgId: string
+    writeStatus: string
+    readOnlyReason: string | null
+  },
+>(row: T): Promise<T> {
+  const fix = writeAccessFix(row.readOnlyReason)
+  if (fix !== "github_access" && fix !== "check_again") return row
+  return (await requestedTipCheckRunning(row.orgId))
+    ? {
+        ...row,
+        writeStatus: WORKSPACE_WRITE_STATUSES.unknown,
+        readOnlyReason: null,
+      }
+    : row
 }
 
 const listWorkspacesRoute = createRoute({
@@ -506,7 +532,7 @@ export const workspaceRoutes = new OpenAPIHono<AppEnv>()
     const linked = await listLinkedRepositories(workspace.id)
     return c.json(
       {
-        ...serializeWorkspace(workspace),
+        ...serializeWorkspace(await showRequestedCheck(workspace)),
         linkedRepositories: linked.map((row) => ({
           ...row,
           createdAt: row.createdAt.toISOString(),
@@ -691,20 +717,9 @@ export const workspaceRoutes = new OpenAPIHono<AppEnv>()
     const { workspaceSlug } = workspaceSlugParams(c)
     const workspace = await getWorkspaceBySlug(workspaceSlug)
     if (!workspace) return c.json({ error: "Not found" }, 404)
-    // The probe checks every Workspace in the org. Start one each minute. The
-    // key is not the key of a page load, which can use the same minute first.
-    const started = await enqueueWorkspaceTipCheck(
-      workspace.orgId,
-      c.get("log"),
-      {
-        idempotencyKey: `tip-check-requested:${workspace.orgId}:${Math.floor(Date.now() / 60_000)}`,
-      },
-    )
-    // Clear the failed state only when a new run will replace it.
-    const current = started
-      ? ((await persistWriteCheckRetry(workspace.id)) ?? workspace)
-      : workspace
-    return c.json(serializeWorkspace(current), 200)
+    // The probe checks every Workspace in the org.
+    await enqueueRequestedTipCheck(workspace.orgId, c.get("log"))
+    return c.json(serializeWorkspace(await showRequestedCheck(workspace)), 200)
   })
   .route("/", workspaceActivityRoutes)
   .route("/", workspaceBranchesRoutes)

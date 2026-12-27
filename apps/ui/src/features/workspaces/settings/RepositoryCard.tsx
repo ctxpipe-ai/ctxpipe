@@ -20,7 +20,7 @@ import {
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
 
-import { writeAccessCanReturn, writeCheckInFlight } from "../projection"
+import { writeCheckInFlight } from "../projection"
 import { updateWorkspace, workspaceKeys } from "../queries"
 import { normalizeRootFolder, rootFolderError } from "../rootFolder"
 import type { WorkspaceDetail } from "../types"
@@ -29,7 +29,7 @@ import {
   WorkspaceRepositoryPicker,
 } from "../WorkspaceRepositoryPicker"
 import { WorkspaceRootFolderField } from "../WorkspaceRootFolderField"
-import { WriteAccessFix } from "../WriteAccessFix"
+import { WriteAccessFix, WriteAccessReason } from "../WriteAccessFix"
 import { useWriteCheckStall } from "../writeCheckStall"
 import { writeStatusLabel } from "../writeStatusLabel"
 import { SettingsCard } from "./SettingsCard"
@@ -184,7 +184,7 @@ export function RepositoryCard(props: {
 
         <WriteAccessLine
           access={access}
-          updatesItself={writeAccessCanReturn(workspace)}
+          reason={<WriteAccessReason workspace={workspace} />}
           fix={
             access.needsYou || access.stalled ? (
               <WriteAccessFix
@@ -256,8 +256,8 @@ export function RepositoryCard(props: {
  */
 function WriteAccessLine(props: {
   access: ReturnType<typeof useWriteAccess>
-  /** The page shows the fix by itself after the user makes it outside. */
-  updatesItself: boolean
+  /** The cause of a problem. */
+  reason: ReactNode
   fix: ReactNode
 }) {
   const { access, fix } = props
@@ -278,10 +278,6 @@ function WriteAccessLine(props: {
       : access.tone === "pending"
         ? "ctxpipe checks write access now."
         : access.description
-  const readOnlyNote =
-    access.tone === "read_only" && props.updatesItself
-      ? " This page updates after the fix."
-      : null
   if (problem) {
     // The amber edge of the card is the one warning signal of the block, so
     // the problem has no second frame: the icon, the text and the fix.
@@ -294,8 +290,7 @@ function WriteAccessLine(props: {
         actionsPlacement="end"
       >
         <span className="sr-only">Write access: </span>
-        {text}
-        {readOnlyNote}
+        {props.reason}
       </InlineAlert>
     )
   }

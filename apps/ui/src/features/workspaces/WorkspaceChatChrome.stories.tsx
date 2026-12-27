@@ -39,6 +39,7 @@ const meta = preview.meta({
   args: {
     workspace: docsWorkspace,
     title: "Billing structure",
+    onOpenSettings: fn(),
     // The header sits above the thread of the conversation, as in the chat.
     children: (
       <ConversationThread
@@ -68,7 +69,6 @@ export const ReadOnly = meta.story({
   args: {
     workspace: readOnlyWorkspace,
     title: "Billing structure",
-    onOpenSettings: fn(),
   },
   play: async ({ canvasElement, args }) => {
     // Assistive tech gets the reason without the hover popup.

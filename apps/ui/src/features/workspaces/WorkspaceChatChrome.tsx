@@ -4,7 +4,6 @@ import {
   IconGitBranch,
   IconGitPullRequest,
 } from "@tabler/icons-react"
-import { useNavigate } from "@tanstack/react-router"
 import { type ReactElement, type ReactNode, useRef } from "react"
 import { Button as AriaButton, Link as AriaLink } from "react-aria-components"
 
@@ -146,23 +145,12 @@ export function WorkspaceChatChrome(props: {
   orgSlug?: string
   title: ReactNode
   headerExtra?: ReactNode
-  /**
-   * Opens the settings pane from the badge of blocked write access. Without
-   * it, the badge opens the pane with the `pane` search value of the page.
-   */
-  onOpenSettings?: () => void
+  /** Opens the settings pane from the badge of blocked write access. */
+  onOpenSettings: () => void
   branch?: ConversationBranchChrome | null
   cta?: ConversationCtaChrome | null
   children: ReactNode
 }) {
-  const navigate = useNavigate()
-  const openSettings =
-    props.onOpenSettings ??
-    (() =>
-      void navigate({
-        to: ".",
-        search: (prev) => ({ ...prev, pane: "settings" }),
-      }))
   const write = writeStatusLabel(
     props.workspace.writeStatus,
     props.workspace.readOnlyReason,
@@ -218,7 +206,7 @@ export function WorkspaceChatChrome(props: {
                       content={write.description}
                     >
                       <AriaButton
-                        onPress={openSettings}
+                        onPress={props.onOpenSettings}
                         className={cn(
                           "rounded-md border border-amber-500/80 bg-amber-950 px-2 py-0.5 text-xs font-medium text-amber-200 hover:bg-amber-900 pressed:bg-amber-900",
                           focusVisibleClassName,

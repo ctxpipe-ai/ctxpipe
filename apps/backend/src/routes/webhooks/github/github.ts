@@ -135,6 +135,7 @@ async function registerInstallationFromConnectionWebhook(
     connectionId,
     env: ctx.env,
     log: ctx.log,
+    callerChecksTip: true,
   })
   // A repository that lost access indexes again now that it can be back.
   await startLostAccessRebuilds({
@@ -412,6 +413,7 @@ async function processInstallationRepositoriesEvent(
         env: ctx.env,
         log: ctx.log,
         repoFullNames,
+        callerChecksTip: true,
       })
       // A repository that lost access indexes again now that it is back.
       await startLostAccessRebuilds({
@@ -436,7 +438,8 @@ async function processInstallationRepositoriesEvent(
  * An installation event can change the access of each org on the
  * installation: one org can remove a repository that another org uses. Check
  * the access of all of them now, so that no Workspace waits for the hourly
- * check. A redelivery queues no second check.
+ * check. This is the one check of the event: a rebind before it queues none,
+ * and a redelivery queues no second check.
  */
 async function enqueueAccessTipChecks(
   payload: unknown,

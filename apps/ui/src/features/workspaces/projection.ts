@@ -81,19 +81,48 @@ export function writeCheckInFlight(input: {
 /** The fast poll for a running write-access check stops after this time. */
 export const WRITE_CHECK_POLL_CAP_MS = 3 * 60_000
 
+const FAST_POLL_MS = 2000
+
 /**
  * The slow poll of a Workspace that a person or GitHub can unblock outside
  * this page. Each read makes the backend check again, at most once a minute,
  * so the page shows the fix without a reload.
  */
-export const WRITE_ACCESS_POLL_MS = 30_000
+const SLOW_POLL_MS = 30_000
 
-export function writeAccessCanReturn(input: {
-  writeAccessFix?: Workspace["writeAccessFix"]
-}): boolean {
+/**
+ * How often a page reads the write access of a Workspace again: fast while a
+ * check runs, slow while it is `stalled` or something blocks writes.
+ */
+export function writeAccessPollMs(
+  workspace: Pick<
+    Workspace,
+    "writeStatus" | "readOnlyReason" | "conversationWritable"
+  >,
+  options: { stalled: boolean },
+): number | false {
+  if (writeCheckInFlight(workspace))
+    return options.stalled ? SLOW_POLL_MS : FAST_POLL_MS
+  return workspace.writeStatus === "writable" || workspace.conversationWritable
+    ? false
+    : SLOW_POLL_MS
+}
+
+/**
+ * How often the Workspace page reads the Workspace again. A write check comes
+ * first: it also runs when the files failed to load. Files that failed can
+ * load again after access returns, so the page keeps a slow poll for them.
+ */
+export function workspacePollMs(
+  workspace: Parameters<typeof writeAccessPollMs>[0] &
+    Parameters<typeof workspacePrepareNeedsPoll>[0],
+  options: { stalled: boolean },
+): number | false {
+  const access = writeAccessPollMs(workspace, options)
+  if (writeCheckInFlight(workspace)) return access
+  if (workspacePrepareNeedsPoll(workspace)) return FAST_POLL_MS
   return (
-    input.writeAccessFix === "github_access" ||
-    input.writeAccessFix === "format_file" ||
-    input.writeAccessFix === "check_again"
+    access ||
+    (workspaceHydrateView(workspace) === "failed" ? SLOW_POLL_MS : false)
   )
 }

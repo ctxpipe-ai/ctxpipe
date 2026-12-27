@@ -23,9 +23,8 @@ import { pollWhileOk } from "@/lib/api-result"
 import { workspaceCreatedFlag } from "@/lib/session-flags"
 
 import {
-  WRITE_ACCESS_POLL_MS,
   WRITE_CHECK_POLL_CAP_MS,
-  writeAccessCanReturn,
+  writeAccessPollMs,
   writeCheckInFlight,
 } from "./projection"
 import {
@@ -38,7 +37,7 @@ import {
   WorkspaceRepositoryPicker,
   WorkspaceRepositoryPickerSkeleton,
 } from "./WorkspaceRepositoryPicker"
-import { WriteAccessFix } from "./WriteAccessFix"
+import { WriteAccessFix, WriteAccessReason } from "./WriteAccessFix"
 
 /**
  * The fixed part of Add Workspace: the heading, the two steps, and the card of
@@ -255,13 +254,11 @@ function AddSourcesStep(props: {
   const detailQuery = useQuery({
     ...workspaceDetailOptions(orgSlug, workspaceSlug),
     refetchInterval: (query) => {
-      const data = query.state.data
-      if (!data) return false
-      if (writeCheckInFlight(data) && withinCap(query.state.dataUpdatedAt))
-        return pollWhileOk(2000)(query)
-      return writeCheckInFlight(data) || writeAccessCanReturn(data)
-        ? pollWhileOk(WRITE_ACCESS_POLL_MS)(query)
-        : false
+      const { data, dataUpdatedAt } = query.state
+      const ms =
+        data != null &&
+        writeAccessPollMs(data, { stalled: !withinCap(dataUpdatedAt) })
+      return ms ? pollWhileOk(ms)(query) : false
     },
   })
   const workspace = detailQuery.data
@@ -308,26 +305,23 @@ function AddSourcesStep(props: {
           Try again, or open the Workspace and add sources in Settings.
         </InlineAlert>
       )
-    if (writeCheckPending)
-      return withinCap(detailQuery.dataUpdatedAt) ? (
+    if (!workspace || writeCheckPending)
+      return !workspace || withinCap(detailQuery.dataUpdatedAt) ? (
         <InlineLoader label="Checking write access" />
       ) : (
         <InlineAlert
           variant="warning"
           title="Still checking write access"
           actions={
-            <Button
-              variant="secondary"
-              onPress={() => {
-                setStartedAt(Date.now())
-                void detailQuery.refetch()
-              }}
-            >
-              Retry
-            </Button>
+            <WriteAccessFix
+              orgSlug={orgSlug}
+              workspace={workspace}
+              stalled
+              onCheck={() => setStartedAt(Date.now())}
+            />
           }
         >
-          The check takes longer than usual. Try again, or open the Workspace
+          The check takes longer than usual. Check again, or open the Workspace
           and add sources in Settings later.
         </InlineAlert>
       )
@@ -350,11 +344,7 @@ function AddSourcesStep(props: {
             ) : null
           }
         >
-          {workspace.readOnlyReason}
-          {workspace.writeStatus !== "unknown" &&
-          writeAccessCanReturn(workspace)
-            ? " This page updates after the fix."
-            : null}
+          <WriteAccessReason workspace={workspace} />
         </InlineAlert>
       )
     if (!upgrades || upgrades.formatVersion === null)

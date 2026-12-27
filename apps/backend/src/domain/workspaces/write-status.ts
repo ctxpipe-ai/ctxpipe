@@ -137,7 +137,7 @@ function isGithubRateLimitError(error: {
  * GitHub refuses a token (422) for a repository that the installation does
  * not have, and any token (403) for a suspended installation.
  */
-function isNoGithubAccessError(error: {
+export function isNoGithubAccessError(error: {
   status?: number
   message?: string
 }): boolean {

@@ -575,7 +575,8 @@ function CreateOnGithubSteps(props: {
             Give the ctxpipe GitHub App access
             <IconExternalLink className="size-3.5" aria-hidden />
           </Link>{" "}
-          to the new repository. The app sees only the repositories you pick.
+          to the new repository. The app sees only the repositories you pick, so
+          keep the ones that are already selected.
         </p>
       ),
     })

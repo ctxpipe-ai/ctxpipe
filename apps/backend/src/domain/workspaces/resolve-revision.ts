@@ -17,7 +17,10 @@ import {
 import type { GitRemoteRead } from "../../services/git/pack.js"
 import { readUnbornRemoteBranch } from "../../services/git/unborn-tree.js"
 import { linkedRevisionSchema, type WorkspaceRevision } from "./revision.js"
-import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
+import {
+  githubRepoFullNameFromWorkspaceUrl,
+  isNoGithubAccessError,
+} from "./write-status.js"
 
 /**
  * Transient read access to the bound repository of a Workspace, for a Git
@@ -50,10 +53,11 @@ export async function resolveRepositoryReadCredential(input: {
     githubConnectionId: input.remote.connectionId,
   }).catch((error: unknown) => {
     // GitHub refuses the token when the installation has no repository of
-    // that name (422), for example after a delete, or cannot see it (404).
+    // that name (422), for example after a delete, cannot see it (404), or is
+    // suspended (403).
     if (
       error instanceof RequestError &&
-      (error.status === 422 || error.status === 404)
+      (error.status === 422 || isNoGithubAccessError(error))
     )
       throw new GitRemoteAccessError({ hasCredential: true, stderr: "" })
     throw error

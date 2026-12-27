@@ -3,25 +3,80 @@ import { describe, expect, it } from "vitest"
 import {
   workspaceHydrateInFlight,
   workspaceHydrateView,
+  workspacePollMs,
   workspacePrepareNeedsPoll,
   workspaceProjectionReady,
-  writeAccessCanReturn,
+  writeAccessPollMs,
 } from "./projection"
 
-describe("writeAccessCanReturn", () => {
-  it.each(["github_access", "format_file", "check_again"] as const)(
-    "reads the Workspace again after a fix outside the page: %s",
-    (writeAccessFix) => {
-      expect(writeAccessCanReturn({ writeAccessFix })).toBe(true)
-    },
-  )
+const loaded = {
+  hydrateStatus: "ready",
+  desiredSha: "aaa",
+  activeProjectionSha: "aaa",
+  hydrateError: null,
+  writeStatus: "writable",
+  readOnlyReason: null,
+  conversationWritable: true,
+}
+const blocked = {
+  writeStatus: "read_only",
+  readOnlyReason: "No access.",
+  conversationWritable: false,
+}
+const checking = {
+  writeStatus: "unknown",
+  readOnlyReason: null,
+  conversationWritable: false,
+}
+const filesFailed = {
+  hydrateStatus: "failed",
+  hydrateError: "No access.",
+}
 
-  it("does not poll when the fix is in ctxpipe, or when nothing blocks writes", () => {
-    expect(writeAccessCanReturn({ writeAccessFix: "select_repository" })).toBe(
+describe("workspacePollMs", () => {
+  it.each([
+    ["stops when the files are loaded and writes work", {}, false],
+    [
+      "stops when conversations open pull requests",
+      { ...blocked, conversationWritable: true },
       false,
+    ],
+    ["is slow while something blocks writes", blocked, 30_000],
+    [
+      "is slow after a failed check",
+      { ...checking, readOnlyReason: "GitHub returned an error." },
+      30_000,
+    ],
+    ["is fast while a check runs", checking, 2000],
+    [
+      "is fast while a check runs and no files ever loaded",
+      { ...checking, ...filesFailed, activeProjectionSha: null },
+      2000,
+    ],
+    ["is slow while access is back but the files failed", filesFailed, 30_000],
+    [
+      "is fast while the files load",
+      { ...blocked, hydrateStatus: "pending", desiredSha: "bbb" },
+      2000,
+    ],
+  ])("%s", (_name, state, expected) => {
+    expect(workspacePollMs({ ...loaded, ...state }, { stalled: false })).toBe(
+      expected,
     )
-    expect(writeAccessCanReturn({ writeAccessFix: null })).toBe(false)
-    expect(writeAccessCanReturn({})).toBe(false)
+  })
+
+  it("is slow when a check takes too long", () => {
+    expect(workspacePollMs({ ...loaded, ...checking }, { stalled: true })).toBe(
+      30_000,
+    )
+  })
+})
+
+describe("writeAccessPollMs", () => {
+  it("does not wait for the files", () => {
+    expect(
+      writeAccessPollMs({ ...loaded, ...filesFailed }, { stalled: false }),
+    ).toBe(false)
   })
 })
 

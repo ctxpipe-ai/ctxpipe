@@ -74,9 +74,7 @@ export async function getGithubRepoWriteView(input: {
     repoFullName: input.repoFullName,
   })
   if (!octokit) {
-    throw Object.assign(new Error("GitHub installation not found"), {
-      status: 404,
-    })
+    throw new Error("GitHub installation not found")
   }
   const [owner, repo] = input.repoFullName.split("/")
   if (!owner || !repo) {
@@ -98,26 +96,21 @@ export async function getGithubRepoWriteView(input: {
     }
   }
 
-  try {
-    const installationPermissions = await getGithubAppInstallationPermissions(
-      input.orgId,
-      input.env,
-      input.githubConnectionId ?? undefined,
-    )
-    if (
+  // An error here is not a deny: the caller maps it, so a GitHub outage does
+  // not show as a missing permission.
+  const installationPermissions = await getGithubAppInstallationPermissions(
+    input.orgId,
+    input.env,
+    input.githubConnectionId ?? undefined,
+  )
+  return {
+    defaultBranch: data.default_branch || "",
+    canPush: Boolean(
       installationPermissions &&
       githubInstallationCanPush(
         installationPermissions as GithubRepoPermissionBits,
-      )
-    )
-      return { defaultBranch: data.default_branch || "", canPush: true }
-  } catch {
-    // Keep the repository's deny when the app cannot inspect its installation.
-  }
-
-  return {
-    defaultBranch: data.default_branch || "",
-    canPush: false,
+      ),
+    ),
   }
 }
 

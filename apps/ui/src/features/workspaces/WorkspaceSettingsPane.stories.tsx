@@ -302,7 +302,8 @@ export const InvalidFormatFile = meta.story({
     workspace: {
       ...rootFolderWorkspaceDetail,
       writeStatus: "read_only",
-      readOnlyReason: "The file .ctxpipe/workspace.yaml is not valid.",
+      readOnlyReason:
+        "The file .ctxpipe/workspace.yaml is not valid. ctxpipe can read this Workspace, but it cannot write to it until the file is repaired.",
       writeAccessFix: "format_file",
     },
   },

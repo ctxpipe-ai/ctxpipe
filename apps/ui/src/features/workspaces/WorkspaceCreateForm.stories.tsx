@@ -263,9 +263,11 @@ export const ReadOnlyRepository = meta.story({
     await expect(
       canvas.getByText(/The GitHub App cannot write to this repository\./),
     ).toBeVisible()
-    await expect(
-      await canvas.findByRole("button", { name: "Give access on GitHub" }),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("button", { name: "Give access on GitHub" }),
+      ).toBeVisible(),
+    )
     await expect(
       canvas.queryByRole("button", { name: "Add repositories" }),
     ).toBeNull()

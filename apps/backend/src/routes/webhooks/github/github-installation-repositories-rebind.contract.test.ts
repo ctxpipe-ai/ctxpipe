@@ -61,6 +61,7 @@ it(
           env,
           log: { error: (error: Error) => errors.push(error.message) },
         } as unknown as Parameters<typeof processGithubWebhookPayload>[2]
+        let deliveries = 0
         const event = (action: string, fullName: string) =>
           processGithubWebhookPayload(
             "installation_repositories",
@@ -70,7 +71,17 @@ it(
               repositories_added: [{ full_name: fullName }],
             },
             ctx,
+            { deliveryId: `delivery-${f.id}-${++deliveries}` },
           )
+        const tipChecks = async () =>
+          (
+            await getSystemDb().execute(sql`
+              select 1
+              from openworkflow.workflow_runs
+              where workflow_name = 'workspace-tip-check'
+                and input->>'orgId' = ${f.org.id}
+            `)
+          ).rows.length
         const pasted = () =>
           withOrgIdContext(f.org, () => getWorkspaceById(pastedId))
 
@@ -84,11 +95,14 @@ it(
         await event("added", "fixture/other")
         expect(await pasted()).toMatchObject({ githubConnectionId: null })
 
+        const before = await tipChecks()
         await event("added", "fixture/added-later")
         expect(await pasted()).toMatchObject({
           githubConnectionId: connection.id,
           writeStatus: "unknown",
         })
+        // The rebind and the event together queue one check of the org.
+        expect(await tipChecks()).toBe(before + 1)
         expect(errors).toEqual([])
       },
     )

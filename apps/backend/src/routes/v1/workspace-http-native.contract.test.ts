@@ -655,6 +655,70 @@ it(
 )
 
 it(
+  "Check again during a GitHub outage shows the check, then the known cause again",
+  { timeout: 60_000 },
+  async () => {
+    await withNativeHydrationFixture(
+      { github: true, githubWriteView: "writable" },
+      async (f) => {
+        await f.publish()
+        const app = workspaceHttpApp(f.org, workspaceRoutes)
+        await withOrgDbContext(f.org.id, (db) =>
+          db
+            .update(workspaces)
+            .set({
+              writeStatus: "read_only",
+              readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+            })
+            .where(eq(workspaces.id, f.workspaceId)),
+        )
+        const detail = async () =>
+          (await app.request("/workspaces/knowledge")).json()
+        const known = {
+          writeStatus: "read_only",
+          readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+          writeAccessFix: "github_access",
+        }
+        const checking = {
+          writeStatus: "unknown",
+          readOnlyReason: null,
+          writeAccessFix: null,
+        }
+        expect(await detail()).toMatchObject(known)
+
+        // Two clicks in one minute start one run, and both show the check.
+        for (let i = 0; i < 2; i++) {
+          const checked = await app.request(
+            "/workspaces/knowledge/check-write-access",
+            { method: "POST" },
+          )
+          expect(await checked.json()).toMatchObject(checking)
+        }
+        expect(await detail()).toMatchObject(checking)
+
+        f.server.use(
+          http.get("https://api.github.com/repos/fixture/:repo", () =>
+            HttpResponse.json({ message: "Server Error" }, { status: 502 }),
+          ),
+        )
+        const handle = await f.runner.runWorkflow(workspaceTipCheck.spec, {
+          orgId: f.org.id,
+        })
+        await handle.result({ timeoutMs: 30_000 })
+        // The fixture worker does not run the queued check, so end it here.
+        await getSystemDb().execute(sql`
+          update openworkflow.workflow_runs
+          set status = 'completed'
+          where input->>'orgId' = ${f.org.id}
+            and workflow_name = 'workspace-tip-check'
+        `)
+        expect(await detail()).toMatchObject(known)
+      },
+    )
+  },
+)
+
+it(
   "Check again after an access change on GitHub shows the check, and leaves other read-only causes",
   { timeout: 45_000 },
   async () => {
@@ -662,6 +726,12 @@ it(
       await f.handle.cancel()
       const app = workspaceHttpApp(f.org, workspaceRoutes)
       const checkAgain = async (readOnlyReason: string) => {
+        // No worker serves this queue, so remove the check of the last cause.
+        await getSystemDb().execute(sql`
+          delete from openworkflow.workflow_runs
+          where input->>'orgId' = ${f.org.id}
+            and workflow_name = 'workspace-tip-check'
+        `)
         await withOrgDbContext(f.org.id, (db) =>
           db
             .update(workspaces)

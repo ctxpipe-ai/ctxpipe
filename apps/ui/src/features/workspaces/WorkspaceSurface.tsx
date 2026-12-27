@@ -35,12 +35,10 @@ import {
   visiblePane,
 } from "./pane"
 import {
-  WRITE_ACCESS_POLL_MS,
   WRITE_CHECK_POLL_CAP_MS,
   workspaceHydrateView,
-  workspacePrepareNeedsPoll,
+  workspacePollMs,
   workspaceProjectionReady,
-  writeAccessCanReturn,
   writeCheckInFlight,
 } from "./projection"
 import {
@@ -254,11 +252,9 @@ function WorkspaceSurfaceReady(props: {
     ...workspaceDetailOptions(orgSlug, workspaceSlug),
     refetchInterval: (query) => {
       const data = query.state.data
-      if (!data) return false
-      const slow = pollWhileOk(WRITE_ACCESS_POLL_MS)(query)
-      if (stalledRef.current && writeCheckInFlight(data)) return slow
-      if (workspacePrepareNeedsPoll(data)) return pollWhileOk(2000)(query)
-      return writeAccessCanReturn(data) ? slow : false
+      const ms =
+        data != null && workspacePollMs(data, { stalled: stalledRef.current })
+      return ms ? pollWhileOk(ms)(query) : false
     },
   })
   const stall = {

@@ -173,27 +173,24 @@ it(
 )
 
 it(
-  "cron names lost access when GitHub refuses the token, then clears it and loads the files again in the same hour",
-  { timeout: 90_000 },
+  "cron names lost access when GitHub refuses the token, then clears it and loads the files again, also twice in the same hour",
+  { timeout: 120_000 },
   async () => {
     await withNativeHydrationFixture(
       { github: true, githubWriteView: "writable", writeStatus: "writable" },
       async (f) => {
         await f.publish()
-        let covered = false
+        let refusal: { status: number; message: string } | null = null
         f.server.use(
           http.post(
             "https://api.github.com/app/installations/123456789/access_tokens",
             () =>
-              covered
-                ? undefined
-                : HttpResponse.json(
-                    {
-                      message:
-                        "There is at least one repository that does not exist or is not accessible to the parent installation.",
-                    },
-                    { status: 422 },
-                  ),
+              refusal
+                ? HttpResponse.json(
+                    { message: refusal.message },
+                    { status: refusal.status },
+                  )
+                : undefined,
           ),
         )
         const access = async () => {
@@ -212,34 +209,55 @@ it(
         }
         const hour = "2026-01-01T10"
 
-        // GitHub refuses the old read token too. The fixture remote does not
-        // check tokens, so drop the cached one.
-        invalidateGithubAppCacheForConnection(f.connectionId)
-        await runTipCheck(f, hour)
-        expect(await access()).toEqual({
-          writeStatus: "read_only",
-          readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
-          hydrateStatus: "failed",
-          hydrateError: GIT_REMOTE_ACCESS_MESSAGES.denied,
-        })
+        const queuedHydrates = async () =>
+          (await tipHydrateRuns(f, f.sha)).filter((run) =>
+            run.idempotencyKey?.startsWith("workspace-tip-hydrate:"),
+          )
 
-        covered = true
-        await runTipCheck(f, hour)
-        // The tip did not move, and the check still loads the files again.
-        // The fixture worker does not run queued jobs, so run the job here.
-        expect(await tipHydrateRuns(f, f.sha)).toHaveLength(1)
-        const hydrate = await f.runner.runWorkflow(workspaceHydrate.spec, {
-          orgId: f.org.id,
-          workspaceId: f.workspaceId,
-          revision: await f.resolveRevision(true),
-        })
-        await hydrate.result({ timeoutMs: 30_000 })
-        expect(await access()).toEqual({
-          writeStatus: "writable",
-          readOnlyReason: null,
-          hydrateStatus: "ready",
-          hydrateError: null,
-        })
+        for (const [index, lost] of [
+          {
+            status: 422,
+            message:
+              "There is at least one repository that does not exist or is not accessible to the parent installation.",
+          },
+          { status: 403, message: "This installation has been suspended" },
+        ].entries()) {
+          refusal = lost
+          // GitHub refuses the old read token too. The fixture remote does not
+          // check tokens, so drop the cached one.
+          invalidateGithubAppCacheForConnection(f.connectionId)
+          await runTipCheck(f, hour)
+          expect(await access()).toEqual({
+            writeStatus: "read_only",
+            readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+            hydrateStatus: "failed",
+            hydrateError: GIT_REMOTE_ACCESS_MESSAGES.denied,
+          })
+
+          refusal = null
+          await runTipCheck(f, hour)
+          // The tip did not move, and the check still loads the files again.
+          // The fixture worker does not run queued jobs, so run the job here.
+          expect(await queuedHydrates()).toHaveLength(index + 1)
+          const hydrate = await f.runner.runWorkflow(workspaceHydrate.spec, {
+            orgId: f.org.id,
+            workspaceId: f.workspaceId,
+            revision: await f.resolveRevision(true),
+          })
+          await hydrate.result({ timeoutMs: 30_000 })
+          expect(await access()).toEqual({
+            writeStatus: "writable",
+            readOnlyReason: null,
+            hydrateStatus: "ready",
+            hydrateError: null,
+          })
+          await getSystemDb().execute(sql`
+            update openworkflow.workflow_runs
+            set status = 'completed', finished_at = now()
+            where workflow_name = 'workspace-hydrate'
+              and input->>'workspaceId' = ${f.workspaceId}
+          `)
+        }
       },
     )
   },
