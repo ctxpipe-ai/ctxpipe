@@ -54,13 +54,6 @@ describe("time", () => {
       "-www.a:@".repeat(n / 8),
       "//a@".repeat(n / 4),
       "a:b@c.de/ ".repeat(n / 10),
-      "token".repeat(n / 5),
-      "token: ".repeat(n / 7),
-      "token:\n".repeat(n / 7),
-      `token${" ".repeat(n)}`,
-      `token${"\\".repeat(n)}`,
-      "a:".repeat(n / 2),
-      "bearer ".repeat(n / 7),
     ]
     const start = performance.now()
     for (const text of shapes) {

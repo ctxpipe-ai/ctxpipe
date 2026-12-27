@@ -239,6 +239,17 @@ updated_at: "2026-12-06"
     expect(text).not.toContain("fixture-value")
   })
 
+  it("redacts a hidden name, a value on more lines, and a URL one time", () => {
+    const text = render({
+      title:
+        "See https://u:p@x.example.com/a, to\u200bken\uff1a one\nfixture-value",
+    })
+    expect(text).toContain(
+      "See https://\\[credentials removed\\]@x.example.com/a, token: \\[removed\\]",
+    )
+    expect(text).not.toContain("fixture-value")
+  })
+
   it("keeps an unsafe short id inside the folder of its project", () => {
     expect(files({ shortId: "../../X-1" })[1]?.path).toBe(
       "sentry/projects/web-app/issues/-.-..-X-1.md",

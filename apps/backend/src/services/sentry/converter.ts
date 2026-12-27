@@ -6,6 +6,7 @@ import {
 } from "../connectors/customer-text.js"
 import { connectorPathSegment } from "../connectors/path-segment.js"
 import type { GitFileChange } from "../git/file-change.js"
+import { withoutNamedCredentials } from "./named-credentials.js"
 
 export type SentryProjectForMirror = {
   id: string
@@ -60,11 +61,17 @@ export function sentryProjectRoot(projectSlug: string): string {
 const MAX_CHARS = 500
 
 /**
- * Sentry text as inline Markdown. The code of the customer writes an error
- * title, and it can hold personal data of an end user, so the shared
- * redaction removes email addresses, phone numbers, and credentials.
+ * Sentry text on one line, with no Markdown escape. The code of the customer
+ * writes an error title, and it can hold personal data of an end user, so the
+ * shared redaction removes email addresses and phone numbers. It also strips
+ * hidden characters, so the credentials go after it.
  */
-const text = (value: string) => customerLine(value, { maxChars: MAX_CHARS })
+const plain = (value: string) =>
+  withoutNamedCredentials(customerPlainLine(value, { maxChars: MAX_CHARS }))
+
+/** Sentry text as inline Markdown. */
+const text = (value: string) =>
+  customerLine(plain(value), { maxChars: MAX_CHARS })
 
 /** An https URL without its query, or null. */
 const href = (url: string | null) => (url ? safeHref(url, "queries") : null)
@@ -86,8 +93,7 @@ function frontMatter(fields: Array<[string, string | null]>): string[] {
 }
 
 /** A Sentry text field for the front matter, with the same redaction. */
-const field = (value: string | null) =>
-  value === null ? null : customerPlainLine(value, { maxChars: MAX_CHARS })
+const field = (value: string | null) => (value === null ? null : plain(value))
 
 /**
  * The count changes with each event, so the file has only its band. Then a

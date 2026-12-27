@@ -317,6 +317,19 @@ describe("personal data and private links in thread text", () => {
     )
   })
 
+  it("keeps the rest of a line after the name of a credential", () => {
+    const text = "API key: open Settings and choose Create"
+    const { content } = plainThreadFile({
+      labelTypeId: "lt_1",
+      thread: {
+        ...thread,
+        title: text,
+        messages: thread.messages.slice(0, 1).map((m) => ({ ...m, text })),
+      },
+    })
+    expect(content.split(text)).toHaveLength(3)
+  })
+
   it("removes a number right after a word", () => {
     expect(text("Call Mob+61 412 345 678 today")).toContain(
       "Call Mob\\[phone removed\\] today",
