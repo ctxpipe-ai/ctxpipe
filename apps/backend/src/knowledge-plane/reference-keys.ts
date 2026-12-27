@@ -631,10 +631,17 @@ export function fileReferences(input: {
    * sources starts a full rebuild (ADR-067 decision 4).
    */
   sourceRepositories: ReadonlyMap<string, string>
+  /**
+   * True when the sources name two or more Azure DevOps organizations. Each
+   * one has its own numbers, so a work item then has no key for `AB#123`.
+   */
+  hasSharedWorkItemIds?: boolean
 }): FileReferences {
   const { path, attributes } = input
   const keys = new Set([
-    ...mirrorUnitKeys(path, attributes, referenceKeysOfUrl),
+    ...mirrorUnitKeys(path, attributes, referenceKeysOfUrl).filter(
+      (key) => !(input.hasSharedWorkItemIds && key.startsWith("ab:")),
+    ),
     ...mentionTargetKeys(path, input.kind, attributes),
   ])
   const target = changeTargetOf(

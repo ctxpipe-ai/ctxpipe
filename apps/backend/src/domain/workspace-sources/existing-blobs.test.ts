@@ -25,15 +25,16 @@ describe("listExistingBlobs (real git)", () => {
       { prefixes: ["linear/legacy/"], sourcePath: null },
     ])
     const restamped = stampSources(page, ["sources/linear/team.md"])
+    const bytes = Buffer.byteLength(page)
     expect(
       Object.fromEntries(blobs.map(({ path, ...blob }) => [path, blob])),
     ).toEqual({
-      "linear/team/stamped.md": { sha: gitBlobSha(page) },
-      "linear/team/old.md": { sha: gitBlobSha(page), restamped },
-      "linear/team/unstamped.md": { sha: gitBlobSha(page), restamped },
-      "linear/team/plain.md": { sha: gitBlobSha("# Plain\n") },
+      "linear/team/stamped.md": { sha: gitBlobSha(page), bytes },
+      "linear/team/old.md": { sha: gitBlobSha(page), bytes, restamped },
+      "linear/team/unstamped.md": { sha: gitBlobSha(page), bytes, restamped },
+      "linear/team/plain.md": { sha: gitBlobSha("# Plain\n"), bytes: 8 },
       "linear/team/logo.png": { sha: gitBlobSha("png") },
-      "linear/legacy/stamped.md": { sha: gitBlobSha(page) },
+      "linear/legacy/stamped.md": { sha: gitBlobSha(page), bytes },
     })
   })
 

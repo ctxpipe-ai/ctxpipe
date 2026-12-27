@@ -11,6 +11,7 @@ import {
   customerText,
   isUnsafeMarkdown,
   safeHref,
+  withoutEmailAddresses,
 } from "./customer-text.js"
 
 const body = (text: string) => customerText(text, { maxChars: 20_000 }).text
@@ -1882,4 +1883,20 @@ describe("time", () => {
       expect(out.replace(/\\[!-/:-@[-`{-~]/g, "")).not.toMatch(/[!-/:-@[-`{-~]/)
     }
   }, 120_000)
+})
+
+describe("withoutEmailAddresses", () => {
+  it("keeps an SSH clone URL and a name with @", () => {
+    const text = "git@github.com:acme/web.git and @robin and a@b"
+    expect(withoutEmailAddresses(text)).toBe(text)
+  })
+
+  it("reads a long text with no spaces", () => {
+    const text = "文".repeat(5_000_000)
+    expect(withoutEmailAddresses(text)).toBe(text)
+  })
+
+  it("removes an address with letters that are not ASCII", () => {
+    expect(withoutEmailAddresses("jörg@exämple.de")).toBe("[email removed]")
+  })
 })

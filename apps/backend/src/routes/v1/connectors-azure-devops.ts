@@ -145,7 +145,7 @@ export const azureDevOpsConnectorRoutes = microsoftConnectorRoutes(
     } catch (caught) {
       const { error, status } = listProblem(
         caught,
-        `The connected account cannot open the organization ${organization}. The organization must use the Microsoft Entra tenant of the account.`,
+        `The connected account cannot open the organization ${organization}. Ask an administrator of the organization to add the account, or connect an account of its Microsoft Entra tenant.`,
       )
       return c.json({ error }, status)
     }

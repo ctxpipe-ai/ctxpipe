@@ -896,11 +896,12 @@ const azureDevOpsCheckpointSchema = z.object({
   changedSince: z.string(),
   /** A hash of the paths and the contents of all files of the project. */
   files: z.string(),
-  /** The size of the text, to know when it can pass the limit. */
-  textBytes: z.number(),
-  /** Set when the limit stopped the sync: no older work item has a file. */
-  oldestId: z.number().optional(),
-  /** Work items with an attachment that did not download. */
+  /**
+   * The newest work item that did not fit into the limit, and its size. No
+   * older one has a file.
+   */
+  cut: z.object({ id: z.number(), bytes: z.number() }).optional(),
+  /** Work items that the next sync reads again, for example after a failed download. */
   retryIds: z.array(z.number()),
 })
 export type AzureDevOpsCheckpoint = z.infer<typeof azureDevOpsCheckpointSchema>

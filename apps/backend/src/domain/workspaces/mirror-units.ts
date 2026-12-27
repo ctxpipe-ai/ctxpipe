@@ -213,7 +213,8 @@ export function parseAzureDevOpsUrl(rawUrl: string): string | null {
  * The keys of the work items that a text names as `AB#123`, the form that
  * Azure Boards reads in GitHub
  * (https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github).
- * It does not name the organization.
+ * It does not name the organization, so it gives no link in a Workspace with
+ * work items of two organizations.
  */
 export function* azureBoardsReferences(
   text: string,
@@ -402,6 +403,13 @@ export function referenceLinks(input: {
     linearWorkspaces,
   }
 
+  // `AB#123` names no organization, and each one has its own numbers.
+  const azureOrganizations = new Set(
+    input.units.flatMap(({ path }) =>
+      azureDevOpsWorkItemIdOfPath(path) ? [path.split("/")[1]] : [],
+    ),
+  )
+
   const byKey = new Map<string, string[]>()
   const teamKeys = new Set<string>()
   for (const unit of input.units) {
@@ -463,6 +471,7 @@ export function referenceLinks(input: {
       }
     })
     guarded("Azure Boards", () => {
+      if (azureOrganizations.size > 1) return
       for (const { key } of azureBoardsReferences(text)) addKey(key)
     })
     const dir = unit.path.split("/").slice(0, -1).join("/")

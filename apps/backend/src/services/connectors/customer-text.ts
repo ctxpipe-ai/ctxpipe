@@ -798,6 +798,19 @@ function redactedLine(text: string, maxChars: number) {
 }
 
 /**
+ * A text without the email addresses in it. An SSH clone URL
+ * (`git@github.com:acme/web.git`) is not an address, and stays.
+ */
+export function withoutEmailAddresses(text: string): string {
+  return text
+    .split(/((?<![\w.+%-])git@[\w.-]{1,253}:[\w./~-]+)/)
+    .map((part, index) =>
+      index % 2 ? part : withoutEmails(part, (label) => `[${label}]`),
+    )
+    .join("")
+}
+
+/**
  * The target of an article link, or `null` when the link keeps only its
  * text. The converter's link translator calls this for each `href`. Only an
  * absolute https link with no userinfo and no path segment named `token`

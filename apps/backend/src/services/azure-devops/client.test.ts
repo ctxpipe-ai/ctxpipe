@@ -12,6 +12,7 @@ import {
 
 import {
   type AzureDevOpsApi,
+  downloadWorkItemAttachment,
   getAzureDevOpsProject,
   listWikiPages,
   listWorkItemComments,
@@ -21,9 +22,9 @@ import {
 const PROJECT = "11111111-2222-4333-8444-000000000001"
 const WIKI = "77777777-2222-4333-8444-000000000001"
 const base = `https://dev.azure.com/acme/${PROJECT}/_apis`
-const api = (isInteractive = false): AzureDevOpsApi => ({
+const api = (): AzureDevOpsApi => ({
   withToken: (call) => call("secret-token"),
-  isInteractive,
+  isInteractive: false,
   pausedUntil: 0,
 })
 
@@ -67,6 +68,51 @@ describe("Azure DevOps client", () => {
       if (delay && delay >= 1_000) delays.push(Math.floor(delay / 1_000))
     expect(delays).toHaveLength(5)
     expect(delays).toEqual([...delays].sort((a, b) => a - b))
+  })
+
+  it("waits before the next request when a good answer has Retry-After", async () => {
+    server.use(
+      http.get("https://dev.azure.com/acme/_apis/projects/:id", () =>
+        HttpResponse.json(
+          { id: PROJECT, name: "Shop" },
+          { headers: { "retry-after": "30" } },
+        ),
+      ),
+    )
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] })
+    const connection = api()
+    await getAzureDevOpsProject(connection, "acme", PROJECT)
+    const timeout = vi.spyOn(globalThis, "setTimeout")
+
+    const second = getAzureDevOpsProject(connection, "acme", PROJECT)
+
+    expect(timeout.mock.calls.map(([, delay]) => delay)).toEqual([30_000])
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(await second).toMatchObject({ name: "Shop" })
+  })
+
+  it("does not wait for a limit after the deadline of a download, but the next request does", async () => {
+    let tries = 0
+    server.use(
+      http.get(`${base}/wit/attachments/:id`, () => {
+        tries += 1
+        return HttpResponse.json(
+          {},
+          { status: 429, headers: { "retry-after": "60" } },
+        )
+      }),
+    )
+    const connection = api()
+
+    await expect(
+      downloadWorkItemAttachment(connection, "acme", PROJECT, WIKI, {
+        maxBytes: 10,
+        deadlineAt: Date.now() + 5_000,
+      }),
+    ).rejects.toThrow("deadline")
+
+    expect(tries).toBe(1)
+    expect(connection.pausedUntil).toBeGreaterThan(Date.now() + 50_000)
   })
 
   it("never follows a redirect, and never sends the token to another host", async () => {

@@ -22,12 +22,16 @@ import {
   CONNECTOR_ASSET_MAX_BYTES,
   type ConnectorAssetBytePool,
   connectorAssetCommitFile,
+  connectorAssetDownloadLimit,
   consumeConnectorAssetBytePool,
+  consumeConnectorAssetCandidate,
+  consumeConnectorAssetTransferBytes,
+  createConnectorAssetBudget,
   createConnectorAssetBytePool,
-  createConnectorEntityAssetBytePool,
   gitBlobSha,
 } from "../connectors/assets.js"
-import type { GitFileChange } from "../git/file-change.js"
+import { ProviderAnswerTooLargeError } from "../connectors/bounded-json.js"
+import { type GitFileChange, gitFileBytes } from "../git/file-change.js"
 import {
   MicrosoftRevokedError,
   microsoftApp,
@@ -88,7 +92,9 @@ const itemsOf = (scopes: readonly AzureDevOpsSourceScope[]): Item[] => [
   ).values(),
 ]
 
-type ExistingFile = { path: string; sha: string | null }
+type ExistingFile = { path: string; sha: string | null; bytes?: number }
+/** The files of one item in the repository, by path. */
+type ExistingFiles = ReadonlyMap<string, ExistingFile>
 
 /**
  * A hash of files. A file with no hash is not the same in each Workspace, so
@@ -118,7 +124,7 @@ async function readWorkItem(input: {
   api: AzureDevOpsApi
   item: Item
   workItem: AzureDevOpsWorkItem
-  existing: ReadonlyMap<string, string | null>
+  existing: ExistingFiles
   pool: ConnectorAssetBytePool
 }): Promise<{ files: GitFileChange[]; kept: string[]; isPartial: boolean }> {
   const { api, item, workItem, existing, pool } = input
@@ -126,58 +132,71 @@ async function readWorkItem(input: {
   const comments = workItem.fields["System.CommentCount"]
     ? await listWorkItemComments(api, organization, project.id, workItem.id)
     : []
+  const attachments = workItemAttachments(workItem, comments)
   const copied = new Set<string>()
   const assets: GitFileChange[] = []
   const kept: string[] = []
+  // True when a later sync can copy a file that this one did not.
   let isPartial = false
-  const own = createConnectorEntityAssetBytePool()
-  for (const attachment of workItemAttachments(workItem, comments)) {
+  const budget = createConnectorAssetBudget()
+  for (const attachment of attachments) {
     const path = `${root}${workItemAttachmentPath(workItem.id, attachment)}`
     // An attachment never changes, so a copy is not read again.
-    if (existing.get(path)) {
+    if (existing.get(path)?.sha) {
       copied.add(attachment.id)
       kept.push(path)
       continue
     }
-    if (attachment.size > CONNECTOR_ASSET_MAX_BYTES || own.remainingAssets <= 0)
-      continue
+    if (attachment.size > CONNECTOR_ASSET_MAX_BYTES) continue
     if (pool.remainingAssets <= 0 || attachment.size > pool.remainingBytes) {
-      // A later sync has a new pool.
       isPartial = true
       continue
     }
+    if (!consumeConnectorAssetCandidate(budget)) {
+      isPartial ||= budget.deadlineAt <= Date.now()
+      break
+    }
+    const own = connectorAssetDownloadLimit(budget).maxBytes
+    const maxBytes = Math.min(own, pool.remainingBytes)
     try {
       const bytes = await downloadWorkItemAttachment(
         api,
         organization,
         project.id,
         attachment.id,
-        Math.min(
-          CONNECTOR_ASSET_MAX_BYTES,
-          own.remainingBytes,
-          pool.remainingBytes,
-        ),
+        { maxBytes, deadlineAt: budget.deadlineAt },
       )
-      if (
-        !consumeConnectorAssetBytePool(own, bytes.byteLength) ||
-        !consumeConnectorAssetBytePool(pool, bytes.byteLength)
-      )
+      consumeConnectorAssetTransferBytes(budget, bytes.byteLength)
+      // Another work item of this batch can have taken the rest of the pool.
+      if (!consumeConnectorAssetBytePool(pool, bytes.byteLength)) {
+        isPartial = true
         continue
+      }
       copied.add(attachment.id)
       assets.push(connectorAssetCommitFile(path, bytes))
     } catch (error) {
       if (error instanceof MicrosoftRevokedError) throw error
-      if (error instanceof AzureDevOpsApiError) {
-        // The next work items would wait as long for the limit.
-        if (error.isRateLimit) throw error
-        isPartial ||= !error.isNoAccess
+      if (error instanceof ProviderAnswerTooLargeError) {
+        consumeConnectorAssetTransferBytes(budget, maxBytes)
+        // A file above the limits of one work item stays too large.
+        isPartial ||= maxBytes < own
+        continue
       }
-      // Another error is a file above the limits, which stays too large.
+      // The next work items would wait as long for the limit.
+      if (error instanceof AzureDevOpsApiError && error.isRateLimit) throw error
+      isPartial ||= !(error instanceof AzureDevOpsApiError && error.isNoAccess)
     }
   }
   return {
     files: [
-      workItemFile({ organization, root, item: workItem, comments, copied }),
+      workItemFile({
+        organization,
+        root,
+        item: workItem,
+        comments,
+        attachments,
+        copied,
+      }),
       ...assets,
     ],
     kept,
@@ -186,15 +205,16 @@ async function readWorkItem(input: {
 }
 
 /**
- * The work items of a project. Comments cost one request for each work item,
- * so a sync reads only the items that changed after the last one. It reads
- * all of them when the files in the repository are not the files of that sync:
- * for a new Workspace, after a commit that failed, or after an edit by hand.
+ * The work items of a project, from the newest to the text limit. Comments
+ * cost one request for each work item, so a sync reads only the items that
+ * changed after the last one. It reads all of them when the files in the
+ * repository are not the files of that sync: for a new Workspace, after a
+ * commit that failed, or after an edit by hand.
  */
 async function readWorkItems(input: {
   api: AzureDevOpsApi
   item: Item
-  existing: ReadonlyMap<string, string | null>
+  existing: ExistingFiles
   pool: ConnectorAssetBytePool
   checkpoint: AzureDevOpsCheckpoint | undefined
 }): Promise<
@@ -207,132 +227,109 @@ async function readWorkItems(input: {
 > {
   const { api, item, existing, pool } = input
   const { organization, project, root } = item
-  const idOf = (path: string) =>
-    Number(/^(?:assets\/)?(\d+)(?:\.md$|\/)/.exec(path.slice(root.length))?.[1])
   const { ids, asOf } = await listWorkItemIds(api, organization, project.id)
+  // Azure DevOps gives the same empty list to a person who lost the access.
   if (!ids.length && existing.size)
     return {
       missing: `Azure DevOps gives no work items of the project ${project.name}. Give the connected account access to them, or remove them from the source.`,
     }
-  let last =
-    input.checkpoint && input.checkpoint.files === filesHash(existing)
-      ? input.checkpoint
-      : null
-  for (;;) {
-    const mirrored = ids.filter((id) => id >= (last?.oldestId ?? 0))
-    const changed =
-      last &&
-      new Set([
-        ...(
-          await listWorkItemIds(
-            api,
-            organization,
-            project.id,
-            last.changedSince,
-          )
-        ).ids,
-        ...last.retryIds,
-      ])
-    // The newest first, because the limit cuts the oldest.
-    const toRead = mirrored
-      .filter(
-        (id) => !changed || changed.has(id) || !existing.has(`${root}${id}.md`),
-      )
-      .reverse()
-    const files: GitFileChange[] = []
-    const kept: string[] = []
-    const retryIds: number[] = []
-    const unread = new Set<number>()
-    let textBytes = last?.textBytes ?? 0
-    let oldestId = last?.oldestId
-    batches: for (
-      let start = 0;
-      start < toRead.length;
-      start += WORK_ITEM_BATCH_SIZE
+  const shas = new Map([...existing].map(([path, { sha }]) => [path, sha]))
+  const last =
+    input.checkpoint?.files === filesHash(shas) ? input.checkpoint : undefined
+  const changed = new Set(
+    last && [
+      ...(
+        await listWorkItemIds(api, organization, project.id, last.changedSince)
+      ).ids,
+      ...last.retryIds,
+    ],
+  )
+  const pathsOf = Map.groupBy(existing.keys(), (path) =>
+    Number(
+      /^(?:assets\/)?(\d+)(?:\.md$|\/)/.exec(path.slice(root.length))?.[1],
+    ),
+  )
+  const storedBytes = (id: number) => existing.get(`${root}${id}.md`)?.bytes
+  const isUnchanged = (id: number) => last && !changed.has(id)
+  /** The size of the work item where the last sync stopped. */
+  const cutBytes = (id: number) =>
+    isUnchanged(id) && last?.cut?.id === id ? last.cut.bytes : 0
+
+  const files: GitFileChange[] = []
+  const preserve: string[] = []
+  const retryIds: number[] = []
+  let textBytes = 0
+  let cut: AzureDevOpsCheckpoint["cut"]
+  const newestFirst = ids.toReversed()
+  for (let start = 0; start < newestFirst.length && !cut;) {
+    // The next work items, with at most one batch to read. It stops where the
+    // known sizes alone pass the limit.
+    const toRead: number[] = []
+    let end = start
+    for (
+      let bytes = textBytes;
+      end < newestFirst.length &&
+      toRead.length < WORK_ITEM_BATCH_SIZE &&
+      bytes <= CONTENT_MAX_BYTES;
+      end += 1
     ) {
-      const batch = toRead.slice(start, start + WORK_ITEM_BATCH_SIZE)
-      const workItems = new Map(
-        (await getWorkItems(api, organization, project.id, batch)).map(
-          (workItem) => [workItem.id, workItem],
-        ),
-      )
-      const reads = await mapWithConcurrency(batch, 5, async (id) => {
-        const workItem = workItems.get(id)
-        return {
-          id,
-          read:
-            workItem &&
-            (await readWorkItem({ api, item, workItem, existing, pool })),
-        }
-      })
-      for (const { id, read } of reads) {
-        if (!read) {
-          // It went away after the list, or the person cannot read it. The
-          // next list decides, so its files stay now.
-          unread.add(id)
-          continue
-        }
-        const bytes = textBytesOf(read.files)
-        if (!last && files.length && textBytes + bytes > CONTENT_MAX_BYTES) {
-          oldestId = toRead[toRead.indexOf(id) - 1]
-          getLogger().warn("azure_devops_project_text_limit", {
-            step: "azure-devops.sources.limit",
-          })
-          break batches
-        }
-        textBytes += bytes
-        files.push(...read.files)
-        kept.push(...read.kept)
-        if (read.isPartial) retryIds.push(id)
+      const id = newestFirst[end] ?? 0
+      const stored = isUnchanged(id) ? storedBytes(id) : undefined
+      const isStillCut = bytes + cutBytes(id) > CONTENT_MAX_BYTES
+      if (stored === undefined && !isStillCut) toRead.push(id)
+      bytes += stored ?? cutBytes(id)
+    }
+    const workItems = toRead.length
+      ? await getWorkItems(api, organization, project.id, toRead)
+      : []
+    const reads = new Map(
+      await mapWithConcurrency(
+        workItems,
+        5,
+        async (workItem) =>
+          [
+            workItem.id,
+            await readWorkItem({ api, item, workItem, existing, pool }),
+          ] as const,
+      ),
+    )
+    for (const id of newestFirst.slice(start, end)) {
+      const read = reads.get(id)
+      const bytes = read
+        ? textBytesOf(read.files)
+        : (storedBytes(id) ?? cutBytes(id))
+      if (textBytes + bytes > CONTENT_MAX_BYTES) {
+        cut = { id, bytes }
+        files.push(contentLimitFile(root, "work items"))
+        getLogger().warn("azure_devops_project_text_limit", {
+          step: "azure-devops.sources.limit",
+        })
+        break
       }
+      textBytes += bytes
+      files.push(...(read?.files ?? []))
+      preserve.push(...(read?.kept ?? pathsOf.get(id) ?? []))
+      // An item with no answer went away after the list, or the person cannot
+      // read it. The next list decides.
+      if (read ? read.isPartial : toRead.includes(id)) retryIds.push(id)
     }
-    // The changes since the full read can pass the limit. Then a full read
-    // finds the new cut.
-    if (last && textBytes > CONTENT_MAX_BYTES * 1.25) {
-      last = null
-      continue
-    }
-    const readIds = new Set(files.map((file) => idOf(file.path)))
-    const listed = new Set(ids.filter((id) => id >= (oldestId ?? 0)))
-    const preserve = [
-      ...kept,
-      ...[...existing.keys()].filter((path) => {
-        const id = idOf(path)
-        return listed.has(id) && !readIds.has(id)
-      }),
-    ]
-    if (oldestId !== undefined) files.push(contentLimitFile(root, "work items"))
-    const after = new Map(existing)
-    for (const path of staleSourcePaths([...existing.keys()], {
-      files,
-      preserve,
-    }))
-      after.delete(path)
-    for (const file of files)
-      after.set(
-        file.path,
-        gitBlobSha(
-          Buffer.from(
-            file.content ?? "",
-            file.encoding === "base64" ? "base64" : "utf8",
-          ),
-        ),
-      )
-    const hash = filesHash(after)
-    return {
-      files,
-      preserve,
-      checkpoint:
-        hash && !unread.size && retryIds.length <= 1_000
-          ? {
-              changedSince: asOf,
-              files: hash,
-              textBytes,
-              ...(oldestId === undefined ? {} : { oldestId }),
-              retryIds,
-            }
-          : null,
-    }
+    start = end
+  }
+
+  const after = new Map(shas)
+  for (const path of staleSourcePaths([...existing.keys()], {
+    files,
+    preserve,
+  }))
+    after.delete(path)
+  for (const file of files) after.set(file.path, gitBlobSha(gitFileBytes(file)))
+  const hash = filesHash(after)
+  return {
+    files,
+    preserve,
+    checkpoint: hash
+      ? { changedSince: asOf, files: hash, ...(cut && { cut }), retryIds }
+      : null,
   }
 }
 
@@ -344,7 +341,7 @@ async function readWikis(
   api: AzureDevOpsApi,
   item: Item,
   projectName: string,
-  existing: ReadonlyMap<string, string | null>,
+  existing: ExistingFiles,
 ): Promise<
   { missing: string } | { files: GitFileChange[]; preserve: string[] }
 > {
@@ -452,11 +449,13 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
         item.root,
         new Map(
           existing
-            .filter((file: ExistingFile) => file.path.startsWith(item.root))
-            .map((file) => [file.path, file.sha]),
+            .filter((file) => file.path.startsWith(item.root))
+            .map((file): [string, ExistingFile] => [file.path, file]),
         ),
       ]),
     )
+    // The work items and the wiki of a project share the read of its name.
+    const projects = new Map<string, ReturnType<typeof getAzureDevOpsProject>>()
     // A request fails with a rate limit only after all its tries. The next
     // projects would wait as long, so they stay until the next sync.
     let isRateLimited = false
@@ -471,14 +470,15 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
       existing,
       read: async (item) => {
         const { organization, project, root } = item
-        const own = filesOf.get(root) ?? new Map<string, string | null>()
+        const own = filesOf.get(root) ?? new Map<string, ExistingFile>()
         const missing = { missing: noAccess(organization, project.name) }
         try {
-          const current = await getAzureDevOpsProject(
-            api,
-            organization,
-            project.id,
-          )
+          const projectKey = `${organization}/${project.id}`
+          const reading =
+            projects.get(projectKey) ??
+            getAzureDevOpsProject(api, organization, project.id)
+          projects.set(projectKey, reading)
+          const current = await reading
           if (!current) return missing
           if (item.content === "wiki")
             return await readWikis(api, item, current.name, own)

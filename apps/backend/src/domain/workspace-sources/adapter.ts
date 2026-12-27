@@ -32,9 +32,13 @@ type SourceFetchInput<S> = {
   /**
    * The managed files that the Workspaces of these scopes have now, when the
    * sync reads them. A path has a sha only when each Workspace that owns it
-   * has the same blob.
+   * has the same blob. `bytes` is the size of the text of a Markdown file.
    */
-  existing?: ReadonlyArray<{ path: string; sha: string | null }>
+  existing?: ReadonlyArray<{
+    path: string
+    sha: string | null
+    bytes?: number
+  }>
 }
 
 /** A provider whose sources sync files. A plain git source syncs none. */

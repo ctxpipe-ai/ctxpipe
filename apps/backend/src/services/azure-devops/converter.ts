@@ -4,10 +4,12 @@ import slugify from "@sindresorhus/slugify"
 import { NodeHtmlMarkdown } from "node-html-markdown"
 import { stringify } from "yaml"
 
-import { sanitizeConnectorAssetName } from "../connectors/assets.js"
-import { safeHref } from "../connectors/customer-text.js"
+import {
+  isConnectorAssetCredentialUrl,
+  sanitizeConnectorAssetName,
+} from "../connectors/assets.js"
+import { safeHref, withoutEmailAddresses } from "../connectors/customer-text.js"
 import type { GitFileChange } from "../git/file-change.js"
-import { withoutEmailAddresses } from "../google-drive/converter.js"
 import type {
   AzureDevOpsComment,
   AzureDevOpsWiki,
@@ -90,6 +92,20 @@ const notCopied = (alt: string) =>
   `_Image not copied${alt.trim() ? `: ${alt.trim()}` : ""}_`
 
 /**
+ * A text without the URLs that open something for each reader: a URL with a
+ * credential, and the download URL of an attachment.
+ */
+const withoutPrivateUrls = (text: string) =>
+  text.replace(/https?:\/\/[^\s<>()"']+/gi, (url) => {
+    // Markdown writes `_` as `\_`, and HTML writes `&` as `&amp;`.
+    const plain = url.replaceAll("\\", "").replaceAll("&amp;", "&")
+    return attachmentIdOf(plain) ||
+      isConnectorAssetCredentialUrl(plain, { includeGenericCredentials: true })
+      ? "[private link omitted]"
+      : url
+  })
+
+/**
  * The parts of the Markdown of Azure DevOps that mean nothing outside it:
  * - `#123` links to the work item, and `@<id>` is a person;
  * - `[[_TOC_]]` and `[[_TOSP_]]` are lists that the page shows;
@@ -113,13 +129,14 @@ function localMarkdown(
         const { code, image, text, url, bare, person, id } = rest.at(
           -1,
         ) as Record<string, string | undefined>
-        if (code || bare) return match
+        if (code || bare) return withoutPrivateUrls(match)
         if (person) return "@person"
         if (id) return `[#${id}](${workItemUrl(organization, id)})`
         if (text === undefined || !url) return ""
         const target = linkOf(url.replaceAll("&amp;", "&"), Boolean(image))
-        if (target) return `${image}[${text}](${target})`
-        return image ? notCopied(text) : text
+        const shown = withoutPrivateUrls(text)
+        if (target) return `${image}[${shown}](${target})`
+        return image ? notCopied(shown) : shown
       },
     )
   return withoutEmailAddresses(converted).trim()
@@ -140,7 +157,10 @@ const TEXT_FIELDS = [
   ["Microsoft.VSTS.Common.AcceptanceCriteria", "Acceptance criteria"],
 ] as const
 
-/** The attached files, and the images in the texts, each one time. */
+/**
+ * The attached files, and the images in the texts, each one time. A link in a
+ * text to a file is no attachment of this work item.
+ */
 export function workItemAttachments(
   item: AzureDevOpsWorkItem,
   comments: readonly AzureDevOpsComment[],
@@ -159,9 +179,10 @@ export function workItemAttachments(
     ...TEXT_FIELDS.map(([field]) => item.fields[field] ?? ""),
     ...comments.map((comment) => comment.text),
   ])
-    for (const [url] of text.matchAll(
-      /\/_apis\/wit\/attachments\/[^\s"'<>()]{1,2000}/gi,
+    for (const [, html, markdown] of text.matchAll(
+      /<img\b[^<>]{0,4000}?\ssrc\s{0,9}=\s{0,9}["']?([^\s"'<>]{1,2000})|!\[[^\][\n]{0,1000}\]\([ \t]{0,9}<?([^\s<>()]{1,2000})/gi,
     )) {
+      const url = html ?? markdown ?? ""
       const id = attachmentIdOf(url)
       if (!id || attachments.has(id)) continue
       const name = new URLSearchParams(
@@ -222,13 +243,14 @@ export function workItemFile(input: {
   root: string
   item: AzureDevOpsWorkItem
   comments: readonly AzureDevOpsComment[]
+  /** From `workItemAttachments`. */
+  attachments: readonly Attachment[]
   copied: ReadonlySet<string>
 }): GitFileChange & { content: string } {
-  const { organization, item, comments, copied } = input
+  const { organization, item, comments, attachments, copied } = input
   const { fields } = item
   const url = workItemUrl(organization, item.id)
   const title = oneLine(fields["System.Title"]) || "Untitled"
-  const attachments = workItemAttachments(item, comments)
   const assets = new Map(
     attachments
       .filter((attachment) => copied.has(attachment.id))
@@ -241,11 +263,11 @@ export function workItemFile(input: {
     localMarkdown(
       isMarkdown ? source : htmlToMarkdown(source),
       organization,
-      (target, isImage) => {
+      (target) => {
         const id = attachmentIdOf(target)
-        const asset = id && assets.get(id)
-        if (asset) return asset
-        return id && isImage ? null : safeHref(target, "credential-links")
+        return id
+          ? (assets.get(id) ?? null)
+          : safeHref(target, "credential-links")
       },
     )
   const isMarkdownField = (field: string) => {
@@ -363,10 +385,13 @@ export function wikiFiles(input: {
       const path = pathOf(page)
       const title = oneLine(page.path.split("/").at(-1) ?? "") || wiki.name
       const body = localMarkdown(text, organization, (target, isImage) => {
-        if (/^[a-z][a-z0-9+.-]*:/i.test(target))
-          return safeHref(target, "credential-links")
         // An image of a wiki is only in its Git repository (ADR-089).
-        if (isImage || target.startsWith("#")) return isImage ? null : target
+        if (isImage) return null
+        if (/^[a-z][a-z0-9+.-]*:/i.test(target))
+          return attachmentIdOf(target)
+            ? null
+            : safeHref(target, "credential-links")
+        if (target.startsWith("#")) return target
         const linked = byKey.get(
           wikiPathKey(
             posix.resolve(

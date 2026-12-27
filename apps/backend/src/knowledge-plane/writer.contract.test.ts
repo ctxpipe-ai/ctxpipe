@@ -1791,6 +1791,32 @@ describe("reference keys (CTX-1400)", () => {
     },
   )
 
+  it("a source of a second Azure DevOps organization takes the AB# keys away (ADR-089)", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      const item = (organization: string) => ({
+        [`azure-devops/${organization}/shop--1/work-items/12.md`]: `---\nurl: https://dev.azure.com/${organization}/_workitems/edit/12\n---\n# Item\n`,
+        [`sources/azure-devops/${organization}.md`]: `---\nprovider: azure-devops\nconnection: con_a\norganization: ${organization}\n---\n`,
+      })
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({ "docs/plan.md": "See AB#12\n", ...item("acme") }),
+      )
+      const plan = "docs/plan.md"
+      expect(JSON.stringify(await frontierOf(workspaceId, plan))).toContain(
+        "azure-devops/acme/shop--1/work-items/12.md",
+      )
+      await run(remote, workspaceId, await remote.commit(item("acme-labs")))
+      expect(JSON.stringify(await frontierOf(workspaceId, plan))).not.toContain(
+        "azure-devops/",
+      )
+    } finally {
+      await remote.remove()
+    }
+  })
+
   it("when the target file goes away, the link becomes missing", async () => {
     const remote = await Remote.create()
     try {

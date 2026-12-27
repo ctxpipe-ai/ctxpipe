@@ -42,6 +42,7 @@ const render = (
     root,
     item,
     comments,
+    attachments: workItemAttachments(item, comments),
     copied: new Set(copied),
   })
 
@@ -201,9 +202,62 @@ Fixed in \`#4\`, not in [#5](https://dev.azure.com/acme/_workitems/edit/5)
     expect(content).toContain("_Image not copied: Total_")
   })
 
+  it("copies only the files of the work item, and keeps no link to another one", () => {
+    const item = workItem({
+      "System.Description": `<a href="${attachmentUrl(FILE)}">the log</a> <img alt="Total" src="${attachmentUrl(IMAGE)}?fileName=total.png">`,
+    })
+    const comments = [
+      { id: 1, text: `![New](${attachmentUrl(FILE)})`, format: "markdown" },
+    ]
+    expect(workItemAttachments(item, []).map(({ id }) => id)).toEqual([IMAGE])
+    expect(workItemAttachments(item, comments).map(({ id }) => id)).toEqual([
+      IMAGE,
+      FILE,
+    ])
+    const { content } = render(item)
+    expect(content).toContain("the log _Image not copied: Total_")
+    expect(content).not.toContain("_apis")
+  })
+
+  it.each([
+    "https://files.example/a?sig=abc123&se=2027-01-01",
+    "https://robin:secret@files.example/a",
+    "https://files.example/a?access_token=abc123",
+  ])("leaves out the private URL %s", (url) => {
+    const html = url.replaceAll("&", "&amp;")
+    for (const [text, format] of [
+      [`See ${html} now`, 1],
+      [`<a href="${html}">${html}</a>`, 1],
+      [`See ${url} now`, 0],
+      [`<${url}>`, 0],
+      [`[${url}](${url})`, 0],
+      [`\`${url}\``, 0],
+    ] as const) {
+      const { content } = render(
+        workItem(
+          { "System.Description": text },
+          { multilineFieldsFormat: { "System.Description": format } },
+        ),
+      )
+      expect(content).toContain("[private link omitted]")
+      expect(content).not.toMatch(/abc123|secret/)
+    }
+  })
+
   it("cuts a very long text, and stays fast for a text with no end of a mark", () => {
     const started = Date.now()
-    for (const mark of ["![", "[a", "`", "(", "@<", "#1", "```\n", "[a]("]) {
+    for (const mark of [
+      "![",
+      "[a",
+      "`",
+      "(",
+      "@<",
+      "#1",
+      "```\n",
+      "[a](",
+      "<img ",
+      "https://a",
+    ]) {
       const { content } = render(
         workItem(
           { "System.Description": mark.repeat(1_000_000 / mark.length) },
@@ -290,6 +344,11 @@ Text
     ["[site](https://example.com/a)", "[site](https://example.com/a)"],
     ["[bad](javascript:x)", "bad"],
     ["![Plan](/.attachments/plan-1.png =500x250)", "_Image not copied: Plan_"],
+    [
+      "![Plan](https://dev.azure.com/acme/_apis/wit/attachments/11111111-2222-4333-8444-000000000001)",
+      "_Image not copied: Plan_",
+    ],
+    ["![Logo](https://example.com/a.png)", "_Image not copied: Logo_"],
     ["See #12", "See [#12](https://dev.azure.com/acme/_workitems/edit/12)"],
     ["`#12` and AB#12", "`#12` and AB#12"],
     ["https://example.com/a#12", "https://example.com/a#12"],

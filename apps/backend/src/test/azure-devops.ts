@@ -42,11 +42,15 @@ export function fakeAzureDevOps() {
     ]),
     now: "2026-12-01T10:00:00Z",
     items: new Map<number, FakeItem>(),
+    /** Work items that a list gives, but a batch read leaves out. */
+    omitted: new Set<number>(),
+    /** The ids of each batch read. */
+    batches: [] as number[][],
     pages: new Map<number, { path: string; content: string }>(),
     /** The requests, as `<method> <path after the organization>`. */
     requests: [] as string[],
     /** A status for each request whose line matches. */
-    failures: [] as Array<{ match: RegExp; status: number; body?: string }>,
+    failures: [] as Array<{ match: RegExp; status: number }>,
     retryAfter: null as string | null,
   }
 
@@ -79,7 +83,7 @@ export function fakeAzureDevOps() {
       const failure = state.failures.find(({ match }) => match.test(line))
       if (failure)
         return HttpResponse.json(
-          { message: failure.body ?? "TF000: robin@example.com" },
+          { message: "TF000: robin@example.com" },
           // A short wait before the next try, so that a test is fast.
           { status: failure.status, headers: { "retry-after": "0.01" } },
         )
@@ -187,11 +191,12 @@ export function fakeAzureDevOps() {
         }
         if (body.ids.length > 200 || body.errorPolicy !== "Omit")
           return HttpResponse.json({}, { status: 400 })
+        state.batches.push(body.ids)
         return HttpResponse.json({
           count: body.ids.length,
           value: body.ids.map((id) => {
             const item = state.items.get(id)
-            return item
+            return item && !state.omitted.has(id)
               ? {
                   id,
                   rev: 1,

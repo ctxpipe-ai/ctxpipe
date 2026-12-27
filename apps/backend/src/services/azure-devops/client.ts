@@ -86,15 +86,22 @@ const retryAfterMs = (response: Response) =>
 async function request(
   api: AzureDevOpsApi,
   url: string,
-  body?: Record<string, unknown>,
+  options: { body?: Record<string, unknown>; deadlineAt?: number } = {},
 ): Promise<Response> {
   assertNotInOrgDbContext()
+  const { body, deadlineAt = Number.POSITIVE_INFINITY } = options
+  /** Refuses a wait after the deadline. The next request then waits for it. */
+  const waitFor = async (ms: number) => {
+    if (Date.now() + ms >= deadlineAt)
+      throw new Error("The deadline of the Azure DevOps request is over")
+    await sleep(ms)
+  }
   const maxRetries = api.isInteractive ? 1 : 5
   for (let attempt = 0; ; attempt += 1) {
     const pause = api.pausedUntil - Date.now()
     if (pause > 0) {
       if (api.isInteractive) throw new AzureDevOpsApiError(429)
-      await sleep(pause)
+      await waitFor(pause)
     }
     const response = await api
       .withToken(async (token) => {
@@ -108,7 +115,9 @@ async function request(
           ...(body ? { body: JSON.stringify(body) } : {}),
           // A redirect must not take the token to another host.
           redirect: "manual",
-          signal: AbortSignal.timeout(60_000),
+          signal: AbortSignal.timeout(
+            Math.max(1, Math.min(60_000, deadlineAt - Date.now())),
+          ),
         })
         // For a token that it does not accept, Azure DevOps also answers with
         // its sign-in page: a redirect, or a 203.
@@ -136,7 +145,9 @@ async function request(
     if (!canRetry || attempt >= maxRetries || wait > MAX_WAIT_MS)
       throw new AzureDevOpsApiError(response.status)
     const delay = wait || 2 ** attempt * 1000 + Math.random() * 1000
-    await sleep(api.isInteractive ? Math.min(delay, 2_000) : delay)
+    if (response.status === 429 && Date.now() + delay >= deadlineAt)
+      api.pausedUntil = Date.now() + delay
+    await waitFor(api.isInteractive ? Math.min(delay, 2_000) : delay)
   }
 }
 
@@ -181,7 +192,7 @@ export async function listAzureDevOpsOrganizations(
 }
 
 const projectSchema = z.object({ id: z.guid().toLowerCase(), name: z.string() })
-export type AzureDevOpsProject = z.infer<typeof projectSchema>
+type AzureDevOpsProject = z.infer<typeof projectSchema>
 
 export async function listAzureDevOpsProjects(
   api: AzureDevOpsApi,
@@ -225,15 +236,6 @@ export async function getAzureDevOpsProject(
   }
 }
 
-/** The types of Azure Test Plans. They are not in the mirror. */
-const TEST_TYPES = [
-  "Test Case",
-  "Test Plan",
-  "Test Suite",
-  "Shared Steps",
-  "Shared Parameter",
-]
-
 /**
  * A query stops at 20,000 results with no error
  * (https://learn.microsoft.com/en-us/azure/devops/organizations/settings/work/object-limits),
@@ -251,6 +253,14 @@ export async function listWorkItemIds(
   projectId: string,
   changedSince?: string,
 ): Promise<{ ids: number[]; asOf: string }> {
+  // The types of Azure Test Plans are not in the mirror.
+  const testTypes = [
+    "Test Case",
+    "Test Plan",
+    "Test Suite",
+    "Shared Steps",
+    "Shared Parameter",
+  ]
   // The time comes from the config of the connection. It goes into a query.
   const since =
     changedSince &&
@@ -270,7 +280,9 @@ export async function listWorkItemIds(
           timePrecision: "true",
         }),
         {
-          query: `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] NOT IN (${TEST_TYPES.map((type) => `'${type}'`).join(", ")}) AND [System.Id] > ${ids.at(-1) ?? 0}${since ?? ""} ORDER BY [System.Id] ASC`,
+          body: {
+            query: `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] NOT IN (${testTypes.map((type) => `'${type}'`).join(", ")}) AND [System.Id] > ${ids.at(-1) ?? 0}${since ?? ""} ORDER BY [System.Id] ASC`,
+          },
         },
       ),
     )
@@ -346,7 +358,7 @@ export async function getWorkItems(
         api,
         orgUrl(organization, [projectId, "_apis", "wit", "workitemsbatch"]),
         // `fields` cannot come with `$expand`, so all fields come.
-        { ids, $expand: "Relations", errorPolicy: "Omit" },
+        { body: { ids, $expand: "Relations", errorPolicy: "Omit" } },
       ),
     )
     return value.filter((item) => item !== null)
@@ -406,14 +418,16 @@ export async function listWorkItemComments(
     )
     comments.push(...page.comments)
     continuationToken = page.continuationToken
-    refuseRepeat(tokens, continuationToken)
+    checkNextPage(tokens, continuationToken)
   } while (continuationToken)
   return comments.filter((comment) => !comment.isDeleted)
 }
 
-/** A list that starts again must fail, and not run without an end. */
-function refuseRepeat(seen: Set<string>, token: string | null | undefined) {
+/** A list must fail when it starts again or has no end. */
+function checkNextPage(seen: Set<string>, token: string | null | undefined) {
   if (!token) return
+  if (seen.size >= 1_000)
+    throw new Error("Azure DevOps gave more than 1,000 pages of a list")
   if (seen.has(token)) throw new Error("Azure DevOps repeated a page of a list")
   seen.add(token)
 }
@@ -424,7 +438,7 @@ export async function downloadWorkItemAttachment(
   organization: string,
   projectId: string,
   attachmentId: string,
-  maxBytes: number,
+  limits: { maxBytes: number; deadlineAt: number },
 ): Promise<Buffer> {
   return readBoundedBytes(
     await request(
@@ -436,8 +450,9 @@ export async function downloadWorkItemAttachment(
         "attachments",
         attachmentId,
       ]),
+      { deadlineAt: limits.deadlineAt },
     ),
-    maxBytes,
+    limits.maxBytes,
   )
 }
 
@@ -500,7 +515,9 @@ export async function listWikiPages(
         [projectId, "_apis", "wiki", "wikis", wiki.id, "pagesbatch"],
         versionQuery(wiki),
       ),
-      { top: 100, ...(continuationToken ? { continuationToken } : {}) },
+      {
+        body: { top: 100, ...(continuationToken ? { continuationToken } : {}) },
+      },
     )
     continuationToken = response.headers.get("x-ms-continuationtoken")
     pages.push(
@@ -508,7 +525,7 @@ export async function listWikiPages(
         await readJson(z.object({ value: z.array(wikiPageSchema) }), response)
       ).value,
     )
-    refuseRepeat(tokens, continuationToken)
+    checkNextPage(tokens, continuationToken)
   } while (continuationToken)
   return pages
 }

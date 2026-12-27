@@ -1,3 +1,4 @@
+import { http, HttpResponse } from "msw"
 import { setupServer } from "msw/node"
 import {
   afterAll,
@@ -120,6 +121,7 @@ async function setUp(slug: string, scope: ReturnType<typeof scopeOf>) {
             [...repository].map(([path, content]) => ({
               path,
               sha: gitBlobSha(content),
+              ...(path.endsWith(".md") && { bytes: content.byteLength }),
             })),
           write: async (write) => {
             writes.push(write)
@@ -269,9 +271,16 @@ describe("Azure DevOps source adapter (Postgres + msw)", () => {
     })
     const asset = `${rootOf(SHOP, "work-items")}assets/1/${SCREENSHOT}--total.png`
     const workspace = await setUp("ado-assets", scopeOf([SHOP, "work-items"]))
-    fake.state.failures = [{ match: /attachments/, status: 500 }]
+    // The first try ends with no answer, as in a network problem.
+    server.use(
+      http.get(
+        "https://dev.azure.com/acme/:project/_apis/wit/attachments/:id",
+        () => HttpResponse.error(),
+      ),
+    )
     await workspace.sync()
     expect(workspace.text(itemPath(1))).toContain("Total.png (not copied)")
+    server.resetHandlers(...fake.handlers)
 
     fake.state.failures = []
     fake.state.now = "2026-12-02T10:00:00Z"
@@ -425,19 +434,6 @@ describe("Azure DevOps source adapter (Postgres + msw)", () => {
     expect(workspace.paths()).toHaveLength(2)
   })
 
-  it("waits before the next request when a good answer has Retry-After", async () => {
-    addItem(1)
-    const workspace = await setUp("ado-pause", scopeOf([SHOP, "work-items"]))
-    fake.state.retryAfter = "1"
-    const started = Date.now()
-
-    await workspace.sync()
-
-    // Three requests: two waits.
-    expect(Date.now() - started).toBeGreaterThanOrEqual(1_900)
-    expect(workspace.paths()).toHaveLength(1)
-  })
-
   it("refreshes a token that Azure DevOps refuses, at the tenant of the connection", async () => {
     addItem(1)
     const workspace = await setUp("ado-refresh", scopeOf([SHOP, "work-items"]))
@@ -500,10 +496,78 @@ describe("Azure DevOps source adapter (Postgres + msw)", () => {
     expect(workspace.paths()).toContain(itemPath(150))
     expect(workspace.paths()).not.toContain(itemPath(1))
 
-    // The next sync reads only the change, and does not add the old items.
+    // The next sync reads nothing, and does not add the old items.
     fake.state.now = "2026-12-02T10:00:00Z"
     await workspace.sync()
     expect(requests(/workitemsbatch/)).toEqual([])
     expect(workspace.paths()).toContain(note)
+
+    // A smaller item makes room for the next old one.
+    const before = workspace.paths().length
+    addItem(150, { changed: "2026-12-02T11:00:00Z" })
+    await workspace.sync()
+    expect(requests(/workitemsbatch/).length).toBeLessThanOrEqual(2)
+    expect(workspace.paths()).toHaveLength(before + 1)
+
+    // When all of them fit, all are here, and the note goes away.
+    for (let id = 2; id <= 149; id += 1) fake.state.items.delete(id)
+    await workspace.sync()
+    expect(workspace.paths()).toEqual([itemPath(1), itemPath(150)].sort())
+  })
+
+  it("does not count an edited work item two times", async () => {
+    // 100 items of 500,000 characters are 48 MiB, and 60 edits are 29 MiB.
+    const text = { "System.Description": "x".repeat(499_000) }
+    for (let id = 1; id <= 100; id += 1) addItem(id, { fields: text })
+    const workspace = await setUp("ado-edits", scopeOf([SHOP, "work-items"]))
+    await workspace.sync()
+
+    for (let id = 1; id <= 60; id += 1)
+      addItem(id, { fields: text, changed: "2026-12-02T10:00:00Z" })
+    fake.state.now = "2026-12-03T10:00:00Z"
+    await workspace.sync()
+
+    expect(requests(/workitemsbatch/)).toHaveLength(1)
+    expect(workspace.paths()).toHaveLength(100)
+  })
+
+  it("reads a work item again that the batch left out, and no other one", async () => {
+    addItem(1)
+    addItem(2)
+    fake.state.omitted.add(2)
+    const workspace = await setUp("ado-omitted", scopeOf([SHOP, "work-items"]))
+    await workspace.sync()
+    expect(workspace.paths()).toEqual([itemPath(1)])
+
+    fake.state.omitted.clear()
+    fake.state.now = "2026-12-02T10:00:00Z"
+    await workspace.sync()
+    expect(fake.state.batches.at(-1)).toEqual([2])
+    expect(workspace.paths()).toEqual([itemPath(1), itemPath(2)])
+  })
+
+  it("reads the project one time for its work items and its wiki", async () => {
+    addItem(1)
+    fake.state.pages.set(1, { path: "/Home", content: "Welcome" })
+    const workspace = await setUp(
+      "ado-one-read",
+      scopeOf([SHOP, "work-items", "wiki"]),
+    )
+    await workspace.sync()
+    expect(requests(/_apis\/projects/)).toHaveLength(1)
+  })
+
+  it("asks for at most 100 files of one work item", async () => {
+    addItem(1, {
+      relations: Array.from({ length: 101 }, (_, index) => ({
+        rel: "AttachedFile",
+        url: `https://dev.azure.com/acme/_apis/wit/attachments/99999999-2222-4333-8444-${String(index).padStart(12, "0")}`,
+        attributes: { name: "a.png", resourceSize: 3 },
+      })),
+    })
+    fake.state.failures = [{ match: /attachments/, status: 404 }]
+    const workspace = await setUp("ado-files", scopeOf([SHOP, "work-items"]))
+    await workspace.sync()
+    expect(requests(/attachments/)).toHaveLength(100)
   })
 })

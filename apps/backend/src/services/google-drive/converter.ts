@@ -11,7 +11,7 @@ import {
   connectorAssetCommitFile,
   consumeConnectorAssetBytePool,
 } from "../connectors/assets.js"
-import { withoutEmails } from "../connectors/customer-text.js"
+import { withoutEmailAddresses } from "../connectors/customer-text.js"
 import type { GitFileChange } from "../git/file-change.js"
 import type { GoogleDriveFile } from "./client.js"
 
@@ -47,19 +47,6 @@ const TYPES = {
     path: "spreadsheets",
   },
 } as const satisfies Record<GoogleDriveFile["mimeType"], object>
-
-/**
- * A text without the email addresses in it. An SSH clone URL
- * (`git@github.com:acme/web.git`) is not an address, and stays.
- */
-export function withoutEmailAddresses(text: string): string {
-  return text
-    .split(/((?<![\w.+%-])git@[\w.-]{1,253}:[\w./~-]+)/)
-    .map((part, index) =>
-      index % 2 ? part : withoutEmails(part, (label) => `[${label}]`),
-    )
-    .join("")
-}
 
 /** The same for Markdown. A link to an address keeps its text. */
 const markdownWithoutEmails = (markdown: string) =>

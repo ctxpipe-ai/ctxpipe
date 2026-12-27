@@ -583,10 +583,15 @@ describe("Azure DevOps mirror units", () => {
     id: "11111111-2222-4333-8444-000000000001",
     name: "Web Shop",
   }
-  const workItem = (id: number, description = "", parent?: number) =>
+  const workItem = (
+    id: number,
+    description = "",
+    parent?: number,
+    organization = "acme",
+  ) =>
     workItemFile({
-      organization: "acme",
-      root: azureDevOpsContentRoot("acme", project, "work-items"),
+      organization,
+      root: azureDevOpsContentRoot(organization, project, "work-items"),
       item: {
         id,
         fields: {
@@ -605,6 +610,7 @@ describe("Azure DevOps mirror units", () => {
           : [],
       },
       comments: [],
+      attachments: [],
       copied: new Set(),
     })
   const pages = [
@@ -676,5 +682,21 @@ describe("Azure DevOps mirror units", () => {
         (edge) => edge.from === from.path,
       ),
     ).toEqual([])
+  })
+
+  it("makes no link for AB#12 when two organizations have a work item 12", () => {
+    const from = shopIssue({
+      title: "A change",
+      body: "Fixes AB#12, see https://dev.azure.com/acme/_workitems/edit/14",
+    })
+    const { edges } = hydrate([
+      from,
+      workItem(12),
+      workItem(14),
+      workItem(12, "", undefined, "acme-labs"),
+    ])
+    expect(edges.filter((edge) => edge.from === from.path)).toEqual([
+      { from: from.path, to: workItem(14).path },
+    ])
   })
 })

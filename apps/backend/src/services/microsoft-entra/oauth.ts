@@ -115,7 +115,7 @@ export class MicrosoftRevokedError extends Error {
 
 /** Microsoft gave less access than the connector needs. */
 export class MicrosoftMissingAccessError extends Error {
-  constructor(readonly permissions: readonly string[]) {
+  constructor(permissions: readonly string[]) {
     super(
       `Microsoft did not give ctxpipe all the access that it needs. Missing: ${permissions.join(", ")}.`,
     )
@@ -130,14 +130,6 @@ const tokenAnswerSchema = z.object({
   expires_in: z.number().positive(),
   scope: z.string(),
 })
-
-/** The answers to a refresh that only a new sign-in of a person can fix. */
-const SIGN_IN_AGAIN = new Set([
-  "invalid_grant",
-  "interaction_required",
-  "consent_required",
-  "login_required",
-])
 
 async function requestTokens(
   provider: MicrosoftProvider,
@@ -170,7 +162,16 @@ async function requestTokens(
       })
       .catch({ error: "unknown", error_codes: [] })
       .parse(await readBoundedJson(response, 64 * 1024).catch(() => null))
-    if (SIGN_IN_AGAIN.has(error)) throw new MicrosoftRevokedError()
+    // Only a new sign-in of a person can fix these.
+    if (
+      [
+        "invalid_grant",
+        "interaction_required",
+        "consent_required",
+        "login_required",
+      ].includes(error)
+    )
+      throw new MicrosoftRevokedError()
     throw new Error(
       `The Microsoft token request failed (${[response.status, error, ...error_codes].join(" ")})`,
     )
