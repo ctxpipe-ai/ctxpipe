@@ -5,6 +5,10 @@ import { assertNotInOrgDbContext } from "../../db/client.js"
 import { azureDevOpsOrganizationSchema } from "../../domain/workspace-sources/providers/azure-devops.js"
 import type { MicrosoftConnection } from "../../models/microsoft-connector.js"
 import {
+  createConnectorAssetBudget,
+  downloadConnectorAsset,
+} from "../connectors/assets.js"
+import {
   ProviderAnswerTooLargeError,
   readBoundedBytes,
   readBoundedJson,
@@ -77,6 +81,15 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const retryAfterMs = (response: Response) =>
   (Number(response.headers.get("retry-after")) || 0) * 1000
 
+/** The target of a redirect to the file storage of Azure, or null. */
+function storageUrlOf(response: Response): string | null {
+  if (response.status < 300 || response.status >= 400) return null
+  const target = response.headers.get("location") ?? ""
+  return /^https:\/\/[a-z0-9-]+\.blob\.core\.windows\.net\//i.test(target)
+    ? target
+    : null
+}
+
 /**
  * One request. A rate limit and a server error get the same request again.
  * Azure DevOps also sends `Retry-After` with a good answer, and then the next
@@ -119,6 +132,7 @@ async function request(
             Math.max(1, Math.min(60_000, deadlineAt - Date.now())),
           ),
         })
+        if (storageUrlOf(answer)) return answer
         // For a token that it does not accept, Azure DevOps also answers with
         // its sign-in page: a redirect, or a 203.
         if (
@@ -136,7 +150,7 @@ async function request(
           : error
       })
     const wait = retryAfterMs(response)
-    if (response.ok) {
+    if (response.ok || storageUrlOf(response)) {
       api.pausedUntil = Date.now() + Math.min(wait, MAX_WAIT_MS)
       return response
     }
@@ -476,7 +490,7 @@ function checkNextPage(seen: Set<string>, token: string | null | undefined) {
 
 /**
  * The bytes of an attachment of a work item. The documented answer is a 200
- * with the bytes, and no redirect
+ * with the bytes. A redirect to the storage gets a request with no token
  * (https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/attachments/get?view=azure-devops-rest-7.1).
  */
 export async function downloadWorkItemAttachment(
@@ -486,20 +500,31 @@ export async function downloadWorkItemAttachment(
   attachmentId: string,
   limits: { maxBytes: number; deadlineAt: number },
 ): Promise<Buffer> {
-  return readBoundedBytes(
-    await request(
-      api,
-      orgUrl(organization, [
-        projectId,
-        "_apis",
-        "wit",
-        "attachments",
-        attachmentId,
-      ]),
-      { deadlineAt: limits.deadlineAt },
-    ),
-    limits.maxBytes,
+  const response = await request(
+    api,
+    orgUrl(organization, [
+      projectId,
+      "_apis",
+      "wit",
+      "attachments",
+      attachmentId,
+    ]),
+    { deadlineAt: limits.deadlineAt },
   )
+  const url = storageUrlOf(response)
+  if (!url) return readBoundedBytes(response, limits.maxBytes)
+  void response.body?.cancel().catch(() => {})
+  const file = await downloadConnectorAsset({
+    url,
+    budget: createConnectorAssetBudget({
+      maxAssetBytes: limits.maxBytes,
+      maxDurationMs: limits.deadlineAt - Date.now(),
+    }),
+  })
+  if (file.status === "downloaded") return file.bytes
+  if (file.reason === "asset_limit")
+    throw new ProviderAnswerTooLargeError(limits.maxBytes)
+  throw new Error("The download from the Azure storage failed")
 }
 
 const wikiSchema = z.object({
