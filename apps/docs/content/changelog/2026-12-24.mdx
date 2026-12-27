@@ -1,15 +1,15 @@
 ---
-title: "ctxpipe 4.0: team knowledge in git, sandboxed agents, and Amazon Bedrock"
+title: "Self-hosted ctxpipe 4.0 is on npm"
 date: "2026-12-24"
-summary: "Team knowledge lives in git, where people review it. Agents read it with the \"ask, open, follow\" MCP tools. ctxpipe runs its agents in sandboxes with no GitHub token or model key."
+summary: "The first self-hosted release since October. It brings Workspaces, sandboxed agents and new Bedrock defaults to your own AWS account or Docker host. Read the upgrade guide first: it has breaking changes."
 draft: false
 ---
 
-ctxpipe 4.0.0 is on npm as `@ctxpipe/aws-cdk` 4.0.0, with version 1.0.0 of the `ctxpipe` CLI. It is the first release on npm after 3.2.0.
+ctxpipe 4.0.0 is on npm as `@ctxpipe/aws-cdk` 4.0.0, with version 1.0.0 of the `ctxpipe` CLI. It is the first release on npm after 3.2.0 of October 1, so it holds the work of almost three months. Not all of it is new: [Workspaces](https://github.com/ctxpipe-ai/ctxpipe/pull/280), for example, have been on `main` since October 20.
 
 This release has breaking changes. Before you upgrade, read [Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2). A new install must use 4.0.0: the first deploy of 3.2.0 fails, because AWS no longer offers the Aurora PostgreSQL version that it pins.
 
-This entry gives the main changes. The release notes list each change: [`@ctxpipe/aws-cdk` 4.0.0](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/%40ctxpipe%2Faws-cdk%404.0.0) and [`ctxpipe` 1.0.0](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/ctxpipe%401.0.0).
+This entry gives the main changes since 3.2.0. The release notes list each change: [`@ctxpipe/aws-cdk` 4.0.0](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/%40ctxpipe%2Faws-cdk%404.0.0) and [`ctxpipe` 1.0.0](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/ctxpipe%401.0.0).
 
 ## Features
 
