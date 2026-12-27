@@ -115,7 +115,9 @@ export const TwoOrganizations = meta.story({
       await canvas.findByRole("button", { name: /Claude organization/ }),
     )
     await userEvent.click(
-      await canvas.findByRole("option", { name: SECOND_ORGANIZATION }),
+      await canvas.findByRole("option", {
+        name: `${SECOND_ORGANIZATION} (1 shared)`,
+      }),
     )
     await userEvent.click(
       await canvas.findByRole("checkbox", { name: "Brand guide" }),
