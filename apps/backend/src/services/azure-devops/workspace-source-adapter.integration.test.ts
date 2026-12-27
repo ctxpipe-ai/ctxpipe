@@ -11,23 +11,6 @@ import {
   vi,
 } from "vitest"
 
-// The storage has no real address. msw answers the request.
-vi.mock("node:dns/promises", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:dns/promises")>()),
-  lookup: async () => [{ address: "93.184.216.34", family: 4 }],
-}))
-// msw changes the function on the module object, and not a named import.
-vi.mock("node:https", async (importOriginal) => {
-  const actual = await importOriginal<{
-    default: typeof import("node:https")
-  }>()
-  return {
-    ...actual,
-    request: (...input: Parameters<typeof actual.default.request>) =>
-      actual.default.request(...input),
-  }
-})
-
 import { parseEnv } from "../../config/env.js"
 import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {

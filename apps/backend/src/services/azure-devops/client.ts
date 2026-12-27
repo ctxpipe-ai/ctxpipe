@@ -5,10 +5,6 @@ import { assertNotInOrgDbContext } from "../../db/client.js"
 import { azureDevOpsOrganizationSchema } from "../../domain/workspace-sources/providers/azure-devops.js"
 import type { MicrosoftConnection } from "../../models/microsoft-connector.js"
 import {
-  createConnectorAssetBudget,
-  downloadConnectorAsset,
-} from "../connectors/assets.js"
-import {
   ProviderAnswerTooLargeError,
   readBoundedBytes,
   readBoundedJson,
@@ -514,17 +510,14 @@ export async function downloadWorkItemAttachment(
   const url = storageUrlOf(response)
   if (!url) return readBoundedBytes(response, limits.maxBytes)
   void response.body?.cancel().catch(() => {})
-  const file = await downloadConnectorAsset({
-    url,
-    budget: createConnectorAssetBudget({
-      maxAssetBytes: limits.maxBytes,
-      maxDurationMs: limits.deadlineAt - Date.now(),
-    }),
+  const file = await fetch(url, {
+    redirect: "error",
+    signal: AbortSignal.timeout(
+      Math.max(1, Math.min(60_000, limits.deadlineAt - Date.now())),
+    ),
   })
-  if (file.status === "downloaded") return file.bytes
-  if (file.reason === "asset_limit")
-    throw new ProviderAnswerTooLargeError(limits.maxBytes)
-  throw new Error("The download from the Azure storage failed")
+  if (!file.ok) throw new Error("The download from the Azure storage failed")
+  return readBoundedBytes(file, limits.maxBytes)
 }
 
 const wikiSchema = z.object({
