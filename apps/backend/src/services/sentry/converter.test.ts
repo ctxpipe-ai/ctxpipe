@@ -216,6 +216,17 @@ updated_at: "2026-12-06"
     expect(text).not.toContain("- Function: f<script>")
   })
 
+  it.each([
+    'Error: 401 {"token":"fixture-value"}',
+    'Error: 401 {"Authorization":["Basic fixture-value"]}',
+    "Error: X-API-Key: fixture-value",
+    "Error: Authorization: ApiKey fixture-value",
+  ])("removes a credential from the title of an error: %s", (title) => {
+    const text = render({ title })
+    expect(text).toContain("removed")
+    expect(text).not.toContain("fixture-value")
+  })
+
   it("keeps an unsafe short id inside the folder of its project", () => {
     expect(files({ shortId: "../../X-1" })[1]?.path).toBe(
       "sentry/projects/web-app/issues/-.-..-X-1.md",

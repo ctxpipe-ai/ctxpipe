@@ -226,26 +226,36 @@ function withoutCredentialParameters(text: string, to: Output): string {
   )
 }
 
-/** The names of a credential in a header or a JSON key (`X-API-Key: …`). */
+/** The headers whose full value is a credential. */
+const credentialHeader = /(?:proxy-)?authorization|(?:set-)?cookie/.source
+
+/**
+ * The names of a credential in a header or an object key (`X-API-Key: …`). A
+ * bare `token` or `secret` counts only in quotes: "Unexpected token: x" stays.
+ */
 const credentialKey =
-  /[\w.-]*(?:api[-_]?key|(?:access|auth|refresh|session)[-_]?token|(?:client|secret|private)[-_]?(?:secret|key)|password|passwd)/
+  /[\w.-]*(?:api[-_]?key|(?:client|secret|private)[-_]?key|password|passwd)|[\w.-]+(?:token|secret)/
     .source
 
 /**
  * Text without the credentials of HTTP headers and JSON keys: the full value
- * of `Authorization`, `Cookie` and `Set-Cookie` (to the end of the line, or to
- * the closing quote of a JSON value), the value of a key such as `X-API-Key`
- * or `"client_secret"`, and `Bearer <value>` anywhere. After a bare `Bearer`,
- * a value has 16 characters or more, or a digit, so "bearer token" stays.
+ * of `Authorization` and `Cookie`, the value of a key such as `X-API-Key` or
+ * `"token"`, and `Bearer <value>` anywhere. A value in quotes ends at the
+ * closing quote, a list ends at `]`, and the value of a header ends with the
+ * line. After a bare `Bearer`, a value has 16 characters or more, or a digit,
+ * so "bearer token" stays.
  */
 function withoutHeaderCredentials(text: string, to: Output): string {
-  const value = `[^\\s"',;&#${to.stop}]+`
+  const start = String.raw`(?<![\w.-])`
+  const quoted = `(${credentialHeader}|${credentialKey}|token|secret|signature|pwd|sig|auth)`
+  const colon = String.raw`(\\*["']\s*[:=]\s*`
+  const value = String.raw`[^\s"',;&#${to.stop}]`
   const patterns = [
-    `(?<![\\w.-])((?:proxy-)?authorization|(?:set-)?cookie)(["']\\s*[:=]\\s*["'])([^"'\\r\\n${to.stop}]+)`,
-    `(?<![\\w.-])((?:proxy-)?authorization|(?:set-)?cookie)(\\s*:\\s*)([^\\s${to.stop}][^\\r\\n${to.stop}]*)`,
-    `(?<![\\w.-])(${credentialKey})(["']\\s*[:=]\\s*["'])([^"'\\r\\n${to.stop}]+)`,
-    `(?<![\\w.-])(${credentialKey})(["']?\\s*:\\s*)(${value})`,
-    `\\b(bearer)(\\s+)(${value.slice(0, -1)}{16,}|(?=[^\\s]*\\d)${value})`,
+    String.raw`${start}${quoted}${colon}\[)([^\]\r\n${to.stop}]+)`,
+    String.raw`${start}${quoted}${colon}(?:\\*["'])?)([^"'\r\n[{${to.stop}][^"'\r\n${to.stop}]*)`,
+    String.raw`${start}(${credentialHeader})(\s*:\s*)([^\s${to.stop}][^\r\n${to.stop}]*)`,
+    String.raw`${start}(${credentialKey})(\s*:\s*)(${value}+)`,
+    String.raw`\b(bearer)(\s+)(${value}{16,}|(?=\S*\d)${value}+)`,
   ]
   return patterns.reduce(
     (rest, pattern) =>
