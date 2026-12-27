@@ -34,7 +34,7 @@ const compose = network({
   sources: { "172.21.0.2": "172.21.0.3" },
 })
 
-describe("sandbox callback host for AgentCore", () => {
+describe("sandbox callback host for nitro", () => {
   it("names the address this process reaches Agent Vault from, because the sandbox reaches the backend only through it", async () => {
     const vpc = network({
       hosts: {
@@ -43,7 +43,7 @@ describe("sandbox callback host for AgentCore", () => {
       sources: { "10.0.4.7": "10.0.1.42" },
     })
     const env = {
-      SANDBOX_PROVIDER: "agentcore",
+      SANDBOX_PROVIDER: "nitro",
       AGENT_VAULT_ADDR: "http://agent-vault.ctxpipe.internal:14321",
       SANDBOX_CALLBACK_DNS_SUFFIX: "us-west-2.compute.internal",
     }

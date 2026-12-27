@@ -11,4 +11,4 @@ Workspace chat (TanStack `opencodeText` + `withSandbox`) must use the same model
 
 ## Not this document
 
-Sandbox providers (AgentCore hosted, Docker self-host) are in [ADR-048](../decisions/ADR-048-native-postgres-sandbox-ownership.md); they do not change the model rule.
+Sandbox providers (nitro hosted, Docker self-host) are in [ADR-048](../decisions/ADR-048-native-postgres-sandbox-ownership.md) and [ADR-082](../decisions/ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md); they do not change the model rule.

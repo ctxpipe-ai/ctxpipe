@@ -2,14 +2,18 @@
 // answers the typed questions of the layer judge and of the disagreement
 // check. The calls go through the `decide()` activity of TanStack AI with the
 // adapter of the configured provider. With no decision settings, the model is
-// Jev on OpenRouter with the `MODEL_PROVIDER_*` values (the hosted setup).
+// Jev with the `MODEL_PROVIDER_*` values only when those choose OpenRouter
+// (the hosted setup); each other install has no decision model (CTX-2079).
 import type { AnyEvaluateAdapter } from "@tanstack/ai"
 import { createGeminiDecider } from "@tanstack/ai-gemini"
 import { createOpenaiDecider } from "@tanstack/ai-openai"
 import { createOpenRouterDecider } from "@tanstack/ai-openrouter"
 import { z } from "zod"
 
-import { JEV_PROVIDER } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
+import {
+  choosesOpenRouter,
+  JEV_PROVIDER,
+} from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import {
   decisionModelShape,
   dropEmptyEnvValues,
@@ -17,7 +21,7 @@ import {
 import { openRouterProvider } from "../services/openRouterProvider.js"
 import { planeModelRoute } from "../services/planeModels.js"
 
-/** The Jev model of the OpenRouter Decisions API, the default decision model. */
+/** The Jev model of the OpenRouter Decisions API: the default model of the `openrouter` decision provider. */
 export const JEV_MODEL = `${JEV_PROVIDER}/jev-1.14`
 
 export type DecisionModel = {
@@ -36,7 +40,8 @@ const decisionEnvSchema = z.preprocess(
 
 /**
  * The decision model of the backend settings, or null when the settings
- * cannot reach one. `DECISION_MODEL_PROVIDER` (default `openrouter`) and
+ * cannot reach one. `DECISION_MODEL_PROVIDER` (default `openrouter` only
+ * when the model settings go to OpenRouter) and
  * `DECISION_MODEL_NAME` (default: the model of the provider) select the
  * model. `DECISION_MODEL_URL` and `DECISION_MODEL_API_KEY` give the
  * endpoint. For OpenRouter with no `DECISION_MODEL_API_KEY`, model settings
@@ -47,7 +52,10 @@ const decisionEnvSchema = z.preprocess(
 export function decisionModelSettings(): DecisionModel | null {
   const env = decisionEnvSchema.safeParse(process.env)
   if (!env.success) return null
-  const provider = env.data.DECISION_MODEL_PROVIDER ?? "openrouter"
+  const provider =
+    env.data.DECISION_MODEL_PROVIDER ??
+    (choosesOpenRouter(process.env) ? "openrouter" : undefined)
+  if (!provider) return null
   const model =
     env.data.DECISION_MODEL_NAME ?? DECISION_PROVIDERS[provider].defaultModel
   const apiKey = env.data.DECISION_MODEL_API_KEY

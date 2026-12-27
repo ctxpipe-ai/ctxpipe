@@ -3,11 +3,16 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { modelProviderUrl } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
+import { DOCS_URL } from "../../lib/docs-url.js"
 import {
   type ModelParams,
   restrictModelParamsForProvider,
 } from "../../retrieval/services/modelParams.js"
-import { tierModelSpecFromEnv } from "../../retrieval/services/modelTierSpecs.js"
+import {
+  tierModelNames,
+  tierModelSpec,
+} from "../../retrieval/services/modelTierSpecs.js"
 import {
   modelParamsFromSpec,
   modelSpecBase,
@@ -17,9 +22,8 @@ import type {
   ModelProviderKind,
   ModelTier,
 } from "../../retrieval/services/providers/providerTypes.js"
+import { isHostedProvider } from "./sandbox-callback-host.js"
 import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
-
-const DEFAULT_OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
 /**
  * Where the model proxy sends a call. On Bedrock, the proxy signs each call
@@ -42,13 +46,18 @@ type WorkspaceChatOpenCodeContract =
       ok: false
       status: 503
       reason:
+        | "missing_provider"
         | "missing_provider_key"
         | "missing_provider_region"
+        | "missing_provider_url"
+        | "missing_model_name"
         | "unsupported_provider"
       error: string
     }
 
-function resolveProvider(raw: string | undefined): ModelProviderKind {
+function resolveProvider(
+  raw: string | undefined,
+): ModelProviderKind | undefined {
   const value = raw?.trim()
   if (
     value === "openai-like" ||
@@ -58,7 +67,7 @@ function resolveProvider(raw: string | undefined): ModelProviderKind {
   ) {
     return value
   }
-  return "openai-like"
+  return undefined
 }
 
 function workspaceChatOpenCodeModel(modelBase: string): string {
@@ -170,7 +179,7 @@ export const WORKSPACE_CHAT_OPENCODE_PROXY_URL_ENV =
   "{env:CTXPIPE_MODEL_PROXY_URL}" as const
 
 /**
- * What a Docker or AgentCore sandbox sends where a credential goes (the
+ * What a Docker or nitro sandbox sends where a credential goes (the
  * model key, the tool-bridge token, the GitHub CLI token). Agent Vault
  * replaces the Authorization header outside the sandbox.
  */
@@ -245,13 +254,14 @@ export function workspaceChatOpenCodeHomeEnv(
 export function writeWorkspaceChatOpenCodeConfig(input: {
   conversationId: string
   modelBase: string
-  isolation?: "docker" | "unsandboxed" | "agentcore"
+  isolation?: "docker" | "unsandboxed" | "nitro"
 }): { homeEnv: Record<string, string>; configJson: string } {
   const configJson = `${JSON.stringify(
     workspaceChatOpenCodeConfig({
       modelBase: input.modelBase,
       proxyAddsCredentials:
-        input.isolation === "docker" || input.isolation === "agentcore",
+        input.isolation !== undefined && input.isolation !== "unsandboxed",
+      closedNetwork: isHostedProvider(input.isolation),
     }),
     null,
     2,
@@ -344,13 +354,15 @@ export function workspaceChatOpenCodeConfig(input: {
   modelBase: string
   mcp?: { name: string; url: string; token: string }
   /**
-   * Docker and AgentCore sandboxes: Agent Vault adds the key outside the
+   * Docker and nitro sandboxes: Agent Vault adds the key outside the
    * sandbox, and their network holds no credential. A Docker sandbox
    * reaches no private address but the backend, so its agent may read web
-   * pages. An AgentCore sandbox has a closed network: its vault refuses
+   * pages. A nitro sandbox has a closed network: its vault refuses
    * each host that no rule names, so a web read fails there.
    */
   proxyAddsCredentials?: boolean
+  /** The sandbox reaches only the hosts of its vault's rules, so not the docs. */
+  closedNetwork?: boolean
 }): {
   $schema: "https://opencode.ai/config.json"
   enabled_providers: readonly ["ctxpipe"]
@@ -399,7 +411,7 @@ export function workspaceChatOpenCodeConfig(input: {
     snapshot: false,
     // Subagents burn TTFT. Web search uses OpenCode's own search service,
     // not ours, so it stays off. A Docker agent may read web pages: its
-    // network holds no credential. On AgentCore the tool is on too, but the
+    // network holds no credential. On nitro the tool is on too, but the
     // closed network refuses each other host. An unsandboxed agent shares
     // the backend's network, so web reads stay off.
     //
@@ -421,7 +433,9 @@ export function workspaceChatOpenCodeConfig(input: {
     agent: {
       title: { disable: true },
       build: {
-        prompt: WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT,
+        prompt: input.closedNetwork
+          ? `${WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT} For a question about ctxpipe itself, give the user ${DOCS_URL}.`
+          : WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT,
       },
     },
     ...(input.mcp
@@ -446,6 +460,14 @@ export function workspaceChatOpenCodeContract(
   tier: ModelTier = "fast",
 ): WorkspaceChatOpenCodeContract {
   const provider = resolveProvider(env.MODEL_PROVIDER)
+  if (!provider)
+    return {
+      ok: false,
+      status: 503,
+      reason: "missing_provider",
+      error:
+        "Workspace chat needs MODEL_PROVIDER: openai-like, bedrock or openrouter.",
+    }
   if (provider === "azure") {
     return {
       ok: false,
@@ -483,14 +505,26 @@ export function workspaceChatOpenCodeContract(
         "Workspace chat needs MODEL_PROVIDER_API_KEY for the configured model provider.",
     }
   } else {
-    upstream = {
-      provider,
-      upstreamBaseUrl:
-        env.MODEL_PROVIDER_URL?.trim() || DEFAULT_OPENROUTER_BASE,
-    }
+    const upstreamBaseUrl = modelProviderUrl(provider, env.MODEL_PROVIDER_URL)
+    if (!upstreamBaseUrl)
+      return {
+        ok: false,
+        status: 503,
+        reason: "missing_provider_url",
+        error: `Workspace chat needs MODEL_PROVIDER_URL for MODEL_PROVIDER=${provider}.`,
+      }
+    upstream = { provider, upstreamBaseUrl }
   }
 
-  const modelSpec = tierModelSpecFromEnv(tier, env)
+  const names = tierModelNames(env)
+  if (!names)
+    return {
+      ok: false,
+      status: 503,
+      reason: "missing_model_name",
+      error: `Workspace chat needs MODEL_FAST_NAME: MODEL_PROVIDER=${provider} has no default model.`,
+    }
+  const modelSpec = tierModelSpec(tier, names)
   const modelBase = modelSpecBase(modelSpec)
   const parsedParams = modelParamsFromSpec(modelSpec)
   const modelParams = restrictModelParamsForProvider(

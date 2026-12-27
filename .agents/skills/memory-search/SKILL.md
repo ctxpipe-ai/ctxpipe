@@ -20,6 +20,7 @@ Narrow when possible:
 
 - Decisions: `rg -i "keyword" .ai/memory/decisions --glob '*.md'`
 - Lessons: `rg -i "keyword" .ai/memory/lessons-learned.md`
+- Rules of one component: `rg -i "keyword" apps/*/docs/*.md packages/aws-cdk/MAINTAINING.md`
 - Glossary: `rg -i "keyword" .ai/memory/glossary.md`
 - PRDs: `rg -i "keyword" .ai/memory/PRDs --glob '*.md'`
 

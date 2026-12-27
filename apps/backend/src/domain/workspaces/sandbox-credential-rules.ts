@@ -4,7 +4,7 @@ import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
 
 /**
  * The credentials that something outside a chat sandbox adds to its
- * requests: Agent Vault (Docker and AgentCore). One list, so each run adds
+ * requests: Agent Vault (Docker and nitro). One list, so each run adds
  * the same header to the same requests.
  *
  * A rule with a path matches that exact path only. The backend resolves `..`

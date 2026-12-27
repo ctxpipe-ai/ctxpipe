@@ -237,7 +237,7 @@ export async function chatTurn(
   workspaceId: string,
   content: string,
 ): Promise<string> {
-  // The agent runs in the sandbox host; a first turn can take minutes.
+  // The agent runs in an agent task; a first turn can take minutes.
   const response = await session.request(
     "POST",
     `/${org}/api/v1/conversations`,

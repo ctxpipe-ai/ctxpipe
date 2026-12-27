@@ -1,19 +1,18 @@
 import { z } from "zod"
 
 import type { Env } from "../../config/env.js"
-import { formatUnknownError } from "../../db/transientDbRetry.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { PlainSourceScope } from "../../domain/workspace-sources/providers/plain.js"
-import { countSourceFailure } from "../../lib/connection-config.js"
-import { saveConnectionSourceSync } from "../../models/connection-source-sync.js"
+import {
+  type SourceItem,
+  syncSourceItems,
+} from "../../domain/workspace-sources/sync-items.js"
 import {
   getPlainConnection,
   getPlainConnectionStatus,
   markPlainConnectionRevoked,
   type PlainConnection,
 } from "../../models/plain-connector.js"
-import { getLogger } from "../../observability/logger.js"
-import { connectorCommitFileUnchanged } from "../connectors/assets.js"
 import type { GitFileChange } from "../git/file-change.js"
 import {
   listPlainHelpCenterArticles,
@@ -29,12 +28,6 @@ import {
   plainThreadFile,
 } from "./converter.js"
 
-/**
- * A Help Center or label that is gone in this many sync cycles goes out of
- * access. Before that, the Workspace keeps its copy.
- */
-export const PLAIN_SYNC_MAX_TRIES = 3
-
 const RECONNECT_DETAIL =
   "Plain does not accept the API key of this connection any more. Reconnect Plain on the Connectors page."
 
@@ -45,7 +38,7 @@ const RECONNECT_DETAIL =
 const plainThreadEventSchema = z.object({ kind: z.literal("threads") })
 export type PlainThreadEvent = z.infer<typeof plainThreadEventSchema>
 
-type Item = { kind: "helpCenter" | "label"; id: string; root: string }
+type Item = SourceItem & { kind: "helpCenter" | "label"; id: string }
 
 const label = (item: Item) =>
   item.kind === "helpCenter"
@@ -56,10 +49,20 @@ function items(scopes: readonly PlainSourceScope[]): Item[] {
   const unique = (values: string[]) => [...new Set(values)]
   return [
     ...unique(scopes.flatMap((scope) => scope.helpCenters ?? [])).map(
-      (id): Item => ({ kind: "helpCenter", id, root: plainHelpCenterRoot(id) }),
+      (id): Item => ({
+        kind: "helpCenter",
+        id,
+        key: `helpCenter:${id}`,
+        root: plainHelpCenterRoot(id),
+      }),
     ),
     ...unique(scopes.flatMap((scope) => scope.labels ?? [])).map(
-      (id): Item => ({ kind: "label", id, root: plainLabelRoot(id) }),
+      (id): Item => ({
+        kind: "label",
+        id,
+        key: `label:${id}`,
+        root: plainLabelRoot(id),
+      }),
     ),
   ]
 }
@@ -117,108 +120,36 @@ export const plainSourceAdapter: SourceAdapter<PlainSourceScope> = {
     const all = items(scopes)
     const roots = all.map((item) => item.root)
     const threadsOnly = plainThreadEventSchema.safeParse(event).success
-    const selected = threadsOnly
-      ? all.filter((item) => item.kind === "label")
-      : all
     const connection = await loadConnection(orgId, connectionId, env)
     // A revoked connection keeps every file until a reconnect.
     if (connection.status === "revoked") return { files: [], keepPaths: roots }
 
-    const shas = new Map(
-      (existing ?? []).flatMap((file) =>
-        file.sha ? [[file.path, file.sha] as const] : [],
-      ),
-    )
-    const failures = { ...connection.sourceSync?.failures }
-    const files: GitFileChange[] = []
-    const deletePaths: string[] = []
-    // A thread event keeps the article files as they are.
-    const keepPaths: string[] = threadsOnly
-      ? all
-          .filter((item) => item.kind === "helpCenter")
-          .map((item) => item.root)
-      : []
-    const unreachable: Array<{
-      path: string
-      status: "out_of_access"
-      detail: string
-    }> = []
-    const now = new Date()
-    let revoked = false
-    for (const item of selected) {
-      const key = `${item.kind}:${item.id}`
-      if (revoked) {
-        keepPaths.push(item.root)
-        continue
-      }
-      try {
-        const read = await readItem(connection.apiKey, item)
-        if (read === "not_found") {
-          keepPaths.push(item.root)
-          const counted = countSourceFailure({
-            count: countFailures,
-            failures,
-            key,
-            now,
-            detail: (tries) =>
-              `${label(item)} does not exist. Remove it from the source. (${tries} failed syncs)`,
-          })
-          if (counted && counted.tries >= PLAIN_SYNC_MAX_TRIES)
-            unreachable.push({
-              path: item.root,
-              status: "out_of_access",
-              detail: counted.detail,
-            })
-          continue
-        }
-        delete failures[key]
-        // A patch: the changed files, and the items that left the scope.
-        const desired = new Set(read.map((file) => file.path))
-        files.push(
-          ...read.filter((file) => !connectorCommitFileUnchanged(file, shas)),
-        )
-        deletePaths.push(
-          ...(existing ?? [])
-            .map((file) => file.path)
-            .filter((path) => path.startsWith(item.root) && !desired.has(path)),
-        )
-      } catch (error) {
-        keepPaths.push(item.root)
-        if (error instanceof PlainUnauthorizedError) {
-          revoked = true
-          await markPlainConnectionRevoked({
-            orgId,
-            connectionId,
-            apiKeyEnc: connection.apiKeyEnc,
-          })
-          continue
-        }
-        // A provider outage: keep the last copy, and do not count it.
-        getLogger().warn("Plain source item capture failed", {
-          step: "plain.sources.capture",
-          connectionId,
-          item: key,
-          error: formatUnknownError(error),
-        })
-      }
-    }
-    // A full sync sees every item, so it drops the counts of removed ones.
-    await saveConnectionSourceSync({
-      type: "plain",
+    return syncSourceItems({
+      provider: "plain",
       orgId,
       connectionId,
-      sourceSync: {
-        failures: Object.fromEntries(
-          Object.entries(failures).filter(([key]) =>
-            all.some((item) => `${item.kind}:${item.id}` === key),
-          ),
-        ),
+      items: all,
+      // A thread event keeps the article files as they are.
+      skip: (item) => threadsOnly && item.kind === "helpCenter",
+      sourceSync: connection.sourceSync,
+      countFailures,
+      existing,
+      read: async (item) => {
+        const files = await readItem(connection.apiKey, item)
+        return files === "not_found"
+          ? {
+              missing: `${label(item)} does not exist. Remove it from the source.`,
+            }
+          : { files }
       },
+      isRevoked: (error) => error instanceof PlainUnauthorizedError,
+      markRevoked: () =>
+        markPlainConnectionRevoked({
+          orgId,
+          connectionId,
+          apiKeyEnc: connection.apiKeyEnc,
+        }),
     })
-    const kept = keepPaths.filter(
-      (path) => !unreachable.some((lost) => lost.path === path),
-    )
-    return { files, deletePaths, keepPaths: kept, unreachable }
   },
   /** Two list reads (Help Centers, labels) answer for every item of a scope. */
   async checkAccess({ orgId, connectionId, scope, env }) {

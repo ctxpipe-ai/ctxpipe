@@ -38,13 +38,6 @@ export class OutputsConstruct extends Construct {
         value: props.connectorSecretArn,
       })
     }
-    if (props.sandboxHostAutoScalingGroupName) {
-      new cdk.CfnOutput(this, "SandboxHostAutoScalingGroupName", {
-        description:
-          "Chat sandbox host; open a Session Manager shell on its instance for checks",
-        value: props.sandboxHostAutoScalingGroupName,
-      })
-    }
     new cdk.CfnOutput(this, "KnowledgeStoreAutoScalingGroupName", {
       description:
         "ClickHouse knowledge store host; open a Session Manager shell on its instance for checks",

@@ -4,7 +4,7 @@ import {
   type GraphqlActor,
 } from "../github-mirror.js"
 import type { GithubPrFileStatus, GithubPullRequestSnapshot } from "./types.js"
-import { GITHUB_PR_FILE_STATUSES } from "./types.js"
+import { GITHUB_PR_FILE_STATUSES, GITHUB_PR_LIST_MAX } from "./types.js"
 
 type RestClient = {
   rest: {
@@ -71,7 +71,7 @@ async function paginate<T extends Record<string, unknown>>(
   fetchPage: (page: number) => Promise<T[]>,
 ): Promise<T[]> {
   const all: T[] = []
-  for (let page = 1; page <= 20; page += 1) {
+  for (let page = 1; page <= GITHUB_PR_LIST_MAX / 100; page += 1) {
     const batch = await fetchPage(page)
     all.push(...batch)
     if (batch.length < 100) break

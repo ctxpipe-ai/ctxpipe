@@ -27,7 +27,7 @@ const story: StoryInput = {
   sourceDiff: "-  <Button>Connect</Button>\n+  <Button>Add connection</Button>",
 }
 const run = {
-  model: "anthropic/claude-sonnet-5.5",
+  model: "anthropic/claude-sonnet-5.6",
   costUsd: 0.004,
   latencyMs: 2100,
 }
@@ -68,7 +68,7 @@ describe("parseVerdict", () => {
       confidence: 0,
       qualities: [],
       findings: [],
-      model: "anthropic/claude-sonnet-5.5",
+      model: "anthropic/claude-sonnet-5.6",
       costUsd: 0.004,
       latencyMs: 2100,
     })

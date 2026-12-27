@@ -7,9 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { WORKSPACE_CHAT_THREAD_SETUP } from "./chat-runtime.js"
 
-// The real setup script in a real Git work tree, as a pool claim gives it:
-// a clone at the desired commit. The remote does not answer, so a script
-// that reaches it without the guard fails with another code.
+// The real setup script in a real Git work tree: a clone at the desired
+// commit. The remote does not answer, so a script that reaches it without
+// the guard fails with another code.
 let dir = ""
 let sha = ""
 beforeAll(() => {
@@ -52,7 +52,7 @@ function setup(env: Record<string, string>) {
 }
 
 describe("the thread setup without GitHub rules", () => {
-  it("ends with no network command for a claim at the desired commit and no session branch", () => {
+  it("ends with no network command for a clone at the desired commit and no session branch", () => {
     expect(setup({})).toBe(0)
   })
 

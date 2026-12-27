@@ -1,5 +1,0 @@
----
-"@ctxpipe/aws-cdk": minor
----
-
-feature: **Knowledge plane:** The worker indexes each Workspace into ClickHouse, the new knowledge store, and chat and MCP read the knowledge from it. Search mixes full-text and semantic results, and a decision model judges which results answer the question. The index and the search send Workspace text, images and questions to three models: an embedding model, an image model and a decision model (see [Knowledge plane](https://docs.ctxpipe.ai/docs/self-hosting/knowledge-plane)). Until the first index of a Workspace is complete, its knowledge tools give `workspace_not_ready`. On hosted ctxpipe, the first index took about 3 minutes at the median, and up to about 30 minutes for a large Workspace. When you delete an organization or a Workspace, ctxpipe also deletes its rows and their bytes in ClickHouse. Docker Compose adds the `clickhouse` service with the `clickhouse_data` volume, a read-only user for the backend and a writer user for the worker. The one-shot service `clickhouse-secrets` generates their passwords at the first start.

@@ -1,0 +1,6 @@
+{
+  "containerInstanceArns": [
+    "arn:aws:ecs:us-east-1:123456789012:container-instance/ctx2076-recording/00000000000000000000000000000005",
+    "arn:aws:ecs:us-east-1:123456789012:container-instance/ctx2076-recording/00000000000000000000000000000006"
+  ]
+}

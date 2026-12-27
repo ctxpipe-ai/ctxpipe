@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import {
   type Conversion,
@@ -62,6 +62,15 @@ describe("convertFile", () => {
         encoding: "utf8",
       }).trim(),
     ).toBe(version)
+  })
+
+  it("starts the converter that the runner of the checks names", () => {
+    vi.stubEnv("CTXPIPE_CONVERT", "/run/ctxpipe-convert")
+    try {
+      expect(converterBinary()).toBe("/run/ctxpipe-convert")
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it.each([

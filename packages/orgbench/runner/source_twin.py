@@ -1152,6 +1152,12 @@ def make_handler(twin):
             self.do_GET()
 
         def do_GET(self):
+            if self.path == "/ready":
+                # The healthcheck of the Compose file: it does not wait for
+                # the load, and it is not a request of the agent, so it is
+                # not counted.
+                loaded = twin.ready.is_set() and not twin.error
+                return self.send_json(200 if loaded else 503, {"ready": loaded})
             self.answer(None)
 
         def do_POST(self):

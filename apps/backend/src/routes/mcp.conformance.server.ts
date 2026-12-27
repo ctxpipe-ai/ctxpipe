@@ -6,7 +6,7 @@ import { contextStorage } from "hono/context-storage"
 import { z } from "zod"
 
 import type { AppEnv } from "../app/env.js"
-import { buildServerInstructions } from "../mcp/framework/instructions.js"
+import { buildConnectionText } from "../mcp/framework/instructions.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import {
   defineMcpReadTool,
@@ -77,8 +77,14 @@ app.all("/mcp", (c) =>
       registerMcpReadTools(server, [frameworkEcho])
     },
     {
-      instructions: async () =>
-        buildServerInstructions([{ slug: "acme", workspaces: ["payments"] }]),
+      connectionText: async () =>
+        buildConnectionText([
+          {
+            slug: "acme",
+            workspaces: [{ slug: "payments", content: [] }],
+            known: true,
+          },
+        ]),
     },
   ),
 )

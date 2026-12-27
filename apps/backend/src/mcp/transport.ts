@@ -23,7 +23,10 @@ import {
   applyAttribution,
 } from "../observability/attribution.js"
 import { getLogger } from "../observability/logger.js"
-import { INSTRUCTION_RULES } from "./framework/instructions.js"
+import {
+  type ConnectionText,
+  GENERAL_CONNECTION_TEXT,
+} from "./framework/instructions.js"
 import {
   serverDiscoverResponse,
   serverDiscoverResult,
@@ -56,15 +59,16 @@ export function rejectInvalidMcpOrigin(c: Context<AppEnv>): Response | null {
 
 export type McpTransportOptions = {
   /**
-   * Dynamic server instructions for the principal of the request. The
-   * transport loads them only for `initialize` and `server/discover`.
+   * The texts for the principal of the request: the server instructions and
+   * the sources in the tool descriptions. The transport loads them only for
+   * `initialize`, `server/discover` and `tools/list`.
    */
-  instructions?: () => Promise<string>
+  connectionText?: () => Promise<ConnectionText>
 }
 
 export async function handleMcpTransportRequest(
   c: Context<AppEnv>,
-  registerTools: (server: McpServer) => void,
+  registerTools: (server: McpServer, searchable?: string) => void,
   options: McpTransportOptions = {},
 ) {
   const startedAt = performance.now()
@@ -128,28 +132,31 @@ export async function handleMcpTransportRequest(
   )
   // An authenticated handshake is a connected MCP client (CTX-1991).
   if (handshake) recordMcpMilestone("mcp-connected")
-  let instructions: string | undefined
-  if (options.instructions && handshake) {
+  let text: ConnectionText | undefined
+  if (
+    options.connectionText &&
+    (handshake || rpcMethods.includes("tools/list"))
+  ) {
     try {
-      instructions = await options.instructions()
+      text = await options.connectionText()
     } catch (error) {
-      // The handshake must not fail: send the fixed rules without the orgs.
+      // The handshake must not fail: send the general text without the orgs.
       log.error(error instanceof Error ? error : new Error(String(error)), {
-        step: "mcp.instructions",
+        step: "mcp.connection_text",
       })
-      instructions = INSTRUCTION_RULES
+      text = GENERAL_CONNECTION_TEXT
     }
   }
   const implementation = getMcpServerImplementation(c.get("env").AUTH_BASE_URL)
   const server = new McpServer(implementation, {
-    ...(instructions ? { instructions } : {}),
+    ...(text ? { instructions: text.instructions } : {}),
     // The most array elements and object keys one tool call may carry. The
     // tools' input lists hold at most 100 items; this stops a call whose
     // validation would exhaust memory (GHSA-46jr-4wx8-v453). A call over it
     // gets an `isError` result.
     maxToolInputElements: 10_000,
   })
-  registerTools(server)
+  registerTools(server, text?.searchable)
   const grantedScopes = grantedMcpScopes(c.get("oauthScopes"))
   const hiddenTools = disableToolsOutsideScopes(server, grantedScopes)
   for (const message of messages) {
@@ -175,7 +182,7 @@ export async function handleMcpTransportRequest(
     serverDiscoverResult(server, {
       implementation,
       supportedVersions: SUPPORTED_PROTOCOL_VERSIONS,
-      instructions,
+      instructions: text?.instructions,
     }),
   )
   if (discover) return logResponse(c.json(discover))

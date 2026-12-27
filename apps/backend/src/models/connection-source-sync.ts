@@ -1,14 +1,17 @@
 import { and, eq, sql } from "drizzle-orm"
 
 import { withOrgDbContext } from "../db/client.js"
-import { connections } from "../db/schema/connections.js"
+import { type ConnectionType, connections } from "../db/schema/connections.js"
 import type {
-  BuildkiteSourceSync,
   ForgeSourceSync,
-  NotionSourceSync,
-  PagerdutySourceSync,
-  PlainSourceSync,
+  SourceSyncState,
 } from "../lib/connection-config.js"
+
+/** The connection types whose stored config has a {@link SourceSyncState}. */
+export type ItemSyncConnectionType = Exclude<
+  ConnectionType,
+  "forge" | "github" | "linear" | "slack"
+>
 
 /**
  * Save the Workspace sources sync state of a connection (ADR-050). It changes
@@ -18,10 +21,7 @@ import type {
 export async function saveConnectionSourceSync(
   input: { orgId: string; connectionId: string } & (
     | { type: "forge"; sourceSync: ForgeSourceSync }
-    | { type: "notion"; sourceSync: NotionSourceSync }
-    | { type: "pagerduty"; sourceSync: PagerdutySourceSync }
-    | { type: "buildkite"; sourceSync: BuildkiteSourceSync }
-    | { type: "plain"; sourceSync: PlainSourceSync }
+    | { type: ItemSyncConnectionType; sourceSync: SourceSyncState }
   ),
 ): Promise<void> {
   await withOrgDbContext(input.orgId, (db) =>

@@ -25,8 +25,10 @@ import {
   ingestUsageUsd,
 } from "../../domain/ingestion/ingest-spend.js"
 import { skillStepName } from "../../domain/ingestion/ingestion-plan.js"
+import { IngestSandboxSlotsFull } from "../../domain/workspaces/conversation-sandbox-lifecycle.js"
 import { generateObjectId } from "../../lib/id.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
+import { runSandboxStep } from "../sandbox-step.js"
 import {
   type IngestionShardWorkspace,
   runSkillPages,
@@ -380,15 +382,18 @@ describe("runSkillPages on a shard ref that another execution moved", () => {
       /** The worker stops after the step body, before the output is saved. */
       stopBeforeSave?: boolean
     },
+    step?: Parameters<typeof runSkillPages>[0]["step"],
   ) {
     return withLogger(createLogger({ test: "skill-pages-twice" }), () =>
       runSkillPages({
-        step: async (_name, fn) => {
-          const output = await fn()
-          if (model?.stopBeforeSave) throw new Error("The worker stopped")
-          model?.outputs.push(output)
-          return output
-        },
+        step:
+          step ??
+          (async (_name, fn) => {
+            const output = await fn()
+            if (model?.stopBeforeSave) throw new Error("The worker stopped")
+            model?.outputs.push(output)
+            return output
+          }),
         run: {
           orgId: model?.orgId ?? "org_fixture",
           runId: RUN,
@@ -645,6 +650,47 @@ describe("runSkillPages on a shard ref that another execution moved", () => {
         }),
       ])
     }, 30_000)
+  })
+
+  it("waits when its sandbox is gone and no other one is free, and then runs with no partial step", async () => {
+    freshRemote()
+    const state = workspace()
+    let full = 3
+    const { runtime, calls } = sandbox(
+      { "knowledge/services/a.md": service("A") },
+      async () => {
+        if (full-- > 0) throw new IngestSandboxSlotsFull()
+      },
+    )
+    const steps: string[] = []
+    const sleeps: string[] = []
+    await runSkill(
+      "classify-kind",
+      state,
+      runtime,
+      undefined,
+      undefined,
+      (name, fn) =>
+        runSandboxStep(
+          {
+            run: (config, body) => {
+              steps.push(config.name)
+              return body()
+            },
+            sleep: async (sleep) => {
+              sleeps.push(sleep)
+            },
+          },
+          { name },
+          fn,
+        ),
+    )
+    const name = skillStepName(ROOT, "classify-kind", WS)
+    expect(steps).toEqual([name, ...[1, 2, 3].map((n) => `${name}:wait-${n}`)])
+    expect(sleeps).toHaveLength(3)
+    // The commit and the runtime keep the name of the step.
+    expect(new Set(calls)).toEqual(new Set([name]))
+    expect(state).toMatchObject({ partial: 0, ops: 1 })
   })
 
   it("continues from the other execution's commit, with no refusal and no partial step", async () => {

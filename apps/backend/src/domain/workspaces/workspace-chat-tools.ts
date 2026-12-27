@@ -202,8 +202,9 @@ function hybridSearchTool(input: {
           const claims = hit.claims
             .map((claim) => `- ${claim.predicate ?? "related"} ${claim.to}`)
             .join("\n")
+          const [best] = hit.passages
           // `Node` is the id that graph_lookup and graph_neighbors take.
-          return `## ${hit.path} (lines ${hit.startLine}-${hit.endLine})\nNode: ${hit.unitId}\n${hit.text.trim().slice(0, 1200)}${claims ? `\nClaims:\n${claims}` : ""}`
+          return `## ${hit.path} (lines ${best.startLine}-${best.endLine})\nNode: ${hit.unitId}\n${best.text.trim().slice(0, 1200)}${claims ? `\nClaims:\n${claims}` : ""}`
         }),
       ].join("\n\n")
     },

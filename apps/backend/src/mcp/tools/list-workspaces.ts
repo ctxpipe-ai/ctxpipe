@@ -128,7 +128,7 @@ export const listWorkspaces = defineMcpReadTool({
   name: "list_workspaces",
   title: "List Workspaces",
   description:
-    "List the Workspaces this connection can read. Omit org to list all allowed orgs. Pass org and workspace for the description, repositories, sources, unit counts, and readiness of one Workspace. Send independent calls in parallel.",
+    "List the Workspaces that this connection can read. Use it to choose a Workspace, or to see which sources are connected and ready. Omit org to list all allowed orgs. Pass org and workspace for the description, repositories, sources, unit counts, and readiness of one Workspace. Send independent calls in parallel.",
   org: "all-when-omitted",
   inputShape: {
     workspace: workspaceArgument

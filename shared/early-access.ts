@@ -18,6 +18,17 @@ export const EARLY_ACCESS_ORGANIZATION_LIMIT = "EARLY_ACCESS_ORGANIZATION_LIMIT"
 export const EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE =
   "While we're in early access, each account can create one organization. Contact us if you need another."
 
+/** The error code when a user whom the ctxpipe team did not approve creates an organization. */
+export const EARLY_ACCESS_ORGANIZATION_APPROVAL =
+  "EARLY_ACCESS_ORGANIZATION_APPROVAL"
+
+/** What a user whom the ctxpipe team did not approve can do. */
+export const EARLY_ACCESS_JOIN_ONLY =
+  "While we're in early access, your account can join organizations but not create one."
+
+/** The message when a user whom the ctxpipe team did not approve creates an organization. */
+export const EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE = `${EARLY_ACCESS_JOIN_ONLY} Contact us if you need your own.`
+
 /** The address that a person writes to for a new invite or another organization. */
 export const EARLY_ACCESS_CONTACT_EMAIL = "tom@ctxpipe.ai"
 

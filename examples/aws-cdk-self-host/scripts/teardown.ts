@@ -26,11 +26,7 @@ import {
   DeleteLogGroupCommand,
 } from "@aws-sdk/client-cloudwatch-logs"
 import { DescribeNatGatewaysCommand, EC2Client } from "@aws-sdk/client-ec2"
-import {
-  DescribeServicesCommand,
-  ECSClient,
-  ListServicesCommand,
-} from "@aws-sdk/client-ecs"
+import { ECSClient } from "@aws-sdk/client-ecs"
 import {
   DeleteFileSystemCommand,
   DeleteMountTargetCommand,
@@ -58,6 +54,7 @@ import {
 } from "@aws-sdk/client-secrets-manager"
 
 import { clientConfig, errorName } from "./lib/aws"
+import { runningInClusters, stackInstances } from "./lib/compute"
 import { readContext } from "./lib/context"
 import {
   deleteBucket,
@@ -235,18 +232,11 @@ async function remainingCosts(inventory: StackInventory): Promise<string[]> {
     }
   }
 
-  for (const cluster of inventory.ecsClusterArns) {
-    const services = await ecs.send(new ListServicesCommand({ cluster }))
-    if ((services.serviceArns ?? []).length === 0) continue
-    const described = await ecs.send(
-      new DescribeServicesCommand({ cluster, services: services.serviceArns }),
+  for (const instance of await stackInstances(ec2, inventory))
+    problems.push(
+      `EC2 instance: ${instance.InstanceId} (${instance.State?.Name})`,
     )
-    for (const service of described.services ?? [])
-      if ((service.desiredCount ?? 0) > 0 || (service.runningCount ?? 0) > 0)
-        problems.push(
-          `ECS service: ${service.serviceName} (desired=${service.desiredCount}, running=${service.runningCount})`,
-        )
-  }
+  problems.push(...(await runningInClusters(ecs, inventory.ecsClusterArns)))
   return problems
 }
 

@@ -74,7 +74,12 @@ const loopbackConfig = indexRunConfigSchemaWith({ loopbackHttpForTests: true })
  * loosen it (contract.test.ts).
  */
 const broker: typeof runIndexSandbox = (input) =>
-  runIndexSandbox({ ...input, configSchema: loopbackConfig, pollMs: 20 })
+  runIndexSandbox({
+    ...input,
+    configSchema: loopbackConfig,
+    pollMs: 20,
+    capacityWaitMs: 20,
+  })
 
 /*
  * The index path of ADR-081 decision 9. With the six INDEX_SANDBOX_*
@@ -94,7 +99,7 @@ const broker: typeof runIndexSandbox = (input) =>
 
 const ORG = "org_sandboxpath"
 
-type TaskState = "running" | "exit0" | "exitLate"
+type TaskState = "running" | "exit0" | "exitLate" | "noCapacity"
 let taskState: TaskState
 let runner: (configUrl: string) => Promise<void>
 let recorded: Record<TaskState | "runtask", Record<string, unknown>>
@@ -231,6 +236,7 @@ beforeAll(async () => {
         `"$1":${Date.now() / 1000 + 3600}`,
       ),
     ) as Record<string, unknown>,
+    noCapacity: await recording("describetasks-failed-to-start-no-capacity"),
   }
   root = await mkdtemp(join(repoCache, "clone-"))
   const work = join(root, "work")
@@ -472,6 +478,31 @@ describe("the sandbox path of the index phases", () => {
         ),
       ),
     ).toEqual({ documents: [], externalSymbols: [] })
+    expect(jobStarts).toEqual([])
+  })
+
+  it("skips each language with no_capacity when no instance could launch for any attempt, and fails the Zoekt phase", async () => {
+    const ctx = await context("repo_sandboxe")
+    runner = async () => {
+      taskState = "noCapacity"
+    }
+
+    await expect(phaseZoekt(ctx, broker)).rejects.toThrow(
+      "No instance could launch for the index run before its deadline",
+    )
+    await expect(
+      phaseScipLanguage(ctx, { language: "go", detectedLanguages: ["go"] }),
+    ).resolves.toEqual({
+      issue:
+        "Go code intelligence is missing. No sandbox could start for the index run in its time limit, and the next index run tries again.",
+    })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        step: "codesearch.index.scip.skipped",
+        indexerId: "go",
+        reason: "no_capacity",
+      }),
+    )
     expect(jobStarts).toEqual([])
   })
 

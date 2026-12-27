@@ -130,7 +130,11 @@ describe("knowledge_state (Postgres)", () => {
       failedCount: 2,
     })
     const mainTree = { sha: "sha-main", branch: "main", treeVersion: 1 }
-    const mainHead = { ...mainTree, caseDuplicateRows: 0 }
+    const mainHead = {
+      ...mainTree,
+      caseDuplicateRows: 0,
+      projectionVersion: "1:test-model",
+    }
     expect(await readyKnowledgeHeads(orgId, [workspaceId])).toEqual(
       new Map([[workspaceId, mainHead]]),
     )
@@ -159,6 +163,7 @@ describe("knowledge_state (Postgres)", () => {
     ).toEqual({
       sha: "sha-feature",
       caseDuplicateRows: 2,
+      projectionVersion: "1:test-model",
       branch: "feature",
       treeVersion: 1,
       base: mainTree,

@@ -62,11 +62,12 @@ const ErrorResponseSchema = z
   .object({ error: z.string() })
   .openapi("ConversationFileErrorResponse")
 
-/** Every route that may start a chat sandbox can hit the org's limit. */
+/** Every route that may start a chat sandbox can hit the limit of the
+ * organization or of the deployment. */
 export const sandboxAtCapacityResponse = {
   content: { "application/json": { schema: ErrorResponseSchema } },
   description:
-    "At capacity: the organization already runs its maximum number of chat sandboxes",
+    "At capacity: no chat sandbox is free for the organization or the deployment",
 }
 
 const ConversationParamsSchema = z

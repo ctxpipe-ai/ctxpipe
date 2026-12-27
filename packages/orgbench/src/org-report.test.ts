@@ -40,7 +40,13 @@ const run = (
 
 function report(ctx: readonly number[], tools: readonly number[]) {
   const dir = mkdtempSync(join(tmpdir(), "orgbench-org-report-"))
-  writeFileSync(join(dir, "invocation.json"), JSON.stringify({ twin: "acme" }))
+  writeFileSync(
+    join(dir, "invocation.json"),
+    JSON.stringify({
+      twin: "acme",
+      models: { sonnet: "anthropic/claude-sonnet-5-6" },
+    }),
+  )
   writeFileSync(
     join(dir, "runs.jsonl"),
     ctx
@@ -75,6 +81,9 @@ it("gives the paired difference, its interval and the smallest difference that t
   expect(html).toContain("ctxpipe is ahead")
   expect(html).toContain("a difference of about 0.16 or more")
   expect(html).toContain("3 tasks prove that the run works")
+  expect(html).toContain(
+    "The model of the agent is anthropic/claude-sonnet-5-6.",
+  )
   // The cost of ctxpipe holds the model calls of its search.
   expect(html).toContain("$0.150")
   expect(html).not.toMatch(/secret/)

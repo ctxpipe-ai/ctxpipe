@@ -8,7 +8,6 @@ describe("ingest OpenCode config", () => {
       modelBase: "medium-model",
       models: ["fast-model"],
       skills: ["discover-roots"],
-      proxyAddsCredentials: true,
       toolBridgeUrl:
         "http://api.internal:3000/api/v1/workspace-ingest/tool-bridge",
     })

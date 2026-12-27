@@ -44,7 +44,7 @@ const sourceText = (commit?: string) =>
 async function withPlainGitWorkspace(
   check: (f: Fixture) => Promise<void>,
 ): Promise<void> {
-  vi.stubEnv("SANDBOX_PROVIDER", "agentcore")
+  vi.stubEnv("SANDBOX_PROVIDER", "nitro")
   try {
     await withNativeHydrationFixture(
       { github: true, githubWriteView: "writable" },

@@ -13,14 +13,22 @@ import {
   WORKSPACE_LINK_SCHEME,
   workspaceBlobTarget,
 } from "../domain/workspaces/mirror-units.js"
+import { pullRequestFileChanges } from "../domain/workspaces/pull-request-changes.js"
 import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
+import type { FileChange } from "../knowledge-store/knowledge-store.js"
 import { workspaceRelativePath } from "../services/git/root-folder.js"
 import { type FileReferences, fileReferences } from "./reference-keys.js"
 
 /** The parse of one Workspace file for the knowledge plane. */
 type ParsedFile =
   /** A knowledge file. */
-  | { kind: "unit"; unit: HydrateUnit; references: FileReferences }
+  | {
+      kind: "unit"
+      unit: HydrateUnit
+      references: FileReferences
+      /** The files that a pull request mirror file changed, else empty. */
+      fileChanges: FileChange[]
+    }
   /** A knowledge file that does not parse: a `failed` document (ADR-067 decision 8). */
   | { kind: "failed"; error: string }
   /** Not a knowledge file. */
@@ -83,15 +91,17 @@ export function parseKnowledgeFile(input: {
     if (target && target !== unit.path && !unit.links.includes(link))
       unit.links.push(link)
   }
+  const { attributes } = parseSimpleFrontMatter(input.content)
   return {
     kind: "unit",
     unit,
+    fileChanges: pullRequestFileChanges(unit.path, attributes),
     references: fileReferences({
       path: unit.path,
       kind: unit.kind ?? null,
       body: unit.body,
       links: unit.links,
-      attributes: parseSimpleFrontMatter(input.content).attributes,
+      attributes,
       sourceRepositories: input.sourceRepositories,
     }),
   }

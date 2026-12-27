@@ -67,6 +67,7 @@ describe("providerAllowlist", () => {
       DATABASE_URL: "postgres://localhost:5432/fixture",
       AUTH_BASE_URL: "https://backend.example.com",
       AUTH_SECRET: "fixture-provider-allowlist-secret-32-chars",
+      MODEL_PROVIDER: "openrouter",
     }
     expect(() =>
       parseEnv({ ...env, MODEL_PROVIDER_ALLOWLIST: "Open AI" }),
@@ -104,7 +105,10 @@ describe("providerAllowlist", () => {
         MODEL_PROVIDER_URL: "https://gateway.example.com/v1",
       }),
     ).not.toThrow()
-    expect(() => parseEnv(env)).not.toThrow()
+    // No MODEL_PROVIDER points at OpenRouter by default (CTX-2079).
+    expect(() => parseEnv(env)).toThrow(
+      /needs model settings that point at OpenRouter/,
+    )
   })
 })
 
@@ -177,11 +181,14 @@ describe("withProviderBlock", () => {
 describe("isOpenRouterCall", () => {
   it("is true for the openrouter kind and for the OpenRouter host", () => {
     expect(isOpenRouterCall("openrouter", "https://proxy.test/v1")).toBe(true)
-    expect(isOpenRouterCall("openai-like", undefined)).toBe(true)
+    expect(isOpenRouterCall("openrouter", undefined)).toBe(true)
     expect(isOpenRouterCall(undefined, `${OPENROUTER}/`)).toBe(true)
   })
 
   it("is false for another OpenAI-compatible API, Azure and Bedrock", () => {
+    // openai-like has no default URL, so it does not default to OpenRouter.
+    expect(isOpenRouterCall("openai-like", undefined)).toBe(false)
+    expect(isOpenRouterCall(undefined, undefined)).toBe(false)
     expect(isOpenRouterCall("openai-like", "https://api.openai.com/v1")).toBe(
       false,
     )
@@ -232,6 +239,8 @@ describe("each model client sends the provider block", () => {
     "a tier call with %s settings",
     async (kind) => {
       vi.stubEnv("MODEL_PROVIDER", kind)
+      // Only openrouter has a default URL.
+      if (kind === "openai-like") vi.stubEnv("MODEL_PROVIDER_URL", OPENROUTER)
       server.use(answer("/chat/completions", completion("ok")))
       await chat({
         threadId: "test-thread",

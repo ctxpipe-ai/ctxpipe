@@ -20,6 +20,7 @@ const tables = [
   "relations",
   "relations_in",
   "doc_refs",
+  "file_changes",
 ] as const
 
 let clickHouse: Awaited<ReturnType<typeof startClickHouse>>

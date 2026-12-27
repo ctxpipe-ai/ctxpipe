@@ -1,0 +1,44 @@
+{
+  "failures": [],
+  "tasks": [
+    {
+      "attachments": [],
+      "capacityProviderName": "index-runs-nitro",
+      "clusterArn": "arn:aws:ecs:us-west-2:000000000000:cluster/index-runs",
+      "containers": [],
+      "cpu": "2048",
+      "createdAt": 1797848801.069,
+      "desiredStatus": "STOPPED",
+      "enableExecuteCommand": false,
+      "group": "family:index-run",
+      "healthStatus": "UNKNOWN",
+      "lastStatus": "STOPPED",
+      "launchType": "MANAGED_INSTANCES",
+      "memory": "6144",
+      "overrides": {
+        "containerOverrides": [
+          {
+            "environment": [
+              {
+                "name": "INDEX_RUN_CONFIG_URL",
+                "value": "https://example.invalid/config"
+              }
+            ],
+            "name": "runner"
+          }
+        ],
+        "inferenceAcceleratorOverrides": []
+      },
+      "stopCode": "TaskFailedToStart",
+      "stoppedAt": 1797848803.975,
+      "stoppedReason": "ResourceInitializationError: Unable to launch instance(s) for capacity provider index-runs-nitro. VcpuLimitExceeded: You have requested more vCPU capacity than your current vCPU limit of 16 allows for the instance bucket that the specified instance type belongs to. Please visit http://aws.amazon.com/contact-us/ec2-request to request an adjustment to this limit.",
+      "stoppingAt": 1797848803.975,
+      "taskArn": "arn:aws:ecs:us-west-2:000000000000:task/index-runs/00000000000000000000000000000001",
+      "taskDefinitionArn": "arn:aws:ecs:us-west-2:000000000000:task-definition/index-run:3",
+      "trustedExecutionSummary": {
+        "isolationMode": "ISOLATED_SANDBOX"
+      },
+      "version": 2
+    }
+  ]
+}

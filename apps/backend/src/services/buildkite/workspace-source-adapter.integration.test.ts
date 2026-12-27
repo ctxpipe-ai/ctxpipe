@@ -16,6 +16,7 @@ import {
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
+import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
   syncConnectionSources,
   type WorkspaceSliceWrite,
@@ -28,10 +29,7 @@ import {
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
-import {
-  BUILDKITE_SYNC_MAX_TRIES,
-  buildkiteSourceAdapter,
-} from "./workspace-source-adapter.js"
+import { buildkiteSourceAdapter } from "./workspace-source-adapter.js"
 
 const API = "https://api.buildkite.com/v2/organizations/acme/pipelines"
 
@@ -257,7 +255,7 @@ describe("Buildkite source adapter (Postgres + msw)", () => {
 
     bk.pipelineStatus.set("gone", 404)
     vi.useFakeTimers({ toFake: ["Date"] })
-    for (let cycle = 1; cycle <= BUILDKITE_SYNC_MAX_TRIES; cycle += 1) {
+    for (let cycle = 1; cycle <= SOURCE_ITEM_MAX_TRIES; cycle += 1) {
       vi.setSystemTime(new Date(Date.UTC(2026, 9, 12, cycle * 2)))
       writes = await sync(connection)
       expect(paths(writes.get(web))).toHaveLength(3)

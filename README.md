@@ -17,6 +17,9 @@
   <a href="https://www.ctxpipe.ai/early-access">Hosted access</a>
 </p>
 
+To deploy ctxpipe to your own AWS account with an AI coding agent, give the
+agent the runbook [Deploy ctxpipe to AWS with an agent](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-agent).
+
 ctxpipe connects your code to the tickets, docs, and discussions behind it.
 It keeps that knowledge current as linked Markdown in **a Git repository
 your team owns**.
@@ -97,7 +100,8 @@ also showed no clear difference. All eight questions used GitHub alone.
 ## Get started
 
 - **Self-host the open-source core.** Try [Docker Compose](https://docs.ctxpipe.ai/docs/self-hosting/deployment/docker)
-  or deploy with [AWS CDK](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws).
+  or deploy with [AWS CDK](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws)
+  ([with an agent](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-agent)).
   Your deployment sends model requests directly to the provider you choose.
   Check [production readiness](https://docs.ctxpipe.ai/docs/self-hosting/production-readiness)
   before you use it in production.

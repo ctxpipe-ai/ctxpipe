@@ -22,23 +22,12 @@ import { slackSourceScope } from "./providers/slack.js"
 
 export const SOURCES_FILE_PATH = ".ctxpipe/sources.yaml"
 
-export const SOURCE_PROVIDERS = [
-  "github",
-  "confluence",
-  "linear",
-  "notion",
-  "slack",
-  "pagerduty",
-  "buildkite",
-  "plain",
-  "git",
-] as const
-
-export const sourceProviderSchema = z.enum(SOURCE_PROVIDERS)
-export type SourceProvider = z.infer<typeof sourceProviderSchema>
-
-/** Each provider adds its scope shape here (one module for each provider). */
-export const SOURCE_SCOPES: Record<SourceProvider, SourceScopeDefinition> = {
+/**
+ * The one list of providers. A new provider adds one entry here, and its scope
+ * module holds its label, its connection type, and its scope shape. The other
+ * plain lists of providers and connection types come from this list.
+ */
+const PROVIDER_SCOPES = {
   github: githubSourceScope,
   confluence: confluenceSourceScope,
   linear: linearSourceScope,
@@ -49,6 +38,24 @@ export const SOURCE_SCOPES: Record<SourceProvider, SourceScopeDefinition> = {
   plain: plainSourceScope,
   git: gitSourceScope,
 }
+
+export type SourceProvider = keyof typeof PROVIDER_SCOPES
+/** The value of `connections.type`: a Confluence connection is `forge`. */
+export type ConnectionType = NonNullable<
+  (typeof PROVIDER_SCOPES)[SourceProvider]["connectionType"]
+>
+
+export const SOURCE_SCOPES: Record<
+  SourceProvider,
+  SourceScopeDefinition<Record<string, unknown>, ConnectionType | null>
+> = PROVIDER_SCOPES
+
+export const SOURCE_PROVIDERS = Object.keys(PROVIDER_SCOPES) as SourceProvider[]
+export const CONNECTION_TYPES = Object.values(PROVIDER_SCOPES).flatMap(
+  (scope) => scope.connectionType ?? [],
+)
+
+export const sourceProviderSchema = z.enum(SOURCE_PROVIDERS)
 
 export const SOURCE_STATUSES = [
   "ok",

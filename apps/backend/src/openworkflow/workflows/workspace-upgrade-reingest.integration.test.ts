@@ -623,8 +623,8 @@ it(
   { timeout: 420_000 },
   async () => {
     // No ingest sandbox runtime.
-    vi.stubEnv("SANDBOX_PROVIDER", "agentcore")
-    vi.stubEnv("AGENTCORE_RUNTIME_ARN", "")
+    vi.stubEnv("SANDBOX_PROVIDER", "nitro")
+    vi.stubEnv("AGENT_SANDBOX_CLUSTER", "")
     await runScan()
     expect(await row(ready)).toMatchObject({
       status: "blocked",
@@ -724,7 +724,14 @@ it(
     expect(await row(ready)).toMatchObject({ status: "completed" })
     expect(await reingestRuns()).toHaveLength(1)
 
-    // The next estimate reads the finished run.
+    // The next estimate reads the finished run, also when its discovery
+    // waited for a sandbox.
+    await getSystemDb().execute(sql`
+      update openworkflow.step_attempts
+      set step_name = 'discover-roots:wait-1'
+      where namespace_id = ${openWorkflowNamespaceId()}
+        and step_name = 'discover-roots'
+    `)
     const repositories = await workspaceSourceRepositories(org.id, ready)
     const next = await estimateReingest({
       orgId: org.id,

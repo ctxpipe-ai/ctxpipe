@@ -364,8 +364,8 @@ done
             })
           }
           if (scenario.startsWith("provider_unavailable")) {
-            process.env.SANDBOX_PROVIDER = "agentcore"
-            delete process.env.AGENTCORE_RUNTIME_ARN
+            process.env.SANDBOX_PROVIDER = "nitro"
+            delete process.env.AGENT_SANDBOX_CLUSTER
             if (scenario === "provider_unavailable") {
               for (const path of [
                 "tree",
@@ -383,7 +383,7 @@ done
                   status: 503,
                   body: {
                     error:
-                      "AgentCore sandboxes are unavailable: AGENTCORE_RUNTIME_ARN is not set",
+                      "Nitro agent sandboxes are unavailable: AGENT_SANDBOX_CLUSTER is not set",
                   },
                 })
               }

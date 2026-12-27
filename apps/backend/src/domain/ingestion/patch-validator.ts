@@ -144,7 +144,7 @@ export const HOST_FIELDS = [
 const CONFIDENCE = { script: 0.7, model: 0.5 } as const
 const MAX_FILE_BYTES = 64 * 1024
 const MAX_STAGED_BYTES = 2 * 1024 * 1024
-const MAX_PATCH_JSON_BYTES = 1024 * 1024
+export const MAX_PATCH_JSON_BYTES = 1024 * 1024
 const MAX_DELETE_SHARE = 0.2
 /** A source file above this size is not read to check a quote or a pattern. */
 export const MAX_SOURCE_READ_BYTES = 1024 * 1024

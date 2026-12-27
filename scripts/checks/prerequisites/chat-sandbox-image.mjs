@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process"
-import { hostname } from "node:os"
 
-import { declared, quiet, serve, step } from "./shared.mjs"
+import { declared, quiet, serve, step, testLabel } from "./shared.mjs"
 
 await serve(import.meta.url, () => {
   const tag = declared(
@@ -35,7 +34,7 @@ await serve(import.meta.url, () => {
       "--name",
       holder,
       "--label",
-      `ai.ctxpipe.test=${process.env.CTXPIPE_TEST_OWNER || `${hostname()}/${process.pid}`}`,
+      testLabel(),
       tag,
     ],
     `The image ${tag} is not in the image store of the Docker daemon after its build. See scripts/chat-sandbox/README.md.`,

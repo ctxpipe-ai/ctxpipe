@@ -1,4 +1,5 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
+import type { MiddlewareHandler } from "hono"
 
 import type { AppEnv } from "../../app/env.js"
 import {
@@ -161,30 +162,34 @@ export type OrgScopedV1Rpc = ReturnType<
   typeof createOrgScopedV1<"/:orgSlug/api/v1">
 >
 
+/** Refuses an API key and a bearer token (also of an OAuth client), before the auth middleware reads them. */
+function browserSessionOnly(error: string): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (
+      c.req.raw.headers.has("authorization") ||
+      c.req.raw.headers.has("x-api-key")
+    ) {
+      return c.json({ error }, 403)
+    }
+    return next()
+  }
+}
+
 function createUserScopedV1() {
   return (
     new OpenAPIHono<AppEnv>()
       .basePath("/api/v1")
-      .use("/me/connected-apps/*", async (c, next) => {
-        if (
-          c.req.raw.headers.has("authorization") ||
-          c.req.raw.headers.has("x-api-key")
-        ) {
-          return c.json({ error: "Sign in to manage connected apps" }, 403)
-        }
-        return next()
-      })
+      .use(
+        "/me/connected-apps/*",
+        browserSessionOnly("Sign in to manage connected apps"),
+      )
       // Only a browser session sets the org set of a personal API key. A key
       // must not widen its own set.
-      .use("/me/api-keys/*", async (c, next) => {
-        if (
-          c.req.raw.headers.has("authorization") ||
-          c.req.raw.headers.has("x-api-key")
-        ) {
-          return c.json({ error: "Sign in to manage API keys" }, 403)
-        }
-        return next()
-      })
+      .use("/me/api-keys/*", browserSessionOnly("Sign in to manage API keys"))
+      .use(
+        "/onboarding/user",
+        browserSessionOnly("Sign in to read your onboarding state"),
+      )
       .use("*", withCookieAuth)
       .use("*", withBearerAuth)
       .use("*", requireAuth)

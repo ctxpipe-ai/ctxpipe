@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import { parseEnv } from "../../config/env.js"
 import { connectorMirrorContentSchema } from "../../domain/workspaces/connector-mirror-input.js"
+import { orderGithubMirrorChange } from "../../domain/workspaces/github-mirror-order.js"
 import { workspaceGitRead } from "../../domain/workspaces/resolve-revision.js"
 import {
   sameWorkspaceRevision,
@@ -99,8 +100,16 @@ export const workspaceConnectorMirror = defineWorkflow(
           >
           for (;;) {
             const candidate = await step.run(
-              { name: "acquire-revision-v2" },
-              () => acquireWorkspaceWriteRevision(input, revision, env),
+              { name: "acquire-revision-v3" },
+              () =>
+                acquireWorkspaceWriteRevision(
+                  input,
+                  revision,
+                  env,
+                  // A GitHub mirror also reads the revision that the sync
+                  // read before it asked GitHub (ADR-031, 2026-12-22).
+                  "gitUrl" in input.mirror ? input.revision.sha : undefined,
+                ),
             )
             if (candidate) {
               acquired = candidate
@@ -130,6 +139,17 @@ export const workspaceConnectorMirror = defineWorkflow(
                     return withGitDirectory(
                       revision.sha,
                       async (directory) => {
+                        // A GitHub pull request or issue file keeps the newer
+                        // provider render (ADR-031, revision 2026-12-22).
+                        if ("gitUrl" in input.mirror)
+                          return orderGithubMirrorChange({
+                            directory,
+                            root: acquired.pack.root ?? "",
+                            base: input.revision.sha,
+                            tip: revision.sha,
+                            files: input.files,
+                            deletePaths: input.deletePaths,
+                          })
                         const tree = await packRootTree(
                           directory,
                           acquired.pack,
@@ -175,6 +195,12 @@ export const workspaceConnectorMirror = defineWorkflow(
                 env,
               ),
           )
+          if (committed && "stopped" in committed) {
+            await step.run({ name: "fail-unordered" }, () =>
+              persistWriteJobStatus(input.jobId, "failed", committed.stopped),
+            )
+            throw new Error(committed.stopped)
+          }
           if (!committed) {
             const refreshed = await step.run({ name: "confirm-no-op" }, () =>
               refreshWorkspaceWriteRevision(input, revision, env),

@@ -9,6 +9,9 @@ These instructions supplement the repository-root `AGENTS.md`.
   narrow indexing lifecycle updates already implemented here. Database
   migrations belong in `apps/backend`.
 - Keep OpenAPI route schemas collocated with routes and use Zod validation.
+- Before you change auth, indexing, admission or purge, read the backend docs
+  [api-and-auth.md](../backend/docs/api-and-auth.md) (the signed JWT gives the
+  org) and [ingestion.md](../backend/docs/ingestion.md).
 - Use the fixed repository-cache and index path helpers rather than introducing
   new path conventions.
 - **Zoekt hot/cold:** Durable shards live in `ZOEKT_INDEX_DIR` (cold).

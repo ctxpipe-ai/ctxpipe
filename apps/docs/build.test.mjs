@@ -41,7 +41,7 @@ test("the production docs expose search results and readable agent guides", asyn
   for (const [term, path] of [
     ["digest", "/docs/local-memory/capture"],
     ["AWS", "/docs/self-hosting/deployment/aws"],
-    ["sandboxHost", "/docs/self-hosting/deployment/aws-reference"],
+    ["agentPoolSize", "/docs/self-hosting/deployment/aws-reference"],
   ]) {
     const response = await fetch(`${origin}/api/search?query=${term}`)
     assert.equal(response.status, 200)
@@ -76,10 +76,10 @@ test("the production docs expose search results and readable agent guides", asyn
   }
   // The accessible name must refer to the heading even if it contains inline code.
   const aws = await (
-    await fetch(`${origin}/docs/self-hosting/deployment/aws`)
+    await fetch(`${origin}/docs/self-hosting/deployment/aws-operations`)
   ).text()
   const headings = [...aws.matchAll(/<h2\b[^>]* id="([^"]+)"/g)]
-  assert.ok(headings.some(([, id]) => id.includes("install-ctxpipeaws-cdk")))
+  assert.ok(headings.some(([, id]) => id.includes("how-to-choose-size")))
   for (const [, id] of headings) {
     assert.ok(aws.includes(`aria-labelledby="copy-${id} ${id}"`), id)
   }

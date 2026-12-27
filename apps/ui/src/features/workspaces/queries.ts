@@ -232,12 +232,15 @@ async function prepareWorkspaceChat(
     },
   )
   if (!res.ok) {
-    // The server explains refusals people can act on (e.g. at capacity).
+    // The server explains refusals people can act on: at capacity, or no
+    // GitHub connection.
     const body = (await res.json().catch(() => null)) as {
       error?: unknown
+      code?: unknown
     } | null
     throw new Error(
-      res.status === 429 && typeof body?.error === "string"
+      (res.status === 429 || body?.code === "github_connection_required") &&
+        typeof body?.error === "string"
         ? body.error
         : "Failed to prepare workspace chat",
     )
