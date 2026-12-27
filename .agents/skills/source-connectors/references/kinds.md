@@ -28,6 +28,8 @@ Google Drive (ADR-086) uses Workspace sources and the shared OAuth parts (`servi
 
 Azure DevOps (ADR-089) uses Workspace sources and the Microsoft Entra sign-in (`services/microsoft-entra/`), which each connector for a Microsoft product uses: scope in `sources/azure-devops/<name>.md`, the work items and wikis of selected projects, no webhook. Its sync reads only the changed work items, because Azure DevOps gives the comments only for one item in each request.
 
+SharePoint (ADR-090) uses Workspace sources and the same Microsoft Entra sign-in, with the delegated permission `Sites.Selected`: scope in `sources/sharepoint/<name>.md`, the pages and document libraries of sites that an administrator granted, no webhook. It is the anchor for a connector of Microsoft Graph (`services/microsoft-graph/`), for the delta query, and for documents that `ctxpipe-convert` turns into text.
+
 Live updates: signed provider webhook → `*-sync-entity` OpenWorkflow → `commitFiles` to the target branch → ingest. Events during `initial_sync` / non-live are skipped.
 
 ## Intent capture — Slack (PR #267 / ADR-025)

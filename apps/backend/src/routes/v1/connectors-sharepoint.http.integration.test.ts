@@ -168,7 +168,7 @@ describe("SharePoint connector routes (Postgres + msw)", () => {
     as = seed,
   ) =>
     request(
-      `/sharepoint/site?connectionId=${connectionId}&address=${encodeURIComponent(address)}`,
+      `/sharepoint/site?connectionId=${connectionId}&site=${encodeURIComponent(address)}`,
       {},
       as,
     )
@@ -235,12 +235,23 @@ describe("SharePoint connector routes (Postgres + msw)", () => {
     })
   })
 
+  it("finds the site of a source by its id", async () => {
+    const connectionId = await connected()
+    expect(await (await siteOf(connectionId, HANDBOOK)).json()).toMatchObject({
+      site: { id: HANDBOOK, name: "Handbook" },
+    })
+  })
+
   it("gives the application id for a site that nobody granted", async () => {
     const connectionId = await connected()
     fake.state.sites.clear()
 
     const res = await siteOf(connectionId)
 
+    expect(await (await siteOf(connectionId, HANDBOOK)).json()).toEqual({
+      applicationId: SP_CLIENT_ID,
+      site: null,
+    })
     expect(res.status).toBe(200)
     const text = await res.text()
     expect(JSON.parse(text)).toEqual({
@@ -303,7 +314,7 @@ describe("SharePoint connector routes (Postgres + msw)", () => {
     const headers = { authorization: "Bearer made-up" }
     for (const path of [
       "setup",
-      `site?connectionId=${connectionId}&address=x`,
+      `site?connectionId=${connectionId}&site=x`,
       `folders?connectionId=${connectionId}&libraryId=${LIBRARY}`,
     ])
       expect((await request(`/sharepoint/${path}`, { headers })).status).toBe(

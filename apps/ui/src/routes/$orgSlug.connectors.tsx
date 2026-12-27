@@ -17,8 +17,8 @@ import {
   BuildkiteConnectionCard,
   BuildkiteSetupDialog,
   ConfluenceConnectionCard,
-  ConnectorSetupDialog,
   ConnectorsEmptyState,
+  ConnectorSetupDialog,
   GithubConnectionCard,
   GoogleDriveConnectionCard,
   GoogleDriveSetupDialog,
@@ -30,6 +30,8 @@ import {
   PagerdutySetupDialog,
   PlainConnectionCard,
   PlainSetupDialog,
+  SharePointConnectionCard,
+  SharePointSetupDialog,
   SlackConnectionCard,
 } from "@/features/connectors"
 import { sortOrgConnectionsForDisplay } from "@/features/connectors/catalog/catalog-state"
@@ -205,6 +207,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const plain = setupOf("plain")
   const googleDrive = setupOf("google-drive")
   const azureDevOps = setupOf("azure-devops")
+  const sharePoint = setupOf("sharepoint")
 
   // The catalog Fix marks a card for a moment.
   useEffect(() => {
@@ -443,6 +446,19 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 />
               )
             }
+            if (row.type === "sharepoint") {
+              return (
+                <SharePointConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connection={row}
+                  marked={marked}
+                  onOpenSetup={() =>
+                    openSetup({ type: "sharepoint", connectionId: row.id })
+                  }
+                />
+              )
+            }
             return (
               <GithubConnectionCard
                 key={row.id}
@@ -639,6 +655,16 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         orgSlug={orgSlug}
         connectionId={azureDevOps?.connectionId}
         isOpen={azureDevOps?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+      <SharePointSetupDialog
+        key={sharePoint?.connectionId ?? "sharepoint-setup"}
+        orgSlug={orgSlug}
+        connectionId={sharePoint?.connectionId}
+        isOpen={sharePoint?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()

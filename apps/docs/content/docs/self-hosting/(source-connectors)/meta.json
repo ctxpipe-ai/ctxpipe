@@ -3,6 +3,7 @@
   "pages": [
     "github",
     "azure-devops",
+    "sharepoint",
     "buildkite",
     "confluence-atlassian",
     "google-drive",

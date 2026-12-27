@@ -1,0 +1,188 @@
+---
+title: SharePoint connector
+description: Connect a Microsoft account, grant SharePoint sites to ctxpipe, and sync their pages and documents into a Workspace.
+---
+
+The **SharePoint connector** copies the published pages and the text of the
+documents of the sites that you select into a [Workspace's](/docs/workspaces)
+GitHub repository. ctxpipe then indexes them like other knowledge files. A source
+file in the Workspace holds the list of sites. A pull request adds it, so a person
+reviews the list before content syncs.
+
+ctxpipe only reads. It changes nothing in SharePoint.
+
+On a self-hosted deployment, the operator makes an app registration in Microsoft
+Entra ID first. See [Self-host SharePoint](/docs/self-hosting/sharepoint).
+
+<Callout type="warn" title="Everyone in the Workspace can read the selected sites">
+  ctxpipe copies the text into the Workspace repository. Everyone who can read
+  the Workspace or its repository can read the text, even people who cannot
+  open the site in SharePoint. Git keeps every version of a file.
+</Callout>
+
+## What ctxpipe can read
+
+ctxpipe can read a site only when both of these are true:
+
+- a SharePoint administrator [granted the site](#grant-a-site) to ctxpipe;
+- the connected Microsoft account can open the site.
+
+ctxpipe never asks for access to all sites.
+
+## What is mirrored
+
+| Content | What ctxpipe writes |
+| --- | --- |
+| Site pages | Title, text, links, and images of each published page |
+| Word, PowerPoint, Excel, and PDF files | The text, as Markdown |
+| Markdown, text, CSV, and HTML files | The text |
+| Each other file | The name, the link, and the reason why there is no text |
+
+- Each file also has the site, the name of the last editor, and the dates.
+- ctxpipe does not copy personal OneDrive folders, mail, lists, page comments, or
+  drafts. While someone edits a published page, the last published copy stays.
+- ctxpipe does not copy the images in a document, and it does not read a scan. A
+  document with a password has no text.
+- A document can have at most 25 MiB. A larger one gets its name and its link.
+- ctxpipe replaces email addresses in the text with `[email removed]`. Other
+  personal data in the text can remain.
+- ctxpipe leaves out a link that holds a password or an access key. The text then
+  says `[private link omitted]`.
+- ctxpipe cuts a text after 500,000 characters. It copies at most 64 MiB of text of
+  the pages of a site, and 64 MiB of each document library. When there is more,
+  ctxpipe copies the newest content, and `index.md` in the folder says so.
+
+## Connect SharePoint
+
+You need a work or school account that can open the sites. A personal Microsoft
+account does not work.
+
+Follow [Add a tool to a Workspace](/docs/connections#add-a-tool-to-a-workspace).
+For SharePoint:
+
+1. On **Connectors**, select **Add connection**, then select **Connect** on the
+   **SharePoint** row. Select **Connect Microsoft account**. Microsoft opens in a
+   new window and asks for access to selected sites. Accept it. When Microsoft
+   asks for an admin approval, see [Troubleshooting](#troubleshooting).
+2. Ask a SharePoint administrator to [grant the sites](#grant-a-site).
+3. In **Add to Workspaces**, select the Workspaces. For each one, paste the
+   address of a site and select **Add site**. Then select **Pages** and the
+   document libraries. For a library, you can select one folder.
+4. Merge the pull request that adds `sources/sharepoint/<name>.md`.
+
+Microsoft does not give ctxpipe a list of the granted sites. That is why you
+paste the address of each site.
+
+## Grant a site
+
+A SharePoint administrator does this one time for each site. Connect the
+Microsoft account first: that step makes ctxpipe known in your company.
+
+1. In ctxpipe, add the address of the site. ctxpipe says that it cannot read the
+   site yet, and shows its **Application ID**. Copy it.
+2. Open [Graph Explorer](https://developer.microsoft.com/graph/graph-explorer)
+   and sign in as a SharePoint administrator who is also a member of the site. In
+   **Modify permissions**, accept `Sites.FullControl.All`. This permission is for
+   Graph Explorer and the administrator, and not for ctxpipe.
+3. Get the id of the site. Send this request with the address of your site, and
+   copy the `id` of the answer:
+
+   ```text
+   GET https://graph.microsoft.com/v1.0/sites/acme.sharepoint.com:/sites/handbook
+   ```
+
+4. Grant the site with the role `read`:
+
+   ```text
+   POST https://graph.microsoft.com/v1.0/sites/{site-id}/permissions
+   ```
+
+   ```json
+   {
+     "roles": ["read"],
+     "grantedToIdentities": [
+       {
+         "application": { "id": "{application-id}", "displayName": "ctxpipe" }
+       }
+     ]
+   }
+   ```
+
+5. In ctxpipe, select **Add site** again. The pages and the document libraries
+   show.
+
+To take the grant away, send `GET` to the same `permissions` address, and then
+send `DELETE` to `permissions/{id}` with the id of the ctxpipe entry.
+
+## Source file
+
+```markdown
+---
+provider: sharepoint
+connection: con_example
+sites:
+  - id: acme.sharepoint.com,8d2e1b63-4b1f-4e1c-8a1d-7b2a3c4d5e6f,9e3f2c74-5c2a-4f2d-9b2e-8c3b4d5e6f7a
+    name: Company handbook
+    pages: true
+    libraries:
+      - id: b!AcmeHandbookDocumentsLibrary
+        name: Documents
+        folder:
+          id: 01SPECS00001
+          name: Specs
+---
+
+The handbook of the company.
+```
+
+## Files in the repository
+
+```text
+sharepoint/sites/<site>--<site-id>/pages/<page>--<page-id>/index.md
+sharepoint/sites/<site>--<site-id>/pages/<page>--<page-id>/assets/<image>
+sharepoint/sites/<site>--<site-id>/documents/<library>--<id>/<folders>/<file>--<file-id>.md
+```
+
+The names of the site, the library, and the selected folder come from the source
+file, so a new name of them in SharePoint moves nothing. A page or a file with a
+new name, and a file in another folder, moves in the repository too.
+
+In the knowledge graph, a page is a page and a file is a document. ctxpipe links
+them to the files that name their SharePoint address. A sharing link, such as
+`https://acme.sharepoint.com/:w:/s/…`, does not name the file, so it makes no link.
+
+## Check the setup
+
+1. The Microsoft account shows on **Connectors**.
+2. After the merge, the Workspace repository has files under `sharepoint/`.
+3. Change a page or a document in SharePoint, then choose **Sync now** on the
+   connector card. The file in the repository changes. SharePoint sends ctxpipe no
+   change alert, so without **Sync now** the change comes with the daily sync.
+
+A very large library can need more than one sync before all its files are here.
+
+## Troubleshooting
+
+- **“SharePoint is not set up on this ctxpipe deployment”.** The operator must add
+  the Microsoft Entra settings. See
+  [Self-host SharePoint](/docs/self-hosting/sharepoint).
+- **Microsoft shows “Need admin approval”.** Your company lets only an admin
+  approve an app. Ask a Microsoft Entra admin to approve ctxpipe for the company,
+  then connect again.
+- **“ctxpipe cannot read this site yet”.** The site has no
+  [grant](#grant-a-site), or the connected account cannot open it. Open the
+  address of the site with that account to check.
+- **The card shows “Needs reconnect”.** Microsoft does not accept the access any
+  more. For example, an admin removed ctxpipe, or the password changed. ctxpipe
+  keeps the files and stops the sync. Select **Reconnect SharePoint** on the
+  card, and use an account of the same company. ctxpipe refuses an account of
+  another Microsoft Entra tenant.
+- **The source shows “Out of access”.** ctxpipe cannot read a site, its pages, or a
+  document library any more, or it is empty now. ctxpipe keeps the files, and the
+  other sites of the source still sync. Restore the access, or remove that part
+  from the source.
+- **You removed the connector.** ctxpipe deletes the saved access, but it does not
+  end the access at Microsoft. To end it, an administrator takes away the
+  [grant](#grant-a-site) of each site.
+
+For other problems, see [Troubleshooting](/docs/connections#troubleshooting).

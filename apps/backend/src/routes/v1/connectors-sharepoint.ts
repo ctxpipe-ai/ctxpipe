@@ -1,6 +1,9 @@
 import { createRoute, z } from "@hono/zod-openapi"
 
-import { sharePointDriveIdSchema } from "../../domain/workspace-sources/providers/sharepoint.js"
+import {
+  sharePointDriveIdSchema,
+  sharePointSiteIdSchema,
+} from "../../domain/workspace-sources/providers/sharepoint.js"
 import { getMicrosoftConnection } from "../../models/microsoft-connector.js"
 import {
   MicrosoftRevokedError,
@@ -9,6 +12,7 @@ import {
 import { MicrosoftGraphError } from "../../services/microsoft-graph/request.js"
 import {
   findSharePointSite,
+  getSharePointSite,
   listSharePointFolders,
   listSharePointLibraries,
   parseSharePointSiteUrl,
@@ -36,8 +40,11 @@ const siteRoute = createRoute({
   request: {
     query: z.object({
       connectionId: z.string().min(1),
-      /** The address of the site, as a person copies it from the browser. */
-      address: z.string().min(1).max(2_000),
+      /**
+       * The address of the site, as a person copies it from the browser, or
+       * the site id of a source.
+       */
+      site: z.string().min(1).max(2_000),
     }),
   },
   responses: {
@@ -119,9 +126,10 @@ export const sharePointConnectorRoutes = microsoftConnectorRoutes(
     const orgId = c.get("orgId")
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
     const env = c.var.env
-    const { connectionId, address } = c.req.valid("query")
-    const parsed = parseSharePointSiteUrl(address)
-    if (!parsed)
+    const { connectionId, site: wanted } = c.req.valid("query")
+    const siteId = sharePointSiteIdSchema.safeParse(wanted).data
+    const address = siteId ? null : parseSharePointSiteUrl(wanted)
+    if (!siteId && !address)
       return c.json(
         {
           error:
@@ -137,14 +145,17 @@ export const sharePointConnectorRoutes = microsoftConnectorRoutes(
     const applicationId = microsoftApp(env)?.clientId ?? ""
     try {
       const graph = sharePointGraph(connection, env, { isInteractive: true })
-      const site = await findSharePointSite(graph, parsed)
+      const site = address
+        ? await findSharePointSite(graph, address)
+        : await getSharePointSite(graph, siteId ?? "")
+      if (!site) return c.json({ applicationId, site: null }, 200)
       const libraries = await listSharePointLibraries(graph, site.id)
       return c.json(
         {
           applicationId,
           site: {
             id: site.id,
-            name: site.displayName?.trim() || (parsed.path ?? parsed.host),
+            name: site.displayName?.trim() || new URL(site.webUrl).pathname,
             libraries: libraries.map(({ id, name }) => ({ id, name })),
           },
         },
