@@ -104,7 +104,7 @@ describe("Google Drive client", () => {
     [
       "another file type",
       () => HttpResponse.json({ ...file, mimeType: "application/pdf" }),
-      "only Google Docs, Google Slides and Google Sheets",
+      "not a file of Google Docs, Google Slides or Google Sheets",
     ],
   ])("says why it cannot read a file that is %s", async (_, answer, text) => {
     server.use(http.get(FILE_URL, answer))

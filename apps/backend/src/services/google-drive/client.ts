@@ -157,7 +157,7 @@ export async function getGoogleDriveFile(
     )
       return {
         missing:
-          "ctxpipe cannot read it: it is deleted, or it is not shared with ctxpipe any more",
+          "it is deleted, or it is not shared with ctxpipe any more",
       }
     throw error
   }
@@ -176,7 +176,7 @@ export async function getGoogleDriveFile(
   if (!z.enum(GOOGLE_DRIVE_MIME_TYPES).safeParse(state.mimeType).success)
     return {
       missing:
-        "ctxpipe reads only Google Docs, Google Slides and Google Sheets",
+        "it is not a file of Google Docs, Google Slides or Google Sheets",
     }
   throw file.error
 }

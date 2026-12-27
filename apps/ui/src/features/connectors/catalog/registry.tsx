@@ -94,7 +94,7 @@ export type ConnectorEntry =
     })
   | (EntryBase & {
       /** A planned connector: the catalog offers "Ask for it". */
-      id: "backstage" | "figma" | "google-drive" | "zendesk"
+      id: "backstage" | "figma" | "zendesk"
       availability: "coming_soon"
     })
 
@@ -163,10 +163,11 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
   {
     id: "google-drive",
     name: "Google Drive",
-    description: "Sync docs and slides from selected folders.",
+    description: "Sync the docs, slides, and sheets that you pick.",
     group: "docs",
     Mark: IconBrandGoogleDrive,
-    availability: "coming_soon",
+    availability: "available",
+    start: openSetup,
   },
   {
     id: "figma",
