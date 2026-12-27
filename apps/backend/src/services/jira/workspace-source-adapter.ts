@@ -55,9 +55,6 @@ import {
 export const JIRA_RECONNECT_DETAIL =
   "Jira does not accept the ctxpipe app of this connection any more. Install the app again from the Connectors page."
 
-const NOT_INSTALLED =
-  "The Jira app is not installed yet. Finish the Jira setup."
-
 /** The API of a connection. A sync reads the hourly token again when it ends. */
 export function jiraApiOf(
   connection: JiraConnection,
@@ -372,7 +369,8 @@ export const jiraSourceAdapter: SourceAdapter<JiraSourceScope> = {
     const connection = await loadConnection(orgId, connectionId)
     if (connection.status === "revoked") return JIRA_RECONNECT_DETAIL
     const access = jiraApiOf(connection, env, 10_000)
-    if (!access) return NOT_INSTALLED
+    if (!access)
+      return "The Jira app is not installed yet. Finish the Jira setup."
     const problems: string[] = []
     for (const key of scope.projects) {
       try {

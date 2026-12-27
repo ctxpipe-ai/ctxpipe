@@ -333,7 +333,7 @@ value to paste into GitHub.
 See [GitHub](/docs/self-hosting/github) for App registration, permissions,
 events, credentials, installation, and end-to-end verification.
 
-### Atlassian and Confluence
+### Atlassian: Confluence and Jira
 
 Self-hosted Confluence uses the same product wizard as hosted ctxpipe. But
 your deployment or organization must first provide the Atlassian and Forge
@@ -343,9 +343,10 @@ settings.
 |---|---|
 | `ATLASSIAN_CLIENT_ID`, `ATLASSIAN_CLIENT_SECRET` | Optional global Atlassian 3LO app for account linking. If unset, each Forge connection can store its own 3LO credentials through the wizard. |
 | `CONFLUENCE_FORGE_INSTALL_URL` | Optional deployment-wide Forge install URL fallback when a Forge connection has no install URL in `connections.config`. |
+| `JIRA_FORGE_INSTALL_URL` | Optional install URL of your own Jira Forge app. ctxpipe trusts the app in this URL. If unset, the setup registers and installs an app for each connection. |
 
-See [Confluence & Atlassian](/docs/self-hosting/confluence-atlassian) for the
-full operator flow.
+See [Confluence & Atlassian](/docs/self-hosting/confluence-atlassian) and
+[Jira](/docs/self-hosting/jira) for the full operator flow.
 
 ### Slack
 

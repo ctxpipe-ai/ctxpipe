@@ -13,6 +13,11 @@ import {
   buildkiteStoryStatus,
 } from "@/mocks/buildkite-handlers"
 import { githubAppInstalledHandlers, signedInHandlers } from "@/mocks/handlers"
+import {
+  jiraCapabilitiesHandler,
+  jiraStatusHandler,
+  jiraStoryStatus,
+} from "@/mocks/jira-handlers"
 import { linearOauthAppHandler } from "@/mocks/linear-handlers"
 import { plainStatusHandler, plainStoryStatus } from "@/mocks/plain-handlers"
 import {
@@ -908,6 +913,77 @@ export const PlainFromCatalog = meta.story({
       ).toBeVisible(),
     )
     await expect(body.getByLabelText("API key")).toHaveValue("")
+  },
+})
+
+/**
+ * Connectors page where the admin adds Jira from the catalog: ctxpipe makes a
+ * setup of its own for Jira, and the setup dialog opens on its first step.
+ */
+export const JiraFromCatalog = meta.story({
+  render: pageRender,
+  beforeEach: ({ msw }) => {
+    let started = false
+    msw.use(
+      http.get(
+        ({ request }) =>
+          new URL(request.url).pathname === `/${orgSlug}/api/v1/connectors`,
+        () =>
+          HttpResponse.json({
+            items: started
+              ? [
+                  {
+                    id: "conn_jira_1",
+                    type: "jira",
+                    displayName: "Jira",
+                    status: "pending_setup",
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  },
+                ]
+              : [],
+          }),
+      ),
+      http.post(
+        ({ request }) =>
+          new URL(request.url).pathname ===
+          `/${orgSlug}/api/v1/connectors/jira/installation`,
+        () => {
+          started = true
+          return HttpResponse.json({ id: "conn_jira_1" })
+        },
+      ),
+      jiraStatusHandler(() =>
+        jiraStoryStatus({ status: "pending", isLinked: false, siteHost: null }),
+      ),
+      jiraCapabilitiesHandler(
+        "https://developer.atlassian.com/console/install/6e1f0b52-0000-4000-8000-00000000000a",
+      ),
+      atlassianOauthHandler(
+        { oauthAppSaved: false, globalAtlassianOAuthConfigured: true },
+        "conn_jira_1",
+      ),
+      workspaceListHandler([]),
+    )
+  },
+  parameters: {
+    storyRoute: connectorsRoute,
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    const [add] = await body.findAllByRole("button", { name: "Add connection" })
+    if (!add) throw new Error("No Add connection button")
+    await userEvent.click(add)
+    await userEvent.click(
+      await body.findByRole("button", { name: "Connect Jira" }),
+    )
+    await body.findByRole("heading", { name: "Link Atlassian account" })
+    await animationsEnded(canvasElement.ownerDocument)
+    await waitFor(() =>
+      expect(
+        body.getByRole("heading", { name: "Link Atlassian account" }),
+      ).toBeVisible(),
+    )
   },
 })
 

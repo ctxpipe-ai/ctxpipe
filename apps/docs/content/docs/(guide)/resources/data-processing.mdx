@@ -13,7 +13,11 @@ model traffic.
 - The git repositories that you link to a Workspace, and the Workspace
   repository itself.
 - The content of the sources that you add. This is:
-  - Linear, Notion, Confluence, PagerDuty, Buildkite, and Plain mirrors.
+  - Linear, Notion, Confluence, Jira, PagerDuty, Buildkite, and Plain mirrors.
+    For Jira, ctxpipe reads the issues, comments, and attachments of the
+    projects that you select. It leaves out email addresses, issues with a
+    security level, and comments that are limited to a role or a group. See
+    [What ctxpipe reads](/docs/connections/source-connectors/jira#what-ctxpipe-reads).
   - The issues and closed pull requests of linked GitHub repositories.
   - The Slack threads that a person captures.
 

@@ -1,0 +1,136 @@
+---
+title: Jira
+description: Set up Atlassian OAuth and the Jira Forge app for self-hosted ctxpipe.
+---
+
+## Overview
+
+ctxpipe reads Jira Cloud through a Forge app that you own. Atlassian calls your
+deployment directly, and no traffic goes through hosted ctxpipe. There are two
+ways to install the app:
+
+- **Provisioning (default):** each connection gets its own Forge app. The worker
+  registers, deploys, and installs it with a Forge API token.
+- **Install URL:** you register and deploy one Forge app, and set its install
+  URL in `JIRA_FORGE_INSTALL_URL`. Each connection of the deployment then
+  installs this app.
+
+The Jira app is not the Confluence app. Each has its own registration, its own
+permissions, and its own install.
+
+## What you need
+
+- A public HTTPS `AUTH_BASE_URL` or `CTXPIPE_PUBLIC_APP_URL` that Atlassian can
+  reach.
+- A Jira Cloud site, for example `your-site.atlassian.net`, and an Atlassian
+  account that is an admin of the site.
+- A GitHub connection, and a Workspace that the GitHub App can write to.
+- Outbound HTTPS from the backend and the worker to `api.atlassian.com`,
+  `auth.atlassian.com`, and `api.media.atlassian.com`.
+
+## 1. Register Atlassian OAuth
+
+Jira uses the same Atlassian OAuth app as Confluence, only to link the account of
+the person who installs the Forge app. Follow
+[Register Atlassian OAuth](/docs/self-hosting/confluence-atlassian#1-register-atlassian-oauth).
+The callback URL is `{AUTH_BASE_URL}/api/v1/integrations/atlassian/callback`.
+
+## 2. Install the Forge app
+
+### Provisioning
+
+The setup asks for three values:
+
+- the host of the Jira site;
+- the email of the Atlassian account that you linked;
+- a Forge API token of the same account. Create it in
+  [Atlassian API tokens](https://id.atlassian.com/manage-profile/security/api-tokens)
+  with scopes for the Forge app.
+
+ctxpipe stores the token encrypted. The worker then runs `forge register`,
+`forge deploy`, and `forge install`. If this fails, the setup shows the cause.
+The [error codes](/docs/self-hosting/confluence-atlassian#error-codes-provision)
+are the same as for Confluence.
+
+### Your own app and its install URL
+
+1. Copy
+   [`apps/forge-ctxpipe-agent/jira`](https://github.com/ctxpipe-ai/ctxpipe/tree/main/apps/forge-ctxpipe-agent/jira)
+   to an empty folder. Run `forge register` there. It adds your app id to
+   `manifest.yml`.
+2. Set the public origin of your deployment in your shell, for example
+   `export REMOTE_BASE_URL=https://ctxpipe.example.com`. The Forge CLI writes it
+   into the manifest.
+3. Run `forge deploy --environment production`.
+4. In the [developer console](https://developer.atlassian.com/console/myapps/),
+   open the app, then **Distribution**. Turn on sharing, and copy the
+   installation link. See
+   [Distribute your apps](https://developer.atlassian.com/platform/forge/distribute-your-apps/).
+5. Set `JIRA_FORGE_INSTALL_URL` to this link on the backend, and restart it. On
+   AWS CDK, set `connectorSecrets.jiraForgeInstallUrl`.
+
+### Permissions of the app
+
+| Scope | Why |
+| --- | --- |
+| `read:jira-work` | Read projects, issues, comments, and attachments |
+| `read:app-system-token` | Atlassian sends ctxpipe the token for these reads |
+
+The app has no write scope, and no scope for comments that are limited to a role
+or a group.
+
+### Allowed Forge apps
+
+Atlassian signs each call to your deployment. ctxpipe reads the product, the
+site, and the app id from the signed token. It accepts a call for Jira only
+from:
+
+- the app that the connection saved. Provisioning saves it before the install;
+- when the connection has no saved app: the app in `JIRA_FORGE_INSTALL_URL`.
+
+ctxpipe binds an install to a Jira setup of the person who installed the app. An
+install of the Confluence app never binds to a Jira setup.
+
+## 3. Finish the connector
+
+Follow [Connect Jira](/docs/connections/source-connectors/jira#connect-jira) from
+the step **Add to Workspaces**.
+
+## Verify the complete flow
+
+1. Confirm that the Jira card on **Connectors** shows **Connected** and the host
+   of the site.
+2. Merge the pull request that adds `sources/jira/<name>.md`.
+3. Confirm that the Workspace repository has files under `jira/projects/`.
+4. Add a comment to an issue of a selected project. Confirm that the issue file
+   changes.
+5. Open a pull request in a linked repository with the issue key in its title.
+   After the next sync, confirm that the graph links it to the issue.
+
+## How access works
+
+- The Forge app sends ctxpipe a new token each hour. The token is valid for at
+  most 4 hours. ctxpipe stores it encrypted.
+- Atlassian sends no event for an uninstall. After an uninstall, the token
+  expires. The next sync then marks the connection **Needs reconnect**.
+- A Jira site belongs to one connection. A new install for another connection of
+  the deployment takes the site over, and the earlier connection shows **Needs
+  reconnect** at once.
+- Atlassian limits the use of the API for each app and hour. The worker waits for
+  the time that Atlassian gives, for at most 65 minutes.
+
+## Environment (operators)
+
+- **`JIRA_FORGE_INSTALL_URL`** (optional, backend only): the install URL of your
+  Jira Forge app. ctxpipe trusts the app in this URL.
+- **`ATLASSIAN_CLIENT_ID` / `ATLASSIAN_CLIENT_SECRET`** (optional): the
+  Atlassian OAuth app for account linking.
+
+## Related pages
+
+<Cards>
+  <Card title="Jira user guide" href="/docs/connections/source-connectors/jira" description="Connect a site, select projects, and see what ctxpipe reads." />
+  <Card title="Confluence & Atlassian" href="/docs/self-hosting/confluence-atlassian" description="Atlassian OAuth, Forge provisioning, and error codes." />
+  <Card title="GitHub" href="/docs/self-hosting/github" description="Configure the App that opens source pull requests and receives Jira content." />
+  <Card title="Production readiness" href="/docs/self-hosting/production-readiness" description="Verify public callbacks, secrets, persistence, and recovery." />
+</Cards>

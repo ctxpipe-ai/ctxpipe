@@ -1,9 +1,10 @@
+import { syncBuiltinESMExports } from "node:module"
+
 import { HttpResponse, http } from "msw"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { advanceTimersAndNetwork } from "../../../../../shared/msw-fake-timers.js"
 import { useMswServer } from "../../../test/msw.js"
-import { assetHttpsRequest } from "../../test/asset-https.js"
 import { jiraIssue } from "../../test/jira-issue.js"
 import { createConnectorAssetBudget } from "../connectors/assets.js"
 import {
@@ -17,16 +18,6 @@ import {
   listJiraProjects,
   readJiraSiteUrl,
 } from "./client.js"
-
-const assets = vi.hoisted(() => ({ request: vi.fn() }))
-vi.mock("node:dns/promises", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:dns/promises")>()),
-  lookup: async () => [{ address: "1.1.1.1", family: 4 }],
-}))
-vi.mock("node:https", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:https")>()),
-  request: assets.request,
-}))
 
 const API = "https://api.atlassian.com/ex/jira/cloud-1"
 const REST = `${API}/rest/api/3`
@@ -319,27 +310,32 @@ describe("Jira catalog", () => {
 
 describe("Jira attachment", () => {
   it("sends the token to the API host only, not to the media host of the redirect", async () => {
-    const requests: Array<[string, string | undefined]> = []
-    assets.request.mockImplementation(
-      assetHttpsRequest((url, headers) => {
-        requests.push([url, headers.authorization])
-        return url.startsWith(REST)
-          ? {
+    // The download imports https.request by name: give it the msw copy. The
+    // hosts are public IP addresses, so that no DNS server has a part in it.
+    syncBuiltinESMExports()
+    const apiHost = "https://[2600::1]"
+    const mediaUrl = "https://[2600::2]/file/501"
+    const requests: Array<[string, string | null]> = []
+    server.use(
+      http.get(/^https:\/\/\[2600::[12]\]\//, ({ request }) => {
+        requests.push([request.url, request.headers.get("authorization")])
+        return request.url.startsWith(apiHost)
+          ? new HttpResponse(null, {
               status: 303,
-              headers: { location: "https://api.media.atlassian.com/file/501" },
-            }
-          : { status: 200, body: "hello" }
+              headers: { location: mediaUrl },
+            })
+          : HttpResponse.text("hello")
       }),
     )
     const result = await downloadJiraAttachment({
-      api: api(),
+      api: api({ baseUrl: apiHost }),
       attachment: { id: "501", filename: "notes.txt" },
       budget: createConnectorAssetBudget(),
     })
     expect(result.status).toBe("downloaded")
     expect(requests).toEqual([
-      [`${REST}/attachment/content/501`, "Bearer token-1"],
-      ["https://api.media.atlassian.com/file/501", undefined],
+      [`${apiHost}/rest/api/3/attachment/content/501`, "Bearer token-1"],
+      [mediaUrl, null],
     ])
   })
 })

@@ -2,9 +2,6 @@ import { z } from "zod"
 
 import type { JiraSourceScope } from "../../domain/workspace-sources/providers/jira.js"
 
-/** More changed issues than this in one sync cost as much as a full sync. */
-const JIRA_EVENT_MAX_ISSUES = 1_000
-
 /** The changes of one or more Jira events, for the sources sync. */
 const jiraSourceEventSchema = z.object({
   /** The projects that the change touches, or "any" when it does not tell. */
@@ -162,7 +159,8 @@ export function mergeJiraSourceEvents(
   const issues = new Map<string, JiraSourceEvent["issues"][number]>()
   for (const issue of parsed.flatMap((event) => event.issues))
     issues.set(issue.id, { ...issues.get(issue.id), ...issue })
-  if (issues.size > JIRA_EVENT_MAX_ISSUES) return undefined
+  // More changed issues than this cost as much as a full sync.
+  if (issues.size > 1_000) return undefined
   const projectKeys: JiraSourceEvent["projectKeys"] = parsed.some(
     (event) => event.projectKeys === "any",
   )

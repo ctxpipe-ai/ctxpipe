@@ -243,7 +243,7 @@ describe("Atlassian Document Format", () => {
     expect(link("https://user:pass@example.com/a")).toBe(
       "[here](https://example.com/a)",
     )
-    expect(link("javascript:alert(1)")).toBe("here")
+    expect(link("file:///etc/passwd")).toBe("here")
   })
 
   it("keeps the text of a node that it does not know, and stops at a deep nest", () => {

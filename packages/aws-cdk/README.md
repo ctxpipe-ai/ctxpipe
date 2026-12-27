@@ -274,7 +274,7 @@ decisionModel: { provider: "openai", apiKey: decisionSecret },
 
 ## Optional props
 
-- `connectorSecrets`: deployment-wide connector settings for GitHub, Atlassian, Slack, Linear, Notion, and PagerDuty. Omit for first boot if connectors are not configured yet. With your own GitHub App, set `githubAppSlug` (the last part of `https://github.com/apps/<slug>`, a plain string): else the install links open the app of hosted ctxpipe. Linear uses `linearClientId`, `linearClientSecret`, optional `linearRedirectUri`, and `linearWebhookSecret`; Notion uses `notionClientId`, `notionClientSecret`, and `notionWebhookSecret`; Slack uses `slackClientId`, `slackClientSecret`, and `slackSigningSecret`; PagerDuty uses `pagerdutyClientId`, `pagerdutyClientSecret`, and optional `pagerdutyRedirectUri` (no shared webhook secret).
+- `connectorSecrets`: deployment-wide connector settings for GitHub, Atlassian (Confluence and Jira), Slack, Linear, Notion, and PagerDuty. Omit for first boot if connectors are not configured yet. With your own GitHub App, set `githubAppSlug` (the last part of `https://github.com/apps/<slug>`, a plain string): else the install links open the app of hosted ctxpipe. With your own Jira Forge app, set `jiraForgeInstallUrl` (its install URL, a plain string). Linear uses `linearClientId`, `linearClientSecret`, optional `linearRedirectUri`, and `linearWebhookSecret`; Notion uses `notionClientId`, `notionClientSecret`, and `notionWebhookSecret`; Slack uses `slackClientId`, `slackClientSecret`, and `slackSigningSecret`; PagerDuty uses `pagerdutyClientId`, `pagerdutyClientSecret`, and optional `pagerdutyRedirectUri` (no shared webhook secret).
 - `network`, `email`, `loadBalancer`: see [An existing setup](#an-existing-setup-vpc-certificate-external-dns).
 - `size`: deployment capacity profile (`small`, `medium`, `large`). Defaults to `small` when omitted.
 - `otel`: optional OTLP export to your collector. Omit it and the tasks get no `OTEL_*` environment. The construct does not deploy a collector or ClickStack.
@@ -522,6 +522,7 @@ cluster.engineVersion = "16.15"; // the EngineVersion that `aws rds describe-db-
 - `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`
 - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`
 - `ATLASSIAN_CLIENT_ID`, `ATLASSIAN_CLIENT_SECRET`
+- `JIRA_FORGE_INSTALL_URL` (optional, a plain variable of the backend)
 - `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`
 - `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`
 - `LINEAR_REDIRECT_URI` (optional; defaults to the public app callback)

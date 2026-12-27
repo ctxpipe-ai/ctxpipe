@@ -39,8 +39,6 @@ export type JiraApi = {
 
 /** The quota of an app starts again each hour, so a longer wait has no use. */
 const JIRA_SYNC_MAX_WAIT_MS = 65 * 60 * 1000
-const JIRA_REQUEST_TIMEOUT_MS = 60_000
-const JIRA_MAX_ATTEMPTS = 5
 /** The most bytes of one answer. A page of 100 issues is far below it. */
 const JIRA_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
@@ -48,8 +46,6 @@ const JIRA_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 const JIRA_ISSUE_PAGE_SIZE = 100
 /** The most issues of one project that a source keeps: the newest ones. */
 export const JIRA_MAX_ISSUES_PER_PROJECT = 10_000
-const JIRA_MAX_COMMENT_PAGES = 50
-const JIRA_MAX_PROJECT_PAGES = 50
 
 function retryDelayMs(response: Response, attempt: number): number {
   const seconds = Number(response.headers.get("retry-after"))
@@ -82,7 +78,7 @@ async function jiraRequest(
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       redirect: "error",
-      signal: AbortSignal.timeout(JIRA_REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(60_000),
     })
     if (response.status === 401) {
       if (!reloaded && (await api.reloadToken())) {
@@ -93,8 +89,7 @@ async function jiraRequest(
     }
     if (response.status !== 429 && response.status < 500) return response
     const delayMs = retryDelayMs(response, attempt)
-    if (attempt + 1 >= JIRA_MAX_ATTEMPTS || waitedMs + delayMs > maxWaitMs)
-      return response
+    if (attempt >= 4 || waitedMs + delayMs > maxWaitMs) return response
     waitedMs += delayMs
     await new Promise((resolve) => setTimeout(resolve, delayMs))
   }
@@ -280,7 +275,7 @@ export async function listJiraProjects(
   api: JiraApi,
 ): Promise<Array<{ key: string; name: string }>> {
   const projects: JiraProject[] = []
-  for (let page = 0; page < JIRA_MAX_PROJECT_PAGES; page += 1) {
+  for (let page = 0; page < 50; page += 1) {
     const { values, isLast } = await readJson(
       await jiraRequest(
         api,
@@ -332,7 +327,7 @@ async function listComments(
   issueId: string,
 ): Promise<JiraComment[]> {
   const comments: JiraComment[] = []
-  for (let page = 0; page < JIRA_MAX_COMMENT_PAGES; page += 1) {
+  for (let page = 0; page < 50; page += 1) {
     const next = await readJson(
       await jiraRequest(
         api,
@@ -384,7 +379,7 @@ async function withAllComments(
 }
 
 /** An issue that only some people can see stays out of the mirror. */
-export const isRestrictedJiraIssue = (issue: JiraIssue) =>
+const isRestrictedJiraIssue = (issue: JiraIssue) =>
   issue.fields.security !== null && issue.fields.security !== undefined
 
 /**

@@ -28,9 +28,6 @@ import {
   jiraApiOf,
 } from "../../services/jira/workspace-source-adapter.js"
 
-/** A browser request waits this long at most for the rate limit of Jira. */
-const CATALOG_MAX_WAIT_MS = 10_000
-
 const ErrorResponseSchema = z.object({ error: z.string() })
 const ConnectionIdQuerySchema = z.object({ connectionId: z.string().min(1) })
 const error = (description: string) => ({
@@ -260,7 +257,7 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
       c.req.valid("query").connectionId,
     )
     if (!connection) return c.json({ error: UNKNOWN_CONNECTION }, 404)
-    const access = jiraApiOf(connection, c.var.env, CATALOG_MAX_WAIT_MS)
+    const access = jiraApiOf(connection, c.var.env, 10_000)
     if (!access)
       return c.json({ error: "The Jira app is not installed yet." }, 400)
     try {

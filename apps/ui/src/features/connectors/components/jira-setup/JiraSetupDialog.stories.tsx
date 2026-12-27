@@ -147,8 +147,10 @@ export const SelfHostedInstallFailed = meta.story({
   play: async ({ canvasElement }) => {
     const body = bodyOf(canvasElement)
     await heading(canvasElement, "Install the Jira app")
-    await expect(await body.findByLabelText("Jira site")).toHaveValue(
-      "acme.atlassian.net",
+    await waitFor(() =>
+      expect(body.getByLabelText("Jira site")).toHaveValue(
+        "acme.atlassian.net",
+      ),
     )
     await expect(
       body.getByText(/Account cannot install on this Jira site/),

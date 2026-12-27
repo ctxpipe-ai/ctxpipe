@@ -12,7 +12,7 @@ export const JIRA_SOURCE_MAX_PROJECTS = 50
 export const JIRA_SOURCE_MAX_CUSTOM_FIELDS = 20
 
 /** A Jira project key. It is one path segment under `jira/projects/`. */
-export const jiraProjectKeySchema = z
+const jiraProjectKeySchema = z
   .string()
   .regex(/^[A-Z][A-Z0-9_]{1,254}$/, "Use a Jira project key, for example ENG")
 

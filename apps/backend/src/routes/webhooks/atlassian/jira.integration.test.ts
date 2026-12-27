@@ -15,6 +15,10 @@ import { sourceSyncEvents } from "../../../db/schema/workspace_sources.js"
 import { decryptConnectionSecret } from "../../../lib/connection-secrets.js"
 import { getForgeInstallationByConnectionId } from "../../../models/atlassian-connector.js"
 import {
+  loadForgeProvisionTarget,
+  patchForgeProvisionTarget,
+} from "../../../models/forge-provision-target.js"
+import {
   getJiraConnection,
   markJiraConnectionRevoked,
   openJiraReconnect,
@@ -311,6 +315,33 @@ describe("Jira install event (Postgres)", () => {
     expect(await install(newSite(), person.accountId)).toBe(204)
     expect((await jira(orgA, named)).status).toBe("installed")
     expect((await jira(orgB, other)).status).toBe("pending")
+  })
+
+  it("binds the app that the self-host provisioning registered, with no install URL", async () => {
+    const person = await addPerson()
+    const id = await addPending(orgA, person)
+    const ref = { orgId: orgA.orgId, connectionId: id }
+    const ownApp = `ari:cloud:ecosystem::app/${uuid()}`
+    expect(await install(newSite(), person.accountId, { appAri: ownApp })).toBe(
+      202,
+    )
+
+    await patchForgeProvisionTarget(
+      { ...ref, product: "jira" },
+      { appId: ownApp, provisionStatus: "running" },
+    )
+    expect(await loadForgeProvisionTarget(ref)).toMatchObject({
+      product: "jira",
+      appId: ownApp,
+      installationId: null,
+    })
+    expect(await install(newSite(), person.accountId, { appAri: ownApp })).toBe(
+      204,
+    )
+    expect(await jira(orgA, id)).toMatchObject({
+      status: "installed",
+      appId: ownApp,
+    })
   })
 
   // A site has one installation of an app. After an uninstall, a new install

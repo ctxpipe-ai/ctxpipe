@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { syncBuiltinESMExports } from "node:module"
 
 import { HttpResponse, http } from "msw"
 import {
@@ -15,6 +16,7 @@ import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
+  cleanupRemovedSources,
   syncConnectionSources,
   type WorkspaceSliceWrite,
 } from "../../domain/workspace-sources/sync.js"
@@ -28,7 +30,6 @@ import {
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
-import { assetHttpsRequest } from "../../test/asset-https.js"
 import { jiraIssue } from "../../test/jira-issue.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { jiraSourceEventFromPayload } from "./source-event.js"
@@ -37,17 +38,8 @@ import {
   jiraSourceAdapter,
 } from "./workspace-source-adapter.js"
 
-const assets = vi.hoisted(() => ({ request: vi.fn() }))
-vi.mock("node:dns/promises", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:dns/promises")>()),
-  lookup: async () => [{ address: "1.1.1.1", family: 4 }],
-}))
-vi.mock("node:https", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:https")>()),
-  request: assets.request,
-}))
-
-const REST = "https://api.atlassian.com/ex/jira/cloud-1/rest/api/3"
+// A public IP address: the attachment download resolves it with no DNS server.
+const API = "https://[2600::1]/ex/jira/cloud-1"
 type Issue = ReturnType<typeof jiraIssue>
 
 /** The Jira site that msw serves. */
@@ -78,57 +70,65 @@ function issue(key: string, fields: Record<string, unknown> = {}): Issue {
 }
 
 useMswServer(
-  http.all(`${REST}/*`, async ({ request }) => {
-    const url = new URL(request.url)
-    const path = url.pathname.slice(new URL(REST).pathname.length)
-    site.reads.push(path)
-    if (request.headers.get("authorization") !== `Bearer ${site.token}`)
-      return new HttpResponse(null, { status: 401 })
-    const body = (request.method === "POST" ? await request.json() : {}) as {
-      jql?: string
-      nextPageToken?: string
-      issueIdsOrKeys?: string[]
-    }
-    if (path === "/serverInfo")
-      return HttpResponse.json({ baseUrl: "https://acme.atlassian.net" })
-    if (path === "/field")
-      return HttpResponse.json([
-        { id: "customfield_10031", name: "Severity", custom: true },
-      ])
-    if (path.startsWith("/project/")) {
-      const project = site.projects.get(path.slice("/project/".length))
-      return project
-        ? HttpResponse.json({
-            id: project.id,
-            key: project.key,
-            name: `Project ${project.key}`,
-            projectTypeKey: project.type ?? "software",
+  // A RegExp: the path pattern of msw cannot hold an IPv6 host.
+  http.all(
+    /^https:\/\/\[2600::1\]\/ex\/jira\/cloud-1\//,
+    async ({ request }) => {
+      const url = new URL(request.url)
+      const path = url.pathname.slice("/ex/jira/cloud-1/rest/api/3".length)
+      site.reads.push(path)
+      if (request.headers.get("authorization") !== `Bearer ${site.token}`)
+        return new HttpResponse(null, { status: 401 })
+      const body = (request.method === "POST" ? await request.json() : {}) as {
+        jql?: string
+        nextPageToken?: string
+        issueIdsOrKeys?: string[]
+      }
+      if (path === "/serverInfo")
+        return HttpResponse.json({ baseUrl: "https://acme.atlassian.net" })
+      if (path === "/field")
+        return HttpResponse.json([
+          { id: "customfield_10031", name: "Severity", custom: true },
+        ])
+      if (path.startsWith("/project/")) {
+        const project = site.projects.get(path.slice("/project/".length))
+        return project
+          ? HttpResponse.json({
+              id: project.id,
+              key: project.key,
+              name: `Project ${project.key}`,
+              projectTypeKey: project.type ?? "software",
+            })
+          : new HttpResponse(null, { status: 404 })
+      }
+      if (path === "/search/jql") {
+        if (site.failSearch && body.nextPageToken) {
+          site.failSearch -= 1
+          return new HttpResponse(null, {
+            status: 429,
+            headers: { "retry-after": "0.01" },
           })
-        : new HttpResponse(null, { status: 404 })
-    }
-    if (path === "/search/jql") {
-      if (site.failSearch && body.nextPageToken) {
-        site.failSearch -= 1
-        return new HttpResponse(null, {
-          status: 429,
-          headers: { "retry-after": "0.01" },
+        }
+        const id = /project = (\d+)/.exec(body.jql ?? "")?.[1]
+        const key = [...site.projects.values()].find((p) => p.id === id)?.key
+        const all = site.issues.filter((i) => i.fields.project.key === key)
+        const at = Number(body.nextPageToken ?? 0)
+        return HttpResponse.json({
+          issues: all.slice(at, at + 100),
+          ...(at + 100 < all.length ? { nextPageToken: `${at + 100}` } : {}),
         })
       }
-      const id = /project = (\d+)/.exec(body.jql ?? "")?.[1]
-      const key = [...site.projects.values()].find((p) => p.id === id)?.key
-      const all = site.issues.filter((i) => i.fields.project.key === key)
-      const at = Number(body.nextPageToken ?? 0)
-      return HttpResponse.json({
-        issues: all.slice(at, at + 100),
-        ...(at + 100 < all.length ? { nextPageToken: `${at + 100}` } : {}),
-      })
-    }
-    if (path === "/issue/bulkfetch")
-      return HttpResponse.json({
-        issues: site.issues.filter((i) => body.issueIdsOrKeys?.includes(i.id)),
-      })
-    throw new Error(`Unexpected ${request.method} ${path}`)
-  }),
+      if (path.startsWith("/attachment/content/"))
+        return HttpResponse.text("log")
+      if (path === "/issue/bulkfetch")
+        return HttpResponse.json({
+          issues: site.issues.filter((i) =>
+            body.issueIdsOrKeys?.includes(i.id),
+          ),
+        })
+      throw new Error(`Unexpected ${request.method} ${path}`)
+    },
+  ),
 )
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
@@ -138,7 +138,7 @@ const addConnection = (token = "token-1") =>
   seed.addConnection("jira", {
     status: "installed",
     cloudId: "cloud-1",
-    apiBaseUrl: "https://api.atlassian.com/ex/jira/cloud-1",
+    apiBaseUrl: API,
     installationId: crypto.randomUUID(),
     appId: "ari:cloud:ecosystem::app/app-1",
     appSystemTokenEnc: encryptConnectionSecret(token, env),
@@ -215,12 +215,8 @@ const event = (eventType: string, payload: object) =>
 beforeAll(async () => {
   seed = await seedSourcesOrg("wsrc_jira")
   env = parseEnv(process.env)
-  assets.request.mockImplementation(
-    assetHttpsRequest((url) => {
-      site.reads.push(url.slice(REST.length))
-      return { status: 200, body: "log" }
-    }),
-  )
+  // The attachment download imports https.request by name: give it the msw copy.
+  syncBuiltinESMExports()
   reset()
 })
 afterEach(() => {
@@ -468,6 +464,31 @@ describe("Jira access (Postgres + msw)", () => {
       expect.stringContaining("HELP is a service project"),
       expect.stringContaining("now has the key NEW"),
     ])
+  })
+
+  it("cleans up only the projects of a removed source", async () => {
+    const connection = await addConnection()
+    const workspace = await addSource(connection, "jira-cleanup", {
+      projects: ["OPS"],
+    })
+    const writes: WorkspaceSliceWrite[] = []
+    await cleanupRemovedSources({
+      orgId: seed.orgId,
+      workspaceId: workspace,
+      revision: "b".repeat(40),
+      removed: [
+        {
+          provider: "jira",
+          connectionId: connection,
+          scope: { projects: ["ENG", "OPS"] },
+        },
+      ],
+      adapters: { jira: jiraSourceAdapter },
+      write: async (write) => {
+        writes.push(write)
+      },
+    })
+    expect(writes).toMatchObject([{ ownedPrefixes: ["jira/projects/ENG/"] }])
   })
 
   it("stops when the connection is removed", async () => {

@@ -36,8 +36,6 @@ import { ConnectorSetupFrame } from "../ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "../ConnectorSetupStepper"
 import { JiraInstallStep } from "./JiraInstallStep"
 
-const POLL_MS = 3_000
-
 type JiraSetupDialogProps = {
   orgSlug: string
   connectionId?: string
@@ -94,7 +92,7 @@ export function JiraSetupDialog({
     refetchInterval: (query) =>
       query.state.data?.provisionStatus === "running" ||
       waitsForInstall(query.state.data, installStarted)
-        ? pollWhileOk(POLL_MS)(query)
+        ? pollWhileOk(3_000)(query)
         : false,
   })
   const oauthQuery = useQuery({
