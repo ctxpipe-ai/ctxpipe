@@ -1,0 +1,301 @@
+---
+title: Microsoft Teams
+description: Make a Microsoft Entra app, a bot, and a Teams app package, and set them on a self-hosted ctxpipe.
+---
+
+## Overview
+
+Self-hosted Microsoft Teams needs three things that you own: an app registration
+in Microsoft Entra ID, an Azure Bot that uses this registration, and a Teams app
+package. The traffic goes between your deployment, the browser, and Microsoft.
+
+<Callout title="Teams sends the app every message of a team">
+  The app has the permission `ChannelMessage.Read.Group`, because it must read the
+  thread of a mention. With it, Teams sends the bot each message of a team that has
+  the app. ctxpipe checks the sender, then looks only for a mention of the bot. It
+  writes nothing of another message to the database, a job, a log, or a trace. If
+  you have a proxy in front of ctxpipe, do not log the request bodies of
+  `/api/v1/webhook/teams` in it.
+</Callout>
+
+## What you need
+
+- Permission to register an app in the
+  [Microsoft Entra admin center](https://entra.microsoft.com).
+- An Azure subscription where you can make an
+  [Azure Bot](https://learn.microsoft.com/en-us/azure/bot-service/bot-service-quickstart-registration).
+- A Teams policy that lets people upload a custom app, or a Teams administrator
+  who publishes the app for the company.
+- The public HTTPS address of ctxpipe (`AUTH_BASE_URL`). Microsoft must be able to
+  reach it.
+- Network access from the backend and the worker to `login.microsoftonline.com`,
+  `login.botframework.com`, `graph.microsoft.com`, and
+  `smba.trafficmanager.net` (in GCC: `smba.infra.gcc.teams.microsoft.com`).
+
+The clouds GCC High, DoD, and China are not supported.
+
+## Set up Microsoft
+
+<Steps>
+  <Step>
+    ### Register the app
+
+    Open **Entra ID → App registrations → New registration**. You can use the
+    registration of the [Azure DevOps](/docs/self-hosting/azure-devops) connector:
+    ctxpipe has one registration for all Microsoft connectors.
+
+    Select **Single tenant** when all users are in your tenant. You must then also
+    set `MICROSOFT_ENTRA_TENANT_ID`.
+
+    Under **Redirect URI**, select the platform **Web**, and add this URI exactly:
+
+    ```text
+    {AUTH_BASE_URL}/api/v1/integrations/teams/callback
+    ```
+
+    Copy the **Application (client) ID** and the **Directory (tenant) ID**.
+  </Step>
+
+  <Step>
+    ### Add the permissions
+
+    Open **API permissions → Add a permission → Microsoft Graph → Delegated
+    permissions**. Add these three:
+
+    | Permission | Use |
+    | --- | --- |
+    | `User.Read` | Prove which teams the person owns |
+    | `Team.ReadBasic.All` | Show the names of the teams of the person |
+    | `Channel.ReadBasic.All` | Show the names of the channels that the person can open |
+
+    ctxpipe also asks for `openid`, `profile`, and `offline_access`. By default,
+    Microsoft does not ask for an admin approval for these permissions. When your
+    tenant lets only an admin approve apps, a Microsoft Entra admin selects **Grant
+    admin consent** on this page.
+
+    Do not add a permission to read messages here. It comes from the Teams app
+    package, and only for the teams that have the app.
+  </Step>
+
+  <Step>
+    ### Create the client secret
+
+    Under **Certificates & secrets**, create a client secret and copy its
+    **Value**, not its ID. Write down the day on which it expires: after that day
+    no mention works until you set a new one.
+  </Step>
+
+  <Step>
+    ### Create the bot
+
+    In the [Azure portal](https://portal.azure.com), create an **Azure Bot**:
+
+    - **Type of App:** Single Tenant.
+    - **Creation type:** Use existing app registration. Enter the client ID and the
+      tenant ID of the registration.
+
+    Open **Configuration**, and set the **Messaging endpoint**:
+
+    ```text
+    {AUTH_BASE_URL}/api/v1/webhook/teams
+    ```
+
+    Then open **Channels**, and add **Microsoft Teams**.
+  </Step>
+
+  <Step>
+    ### Make the Teams app package
+
+    Make a file `manifest.json` from this template. Replace each value in braces.
+    `{new-guid}` is a new GUID for the Teams app, and `{client-id}` is the client ID
+    of the registration in all three places.
+
+    ```json
+    {
+      "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.30/MicrosoftTeams.schema.json",
+      "manifestVersion": "1.30",
+      "version": "1.0.0",
+      "id": "{new-guid}",
+      "developer": {
+        "name": "{your company}",
+        "websiteUrl": "https://{your-domain}",
+        "privacyUrl": "https://{your-domain}/privacy",
+        "termsOfUseUrl": "https://{your-domain}/terms"
+      },
+      "name": { "short": "ctxpipe", "full": "ctxpipe" },
+      "description": {
+        "short": "Save a thread in a ctxpipe Workspace.",
+        "full": "Mention ctxpipe in a thread to save that thread in a ctxpipe Workspace. Everyone in the Workspace can read a saved thread. The app receives each message of the team, and ignores the messages that do not mention it."
+      },
+      "icons": { "color": "color.png", "outline": "outline.png" },
+      "accentColor": "#0B0B0D",
+      "bots": [
+        { "botId": "{client-id}", "scopes": ["team"] }
+      ],
+      "webApplicationInfo": {
+        "id": "{client-id}",
+        "resource": "api://{client-id}"
+      },
+      "authorization": {
+        "permissions": {
+          "resourceSpecific": [
+            { "name": "ChannelMessage.Read.Group", "type": "Application" }
+          ]
+        }
+      }
+    }
+    ```
+
+    Put `manifest.json`, `color.png` (192 × 192 pixels), and `outline.png` (32 × 32
+    pixels, white on transparent) at the top level of a zip file. Make no folder in
+    it. See the
+    [app package](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/build-and-test/apps-package).
+  </Step>
+
+  <Step>
+    ### Give the app to your company
+
+    In Teams, open **Apps → Manage your apps → Upload an app**, and upload the zip
+    file. Upload it for yourself for a test, or submit it to your company. A Teams
+    administrator can also upload it in the
+    [Teams admin center](https://admin.teams.microsoft.com). See
+    [upload your app](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/deploy-and-publish/apps-upload).
+  </Step>
+</Steps>
+
+## Set the values
+
+Set the values on the backend and the worker. The backend checks the requests of
+the bot, and the worker reads the thread and writes the answer.
+
+### Docker Compose
+
+Add the values to the root `.env`, then restart the backend and the worker:
+
+```bash
+MICROSOFT_ENTRA_CLIENT_ID=00000000-0000-0000-0000-000000000000
+MICROSOFT_ENTRA_CLIENT_SECRET=...
+# The tenant of the app registration that the bot uses.
+MICROSOFT_TEAMS_BOT_TENANT_ID=11111111-1111-1111-1111-111111111111
+# Only accounts of this tenant can connect. A single-tenant app needs it.
+MICROSOFT_ENTRA_TENANT_ID=11111111-1111-1111-1111-111111111111
+pnpm start
+```
+
+### AWS CDK
+
+Pass the values through `connectorSecrets`:
+
+```ts
+new CtxPipe(stack, "CtxPipe", {
+  // other required settings
+  connectorSecrets: {
+    microsoftEntraClientId: cdk.SecretValue.secretsManager(
+      "microsoft-entra/client-id",
+    ),
+    microsoftEntraClientSecret: cdk.SecretValue.secretsManager(
+      "microsoft-entra/client-secret",
+    ),
+    microsoftEntraTenantId: cdk.SecretValue.secretsManager(
+      "microsoft-entra/tenant-id",
+    ),
+    microsoftTeamsBotTenantId: cdk.SecretValue.secretsManager(
+      "microsoft-teams/bot-tenant-id",
+    ),
+  },
+});
+```
+
+ctxpipe encrypts the tokens of each connection in its database, with the
+connection secret key of the deployment.
+
+## Verify the connector
+
+1. Open **Connectors**, select **Add connection**, then select **Connect** on the
+   **Microsoft Teams** row.
+2. Connect the account of a team owner. Select a Workspace, select **Connect
+   team**, and select one channel.
+3. Choose **Add to Workspaces**, and merge the pull request that adds
+   `sources/teams/<name>.md`.
+4. Add the app to the team in Teams, and accept its permission.
+5. Reply to a post in the channel with a mention of the app. Confirm the answer
+   **Thread captured into**, and the new file under `teams/`.
+6. Mention the app in a channel that is not selected. Confirm the answer
+   **Nothing captured**, and that the repository has no new commit.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### “Microsoft Teams is not set up on this ctxpipe deployment”
+
+</summary>
+
+The client ID, the client secret, or `MICROSOFT_TEAMS_BOT_TENANT_ID` is missing on
+the backend. Set the values and restart.
+
+</details>
+
+<details>
+<summary>
+
+### A mention gets no answer
+
+</summary>
+
+- The messaging endpoint of the Azure Bot must be
+  `{AUTH_BASE_URL}/api/v1/webhook/teams`, and Microsoft must be able to reach it.
+- A status 401 of this path means that the token is not for this bot. The client ID
+  of the Azure Bot, of the manifest, and of `MICROSOFT_ENTRA_CLIENT_ID` must be the
+  same.
+- A status 503 means that the settings are missing, or that the backend cannot
+  reach `login.botframework.com`.
+- When the file comes but no answer does, check `MICROSOFT_TEAMS_BOT_TENANT_ID`.
+
+</details>
+
+<details>
+<summary>
+
+### “Microsoft does not let ctxpipe read this thread”
+
+</summary>
+
+Check that the manifest has `ChannelMessage.Read.Group` and the correct ID in
+`webApplicationInfo`. After a change of the manifest, raise its `version`, upload
+the package again, and add the app to the team again. A Microsoft 365
+administrator can also turn off the consent of team owners. See
+[resource-specific consent](https://learn.microsoft.com/en-us/microsoftteams/platform/graph-api/rsc/resource-specific-consent).
+
+</details>
+
+<details>
+<summary>
+
+### Microsoft shows AADSTS50011
+
+</summary>
+
+The redirect URI of the app must be the same as
+`{AUTH_BASE_URL}/api/v1/integrations/teams/callback`, with the same scheme and
+host, and with no slash at the end. Its platform must be **Web**.
+
+</details>
+
+<details>
+<summary>
+
+### All mentions stop to work on the same day
+
+</summary>
+
+The client secret expired. Create a new one, set `MICROSOFT_ENTRA_CLIENT_SECRET`
+on the backend and the worker, and restart. No reconnect is necessary.
+
+</details>
+
+## User guide
+
+See [Microsoft Teams connector](/docs/connections/source-connectors/teams) for the
+scope, the files, and product troubleshooting.

@@ -431,6 +431,26 @@ DevOps is not set up on the deployment.
 See [Azure DevOps](/docs/self-hosting/azure-devops) for the steps in Microsoft
 Entra ID.
 
+### Microsoft Teams
+
+Microsoft Teams uses the app registration of [Azure DevOps](#azure-devops), and an
+Azure Bot that you own. Set the client ID, the client secret, and the tenant of the
+bot. Without them, the setup of the connector says that Microsoft Teams is not set
+up on the deployment.
+
+| Variable | Description |
+|---|---|
+| `MICROSOFT_TEAMS_BOT_TENANT_ID` | The id of the tenant, a GUID, that has the app registration of the bot. |
+
+Set the messaging endpoint of the Azure Bot to:
+
+```text
+https://<public-origin>/api/v1/webhook/teams
+```
+
+See [Microsoft Teams](/docs/self-hosting/teams) for the steps in Microsoft Entra ID
+and Azure, and for the app package.
+
 ### PagerDuty
 
 PagerDuty can use an OAuth application that your deployment owns. After a user

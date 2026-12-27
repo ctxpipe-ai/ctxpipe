@@ -163,7 +163,7 @@ shows a pulse next to the Workspace.
 | Add | Choose the add button in the group of the provider (**Add repositories** for GitHub). Select the scope, then choose **Open a pull request**. |
 | Edit | Open the actions menu of the row, then choose **Edit**. Change the scope, then choose **Open a pull request**. |
 | Rename | Open the actions menu of the row, then choose **Rename**. ctxpipe moves the file, and updates the knowledge files that name the old path, in the same pull request. |
-| Remove | Open the actions menu of the row, then choose **Remove**. After the merge, the next sync deletes the files that the source wrote. Git history keeps them. Captured Slack threads stay. |
+| Remove | Open the actions menu of the row, then choose **Remove**. After the merge, the next sync deletes the files that the source wrote. Git history keeps them. Captured Slack and Microsoft Teams threads stay. |
 
 In the add dialog, **File name** is optional. Without a name, ctxpipe names the
 file from the provider, for example `linear` or `linear-2`. A GitHub source is
@@ -208,6 +208,7 @@ source also has `connection`. An unknown key makes the file **Not valid**.
 | Azure DevOps | `sources/azure-devops/<name>.md` | `organization` (in lower case), and `projects`: a list of `id`, `name`, and `include` (`work-items`, `wiki`, or both) |
 | Confluence | `sources/confluence/<name>.md` | `spaces`: a list of `key` and `pages` (`all` or a list of page ids) |
 | Slack | `sources/slack/<name>.md` | `channels`: a list of channel ids |
+| Microsoft Teams | `sources/teams/<name>.md` | `teams`: a list of `id`, `name`, and `channels` (a list of `id` and `name`) |
 | PagerDuty | `sources/pagerduty/<name>.md` | `services`: a list of service ids |
 | Buildkite | `sources/buildkite/<name>.md` | `pipelines`: a list of pipeline slugs |
 | Plain | `sources/plain/<name>.md` | `helpCenters` (Help Center ids) and `labels` (label type ids). At least one of them. |

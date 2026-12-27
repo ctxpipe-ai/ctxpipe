@@ -195,7 +195,7 @@ function TeamRow(props: {
   return (
     <li className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-4">
-        <span className="min-w-0 truncate font-medium text-foreground">
+        <span className="type-body min-w-0 truncate font-medium text-foreground">
           {team.name}
         </span>
         {team.isBound || team.isGone ? null : (

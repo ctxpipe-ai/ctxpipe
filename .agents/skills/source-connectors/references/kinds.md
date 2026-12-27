@@ -34,6 +34,8 @@ Live updates: signed provider webhook → `*-sync-entity` OpenWorkflow → `comm
 
 High-churn chat is the wrong category for a continuous mirror. Slack as shipped: OAuth → bind context repo; `setupPhase` derived; **no** `slack/config.yaml`; `app_mention` snapshots a thread to `slack/channels/…/thread.md` with copied assets. Keep that intent-capture lifecycle; content-fidelity improvements do not turn Slack into a channel mirror.
 
+Microsoft Teams (ADR-091) is the anchor for a new capture connector: the channels are in a Workspace source `sources/teams/<name>.md`, and a team is bound to one organization with the proof that the connected person owns it. A bot request names its tenant only in its body, so the thread is read with a token for the tenant of the connection. Slack and Teams share `services/connectors/mention-capture.ts`.
+
 New capture connectors still put **config in git via PR**, then commit snapshots to the target branch once live. Complementary: the provider’s own MCP for query-time access is not a ctxpipe ingest path.
 
 ## Legacy — Confluence / Forge

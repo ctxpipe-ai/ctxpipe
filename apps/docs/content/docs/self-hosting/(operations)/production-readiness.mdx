@@ -66,7 +66,7 @@ The Compose deploy profile binds `ui` (`3002`) and `codesearch` (`3001`) to
 
 The backend refuses a webhook body above its limit with `413`. The limits are
 25 MiB for GitHub, 5 MiB for Linear, Buildkite, and Plain, and 1 MiB for Slack,
-Notion, PagerDuty, and Atlassian. If your proxy has a lower body limit, set it
+Microsoft Teams, Notion, PagerDuty, and Atlassian. If your proxy has a lower body limit, set it
 to at least 25 MiB for `/api/v1/webhook/github`. Set it to 5 MiB for
 `/api/v1/webhook/linear`, `/api/v1/webhook/buildkite/*`, and
 `/api/v1/webhook/plain/*`.
@@ -87,6 +87,8 @@ Register callback and webhook URLs against your public origin.
 | GitHub App webhook | `{AUTH_BASE_URL}/api/v1/webhook/github/<connectionId>` |
 | Slack OAuth | `{AUTH_BASE_URL}/api/v1/connectors/slack/oauth/callback` |
 | Slack Events API | `{AUTH_BASE_URL}/api/v1/webhook/slack` |
+| Microsoft Teams OAuth | `{AUTH_BASE_URL}/api/v1/integrations/teams/callback` |
+| Microsoft Teams bot messaging endpoint | `{AUTH_BASE_URL}/api/v1/webhook/teams` |
 | Notion OAuth | `{AUTH_BASE_URL}/api/v1/connectors/notion/oauth/callback` |
 | Notion webhook | `{AUTH_BASE_URL}/api/v1/webhook/notion?provisioningToken=...` |
 | Google Drive OAuth | `{AUTH_BASE_URL}/api/v1/integrations/google-drive/callback` |
@@ -161,6 +163,7 @@ Protect and rotate:
 - GitHub App private keys and webhook secrets
 - Atlassian OAuth client secrets and Forge tokens
 - Slack client secret, signing secret, and stored bot-token encryption material
+- The client secret of the Microsoft Entra app
 - Linear OAuth client and webhook secrets, or the shared encryption key used to decrypt connection-stored Linear app secrets
 - Notion OAuth client and webhook secrets
 - Model provider API keys, and the API key of the decision model
@@ -202,6 +205,12 @@ Before inviting users:
   `MICROSOFT_ENTRA_CLIENT_ID` and `MICROSOFT_ENTRA_CLIENT_SECRET` on the backend
   and the worker. Confirm that both can reach `login.microsoftonline.com`,
   `dev.azure.com`, and `app.vssps.visualstudio.com`.
+- If you use Microsoft Teams, register the exact OAuth callback, set the messaging
+  endpoint of the Azure Bot, and set `MICROSOFT_ENTRA_CLIENT_ID`,
+  `MICROSOFT_ENTRA_CLIENT_SECRET`, and `MICROSOFT_TEAMS_BOT_TENANT_ID` on the
+  backend and the worker. Confirm that both can reach
+  `login.microsoftonline.com`, `login.botframework.com`, `graph.microsoft.com`,
+  and `smba.trafficmanager.net`.
 - If you use PagerDuty, register the exact OAuth callback.
 - Save the client ID and secret in the connector wizard. Or set
   `PAGERDUTY_CLIENT_ID` and `PAGERDUTY_CLIENT_SECRET` on the backend and the
@@ -231,6 +240,7 @@ Before inviting users:
   <Card title="Notion" href="/docs/self-hosting/notion" description="Notion OAuth, webhook signing, and end-to-end verification." />
   <Card title="Google Drive" href="/docs/self-hosting/google-drive" description="Google Cloud project, OAuth client, Picker key, and end-to-end verification." />
   <Card title="Azure DevOps" href="/docs/self-hosting/azure-devops" description="Microsoft Entra app registration, permissions, admin consent, and end-to-end verification." />
+  <Card title="Microsoft Teams" href="/docs/self-hosting/teams" description="Microsoft Entra app, Azure Bot, app package, and end-to-end verification." />
   <Card title="PagerDuty" href="/docs/self-hosting/pagerduty" description="PagerDuty OAuth, automatic webhooks, and end-to-end verification." />
   <Card title="Buildkite" href="/docs/self-hosting/buildkite" description="API access token, the webhook of each connection, and end-to-end verification." />
 </Cards>

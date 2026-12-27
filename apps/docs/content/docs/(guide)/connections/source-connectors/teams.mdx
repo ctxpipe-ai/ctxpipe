@@ -1,0 +1,155 @@
+---
+title: Microsoft Teams connector
+description: Capture specific Microsoft Teams threads into a Workspace when someone mentions the ctxpipe app.
+---
+
+The **Microsoft Teams connector** keeps the Teams threads that matter, such as
+decisions, incidents, and design debates, in a [Workspace](/docs/workspaces). A
+person mentions the ctxpipe app in a thread, and ctxpipe saves that thread as
+Markdown. ctxpipe does not copy a channel, its history, a private chat, or a
+meeting transcript.
+
+A team can be connected to one ctxpipe organization. On a self-hosted deployment,
+the operator makes the Microsoft Entra app, the bot, and the app package first.
+See [Self-host Microsoft Teams](/docs/self-hosting/teams).
+
+<Callout type="warn" title="Everyone in the Workspace can read a captured thread">
+  ctxpipe writes the thread into the Workspace repository. Everyone who can read
+  the Workspace or its repository can read the thread, even people who cannot
+  open the channel in Teams. Git keeps every version of a file.
+</Callout>
+
+<Callout title="Teams sends the app every message of the team">
+  To read a thread, the app needs a permission for the messages of the team. With
+  this permission, Teams sends ctxpipe each message of the team, not only the
+  mentions. ctxpipe looks only for a mention of the app. It ignores each other
+  message, and stores nothing from it. This starts when a person adds the app to
+  the team.
+</Callout>
+
+## Connect Microsoft Teams
+
+You need a work or school account that is an **owner** of the team. To be a member
+is not enough: ctxpipe asks Microsoft whether the account owns the team.
+
+Follow [Add a tool to a Workspace](/docs/connections#add-a-tool-to-a-workspace).
+For Teams:
+
+1. On **Connectors**, select **Add connection**, then select **Connect** on the
+   **Microsoft Teams** row. Select **Connect Microsoft account**, and accept the
+   access. ctxpipe can then read the names of your teams and channels. This
+   sign-in gives no access to messages.
+2. In **Add to Workspaces**, select the Workspaces. Select **Connect team** next
+   to your team, then select its channels. When captures can include private
+   channels, use a separate Workspace with a private repository.
+3. Merge the pull request that adds `sources/teams/<name>.md`. Captures start
+   after the merge.
+4. In Teams, open **Apps**, find the ctxpipe app, and add it to the team. Teams
+   shows that the app can read the messages of the team. Accept it.
+
+For a private or a shared channel, also add the app to that channel. The connected
+account must be a member of it.
+
+## Capture a thread
+
+Reply in the thread, and mention the app:
+
+```text
+@ctxpipe capture this
+```
+
+A mention with no other text also captures. A mention in a new post does not
+capture, because the post has no thread yet.
+
+ctxpipe replies in the thread with **ctxpipe agent working…**, then changes the
+reply to **Thread captured into**, with a link to the file in each Workspace that
+has the channel. ctxpipe does not answer other questions in Teams. It replies with
+what it can do.
+
+ctxpipe does not capture later replies by itself. Mention the app again to capture
+the thread again. The same file then changes. A message that a person deleted in
+Teams goes out of the file, but git history keeps it.
+
+## What is captured
+
+ctxpipe saves the thread in each Workspace whose **Connected** Teams source has
+the channel, with one commit for each Workspace:
+
+- the file is
+  `teams/<team-id>/channels/<channel>/threads/<yyyy-mm-dd>-<message-id>/thread.md`;
+- the front matter holds the capture time, the Teams link, the team, the channel,
+  and the name of the person who captured the thread;
+- the authors and the people mentioned show by name;
+- ctxpipe copies the images in the messages into the `assets/` folder of the
+  thread. Each image can be up to 25 MiB, and each thread up to 100 MiB in total;
+- **an attached file shows only as its name and link.** Microsoft keeps the file
+  in SharePoint, and the permission of the app does not include it;
+- a quote of another message, and a card of another app, show only as a short
+  note;
+- a very long thread keeps its first message and up to 500 replies. The reply in
+  Teams and the file say so;
+- ctxpipe replaces email addresses with `[email removed]`, and leaves out a link
+  that holds a password or an access key.
+
+## Source file
+
+```markdown
+---
+provider: teams
+connection: con_example
+teams:
+  - id: 5c1f0a52-3a0e-4d0b-9f0c-6a1f2b3c4d5e
+    name: Web shop
+    channels:
+      - id: 19:example0123456789@thread.tacv2
+        name: Plans
+---
+
+Decisions of the web shop team.
+```
+
+One source can have at most 100 channels, in one or more teams.
+
+## Delete a captured thread
+
+When you remove a channel from a source, the source, or the connector, the
+captured threads stay in the repository. To delete them:
+
+1. Delete the folder of the thread, or the folder of the team under `teams/`, in
+   the Workspace repository. ctxpipe then removes it from search and from the
+   knowledge graph.
+2. Git history still has the old version. To remove it there too, rewrite the
+   history of the repository. See
+   [Removing sensitive data from a repository](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
+
+## Troubleshooting
+
+- **“Microsoft Teams is not set up on this ctxpipe deployment”.** The operator must
+  add the Microsoft settings. See
+  [Self-host Microsoft Teams](/docs/self-hosting/teams).
+- **No team shows in the list.** The connected account owns no team. Make it an
+  owner in Teams, or connect the account of an owner.
+- **“This team is already connected to ctxpipe through another connection”.** An
+  admin must remove that connection first. It can be in another ctxpipe
+  organization.
+- **A mention gets no reply.** Check that the app is in the team, and in the
+  channel when it is private or shared. Use the Teams autocomplete to mention the
+  app.
+- **The app says that the team is not connected.** Do the steps in
+  [Connect Microsoft Teams](#connect-microsoft-teams).
+- **“Nothing captured: no Workspace has this channel.”** Add the channel to a
+  Teams source in the [Workspace settings](/docs/workspaces/settings), and merge
+  the pull request.
+- **“Microsoft does not let ctxpipe read this thread”.** The app does not have its
+  permission in this team. Remove the app from the team, add it again, and accept
+  the permission. A thread whose first post is deleted gives the same answer.
+- **The connected account cannot open this channel.** Add the account to the
+  private or shared channel, or reconnect with the account of another person.
+- **The card shows “Needs reconnect”.** Microsoft does not accept the access any
+  more. Select **Reconnect Microsoft Teams** on the card, and use an account of
+  the same company. The connected teams stay.
+- **You removed the connector.** ctxpipe deletes the saved access. To end the
+  access at Microsoft too, remove the app from each team, and remove ctxpipe in
+  [My Apps](https://myapps.microsoft.com).
+
+For other problems, see [Troubleshooting](/docs/connections#troubleshooting).
