@@ -12,6 +12,7 @@ import {
   deleteJiraConnection,
   getJiraConnection,
   hasPendingJiraSetupElsewhere,
+  openJiraReconnect,
   openJiraSetup,
   patchJiraConnection,
 } from "../../models/jira-connector.js"
@@ -45,6 +46,8 @@ const setupRoute = createRoute({
     query: z.object({
       /** "true" when the user opens the Forge install from the setup. */
       installOpened: z.enum(["true"]).optional(),
+      /** Set to install again for this connection (a reconnect). */
+      connectionId: z.string().min(1).optional(),
     }),
   },
   responses: {
@@ -52,9 +55,10 @@ const setupRoute = createRoute({
       content: {
         "application/json": { schema: z.object({ id: z.string() }) },
       },
-      description: "The pending Jira connection of this user",
+      description: "The Jira connection that the next install can bind",
     },
     401: error("Unauthorized"),
+    404: error(UNKNOWN_CONNECTION),
     409: error("The user has a pending Jira setup in another organization"),
   },
 })
@@ -181,6 +185,20 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
     const orgId = c.get("orgId")
     const user = c.get("user")
     if (!orgId || !user) return c.json({ error: "Unauthorized" }, 401)
+    const { connectionId, installOpened } = c.req.valid("query")
+    const current = connectionId
+      ? await getJiraConnection(orgId, connectionId)
+      : undefined
+    if (connectionId && !current)
+      return c.json({ error: UNKNOWN_CONNECTION }, 404)
+    if (current && current.status !== "pending") {
+      await openJiraReconnect({
+        orgId,
+        userId: user.id,
+        connectionId: current.id,
+      })
+      return c.json({ id: current.id }, 200)
+    }
     if (await hasPendingJiraSetupElsewhere({ userId: user.id, orgId }))
       return c.json(
         {
@@ -192,7 +210,7 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
     const connection = await openJiraSetup({
       orgId,
       userId: user.id,
-      installOpened: c.req.valid("query").installOpened === "true",
+      installOpened: installOpened === "true",
     })
     return c.json({ id: connection.id }, 200)
   })
@@ -266,9 +284,13 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
   .openapi(provisionRoute, async (c) => {
     const orgId = c.get("orgId")
     const orgSlug = c.get("orgSlug")
-    if (!orgId || !orgSlug) return c.json({ error: "Unauthorized" }, 401)
+    const user = c.get("user")
+    if (!orgId || !orgSlug || !user)
+      return c.json({ error: "Unauthorized" }, 401)
     const body = c.req.valid("json")
     const connection = await patchJiraConnection(orgId, body.connectionId, {
+      installedByUserId: user.id,
+      installOpenedAt: new Date().toISOString(),
       siteHost: body.siteHost,
       forgeApiTokenEnc: encryptConnectionSecret(body.forgeApiToken, c.var.env),
       forgeOperatorEmail: body.forgeOperatorEmail,

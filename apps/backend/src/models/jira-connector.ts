@@ -192,6 +192,21 @@ export async function openJiraSetup(input: {
 }
 
 /**
+ * Prepare a new install for a connection that needs a reconnect. The install
+ * event names the person who installs, so that person takes it over.
+ */
+export function openJiraReconnect(input: {
+  orgId: string
+  userId: string
+  connectionId: string
+}): Promise<JiraConnection | undefined> {
+  return patchJiraConnection(input.orgId, input.connectionId, {
+    installedByUserId: input.userId,
+    installOpenedAt: new Date().toISOString(),
+  })
+}
+
+/**
  * Cancel a setup: delete the draft when nothing is saved on it. Gives false
  * for a draft with progress, which stays.
  */
@@ -240,8 +255,9 @@ export async function deleteJiraConnection(
  * The connections that an install event with no known installation can bind,
  * the best one first. Only rows of the person who installed the app count.
  * The signed app id decides first: `isTrustedApp` refuses a row of another
- * app. Then a pending setup comes before a connection of the same site, which
- * an uninstall left behind and a new install brings back.
+ * app. Then the last install that the person opened in ctxpipe decides, for a
+ * new setup and for a reconnect of the same site. Without that time, a pending
+ * setup comes before a connection of the site.
  */
 export async function listJiraInstallCandidates(input: {
   installerAccountId: string
@@ -280,14 +296,21 @@ export async function listJiraInstallCandidates(input: {
       )
       found.push(...rows.map(toConnection))
     }
-  // A row that names the app is a better match than one that trusts it.
+  // A setup that names the app is a better match than one that trusts it.
   const rank = (connection: JiraConnection) =>
-    connection.status !== "pending" ? 2 : connection.appId ? 0 : 1
+    connection.status === "pending" && connection.appId ? 0 : 1
+  const opened = (connection: JiraConnection) =>
+    connection.installOpenedAt ?? ""
+  const pending = (connection: JiraConnection) =>
+    connection.status === "pending" ? 0 : 1
   return found
     .filter(input.isTrustedApp)
     .sort(
       (a, b) =>
-        rank(a) - rank(b) || b.updatedAt.getTime() - a.updatedAt.getTime(),
+        rank(a) - rank(b) ||
+        opened(b).localeCompare(opened(a)) ||
+        pending(a) - pending(b) ||
+        b.updatedAt.getTime() - a.updatedAt.getTime(),
     )
 }
 

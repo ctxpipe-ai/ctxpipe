@@ -29,7 +29,9 @@ export async function loadForgeProvisionTarget({
     return {
       product: "jira",
       appId: jira.appId ?? null,
-      installationId: jira.installationId ?? null,
+      // A revoked connection has no install that the CLI can upgrade.
+      installationId:
+        jira.status === "installed" ? (jira.installationId ?? null) : null,
       siteHost: jira.siteHost ?? null,
       operatorEmail: jira.forgeOperatorEmail ?? null,
       token: jira.forgeApiTokenEnc

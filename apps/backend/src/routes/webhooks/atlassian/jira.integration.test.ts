@@ -17,6 +17,7 @@ import { getForgeInstallationByConnectionId } from "../../../models/atlassian-co
 import {
   getJiraConnection,
   markJiraConnectionRevoked,
+  openJiraReconnect,
 } from "../../../models/jira-connector.js"
 import { listOrgConnections } from "../../../models/org-connections.js"
 import { createTestLogger } from "../../../test/hono-test-logger.js"
@@ -421,6 +422,24 @@ describe("Jira install event (Postgres)", () => {
     expect(tokenOf(row)).toBe("token-2")
     // It reads what it missed: one full sync for each install.
     expect((await queued(id)).runs).toBe(2)
+  })
+
+  it("brings a connection back for the person who opened the reconnect, not their older setup", async () => {
+    const first = await addPerson()
+    const id = await addPending(orgA, first)
+    const site = newSite()
+    await install(site, first.accountId)
+    const second = await addPerson()
+    const draft = await addPending(orgB, second)
+    await openJiraReconnect({
+      orgId: orgA.orgId,
+      userId: second.userId,
+      connectionId: id,
+    })
+    const again = newSite(site.cloudId)
+    expect(await install(again, second.accountId)).toBe(204)
+    expect((await jira(orgA, id)).installationId).toBe(again.installationId)
+    expect((await jira(orgB, draft)).status).toBe("pending")
   })
 
   it("does not move an installed connection to another site", async () => {
