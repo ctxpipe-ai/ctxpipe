@@ -3,6 +3,9 @@ import { defineConfig } from "vitest/config"
 export default defineConfig({
   test: {
     environment: "node",
+    // As in vitest.config.ts: a kept connection has a timer of its own, which
+    // a test with fake timers then counts.
+    setupFiles: ["../../shared/test-fetch-new-connections.ts"],
     // Native OpenWorkflow/Postgres proof and real-Postgres integration tests
     // need DATABASE_URL. They are not
     // part of the unit-level connector-asset gate.
