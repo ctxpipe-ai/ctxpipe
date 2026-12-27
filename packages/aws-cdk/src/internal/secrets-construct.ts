@@ -468,6 +468,24 @@ export class SecretsConstruct extends Construct {
                     props.connectorSecrets.pagerdutyRedirectUri,
                 }
               : {}),
+            ...(props.connectorSecrets.googleDriveClientId
+              ? {
+                  GOOGLE_DRIVE_CLIENT_ID:
+                    props.connectorSecrets.googleDriveClientId,
+                }
+              : {}),
+            ...(props.connectorSecrets.googleDriveClientSecret
+              ? {
+                  GOOGLE_DRIVE_CLIENT_SECRET:
+                    props.connectorSecrets.googleDriveClientSecret,
+                }
+              : {}),
+            ...(props.connectorSecrets.googleDrivePickerApiKey
+              ? {
+                  GOOGLE_DRIVE_PICKER_API_KEY:
+                    props.connectorSecrets.googleDrivePickerApiKey,
+                }
+              : {}),
           },
         })
       : undefined
@@ -593,6 +611,25 @@ export class SecretsConstruct extends Construct {
           connectorSecret,
           "PAGERDUTY_REDIRECT_URI",
         )
+      }
+      if (props.connectorSecrets?.googleDriveClientId) {
+        connectorEnv.GOOGLE_DRIVE_CLIENT_ID = ecs.Secret.fromSecretsManager(
+          connectorSecret,
+          "GOOGLE_DRIVE_CLIENT_ID",
+        )
+      }
+      if (props.connectorSecrets?.googleDriveClientSecret) {
+        connectorEnv.GOOGLE_DRIVE_CLIENT_SECRET = ecs.Secret.fromSecretsManager(
+          connectorSecret,
+          "GOOGLE_DRIVE_CLIENT_SECRET",
+        )
+      }
+      if (props.connectorSecrets?.googleDrivePickerApiKey) {
+        connectorEnv.GOOGLE_DRIVE_PICKER_API_KEY =
+          ecs.Secret.fromSecretsManager(
+            connectorSecret,
+            "GOOGLE_DRIVE_PICKER_API_KEY",
+          )
       }
     }
 
