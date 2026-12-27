@@ -33,6 +33,8 @@ Entra ID first. See [Self-host Azure DevOps](/docs/self-hosting/azure-devops).
   personal data in the text can remain.
 - Files of a wiki page are not copied, because Azure DevOps has no request that
   reads them. The page then says “Image not copied”.
+- ctxpipe leaves out a link that holds a password or an access key. The text then
+  says `[private link omitted]`.
 - ctxpipe cuts a text after 500,000 characters. It copies at most 64 MiB of
   work item text and 64 MiB of wiki text of one project. When a project has
   more, ctxpipe copies the newest work items (the highest numbers), and `index.md` in the
@@ -102,7 +104,8 @@ name or a new parent moves with its subpages.
 
 In the knowledge graph, a work item is an issue. ctxpipe links it to its parent
 work item, and to the GitHub issues and pull requests that name it with
-`AB#<id>`.
+`AB#<id>`. `AB#<id>` does not name an organization, so ctxpipe does not link it
+when a Workspace has sources of two Azure DevOps organizations.
 
 ## Check the setup
 
@@ -135,7 +138,8 @@ the work items that changed.
 - **The source shows “Out of access”.** The account cannot open a selected
   project any more, or the project is deleted. ctxpipe keeps its files, and the
   other projects of the source still sync. Give the account access again, or
-  remove the project from the source.
+  remove the project from the source. A project whose last work item was deleted
+  also shows this, because Azure DevOps gives the same answer in both cases.
 - **You removed the connector.** ctxpipe deletes the saved access, but it does
   not end the access at Microsoft. To end it, remove ctxpipe in
   [My Apps](https://myapps.microsoft.com).

@@ -8,7 +8,6 @@ import {
 import { useState } from "react"
 
 import { Checkbox } from "@/components/ui/Checkbox"
-import { EmptyState } from "@/components/ui/EmptyState"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
 import { Select, SelectItem } from "@/components/ui/Select"
@@ -26,6 +25,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopeListBox } from "./ScopeListBox"
 import { ScopeListSkeleton } from "./ScopeListSkeleton"
 
 type SelectedProject = AzureDevOpsSourceScope["projects"][number]
@@ -130,12 +130,14 @@ export function AzureDevOpsScopeEditor(props: SourceScopeEditorProps) {
           ))}
         </Select>
       ) : error ? null : (
-        <EmptyState
-          align="start"
-          size="step"
+        <InlineAlert
+          variant="warning"
           title="No Azure DevOps organizations found"
-          description="The connected account is not a member of an organization that uses its Microsoft Entra tenant. Ask an administrator of the organization to add the account."
-        />
+        >
+          The connected account is not a member of an organization that uses its
+          Microsoft Entra tenant. Ask an administrator of the organization to
+          add the account, then open this step again.
+        </InlineAlert>
       )}
       {organization ? (
         <>
@@ -148,7 +150,7 @@ export function AzureDevOpsScopeEditor(props: SourceScopeEditorProps) {
             />
           ) : null}
           {loadingProjects || listed.length || !error ? (
-            <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
+            <ScopeListBox>
               {loadingProjects ? (
                 <ScopeListSkeleton label="Loading Azure DevOps projects" />
               ) : listed.length ? (
@@ -195,7 +197,7 @@ export function AzureDevOpsScopeEditor(props: SourceScopeEditorProps) {
                     : "The connected account cannot open a project of this organization. Give it access in Azure DevOps, or select another organization."}
                 </p>
               )}
-            </div>
+            </ScopeListBox>
           ) : null}
         </>
       ) : null}

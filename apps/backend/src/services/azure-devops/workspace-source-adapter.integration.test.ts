@@ -385,7 +385,7 @@ describe("Azure DevOps source adapter (Postgres + msw)", () => {
     ["the list of wiki pages", /pagesbatch/],
     ["a wiki page", /wikis\/[^/]+\/pages$/],
   ])(
-    "writes and deletes nothing when %s cannot be read to its end",
+    "deletes no file when %s cannot be read to its end",
     async (name, match) => {
       for (const id of [1, 2]) addItem(id, { comments: [{ text: "Text" }] })
       fake.state.pages.set(1, { path: "/Home", content: "Welcome" })
@@ -405,13 +405,8 @@ describe("Azure DevOps source adapter (Postgres + msw)", () => {
 
       const write = await workspace.sync()
 
-      expect(write?.deletePaths ?? []).not.toContain(
-        `${rootOf(SHOP, "wiki")}shop-wiki--${WIKI}/home--1/index.md`,
-      )
-      const isWiki = /wiki|pagesbatch/.test(String(match))
-      expect(workspace.paths()).toEqual(
-        isWiki ? before.filter((path) => path !== itemPath(2)) : before,
-      )
+      expect(write?.deletePaths ?? []).toEqual([])
+      expect(workspace.paths()).toEqual(before)
     },
   )
 
@@ -432,6 +427,27 @@ describe("Azure DevOps source adapter (Postgres + msw)", () => {
     expect(requests(/wiql/)).toHaveLength(6)
     expect(requests(new RegExp(APP))).toEqual([])
     expect(workspace.paths()).toHaveLength(2)
+  })
+
+  it("deletes the old files in the next sync that reads each list", async () => {
+    addItem(1)
+    addItem(2)
+    fake.state.pages.set(1, { path: "/Home", content: "Welcome" })
+    const workspace = await setUp(
+      "ado-half-list",
+      scopeOf([SHOP, "work-items", "wiki"]),
+    )
+    await workspace.sync()
+    fake.state.items.delete(2)
+    addItem(3)
+    fake.state.failures = [{ match: /pagesbatch/, status: 500 }]
+    await workspace.sync()
+    expect(workspace.paths()).toHaveLength(4)
+
+    fake.state.failures = []
+    await workspace.sync()
+    expect(workspace.paths()).toHaveLength(3)
+    expect(workspace.paths()).not.toContain(itemPath(2))
   })
 
   it("refreshes a token that Azure DevOps refuses, at the tenant of the connection", async () => {

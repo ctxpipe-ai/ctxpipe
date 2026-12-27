@@ -20,6 +20,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopeListBox } from "./ScopeListBox"
 import { ScopeListSkeleton } from "./ScopeListSkeleton"
 
 /**
@@ -76,7 +77,7 @@ export function BuildkiteScopeEditor(props: SourceScopeEditorProps) {
         value={filter}
         onChange={setFilter}
       />
-      <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
+      <ScopeListBox>
         {loading ? (
           <ScopeListSkeleton label="Loading Buildkite pipelines" />
         ) : pipelinesQuery.isError ? (
@@ -109,7 +110,7 @@ export function BuildkiteScopeEditor(props: SourceScopeEditorProps) {
             ))}
           </CheckboxGroup>
         )}
-      </div>
+      </ScopeListBox>
       {pipelinesQuery.data?.truncated ? (
         <p className="type-body text-muted-foreground">
           The organization has more pipelines than this list shows.

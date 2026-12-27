@@ -2,7 +2,6 @@ import { client } from "@/lib/api"
 import { readApiJson } from "@/lib/api-result"
 
 export const azureDevOpsConnectorKeys = {
-  setup: (orgSlug: string) => ["azure-devops-setup", orgSlug] as const,
   organizations: (orgSlug: string, connectionId: string) =>
     ["azure-devops-organizations", orgSlug, connectionId] as const,
   projects: (orgSlug: string, connectionId: string, organization: string) =>

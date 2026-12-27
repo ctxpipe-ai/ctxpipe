@@ -23,6 +23,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopeListBox } from "./ScopeListBox"
 import { ScopeListSkeleton } from "./ScopeListSkeleton"
 
 /** One selected root, as the picker holds it. */
@@ -131,7 +132,7 @@ export function NotionScopeEditor(props: SourceScopeEditorProps) {
         value={search}
         onChange={setSearch}
       />
-      <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
+      <ScopeListBox>
         {loading ? (
           <ScopeListSkeleton label="Searching Notion" />
         ) : resultsQuery.isError ? (
@@ -161,7 +162,7 @@ export function NotionScopeEditor(props: SourceScopeEditorProps) {
             ))}
           </CheckboxGroup>
         )}
-      </div>
+      </ScopeListBox>
       {/* A failed search shows its error alone: the user cannot select now. */}
       {items.length === 0 && !resultsQuery.isError ? (
         <p className="type-body text-muted-foreground">

@@ -459,6 +459,7 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
     // A request fails with a rate limit only after all its tries. The next
     // projects would wait as long, so they stay until the next sync.
     let isRateLimited = false
+    let hasFailedRead = false
     const { unreachable: _unreachable, ...result } = await syncSourceItems({
       provider: "azure-devops",
       orgId,
@@ -494,10 +495,12 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
           if (read.checkpoint) checkpoints[root] = read.checkpoint
           return read
         } catch (error) {
-          if (!(error instanceof AzureDevOpsApiError)) throw error
-          isRateLimited = error.isRateLimit
           // The person can open the project, but not this part of it.
-          if (error.isNoAccess) return missing
+          if (error instanceof AzureDevOpsApiError && error.isNoAccess)
+            return missing
+          hasFailedRead = true
+          isRateLimited =
+            error instanceof AzureDevOpsApiError && error.isRateLimit
           throw error
         }
       },
@@ -514,7 +517,8 @@ export const azureDevOpsSourceAdapter: SourceAdapter<AzureDevOpsSourceScope> = {
     )
     // One lost project must not stop the sync of the others, so the source
     // stays `ok`, and `syncStatus` shows the problem.
-    return result
+    // A sync with a list that did not come to its end deletes nothing.
+    return hasFailedRead ? { ...result, deletePaths: [] } : result
   },
   async checkAccess({ orgId, connectionId, scope, env }) {
     const connection = await loadConnection(orgId, connectionId, env)

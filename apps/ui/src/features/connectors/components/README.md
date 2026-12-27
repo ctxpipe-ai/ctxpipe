@@ -18,6 +18,7 @@ The Connectors page shows each connection as a tile. Each provider card (`Github
 
 Every connector setup dialog (Linear, Notion, Confluence, Slack, PagerDuty, Buildkite, Plain, Google Drive, Azure DevOps) renders its content in `ConnectorSetupFrame`, in a `Modal` with `flex flex-col`.
 
+- **Account sign-in (OAuth):** Google Drive and Azure DevOps share `OAuthAccountSetupDialog` and `OAuthAccountConnectionCard`. A connector gives its texts and its requests.
 - **Zones:** a header with the `ctx-node` mark, a body, and a footer with the one Close button at the bottom right. There is no other close control.
 - **Fit:** the dialog is never taller than the viewport. The header and the footer stay in view, and only the body scrolls.
 - **One axis for siblings:** the mark of the header, the setup steps (`ConnectorSetupStepper`), the marker of the merge step and the form checkboxes start on the left edge of the body. A step marker has the 18 px box of a checkbox, so the markers share one center line (the `axes` layout check).

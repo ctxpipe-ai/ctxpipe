@@ -122,8 +122,8 @@ export const OrganizationWithoutProjects = meta.story({
 
 /**
  * Azure DevOps scope editor right after the user connected a Microsoft
- * account that is in no organization of its company: the empty state tells
- * whom to ask.
+ * account that is in no organization of its company: a warning tells whom
+ * to ask.
  */
 export const NoOrganizations = meta.story({
   beforeEach: ({ msw }) => {
@@ -142,7 +142,7 @@ export const NoOrganizations = meta.story({
 /**
  * Azure DevOps scope editor for an account with one organization, which the
  * editor selects itself: the account cannot open that organization, so an
- * error tells the cause in place of the project list.
+ * error tells the cause and what to do.
  */
 export const OrganizationRefused = meta.story({
   beforeEach: ({ msw }) => {
@@ -152,7 +152,7 @@ export const OrganizationRefused = meta.story({
         HttpResponse.json(
           {
             error:
-              "The connected account cannot open the organization acme. The organization must use the Microsoft Entra tenant of the account.",
+              "The connected account cannot open the organization acme. Ask an administrator of the organization to add the account, or connect an account of its Microsoft Entra tenant.",
           },
           { status: 400 },
         ),
