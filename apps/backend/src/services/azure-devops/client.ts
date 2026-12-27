@@ -306,6 +306,7 @@ const workItemSchema = z.object({
   fields: z.object({
     "System.Title": z.string().default("Untitled"),
     "System.WorkItemType": z.string().default("Work item"),
+    "System.TeamProject": text,
     "System.State": text,
     "System.AreaPath": text,
     "System.IterationPath": text,
@@ -343,12 +344,12 @@ export const WORK_ITEM_BATCH_SIZE = 200
  * Up to 200 work items with their fields and links, in one request. A work
  * item that the person cannot read any more is not in the answer. When the
  * texts together are too large for one answer, two requests read one half
- * each.
+ * each. A null project reads the work items of the whole organization.
  */
 export async function getWorkItems(
   api: AzureDevOpsApi,
   organization: string,
-  projectId: string,
+  projectId: string | null,
   ids: readonly number[],
 ): Promise<AzureDevOpsWorkItem[]> {
   try {
@@ -356,7 +357,12 @@ export async function getWorkItems(
       z.object({ value: z.array(workItemSchema.nullable()) }),
       await request(
         api,
-        orgUrl(organization, [projectId, "_apis", "wit", "workitemsbatch"]),
+        orgUrl(organization, [
+          ...(projectId ? [projectId] : []),
+          "_apis",
+          "wit",
+          "workitemsbatch",
+        ]),
         // `fields` cannot come with `$expand`, so all fields come.
         { body: { ids, $expand: "Relations", errorPolicy: "Omit" } },
       ),
@@ -371,6 +377,42 @@ export async function getWorkItems(
       ...(await getWorkItems(api, organization, projectId, ids.slice(half))),
     ]
   }
+}
+
+/**
+ * True when Azure DevOps proves that each work item left the project: it is in
+ * the recycle bin, or the person reads it in another project. An item that the
+ * person cannot see proves nothing, because it can be a lost permission.
+ */
+export async function didWorkItemsLeave(
+  api: AzureDevOpsApi,
+  organization: string,
+  project: { id: string; name: string },
+  ids: readonly number[],
+): Promise<boolean> {
+  const list = z.array(z.object({ id: z.coerce.number() }))
+  // The documentation shows an array. Other lists of this API have `value`.
+  const answer = await readJson(
+    z.union([list, z.object({ value: list })]),
+    await request(
+      api,
+      orgUrl(organization, [project.id, "_apis", "wit", "recyclebin"]),
+    ),
+  )
+  const deleted = new Set(
+    (Array.isArray(answer) ? answer : answer.value).map(({ id }) => id),
+  )
+  const others = ids.filter((id) => !deleted.has(id))
+  for (let start = 0; start < others.length; start += WORK_ITEM_BATCH_SIZE) {
+    const batch = others.slice(start, start + WORK_ITEM_BATCH_SIZE)
+    const moved = (await getWorkItems(api, organization, null, batch)).filter(
+      ({ fields }) =>
+        fields["System.TeamProject"] &&
+        fields["System.TeamProject"] !== project.name,
+    )
+    if (moved.length < batch.length) return false
+  }
+  return true
 }
 
 const commentSchema = z.object({
@@ -432,7 +474,11 @@ function checkNextPage(seen: Set<string>, token: string | null | undefined) {
   seen.add(token)
 }
 
-/** The bytes of an attachment of a work item. */
+/**
+ * The bytes of an attachment of a work item. The documented answer is a 200
+ * with the bytes, and no redirect
+ * (https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/attachments/get?view=azure-devops-rest-7.1).
+ */
 export async function downloadWorkItemAttachment(
   api: AzureDevOpsApi,
   organization: string,

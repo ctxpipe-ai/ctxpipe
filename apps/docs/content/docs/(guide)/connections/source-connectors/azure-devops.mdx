@@ -138,8 +138,11 @@ the work items that changed.
 - **The source shows “Out of access”.** The account cannot open a selected
   project any more, or the project is deleted. ctxpipe keeps its files, and the
   other projects of the source still sync. Give the account access again, or
-  remove the project from the source. A project whose last work item was deleted
-  also shows this, because Azure DevOps gives the same answer in both cases.
+  remove the project from the source. A project also shows this when
+  you permanently delete its last work items, or delete its last wiki page,
+  because ctxpipe then cannot see the difference from a lost permission. When
+  the work items are in the Recycle Bin or in another project that the account
+  can read, ctxpipe deletes their files.
 - **You removed the connector.** ctxpipe deletes the saved access, but it does
   not end the access at Microsoft. To end it, remove ctxpipe in
   [My Apps](https://myapps.microsoft.com).

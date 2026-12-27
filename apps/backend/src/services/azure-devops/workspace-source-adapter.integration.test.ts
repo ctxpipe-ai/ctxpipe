@@ -345,6 +345,27 @@ describe("Azure DevOps source adapter (Postgres + msw)", () => {
     expect(workspace.paths()).toEqual(before)
   })
 
+  it("deletes the last work items of a project that are in the recycle bin or in another project", async () => {
+    for (const id of [1, 2]) addItem(id)
+    const workspace = await setUp("ado-last", scopeOf([SHOP, "work-items"]))
+    await workspace.sync()
+    const before = workspace.paths()
+    expect(before).toHaveLength(2)
+
+    fake.state.items.delete(1)
+    fake.state.deleted.add(1)
+    addItem(2, { projectId: APP })
+    fake.state.omitted.add(2)
+    // The person cannot read item 2, so nothing proves that it moved.
+    await workspace.sync()
+    expect(workspace.paths()).toEqual(before)
+
+    fake.state.omitted.clear()
+    await workspace.sync()
+    expect(workspace.paths()).toEqual([])
+    expect(await workspace.status()).toBeNull()
+  })
+
   it("keeps the files of a project that the person lost, shows it, and syncs the other one", async () => {
     addItem(1)
     addItem(2, { projectId: APP })

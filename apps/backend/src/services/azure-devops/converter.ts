@@ -4,10 +4,7 @@ import slugify from "@sindresorhus/slugify"
 import { NodeHtmlMarkdown } from "node-html-markdown"
 import { stringify } from "yaml"
 
-import {
-  isConnectorAssetCredentialUrl,
-  sanitizeConnectorAssetName,
-} from "../connectors/assets.js"
+import { sanitizeConnectorAssetName } from "../connectors/assets.js"
 import { safeHref, withoutEmailAddresses } from "../connectors/customer-text.js"
 import type { GitFileChange } from "../git/file-change.js"
 import type {
@@ -41,7 +38,7 @@ export const azureDevOpsContentRoot = (
 ) => `${projectRoot(organization, project)}${content}/`
 
 const oneLine = (text: string) =>
-  withoutEmailAddresses(text.replace(/\s+/g, " ").trim())
+  withoutEmailAddresses(withoutPrivateUrls(text.replace(/\s+/g, " ").trim()))
 
 const label = (text: string) => oneLine(text).replace(/[\\[\]]/g, "\\$&")
 
@@ -92,17 +89,21 @@ const notCopied = (alt: string) =>
   `_Image not copied${alt.trim() ? `: ${alt.trim()}` : ""}_`
 
 /**
- * A text without the URLs that open something for each reader: a URL with a
- * credential, and the download URL of an attachment.
+ * A text without the URLs that open something for each reader: a URL that
+ * `safeHref` refuses as a link, and the download URL of an attachment. A URL
+ * can hold brackets and quotes, so only the marks at its end are not part of
+ * it.
  */
 const withoutPrivateUrls = (text: string) =>
-  text.replace(/https?:\/\/[^\s<>()"']+/gi, (url) => {
+  text.replace(/https?:\/\/[^\s<>"]+/gi, (url) => {
     // Markdown writes `_` as `\_`, and HTML writes `&` as `&amp;`.
     const plain = url.replaceAll("\\", "").replaceAll("&amp;", "&")
-    return attachmentIdOf(plain) ||
-      isConnectorAssetCredentialUrl(plain, { includeGenericCredentials: true })
-      ? "[private link omitted]"
-      : url
+    const isPrivate =
+      attachmentIdOf(plain) ||
+      !safeHref(plain.replace(/^http:/i, "https:"), "credential-links")
+    if (!isPrivate) return url
+    const marks = /(?<![)\].,;:!?*_`'~])[)\].,;:!?*_`'~]+$/.exec(url)?.[0] ?? ""
+    return `[private link omitted]${marks}`
   })
 
 /**
@@ -124,7 +125,7 @@ function localMarkdown(
   const converted = markdown
     .replace(/\r\n?/g, "\n")
     .replace(
-      /(?<code>```[^]*?(?:```|$)|~~~[^]*?(?:~~~|$)|`[^`\n]{1,1000}`)|\[\[_TO(?:C|SP)_\]\]|(?<image>!?)\[(?<text>(?:\\.|[^\][\\\n]){0,1000})\]\([ \t]*<?(?<url>[^()\s<>]{1,4000}(?:\([^()\s<>]{0,1000}\)[^()\s<>]{0,1000})?)>?(?:[ \t]+"[^"\n]{0,1000}")?(?:[ \t]+=\d{0,5}(?:%|x\d{0,5})?)?[ \t]*\)|(?<bare>https?:\/\/[^\s<>()]+)|(?<person>@<[0-9A-Fa-f-]{36}>)|(?<![\w&#/\\-])#(?<id>[1-9]\d{0,9})(?![\w-])/g,
+      /(?<code>(?<fence>`{3,}|~{3,})[^]*?(?:\k<fence>|$)|`(?:[^`\n]|\n(?!\s)){1,1000}`)|\[\[_TO(?:C|SP)_\]\]|(?<image>!?)\[(?<text>(?:\\.|[^\][\\\n]){0,1000})\]\([ \t]*<?(?<url>[^()\s<>]{1,4000}(?:\([^()\s<>]{0,1000}\)[^()\s<>]{0,1000})?)>?(?:[ \t]+"[^"\n]{0,1000}")?(?:[ \t]+=\d{0,5}(?:%|x\d{0,5})?)?[ \t]*\)|(?<bare>https?:\/\/[^\s<>"]+)|(?<person>@<[0-9A-Fa-f-]{36}>)|(?<![\w&#/\\-])#(?<id>[1-9]\d{0,9})(?![\w-])/g,
       (match, ...rest) => {
         const { code, image, text, url, bare, person, id } = rest.at(
           -1,
@@ -157,9 +158,26 @@ const TEXT_FIELDS = [
   ["Microsoft.VSTS.Common.AcceptanceCriteria", "Acceptance criteria"],
 ] as const
 
+/** A field is HTML when the work item does not say that it is Markdown. */
+function fieldMarkdown(
+  item: AzureDevOpsWorkItem,
+  field: (typeof TEXT_FIELDS)[number][0],
+): string {
+  const format = item.multilineFieldsFormat?.[field]
+  const source = item.fields[field] ?? ""
+  // The JavaScript types of Microsoft give 0 for Markdown.
+  return format === 0 || String(format).toLowerCase() === "markdown"
+    ? source
+    : htmlToMarkdown(source)
+}
+
+const commentMarkdown = ({ text, format }: AzureDevOpsComment) =>
+  format?.toLowerCase() === "markdown" ? text : htmlToMarkdown(text)
+
 /**
- * The attached files, and the images in the texts, each one time. A link in a
- * text to a file is no attachment of this work item.
+ * The attached files, and the images that the texts show, each one time. A
+ * link in a text to a file, or an image in code, is no attachment of this work
+ * item.
  */
 export function workItemAttachments(
   item: AzureDevOpsWorkItem,
@@ -175,21 +193,18 @@ export function workItemAttachments(
         size: relation.attributes?.resourceSize ?? 0,
       })
   }
-  for (const text of [
-    ...TEXT_FIELDS.map(([field]) => item.fields[field] ?? ""),
-    ...comments.map((comment) => comment.text),
+  for (const markdown of [
+    ...TEXT_FIELDS.map(([field]) => fieldMarkdown(item, field)),
+    ...comments.map(commentMarkdown),
   ])
-    for (const [, html, markdown] of text.matchAll(
-      /<img\b[^<>]{0,4000}?\ssrc\s{0,9}=\s{0,9}["']?([^\s"'<>]{1,2000})|!\[[^\][\n]{0,1000}\]\([ \t]{0,9}<?([^\s<>()]{1,2000})/gi,
-    )) {
-      const url = html ?? markdown ?? ""
-      const id = attachmentIdOf(url)
-      if (!id || attachments.has(id)) continue
-      const name = new URLSearchParams(
-        url.replaceAll("&amp;", "&").split("?")[1],
-      ).get("fileName")
-      attachments.set(id, { id, name: name || "image.png", size: 0 })
-    }
+    localMarkdown(markdown, "", (url, isImage) => {
+      const id = isImage && attachmentIdOf(url)
+      if (id && !attachments.has(id)) {
+        const name = new URLSearchParams(url.split("?")[1]).get("fileName")
+        attachments.set(id, { id, name: name || "image.png", size: 0 })
+      }
+      return null
+    })
   return [...attachments.values()]
 }
 
@@ -198,7 +213,7 @@ export const workItemAttachmentPath = (
   workItemId: number,
   attachment: Attachment,
 ) =>
-  `assets/${workItemId}/${attachment.id}--${sanitizeConnectorAssetName(attachment.name)}`
+  `assets/${workItemId}/${attachment.id}--${sanitizeConnectorAssetName(oneLine(attachment.name))}`
 
 const linkedWorkItemId = (relation: { url: string }) =>
   /\/_apis\/wit\/workItems\/(\d+)$/i.exec(relation.url)?.[1]
@@ -259,22 +274,13 @@ export function workItemFile(input: {
         workItemAttachmentPath(item.id, attachment),
       ]),
   )
-  const markdownOf = (source: string, isMarkdown: boolean) =>
-    localMarkdown(
-      isMarkdown ? source : htmlToMarkdown(source),
-      organization,
-      (target) => {
-        const id = attachmentIdOf(target)
-        return id
-          ? (assets.get(id) ?? null)
-          : safeHref(target, "credential-links")
-      },
-    )
-  const isMarkdownField = (field: string) => {
-    const format = item.multilineFieldsFormat?.[field]
-    // The JavaScript types of Microsoft give 0 for Markdown.
-    return format === 0 || String(format).toLowerCase() === "markdown"
-  }
+  const shown = (markdown: string) =>
+    localMarkdown(markdown, organization, (target) => {
+      const id = attachmentIdOf(target)
+      return id
+        ? (assets.get(id) ?? null)
+        : safeHref(target, "credential-links")
+    })
   const parent = (item.relations ?? []).find(
     (relation) => relation.rel === "System.LinkTypes.Hierarchy-Reverse",
   )
@@ -308,7 +314,7 @@ export function workItemFile(input: {
   const sections = [
     `# ${title}`,
     ...TEXT_FIELDS.flatMap(([field, heading]) => {
-      const body = markdownOf(fields[field] ?? "", isMarkdownField(field))
+      const body = shown(fieldMarkdown(item, field))
       return body ? [`## ${heading}`, body] : []
     }),
     ...(links.length ? ["## Links", links.join("\n")] : []),
@@ -316,8 +322,7 @@ export function workItemFile(input: {
     ...(comments.length ? ["## Comments"] : []),
     ...comments.flatMap((comment) => [
       `### ${comment.createdDate ?? ""} · ${text(comment.createdBy?.displayName) || "Unknown"}`,
-      markdownOf(comment.text, comment.format?.toLowerCase() === "markdown") ||
-        "_No text._",
+      shown(commentMarkdown(comment)) || "_No text._",
     ]),
   ]
   return {
