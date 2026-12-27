@@ -1976,7 +1976,7 @@ details[open] > summary .changelog-chevron {
  * changelog also render in the light theme: the title gradient gets dark
  * stops, and inline code uses the light tokens.
  */
-html:not(.dark) .changelog-section-body :not(pre) > code {
+html:not(.dark) .changelog-entry :not(pre) > code {
   background-color: var(--color-fd-muted);
   color: var(--color-fd-foreground);
 }

@@ -57,6 +57,8 @@ export function rehypeChangelogSections() {
     }
     for (const node of tree.children ?? []) {
       // An ESM node (the exports that fumadocs-mdx adds) stays at the top level.
+      // So does the line break before the first block: it must not open an
+      // empty section.
       if (node.type === "mdxjsEsm" || (!section && node.type === "text")) {
         children.push(node)
         continue
