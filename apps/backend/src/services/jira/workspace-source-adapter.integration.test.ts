@@ -322,6 +322,11 @@ describe("Jira full sync (Postgres + msw)", () => {
     expect(files.get("jira/projects/ENG/project.md")).toContain(
       `back to ENG-${oldest}.`,
     )
+    const bytes = [...files]
+      .filter(([path]) => path.includes("/issues/"))
+      .reduce((sum, [, content]) => sum + Buffer.byteLength(content), 0)
+    expect(bytes).toBeLessThanOrEqual(64 * 1024 * 1024)
+    expect(bytes).toBeGreaterThan(63 * 1024 * 1024)
   })
 
   it("syncs an empty project", async () => {

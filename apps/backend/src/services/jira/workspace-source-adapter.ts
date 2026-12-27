@@ -362,31 +362,33 @@ export const jiraSourceAdapter: SourceAdapter<JiraSourceScope> = {
         const preserve: string[] = []
         const variants: IssueVariant[] = []
         let textBytes = 0
+        let oldestKey: string | null = null
         let cutAfter: string | null = null
-        for await (const issues of listJiraProjectIssues({
+        pages: for await (const issues of listJiraProjectIssues({
           api,
           projectId: project.id,
           fields: sync.fields,
           customFields,
         })) {
-          const read = await renderIssues(sync, issues)
-          files.push(...read.files)
-          preserve.push(...read.preserve)
-          variants.push(...read.variants)
-          for (const file of read.files)
-            if (file.encoding !== "base64")
-              textBytes += Buffer.byteLength(file.content)
-          const oldest = issues.at(-1)
-          // One sync keeps 64 MiB of issue text of a project, the newest issues
-          // first. The project file tells where the mirror stops.
-          if (oldest && textBytes > 64 * 1024 * 1024) {
-            cutAfter = oldest.key
-            getLogger().warn("jira_project_text_limit", {
-              connectionId,
-              projectKey,
-              textBytes,
-            })
-            break
+          for (const issue of issues) {
+            const read = await renderIssues(sync, [issue])
+            for (const file of read.files)
+              if (file.encoding !== "base64")
+                textBytes += Buffer.byteLength(file.content)
+            // One sync keeps 64 MiB of issue text of a project, the newest
+            // issues first. The project file tells where the mirror stops.
+            if (oldestKey && textBytes > 64 * 1024 * 1024) {
+              cutAfter = oldestKey
+              getLogger().warn("jira_project_text_limit", {
+                connectionId,
+                projectKey,
+              })
+              break pages
+            }
+            oldestKey = issue.key
+            files.push(...read.files)
+            preserve.push(...read.preserve)
+            variants.push(...read.variants)
           }
         }
         addVariants(sync, variants)
