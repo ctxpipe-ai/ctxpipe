@@ -10,6 +10,7 @@ import type { ComponentType } from "react"
 
 import { BuildkiteMark } from "../components/BuildkiteMark"
 import { ConfluenceMark } from "../components/ConfluenceMark"
+import { GranolaMark } from "../components/GranolaMark"
 import { LinearMark } from "../components/LinearMark"
 import { PagerdutyMark } from "../components/PagerdutyMark"
 import { PlainMark } from "../components/PlainMark"
@@ -197,6 +198,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
     description: "Capture a thread into a Workspace when you mention the bot.",
     group: "conversations",
     Mark: IconBrandSlack,
+    availability: "available",
+    start: openSetup,
+  },
+  {
+    id: "granola",
+    name: "Granola",
+    description: "Sync the meeting summaries of selected folders.",
+    group: "conversations",
+    Mark: GranolaMark,
     availability: "available",
     start: openSetup,
   },

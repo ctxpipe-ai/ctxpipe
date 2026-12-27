@@ -176,7 +176,7 @@ const deleteRoute = createRoute({
 const KEY_REFUSALS: Record<number, string | undefined> = {
   401: "Granola does not accept this API key",
   403: GRANOLA_PROBLEMS.access,
-  404: "This API key cannot list folders. Use a workspace API key, or a personal API key with access to notes.",
+  404: "This API key cannot list folders. Use a workspace API key.",
 }
 
 /**

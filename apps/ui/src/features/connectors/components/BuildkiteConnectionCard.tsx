@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/Button"
 import { ConnectorUsedIn } from "@/features/workspace-sources/ConnectorUsedIn"
 import { useConnectorSync } from "@/features/workspace-sources/useConnectorSync"
 
-import { getBuildkiteCardCtaLabel } from "../buildkite-setup-model"
 import { resolveConnectorHealth } from "../connectorHealth"
 import {
   buildkiteConnectorKeys,
@@ -15,6 +14,7 @@ import {
   fetchBuildkiteConnectorStatus,
 } from "../queries/buildkite-connector"
 import { orgConnectionsKeys } from "../queries/org-connections"
+import { getWebhookCardCtaLabel } from "../webhook-setup-model"
 import { BuildkiteMark } from "./BuildkiteMark"
 import { ConnectorListItem, connectorDash } from "./ConnectorListItem"
 
@@ -71,7 +71,9 @@ export function BuildkiteConnectionCard({
     connected: status?.status === "installed",
     draft: false,
   })
-  const actionLabel = status ? getBuildkiteCardCtaLabel(status) : null
+  const actionLabel = status
+    ? getWebhookCardCtaLabel("Buildkite", status)
+    : null
 
   return (
     <ConnectorListItem
