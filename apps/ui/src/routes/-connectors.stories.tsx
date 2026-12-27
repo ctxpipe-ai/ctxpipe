@@ -12,6 +12,10 @@ import {
   buildkiteStatusHandler,
   buildkiteStoryStatus,
 } from "@/mocks/buildkite-handlers"
+import {
+  datadogStatusHandler,
+  datadogStoryStatus,
+} from "@/mocks/datadog-handlers"
 import { githubAppInstalledHandlers, signedInHandlers } from "@/mocks/handlers"
 import { linearOauthAppHandler } from "@/mocks/linear-handlers"
 import { plainStatusHandler, plainStoryStatus } from "@/mocks/plain-handlers"
@@ -908,6 +912,73 @@ export const PlainFromCatalog = meta.story({
       ).toBeVisible(),
     )
     await expect(body.getByLabelText("API key")).toHaveValue("")
+  },
+})
+
+/**
+ * Connectors page, where an admin adds and manages the sources of the org: one
+ * Datadog connection has its own card, and the catalog opens the setup of a
+ * second one with empty fields.
+ */
+export const DatadogFromCatalog = meta.story({
+  render: pageRender,
+  beforeEach: ({ msw, loaded }) => {
+    // The play reads it from the same story context.
+    loaded.firstCard = mockedResponses(msw, [
+      `/${orgSlug}/api/v1/connectors`,
+      "/api/v1/connectors/datadog/status",
+    ])
+    msw.use(
+      http.get(
+        ({ request }) =>
+          new URL(request.url).pathname === `/${orgSlug}/api/v1/connectors`,
+        () =>
+          HttpResponse.json({
+            items: [
+              {
+                id: "conn_datadog_1",
+                type: "datadog",
+                displayName: "Acme Production",
+                status: "connected",
+                createdAt: "2025-01-01T00:00:00.000Z",
+                updatedAt: "2025-01-02T00:00:00.000Z",
+              },
+            ],
+          }),
+      ),
+      datadogStatusHandler(datadogStoryStatus()),
+      // The org shell lists the Workspaces.
+      workspaceListHandler([]),
+    )
+  },
+  parameters: {
+    storyRoute: connectorsRoute,
+  },
+  play: async ({ canvasElement, loaded }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    // The card comes after MSW answers the list and the status.
+    await loaded.firstCard
+    await waitFor(() =>
+      expect(
+        body.getByRole("button", { name: "Datadog connector actions" }),
+      ).toBeVisible(),
+    )
+    await expect(body.queryByText("GitHub")).toBeNull()
+    await userEvent.click(body.getByRole("button", { name: "Add connection" }))
+    await userEvent.click(
+      await body.findByRole("button", {
+        name: "Add another Datadog connection",
+      }),
+    )
+    await body.findByRole("heading", { name: "Set up Datadog connector" })
+    // The modal fades in; wait until the fade-in ends.
+    await animationsEnded(canvasElement.ownerDocument)
+    await waitFor(() =>
+      expect(
+        body.getByRole("heading", { name: "Set up Datadog connector" }),
+      ).toBeVisible(),
+    )
+    await expect(body.getByLabelText("Access token")).toHaveValue("")
   },
 })
 

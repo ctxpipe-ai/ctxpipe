@@ -11,6 +11,9 @@ import {
 } from "../../models/datadog-connector.js"
 import { getLogger } from "../../observability/logger.js"
 import {
+  DATADOG_BUSY,
+  DatadogForbiddenError,
+  DatadogRateLimitedError,
   DatadogUnauthorizedError,
   listDatadogCatalog,
   verifyDatadogAccess,
@@ -106,7 +109,7 @@ const catalogRoute = createRoute({
       },
       description: "The teams, services, and notebooks, for the scope picker",
     },
-    400: errorResponse("Datadog does not accept the saved token"),
+    400: errorResponse("Datadog refuses the token, the scope, or the request"),
     401: errorResponse("Unauthorized"),
     404: errorResponse(UNKNOWN_CONNECTION),
   },
@@ -204,6 +207,15 @@ export const datadogConnectorRoutes = new OpenAPIHono<AppEnv>({
     try {
       return c.json(await listDatadogCatalog(connection), 200)
     } catch (error) {
+      if (error instanceof DatadogForbiddenError)
+        return c.json(
+          {
+            error: `The access token does not have the scope ${error.scope}. Give it the scope, or replace the token.`,
+          },
+          400,
+        )
+      if (error instanceof DatadogRateLimitedError)
+        return c.json({ error: DATADOG_BUSY }, 400)
       if (!(error instanceof DatadogUnauthorizedError)) throw error
       await markDatadogConnectionRevoked(connection)
       return c.json(

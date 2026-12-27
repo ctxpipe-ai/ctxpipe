@@ -53,6 +53,10 @@ export class DatadogRateLimitedError extends Error {
   }
 }
 
+/** What an admin reads when Datadog limits a request of the setup. */
+export const DATADOG_BUSY =
+  "Datadog limits the requests of your organization now. Try again in a minute."
+
 /** An admin request waits at most this long, so that no person waits for minutes. */
 const INTERACTIVE = { maxWaitMs: 10_000 }
 
@@ -699,8 +703,7 @@ export async function verifyDatadogAccess(
     if (error instanceof DatadogRateLimitedError)
       return {
         ok: false,
-        error:
-          "Datadog limits the requests of your organization now. Try again in a minute.",
+        error: DATADOG_BUSY,
       }
     throw error
   }

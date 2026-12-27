@@ -247,6 +247,19 @@ describe("Datadog connector routes (Postgres + msw)", () => {
       truncated: false,
     })
 
+    // The scope was taken from the token later: the token still works.
+    server.use(
+      http.get("https://*/api/v1/notebooks", () =>
+        HttpResponse.json({}, { status: 403 }),
+      ),
+    )
+    const noScope = await catalog()
+    expect(noScope.status).toBe(400)
+    expect(await noScope.json()).toEqual({
+      error: expect.stringContaining("the scope notebooks_read"),
+    })
+    expect(await configOf(connectionId)).toMatchObject({ status: "installed" })
+
     server.use(
       http.all("https://api.datadoghq.eu/*", () =>
         HttpResponse.json({}, { status: 401 }),

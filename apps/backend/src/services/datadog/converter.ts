@@ -253,7 +253,7 @@ function serviceFile(
   const owners = service.owners.filter(
     (owner) => withoutEmails(owner) === owner,
   )
-  const links = service.links.toSorted((a, b) => a.url.localeCompare(b.url))
+  const links = [...service.links].sort((a, b) => a.url.localeCompare(b.url))
   // A repository is a code location, or a link of the type `repo`.
   const code = [
     ...service.code,
@@ -389,8 +389,8 @@ function monitorFile(
       section(
         "Thresholds",
         list(
-          monitor.thresholds
-            .toSorted((a, b) => a.name.localeCompare(b.name))
+          [...monitor.thresholds]
+            .sort((a, b) => a.name.localeCompare(b.name))
             .map(({ name, value }) => `${line(name)}: ${line(String(value))}`),
         ),
       ),
@@ -413,7 +413,7 @@ function sloFile(
   mirrored: ReadonlySet<string>,
 ): GitFileChange {
   const { appUrl } = DATADOG_SITES[origin.site]
-  const monitorIds = slo.monitorIds.toSorted()
+  const monitorIds = [...slo.monitorIds].sort()
   const url = `${appUrl}/slo?slo_id=${encodeURIComponent(slo.id)}`
   return file({
     path: `${root}slos/${segment(slo.id)}.md`,
@@ -499,7 +499,7 @@ export function datadogTeamFiles(
   content: Content,
 ): GitFileChange[] {
   const root = datadogTeamRoot(team)
-  const services = content.services.toSorted((a, b) =>
+  const services = [...content.services].sort((a, b) =>
     qualified(a).localeCompare(qualified(b)),
   )
   const servicePath = (service: DatadogService) =>

@@ -5,6 +5,8 @@ export { ConnectorSetupDialog } from "./components/ConnectorSetupDialog"
 
 export { ConnectorsEmptyState } from "./components/ConnectorsEmptyState"
 
+export { DatadogConnectionCard } from "./components/DatadogConnectionCard"
+export { DatadogSetupDialog } from "./components/DatadogSetupDialog"
 export { GithubConnectionCard } from "./components/GithubConnectionCard"
 export { LinearConnectionCard } from "./components/LinearConnectionCard"
 export { LinearSetupWizard } from "./components/linear-setup/LinearSetupWizard"

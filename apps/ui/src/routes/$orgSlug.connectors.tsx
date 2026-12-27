@@ -17,6 +17,8 @@ import {
   ConfluenceConnectionCard,
   ConnectorSetupDialog,
   ConnectorsEmptyState,
+  DatadogConnectionCard,
+  DatadogSetupDialog,
   GithubConnectionCard,
   LinearConnectionCard,
   LinearSetupWizard,
@@ -126,6 +128,8 @@ type PageSetup = SetupRequest & {
   replaceWebhook?: boolean
   /** Plain: save a new key for a revoked connection. */
   reconnect?: boolean
+  /** Datadog: replace the token of a working connection. */
+  replaceToken?: boolean
 }
 
 /**
@@ -199,6 +203,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const pagerduty = setupOf("pagerduty")
   const buildkite = setupOf("buildkite")
   const plain = setupOf("plain")
+  const datadog = setupOf("datadog")
 
   // The catalog Fix marks a card for a moment.
   useEffect(() => {
@@ -398,6 +403,23 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 />
               )
             }
+            if (row.type === "datadog") {
+              return (
+                <DatadogConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connectionId={row.id}
+                  marked={marked}
+                  onOpenSetup={(options) =>
+                    openSetup({
+                      type: "datadog",
+                      connectionId: row.id,
+                      replaceToken: Boolean(options?.replaceToken),
+                    })
+                  }
+                />
+              )
+            }
             if (row.type === "pagerduty") {
               return (
                 <PagerdutyConnectionCard
@@ -585,6 +607,18 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         connectionId={plain?.connectionId}
         reconnect={Boolean(plain?.reconnect)}
         isOpen={plain?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+
+      <DatadogSetupDialog
+        key={datadog?.connectionId ?? "datadog-setup"}
+        orgSlug={orgSlug}
+        connectionId={datadog?.connectionId}
+        replaceToken={Boolean(datadog?.replaceToken)}
+        isOpen={datadog?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()
