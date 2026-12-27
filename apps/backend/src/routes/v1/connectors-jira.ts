@@ -35,6 +35,8 @@ const error = (description: string) => ({
   description,
 })
 const UNKNOWN_CONNECTION = "Unknown Jira connection"
+const PENDING_ELSEWHERE =
+  "You have a pending Jira setup in another organization. Finish or remove it on the Connectors page of that organization, then try again."
 
 const setupRoute = createRoute({
   method: "post",
@@ -159,6 +161,7 @@ const provisionRoute = createRoute({
     400: error("Invalid request body"),
     401: error("Unauthorized"),
     404: error(UNKNOWN_CONNECTION),
+    409: error("The user has a pending Jira setup in another organization"),
   },
 })
 
@@ -193,13 +196,7 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
       (!current || current.status === "pending") &&
       (await hasPendingJiraSetupElsewhere({ userId: user.id, orgId }))
     )
-      return c.json(
-        {
-          error:
-            "You have a pending Jira setup in another organization. Finish or remove it on the Connectors page of that organization, then try again.",
-        },
-        409,
-      )
+      return c.json({ error: PENDING_ELSEWHERE }, 409)
     const connection = current
       ? await openJiraInstall({
           orgId,
@@ -278,6 +275,14 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
     if (!orgId || !orgSlug || !user)
       return c.json({ error: "Unauthorized" }, 401)
     const body = c.req.valid("json")
+    const current = await getJiraConnection(orgId, body.connectionId)
+    if (!current) return c.json({ error: UNKNOWN_CONNECTION }, 404)
+    // The user takes the setup over, as in the setup route.
+    if (
+      current.status === "pending" &&
+      (await hasPendingJiraSetupElsewhere({ userId: user.id, orgId }))
+    )
+      return c.json({ error: PENDING_ELSEWHERE }, 409)
     const connection = await patchJiraConnection(orgId, body.connectionId, {
       installedByUserId: user.id,
       installOpenedAt: new Date().toISOString(),

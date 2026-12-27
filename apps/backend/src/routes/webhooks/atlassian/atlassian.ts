@@ -161,6 +161,18 @@ function getCloudIdFromFit(
   return parseAtlassianApiBaseUrlFromFitPayload(fit)?.split("/").at(-1)
 }
 
+/**
+ * True when the token names its app as the audience and has an end. Atlassian
+ * tells a remote to check the audience.
+ * https://developer.atlassian.com/platform/forge/remote/essentials/
+ */
+function isForItsApp(fit: ForgeInvocationTokenPayload): boolean {
+  return (
+    fit.exp !== undefined &&
+    [fit.aud].flat().some((audience) => audience === fit.app.id)
+  )
+}
+
 function isForgeLifecycleEventType(
   t: string,
 ): t is InstallationEvent["eventType"] {
@@ -293,6 +305,8 @@ export function registerAtlassianWebhookRoute(app: OpenAPIHono<AppEnv>) {
     // The signed token names the product, so a Jira install can never reach
     // a Confluence connection.
     const jiraSite = jiraSiteFromFitPayload(fitPayload)
+    if (jiraSite && !isForItsApp(fitPayload))
+      return c.json({ error: "Invalid Forge invocation token" }, 401)
     if (jiraSite)
       return handleJiraForgeEvent(
         c,
@@ -529,6 +543,8 @@ export function registerAtlassianWebhookRoute(app: OpenAPIHono<AppEnv>) {
     }
 
     const jiraSite = jiraSiteFromFitPayload(fitPayload)
+    if (jiraSite && !isForItsApp(fitPayload))
+      return c.json({ error: "Invalid Forge invocation token" }, 401)
     if (jiraSite)
       return handleJiraTokenRefresh(c, {
         ...jiraSite,

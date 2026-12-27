@@ -138,6 +138,17 @@ function forgeEcosystemBasicAuthorization(
   return `Basic ${b64}`
 }
 
+/** Text of Atlassian for a log or a connection, without the operator's login. */
+function withoutLogin(
+  text: string,
+  operatorEmail: string,
+  apiToken: string,
+): string {
+  return text
+    .replaceAll(apiToken, "[token removed]")
+    .replaceAll(operatorEmail, "[email removed]")
+}
+
 async function forgeDevSpaceGraphql<D>(
   operatorEmail: string,
   apiToken: string,
@@ -169,10 +180,18 @@ async function forgeDevSpaceGraphql<D>(
     throw new Error(`Forge GraphQL returned non-JSON (HTTP ${res.status})`)
   }
   if (!res.ok) {
-    throw new Error(`Forge GraphQL HTTP ${res.status}: ${text.slice(0, 800)}`)
+    throw new Error(
+      `Forge GraphQL HTTP ${res.status}: ${withoutLogin(text, operatorEmail, apiToken).slice(0, 800)}`,
+    )
   }
   if (body.errors?.length) {
-    throw new Error(body.errors.map((e) => e.message).join("; "))
+    throw new Error(
+      withoutLogin(
+        body.errors.map((e) => e.message).join("; "),
+        operatorEmail,
+        apiToken,
+      ),
+    )
   }
   if (body.data === undefined || body.data === null) {
     throw new Error("Forge GraphQL: missing data in response")
@@ -270,7 +289,8 @@ async function createForgeDeveloperSpace(
       .filter(Boolean)
       .join("; ") ?? ""
   throw new Error(
-    gqlErr || "Forge createDeveloperSpace: success=false or missing devSpace",
+    withoutLogin(gqlErr, operatorEmail, apiToken) ||
+      "Forge createDeveloperSpace: success=false or missing devSpace",
   )
 }
 
@@ -660,9 +680,7 @@ export const forgeProvision = defineWorkflow(
         })
       }
       // The output goes to the log and to the connection.
-      const out = r.out
-        .replaceAll(token, "[token removed]")
-        .replaceAll(operatorEmail, "[email removed]")
+      const out = withoutLogin(r.out, operatorEmail, token)
       return { exit: r.exit, out, elapsedMs }
     })
 

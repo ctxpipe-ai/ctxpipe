@@ -1,4 +1,4 @@
-import { and, desc, eq, or, sql } from "drizzle-orm"
+import { and, desc, eq, sql } from "drizzle-orm"
 
 import type { Env } from "../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../db/client.js"
@@ -261,7 +261,9 @@ export async function deleteJiraConnection(
  * The signed app id decides first: `isTrustedApp` refuses a row of another
  * app. Then the last install that the person opened in ctxpipe decides, for a
  * new setup and for a reconnect of the same site. Without that time, a pending
- * setup comes before a connection of the site.
+ * setup comes before a connection of the site. When the last install that the
+ * person opened is a reconnect of another site, nothing binds: the person chose
+ * the wrong site, and an older setup can be in another organization.
  */
 export async function listJiraInstallCandidates(input: {
   installerAccountId: string
@@ -287,14 +289,8 @@ export async function listJiraInstallCandidates(input: {
           .where(
             and(
               eq(connections.orgId, orgId),
-              or(
-                isPendingOf(userId),
-                and(
-                  eq(connections.type, CONNECTION_TYPE_JIRA),
-                  sql`${configText("installedByUserId")} = ${userId}`,
-                  sql`${configText("cloudId")} = ${input.cloudId}`,
-                ),
-              ),
+              eq(connections.type, CONNECTION_TYPE_JIRA),
+              sql`${configText("installedByUserId")} = ${userId}`,
             ),
           ),
       )
@@ -307,8 +303,11 @@ export async function listJiraInstallCandidates(input: {
     connection.installOpenedAt ?? ""
   const pending = (connection: JiraConnection) =>
     connection.status === "pending" ? 0 : 1
-  return found
-    .filter(input.isTrustedApp)
+  const trusted = found.filter(input.isTrustedApp)
+  const canBind = (connection: JiraConnection) =>
+    connection.status === "pending" || connection.cloudId === input.cloudId
+  const candidates = trusted
+    .filter(canBind)
     .sort(
       (a, b) =>
         rank(a) - rank(b) ||
@@ -316,11 +315,18 @@ export async function listJiraInstallCandidates(input: {
         pending(a) - pending(b) ||
         b.updatedAt.getTime() - a.updatedAt.getTime(),
     )
+  const best = candidates[0]
+  const openedOtherSite = trusted.some(
+    (connection) =>
+      !canBind(connection) && best && opened(connection) > opened(best),
+  )
+  return openedOtherSite ? [] : candidates
 }
 
 /**
  * Bind a signed Forge install to a connection. A connection of another site
- * stays as it is: two installs at the same time cannot share one row.
+ * stays as it is: two installs at the same time cannot share one row. An
+ * installation that another connection replaced in the meantime stays replaced.
  */
 export async function installJiraConnection(input: {
   connection: JiraConnection
@@ -337,6 +343,8 @@ export async function installJiraConnection(input: {
     {
       status: "installed",
       installationId: input.installationId,
+      // This install ends the one that the person opened.
+      installOpenedAt: null,
       replacedAt: null,
       cloudId: input.cloudId,
       apiBaseUrl: input.apiBaseUrl,
@@ -346,7 +354,10 @@ export async function installJiraConnection(input: {
         input.env,
       ),
     },
-    sql`coalesce(${configText("cloudId")}, ${input.cloudId}) = ${input.cloudId}`,
+    and(
+      sql`coalesce(${configText("cloudId")}, ${input.cloudId}) = ${input.cloudId}`,
+      sql`(${configText("replacedAt")} is null or ${configText("installationId")} is distinct from ${input.installationId})`,
+    ),
   )
   if (!row) return undefined
   await upsertConnectionDirectory(row)

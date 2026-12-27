@@ -20,6 +20,7 @@ import {
 } from "../../../models/forge-provision-target.js"
 import {
   getJiraConnection,
+  installJiraConnection,
   markJiraConnectionRevoked,
   openJiraInstall,
 } from "../../../models/jira-connector.js"
@@ -145,18 +146,28 @@ type Call = {
   appAri?: string
   key?: CryptoKey
   token?: string
+  /** Another audience than the app, or none. */
+  aud?: string | null
+  noExpiry?: boolean
 }
 
 async function call(
   path: string,
   site: Site,
   body: object | undefined,
-  { product = "jira", appAri, key = signingKey, token = "token-1" }: Call = {},
+  {
+    product = "jira",
+    appAri,
+    key = signingKey,
+    token = "token-1",
+    aud,
+    noExpiry = false,
+  }: Call = {},
 ) {
   const id = appAri ?? (product === "jira" ? JIRA_APP_ARI : CONFLUENCE_APP_ARI)
-  const invocation = await new SignJWT({
+  const jwt = new SignJWT({
     iss: "forge/invocation-token",
-    aud: id,
+    ...(aud === null ? {} : { aud: aud ?? id }),
     app: {
       id,
       installationId: `ari:cloud:ecosystem::installation/${site.installationId}`,
@@ -165,8 +176,8 @@ async function call(
   })
     .setProtectedHeader({ alg: "RS256", kid: "k1" })
     .setIssuedAt()
-    .setExpirationTime("5m")
-    .sign(key)
+  if (!noExpiry) jwt.setExpirationTime("5m")
+  const invocation = await jwt.sign(key)
   const response = await app.request(`/api/v1/webhook/atlassian/forge${path}`, {
     method: "POST",
     headers: {
@@ -542,6 +553,61 @@ describe("Jira install event (Postgres)", () => {
     expect((await jira(orgB, draft)).status).toBe("pending")
   })
 
+  it("binds no older setup when the person reconnects on the wrong site", async () => {
+    const person = await addPerson()
+    const draft = await addPending(orgB, person)
+    await openJiraInstall({
+      orgId: orgB.orgId,
+      userId: person.userId,
+      connectionId: draft,
+    })
+    const site = newSite()
+    const id = await addPending(orgA, person, "jira", { appId: JIRA_APP_ARI })
+    expect(await install(site, person.accountId)).toBe(204)
+    const open = () =>
+      openJiraInstall({
+        orgId: orgA.orgId,
+        userId: person.userId,
+        connectionId: id,
+      })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await open()
+
+    expect(await install(newSite(), person.accountId)).toBe(202)
+    expect((await jira(orgB, draft)).status).toBe("pending")
+    expect((await jira(orgA, id)).installationId).toBe(site.installationId)
+
+    // The reconnect on the right site ends it, and the setup can go on.
+    expect(await install(newSite(site.cloudId), person.accountId)).toBe(204)
+    expect(await install(newSite(), person.accountId)).toBe(204)
+    expect((await jira(orgB, draft)).status).toBe("installed")
+  })
+
+  it("does not bring back an installation that was replaced during its own call", async () => {
+    const person = await addPerson()
+    const a = await addPending(orgA, person)
+    const first = newSite()
+    await install(first, person.accountId)
+    // The call read the row before another connection replaced it.
+    const readBefore = await jira(orgA, a)
+    await addPending(orgB, person)
+    await install(newSite(first.cloudId), person.accountId)
+
+    expect(
+      await installJiraConnection({
+        connection: readBefore,
+        env,
+        installationId: first.installationId,
+        cloudId: first.cloudId,
+        apiBaseUrl: readBefore.apiBaseUrl ?? "",
+        appId: JIRA_APP_ARI,
+        appSystemToken: "late",
+      }),
+    ).toBeUndefined()
+    expect(await listStatus(orgA, a)).toBe("needs_reconnect")
+    expect(tokenOf(await jira(orgA, a))).toBe("token-1")
+  })
+
   it("does not move an installed connection to another site", async () => {
     const person = await addPerson()
     const id = await addPending(orgA, person)
@@ -586,6 +652,22 @@ describe("Jira events and token refresh (Postgres)", () => {
       }),
     ).toBe(401)
     expect(await event({ ...site, cloudId: uuid() }, updated)).toBe(202)
+    expect((await queued(id)).events).toEqual([])
+  })
+
+  it.each<[string, Call]>([
+    ["another audience", { aud: CONFLUENCE_APP_ARI }],
+    ["no audience", { aud: null }],
+    ["no end", { noExpiry: true }],
+  ])("refuses a signed token with %s on each route", async (_name, options) => {
+    const { id, site } = await installed()
+    const person = await addPerson()
+    const draft = await addPending(orgA, person)
+    expect(await install(newSite(), person.accountId, options)).toBe(401)
+    expect(await event(site, updated, options)).toBe(401)
+    expect(await refresh(site, { ...options, token: "token-2" })).toBe(401)
+    expect((await jira(orgA, draft)).status).toBe("pending")
+    expect(tokenOf(await jira(orgA, id))).toBe("token-1")
     expect((await queued(id)).events).toEqual([])
   })
 

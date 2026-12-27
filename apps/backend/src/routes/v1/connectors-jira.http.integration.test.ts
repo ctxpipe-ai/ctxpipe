@@ -19,7 +19,9 @@ import {
   encryptConnectionSecret,
 } from "../../lib/connection-secrets.js"
 import {
+  deleteJiraConnection,
   getJiraConnection,
+  openJiraSetup,
   patchJiraConnection,
 } from "../../models/jira-connector.js"
 import {
@@ -218,6 +220,27 @@ describe("Jira connector routes (Postgres + msw)", () => {
       who: { ...otherSeed, cookie: seed.cookie },
     })
     expect(res.status).toBe(409)
+
+    // Also when the user takes over the setup of another admin there.
+    const elsewhere = await openJiraSetup({
+      orgId: otherSeed.orgId,
+      userId: otherSeed.userId,
+    })
+    const provision = await request("/connectors/jira/provision", {
+      method: "POST",
+      who: { ...otherSeed, cookie: seed.cookie },
+      body: {
+        connectionId: elsewhere.id,
+        siteHost: "example.atlassian.net",
+        forgeApiToken: "forge-token-1",
+        forgeOperatorEmail: "operator@example.com",
+      },
+    })
+    expect(provision.status).toBe(409)
+    expect(await getJiraConnection(otherSeed.orgId, elsewhere.id)).toEqual(
+      elsewhere,
+    )
+    await deleteJiraConnection(otherSeed.orgId, elsewhere.id)
     await removeAll()
   })
 
