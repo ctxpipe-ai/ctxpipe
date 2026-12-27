@@ -656,7 +656,8 @@ export function fileReferences(input: {
     if (!URL.canParse(url)) continue
     for (const key of referenceKeysOfUrl(url)) linkTo(key, url)
   }
-  // An identifier in a URL or in a Linear link is part of that link. The
+  // An identifier in a URL, or in a Linear or Sentry link, is part of that
+  // link (the short id of a Sentry issue looks like a Linear one). The
   // longest URL goes first, so that no URL leaves the tail of a longer one
   // (`#41` of `…/docs#41` after `…/docs`).
   const text = [...urls]
@@ -664,7 +665,7 @@ export function fileReferences(input: {
     .reduce(
       (body, url) => body.replaceAll(url, " "),
       input.body.replace(
-        /\[[^\]]*\]\((https?:\/\/linear\.app\/[^)\s]*)\)/gi,
+        /\[[^\]]*\]\((https?:\/\/(?:linear\.app|(?:[a-z0-9-]+\.)?sentry\.io)\/[^)\s]*)\)/gi,
         " ",
       ),
     )

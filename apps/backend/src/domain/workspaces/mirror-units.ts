@@ -391,12 +391,12 @@ export function referenceLinks(input: {
         if (blob) targets.add(blob)
       })
     }
-    // An identifier inside a Linear link (its text or its URL) is the
-    // link's, so the URL check decides it.
+    // An identifier inside a Linear or Sentry link (its text or its URL) is
+    // the link's, so the URL check decides it.
     const text = urls.reduce(
       (body, url) => body.replaceAll(url, " "),
       unit.body.replace(
-        /\[[^\]]*\]\((https?:\/\/linear\.app\/[^)\s]*)\)/gi,
+        /\[[^\]]*\]\((https?:\/\/(?:linear\.app|(?:[a-z0-9-]+\.)?sentry\.io)\/[^)\s]*)\)/gi,
         " ",
       ),
     )

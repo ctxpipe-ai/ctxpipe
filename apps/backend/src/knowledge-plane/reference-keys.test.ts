@@ -505,6 +505,18 @@ describe("Sentry issue files (CTX-2291)", () => {
     ])
   })
 
+  it("reads the label of a Sentry link as a part of the link", () => {
+    const { links } = referencesOf(
+      "github/pulls/acme/shop/18.md",
+      "Fixes [SHOP-12](https://acme.sentry.io/issues/4501/) and ENG-7.\n",
+    )
+    const linked = links.map((link) => link.key)
+    expect(linked).toContain("iss:sentry:acme/4501")
+    expect(linked.filter((key) => key.startsWith("iss:linear:"))).toEqual([
+      expect.stringContaining("ENG-7"),
+    ])
+  })
+
   it("keeps a longer Linear identifier that starts with the short id", () => {
     const path = "sentry/projects/shop/issues/SHOP-12.md"
     expect(withoutOwnSentryId(path, "SHOP-12: see SHOP-123")).toBe(

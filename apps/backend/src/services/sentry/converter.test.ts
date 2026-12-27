@@ -224,6 +224,10 @@ updated_at: "2026-12-06"
     `Error: {"Cookie":"a=O'Reilly; sid=fixture-value"}`,
     'Error: {\\"token\\":\\"fixture-value\\"}',
     "Error: Authorization: ApiKey fixture-value",
+    'Error: {"password"=>"a fixture-value"}',
+    "Error: {Authorization=Basic fixture-value}",
+    "Error: { authorization: [ 'Basic fixture-value' ] }",
+    `Error: ${JSON.stringify(JSON.stringify({ Cookie: 'theme="dark"; sid=fixture-value' }))}`,
   ])("removes a credential from the title of an error: %s", (title) => {
     const text = render({ title })
     expect(text).toContain("removed")

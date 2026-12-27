@@ -541,6 +541,24 @@ describe("Sentry mirror units", () => {
     // The ticket names the short id, and the file has the number in its URL.
     expect(edges).toContainEqual({ from: ticket.path, to: error.path })
   })
+
+  it("reads the label of a Sentry link as a part of the link", () => {
+    if (!project || !error) throw new Error("no Sentry files")
+    const ticket = (id: string, identifier: string, description: string) =>
+      underTeam(
+        renderLinearIssue(issue({ id, identifier, description })),
+        "ENG",
+      )
+    const collides = ticket("a1", "ENG-7", "Another task")
+    const names = ticket(
+      "a2",
+      "ENG-8",
+      "See [ENG-7](https://acme.sentry.io/issues/4501/)",
+    )
+    const { edges } = hydrate([project, error, collides, names])
+    expect(edges).toContainEqual({ from: names.path, to: error.path })
+    expect(edges).not.toContainEqual({ from: names.path, to: collides.path })
+  })
 })
 
 describe("Plain mirror units", () => {

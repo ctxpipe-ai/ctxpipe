@@ -44,8 +44,9 @@
  * Known costs in normal text:
  * - Any run of 9 to 15 digits becomes `[phone removed]`: an order number, a
  *   Unix time, a SKU, an ISBN, a ZIP+4 code, or a `Ref:` number.
- * - `Authorization:` and `Cookie:` remove the rest of the line, and
- *   `password: too short` becomes `password: [removed] short`.
+ * - `Authorization:`, `Cookie:`, and a credential name with a value in quotes
+ *   or brackets remove the rest of the line. `password: too short` becomes
+ *   `password: [removed] short`.
  * - `code=` is a credential name, so `status code=404` becomes
  *   `code=[removed]`.
  * - An `@` in a query reads as the end of a userinfo:
@@ -234,39 +235,37 @@ const credentialKey =
   /[\w.-]*(?:api[-_]?key|(?:access|client|private|secret)[-_]?(?:access[-_]?)?key|password|passwd)|[\w.-]+(?:token|secret)/
     .source
 
-/** These names count only with quotes: "Unexpected token: x" stays. */
-const quotedCredentialKey = "token|secret|signature|pwd|sig|auth"
-
 /**
- * Text without the credentials of HTTP headers and object keys, as JSON, YAML,
- * or an inspected object writes them: the full value of `Authorization` and
- * `Cookie`, the value of a key such as `X-API-Key` or `"token"`, and `Bearer
- * <value>` anywhere. A value in quotes ends at the same quote, a list ends at
- * `]`, and the value of a header ends with the line. After a bare `Bearer`, a
- * value has 16 characters or more, or a digit, so "bearer token" stays.
+ * Text without the credentials of HTTP headers and object keys. After a
+ * credential name, the rest of the line goes when the value has a structure
+ * (quotes, a list, an object) or when it is the value of a header. Each
+ * language prints a map in its own way, and a rule that looks for the end of
+ * the value leaves a part of it in some of them. A plain value is one word:
+ * `password: x`. `Bearer <value>` goes anywhere, when the value has 16
+ * characters or more, or a digit: "bearer token" stays.
  */
 function withoutHeaderCredentials(text: string, to: Output): string {
   const start = String.raw`(?<![\w.-])`
-  const names = `(?:${credentialHeader}|${credentialKey}`
-  const colon = String.raw`\s*[:=]\s*`
-  const inQuotes = String.raw`${names})\\*["']${colon}|(?:${quotedCredentialKey})\\*["']${colon}`
-  const beforeQuote = String.raw`${names}|${quotedCredentialKey})\\*["']?${colon}`
-  const line = String.raw`\r\n${to.stop}`
+  // `:`, `=`, or `=>`, also after the closing quote of the name.
+  const separator = String.raw`\s*(?:=>|[:=])\s*`
+  const after = String.raw`\\*["']?${separator}`
+  const rest = String.raw`[^\r\n${to.stop}]*`
   const word = String.raw`[^\s"',;&#${to.stop}]`
+  // A string can have a prefix: `b'x'` in Python.
+  const quote = String.raw`[a-z]{0,2}\\*["']`
+  // These names count only with quotes: "Unexpected token: x" stays.
+  const plainName = "(?:token|secret|signature|pwd|sig|auth)"
   const patterns = [
-    String.raw`${start}((?:${inQuotes})\[)([^\]${line}]+)`,
-    String.raw`${start}(${beforeQuote}")((?:\\.|[^"\\${line}])+)`,
-    String.raw`${start}(${beforeQuote}')((?:\\.|[^'\\${line}])+)`,
-    // A quote with a backslash (JSON in a JSON string) ends at the next one.
-    String.raw`${start}(${beforeQuote}\\+["'])((?:[^\\${line}]|\\(?!\\*["']))+)`,
-    String.raw`${start}(${inQuotes})((?!\[|\{)${word}+)`,
-    String.raw`${start}(${credentialHeader}\s*:\s*)([^\s"'\[${to.stop}][^${line}]*)`,
-    String.raw`${start}((?:${credentialKey})\s*:\s*)(${word}+)`,
+    String.raw`${start}(${credentialHeader}${after})([^\s${to.stop}]${rest})`,
+    String.raw`${start}((?:${credentialKey})${after})((?:${quote}|[[{(<])${rest})`,
+    String.raw`${start}(${plainName}\\*["']${separator})([^\s${to.stop}]${rest})`,
+    String.raw`${start}(${plainName}${separator})(${quote}${rest})`,
+    String.raw`${start}((?:${credentialKey})${after})(${word}+)`,
     String.raw`\b(bearer\s+)(${word}{16,}|(?=\S*\d)${word}+)`,
   ]
   return patterns.reduce(
-    (rest, pattern) =>
-      rest.replace(
+    (redactedText, pattern) =>
+      redactedText.replace(
         new RegExp(pattern, "gi"),
         (match, before: string, secret: string) =>
           // The marker of an earlier pattern stays as it is.
@@ -524,14 +523,14 @@ function redacted(text: string, policy: ArticlePolicy, to: Output): string {
       : withoutUrlQueries(text, to),
     to,
   )
-  // Quoted values first: a parameter value ends at a space.
+  // Header credentials go first: the value of a parameter ends at a space. An
+  // article is public documentation, and keeps its examples of headers.
+  if (policy !== "full") return withoutCredentialParameters(linked, to)
   const safe = withoutCredentialParameters(
     withoutHeaderCredentials(linked, to),
     to,
   )
-  return policy === "full"
-    ? withoutPhones(withoutEmails(safe, to.mark), to.mark)
-    : safe
+  return withoutPhones(withoutEmails(safe, to.mark), to.mark)
 }
 
 /**

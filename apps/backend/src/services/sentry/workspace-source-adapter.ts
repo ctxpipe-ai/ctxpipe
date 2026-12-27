@@ -20,10 +20,6 @@ import {
 } from "./client.js"
 import { sentryProjectFiles, sentryProjectRoot } from "./converter.js"
 
-/** The text that a source of a revoked Sentry connection shows. */
-const RECONNECT_DETAIL =
-  "Sentry does not accept the token of this connection any more. Reconnect Sentry on the Connectors page."
-
 /** The logs hold this key, so it is a hash and does not name the project. */
 const failureKey = (projectSlug: string) =>
   `project:${createHash("sha256").update(projectSlug).digest("hex").slice(0, 16)}`
@@ -131,7 +127,11 @@ export const sentrySourceAdapter: SourceAdapter<SentrySourceScope> = {
   async syncStatus({ orgId, connectionId }) {
     return (await getSentryConnectionConfig(orgId, connectionId))?.status ===
       "revoked"
-      ? { status: "out_of_access" as const, detail: RECONNECT_DETAIL }
+      ? {
+          status: "out_of_access" as const,
+          detail:
+            "Sentry does not accept the token of this connection any more. Reconnect Sentry on the Connectors page.",
+        }
       : null
   },
 }
