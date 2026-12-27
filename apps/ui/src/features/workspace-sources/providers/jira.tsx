@@ -161,31 +161,35 @@ export function JiraScopeEditor(props: SourceScopeEditorProps) {
           className="-mx-2 min-w-0"
         >
           <DisclosureHeader>Custom fields (optional)</DisclosureHeader>
-          <DisclosurePanel className="flex flex-col gap-related px-2">
-            <SearchField
-              aria-label={`Filter Jira custom fields for ${label ?? "this source"}`}
-              placeholder="Filter custom fields"
-              value={fieldFilter}
-              onChange={setFieldFilter}
-            />
-            <div className="max-h-48 min-h-0 overflow-auto rounded-md border border-border p-3">
-              <CheckboxGroup
-                aria-label="Custom fields"
-                value={customFields}
-                onChange={(picked) =>
-                  update(projects, merge(customFields, picked))
-                }
-              >
-                {fieldOptions.length ? (
-                  fieldOptions.map((option) => (
-                    <Checkbox key={option.id} value={option.id}>
-                      <span className="min-w-0 truncate">{option.name}</span>
-                    </Checkbox>
-                  ))
-                ) : (
-                  <p className="type-body text-muted-foreground">None found.</p>
-                )}
-              </CheckboxGroup>
+          <DisclosurePanel className="px-2">
+            <div className="flex flex-col gap-related">
+              <SearchField
+                aria-label={`Filter Jira custom fields for ${label ?? "this source"}`}
+                placeholder="Filter custom fields"
+                value={fieldFilter}
+                onChange={setFieldFilter}
+              />
+              <div className="max-h-48 min-h-0 overflow-auto rounded-md border border-border p-3">
+                <CheckboxGroup
+                  aria-label="Custom fields"
+                  value={customFields}
+                  onChange={(picked) =>
+                    update(projects, merge(customFields, picked))
+                  }
+                >
+                  {fieldOptions.length ? (
+                    fieldOptions.map((option) => (
+                      <Checkbox key={option.id} value={option.id}>
+                        <span className="min-w-0 truncate">{option.name}</span>
+                      </Checkbox>
+                    ))
+                  ) : (
+                    <p className="type-body text-muted-foreground">
+                      None found.
+                    </p>
+                  )}
+                </CheckboxGroup>
+              </div>
             </div>
           </DisclosurePanel>
         </Disclosure>
