@@ -354,6 +354,8 @@ function sourceTypeOf(file: {
       return "issue"
     case "slack":
       return "chat"
+    case "datadog":
+      return folder === "notebooks" ? "docs" : "other"
     default:
       return "other"
   }

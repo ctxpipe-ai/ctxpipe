@@ -1,6 +1,7 @@
 import { log } from "../../observability/logger.js"
 import {
   confluencePageDedupKey,
+  datadogOwnKeys,
   extractUrls,
   findLinearIdentifiers,
   githubIssueOrPullDedupKey,
@@ -43,7 +44,8 @@ const LINEAR_KINDS: Record<string, string> = {
  * `pagerduty/incidents/…`, `github/pulls/<owner>/<repo>/<file>.md`,
  * `github/issues/<owner>/<repo>/<number>.md`,
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
- * `plain/threads/labels/<id>/…`.
+ * `plain/threads/labels/<id>/…`, `datadog/teams/<team>/…`,
+ * `datadog/services/<service>/…`, `datadog/notebooks/<id>/notebook.md`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -83,9 +85,25 @@ export function mirrorUnitKind(path: string): string | null {
         parts.length === 5
         ? "Ticket"
         : null
+    case "datadog":
+      return datadogUnitKind(parts)
     default:
       return null
   }
+}
+
+/** The kind of a Datadog mirror file, from the parts of its path (ADR-087). */
+function datadogUnitKind(parts: string[]): string | null {
+  const [, root, , folder, file] = parts
+  if (parts.length === 4) {
+    if (root === "teams") return folder === "team.md" ? "Team" : null
+    if (root === "services") return "Service"
+    return root === "notebooks" ? "Notebook" : null
+  }
+  if (parts.length !== 5 || !file) return null
+  if (folder === "monitors") return "Monitor"
+  if (folder === "slos") return "SLO"
+  return root === "teams" && folder === "services" ? "Service" : null
 }
 
 /**
@@ -212,6 +230,7 @@ export function mirrorUnitKeys(
     ? linearIdDedupKey(attributes.id)
     : null
   if (linearId) keys.push(linearId)
+  if (path.startsWith("datadog/")) keys.push(...datadogOwnKeys(attributes))
   const page = confluencePageIdOfPath(path)
   if (page) keys.push(confluencePageDedupKey(page))
   const thread =
