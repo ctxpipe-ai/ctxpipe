@@ -80,7 +80,7 @@ afterAll(async () => {
 
 const uuid = () => crypto.randomUUID()
 type Site = { installationId: string; cloudId: string }
-const newSite = (cloudId = uuid()): Site => ({
+const newSite = (cloudId: string = uuid()): Site => ({
   installationId: uuid(),
   cloudId,
 })

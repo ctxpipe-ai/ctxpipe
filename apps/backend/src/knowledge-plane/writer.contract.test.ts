@@ -46,6 +46,7 @@ import {
 import { createLogger, withLogger } from "../observability/logger.js"
 import { textEmbeddingConfig } from "../retrieval/embeddings/textEmbeddings.js"
 import { renderGithubPullRequest } from "../services/github/pull-request-mirror/converter.js"
+import { jiraIssueFile } from "../services/jira/converter.js"
 import {
   renderLinearEntity,
   renderLinearIssue,
@@ -1933,6 +1934,74 @@ describe("Linear issue links by id (CTX-1716)", () => {
       ).toEqual(
         [key(workspaceId, label.path), key(workspaceId, parent.path)].sort(),
       )
+    } finally {
+      await remote.remove()
+    }
+  })
+})
+
+describe("Jira issue links (CTX-70)", () => {
+  const render = (key: string, parent: string | null = null) =>
+    jiraIssueFile({
+      siteUrl: "https://acme.atlassian.net",
+      issue: jiraIssue(
+        { parent: parent ? { key: parent } : null, issuelinks: [] },
+        { key },
+      ),
+      fields: { sprintId: null, names: new Map() },
+      customFields: [],
+      copied: new Set(),
+    })
+
+  it("a pull request that names a Jira key or URL links to the issue, and the issue is PART_OF its epic", async () => {
+    const epic = render("ENG-1")
+    const issue = render("ENG-12", "ENG-1")
+    const byKey = mergedPull(7, "Fixes ENG-12.")
+    const byUrl = mergedPull(
+      8,
+      "See [ENG-12](https://acme.atlassian.net/browse/ENG-12).",
+    )
+    // The same key in another site is another issue.
+    const other = mergedPull(
+      9,
+      "See [ENG-12](https://other.atlassian.net/browse/ENG-12).",
+    )
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit(
+          Object.fromEntries(
+            [epic, issue, byKey, byUrl, other].map((file) => [
+              file.path,
+              file.content,
+            ]),
+          ),
+        ),
+      )
+      const linked = {
+        direction: "out",
+        predicate: "LINKS_TO",
+        neighbor: issue.path,
+        status: "active",
+      }
+      expect(await frontierOf(workspaceId, byKey.path)).toEqual([linked])
+      expect(await frontierOf(workspaceId, byUrl.path)).toEqual([linked])
+      expect(await frontierOf(workspaceId, other.path)).not.toContainEqual(
+        linked,
+      )
+      const ends = await frontierOf(workspaceId, issue.path)
+      expect(ends).toContainEqual({
+        direction: "out",
+        predicate: "PART_OF",
+        neighbor: epic.path,
+        status: "active",
+      })
+      expect(
+        ends.filter((end) => end.direction === "in").map((end) => end.neighbor),
+      ).toEqual([byKey.path, byUrl.path])
     } finally {
       await remote.remove()
     }

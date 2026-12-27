@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs"
+
 import { describe, expect, it } from "vitest"
+import { parse } from "yaml"
 
 import { buildForgeAppManifestYml, forgeAppIdToAri } from "./forge-app-manifest"
 
@@ -60,6 +63,48 @@ describe("buildForgeAppManifestYml", () => {
     expect(y).toContain("avi:confluence:deleted:attachment")
     expect(y).toContain("avi:confluence:moved:page")
   })
+})
+
+describe("Jira manifest", () => {
+  const manifest = parse(
+    buildForgeAppManifestYml({
+      product: "jira",
+      appIdAri: null,
+      remoteBaseUrl: exampleOrigin,
+    }),
+  )
+
+  it("asks for read access only", () => {
+    expect(manifest.permissions.scopes).toEqual([
+      "read:app-system-token",
+      "read:jira-work",
+    ])
+  })
+
+  // The files differ only in the app ID line and in the remote URL.
+  it.each([
+    ["jira", "jira/manifest.yml"],
+    ["confluence", "manifest.yml"],
+  ] as const)(
+    "has the modules and scopes of the %s reference manifest",
+    (product, file) => {
+      const reference = parse(
+        readFileSync(
+          new URL(`../../../forge-ctxpipe-agent/${file}`, import.meta.url),
+          "utf8",
+        ),
+      )
+      const built = parse(
+        buildForgeAppManifestYml({
+          product,
+          appIdAri: null,
+          remoteBaseUrl: exampleOrigin,
+        }),
+      )
+      expect(built.modules).toEqual(reference.modules)
+      expect(built.permissions).toEqual(reference.permissions)
+    },
+  )
 })
 
 describe("forgeAppIdToAri", () => {

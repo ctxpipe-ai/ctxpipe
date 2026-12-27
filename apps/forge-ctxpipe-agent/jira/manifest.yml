@@ -1,0 +1,52 @@
+# Reference only — the worker uses `buildForgeAppManifestYml` in `apps/backend/src/lib/forge-app-manifest.ts`.
+# Update both when changing modules, remotes, or permissions. `forge register` adds `app.id`.
+modules:
+  trigger:
+    - key: ctxpipe-remote-forge-lifecycle
+      endpoint: ctxpipe-remote-events
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+        - avi:jira:deleted:issue
+        - avi:jira:commented:issue
+        - avi:jira:deleted:comment
+        - avi:jira:created:attachment
+        - avi:jira:deleted:attachment
+        - avi:jira:created:issuelink
+        - avi:jira:deleted:issuelink
+  scheduledTrigger:
+    - key: ctxpipe-scheduled-token-refresh
+      endpoint: ctxpipe-token-refresh
+      interval: hour
+  endpoint:
+    - key: ctxpipe-remote-events
+      remote: ctxpipe-backend
+      route:
+        path: /api/v1/webhook/atlassian/forge
+      auth:
+        appSystemToken:
+          enabled: true
+    - key: ctxpipe-token-refresh
+      remote: ctxpipe-backend
+      route:
+        path: /api/v1/webhook/atlassian/forge/token-refresh
+      auth:
+        appSystemToken:
+          enabled: true
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+environment:
+  variables:
+    - REMOTE_BASE_URL
+remotes:
+  - key: ctxpipe-backend
+    baseUrl: ${REMOTE_BASE_URL}
+permissions:
+  scopes:
+    - read:app-system-token
+    - read:jira-work

@@ -117,11 +117,11 @@ const time = z.string().nullish()
 const commentSchema = z.object({
   id: z.string(),
   author: user,
-  body: z.unknown(),
+  body: z.unknown().optional(),
   created: time,
   updated: time,
   /** Set for a comment that only a group or a project role can see. */
-  visibility: z.unknown(),
+  visibility: z.unknown().optional(),
   /** False for an internal comment of a service project. */
   jsdPublic: z.boolean().nullish(),
 })
@@ -141,7 +141,7 @@ const issueSchema = z.object({
     .object({
       project: z.object({ id: z.string(), key: z.string() }),
       summary: z.string().nullish(),
-      description: z.unknown(),
+      description: z.unknown().optional(),
       issuetype: named,
       status: named,
       resolution: named,
@@ -169,7 +169,7 @@ const issueSchema = z.object({
       resolutiondate: time,
       duedate: time,
       /** The security level. An issue with one stays out of the mirror. */
-      security: z.unknown(),
+      security: z.unknown().optional(),
       comment: commentPageSchema.nullish(),
       attachment: z
         .array(

@@ -4,7 +4,7 @@
  * `remotes.baseUrl` is a **literal** public API origin (no `environment` placeholder).
  *
  * **Keep in sync** with the reference manifests in `apps/forge-ctxpipe-agent`
- * (`manifest.yml` for Confluence, `manifest.jira.yml` for Jira; used for
+ * (`manifest.yml` for Confluence, `jira/manifest.yml` for Jira; used for
  * `forge lint` / operator deploys) on modules, scopes, and remote keys—reference may
  * still use `${REMOTE_BASE_URL}` for local/CI. If you add scopes or remotes, update both.
  */
