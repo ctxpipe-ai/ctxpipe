@@ -124,7 +124,10 @@ export const KeyRefused = meta.story({
     msw.use(
       recordConnect(() =>
         HttpResponse.json(
-          { error: "Give the API key these permissions: View catalog." },
+          {
+            error:
+              "The incident.io API key does not have these permissions: View catalog",
+          },
           { status: 400 },
         ),
       ),
@@ -141,7 +144,9 @@ export const KeyRefused = meta.story({
     )
     await waitFor(() =>
       expect(
-        body.getByText("Give the API key these permissions: View catalog."),
+        body.getByText(
+          "The incident.io API key does not have these permissions: View catalog",
+        ),
       ).toBeVisible(),
     )
     await expect(

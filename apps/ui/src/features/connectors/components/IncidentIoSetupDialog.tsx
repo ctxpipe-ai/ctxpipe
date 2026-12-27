@@ -310,7 +310,7 @@ function WebhookStep(props: {
             select only these events. The private event tells ctxpipe to remove
             an incident that became private.
           </p>
-          <ul className="space-y-pair">
+          <ul>
             {INCIDENT_IO_WEBHOOK_EVENTS.map((event) => (
               <li key={event}>
                 <code className="font-mono text-xs break-all text-foreground">

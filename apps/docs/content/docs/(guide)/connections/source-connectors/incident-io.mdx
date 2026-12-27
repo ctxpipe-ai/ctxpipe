@@ -1,0 +1,297 @@
+---
+title: incident.io connector
+description: Connect incident.io with an API key, and sync the public incidents of selected severities, with their follow-ups and post-mortems, into a Workspace.
+---
+
+The **incident.io connector** writes incidents from
+[incident.io](https://incident.io) into a [Workspace's](/docs/workspaces) GitHub
+repository. ctxpipe then indexes them like other knowledge files. Agents can
+read what failed before, what the team decided, and which follow-ups are open. A
+source file in the Workspace holds the scope. A pull request adds it, so a
+person reviews the scope before content syncs.
+
+ctxpipe only reads from incident.io. It does not change incidents, follow-ups,
+or settings.
+
+## What is mirrored
+
+You select severities for each Workspace. For each severity, ctxpipe keeps the
+newest 500 public incidents of the last 90 days.
+
+- **Incident:** one file with the name, the severity, the status, the type, the
+  lead, the summary, and the key times.
+- **Services and teams:** the incident file names the services and teams of your
+  incident.io Catalog that the incident refers to, with their attributes.
+- **Follow-ups:** the incident file lists each follow-up with its status,
+  priority, assignee, and ticket link.
+- **Post-mortem:** one more file for a post-mortem that you wrote in
+  incident.io. For a post-mortem in another tool, the incident file has only the
+  link.
+
+These items do not sync: private incidents, test incidents, incidents in triage,
+and declined, canceled, or merged incidents. Updates, Slack messages, alerts, and
+the timeline do not sync. An image in a post-mortem becomes a text stub.
+
+ctxpipe writes people by name only. In text, ctxpipe removes email addresses,
+phone numbers in common formats, and links that carry a credential. Other
+personal data in the text can remain.
+
+<Callout type="warn" title="Private incidents">
+  ctxpipe never copies a private incident. When a public incident becomes
+  private, the next sync deletes its files. Git keeps every version of a file,
+  so the old text stays in the history of the repository. A public incident or
+  its post-mortem can also name a private incident in its text. ctxpipe cannot
+  find such a mention. Keep the repository private.
+</Callout>
+
+## Prerequisites
+
+On your own deployment, [check the operator requirements](/docs/self-hosting/incident-io) first.
+
+- An incident.io admin who can create an API key and a webhook endpoint. Your
+  incident.io plan must include API keys and webhooks.
+- A [Workspace](/docs/workspaces) whose repository the ctxpipe GitHub App can
+  write to. The repository must use format 2 or higher. See
+  [Upgrades](/docs/workspaces/settings#upgrades).
+- Permission to merge the pull request that adds the source.
+
+## Where the scope lives
+
+The connection holds the API key and the signing secret only. The scope is in a
+source file in each Workspace, at `sources/incident-io/<name>.md`. The front
+matter holds the severity ids. The body is an optional description of what the
+source is for.
+
+```markdown
+---
+provider: incident-io
+connection: con_example
+severities: [01EXAMPLECRITICAL, 01EXAMPLEMAJOR]
+---
+
+Critical and major incidents for the platform Workspace.
+```
+
+The scope goes live after the merge. See
+[Workspace settings](/docs/workspaces/settings#sources) for draft scope and
+live scope.
+
+## Setup flow
+
+<Steps>
+  <Step>
+    ### Create an API key
+
+    In incident.io, open
+    [**Settings → API keys**](https://app.incident.io/~/settings/api-keys) and
+    add a key. Select only the permissions **View data** and **View catalog**.
+    Copy the key. incident.io shows it one time.
+
+    ctxpipe refuses a key that can change data. A key can also have the
+    permission to view all incident data. ctxpipe still leaves private incidents
+    out.
+  </Step>
+
+  <Step>
+    ### Connect incident.io
+
+    In ctxpipe, open **Connectors**, select **Add connection**, then select
+    **Connect** on the **incident.io** row. Paste the key and select
+    **Connect incident.io**. ctxpipe checks the key and its permissions, and keeps
+    it encrypted.
+  </Step>
+
+  <Step>
+    ### Add the webhook
+
+    In incident.io, open
+    [**Settings → Webhooks**](https://app.incident.io/~/settings/webhooks) and
+    add an endpoint with the URL that the dialog shows. Select only the events
+    that the dialog lists. Copy the signing secret of the endpoint, paste it in
+    ctxpipe, and select **Save signing secret**.
+
+    To add the webhook later, close the dialog. Incidents then sync once a day.
+  </Step>
+
+  <Step>
+    ### Add to Workspaces
+
+    Select the Workspaces that sync from incident.io, then select the severities.
+    When you select more than one Workspace, choose **Same scope for each
+    Workspace** or **A different scope for each Workspace**. Then choose **Add to
+    Workspaces**.
+  </Step>
+
+  <Step>
+    ### Merge the pull requests
+
+    ctxpipe opens one pull request for each Workspace. Each pull request adds
+    `sources/incident-io/<name>.md`. Review the selected severities and the
+    repository audience, then merge. The source does not sync before the merge.
+  </Step>
+
+  <Step>
+    ### Wait for the first sync
+
+    After GitHub reports the merge, ctxpipe reads the source file and writes the
+    first files. incident.io limits how fast ctxpipe can read post-mortems, so one
+    sync reads at most 300 of them. The other post-mortems come with the next
+    syncs. See [How indexing works](/docs/workspaces/indexing) for the lifecycle.
+  </Step>
+</Steps>
+
+## Change what syncs
+
+Edit, rename, or remove a source in the **Settings** of the Workspace. See
+[Workspace settings](/docs/workspaces/settings#sources). When you remove a
+severity from the scope, ctxpipe deletes its files in a sync commit.
+
+To change the Workspaces of the connection, use **Manage** on the connector
+card.
+
+## Files in the repository
+
+```text
+incident-io/severities/<severity-id>/incidents/<reference>.md
+incident-io/severities/<severity-id>/incidents/<reference>.post-mortem.md
+```
+
+The source owns these folders. Do not edit the files. ctxpipe writes them again
+on each sync. When an incident gets another severity, its files move to the
+folder of that severity. When an incident becomes private, is older than 90 days,
+or leaves the newest 500, ctxpipe deletes its files.
+
+## Keeping content current
+
+- **Webhook:** a new or changed incident, follow-up, or post-mortem status
+  starts a sync at the end of a 10-minute window. More events in the same window
+  start no more syncs.
+- **Daily sync:** ctxpipe syncs each connection once a day. A change of the text
+  of a post-mortem can wait for this sync, because incident.io sends an event only
+  for its status.
+- **Sync now:** an owner or admin can select **Sync now** in the menu of the
+  connector card.
+
+## Verify the complete flow
+
+1. Connect incident.io and confirm that the name of your incident.io organization
+   appears on **Connectors**.
+2. Choose **Add to Workspaces**, select a Workspace, and select at least one
+   severity.
+3. Merge the pull request that adds `sources/incident-io/<name>.md`.
+4. Confirm that the Workspace repository has files under `incident-io/`.
+5. Change the summary of a public incident. Confirm that its file changes after
+   the 10-minute window.
+6. Confirm that the Workspace index is ready in its **Settings**.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### The setup names a permission
+
+</summary>
+
+The key must have **View data** and **View catalog**, and no permission that can
+change data. Create a new key with only these two permissions, and paste it.
+
+</details>
+
+<details>
+<summary>
+
+### An incident is missing
+
+</summary>
+
+Check that the incident is public, is not a test incident, has a selected
+severity, and is not older than 90 days. ctxpipe keeps the newest 500 public
+incidents of each severity.
+
+</details>
+
+<details>
+<summary>
+
+### The card shows a warning about post-mortems
+
+</summary>
+
+incident.io refused the text of the post-mortems, because the key has no
+permission for it, or because the organization has no credits left for this
+feature. Incidents and follow-ups still sync, and the last copy of each
+post-mortem stays. ctxpipe tries again at each sync.
+
+</details>
+
+<details>
+<summary>
+
+### The card says that incidents sync once a day
+
+</summary>
+
+The connection has no signing secret. Select **Add the webhook** on the card.
+
+</details>
+
+<details>
+<summary>
+
+### Changes do not arrive
+
+</summary>
+
+In incident.io, open **Settings → Webhooks** and check the deliveries of the
+endpoint. incident.io stops an endpoint that fails for some days: turn it on
+again. When the deliveries show the status `401`, select **Replace the signing
+secret** on the card and paste the secret of this endpoint again.
+
+</details>
+
+<details>
+<summary>
+
+### The source shows a status other than OK
+
+</summary>
+
+Read the status and the reason of the row in **Settings**. See
+[Source status](/docs/workspaces/settings#source-status).
+
+When a selected severity is deleted in incident.io, ctxpipe tries it in three sync
+cycles and keeps its files. Then the source shows **Out of access**. Remove the
+severity from the source.
+
+</details>
+
+<details>
+<summary>
+
+### The card shows “Needs reconnect”
+
+</summary>
+
+incident.io refused the saved key, for example because someone deleted it.
+ctxpipe keeps the files and stops the sync. Select **Reconnect incident.io** on
+the card and paste a new key of the same organization. ctxpipe then syncs at once.
+
+When someone changed the URL name of your incident.io organization, ctxpipe sees
+another organization. Add a new connection for it.
+
+</details>
+
+<details>
+<summary>
+
+### Removing the connector
+
+</summary>
+
+Choose **Remove connector** in the menu of the connector card. See
+[How content stays current](/docs/connections#how-content-stays-current) for
+what stays in Git. Then delete the API key and the webhook endpoint in
+incident.io.
+
+</details>
