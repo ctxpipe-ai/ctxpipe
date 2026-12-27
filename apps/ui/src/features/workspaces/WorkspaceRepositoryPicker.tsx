@@ -162,94 +162,92 @@ export function WorkspaceRepositoryPicker(props: {
         className="gap-3"
       >
         <ModeTabList />
-        <div className="relative overflow-hidden">
-          <TabPanel id="select" className="p-0">
-            <SelectGitHubPanel
-              orgSlug={orgSlug}
-              isAdmin={isAdmin}
-              noGithubConnection={noGithubConnection}
-              onPasteInstead={() => setMode("paste")}
-              pending={pending}
-              submitLabel={submitLabel}
-              searchQuery={searchQuery}
-              sort={sort}
-              onSortChange={setSort}
-              onSearchQueryChange={setSearchQuery}
-              filteredRepos={filteredRepos}
-              eligibleCount={eligibleRepos.length}
-              selectedIds={selectedIds}
-              selectedRepoUrl={selectedRepo?.clone_url ?? null}
-              reposPending={connectionsQuery.isPending || reposQuery.isPending}
-              reposFailed={connectionsQuery.isError || reposQuery.isError}
-              onToggle={(id, selected) => {
-                setSelectedId(selected ? id : null)
-              }}
-              onSubmit={(gitUrl, githubConnectionId) => {
-                if (!githubConnectionId || !rootFolderValid) return
-                onSubmit({
-                  gitUrl,
-                  githubConnectionId,
-                  source: "select",
-                  rootPath,
-                })
-              }}
-              githubConnectionId={selectedRepo?.githubConnectionId}
-              accessReady={accessReady}
-              repositorySelection={repositorySelection}
-              accessRepoCount={accessRepoCount}
-              manageUrl={manageUrl}
-            />
-          </TabPanel>
-          <TabPanel id="create" className="p-0">
-            <CreateOnGithubSteps
-              orgSlug={orgSlug}
-              noGithubConnection={noGithubConnection}
-              accountSlug={installationQuery.data?.accountSlug ?? null}
-              repositorySelection={repositorySelection}
-              grantAccessUrl={
-                githubGrantAccessUrls({
-                  installUrl: installationQuery.data?.installUrl,
-                  manageUrl,
-                })[0] ?? null
+        <TabPanel id="select" className="p-0">
+          <SelectGitHubPanel
+            orgSlug={orgSlug}
+            isAdmin={isAdmin}
+            noGithubConnection={noGithubConnection}
+            onPasteInstead={() => setMode("paste")}
+            pending={pending}
+            submitLabel={submitLabel}
+            searchQuery={searchQuery}
+            sort={sort}
+            onSortChange={setSort}
+            onSearchQueryChange={setSearchQuery}
+            filteredRepos={filteredRepos}
+            eligibleCount={eligibleRepos.length}
+            selectedIds={selectedIds}
+            selectedRepoUrl={selectedRepo?.clone_url ?? null}
+            reposPending={connectionsQuery.isPending || reposQuery.isPending}
+            reposFailed={connectionsQuery.isError || reposQuery.isError}
+            onToggle={(id, selected) => {
+              setSelectedId(selected ? id : null)
+            }}
+            onSubmit={(gitUrl, githubConnectionId) => {
+              if (!githubConnectionId || !rootFolderValid) return
+              onSubmit({
+                gitUrl,
+                githubConnectionId,
+                source: "select",
+                rootPath,
+              })
+            }}
+            githubConnectionId={selectedRepo?.githubConnectionId}
+            accessReady={accessReady}
+            repositorySelection={repositorySelection}
+            accessRepoCount={accessRepoCount}
+            manageUrl={manageUrl}
+          />
+        </TabPanel>
+        <TabPanel id="create" className="p-0">
+          <CreateOnGithubSteps
+            orgSlug={orgSlug}
+            noGithubConnection={noGithubConnection}
+            accountSlug={installationQuery.data?.accountSlug ?? null}
+            repositorySelection={repositorySelection}
+            grantAccessUrl={
+              githubGrantAccessUrls({
+                installUrl: installationQuery.data?.installUrl,
+                manageUrl,
+              })[0] ?? null
+            }
+            onSelect={() => {
+              setMode("select")
+              void reposQuery.refetch()
+            }}
+          />
+        </TabPanel>
+        <TabPanel id="paste" className="p-0">
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (gitUrl.trim() && rootFolderValid) {
+                onSubmit({ gitUrl: gitUrl.trim(), source: "paste", rootPath })
               }
-              onSelect={() => {
-                setMode("select")
-                void reposQuery.refetch()
-              }}
-            />
-          </TabPanel>
-          <TabPanel id="paste" className="p-0">
-            <form
-              className="flex items-end gap-2"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (gitUrl.trim() && rootFolderValid) {
-                  onSubmit({ gitUrl: gitUrl.trim(), source: "paste", rootPath })
-                }
-              }}
+            }}
+          >
+            <AriaTextField
+              className="flex min-w-0 flex-1 flex-col gap-1"
+              value={gitUrl}
+              onChange={setGitUrl}
+              isRequired
             >
-              <AriaTextField
-                className="flex min-w-0 flex-1 flex-col gap-1"
-                value={gitUrl}
-                onChange={setGitUrl}
-                isRequired
-              >
-                <Label>Git URL</Label>
-                <FieldGroup>
-                  <Input placeholder="https://github.com/org/repo.git" />
-                </FieldGroup>
-              </AriaTextField>
-              <Button
-                type="submit"
-                variant="primary"
-                className="shrink-0"
-                isDisabled={pending || !gitUrl.trim() || !rootFolderValid}
-              >
-                {submitLabel}
-              </Button>
-            </form>
-          </TabPanel>
-        </div>
+              <Label>Git URL</Label>
+              <FieldGroup>
+                <Input placeholder="https://github.com/org/repo.git" />
+              </FieldGroup>
+            </AriaTextField>
+            <Button
+              type="submit"
+              variant="primary"
+              className="shrink-0"
+              isDisabled={pending || !gitUrl.trim() || !rootFolderValid}
+            >
+              {submitLabel}
+            </Button>
+          </form>
+        </TabPanel>
       </Tabs>
     </div>
   )
@@ -277,11 +275,9 @@ export function WorkspaceRepositoryPickerSkeleton() {
       </div>
       <Tabs selectedKey="select" className="gap-3">
         <ModeTabList />
-        <div className="relative overflow-hidden">
-          <TabPanel id="select" className="p-0">
-            <GithubRepoPickerSkeleton />
-          </TabPanel>
-        </div>
+        <TabPanel id="select" className="p-0">
+          <GithubRepoPickerSkeleton />
+        </TabPanel>
       </Tabs>
     </div>
   )
@@ -398,7 +394,7 @@ function SelectGitHubPanel(props: {
           className="rounded-md border-border bg-zinc-900/40"
         />
       )}
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-related">
         {accessLine}
         {/* Always in view, so the next step shows before a repository is chosen. */}
         <Button
@@ -625,7 +621,8 @@ function GithubAppAccessLine(props: {
   }
 
   return (
-    <p className="type-body text-muted-foreground">
+    // In a row with a button, the text wraps before the button does.
+    <p className="type-body min-w-0 flex-1 basis-64 text-muted-foreground">
       ctxpipe has access to{" "}
       {props.repositorySelection === "all" ? (
         <strong className="font-medium text-foreground">
@@ -648,7 +645,7 @@ function GithubAppAccessLine(props: {
             rel="noopener noreferrer"
             // An inline link (not inline-flex), so that the trim of the
             // line reaches its text.
-            className={`${focusVisibleClassName} rounded-md text-teal-400 hover:text-teal-300`}
+            className={`${focusVisibleClassName} whitespace-nowrap rounded-md text-teal-400 hover:text-teal-300`}
           >
             Change access
             <IconExternalLink
@@ -656,9 +653,11 @@ function GithubAppAccessLine(props: {
               aria-hidden
             />
           </Link>
-          {props.repositorySelection === "selected"
-            ? " Keep the ones that are already selected."
-            : null}
+          {props.repositorySelection === "selected" && props.repoCount > 0 ? (
+            <span className="block">
+              Keep the ones that are already selected.
+            </span>
+          ) : null}
         </>
       ) : (
         "."
