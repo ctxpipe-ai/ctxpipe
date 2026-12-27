@@ -244,11 +244,15 @@ async function readWorkItems(input: {
       ...last.retryIds,
     ],
   )
-  const pathsOf = Map.groupBy(existing.keys(), (path) =>
-    Number(
+  const pathsOf = new Map<number, string[]>()
+  for (const path of existing.keys()) {
+    const id = Number(
       /^(?:assets\/)?(\d+)(?:\.md$|\/)/.exec(path.slice(root.length))?.[1],
-    ),
-  )
+    )
+    const paths = pathsOf.get(id)
+    if (paths) paths.push(path)
+    else pathsOf.set(id, [path])
+  }
   const storedBytes = (id: number) => existing.get(`${root}${id}.md`)?.bytes
   const isUnchanged = (id: number) => last && !changed.has(id)
   /** The size of the work item where the last sync stopped. */
@@ -260,7 +264,7 @@ async function readWorkItems(input: {
   const retryIds: number[] = []
   let textBytes = 0
   let cut: AzureDevOpsCheckpoint["cut"]
-  const newestFirst = ids.toReversed()
+  const newestFirst = [...ids].reverse()
   for (let start = 0; start < newestFirst.length && !cut;) {
     // The next work items, with at most one batch to read. It stops where the
     // known sizes alone pass the limit.
