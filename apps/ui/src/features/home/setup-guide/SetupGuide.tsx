@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/Button"
 import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { Disclosure, DisclosurePanel } from "@/components/ui/Disclosure"
 import { Link as TextLink } from "@/components/ui/Link"
+import { KEEP_GITHUB_REPOSITORIES_NOTE } from "@/features/connectors/githubConnectFlow"
 import { useGithubConnectFlow } from "@/features/connectors/useGithubConnectFlow"
 import { sectionHeadingClassName } from "@/features/home/WorkspaceActivity"
 import { WorkspaceAddRepositoriesDialog } from "@/features/workspace-sources/GithubSourceRepositories"
@@ -49,7 +50,7 @@ const rowCopy: Record<
   github: {
     icon: <IconBrandGithub stroke={1.5} aria-hidden />,
     title: "Connect GitHub",
-    body: "ctxpipe reads your code and keeps one knowledge repository.",
+    body: `ctxpipe reads your code and keeps one knowledge repository. ${KEEP_GITHUB_REPOSITORIES_NOTE}`,
   },
   workspace: {
     icon: <IconFolderCode stroke={1.5} aria-hidden />,

@@ -1,4 +1,4 @@
-import type { WorkspaceStorePhase } from "./types"
+import type { Workspace, WorkspaceStorePhase } from "./types"
 
 export type WorkspaceHydrateView =
   | "waiting_for_tip"
@@ -69,7 +69,7 @@ export function workspacePrepareNeedsPoll(input: {
 
 /**
  * A write-access check is in progress. `unknown` with a reason is a failed
- * check: the backend stops there, so the UI stops its poll.
+ * check: the UI stops its fast poll.
  */
 export function writeCheckInFlight(input: {
   writeStatus?: string | null
@@ -78,5 +78,22 @@ export function writeCheckInFlight(input: {
   return input.writeStatus === "unknown" && !input.readOnlyReason
 }
 
-/** The poll for a running write-access check stops after this time. */
+/** The fast poll for a running write-access check stops after this time. */
 export const WRITE_CHECK_POLL_CAP_MS = 3 * 60_000
+
+/**
+ * The slow poll of a Workspace that a person or GitHub can unblock outside
+ * this page. Each read makes the backend check again, at most once a minute,
+ * so the page shows the fix without a reload.
+ */
+export const WRITE_ACCESS_POLL_MS = 30_000
+
+export function writeAccessCanReturn(input: {
+  writeAccessFix?: Workspace["writeAccessFix"]
+}): boolean {
+  return (
+    input.writeAccessFix === "github_access" ||
+    input.writeAccessFix === "format_file" ||
+    input.writeAccessFix === "check_again"
+  )
+}

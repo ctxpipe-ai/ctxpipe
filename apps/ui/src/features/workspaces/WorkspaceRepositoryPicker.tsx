@@ -11,6 +11,7 @@ import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
 import { Tab, TabList, TabPanel, Tabs } from "@/components/ui/Tabs"
 import { TitleBlock } from "@/components/ui/TitleBlock"
+import { KEEP_GITHUB_REPOSITORIES_NOTE } from "@/features/connectors/githubConnectFlow"
 import { githubInstallationOptions } from "@/features/connectors/queries/github-connector"
 import { orgConnectionsOptions } from "@/features/connectors/queries/org-connections"
 import { useGithubConnectFlow } from "@/features/connectors/useGithubConnectFlow"
@@ -439,7 +440,7 @@ function ConnectGithubEmpty(props: {
         <TitleBlock
           size="step"
           title="Connect GitHub"
-          description="Connect the GitHub App to pick a repository here. You stay in this dialog."
+          description={`Connect the GitHub App to pick a repository here. You stay in this dialog. ${KEEP_GITHUB_REPOSITORIES_NOTE}`}
         />
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -546,7 +547,7 @@ function CreateOnGithubSteps(props: {
         <div>
           <p>
             Connect GitHub. When GitHub asks which repositories ctxpipe can see,
-            include the new one.
+            include the new one. {KEEP_GITHUB_REPOSITORIES_NOTE}
           </p>
           <Button
             variant="secondary"

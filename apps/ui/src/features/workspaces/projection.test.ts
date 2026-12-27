@@ -5,7 +5,25 @@ import {
   workspaceHydrateView,
   workspacePrepareNeedsPoll,
   workspaceProjectionReady,
+  writeAccessCanReturn,
 } from "./projection"
+
+describe("writeAccessCanReturn", () => {
+  it.each(["github_access", "format_file", "check_again"] as const)(
+    "reads the Workspace again after a fix outside the page: %s",
+    (writeAccessFix) => {
+      expect(writeAccessCanReturn({ writeAccessFix })).toBe(true)
+    },
+  )
+
+  it("does not poll when the fix is in ctxpipe, or when nothing blocks writes", () => {
+    expect(writeAccessCanReturn({ writeAccessFix: "select_repository" })).toBe(
+      false,
+    )
+    expect(writeAccessCanReturn({ writeAccessFix: null })).toBe(false)
+    expect(writeAccessCanReturn({})).toBe(false)
+  })
+})
 
 describe("workspaceProjectionReady", () => {
   it("is ready once a projection SHA exists", () => {

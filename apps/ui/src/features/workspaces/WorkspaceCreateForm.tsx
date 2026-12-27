@@ -22,7 +22,12 @@ import { formatHealthLine } from "@/features/workspace-upgrades/upgrade-copy"
 import { pollWhileOk } from "@/lib/api-result"
 import { workspaceCreatedFlag } from "@/lib/session-flags"
 
-import { WRITE_CHECK_POLL_CAP_MS, writeCheckInFlight } from "./projection"
+import {
+  WRITE_ACCESS_POLL_MS,
+  WRITE_CHECK_POLL_CAP_MS,
+  writeAccessCanReturn,
+  writeCheckInFlight,
+} from "./projection"
 import {
   createWorkspace,
   workspaceDetailOptions,
@@ -33,6 +38,7 @@ import {
   WorkspaceRepositoryPicker,
   WorkspaceRepositoryPickerSkeleton,
 } from "./WorkspaceRepositoryPicker"
+import { WriteAccessFix } from "./WriteAccessFix"
 
 /**
  * The fixed part of Add Workspace: the heading, the two steps, and the card of
@@ -248,12 +254,15 @@ function AddSourcesStep(props: {
     updatedAt - startedAt < WRITE_CHECK_POLL_CAP_MS
   const detailQuery = useQuery({
     ...workspaceDetailOptions(orgSlug, workspaceSlug),
-    refetchInterval: (query) =>
-      query.state.data &&
-      writeCheckInFlight(query.state.data) &&
-      withinCap(query.state.dataUpdatedAt)
-        ? pollWhileOk(2000)(query)
-        : false,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      if (!data) return false
+      if (writeCheckInFlight(data) && withinCap(query.state.dataUpdatedAt))
+        return pollWhileOk(2000)(query)
+      return writeCheckInFlight(data) || writeAccessCanReturn(data)
+        ? pollWhileOk(WRITE_ACCESS_POLL_MS)(query)
+        : false
+    },
   })
   const workspace = detailQuery.data
   const writeCheckPending = !workspace || writeCheckInFlight(workspace)
@@ -331,8 +340,21 @@ function AddSourcesStep(props: {
               ? "Could not check write access"
               : "Read-only"
           }
+          actions={
+            workspace.writeAccessFix ? (
+              <WriteAccessFix
+                orgSlug={orgSlug}
+                workspace={workspace}
+                onCheck={() => setStartedAt(Date.now())}
+              />
+            ) : null
+          }
         >
           {workspace.readOnlyReason}
+          {workspace.writeStatus !== "unknown" &&
+          writeAccessCanReturn(workspace)
+            ? " This page updates after the fix."
+            : null}
         </InlineAlert>
       )
     if (!upgrades || upgrades.formatVersion === null)

@@ -208,6 +208,27 @@ export function openCenteredPopup(url: string, options?: PopupOptions) {
 }
 
 /**
+ * Open the install page of a GitHub App in the popup, with the state that
+ * brings the popup back to this page. Returns null when the browser blocks
+ * the popup: this page then goes to GitHub itself.
+ */
+export function openGithubInstallPopup(orgSlug: string, url: string) {
+  try {
+    localStorage.removeItem(GITHUB_DRAFT_CONNECTION_KEY)
+    localStorage.removeItem(GITHUB_SETUP_RESULT_KEY)
+  } catch {
+    // ignore
+  }
+  setGithubSetupOrgHint(orgSlug)
+  const popup = openCenteredPopup(
+    withGithubPopupState(url, beginGithubPopupFlow()),
+    { name: GITHUB_POPUP_NAME, width: 1120, height: 780 },
+  )
+  if (!popup) clearGithubPopupFlow()
+  return popup
+}
+
+/**
  * Polls until `popup` is closed or an optional result key is written, then runs
  * `onClosed`. Returns a disposer that clears the watcher.
  * Prefer {@link useWatchPopupClose} in components so cleanup runs on unmount and when opening a new popup.

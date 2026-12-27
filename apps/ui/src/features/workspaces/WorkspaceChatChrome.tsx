@@ -4,8 +4,9 @@ import {
   IconGitBranch,
   IconGitPullRequest,
 } from "@tabler/icons-react"
+import { useNavigate } from "@tanstack/react-router"
 import { type ReactElement, type ReactNode, useRef } from "react"
-import { Link as AriaLink } from "react-aria-components"
+import { Button as AriaButton, Link as AriaLink } from "react-aria-components"
 
 import { OverlayNavMenuButton } from "@/components/OverlayNavButton"
 import { Button } from "@/components/ui/Button"
@@ -145,10 +146,23 @@ export function WorkspaceChatChrome(props: {
   orgSlug?: string
   title: ReactNode
   headerExtra?: ReactNode
+  /**
+   * Opens the settings pane from the badge of blocked write access. Without
+   * it, the badge opens the pane with the `pane` search value of the page.
+   */
+  onOpenSettings?: () => void
   branch?: ConversationBranchChrome | null
   cta?: ConversationCtaChrome | null
   children: ReactNode
 }) {
+  const navigate = useNavigate()
+  const openSettings =
+    props.onOpenSettings ??
+    (() =>
+      void navigate({
+        to: ".",
+        search: (prev) => ({ ...prev, pane: "settings" }),
+      }))
   const write = writeStatusLabel(
     props.workspace.writeStatus,
     props.workspace.readOnlyReason,
@@ -157,6 +171,8 @@ export function WorkspaceChatChrome(props: {
   const ctaPlanNow = props.cta ? ctaPlan(props.cta) : null
   const ctaHasActions = Boolean(ctaPlanNow?.sync || ctaPlanNow?.pullRequest)
   const showWriteBadge = !props.cta && write.tone !== "writable"
+  const writeBlocked =
+    write.tone === "read_only" || write.tone === "check_failed"
   return (
     <div
       className={cn(
@@ -195,23 +211,37 @@ export function WorkspaceChatChrome(props: {
             <div className="ml-auto flex min-w-0 items-center gap-1">
               {showWriteBadge ? (
                 <span className="inline-flex shrink-0 items-center">
-                  <ChromeTooltip
-                    trigger={
-                      <span
-                        className={
-                          write.tone === "pending" ||
-                          write.tone === "pull_request"
-                            ? "rounded-md border border-border bg-zinc-800 px-2 py-0.5 text-xs font-medium text-muted-foreground"
-                            : "rounded-md border border-amber-500/80 bg-amber-950 px-2 py-0.5 text-xs font-medium text-amber-200"
-                        }
-                      />
-                    }
-                    content={write.description}
-                  >
-                    {write.label}
-                    {/* The popup shows on hover only; keep the text for assistive tech. */}
-                    <span className="sr-only">: {write.description}</span>
-                  </ChromeTooltip>
+                  {writeBlocked ? (
+                    // The badge opens the settings, where the cause has its fix.
+                    <ChromeTooltip
+                      trigger={<span className="inline-flex" />}
+                      content={write.description}
+                    >
+                      <AriaButton
+                        onPress={openSettings}
+                        className={cn(
+                          "rounded-md border border-amber-500/80 bg-amber-950 px-2 py-0.5 text-xs font-medium text-amber-200 hover:bg-amber-900 pressed:bg-amber-900",
+                          focusVisibleClassName,
+                        )}
+                      >
+                        {write.label}
+                        <span className="sr-only">
+                          : {write.description} Open settings
+                        </span>
+                      </AriaButton>
+                    </ChromeTooltip>
+                  ) : (
+                    <ChromeTooltip
+                      trigger={
+                        <span className="rounded-md border border-border bg-zinc-800 px-2 py-0.5 text-xs font-medium text-muted-foreground" />
+                      }
+                      content={write.description}
+                    >
+                      {write.label}
+                      {/* The popup shows on hover only; keep the text for assistive tech. */}
+                      <span className="sr-only">: {write.description}</span>
+                    </ChromeTooltip>
+                  )}
                 </span>
               ) : null}
               {ctaHasActions && props.cta ? (

@@ -706,7 +706,7 @@ export const GuideRepositoriesReadOnlyShowsReason = meta.story({
   },
   play: async ({ canvasElement }) => {
     const dialog = await openLinkRepositories(canvasElement)
-    await dialog.findByText("The GitHub App cannot write to this repository.")
+    await dialog.findByText(/The GitHub App cannot write to this repository\./)
     await dialog.findByRole("button", { name: "Open Workspace settings" })
     await waitFor(() =>
       expect(
