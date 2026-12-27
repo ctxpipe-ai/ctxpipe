@@ -40,9 +40,18 @@ export const sharePointItemIdSchema = z
 
 /**
  * It names a folder in the Workspace repository, so that folder stays when
- * SharePoint has a new name.
+ * SharePoint has a new name. The source file is in Git, so a name has no email
+ * address: the connector route gives each name without them.
  */
-const nameSchema = z.string().trim().min(1).max(64)
+const nameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine(
+    (name) => !/[\w.%+-]@[\w-]+\.[a-z]{2}/i.test(name),
+    "Remove the email address from the name",
+  )
 
 const isUnique = (items: readonly string[]) =>
   new Set(items).size === items.length

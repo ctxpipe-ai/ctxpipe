@@ -5,6 +5,7 @@ import {
   sharePointSiteIdSchema,
 } from "../../domain/workspace-sources/providers/sharepoint.js"
 import { getMicrosoftConnection } from "../../models/microsoft-connector.js"
+import { withoutEmailAddresses } from "../../services/connectors/customer-text.js"
 import {
   MicrosoftRevokedError,
   microsoftApp,
@@ -32,6 +33,11 @@ const error = (description: string) => ({
 const UNKNOWN_CONNECTION = "Unknown SharePoint connection"
 
 const named = z.object({ id: z.string(), name: z.string() })
+/** The editor writes the names into the source file, which is in Git. */
+const publicName = ({ id, name }: { id: string; name: string }) => ({
+  id,
+  name: withoutEmailAddresses(name),
+})
 
 const siteRoute = createRoute({
   method: "get",
@@ -152,9 +158,11 @@ export const sharePointConnectorRoutes = microsoftConnectorRoutes(
         {
           applicationId,
           site: {
-            id: site.id,
-            name: site.displayName?.trim() || new URL(site.webUrl).pathname,
-            libraries: libraries.map(({ id, name }) => ({ id, name })),
+            ...publicName({
+              id: site.id,
+              name: site.displayName?.trim() || new URL(site.webUrl).pathname,
+            }),
+            libraries: libraries.map(publicName),
           },
         },
         200,
@@ -179,7 +187,7 @@ export const sharePointConnectorRoutes = microsoftConnectorRoutes(
         sharePointGraph(connection, env, { isInteractive: true }),
         libraryId,
       )
-      return c.json({ folders }, 200)
+      return c.json({ folders: folders.map(publicName) }, 200)
     } catch (caught) {
       const { error, status } = readProblem(caught)
       return c.json({ error }, status)

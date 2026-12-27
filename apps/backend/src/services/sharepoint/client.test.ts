@@ -267,4 +267,23 @@ describe("SharePoint client", () => {
       expect(list?.deltaLink).toBeNull()
     },
   )
+
+  it("counts the bytes of a list, and not its characters", async () => {
+    // 62 MB for each page, in 31 million characters.
+    const text = "é".repeat(31_000_000)
+    let requests = 0
+    server.use(
+      http.get(DELTA, () => {
+        requests += 1
+        return HttpResponse.json({
+          value: [{ id: `01PLAN00000${requests}`, name: text }],
+          "@odata.nextLink": `${DELTA}?skip=${requests}`,
+        })
+      }),
+    )
+    const list = await readSharePointDelta(graph(), LIBRARY)
+    expect(requests).toBe(3)
+    expect(list?.items.size).toBe(2)
+    expect(list?.deltaLink).toBeNull()
+  })
 })

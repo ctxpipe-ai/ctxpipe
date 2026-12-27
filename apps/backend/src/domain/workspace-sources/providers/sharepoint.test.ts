@@ -46,6 +46,10 @@ describe("SharePoint source scope", () => {
     ["a host with a path", [site({ id: `x/../${SITE}` })]],
     ["a site id with a path", [site({ id: `${SITE}/drives` })]],
     ["a personal OneDrive", [site({ id: SITE.replace("acme", "acme-my") })]],
+    [
+      "a name with an email address",
+      [site({ name: "Robin robin@example.com" })],
+    ],
     ["a library id with a path", [library({ id: `${LIBRARY}/../root` })]],
     ["a short library id", [library({ id: "b!x" })]],
     [

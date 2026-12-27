@@ -21,6 +21,8 @@ import {
   connectionDirectory,
   connections,
 } from "../../db/schema/connections.js"
+import { sharePointSourceScopeSchema } from "../../domain/workspace-sources/providers/sharepoint.js"
+import { renderSourceFile } from "../../domain/workspace-sources/source-file-text.js"
 import {
   contextStorage,
   withTestRequestLogger,
@@ -206,6 +208,50 @@ describe("SharePoint connector routes (Postgres + msw)", () => {
       "Missing: Sites.Selected",
     )
     expect(await rows()).toEqual([])
+  })
+
+  it("gives names without email addresses, and the source file has none", async () => {
+    const connectionId = await connected()
+    fake.state.sites.set(HANDBOOK, {
+      name: "Team robin@example.com",
+      path: "sites/handbook",
+    })
+    fake.state.libraries = [{ id: LIBRARY, name: "Files robin@example.com" }]
+    fake.state.files.set("01SPECS00001", {
+      name: "For robin@example.com",
+      isFolder: true,
+    })
+    const read = async (path: string) =>
+      (await request(`/sharepoint/${path}&connectionId=${connectionId}`)).json()
+    const { site } = (await read(
+      `site?site=${encodeURIComponent("https://acme.sharepoint.com/sites/handbook")}`,
+    )) as { site: { id: string; name: string; libraries: unknown[] } }
+    const { folders } = (await read(
+      `folders?libraryId=${encodeURIComponent(LIBRARY)}`,
+    )) as { folders: unknown[] }
+
+    const file = renderSourceFile(
+      {
+        path: "sources/sharepoint/handbook.md",
+        provider: "sharepoint",
+        connectionId,
+        scope: sharePointSourceScopeSchema.parse({
+          sites: [
+            {
+              id: site.id,
+              name: site.name,
+              pages: true,
+              libraries: [
+                { ...(site.libraries[0] as object), folder: folders[0] },
+              ],
+            },
+          ],
+        }),
+      },
+      "",
+    )
+    expect(file).toContain("Team [email removed]")
+    expect(file).not.toContain("@example")
   })
 
   it("finds a site by its address, with its libraries and folders", async () => {

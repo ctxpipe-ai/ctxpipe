@@ -218,12 +218,24 @@ describe("SharePoint documents", () => {
   })
 
   it("has no email address in a name, a link or a text", () => {
-    const { content } = document(
+    const { path, content } = document(
       "robin@example.com.txt",
       "Write to sam@example.com",
       "https://acme.sharepoint.com/sites/handbook/robin%40example.com.txt",
     )
     expect(content).not.toMatch(/(?:@|%40)example/)
+    expect(path).not.toContain("example")
+
+    const image = imagePart(IMAGE)
+    const [source] = image.data.serverProcessedContent.imageSources
+    if (source) source.value = "/sites/a/SiteAssets/robin%40example.com.png"
+    const one = page([image], { title: "Ask robin@example.com" })
+    expect(sharePointPageImages(one, HANDBOOK)[0]?.path).toBe(
+      `assets/${IMAGE}--email-removed.png`,
+    )
+    expect(
+      sharePointPageFile({ site, page: one, copied: new Set() }).path,
+    ).not.toContain("example")
   })
 
   it("cuts a very long text", () => {

@@ -9,7 +9,7 @@ import {
   cutMirrorText,
   imageNotCopied,
   mirrorFrontMatter as frontMatter,
-  mirrorSlug as slug,
+  mirrorSlug,
   withoutPrivateUrls,
   withoutSignatures,
 } from "../connectors/mirror-text.js"
@@ -23,6 +23,10 @@ import type {
 type Site = SharePointSourceScope["sites"][number]
 type Library = Site["libraries"][number]
 type TextFile = GitFileChange & { content: string }
+
+/** A part of a path. A path is public in the same way as a text. */
+const slug = (text: string, fallback: string) =>
+  mirrorSlug(withoutEmailAddresses(text), fallback)
 
 const siteRoot = (site: Pick<Site, "id" | "name">) =>
   `sharepoint/sites/${slug(site.name, "site")}--${site.id.split(",")[2]}/`
@@ -135,7 +139,11 @@ function imageOf(
     (id ?? "").replace(/[{}]/g, "").toLowerCase()
   const listId = guid(ids.listid)
   const itemId = guid(ids.uniqueid)
-  const name = sanitizeConnectorAssetName((source ?? "").split(/[?#]/)[0] ?? "")
+  const [, stem = "", extension = ""] =
+    /([^/]*)(\.[^./]*)$/.exec((source ?? "").split(/[?#]/)[0] ?? "") ?? []
+  const name = sanitizeConnectorAssetName(
+    `${withoutEmailAddresses(stem.replace(/%40/g, "@"))}${extension}`,
+  )
   return guid(ids.siteid) === collection &&
     guid(ids.webid) === web &&
     /^[0-9a-f-]{36}$/.test(listId) &&
@@ -357,7 +365,7 @@ export function sharePointDocuments(
       ? folders.findIndex(({ id }) => id === folderId) + 1
       : 0
     if (folderId && !start) return []
-    const stem = item.name.replace(/\.[^.]{1,10}$/, "")
+    const stem = withoutEmailAddresses(item.name).replace(/\.[^.]{1,10}$/, "")
     return [
       {
         item,
