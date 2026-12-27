@@ -24,9 +24,24 @@ type Site = SharePointSourceScope["sites"][number]
 type Library = Site["libraries"][number]
 type TextFile = GitFileChange & { content: string }
 
+/**
+ * A text with no email address, also when a URL encoded its `@`. Each text of
+ * Microsoft that goes into a file, a path or a name uses this one rule.
+ */
+export const withoutAddresses = (text: string) =>
+  withoutEmailAddresses(
+    text.replace(
+      /%(?:25){0,3}40(?=[\p{L}\p{M}\p{N}.-]{1,253}\.\p{L}{2})/gu,
+      "@",
+    ),
+  )
+
+/** The address of the site host, for a URL that must not be in a file. */
+const hostUrl = (site: Pick<Site, "id">) => `https://${site.id.split(",")[0]}`
+
 /** A part of a path. A path is public in the same way as a text. */
 const slug = (text: string, fallback: string) =>
-  mirrorSlug(withoutEmailAddresses(text), fallback)
+  mirrorSlug(withoutAddresses(text), fallback)
 
 const siteRoot = (site: Pick<Site, "id" | "name">) =>
   `sharepoint/sites/${slug(site.name, "site")}--${site.id.split(",")[2]}/`
@@ -55,7 +70,7 @@ export function sharePointLibraryRoot(
 }
 
 const oneLine = (text: string | null | undefined) =>
-  withoutEmailAddresses((text ?? "").replace(/\s+/g, " ").trim())
+  withoutAddresses((text ?? "").replace(/\s+/g, " ").trim())
 
 const label = (text: string | null | undefined) =>
   oneLine(text).replace(/[\\[\]]/g, "\\$&")
@@ -65,7 +80,7 @@ const label = (text: string | null | undefined) =>
  * reader. SharePoint writes a short-lived credential as `tempauth`.
  */
 const publicText = (text: string) =>
-  withoutEmailAddresses(
+  withoutAddresses(
     withoutSignatures(
       withoutPrivateUrls(
         text.replace(
@@ -142,7 +157,7 @@ function imageOf(
   const [, stem = "", extension = ""] =
     /([^/]*)(\.[^./]*)$/.exec((source ?? "").split(/[?#]/)[0] ?? "") ?? []
   const name = sanitizeConnectorAssetName(
-    `${withoutEmailAddresses(stem.replace(/%40/g, "@"))}${extension}`,
+    `${withoutAddresses(stem)}${extension}`,
   )
   return guid(ids.siteid) === collection &&
     guid(ids.webid) === web &&
@@ -284,9 +299,7 @@ export function sharePointPageFile(input: {
 }): TextFile {
   const { site, page, copied } = input
   const title = oneLine(page.title) || oneLine(page.name) || "Untitled"
-  const url =
-    publicUrl(page.webUrl.split(/[?#]/)[0]) ??
-    `https://${site.id.split(",")[0]}`
+  const url = publicUrl(page.webUrl.split(/[?#]/)[0]) ?? hostUrl(site)
   const body = publicText(
     [
       ...(oneLine(page.description) ? [label(page.description)] : []),
@@ -365,7 +378,7 @@ export function sharePointDocuments(
       ? folders.findIndex(({ id }) => id === folderId) + 1
       : 0
     if (folderId && !start) return []
-    const stem = withoutEmailAddresses(item.name).replace(/\.[^.]{1,10}$/, "")
+    const stem = withoutAddresses(item.name).replace(/\.[^.]{1,10}$/, "")
     return [
       {
         item,
@@ -437,7 +450,11 @@ export function sharePointDocumentFile(input: {
       ...[...folders, item].map(({ name }) => encodeURIComponent(name)),
     ].join("/"),
   )
-  const url = publicUrl(item.webUrl) ?? location ?? input.libraryUrl
+  const url =
+    publicUrl(item.webUrl) ??
+    location ??
+    publicUrl(input.libraryUrl) ??
+    hostUrl(site)
   const body =
     "text" in content
       ? cut(publicText(content.text.replace(/\r\n?/g, "\n")).trim(), url) ||

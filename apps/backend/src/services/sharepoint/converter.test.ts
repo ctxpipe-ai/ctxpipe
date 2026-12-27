@@ -244,3 +244,103 @@ describe("SharePoint documents", () => {
     expect(content).toContain("_The text is cut here")
   })
 })
+
+describe("email addresses in the answers of Microsoft", () => {
+  const forms = [
+    ["plain", "robin@example.com"],
+    ["encoded", "robin%40example.com"],
+    ["encoded two times", "robin%2540example.com"],
+  ] as const
+  const leak = /robin(?:@|%40|%2540|-40|-)?example/i
+
+  it.each(forms)("does not write a %s address of a page", (_name, address) => {
+    const url = `https://acme.sharepoint.com/sites/${address}/a`
+    const image = imagePart(IMAGE)
+    const content = image.data.serverProcessedContent
+    const one = page(
+      [
+        textPart(
+          `<p>${address} <a href="${url}">${address}</a> <a href="/sites/${address}">b</a> ${url}</p><img src="${url}.png" alt="${address}"><div data-imageurl="${url}.png" data-captiontext="${address}"></div>`,
+        ),
+        {
+          data: {
+            title: address,
+            serverProcessedContent: {
+              ...content,
+              htmlStrings: [{ key: "a", value: `<b>${address}</b>` }],
+              searchablePlainTexts: [{ key: "a", value: address }],
+              links: [{ key: "a", value: url }],
+              imageSources: [
+                { key: "imageSource", value: `/a/${address}.png` },
+              ],
+            },
+          },
+        },
+      ],
+      {
+        title: address,
+        name: `${address}.aspx`,
+        description: address,
+        webUrl: url,
+        lastModifiedBy: { user: { displayName: address } },
+      },
+    )
+    const images = sharePointPageImages(one, HANDBOOK)
+    expect(images).toHaveLength(1)
+    for (const copied of [[], images.map(({ path }) => path)]) {
+      const file = sharePointPageFile({
+        site: { ...site, name: address },
+        page: one,
+        copied: new Set(copied),
+      })
+      expect(file.path).not.toMatch(leak)
+      expect(file.content).not.toMatch(leak)
+    }
+  })
+
+  it.each(forms)(
+    "does not write a %s address of a document",
+    (_name, address) => {
+      const folder = { id: "0F1", name: address }
+      const [found] =
+        sharePointDocuments(
+          tree(
+            item({
+              ...folder,
+              folder: {},
+              parentReference: { id: "ROOT" },
+            }),
+            item({
+              id: "01PLAN",
+              name: `${address}.docx`,
+              file: {},
+              webUrl: `https://acme.sharepoint.com/a/${address}.docx`,
+              lastModifiedBy: { user: { displayName: address } },
+              parentReference: { id: folder.id },
+            }),
+          ),
+          undefined,
+        ) ?? []
+      if (!found) throw new Error("no document")
+      for (const content of [
+        { text: `${address} https://example.com/${address}` },
+        { noText: "encrypted" as const },
+      ]) {
+        const file = sharePointDocumentFile({
+          site: { ...site, name: address },
+          library: {
+            id: "b!AcmeHandbookDocumentsLibrary",
+            name: address,
+            folder,
+          },
+          libraryUrl: `https://acme.sharepoint.com/sites/handbook/${address}`,
+          document: found,
+          content,
+        })
+        expect(file.path).not.toMatch(leak)
+        expect(file.content).not.toMatch(leak)
+        expect(file.content).toContain("url: https://acme.sharepoint.com")
+      }
+    },
+  )
+})

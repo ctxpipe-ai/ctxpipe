@@ -5,7 +5,6 @@ import {
   sharePointSiteIdSchema,
 } from "../../domain/workspace-sources/providers/sharepoint.js"
 import { getMicrosoftConnection } from "../../models/microsoft-connector.js"
-import { withoutEmailAddresses } from "../../services/connectors/customer-text.js"
 import {
   MicrosoftRevokedError,
   microsoftApp,
@@ -19,6 +18,7 @@ import {
   sharePointGraph,
   sharePointProvider,
 } from "../../services/sharepoint/client.js"
+import { withoutAddresses } from "../../services/sharepoint/converter.js"
 import {
   microsoftConnectorRoutes,
   microsoftOauthCallbackRoutes,
@@ -36,7 +36,7 @@ const named = z.object({ id: z.string(), name: z.string() })
 /** The editor writes the names into the source file, which is in Git. */
 const publicName = ({ id, name }: { id: string; name: string }) => ({
   id,
-  name: withoutEmailAddresses(name),
+  name: withoutAddresses(name),
 })
 
 const siteRoute = createRoute({

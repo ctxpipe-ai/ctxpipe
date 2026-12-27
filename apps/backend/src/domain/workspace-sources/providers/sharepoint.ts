@@ -49,7 +49,7 @@ const nameSchema = z
   .min(1)
   .max(64)
   .refine(
-    (name) => !/[\w.%+-]@[\w-]+\.[a-z]{2}/i.test(name),
+    (name) => !/[\w.%+-](?:@|%(?:25)*40)[\w-]+\.[a-z]{2}/i.test(name),
     "Remove the email address from the name",
   )
 

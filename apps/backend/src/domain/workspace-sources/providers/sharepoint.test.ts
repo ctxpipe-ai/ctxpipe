@@ -50,6 +50,10 @@ describe("SharePoint source scope", () => {
       "a name with an email address",
       [site({ name: "Robin robin@example.com" })],
     ],
+    [
+      "a name with an encoded email address",
+      [library({ name: "robin%40example.com" })],
+    ],
     ["a library id with a path", [library({ id: `${LIBRARY}/../root` })]],
     ["a short library id", [library({ id: "b!x" })]],
     [
