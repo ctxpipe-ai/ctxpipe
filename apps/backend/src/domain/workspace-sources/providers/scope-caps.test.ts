@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { parseSourceEntry } from "../sources-file.js"
+import { AZURE_DEVOPS_SOURCE_MAX_PROJECTS } from "./azure-devops.js"
 import { BUILDKITE_SOURCE_MAX_PIPELINES } from "./buildkite.js"
 import {
   CONFLUENCE_SOURCE_MAX_PAGES_PER_SPACE,
@@ -118,6 +119,18 @@ const lists = [
       files: ids(n, (i) => `1AbcDEFghi${i}`).map((id) => ({ id, title: id })),
     }),
     message: `files: Select at most ${GOOGLE_DRIVE_SOURCE_MAX_FILES} Google Drive files`,
+  },
+  {
+    provider: "azure-devops",
+    max: AZURE_DEVOPS_SOURCE_MAX_PROJECTS,
+    scope: (n: number) => ({
+      organization: "acme",
+      projects: ids(
+        n,
+        (i) => `11111111-2222-4333-8444-${String(i).padStart(12, "0")}`,
+      ).map((id) => ({ id, name: id, include: ["wiki"] })),
+    }),
+    message: `projects: Select at most ${AZURE_DEVOPS_SOURCE_MAX_PROJECTS} Azure DevOps projects`,
   },
 ]
 

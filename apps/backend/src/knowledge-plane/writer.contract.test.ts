@@ -1758,36 +1758,38 @@ describe("reference keys (CTX-1400)", () => {
     }
   })
 
-  it("the first Google Drive source writes the stored files again, so that a link of an old file gets its key (ADR-086)", async () => {
-    const remote = await Remote.create()
-    try {
-      const workspaceId = await newWorkspace()
-      await run(
-        remote,
-        workspaceId,
-        await remote.commit({
-          "docs/plan.md":
-            "See https://docs.google.com/document/d/1PlanDoc000001/edit\n",
-        }),
-      )
-      const source = (provider: string) => ({
-        [`sources/${provider}/a.md`]: `---\nprovider: ${provider}\nconnection: con_a\n---\n`,
-      })
-      // The source of another provider writes only itself.
-      expect(
-        await run(remote, workspaceId, await remote.commit(source("linear"))),
-      ).toMatchObject({ mode: "full", documentsChanged: 1 })
-      expect(
+  it.each([
+    ["google-drive", "ADR-086"],
+    ["azure-devops", "ADR-089"],
+  ])(
+    "the first %s source writes the stored files again, so that a link of an old file gets its key (%s)",
+    async (linked) => {
+      const remote = await Remote.create()
+      try {
+        const workspaceId = await newWorkspace()
         await run(
           remote,
           workspaceId,
-          await remote.commit(source("google-drive")),
-        ),
-      ).toMatchObject({ mode: "full", documentsChanged: 3 })
-    } finally {
-      await remote.remove()
-    }
-  })
+          await remote.commit({
+            "docs/plan.md":
+              "See https://docs.google.com/document/d/1PlanDoc000001/edit\n",
+          }),
+        )
+        const source = (provider: string) => ({
+          [`sources/${provider}/a.md`]: `---\nprovider: ${provider}\nconnection: con_a\n---\n`,
+        })
+        // The source of another provider writes only itself.
+        expect(
+          await run(remote, workspaceId, await remote.commit(source("linear"))),
+        ).toMatchObject({ mode: "full", documentsChanged: 1 })
+        expect(
+          await run(remote, workspaceId, await remote.commit(source(linked))),
+        ).toMatchObject({ mode: "full", documentsChanged: 3 })
+      } finally {
+        await remote.remove()
+      }
+    },
+  )
 
   it("when the target file goes away, the link becomes missing", async () => {
     const remote = await Remote.create()

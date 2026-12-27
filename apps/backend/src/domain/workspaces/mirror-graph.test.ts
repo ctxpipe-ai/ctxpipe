@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
 
+import {
+  azureDevOpsContentRoot,
+  wikiFiles,
+  workItemFile,
+} from "../../services/azure-devops/converter.js"
 import { buildkitePipelineFiles } from "../../services/buildkite/converter.js"
 import { toConfluenceMarkdownFile } from "../../services/confluence/converter.js"
 import { createConnectorAssetBytePool } from "../../services/connectors/assets.js"
@@ -22,6 +27,7 @@ import {
   toSlackChannelIndexFile,
   toSlackThreadMarkdownFile,
 } from "../../services/slack/converter.js"
+import { shopIssue } from "../../test/github-issue.js"
 import { GOOGLE_DRIVE_MIME_TYPES } from "../workspace-sources/providers/google-drive.js"
 import { claimsUpgradeRemainder } from "./hydrate-write-jobs.js"
 import {
@@ -569,5 +575,106 @@ describe("Google Drive mirror units", () => {
     expect(edges).toContainEqual({ from: plan.path, to: deck.path })
     expect(edges).toContainEqual({ from: notes.path, to: plan.path })
     expect(edges).toContainEqual({ from: notes.path, to: deck.path })
+  })
+})
+
+describe("Azure DevOps mirror units", () => {
+  const project = {
+    id: "11111111-2222-4333-8444-000000000001",
+    name: "Web Shop",
+  }
+  const workItem = (id: number, description = "", parent?: number) =>
+    workItemFile({
+      organization: "acme",
+      root: azureDevOpsContentRoot("acme", project, "work-items"),
+      item: {
+        id,
+        fields: {
+          "System.Title": `Item ${id}`,
+          "System.WorkItemType": "Bug",
+          "System.Description": description,
+        },
+        relations: parent
+          ? [
+              {
+                rel: "System.LinkTypes.Hierarchy-Reverse",
+                url: `https://dev.azure.com/acme/_apis/wit/workItems/${parent}`,
+                attributes: { name: "Parent" },
+              },
+            ]
+          : [],
+      },
+      comments: [],
+      copied: new Set(),
+    })
+  const pages = [
+    { id: 1, path: "/Home" },
+    { id: 2, path: "/Home/Rules" },
+  ]
+  const wiki = wikiFiles({
+    organization: "acme",
+    root: azureDevOpsContentRoot("acme", project, "wiki"),
+    project,
+    wiki: { id: "77777777-2222-4333-8444-000000000001", name: "Shop.wiki" },
+    pages,
+  })
+  const page = (index: number, text: string) => {
+    const found = pages[index]
+    if (!found) throw new Error("no page")
+    return wiki.fileOf(found, text)
+  }
+
+  it("gives work items and wiki pages kinds, and links them", () => {
+    const epic = workItem(3)
+    const bug = workItem(
+      12,
+      '<a href="https://dev.azure.com/acme/Web%20Shop/_wiki/wikis/Shop.wiki/2/Rules">rules</a>',
+      3,
+    )
+    const home = page(0, "See #12 and [rules](/Home/Rules).")
+    const rules = page(1, "Be kind")
+    const { unit, edges } = hydrate([epic, bug, home, rules])
+    expect(unit(bug.path)).toMatchObject({ kind: "Issue", title: "Item 12" })
+    expect(unit(rules.path)).toMatchObject({ kind: "Page", title: "Rules" })
+    expect(edges).toContainEqual({ from: bug.path, to: epic.path })
+    expect(edges).toContainEqual({ from: bug.path, to: rules.path })
+    expect(edges).toContainEqual({ from: home.path, to: bug.path })
+    expect(edges).toContainEqual({ from: home.path, to: rules.path })
+  })
+
+  it.each([
+    ["AB#12", "Fixes AB#12."],
+    ["its URL", "See https://dev.azure.com/acme/_workitems/edit/12"],
+    [
+      "its URL with the project",
+      "See https://dev.azure.com/acme/Web%20Shop/_workitems/edit/12/",
+    ],
+    [
+      "its old URL",
+      "See https://acme.visualstudio.com/Web%20Shop/_workitems/edit/12",
+    ],
+  ])("links a GitHub text that names a work item by %s", (_, body) => {
+    const from = shopIssue({ title: "A change", body })
+    const bug = workItem(12)
+    expect(hydrate([from, bug]).edges).toContainEqual({
+      from: from.path,
+      to: bug.path,
+    })
+  })
+
+  it.each([
+    ["another number", "Fixes AB#123"],
+    ["a longer word", "CRAB#12 and AB#12x"],
+    [
+      "another organization",
+      "See https://dev.azure.com/other/_workitems/edit/12",
+    ],
+  ])("makes no link for %s", (_, body) => {
+    const from = shopIssue({ title: "A change", body })
+    expect(
+      hydrate([from, workItem(12)]).edges.filter(
+        (edge) => edge.from === from.path,
+      ),
+    ).toEqual([])
   })
 })

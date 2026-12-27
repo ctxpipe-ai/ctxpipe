@@ -620,6 +620,8 @@ describe("knowledgeRows", () => {
     ["notion/pages/roadmap.md", "Roadmap.\n", "docs"],
     ["confluence/spaces/eng/page.md", "Page.\n", "docs"],
     ["google-drive/files/plan--1PlanDoc000001/index.md", "Plan.\n", "docs"],
+    ["azure-devops/acme/shop--1/work-items/7.md", "Item.\n", "issue"],
+    ["azure-devops/acme/shop--1/wiki/w--1/a--1/index.md", "Page.\n", "docs"],
     ["github/issues/acme/app/7.md", "Issue.\n", "issue"],
     ["linear/issues/ENG-1.md", "Issue.\n", "issue"],
     ["plain/threads/t1.md", "Thread.\n", "issue"],

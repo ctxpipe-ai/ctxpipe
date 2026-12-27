@@ -5,6 +5,7 @@ import { assertNotInOrgDbContext } from "../../db/client.js"
 import { azureDevOpsOrganizationSchema } from "../../domain/workspace-sources/providers/azure-devops.js"
 import type { MicrosoftConnection } from "../../models/microsoft-connector.js"
 import {
+  ProviderAnswerTooLargeError,
   readBoundedBytes,
   readBoundedJson,
 } from "../connectors/bounded-json.js"
@@ -328,7 +329,9 @@ export const WORK_ITEM_BATCH_SIZE = 200
 
 /**
  * Up to 200 work items with their fields and links, in one request. A work
- * item that the person cannot read any more is not in the answer.
+ * item that the person cannot read any more is not in the answer. When the
+ * texts together are too large for one answer, two requests read one half
+ * each.
  */
 export async function getWorkItems(
   api: AzureDevOpsApi,
@@ -336,16 +339,26 @@ export async function getWorkItems(
   projectId: string,
   ids: readonly number[],
 ): Promise<AzureDevOpsWorkItem[]> {
-  const { value } = await readJson(
-    z.object({ value: z.array(workItemSchema.nullable()) }),
-    await request(
-      api,
-      orgUrl(organization, [projectId, "_apis", "wit", "workitemsbatch"]),
-      // `fields` cannot come with `$expand`, so all fields come.
-      { ids, $expand: "Relations", errorPolicy: "Omit" },
-    ),
-  )
-  return value.filter((item) => item !== null)
+  try {
+    const { value } = await readJson(
+      z.object({ value: z.array(workItemSchema.nullable()) }),
+      await request(
+        api,
+        orgUrl(organization, [projectId, "_apis", "wit", "workitemsbatch"]),
+        // `fields` cannot come with `$expand`, so all fields come.
+        { ids, $expand: "Relations", errorPolicy: "Omit" },
+      ),
+    )
+    return value.filter((item) => item !== null)
+  } catch (error) {
+    if (!(error instanceof ProviderAnswerTooLargeError) || ids.length < 2)
+      throw error
+    const half = Math.ceil(ids.length / 2)
+    return [
+      ...(await getWorkItems(api, organization, projectId, ids.slice(0, half))),
+      ...(await getWorkItems(api, organization, projectId, ids.slice(half))),
+    ]
+  }
 }
 
 const commentSchema = z.object({
