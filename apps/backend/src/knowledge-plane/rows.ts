@@ -352,6 +352,8 @@ function sourceTypeOf(file: {
     case "plain":
     case "pagerduty":
       return "issue"
+    case "incident-io":
+      return file.path.endsWith(".post-mortem.md") ? "docs" : "issue"
     case "slack":
       return "chat"
     default:
