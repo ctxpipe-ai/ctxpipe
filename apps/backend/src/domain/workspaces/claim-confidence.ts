@@ -5,7 +5,7 @@ const DEFAULT_HALF_LIFE_MS = 180 * DAY_MS
 export function sourceHalfLifeMs(source: string | null | undefined): number {
   const key = source?.trim().toLowerCase() ?? ""
   if (key.includes("slack")) return 21 * DAY_MS
-  if (key.includes("linear")) return 120 * DAY_MS
+  if (key.includes("linear") || key.includes("jira")) return 120 * DAY_MS
   if (key.includes("notion") || key.includes("confluence")) return 180 * DAY_MS
   if (
     key.includes("git") ||

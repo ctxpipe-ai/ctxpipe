@@ -110,6 +110,55 @@ export function parseLinearIssueUrl(rawUrl: string): string | null {
   return identifier ? normalizeLinearIdentifier(identifier) : null
 }
 
+/** The site and the key of a Jira issue, from its URL or a URL of a board. */
+export type JiraIssueReference = { host: string; key: string }
+
+const JIRA_ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/
+
+/**
+ * The issue of a Jira URL, or null: `https://<site>/browse/ENG-12`, and on a
+ * Jira Cloud site also `…?selectedIssue=ENG-12` of a board and
+ * `…/issues/ENG-12` of a project.
+ */
+export function parseJiraIssueUrl(rawUrl: string): JiraIssueReference | null {
+  if (!URL.canParse(rawUrl)) return null
+  const url = new URL(rawUrl)
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null
+  const host = url.hostname.toLowerCase()
+  const parts = url.pathname.split("/").filter(Boolean)
+  const cloud = host.endsWith(".atlassian.net") && parts[0] === "jira"
+  const key = (
+    parts[0] === "browse" && parts.length === 2
+      ? parts[1]
+      : cloud
+        ? (url.searchParams.get("selectedIssue") ??
+          (parts.at(-2) === "issues" ? parts.at(-1) : undefined))
+        : undefined
+  )?.toUpperCase()
+  return key && JIRA_ISSUE_KEY.test(key) ? { host, key } : null
+}
+
+/**
+ * The key of a Jira issue in its site: `iss:jira:ENG-12@acme.atlassian.net`.
+ * A key such as `ENG-12` is unique only in its site.
+ */
+export const jiraIssueDedupKey = ({ host, key }: JiraIssueReference) =>
+  `iss:jira:${key}@${host}`
+
+/**
+ * The text with no Markdown link to a Linear or a Jira issue. The identifier
+ * in the text of such a link is a part of the link, so its URL decides.
+ */
+export function withoutIssueLinks(text: string): string {
+  return text.replace(
+    /\[[^\]]*\]\((https?:\/\/[^)\s]*)\)/gi,
+    (link, url: string) =>
+      /^https?:\/\/linear\.app\//i.test(url) || parseJiraIssueUrl(url)
+        ? " "
+        : link,
+  )
+}
+
 /**
  * Bare identifiers (`ENG-123`) in free text, restricted to known team keys so
  * `UTF-8`, `SHA-256`, `ISO-8601` never match. Returns distinct, normalized.

@@ -7,15 +7,18 @@ import {
   extractUrls,
   githubIssueOrPullDedupKey,
   issueDedupKey,
+  jiraIssueDedupKey,
   LINEAR_ID_KEY_PREFIX,
   linearIdDedupKey,
   linearWorkspaceOfUrl,
   normalizeLinearIdentifier,
   parseConfluencePageUrl,
+  parseJiraIssueUrl,
   parseLinearEntityUrl,
   parseLinearIssueUrl,
   parseSlackPermalink,
   threadDedupKey,
+  withoutIssueLinks,
   withoutUrls,
 } from "../domain/codeIngestion/referenceResolver.js"
 import { resolveHydrateLink } from "../domain/workspaces/hydrate.js"
@@ -86,6 +89,8 @@ export function referenceKeysOfUrl(url: string): string[] {
     for (const key of [issue && issueDedupKey(issue), entity])
       if (key) keys.push(`${key}@${linearWorkspace}`)
   }
+  const jira = parseJiraIssueUrl(url)
+  if (jira) keys.push(jiraIssueDedupKey(jira))
   const page = parseConfluencePageUrl(url)
   if (page) keys.push(confluencePageDedupKey(page.pageId))
   const thread = parseSlackPermalink(url)
@@ -123,6 +128,21 @@ function linearIssueIdLinks(
       attributes.teamId,
     ]),
     ...links("HAS_LABEL", asStringArray(attributes.labelIds)),
+  ]
+}
+
+/** A Jira issue is `PART_OF` its parent issue, for example its epic. */
+function jiraParentLinks(
+  path: string,
+  attributes: Record<string, unknown>,
+): ReferenceLink[] {
+  if (!path.startsWith("jira/") || typeof attributes.parent !== "string")
+    return []
+  const issue = parseJiraIssueUrl(String(attributes.url ?? ""))
+  if (!issue) return []
+  const key = jiraIssueDedupKey({ host: issue.host, key: attributes.parent })
+  return [
+    { key, predicate: "PART_OF", confidence: 1, validFrom: null, text: "" },
   ]
 }
 
@@ -358,8 +378,10 @@ function* githubReferencesOf(
 }
 
 /**
- * The Linear identifiers of a text. A file names no Linear team, so each
- * identifier in capitals is a key. A large file can hold millions of them,
+ * The Linear identifiers and the Jira keys of a text: both have the form
+ * `ENG-12`, and the text does not tell which one it is, so they share one
+ * key. A file names no team or project, so each identifier in capitals is a
+ * key. A large file can hold millions of them,
  * so they come one at a time.
  */
 function* linearReferencesOf(text: string): Generator<TextReference> {
@@ -580,7 +602,8 @@ function mentionLinks(input: {
 /**
  * The reference keys of one parsed file.
  * - `keys`: from the front matter of a mirror file (`notion_id`, `url`,
- *   `identifier`, the `id` of a Linear file), from the path of a
+ *   `identifier`, the `key` of a Jira issue, the `id` of a Linear file),
+ *   from the path of a
  *   Confluence page or a Slack thread, the `CHANGED` keys of a package or a
  *   Repository file, and the keys by which an issue can mention a knowledge
  *   unit (`name:`, `op:`, `oppath:`).
@@ -652,17 +675,14 @@ export function fileReferences(input: {
     if (!URL.canParse(url)) continue
     for (const key of referenceKeysOfUrl(url)) linkTo(key, url)
   }
-  // An identifier in a URL or in a Linear link is part of that link. The
+  // An identifier in a URL or in a Linear or Jira link is part of that link. The
   // longest URL goes first, so that no URL leaves the tail of a longer one
   // (`#41` of `…/docs#41` after `…/docs`).
   const text = [...urls]
     .sort((a, b) => b.length - a.length)
     .reduce(
       (body, url) => body.replaceAll(url, " "),
-      input.body.replace(
-        /\[[^\]]*\]\((https?:\/\/linear\.app\/[^)\s]*)\)/gi,
-        " ",
-      ),
+      withoutIssueLinks(input.body),
     )
   // An identifier that names no file (for example `SHA-256`) is a `missing`
   // target when it is read, and it stores no placeholder row.
@@ -685,6 +705,7 @@ export function fileReferences(input: {
   ))
     linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
+  for (const link of jiraParentLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it
   // finds the page after the page moved.
   const dir = path.split("/").slice(0, -1).join("/")

@@ -349,6 +349,7 @@ function sourceTypeOf(file: {
       if (folder === "pulls") return file.merged ? "merged-pr" : "open-pr"
       return folder === "issues" ? "issue" : "other"
     case "linear":
+    case "jira":
     case "plain":
     case "pagerduty":
       return "issue"
