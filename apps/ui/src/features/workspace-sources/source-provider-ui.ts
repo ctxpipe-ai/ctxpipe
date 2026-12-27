@@ -6,6 +6,7 @@ import type { ComponentType } from "react"
 
 import { scrollToPaneTop } from "@/lib/scroll-pane"
 
+import { azureDevOpsSourceUi } from "./providers/azure-devops"
 import { buildkiteSourceUi } from "./providers/buildkite"
 import { confluenceSourceUi } from "./providers/confluence"
 import { gitSourceUi } from "./providers/git"
@@ -60,6 +61,7 @@ export const SOURCE_PROVIDER_UI: Record<SourceProvider, SourceProviderUi> = {
   buildkite: buildkiteSourceUi,
   plain: plainSourceUi,
   "google-drive": googleDriveSourceUi,
+  "azure-devops": azureDevOpsSourceUi,
   git: gitSourceUi,
 }
 
