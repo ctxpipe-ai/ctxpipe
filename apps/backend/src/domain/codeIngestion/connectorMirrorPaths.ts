@@ -1,14 +1,10 @@
+import { SOURCE_PROVIDERS } from "../workspace-sources/sources-file.js"
+
 /** Top-level context-repo prefixes written by git-native connectors. */
-export const CONNECTOR_MIRROR_ROOTS = [
-  "github",
-  "linear",
-  "notion",
-  "slack",
-  "confluence",
-  "pagerduty",
-  "buildkite",
-  "plain",
-] as const
+export const CONNECTOR_MIRROR_ROOTS = SOURCE_PROVIDERS.filter(
+  // A plain git source has no connector, so it writes no files.
+  (provider) => provider !== "git",
+)
 
 type ConnectorMirrorRoot = (typeof CONNECTOR_MIRROR_ROOTS)[number]
 

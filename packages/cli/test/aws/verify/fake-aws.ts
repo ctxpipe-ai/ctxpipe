@@ -1,7 +1,8 @@
 // A fake AWS account for the verify tests: msw replays the AWS answers that
-// `record-answers.ts` recorded from a live release-test stack (2026-12-01,
-// `@ctxpipe/aws-cdk` canary after an upgrade from 3.2.0, size small, SES in
-// the sandbox). Each request gets the recorded answer of the same call and
+// `record-answers.ts` recorded from a live stack (2026-12-22,
+// `@ctxpipe/aws-cdk` before 4.0.0, a first deploy, size small, SES in the
+// sandbox). The stack has two ECS clusters: the one of the agent tasks, which
+// comes first and has no service, and the one of the services. Each request gets the recorded answer of the same call and
 // the same request body.
 //
 // - recorded.json: a working deploy; verify passed each check.
@@ -22,11 +23,8 @@ import working from "./recorded.json" with { type: "json" }
 export const REGION = "us-east-1"
 export const ORIGIN = "https://ctxpipe.example.com"
 export const ADMIN = "admin@person.test"
-/** The instance and the address of each host of the recorded stack. */
-export const KNOWLEDGE = { instance: "i-02191af701aa2e334", ip: "10.0.4.40" }
-export const SANDBOX = { instance: "i-0689405e045523c06", ip: "10.0.3.30" }
-export const SANDBOX_OUTPUT =
-  "CtxPipeOutputsSandboxHostAutoScalingGroupName28465E46"
+/** The instance and the address of the knowledge store of the recorded stack. */
+export const KNOWLEDGE = { instance: "i-06a9166a6ddab76e5", ip: "10.0.3.30" }
 export const APP_URL_OUTPUT = "CtxPipeOutputsAppUrlD312BE55"
 
 export interface Answer {

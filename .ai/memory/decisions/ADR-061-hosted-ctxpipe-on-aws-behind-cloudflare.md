@@ -1,6 +1,6 @@
 # ADR-061: Hosted ctxpipe on AWS (us-west-2) behind Cloudflare
 
-**Status:** Proposed (draft for the CTO's review, 2026-11-07) | **Date:** 2026-11-07 | **Tags:** infra, aws, cloudflare, pulumi, aurora, agentcore, previews, observability, security
+**Status:** Proposed (draft for the CTO's review, 2026-11-07; [ADR-082](ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md) replaces the AgentCore sandboxes of decisions 14 to 18 and 21, and CTX-2094 deleted their code) | **Date:** 2026-11-07 | **Tags:** infra, aws, cloudflare, pulumi, aurora, agentcore, previews, observability, security
 
 ## Context
 

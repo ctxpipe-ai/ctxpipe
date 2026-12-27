@@ -14,8 +14,12 @@ import {
   appConfigFile,
   type AwsAppConfig,
   certificateArnPattern,
+  type DecisionProvider,
+  decisionProviders,
   isIpv4Cidr,
+  isPlainHttpsUrl,
   profileName,
+  readAppConfig,
   sizes,
   vpcIdPattern,
   writeAppConfig,
@@ -50,6 +54,10 @@ export interface InitFlags {
   certificateArn?: string
   /** Comma-separated IPv4 CIDRs. */
   allowedCidrs?: string
+  /** The decision model provider; no default (CTX-2079). */
+  decisionProvider?: string
+  decisionModel?: string
+  decisionBaseUrl?: string
 }
 
 const constructPackage = "@ctxpipe/aws-cdk"
@@ -68,7 +76,11 @@ export async function initApp(
   progress: Progress,
   cwd: string = process.cwd(),
 ): Promise<InitOutput> {
-  requireFlags({ "--domain": flags.domain, "--admin-email": flags.adminEmail })
+  requireFlags({
+    "--domain": flags.domain,
+    "--admin-email": flags.adminEmail,
+    "--decision-provider": flags.decisionProvider,
+  })
   const domain = (flags.domain ?? "").trim().toLowerCase().replace(/\.$/, "")
   const adminEmail = (flags.adminEmail ?? "").trim()
   const size = (flags.size ?? "small") as AppSize
@@ -118,6 +130,22 @@ export async function initApp(
     throw new UsageError(
       "--allowed-cidrs must be IPv4 CIDRs separated by commas (for example 203.0.113.0/24)",
     )
+  const decisionProvider = (flags.decisionProvider ?? "").trim()
+  if (!(decisionProviders as readonly string[]).includes(decisionProvider))
+    throw new UsageError(
+      `--decision-provider must be one of ${decisionProviders.join(", ")}`,
+    )
+  const decisionModel = flags.decisionModel?.trim()
+  if (flags.decisionModel !== undefined && !decisionModel)
+    throw new UsageError("--decision-model must not be blank")
+  const decisionBaseUrl = flags.decisionBaseUrl?.trim()
+  if (
+    flags.decisionBaseUrl !== undefined &&
+    !isPlainHttpsUrl(decisionBaseUrl ?? "")
+  )
+    throw new UsageError(
+      "--decision-base-url must be an HTTPS URL with no user, password or query, for example https://models.example.com/v1",
+    )
   if (
     existsSync(dir) &&
     readdirSync(dir).length > 0 &&
@@ -126,6 +154,15 @@ export async function initApp(
     throw new UsageError(
       `The folder ${dir} is not empty and holds no ${appConfigFile}. Give another --dir.`,
     )
+
+  let written: AwsAppConfig | undefined
+  try {
+    written = readAppConfig(dir)
+  } catch (error) {
+    throw new UsageError(
+      `${(error as Error).message}. Correct the file, or delete it when no stack is deployed from this folder.`,
+    )
+  }
 
   const checks: CheckResult[] = []
   const profile = flags.profile
@@ -160,6 +197,7 @@ export async function initApp(
       flags.vpcId,
       privateSubnetIds,
       stackName,
+      written?.network,
     ).catch((err: unknown) => ({
       check: awsErrorCheck(err, profile, "network.vpc", "Reading the VPC"),
       network: undefined,
@@ -216,6 +254,11 @@ export async function initApp(
     ...(certificateArn ? { certificateArn } : {}),
     ...(network ? { network } : {}),
     ...(cidrItems ? { allowedCidrs: [...new Set(cidrItems)] } : {}),
+    decisionModel: {
+      provider: decisionProvider as DecisionProvider,
+      ...(decisionModel ? { model: decisionModel } : {}),
+      ...(decisionBaseUrl ? { baseUrl: decisionBaseUrl } : {}),
+    },
   }
   mkdirSync(join(dir, "bin"), { recursive: true })
   writeAppConfig(dir, config)

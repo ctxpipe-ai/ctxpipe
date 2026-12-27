@@ -274,6 +274,15 @@ export const workspaceSemanticMerge = defineWorkflow(
                 env,
               ),
           )
+          if (committed && "stopped" in committed) {
+            // The order of a GitHub mirror file is not known: nothing
+            // changes, and the job and the run fail with the reason.
+            await releaseLease()
+            await step.run({ name: "fail-unordered" }, () =>
+              persistWriteJobStatus(input.jobId, "failed", committed.stopped),
+            )
+            throw new Error(committed.stopped)
+          }
           if (!committed) {
             const refreshed = await step.run({ name: "confirm-no-op" }, () =>
               refreshWorkspaceWriteRevision(input, revision, env),

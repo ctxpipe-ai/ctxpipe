@@ -81,7 +81,6 @@ describe("decisions skill in the sandbox", () => {
           modelBase: "stub",
           models: [],
           skills: bundle.skills,
-          proxyAddsCredentials: true,
           toolBridgeUrl: "http://127.0.0.1:9/tool-bridge",
         }),
       })

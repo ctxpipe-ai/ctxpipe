@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   chunkKnowledgeBody,
+  chunkSection,
   documentChunks,
   markdownLines,
 } from "./knowledge-chunks.js"
@@ -190,5 +191,17 @@ describe("documentChunks", () => {
       { ordinal: 1, startLine: 3, endLine: 4, text: "H\n\n# H\nSame." },
     ])
     expect(documentChunks({ body: "", title: "Empty" })).toEqual([])
+  })
+
+  it("chunkSection gives the section of a stored chunk, and keeps a paragraph that starts with the file name", () => {
+    const [first, second] = documentChunks({
+      body: "# A\nOne.\n## B\nTwo.\n",
+      title: "Guide",
+    })
+    expect(chunkSection(first?.text ?? "", "Guide")).toBe("# A\nOne.")
+    expect(chunkSection(second?.text ?? "", "Guide")).toBe("## B\nTwo.")
+    const body = "gateway maintenance needs downtime.\n\nCall the owner."
+    const [untitled] = documentChunks({ body, title: null })
+    expect(chunkSection(untitled?.text ?? "", "gateway")).toBe(body)
   })
 })

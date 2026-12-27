@@ -1,0 +1,31 @@
+---
+title: "ctxpipe 4.0"
+date: "2026-12-24"
+summary: "The knowledge of your team now lives in a Git repository that you own. Your coding agents search it with new MCP tools."
+draft: false
+---
+
+ctxpipe 4.0 brings together the work since version 3.2 of October 1.
+
+Version 3.2 kept what it learned from your code in a graph database. Now that knowledge is a set of files in Git. You can read it, correct it in a pull request, and keep it if you stop using ctxpipe.
+
+## Features
+
+- **Workspaces.** A [Workspace](/docs/workspaces) is a Git repository with the knowledge of a team: what ctxpipe extracts from your code, what your connectors bring in, and what people write.
+- **New MCP tools.** Your agent [searches a Workspace](/docs/mcp/use-from-your-agent), opens a result, and follows its links, for example from an issue to the pull request that closed it. These tools replace `ctx_advisor`.
+- **Workspace chat.** [Ask a question or change a file](/docs/workspaces/chat). Each change goes to a pull request.
+- **Sandboxes with no keys.** The agents of ctxpipe and its code indexers run in sandboxes that hold no GitHub token and no model key.
+- **Two new connectors.** Buildkite brings in pipelines and their builds. Plain brings in Help Centers and thread labels.
+- **Simpler self-hosting.** ctxpipe can use the VPC, domain and certificate that you have. The `ctxpipe` CLI 1.0 sets up, checks and deploys an install on AWS.
+
+## Before you upgrade
+
+Version 4.0 has breaking changes for self-hosted installs: the graph database is gone, ctxpipe indexes your code again, and some model settings are new. Follow [Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2).
+
+For a new install, use 4.0. Version 3.2.0 no longer deploys on AWS, because AWS retired its database version.
+
+## Release history
+
+- Each change of this release: [`@ctxpipe/aws-cdk` 4.0.0](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/%40ctxpipe%2Faws-cdk%404.0.0) and [`ctxpipe` CLI 1.0.0](https://github.com/ctxpipe-ai/ctxpipe/releases/tag/ctxpipe%401.0.0).
+- Each version before it: [release history](https://github.com/ctxpipe-ai/ctxpipe/releases).
+- The year in short: [ctxpipe in 2026, up to 4.0](/changelog/2026-12-23).

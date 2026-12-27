@@ -15,6 +15,7 @@ import {
   plannedIngestSkills,
 } from "../ingestion/ingestion-plan.js"
 import {
+  holdsDiscoveredRoots,
   INGESTION_V2_WORKFLOW_NAME,
   type IngestSource,
 } from "../ingestion/ingestion-run.js"
@@ -107,7 +108,7 @@ export { isReingestUpgradeKey, reingestUpgradeKey } from "./keys.js"
 /**
  * Why this deployment cannot run an ingest sandbox, or null. It makes the
  * same provider choice as ingestion (`ingestIsolation` in
- * `ingest-shard-sandbox.ts`): AgentCore on hosted, Docker on self-host. A Docker
+ * `ingest-shard-sandbox.ts`): nitro on hosted, Docker on self-host. A Docker
  * host that does not answer fails the run with its own message
  * (`dockerHostError`), because only a start of a container proves it.
  */
@@ -116,11 +117,11 @@ export function ingestSandboxUnavailable(
 ): string | null {
   const provider = lockedSandboxProvider(env) ?? "docker"
   if (provider === "docker") return null
-  if (provider === "agentcore")
-    return env.AGENTCORE_RUNTIME_ARN?.trim()
+  if (provider === "nitro")
+    return env.AGENT_SANDBOX_CLUSTER?.trim()
       ? null
-      : "Re-ingestion needs the AgentCore runtime. Set AGENTCORE_RUNTIME_ARN on the backend and the worker."
-  return "Re-ingestion needs a Docker or AgentCore sandbox. This deployment runs agents unsandboxed."
+      : "Re-ingestion needs the nitro agent sandboxes. Set AGENT_SANDBOX_CLUSTER and the other AGENT_SANDBOX_ settings on the backend and the worker."
+  return "Re-ingestion needs a Docker or nitro sandbox. This deployment runs agents unsandboxed."
 }
 
 export type ReingestRepository = {
@@ -334,8 +335,7 @@ async function lastIngestionHistory(
       join openworkflow.step_attempts discover
         on discover.namespace_id = run.namespace_id
         and discover.workflow_run_id = run.id
-        and discover.step_name = 'discover-roots'
-        and discover.status = 'completed'
+        and ${holdsDiscoveredRoots(sql`discover`)}
       where run.namespace_id = ${namespaceId}
         and run.workflow_name = ${INGESTION_V2_WORKFLOW_NAME}
         and run.input->>'orgId' = ${orgId}

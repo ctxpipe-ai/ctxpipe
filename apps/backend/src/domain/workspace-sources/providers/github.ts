@@ -87,8 +87,12 @@ type GithubSourceScope = z.infer<typeof githubScopeSchema>
  * The GitHub source scope: the repositories linked to the Workspace. ctxpipe
  * clones and indexes them; it does not mirror them as files.
  */
-export const githubSourceScope: SourceScopeDefinition = {
+export const githubSourceScope: SourceScopeDefinition<
+  Record<string, unknown>,
+  "github"
+> = {
   connectionType: "github",
+  syncsContent: false,
   label: "GitHub",
   schema: githubScopeSchema,
   summarize: (scope) => {
@@ -111,8 +115,12 @@ const githubFileScopeSchema = z.strictObject({
 })
 
 /** The GitHub scope of a source file under `sources/github/`. */
-export const githubFileSourceScope: SourceScopeDefinition = {
+export const githubFileSourceScope: SourceScopeDefinition<
+  Record<string, unknown>,
+  "github"
+> = {
   connectionType: "github",
+  syncsContent: false,
   label: "GitHub",
   schema: githubFileScopeSchema,
   summarize: (scope) => {

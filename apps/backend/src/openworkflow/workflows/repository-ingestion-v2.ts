@@ -74,6 +74,7 @@ import { withCrashLoopGuard } from "../crash-loop.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 import { openWorkflowExecution } from "../execution-lease.js"
 import { cleanUpUnlessParked } from "../isSleepSignal.js"
+import { runSandboxStep } from "../sandbox-step.js"
 import {
   addStepFailures,
   guardedSkillStep,
@@ -394,10 +395,10 @@ export function defineRepositoryIngestionV2Workflow(
         }
         // A crash loop ends the run `partial` with the cause and the fix. A
         // throw would make OpenWorkflow retry the step 10 times (CTX-971).
-        const scope = await step.run({ name: "discover-roots" }, () =>
+        const discover = (name: string) =>
           withCrashLoopGuard(
             run.id,
-            "discover-roots",
+            name,
             async (): Promise<
               | { partial: string; usage?: IngestStepUsage }
               | {
@@ -500,7 +501,12 @@ export function defineRepositoryIngestionV2Workflow(
               const usage = await withRecordedModelCost(discovery, undefined)
               return { partial: error.message, ...(usage ? { usage } : {}) }
             },
-          ),
+          )
+        // Other code reads the roots with `holdsDiscoveredRoots`.
+        const scope = await runSandboxStep(
+          step,
+          { name: "discover-roots" },
+          discover,
         )
         if (scope.partial !== undefined) {
           await release()

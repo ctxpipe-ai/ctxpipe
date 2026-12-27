@@ -16,6 +16,8 @@ ENV CI=true
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/docs/node_modules ./apps/docs/node_modules
 COPY apps/docs ./apps/docs
+# The runbook "Deploy ctxpipe to AWS with an agent" renders this file.
+COPY packages/cli/src/aws/questions.json ./packages/cli/src/aws/questions.json
 RUN cd apps/docs && npm run build
 
 # Production stage

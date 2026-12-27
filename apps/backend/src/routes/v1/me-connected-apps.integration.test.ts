@@ -523,6 +523,27 @@ describe("/api/v1/me/connected-apps (Postgres)", () => {
         expect(await rowCount(userU(), referenceId)).toBe(3)
       },
     )
+
+    // The same rule in the same router: it has the account state of the user.
+    it.each(credentials)(
+      "%s gets 403 on the onboarding state of the user",
+      async (_name, make) => {
+        const response = await createApp().request(
+          "http://backend.test/api/v1/onboarding/user",
+          { headers: await make() },
+        )
+        expect(response.status).toBe(403)
+      },
+    )
+
+    it("a browser session gets the onboarding state of the user", async () => {
+      const response = await createApp().request(
+        "http://backend.test/api/v1/onboarding/user",
+        { headers: { cookie: seedU?.cookie ?? "" } },
+      )
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ canCreateOrganization: true })
+    })
   })
 
   it("refuses a request with no credential", async () => {

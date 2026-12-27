@@ -729,6 +729,7 @@ print(json.dumps({arm: {
         tier: "dev",
         aggregateOnly: false,
         mcpUrl: "x",
+        models: { haiku: "anthropic/claude-haiku-5-5" },
       }),
     )
     const record = (
@@ -807,6 +808,8 @@ print(json.dumps({arm: {
       "**b1plus − tools:** mean delta 0.3 over 3 tasks",
     )
     expect(markdown).toContain("; jira 3 {")
+    // The short name of a model changes its meaning with time.
+    expect(markdown).toContain("The model is `anthropic/claude-haiku-5-5`.")
   })
 })
 
@@ -856,8 +859,8 @@ print(json.dumps({arm: [Path(f).name for f in run.job_config(SimpleNamespace(out
       expect(list).toContain("egress-sidecar.yaml")
   })
 
-  it("gives a baseline a new cache key when the egress sidecar config changes", () => {
-    // A cached baseline ran with one sidecar config: another config is a new key.
+  it("gives a baseline a new cache key when the egress sidecar or the judge panel changes", () => {
+    // A cached baseline ran with one sidecar config, and it holds the score of one panel.
     const keys = JSON.parse(
       python(
         `import run
@@ -869,11 +872,14 @@ model = config["models"]["haiku"]
 run.version = lambda name: "1.0"
 key = lambda: run.cache_key(config, twin, "checkout", model, task, 1, None)
 before = key()
-read = Path.read_bytes
+read, text = Path.read_bytes, Path.read_text
 Path.read_bytes = lambda path: read(path) + (b"# other" if path.name == "egress-sidecar.yaml" else b"")
-print(json.dumps([before, key()]))`,
+sidecar = key()
+Path.read_bytes = read
+Path.read_text = lambda path: text(path).replace("google/gemini", "google/other") if path.name == "judge.ts" else text(path)
+print(json.dumps([before, sidecar, key()]))`,
       ),
     ) as string[]
-    expect(keys[0]).not.toBe(keys[1])
+    expect(new Set(keys).size).toBe(3)
   })
 })

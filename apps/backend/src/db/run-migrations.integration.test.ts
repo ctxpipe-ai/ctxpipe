@@ -1,7 +1,16 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { isDeepStrictEqual } from "node:util"
 
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -19,6 +28,10 @@ const password = "role-password-1"
 // A role as the Neon API makes it: a member of a group with BYPASSRLS.
 const apiRoleName = `ctxpipe_app_api_${suffix}`
 const apiGroupName = `neon_superuser_test_${suffix}`
+
+const migrationsFolder = fileURLToPath(
+  new URL("../../migrations", import.meta.url),
+)
 
 let admin: pg.Client
 let pool: pg.Pool
@@ -101,6 +114,82 @@ describe("runMigrations", () => {
     expect(await tableExists("public.organizations")).toBe(true)
     expect(await tableExists("openworkflow.workflow_runs")).toBe(true)
     await readAsRole()
+  })
+
+  it("has the SQL of each migration folder: the migrator skips a folder without it and gives no error", () => {
+    const without = readdirSync(migrationsFolder, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter(
+        (name) => !existsSync(join(migrationsFolder, name, "migration.sql")),
+      )
+    expect(without).toEqual([])
+  })
+
+  it("isolates each table with an organization column, except the tables of the list", async () => {
+    const { rows } = await pool.query<{
+      name: string
+      column: string
+      enabled: boolean
+      policies: unknown
+    }>(
+      `SELECT c.relname AS name, a.attname AS column, c.relrowsecurity AS enabled,
+         (SELECT json_agg(json_build_object('command', p.polcmd,
+            'permissive', p.polpermissive, 'roles', p.polroles::text,
+            'using', pg_get_expr(p.polqual, p.polrelid),
+            'check', pg_get_expr(p.polwithcheck, p.polrelid)))
+          FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid) AS policies
+       FROM pg_catalog.pg_class c
+       JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+         AND a.attname IN ('org_id', 'organization_id') AND NOT a.attisdropped
+       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')`,
+    )
+    const isolated = ({ column, enabled, policies }: (typeof rows)[number]) => {
+      const own = `(${column} = current_setting('app.organization_id'::text, true))`
+      // One policy for all commands and all roles ({0}): a second one beside it
+      // would widen it.
+      const policy = [
+        {
+          command: "*",
+          permissive: true,
+          roles: "{0}",
+          using: own,
+          check: own,
+        },
+      ]
+      return enabled && isDeepStrictEqual(policies, policy)
+    }
+    // Add a table only when code must use it with no organization context. Each
+    // other table gets the `org_isolation` policy (ADR-042).
+    expect(
+      rows
+        .filter((table) => !isolated(table))
+        .map(({ name }) => name)
+        .sort(),
+    ).toEqual([
+      // A webhook finds the organization of a connection here, before it has an
+      // organization context. It holds no secret (ADR-042).
+      "connection_directory",
+      // A Better Auth hook counts the invitation emails.
+      "invitation_email_days",
+      // Better Auth: a user reads an invitation before the user is a member
+      // (ADR-042).
+      "invitations",
+      // Better Auth: it gives the organizations of a user, before one is
+      // selected (ADR-042).
+      "members",
+      // It gives the organizations of one OAuth grant or personal API key,
+      // before one is selected. Each query names the grant or the key of the
+      // caller (ADR-051).
+      "oauth_grant_organizations",
+      // State of the operator: only operator jobs and the eval hydrate write it,
+      // and the console reads it across organizations. No API returns it
+      // (ADR-074).
+      "organization_classifications",
+      // State of the operator: only the job admin.delete-user writes it. A
+      // trigger on `members` reads it on an insert.
+      "organization_deletions",
+    ])
   })
 
   it("with no password and an existing role, keeps the password and runs every backfill", async () => {
@@ -265,13 +354,7 @@ describe("runMigrations", () => {
 
   it("rolls back the migration on a lock timeout, retries, and applies it once when the lock goes away", async () => {
     const folder = mkdtempSync(join(tmpdir(), "migrations-retry-"))
-    cpSync(
-      fileURLToPath(new URL("../../migrations", import.meta.url)),
-      folder,
-      {
-        recursive: true,
-      },
-    )
+    cpSync(migrationsFolder, folder, { recursive: true })
     // The first statement changes something. The second needs a lock on an app table.
     mkdirSync(join(folder, "29991231000000_retry_probe"))
     writeFileSync(

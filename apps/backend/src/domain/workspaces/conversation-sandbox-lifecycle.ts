@@ -25,6 +25,7 @@ import {
 import { log } from "../../observability/logger.js"
 import { INGESTION_V2_WORKFLOW_NAME } from "../ingestion/ingestion-run.js"
 import {
+  AgentTaskLimitError,
   CHAT_SANDBOX_DELETE_AFTER_MS,
   CHAT_SANDBOX_IDLE_STOP_MS,
   CHAT_SANDBOX_RETENTION_MS,
@@ -33,12 +34,12 @@ import {
   ORG_INGEST_SANDBOX_LIMIT,
   ORG_RUNNING_SANDBOX_LIMIT,
 } from "./chat-lifecycle.js"
-import { POOL_SESSION_TTL_MS, poolRowDueAt } from "./chat-sandbox-pool.js"
 import { pushBeforeSandboxDelete } from "./conversation-branch-push.js"
 import type { WorkspaceRevision } from "./revision.js"
 import {
   revokeFinishedIngestGitTokens,
   revokeIdleRunGitTokens,
+  revokeRunGitTokens,
 } from "./run-git-tokens.js"
 import {
   postgresSandboxLocks,
@@ -51,6 +52,7 @@ import {
 } from "./workspace-base-providers.js"
 import {
   collectUnusedWorkspaceBases,
+  destroyDeletedOrgSandboxes,
   destroyUnusedSandbox,
 } from "./workspace-sandbox-cleanup.js"
 
@@ -65,9 +67,12 @@ const RETRY_GRID_MS = 5 * 60_000
 export class SandboxCapacityError extends Error {
   /** Carried into the chat stream's RUN_ERROR, so clients can tell it apart. */
   readonly code = "sandbox_capacity"
-  constructor() {
+  /** `limit`: the organization uses its slots, or the deploy its agent tasks. */
+  constructor(limit: "organization" | "deploy") {
     super(
-      `Workspace chat is at capacity: your organization already has ${ORG_RUNNING_SANDBOX_LIMIT} chats running. Try again in a few minutes, after an idle chat stops.`,
+      limit === "deploy"
+        ? "All chat sandboxes are in use right now. Try again in a few minutes."
+        : `Workspace chat is at capacity: your organization already has ${ORG_RUNNING_SANDBOX_LIMIT} chats running. Try again in a few minutes, after an idle chat stops.`,
     )
     this.name = "SandboxCapacityError"
   }
@@ -95,15 +100,15 @@ export function withConversationSandboxSlots(
   return withSandboxSlots(
     provider,
     { ...owner, kind: "chat" },
-    () => new SandboxCapacityError(),
+    (limit) => new SandboxCapacityError(limit),
   )
 }
 
-/** All of the org's ingest slots (or all of its slots) are in use now. */
+/** No ingest slot of the org, or no agent task of the deploy, is free now. */
 export class IngestSandboxSlotsFull extends Error {
   constructor() {
     super(
-      `The organization already runs ${ORG_INGEST_SANDBOX_LIMIT} ingest sandboxes or ${ORG_RUNNING_SANDBOX_LIMIT} sandboxes in total`,
+      `The organization already runs ${ORG_INGEST_SANDBOX_LIMIT} ingest sandboxes or ${ORG_RUNNING_SANDBOX_LIMIT} sandboxes in total, or the deploy runs all its agent tasks`,
     )
     this.name = "IngestSandboxSlotsFull"
   }
@@ -113,7 +118,7 @@ export class IngestSandboxSlotsFull extends Error {
  * The same slots for one ingest shard (ADR-052). An ingest start also counts
  * against the org's ingest limit (40 of the 50), so chat keeps 10 slots. At
  * capacity the start fails with `IngestSandboxSlotsFull` before it holds a
- * sandbox; the caller waits outside its locks and tries again.
+ * sandbox; the workflow waits and tries again (`runSandboxStep`).
  */
 export function withIngestSandboxSlots(
   provider: TanstackSandboxProvider,
@@ -147,7 +152,8 @@ export function withIngestSandboxSlots(
 }
 
 /**
- * At capacity a start fails with `full()`. `kindFree` adds a limit for the
+ * At capacity a start fails with `full(limit)`: the capacity of the organization,
+ * or the agent tasks of the deploy (nitro). `kindFree` adds a limit for the
  * sandbox's own kind.
  */
 function withSandboxSlots(
@@ -162,7 +168,7 @@ function withSandboxSlots(
     image: string
     revision: WorkspaceRevision | null
   },
-  full: () => Error,
+  full: (limit: "organization" | "deploy") => Error,
   kindFree?: (key: string) => Promise<boolean>,
 ): TanstackSandboxProvider {
   const { orgId } = owner
@@ -173,7 +179,7 @@ function withSandboxSlots(
       (await countRunningSandboxes(orgId, key)) >= ORG_RUNNING_SANDBOX_LIMIT ||
       (kindFree && !(await kindFree(key)))
     )
-      throw full()
+      throw full("organization")
   }
   /** Drop a reservation whose create never finished; a finished one is kept. */
   const release = async (key: string) => {
@@ -240,7 +246,7 @@ function withSandboxSlots(
         created = await provider.create(input)
       } catch (error) {
         await release(key)
-        throw error
+        throw error instanceof AgentTaskLimitError ? full("deploy") : error
       }
       // Stock ensure destroys the handle when setup fails or is aborted.
       const { snapshot, fork } = created
@@ -407,8 +413,7 @@ export async function orgsWithSandboxes(): Promise<string[]> {
  *   (`CHAT_SANDBOX_DELETE_AFTER_MS`), when its conversation is gone, or
  *   when an earlier delete failed; committed work is pushed first;
  * - delete an ingest sandbox whose run finished or that is older than the
- *   shard limit (60 minutes);
- * - stop a pool session 12 minutes after it is ready.
+ *   shard limit (60 minutes).
  * Returns when the next sweep is due (an idle stop, a deletion, a retry), or
  * null when no sandbox is left. Workspace bases always schedule the next
  * sweep (see below).
@@ -417,6 +422,23 @@ export async function sweepConversationSandboxes(
   orgId: string,
   now: Date = new Date(),
 ): Promise<{ stopped: number; deleted: number; nextSweepAt: Date | null }> {
+  const retryAt =
+    Math.floor(now.getTime() / RETRY_GRID_MS) * RETRY_GRID_MS + RETRY_GRID_MS
+  // A deleted organization: its chain ends once its sandboxes are gone.
+  const [org] = await getSystemDb()
+    .select({ id: organizations.id })
+    .from(organizations)
+    .where(eq(organizations.id, orgId))
+  if (!org) {
+    // No lock: revoke every GitHub token that the organization left.
+    const tokensLeft = await revokeRunGitTokens({ orgId, allOfOrg: true })
+    const { deleted, left } = await destroyDeletedOrgSandboxes(orgId)
+    return {
+      stopped: 0,
+      deleted,
+      nextSweepAt: tokensLeft || left ? new Date(retryAt) : null,
+    }
+  }
   const { rows, bases, conversations } = await withOrgDbContext(
     orgId,
     async () => ({
@@ -433,8 +455,6 @@ export async function sweepConversationSandboxes(
   const dueAt = (at: number) => {
     next = next === null ? at : Math.min(next, at)
   }
-  const retryAt =
-    Math.floor(now.getTime() / RETRY_GRID_MS) * RETRY_GRID_MS + RETRY_GRID_MS
   // Run tokens a turn end could not revoke (or a prepare left) go now.
   if (await revokeIdleRunGitTokens({ orgId }).catch(() => true)) dueAt(retryAt)
   if (await revokeFinishedIngestGitTokens({ orgId }).catch(() => true))
@@ -583,51 +603,6 @@ export async function sweepConversationSandboxes(
     log.error({
       step: "conversation-sandbox-sweep",
       message: `Reading the ingest sandboxes failed: ${String(error)}`,
-      orgId,
-    })
-    dueAt(retryAt)
-  }
-  // Pool sessions (CTX-1323): a ready one goes after its wait, a fill after
-  // its lease, and a failed delete at once. AgentCore stops an idle session
-  // after 15 minutes anyway.
-  try {
-    const pool = await withOrgDbContext(orgId, () =>
-      listSandboxInstances({ kind: "pool" }),
-    )
-    for (const row of pool) {
-      const due = poolRowDueAt(row)
-      if (row.state !== "destroy_failed" && due > now.getTime()) {
-        dueAt(due)
-        continue
-      }
-      try {
-        const result = await destroyUnusedSandbox(
-          row.id,
-          orgId,
-          row.lastHeartbeatAt,
-        )
-        if (result === "destroyed") {
-          deleted += 1
-          continue
-        }
-        // A fill that finished since the list: its own wait applies.
-        if (result === "used") {
-          dueAt(now.getTime() + POOL_SESSION_TTL_MS)
-          continue
-        }
-      } catch (error) {
-        log.error({
-          step: "conversation-sandbox-sweep",
-          message: `Deleting a pool session failed: ${String(error)}`,
-          sandboxId: row.id,
-        })
-      }
-      dueAt(retryAt)
-    }
-  } catch (error) {
-    log.error({
-      step: "conversation-sandbox-sweep",
-      message: `Reading the pool sessions failed: ${String(error)}`,
       orgId,
     })
     dueAt(retryAt)

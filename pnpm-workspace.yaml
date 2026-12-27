@@ -73,6 +73,8 @@ patchedDependencies:
   # CTX-1061: resolve a prompt only at the session idle after its reply, because a late message update can show the reply finished before its text.
   # CTX-1322: beforePrompt, the caller's setup that runs while the server starts, and its system prompts.
   # OpenCode 1.x: permission.asked with its own reply route, and text and reasoning as message.part.delta events.
+  # CTX-2241: the start of `opencode serve` in a sandbox keeps only the last 64 KiB of its stdout and stderr. It reads
+  # stderr for the life of the server, and the sandbox decides how much it writes, so all of it could fill the backend.
   # Upstream in 1.0, so no longer patched: assistant-only parts and the "pending" tool part (CTX-576), and the 1 s
   # teardown step (ticket 15, https://github.com/TanStack/ai/issues/1638, fixed in https://github.com/TanStack/ai/pull/1773).
   '@tanstack/ai-opencode@1.0.1': patches/@tanstack__ai-opencode@1.0.1.patch

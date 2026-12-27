@@ -31,7 +31,7 @@ One CloudFormation stack whose resources are defined entirely by `CtxPipe`. See 
 
 The entrypoint [`bin/app.ts`](./bin/app.ts) reads CDK context and passes **`CtxPipeProps`**: optional `size`, `modelProvider`, and `customDomain`. Service image tag selection is internal to `@ctxpipe/aws-cdk` and release-managed. **Validation is performed inside `CtxPipe`**, not in this example.
 
-At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`, `example.com`, the ARN of the decision key). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
+At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`, `example.com`, the ARN of the decision key). `cdk.json` has no `decisionProvider`: give it with `-c decisionProvider`, else `cdk synth` fails. With the placeholders and a `decisionProvider`, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
 
 | Context key      | Maps to                                                   |
 | ---------------- | --------------------------------------------------------- |
@@ -46,7 +46,7 @@ At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](
 | `size`           | optional `size` (`small` default, or `medium`/`large`)    |
 | `orgSlug` | optional, only for a version before 4.0.0, which requires it (4.0.0 ignores it): the slug of the one organization |
 | `auroraEngineVersion` | optional, only for an older version whose pinned Aurora minor AWS no longer offers for a new cluster (3.2.0 pins `16.4`): the engine version of the cluster, for example `16.13` |
-| `decisionProvider` | `decisionModel.provider` (`openrouter`, `openai` or `gemini`): Bedrock has no decision model for the knowledge plane, so synth fails without it. Default `openrouter` (Jev) |
+| `decisionProvider` | `decisionModel.provider` (`openrouter`, `openai` or `gemini`): Bedrock has no decision model for the knowledge plane, so synth fails without it. No default: set it with `-c decisionProvider` |
 | `decisionApiKeySecretArn` | the ARN of the Secrets Manager secret that holds the decision provider's API key (the default is a placeholder) |
 | `stackName`      | optional stack id/name (default `CtxpipeSelfHostE2E`)      |
 
@@ -71,7 +71,9 @@ pnpm --filter @ctxpipe/aws-cdk-self-host e2e -- \
   -c size="small" \
   -c domainName="app.example.com" \
   -c hostedZoneId="Z0123456789ABCDEF" \
-  -c hostedZoneName="example.com"
+  -c hostedZoneName="example.com" \
+  -c decisionProvider="openai" \
+  -c decisionApiKeySecretArn="arn:aws:secretsmanager:us-east-1:123456789012:secret:ctxpipe/decision-model-api-key"
 ```
 
 To keep the stack for debugging, use `e2e:keep` with the same `-c` values. It does not run the teardown.
@@ -178,8 +180,8 @@ Published `@ctxpipe/aws-cdk` versions are the upgrade unit. Bump the package and
 
 ```bash
 pnpm update @ctxpipe/aws-cdk
-pnpm --filter @ctxpipe/aws-cdk-self-host cdk synth
-pnpm --filter @ctxpipe/aws-cdk-self-host cdk deploy
+pnpm --filter @ctxpipe/aws-cdk-self-host cdk synth -c decisionProvider=<your provider> -c decisionApiKeySecretArn=<your secret ARN>
+pnpm --filter @ctxpipe/aws-cdk-self-host cdk deploy -c decisionProvider=<your provider> -c decisionApiKeySecretArn=<your secret ARN>
 ```
 
 `cdk deploy` runs the migrate task (creates `ctxpipe_app` when missing and rewrites the runtime `DATABASE_URL` secret), then rolls ECS. Do not retag images by hand.
@@ -198,7 +200,7 @@ pnpm --filter @ctxpipe/aws-cdk-self-host cdk deploy
 
 ## Cost note
 
-While the stack runs, these resources cost money all the time: the NAT gateway, Aurora, the ALB, the Fargate tasks, the sandbox host (EC2, `t4g.medium` at size `small`), and the ClickHouse knowledge store host (EC2, `t4g.large` at size `small`, with its EBS data volume). In `us-east-1`, the total is usually a few dollars per hour. Delete the stack when you are done.
+While the stack runs, these resources cost money all the time: the NAT gateway, Aurora, the ALB, the Fargate tasks (Agent Vault is one of them), one instance for the agent sandboxes (ECS Managed Instances, `m8g.large`), and the ClickHouse knowledge store host (EC2, `t4g.large` at size `small`, with its EBS data volume). In `us-east-1`, the total is about $0.50 an hour at size `small`, without the model calls. Delete the stack when you are done.
 
 After a delete, these leftovers continue to cost storage: the EFS file system, the final Aurora snapshot, the ClickHouse volume snapshot, and the cold-parts S3 bucket. Use `pnpm teardown`, not `cdk destroy` or the console, so that none of them stays.
 

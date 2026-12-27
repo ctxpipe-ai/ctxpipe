@@ -13,6 +13,7 @@ import {
 } from "vitest"
 
 import { parseEnv } from "../../config/env.js"
+import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
   syncConnectionSources,
   type WorkspaceSliceWrite,
@@ -29,10 +30,7 @@ import {
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
-import {
-  PLAIN_SYNC_MAX_TRIES,
-  plainSourceAdapter,
-} from "./workspace-source-adapter.js"
+import { plainSourceAdapter } from "./workspace-source-adapter.js"
 
 /** The Plain workspace that msw serves. */
 const pl = {
@@ -330,7 +328,7 @@ describe("Plain source adapter (Postgres + msw)", () => {
     pl.status.clear()
     pl.missing.add("label:lt_gone")
     vi.useFakeTimers({ toFake: ["Date"] })
-    for (let cycle = 1; cycle <= PLAIN_SYNC_MAX_TRIES; cycle += 1) {
+    for (let cycle = 1; cycle <= SOURCE_ITEM_MAX_TRIES; cycle += 1) {
       vi.setSystemTime(new Date(Date.UTC(2026, 9, 14, cycle * 2)))
       writes = await sync(connection)
       expect(paths(writes.get(docs))).toHaveLength(2)

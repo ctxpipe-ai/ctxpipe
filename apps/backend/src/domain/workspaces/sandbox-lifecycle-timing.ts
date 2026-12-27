@@ -66,7 +66,7 @@ export async function timeSandboxLifecycle<T>(
 
 export function classifySandboxCommand(command: string): string {
   const cmd = command.replace(SANDBOX_GIT_GUARD, "").trim()
-  // Several marked setup steps in one command (AgentCore): each step writes
+  // Several marked setup steps in one command (nitro): each step writes
   // its own mark, so the command is only `setup`.
   if (cmd.split("CTXPIPE_LIFECYCLE_T0=").length > 2) return "setup"
   if (cmd.includes("opencode serve")) return "opencode-serve"

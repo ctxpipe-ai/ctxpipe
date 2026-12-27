@@ -2,8 +2,25 @@ import { describe, expect, it } from "vitest"
 
 import {
   WORKSPACE_CHAT_ORIENTATION_MAX_CHARS,
+  workspaceChatFixedPrompts,
   workspaceChatOrientationPrompt,
 } from "./workspace-chat-orientation.js"
+
+describe("workspaceChatFixedPrompts", () => {
+  const types = (closedNetwork: boolean, rootPath?: string) =>
+    workspaceChatFixedPrompts({ closedNetwork, rootPath }).map(
+      (prompt) => JSON.parse(prompt).type,
+    )
+
+  it("tells the agent to read the docs only when the sandbox can read them", () => {
+    expect(types(false, "ctx")).toEqual([
+      "ctxpipe_docs",
+      "workspace_root_folder",
+    ])
+    expect(types(true, "ctx")).toEqual(["workspace_root_folder"])
+    expect(types(true)).toEqual([])
+  })
+})
 
 describe("workspaceChatOrientationPrompt", () => {
   it("stays under the cap with many long repository and folder names", () => {

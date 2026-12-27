@@ -104,7 +104,7 @@ export function openRouterJudge(
           {
             name: "judge-cost",
             onUsage: (_, usage) => {
-              // The list price of Claude Sonnet 5.5, the Claude model of the panel.
+              // The list price of Claude Sonnet 5.6, the Claude model of the panel.
               if (direct)
                 costUsd =
                   (usage.promptTokens * 2 + usage.completionTokens * 10) / 1e6
@@ -152,7 +152,17 @@ export function openRouterJudge(
 function anthropicAdapter(model: string, key: string) {
   // OpenRouter writes the version of a model with a dot.
   const id = model.replace("anthropic/", "").replaceAll(".", "-")
-  return createAnthropicChat(id as "claude-sonnet-5-5", key, { maxRetries: 0 })
+  const adapter = createAnthropicChat(
+    id as Parameters<typeof createAnthropicChat>[0],
+    key,
+    { maxRetries: 0 },
+  )
+  // The adapter does not know Claude 5.6 yet, and it forces a tool call for a
+  // model that it does not know. Claude 5.6 refuses one: use structured outputs.
+  Object.defineProperty(adapter, "supportsCombinedToolsAndSchema", {
+    value: () => true,
+  })
+  return adapter
 }
 
 /**

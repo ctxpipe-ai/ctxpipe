@@ -76,16 +76,20 @@ def receipt(run, folder, site):
     }
 
 
-def folder_config(folder):
+def folder_config(folder, records):
     """The config of a run folder: the harness, and the commits of the data, the code and the builds."""
     invocation = read_json(folder / "invocation.json")
-    agent = read_json(min((folder / "configs").glob("*.json")))["agents"][0]
+    # The model and the cap of one run: a folder can hold runs of more than one model.
+    # A record of the cache has its config in an earlier folder.
+    caps = {record["runId"]: record["runCapUsd"] for record in records}
+    path = min(path for path in (folder / "configs").glob("*.json") if path.stem in caps)
+    agent = read_json(path)["agents"][0]
     builds = {name: {"commit": b["sha"], "plane": b["plane"]} for name, b in (invocation.get("builds") or {}).items()}
     return {
         "model": agent["model_name"],
         "claudeCode": agent["kwargs"]["version"],
         "maxTurns": agent["kwargs"]["max_turns"],
-        "runCapUsd": float(agent["kwargs"]["max_budget_usd"]),
+        "runCapUsd": caps[path.stem],
         "repositories": invocation["corpus"]["repositories"],
         "context": invocation["corpus"]["context"],
         "builds": builds,
@@ -147,8 +151,9 @@ def main():
         public = {p.name for p in (BENCH.parent / "tasks" / entry["twin"]).iterdir() if (p / "task.toml").is_file() and split_of(p) == entry["split"]}
         configs, runs, skipped = {}, {}, 0
         for folder in entry["folders"]:
-            configs[folder] = folder_config(args.runs / folder)
-            for run in map(json.loads, (args.runs / folder / "runs.jsonl").read_text().splitlines()):
+            records = [json.loads(line) for line in (args.runs / folder / "runs.jsonl").read_text().splitlines()]
+            configs[folder] = folder_config(args.runs / folder, records)
+            for run in records:
                 # A later batch holds some runs of an earlier one again (from the cache).
                 key = (run["arm"], run["task"], run["trial"])
                 if run["task"] not in public:

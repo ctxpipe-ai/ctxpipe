@@ -45,7 +45,7 @@ export const CHECK_INFO: Record<
     unit: "share",
   },
   headingOnlyHits: {
-    name: "2. first-page hits whose snippet holds only headings",
+    name: "2. first-page hits whose best chunk holds only headings",
     better: "lower",
     unit: "count",
   },
@@ -114,11 +114,11 @@ export function itemKey(ref: string): string {
 }
 
 /**
- * The section lines of a snippet. A chunk text starts with the title and
+ * The section lines of a chunk. A chunk text starts with the title and
  * the heading path on one line, then a blank line (`documentChunks`).
  */
-function sectionLines(snippet: string) {
-  const lines = markdownLines(snippet)
+function sectionLines(chunk: string) {
+  const lines = markdownLines(chunk)
   const context =
     lines[0]?.heading === null &&
     lines[1] !== undefined &&
@@ -127,8 +127,8 @@ function sectionLines(snippet: string) {
 }
 
 /** Check 2 (CTX-1133): each line of the section is a heading. */
-export function isHeadingOnly(snippet: string): boolean {
-  return sectionLines(snippet).every(({ heading }) => heading !== null)
+export function isHeadingOnly(chunk: string): boolean {
+  return sectionLines(chunk).every(({ heading }) => heading !== null)
 }
 
 /**
@@ -136,8 +136,8 @@ export function isHeadingOnly(snippet: string): boolean {
  * of a bot. The GitHub mirrors write `<time> · <login> (bot)` for a comment
  * and `<login> (bot) — <state>` for a review (`actorLine`).
  */
-export function isBotComment(snippet: string): boolean {
-  const context = snippet.split("\n", 1)[0] ?? ""
+export function isBotComment(chunk: string): boolean {
+  const context = chunk.split("\n", 1)[0] ?? ""
   return /(?:^|> |· )\S+ \(bot\)(?: — \S+)?$/.test(context)
 }
 
@@ -252,7 +252,12 @@ export function regressionChecks(input: {
     const pages = searches.flatMap(({ search }) =>
       search.page ? [search.page] : [],
     )
-    const hits = pages.flatMap((page) => page.hits)
+    const hits = searches.flatMap(({ search }) =>
+      (search.page?.hits ?? []).map(({ ref, snippet }, index) => ({
+        ref,
+        bestChunk: search.bestChunks?.[index] ?? snippet ?? "",
+      })),
+    )
     const github = hits.filter(
       (hit) => connectorMirrorRoot(hit.ref) === "github",
     )
@@ -296,10 +301,10 @@ export function regressionChecks(input: {
     result[arm] = {
       duplicateSlots: ratio(duplicates.length, hits.length),
       headingOnlyHits: pages.length
-        ? hits.filter((hit) => isHeadingOnly(hit.snippet)).length
+        ? hits.filter((hit) => isHeadingOnly(hit.bestChunk)).length
         : null,
       botBestChunk: ratio(
-        github.filter((hit) => isBotComment(hit.snippet)).length,
+        github.filter((hit) => isBotComment(hit.bestChunk)).length,
         github.length,
       ),
       hubSlots: hubSlots(related),

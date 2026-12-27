@@ -116,7 +116,7 @@ beforeAll(async () => {
         id: generateObjectId("wlr"),
         orgId: seed.orgId,
         workspaceId,
-        gitUrl: `https://github.com/example/${name}.git`,
+        gitUrl: `https://github.com/example/${name}`,
       })),
     )
     await db.insert(repositories).values({
@@ -689,7 +689,7 @@ it("preserves the fan-out limit, excluded repositories, skips, and narrowing hin
       const id = generateObjectId("repo")
       ids.push(id)
       const name = `example/wide-${String(index).padStart(2, "0")}`
-      const gitUrl = `https://github.com/${name}.git`
+      const gitUrl = `https://github.com/${name}`
       await insertLinkedRepositoryRows(db, {
         id: generateObjectId("wlr"),
         orgId: seed.orgId,
@@ -1015,12 +1015,12 @@ it("resolves a Workspace for each code search, and takes a repository by its nam
       {
         orgId: seed.orgId,
         workspaceId: otherId,
-        gitUrl: "https://github.com/other/alpha.git",
+        gitUrl: "https://github.com/other/alpha",
       },
       ...["example", "other"].map((owner) => ({
         orgId: seed.orgId,
         workspaceId: bothId,
-        gitUrl: `https://github.com/${owner}/alpha.git`,
+        gitUrl: `https://github.com/${owner}/alpha`,
       })),
     ])
   })

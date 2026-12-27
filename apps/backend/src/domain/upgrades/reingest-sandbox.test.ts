@@ -12,18 +12,12 @@ describe("ingestSandboxUnavailable", () => {
     expect(ingestSandboxUnavailable({ SANDBOX_PROVIDER: "docker" })).toBeNull()
   })
 
-  it("lets re-ingestion run on AgentCore only with its runtime, and names the missing setting", () => {
-    const agentcore = { SANDBOX_PROVIDER: "agentcore" }
+  it("lets re-ingestion run on nitro only with its cluster, and names the missing setting", () => {
+    const nitro = { SANDBOX_PROVIDER: "nitro" }
     expect(
-      ingestSandboxUnavailable({
-        ...agentcore,
-        AGENTCORE_RUNTIME_ARN:
-          "arn:aws:bedrock-agentcore:us-west-2:111122223333:runtime/ctxpipe-abc",
-      }),
+      ingestSandboxUnavailable({ ...nitro, AGENT_SANDBOX_CLUSTER: "agent" }),
     ).toBeNull()
-    expect(ingestSandboxUnavailable(agentcore)).toContain(
-      "AGENTCORE_RUNTIME_ARN",
-    )
+    expect(ingestSandboxUnavailable(nitro)).toContain("AGENT_SANDBOX_CLUSTER")
   })
 
   it("blocks an unsandboxed deployment", () => {

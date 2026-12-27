@@ -187,9 +187,9 @@ export function defineWorkspaceHydrateWorkflow() {
           // already hydrated it.
           //
           // The sandbox lock store is a generic lease here: a Postgres row with
-          // a 30-second expiry that the holder renews. The lesson "Durable
-          // repository indexing and admission" forbids cross-step leases for
-          // repository ingestion, where a lease would replace a step boundary
+          // a 30-second expiry that the holder renews. "Durable repository
+          // indexing and admission" (docs/ingestion.md) forbids cross-step leases
+          // for repository ingestion, where a lease would replace a step boundary
           // or a capacity queue. This lease does neither: each step stays
           // durable, and correctness does not depend on the lease (the commit
           // locks the Workspace row and checks its base). The lease only stops

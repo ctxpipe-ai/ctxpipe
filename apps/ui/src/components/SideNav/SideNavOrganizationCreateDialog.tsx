@@ -6,7 +6,6 @@ import { useId, useState } from "react"
 
 import { Button } from "@/components/ui/Button"
 import { Dialog } from "@/components/ui/Dialog"
-import { Link } from "@/components/ui/Link"
 import { Modal } from "@/components/ui/Modal"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { authClient } from "@/lib/auth-client"
@@ -15,6 +14,7 @@ import { cn } from "@/lib/utils"
 
 import {
   EARLY_ACCESS_CONTACT_EMAIL,
+  EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE,
   EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE,
 } from "../../../../../shared/early-access.js"
 import { orgSlugError, orgSlugFromName } from "../onboarding/org-name"
@@ -91,10 +91,17 @@ export function SideNavOrganizationCreateDialog({
     validationError ??
     (slugInvalid ? slugError : null) ??
     (createOrg.error instanceof Error ? createOrg.error.message : null)
+  // The early-access gate refuses the account, not this name or slug.
+  const refused =
+    orgError === EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE ||
+    orgError === EARLY_ACCESS_ORGANIZATION_APPROVAL_MESSAGE
 
   const handleOpenChange = (open: boolean) => {
     if (createOrg.isPending) return
-    if (!open) resetForm()
+    if (!open) {
+      resetForm()
+      createOrg.reset()
+    }
     onOpenChange(open)
   }
 
@@ -120,96 +127,104 @@ export function SideNavOrganizationCreateDialog({
       isDismissable={!createOrg.isPending}
     >
       <Dialog>
-        {({ close }) => (
-          <>
-            <TitleBlock
-              size="dialog"
-              title="Create organization"
-              description="Set up a new organization workspace for your team."
-            />
-            <label
-              className="mt-group block type-label text-zinc-200"
-              htmlFor={orgNameFieldId}
-            >
-              Organization name
-            </label>
-            <input
-              id={orgNameFieldId}
-              type="text"
-              value={orgName}
-              disabled={createOrg.isPending}
-              onChange={(e) => {
-                setOrgName(e.target.value)
-                setValidationError(null)
-                createOrg.reset()
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !createOrg.isPending) handleCreate()
-              }}
-              placeholder="Acme Engineering"
-              className="mt-pair h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60 disabled:opacity-50"
-            />
-            <label
-              className="mt-related block type-label text-zinc-200"
-              htmlFor={orgSlugFieldId}
-            >
-              Slug URL
-            </label>
-            <input
-              id={orgSlugFieldId}
-              type="text"
-              value={orgSlug}
-              disabled={createOrg.isPending}
-              aria-invalid={slugInvalid}
-              onChange={(e) => {
-                setOrgSlug(e.target.value)
-                setValidationError(null)
-                createOrg.reset()
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !createOrg.isPending) handleCreate()
-              }}
-              placeholder="acme-engineering"
-              className="mt-pair h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60 disabled:opacity-50"
-            />
-            {orgError ? (
-              <p className="mt-pair type-meta text-red-400">
-                {orgError}
-                {orgError === EARLY_ACCESS_ORGANIZATION_LIMIT_MESSAGE ? (
-                  <>
-                    {" "}
-                    <Link href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>
-                      {EARLY_ACCESS_CONTACT_EMAIL}
-                    </Link>
-                  </>
-                ) : null}
-              </p>
-            ) : null}
-            <div className="mt-group flex justify-end gap-3">
-              <Button
-                variant="quiet"
-                className="rounded-md text-zinc-400 hover:text-zinc-200"
-                isDisabled={createOrg.isPending}
-                onPress={() => close()}
+        {({ close }) =>
+          refused ? (
+            <>
+              <TitleBlock
+                size="dialog"
+                title="Organization not created"
+                description={orgError}
+              />
+              <div className="mt-group flex justify-end gap-3">
+                <Button variant="quiet" onPress={() => close()}>
+                  Close
+                </Button>
+                <Button href={`mailto:${EARLY_ACCESS_CONTACT_EMAIL}`}>
+                  Contact us
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <TitleBlock
+                size="dialog"
+                title="Create organization"
+                description="Set up a new organization workspace for your team."
+              />
+              <label
+                className="mt-group block type-label text-zinc-200"
+                htmlFor={orgNameFieldId}
               >
-                Cancel
-              </Button>
-              <Button
-                className={cn(
-                  "min-w-[11rem] rounded-md bg-zinc-100 hover:bg-zinc-200",
-                  createOrg.isPending
-                    ? "!text-transparent [&_svg]:text-zinc-950"
-                    : "text-zinc-950",
-                )}
-                isDisabled={createOrg.isPending || slugInvalid}
-                isPending={createOrg.isPending}
-                onPress={() => handleCreate()}
+                Organization name
+              </label>
+              <input
+                id={orgNameFieldId}
+                type="text"
+                value={orgName}
+                disabled={createOrg.isPending}
+                onChange={(e) => {
+                  setOrgName(e.target.value)
+                  setValidationError(null)
+                  createOrg.reset()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !createOrg.isPending) handleCreate()
+                }}
+                placeholder="Acme Engineering"
+                className="mt-pair h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60 disabled:opacity-50"
+              />
+              <label
+                className="mt-related block type-label text-zinc-200"
+                htmlFor={orgSlugFieldId}
               >
-                Create organization
-              </Button>
-            </div>
-          </>
-        )}
+                Slug URL
+              </label>
+              <input
+                id={orgSlugFieldId}
+                type="text"
+                value={orgSlug}
+                disabled={createOrg.isPending}
+                aria-invalid={slugInvalid}
+                onChange={(e) => {
+                  setOrgSlug(e.target.value)
+                  setValidationError(null)
+                  createOrg.reset()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !createOrg.isPending) handleCreate()
+                }}
+                placeholder="acme-engineering"
+                className="mt-pair h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60 disabled:opacity-50"
+              />
+              {orgError ? (
+                <p className="mt-pair type-meta text-red-400">{orgError}</p>
+              ) : null}
+              <div className="mt-group flex justify-end gap-3">
+                <Button
+                  variant="quiet"
+                  className="rounded-md text-zinc-400 hover:text-zinc-200"
+                  isDisabled={createOrg.isPending}
+                  onPress={() => close()}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  className={cn(
+                    "min-w-[11rem] rounded-md bg-zinc-100 hover:bg-zinc-200",
+                    createOrg.isPending
+                      ? "!text-transparent [&_svg]:text-zinc-950"
+                      : "text-zinc-950",
+                  )}
+                  isDisabled={createOrg.isPending || slugInvalid}
+                  isPending={createOrg.isPending}
+                  onPress={() => handleCreate()}
+                >
+                  Create organization
+                </Button>
+              </div>
+            </>
+          )
+        }
       </Dialog>
     </Modal>
   )

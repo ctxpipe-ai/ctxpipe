@@ -43,7 +43,7 @@ import {
   earlyAccessUserCreateBefore,
   guardEmailSignUp,
   keepGoogleHostedDomain,
-  limitOrganizationsPerUser,
+  guardOrganizationCreate,
 } from "./early-access.js"
 import { githubOAuthUrls } from "./github-oauth-urls.js"
 import {
@@ -470,7 +470,7 @@ export function createBetterAuth() {
           async beforeCreateOrganization({ organization, user }) {
             assertOrganizationSlug(organization.slug)
             assertNameLength("organization", organization.name)
-            if (inviteKeys) await limitOrganizationsPerUser(user.id)
+            if (inviteKeys) await guardOrganizationCreate(user)
           },
           async beforeUpdateOrganization({ organization }) {
             assertOrganizationSlug(organization.slug)

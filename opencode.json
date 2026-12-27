@@ -6,8 +6,5 @@
       "enabled": true
     }
   },
-  "$schema": "https://opencode.ai/config.json",
-  "instructions": [
-    ".opencode/memory-capture.md"
-  ]
+  "$schema": "https://opencode.ai/config.json"
 }

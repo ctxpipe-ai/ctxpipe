@@ -16,4 +16,4 @@ Answer-time SLO stays in [workspace-chat-latency](workspace-chat-latency.md).
 
 ## Not this document
 
-Implementation details (instance-store key, locks, providers) belong in [ADR-048](../decisions/ADR-048-native-postgres-sandbox-ownership.md) and code, not here. Hosted chat uses Amazon Bedrock AgentCore Runtime; self-hosters use Docker.
+Implementation details (instance-store key, locks, providers) belong in [ADR-048](../decisions/ADR-048-native-postgres-sandbox-ownership.md) and code, not here. Hosted chat uses isolated ECS tasks (Nitro, [ADR-082](../decisions/ADR-082-agent-sandboxes-in-nitro-isolated-sandboxes.md)); self-hosters use Docker.

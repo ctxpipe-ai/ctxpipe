@@ -1,6 +1,6 @@
 # ADR-082: Agent sandboxes in Nitro isolated sandboxes
 
-**Status:** Accepted 2026-12-12 | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
+**Status:** Accepted 2026-12-12 (amended 2026-12-22: self-host on AWS runs on Nitro too, decision 14; CTX-2094 deleted the AgentCore provider and its image) | **Date:** 2026-12-11 | **Tags:** sandbox, nitro, ecs, agentcore, agent-vault, security, hosted, cost
 
 Ticket: [CTX-2076](https://linear.app/ctxpipe/issue/CTX-2076).
 
@@ -12,20 +12,21 @@ This ADR changes other ADRs as follows, from the start of its build:
   - Decision 21: the preview AgentCore runtime in `previews/base` goes. The previews run their agent sessions on Nitro (decision 10a).
   - The Workspace warm pool of the decision 18 amendment goes. A pool of blank tasks (decision 2) replaces it.
   - "Alternatives not taken" listed Nitro Sandboxes on ECS Managed Instances. This ADR selects them.
+- [ADR-048](ADR-048-native-postgres-sandbox-ownership.md) and [ADR-049](ADR-049-self-host-chat-sandbox-stock-docker.md) (amendment 2026-12-22): the EC2 Docker host of AWS CDK goes (decision 14). Docker Compose keeps ADR-049.
 - [ADR-081](ADR-081-one-nitro-sandbox-for-each-index-run.md) decision 6: the agent sessions share the capacity provider of the index runs. ADR-081 decision 12 ("Later: the agent sandboxes") is this ADR.
 - The floor of ADR-081 decision 6 is not this ADR's change. CTO decision 5 (2026-12-11) sets it: one m8g.large always on, in a provider with m8g.large and m8g.xlarge. No index run fits on an m8g.large, so the index runs always use m8g.xlarge instances. The floor work of ADR-081 replays the index runs on that floor (their cost and their wait). This ADR did not measure them.
 
 ## Context
 
-### The agent sandboxes today
+### The agent sandboxes before this ADR
 
-The hosted agent sandboxes run on AgentCore Runtime (ADR-061 decisions 14 to 18). There are three kinds:
+The hosted agent sandboxes ran on AgentCore Runtime (ADR-061 decisions 14 to 18). There were three kinds:
 
-- **Ingest shards.** Each shard of an ingest run gets one session, for at most 60 minutes.
-- **Chat conversations.** Each conversation gets one session. After 5 idle minutes, the sweep pushes the work to git and stops the session.
-- **The Workspace warm pool.** A pool session holds a clone of one Workspace and waits up to 12 minutes for a new conversation.
+- **Ingest shards.** Each shard of an ingest run got one session, for at most 60 minutes.
+- **Chat conversations.** Each conversation got one session. After 5 idle minutes, the sweep pushed the work to git and stopped the session.
+- **The Workspace warm pool.** A pool session held a clone of one Workspace and waited up to 12 minutes for a new conversation.
 
-The backend and the worker reach a session only through the AWS API: `InvokeAgentRuntimeCommand` for a command, and `InvokeAgentRuntime` to a shim in the session, which also carries each HTTP request to OpenCode. The session reaches the internet and the backend only through Agent Vault (ADR-049), with a vault of its own for each run. The vault refuses each host that no rule names. AgentCore serves the credentials of its execution role in each session (CTX-1219). Nothing in the session can close that path.
+The backend and the worker reached a session only through the AWS API: `InvokeAgentRuntimeCommand` for a command, and `InvokeAgentRuntime` to a shim in the session, which also carried each HTTP request to OpenCode. The session reached the internet and the backend only through Agent Vault (ADR-049), with a vault of its own for each run. The vault refused each host that no rule named. AgentCore served the credentials of its execution role in each session (CTX-1219). Nothing in the session could close that path.
 
 ### Production use (2026-11-15 to 2026-12-10, AgentCore metrics)
 
@@ -85,7 +86,7 @@ The probe copied the hosted shape: one VPC, an instance subnet behind a NAT, an 
 ### 1. One isolated task for each session
 
 - **Ingest:** one task for each shard. The task lives as long as the shard (at most 60 minutes).
-- **Chat:** one task for each conversation. The task stays across turns. The lifecycle of today stays: the sweep pushes the work and stops the task after 5 idle minutes. The sweep also stops a task after 8 hours (the AgentCore `maxLifetime` today), and the task has a deadline of its own as a second guard.
+- **Chat:** one task for each conversation. The task stays across turns. The lifecycle of today stays: the sweep pushes the work and stops the task after 5 idle minutes. The sweep also stops a task after 8 hours (as the `maxLifetime` of AgentCore was), and the task has a deadline of its own as a second guard.
 - **The size** is a setting: **1 vCPU and 2 GiB.** A session uses 0.10 vCPU and 2.15 GB on average on AgentCore (AgentCore counts the page cache too). In the probe, a large clone and the reads after it used about 0.5 GiB, so 2 GiB is enough. 0.5 vCPU took twice as long for the clone and 3.5 times as long for the git log, and it saves only about $4 a month (the cost section). Both sizes put 2 tasks on an m8g.large.
 - **The task ends with its session.** It never serves a second session.
 
@@ -95,12 +96,12 @@ A session starts on a task that is already up, so that it does not wait for the 
 
 - A pool task holds no tenant data and no vault credential until its claim. It polls its config URL once a second.
 - **The row of a pool task** has three states. The broker writes the row as `starting` when it calls `RunTask`. The row goes to `ready` at the admission, and to `claimed` at the claim.
-- **The pool loop** of the broker runs each second. For each `starting` row, it reads `DescribeTasks` and does the admission check. It also starts a new pool task while the number of `starting` and `ready` rows is less than the pool size plus the number of waiting sessions. The count and the insert of the `starting` row happen under one Postgres advisory lock, so two brokers never start more tasks than the rule allows. So each claim starts a refill, and a burst of sessions starts its tasks at the same time, not one after the other. The cost replay models this: each claim starts its own refill when it arrives.
+- **The pool loop** of the broker runs each second. For each `starting` row, it reads `DescribeTasks` and does the admission check. It also starts a new pool task while the number of `starting` and `ready` rows is less than the pool size plus the number of waiting sessions, inside the limit of decision 8. The count and the insert of the `starting` row happen under one Postgres advisory lock, so two brokers never start more tasks than the rule allows. So each claim starts a refill, and a burst of sessions starts its tasks at the same time, not one after the other. The cost replay models this: each claim starts its own refill when it arrives.
 - **One start path.** When the pool is empty, a session waits for the next pool task, and it claims that task at its admission. There is no other start path.
-- **The admission.** The broker sets a row to `ready` when `DescribeTasks` shows the task `RUNNING` and its container has no `exitCode`. The claim statement takes only a `ready` row. Just before it writes the config, the broker does the same check again. If it fails, the broker deletes the row and takes another pool task.
+- **The admission.** The broker sets a row to `ready` when `DescribeTasks` shows the task `RUNNING` and its container has no `exitCode`. The claim statement takes only a `ready` row. Just before it writes the config, the broker does the same check again. While an answer leaves out a young task, the broker asks again until the handoff deadline: only a task that ECS shows as running gets the config. If the check fails, the broker deletes the row and takes another pool task.
 - **A stop removes the row.** Each stop event of a pool task deletes its row. If the row was `claimed`, the broker fails that session and closes its vault.
 - One session claims a pool task once, through the presigned config URL of the task, as in ADR-081. The broker writes the config object. The task reads it, and it puts a single-use start marker. The broker then deletes the config.
-- **The claim is atomic.** A pool task is a row in Postgres. A broker is a backend or worker task. It claims a pool task in one statement that only one broker can win: `update … where id = (select … for update skip locked)`. The Workspace pool claims a session in this way today.
+- **The claim is atomic.** A pool task is a row in Postgres. A broker is a backend or worker task. It claims a pool task in one statement that only one broker can win: `update … where id = (select … for update skip locked)`. The Workspace pool claimed a session in this way.
   - The statement marks the row as claimed, with the session and the time.
   - The broker then writes the config object with `If-None-Match: *`, so a second write to the same object fails.
   - A broker that loses the row or the write never uses that task. It takes another pool task, or it waits for the next one.
@@ -108,21 +109,24 @@ A session starts on a task that is already up, so that it does not wait for the 
 - **No task stays without an owner.** The lifecycle sweep runs each minute.
   - It stops each agent task that has no pool row and no session.
   - It skips a `starting` row until 5 minutes after the `RunTask` call. After that time, it stops the task and deletes the row.
-  - It runs `DescribeTasks` for each `claimed` row. If the task is not `RUNNING`, it fails the session and closes its vault. So a stop event that is lost or late keeps a vault open for 1 minute at most.
+  - It runs `DescribeTasks` for each `claimed` row. If the task is not `RUNNING`, it fails the session and closes its vault. An answer without the task (`MISSING`, or a refusal of IAM) counts as a stop only when the row is older than 5 minutes: ECS can leave out a task that started just before, and it shows a stopped task for about an hour. The pool loop and the handoff use the same rule. So a stop event that is lost or late keeps a vault open for 1 minute at most when ECS shows the stopped task. When each answer leaves the task out, the vault closes at the first sweep that is more than 5 minutes after the start of the task.
   - It stops each claimed task whose first channel poll did not come within 60 s of the claim. It fails that session and closes its vault. So a broker that stops between the claim and the config write leaves no task behind.
+  - It fails a session that no sandbox row names 5 minutes after its claim, when its channel does not answer. So a broker that stops while it creates the sandbox leaves no session behind. A long clone keeps its session, because its broker answers.
+  - It deletes a channel row that has no pool row after 10 minutes.
 - **A pool task has a deadline of its own.** It reads the expiry from its config URL (`X-Amz-Date` and `X-Amz-Expires`), and it exits at that time if no claim came.
+- **One release, one pool.** The deploy gives each broker the ARN of the task definition with its revision. The broker starts that revision, and it writes the ARN in the pool row and in the wait. It counts and claims only pool tasks of its own ARN, so during a deploy no session gets the agent image of the other release. The limit of decision 8 counts the tasks of all revisions. It counts a wait and the task that started for it as one place, and it keeps the place of a session that waits. The sweep stops a `ready` task of another revision 10 minutes after its start, and the task keeps its place until ECS accepts its stop.
 - **The pool size** is a deploy setting. The default is 1 (the ruling). The floor (one m8g.large) holds 2 tasks of this size, so a pool of 2 fits the floor too; its cost is in the cost section.
 - A pool task whose config URL nears its end is stopped and replaced, 10 minutes before the expiry (decision 6).
 - The index runs keep the `RunTask` env path of ADR-081.
-- The Workspace warm pool of today goes: it holds a clone of one Workspace, and it had no hit in 15 days.
+- The Workspace warm pool of AgentCore goes: it held a clone of one Workspace, and it had no hit in 15 days.
 
 ### 3. The command channel: the session connects back through Agent Vault
 
 ECS has no API that runs a command in an isolated task, except ECS Exec, which needs a task role (rejected below). So the session agent in the task opens the channel:
 
-- The session agent replaces the AgentCore shim. After its claim, it polls a channel route of the backend through its own vault session, with an HTTP long-poll. It runs the commands that it gets, and it sends each result with a POST. It forwards each OpenCode request to OpenCode on loopback.
+- The session agent replaces the AgentCore shim. After its claim, it polls a channel route of the backend through the channel vault of the session (decision 11), with an HTTP long-poll. It runs the commands that it gets, and it sends each result with a POST. It forwards each OpenCode request to OpenCode on loopback.
 - **HTTP long-poll, not a WebSocket.** In the probe, Agent Vault took a WebSocket upgrade request and gave no answer. A long-poll held for 120 s passed Agent Vault and the load balancer.
-- The channel route is a callback rule of the run vault, the same kind of rule as the tool bridge today: a bearer rule on the exact channel path. Agent Vault adds a bearer token of that session to each request, and the sandbox never sees the token. Agent Vault keeps its port rule: only a callback rule can name a port other than 443.
+- The channel route is a callback rule of the channel vault, the same kind of rule as the tool bridge today: a bearer rule on the exact channel path. Agent Vault adds a bearer token of that session to each request, and the sandbox never sees the token. Agent Vault keeps its port rule: only a callback rule can name a port other than 443.
 - **The backend binds a poll to its session only by that bearer token,** never by a session id or another value that the sandbox sends. A request with no valid token gets nothing.
 - Only the session opens connections. Nothing opens a connection into the task: the task security group has no inbound rule.
 - **The rendezvous.** The poll arrives at one backend task, but a turn or a shard can run on another backend or worker task. Postgres names the task that holds the channel of a session, and a command goes there with one internal hop. The hop is live, not a queue in Postgres, because an OpenCode request streams its answer back. The worker gets the callback rules of the backend.
@@ -131,7 +135,7 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 ### 4. The network (hosted)
 
-- **The agent task subnet** is a new subnet of the hosted VPC, beside the task subnet of the index runs, in the zone of the NAT instance. It has a route table of its own, which holds only the `local` route and the S3 prefix list to an S3 gateway endpoint of its own. It has no `0.0.0.0/0` route: the sessions reach Agent Vault through its PrivateLink endpoint in the subnet, and nothing else needs a path out. The factory has the same rule for the index task subnet (factory #935). The text of ADR-081 decision 3 still names a NAT route there, and factory #935 is the newer state.
+- **The agent task subnet** is a new subnet of the hosted VPC, beside the task subnet of the index runs, in the zone of the NAT instance. It has a route table of its own, which holds only the `local` route and the S3 prefix list to an S3 gateway endpoint of its own. It has no `0.0.0.0/0` route: the sessions reach Agent Vault through its PrivateLink endpoint in the subnet, and nothing else needs a path out. The index task subnet has the same rule (ADR-081 decision 3).
 - **An S3 gateway endpoint of its own**, as the index task subnet has in ADR-081. The broker of the agent tasks is the backend and the worker, not codesearch. So the agent config needs a bucket that the role of that broker owns. Each task subnet then has its own route table and its own endpoint, as in ADR-081.
   - The agent config bucket is private. Only the role of the agent broker has S3 rights on it.
   - **The policy of the agent endpoint**, in the form of the index endpoint of ADR-081: it allows only `s3:GetObject` and `s3:PutObject` on the objects of the agent config bucket. The principal must be the role of the agent broker (the backend or the worker). `aws:PrincipalAccount` and `aws:ResourceAccount` must be the hosted account. So tenant code in a session cannot write to a bucket of its own in another account through the regional gateway endpoint.
@@ -146,8 +150,8 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 ### 5. Credentials and the config handoff
 
 - **No task role.** Nothing in a session needs AWS: git and the model go through Agent Vault, and the config comes through a presigned URL. The execution role only pulls the sandbox image. The task has no log driver.
-- **The config object** holds three things: the proxy URL with the session credential, the CA of the proxy, and the address of the channel route. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned URLs (the GET of the config and the PUT of the start marker), never a proxy credential.
-- **The secrets in a session** stay as today: the vault session credential (one vault, with a TTL) and the OpenCode password of each turn. These are not AWS credentials.
+- **The config object** holds four things: the proxy URL with the session credential, the CA of the proxy, the address of the channel route, and the proxy URL with the channel credential. It holds no repository or organization name. The `RunTask` overrides, the task description and CloudTrail show only the presigned URLs (the GET of the config and the PUT of the start marker), never a proxy credential.
+- **The secrets in a session** stay as today: the proxy token of the turn vault (it ends with the vault, ADR-049) and the OpenCode password of each turn. The session agent also holds the channel credential (decision 11), in its memory only. These are not AWS credentials.
 - **The broker rights:** the backend and the worker may run only the agent task family, on the shared cluster and capacity provider (a preview: its own, decision 10a), in the agent task subnet, with no public address. They always pass the security group of the agent sessions, and no other group. They never set a `taskRoleArn` or `executionRoleArn` override (the conditions of ADR-081 decision 3). A test of the run-task call of the broker checks the security group and the overrides (decision 13).
 
 ### 6. Security of the pool
@@ -184,13 +188,16 @@ ECS has no API that runs a command in an isolated task, except ECS Exec, which n
 
 - The agent tasks run on the Managed Instances capacity provider of ADR-081 decision 6, with CTO decision 5: one provider with `allowedInstanceTypes` m8g.large and m8g.xlarge. One m8g.large is always on (the floor), and m8g.xlarge instances start when needed. The floor holds 2 agent tasks and no index run. The pool tasks hold slots of the floor. The index runs (2 vCPU, 6 GiB) and the agent sessions above the floor use m8g.xlarge (4 agent tasks, or 1 index run and 2 agent tasks). The placement on this provider is proven in the build of the floor. The types and the count stay settings of the deploy.
 - The isolation is the same as between two index runs: a VM for each task. Each kind of task keeps its own subnet, NACL and security group.
+- **A limit for the whole deploy.** At most 10 agent tasks run at a time. Each row of the pool counts, also a `failing` one, because its task can still run. Ingest gets at most 8 of them, so chat always has room. The account has 16 on-demand vCPUs, so the limit leaves one m8g.xlarge for the index runs. The limits are constants in the code, and they apply only to nitro.
+  - A session takes its place before its claim, as a row of `agent_sandbox_waits`. The count of the places and the insert hold the advisory lock of decision 2. The rows of the pool hold no organization, so this count sees the sessions of each organization.
+  - A session with no place fails at once, as at the limit of its organization. A chat gets the same error code (`sandbox_capacity`), with a text that does not name the organization. An ingest shard waits and holds no worker slot ([ADR-052](ADR-052-ingestion-sandbox-skills-patches.md), "The wait for a sandbox").
 - One provider has no priority. An ingest burst can start new m8g.xlarge instances, which the index runs use too. The wait of the index runs on this floor comes from the floor work of ADR-081 (above). This ADR did not measure it.
 
 ### 9. The image of the agent tasks
 
-- The agent image (the `agentcore` target of the chat sandbox image today) is 236 MB compressed for arm64. The start-time probe measured a refill of a pool task on the floor (an m8g.large) in about 16 s with a small image. With a 1.5 GB image, it measured 25.5 s on an m8g.xlarge. On the m8g.large, the rate below gives about 36 s for that image (an estimate). On an m8g.large, the image phase is twice as long as on an m8g.xlarge (half the EBS throughput).
+- The agent image is the `nitro` target of the chat sandbox image. The image before it, the `agentcore` target, was 236 MB compressed for arm64. The start-time probe measured a refill of a pool task on the floor (an m8g.large) in about 16 s with a small image. With a 1.5 GB image, it measured 25.5 s on an m8g.xlarge. On the m8g.large, the rate below gives about 36 s for that image (an estimate). On an m8g.large, the image phase is twice as long as on an m8g.xlarge (half the EBS throughput).
 - **The target is 120 MB compressed or less.** It moves the refill toward the 16 s of a small image, and it shortens the first pull after each deploy.
-- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image: 16 s, measured with a 58 MB image on an m8g.large. The image phase there is about 16 s for each GB, so the 236 MB image of today adds about 3 s to each refill. The replay was not run again for the 236 MB image. An earlier replay used another basis: a 4 GiB task, and refills of 14 s and 13 s for the two image sizes. It also started the refill of a waiting claim only when that claim got its task. In that replay, the claims that wait went from 18% to 17%. Their mean wait went from 62 s to 52 s. These figures are indicative only.
+- **The gain is small.** With the pool, the image size changes only the refill and the first pull, not the claim. The cost table assumes the refill of a small image: 16 s, measured with a 58 MB image on an m8g.large. The image phase there is about 16 s for each GB, so the 236 MB image adds about 3 s to each refill. The replay was not run again for the 236 MB image. An earlier replay used another basis: a 4 GiB task, and refills of 14 s and 13 s for the two image sizes. It also started the refill of a waiting claim only when that claim got its task. In that replay, the claims that wait went from 18% to 17%. Their mean wait went from 62 s to 52 s. These figures are indicative only.
 - How: a final stage that copies only what runs (Node, the arm64 binaries of OpenCode and ast-grep, git, ripgrep, curl and the session agent); no npm, no apt lists, no documents; and a check of each tool that no code path uses (for example `gh`).
 - The image cut is a separate PR, after the CTO accepts this ADR, with a low priority.
 
@@ -221,9 +228,22 @@ When all sessions run on Nitro, these go:
 ### 11. What stays
 
 - Agent Vault and the run vault model: one vault for each run, `unmatchedHosts: deny`, the port rule, and the callback rules.
+- **Amendment (2026-12-22, lead ruling for CTX-2089 and CTX-2090):** a nitro session has two vaults for the session, not
+  one for each run. Both live as long as the task, and both close when the task stops and when the session ends.
+  - The session vault gives the commands their credential. At each turn (and each ingest step), the broker replaces the
+    rules of this vault with exactly the rules of that turn. It never holds the `sandbox-channel` rule.
+  - The channel vault holds only the `sandbox-channel` rule. Only the session agent, which runs as root, has its
+    credential, so each command of the channel reaches the session agent. This needs one rule: no command that runs as
+    root runs code of a repository, because root can read the memory of the session agent.
+
+  The turn removes its rules before it releases the conversation. A
+  resumed session stops the processes of an earlier turn before it gets the rules of the next turn.
 - The sandbox provider interface (`SandboxProvider`), with a new `nitro` value of `SANDBOX_PROVIDER`.
 - The lifecycle sweep, the idle stop, the organization limits, and git as the durable state.
-- Self-host: the Docker provider of ADR-049 does not change.
+- Docker Compose: the Docker provider of ADR-049 does not change.
+- **Amendment (2026-12-22, CTO decision): self-host on AWS runs on Nitro too.** Before, this decision kept the Docker
+  provider of ADR-049 for each self-host path. The CTO: "ship Nitro to the hosted version and to the CDK". Decision 14
+  gives the details.
 
 ### 12. The migration order
 
@@ -255,11 +275,31 @@ In the release test of the hosted runtime, each with its control:
 - A lookup of a test-controlled name reaches the resolver (the accepted path is recorded).
 - The channel: a command, a result, an OpenCode request, a poll held for 120 s, and 60 idle minutes, with the round-trip times recorded.
 
+### 14. Self-host on AWS (amendment, 2026-12-22)
+
+`@ctxpipe/aws-cdk` runs its chat and ingest sandboxes on Nitro from 4.0.0. The Docker sandbox host of
+[ADR-049](ADR-049-self-host-chat-sandbox-stock-docker.md) goes from the package. No version on npm had it, so there is no
+migration path and no option to choose.
+
+- **The shape is the hosted one:** the task of decision 1, the pool of decision 2, the channel of decision 3, the credentials
+  of decision 5, and a task subnet with no default route and an S3 gateway endpoint of its own (decision 4).
+- **The stack has its own cluster and capacity provider** for the agent tasks, with `m8g.large` for each `size`. Its index
+  runs stay in the codesearch task, so the agent tasks share the provider with nothing.
+- **Agent Vault is one Fargate task of the stack,** with a private DNS name. It has no load balancer, no PrivateLink and no
+  stored data. The agent tasks reach only its proxy port. When ECS replaces the task, the open turns and ingest steps fail.
+- **The stack makes the two subnets** (agent tasks, Agent Vault) in `network.agentSubnetCidr`, because the operator must not
+  build the closed subnet by hand.
+- **`agentPoolSize`** (0 to 10, default 1) is the pool of decision 2. With 0, no instance runs at rest.
+- **The product rules are those of hosted in 4.0.0** (2026-12-22). Chat needs a Workspace repository on GitHub
+  with a GitHub connection. A plain git source must have a public `https://` URL. An agent reaches only the hosts that a rule
+  names, so it cannot install packages or call other sites. Docker Compose keeps the open rules of ADR-049.
+- **Docker stays only for Docker Compose.**
+
 ## Cost
 
 **At today's use, this shape costs about $133 a month, against $41 for AgentCore (3.2 times). With a pool of 1, 16% of the claims wait, about 19 s on average.**
 
-The m8g.large floor is in the plan of ADR-081 either way (the CTO keeps one small instance that is always on, and no index run fits on it). So against that plan, the move adds about $59 a month, about $18 more than AgentCore today.
+The m8g.large floor is in the plan of ADR-081 either way (the CTO keeps one small instance that is always on, and no index run fits on it). So against that plan, the move adds about $59 a month, about $18 more than AgentCore before the move.
 
 The basis:
 
@@ -274,7 +314,7 @@ The basis:
 
 | Task size | Pool | Above the floor (expected) | With the floor (expected) | Claims that wait (expected) | With the floor (peak) | Claims that wait (peak) |
 | --- | --- | --- | --- | --- | --- | --- |
-| AgentCore today | | | 41 | 0% (create p50 2.6 s) | 122 | 0% |
+| AgentCore before the move | | | 41 | 0% (create p50 2.6 s) | 122 | 0% |
 | **1 vCPU, 2 GiB (this ADR)** | **1 (the default)** | 59 | **133** | **16%**, mean wait 19 s | 283 | 16%, mean wait 15 s |
 | 1 vCPU, 2 GiB | 2 (fills the floor) | 111 | 184 | 4%, mean wait 16 s | 311 | 3%, mean wait 11 s |
 | 0.5 vCPU, 2 GiB | 1 | 55 | 129 | 15%, mean wait 18 s | 258 | 15% |
@@ -322,6 +362,8 @@ The polling adds about $1 a month for each pool task, and the table holds it. Th
 
 ## Rejected options
 
+- **The Docker sandbox host as an option of the CDK package** (2026-12-22). Two sandbox platforms on AWS need two sets of
+  network rules, tests and documents. A Docker container shares the kernel of its host, and a Nitro task does not.
 - **ECS Exec as the command channel.** It needs a task role with the `ssmmessages` rights, so AWS credentials come back into the sandbox, which Nitro otherwise removes.
 - **A WebSocket channel.** An upgrade does not pass Agent Vault.
 - **Inbound connections from the backend to the task.** The connect-back needs no inbound rule.

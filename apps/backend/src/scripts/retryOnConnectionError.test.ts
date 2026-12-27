@@ -26,7 +26,8 @@ async function resetFirstConnection() {
   server = createServer((socket) => {
     connections += 1
     if (connections === 1) {
-      socket.resetAndDestroy()
+      // After the request: the write to a socket that is reset gives EPIPE.
+      socket.once("data", () => socket.resetAndDestroy())
       return
     }
     socket.end(
@@ -191,8 +192,10 @@ async function failingProbe(
   kind: "reset" | "hangup" | "epipe" | "dns" | "dns-notfound",
 ) {
   server = createServer((socket) => {
-    if (kind === "reset") socket.resetAndDestroy()
-    else socket.destroy()
+    // After the request: the write to a closed socket can give EPIPE.
+    socket.once("data", () =>
+      kind === "reset" ? socket.resetAndDestroy() : socket.destroy(),
+    )
   })
   await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve))
   const address = server.address()

@@ -14,7 +14,7 @@ import type {
 import type { NotionSourceScope } from "../../domain/workspace-sources/providers/notion.js"
 import {
   countSourceFailure,
-  type NotionSourceSync,
+  type SourceSyncState,
 } from "../../lib/connection-config.js"
 import { saveConnectionSourceSync } from "../../models/connection-source-sync.js"
 import type { NotionConnection } from "../../models/notion-connector.js"
@@ -127,7 +127,7 @@ async function markRevoked(orgId: string, connectionId: string) {
 async function loadSourceSync(
   orgId: string,
   connectionId: string,
-): Promise<NotionSourceSync> {
+): Promise<SourceSyncState> {
   const stored = await withOrgDbContext(orgId, () =>
     loadNotionStoredConfig(orgId, connectionId),
   )

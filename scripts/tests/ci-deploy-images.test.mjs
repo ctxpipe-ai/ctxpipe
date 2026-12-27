@@ -47,6 +47,32 @@ test("each deploy image declares every path that its Dockerfile copies", () => {
     assert.deepEqual(uncoveredSources(root, image), [], image.image)
 })
 
+// The key of an image check holds the Dockerfile and what it copies
+// (scripts/checks/projects.mjs). Without a digest, a tag can give another image
+// for the same key.
+test("each image that a Dockerfile starts from or copies from has a digest", () => {
+  for (const { dockerfile } of images) {
+    const text = readFileSync(join(root, dockerfile), "utf8")
+    const froms = [
+      ...text.matchAll(/^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/gim),
+    ]
+    const stages = froms.map(([, , stage]) => stage)
+    const copied = [
+      ...text.matchAll(/^COPY\s.*?--from=(\S+)|--mount=\S*?\bfrom=([^,\s]+)/gim),
+    ]
+    for (const from of [
+      ...froms.map(([, base]) => base),
+      ...copied.map(([, copy, mount]) => copy ?? mount),
+    ])
+      assert.ok(
+        from === "scratch" ||
+          stages.includes(from) ||
+          /@sha256:[0-9a-f]{64}$/.test(from),
+        `${dockerfile}: ${from} has no digest`,
+      )
+  }
+})
+
 test("a copied path that the declared inputs do not cover is reported", () => {
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-deploy-images-"))
   mkdirSync(join(dir, "ctx"))
@@ -240,12 +266,12 @@ test("a change to the lockfile or the chat sandbox files builds the images that 
   server.use(...github({ base: proxy.base }))
   assert.deepEqual(built(await plan(proxy.dir)), [
     "chat-sandbox",
-    "chat-sandbox-agentcore",
+    "chat-sandbox-nitro",
   ])
-  // Only the agentcore target copies the shim.
-  const shim = repository({ "scripts/chat-sandbox/agentcore-shim.mjs": "x\n" })
-  server.use(...github({ base: shim.base }))
-  assert.deepEqual(built(await plan(shim.dir)), ["chat-sandbox-agentcore"])
+  // Only the nitro target copies the session agent.
+  const agent = repository({ "scripts/chat-sandbox/session-agent.mjs": "x\n" })
+  server.use(...github({ base: agent.base }))
+  assert.deepEqual(built(await plan(agent.dir)), ["chat-sandbox-nitro"])
 })
 
 test("a change to the cost job's source builds only its image", async () => {
@@ -505,7 +531,7 @@ test("an image without exactly one valid digest notice in the base run builds", 
   assert.deepEqual(built(result), ["backend", "worker", "ui", "codesearch"])
   assert.deepEqual(Object.keys(result.reuse), [
     "chat-sandbox",
-    "chat-sandbox-agentcore",
+    "chat-sandbox-nitro",
     "cost-telemetry",
     "docs",
   ])

@@ -29,7 +29,6 @@ import {
   insertProjectedSourceRows,
 } from "../../test/workspace-links-fixture.js"
 import { estimateTokens } from "../framework/budget.js"
-import { loadServerInstructions } from "../framework/instructions.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
 import { listWorkspaces } from "./list-workspaces.js"
 
@@ -58,7 +57,6 @@ function createApp() {
   registerMcpRoutes(app, {
     registerTools: (server: McpServer) =>
       registerMcpReadTools(server, [listWorkspaces]),
-    instructions: loadServerInstructions,
   })
   return app
 }
@@ -208,7 +206,7 @@ describe("list_workspaces through MCP", () => {
           id: generateObjectId("wlr"),
           orgId: seed.orgId,
           workspaceId: id,
-          gitUrl: "git@github.com:example/api.git",
+          gitUrl: "https://github.com/example/api",
         },
         {
           id: generateObjectId("wlr"),

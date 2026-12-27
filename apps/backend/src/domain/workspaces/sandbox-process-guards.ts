@@ -133,8 +133,8 @@ for p in $live; do kill -KILL -"$p" 2>/dev/null; done`,
  *   and the keep-alive it starts) are in that session. Another process
  *   cannot join it: `setsid` only makes a new session. An `opencode serve`
  *   of an earlier turn is the exception: it is stopped in every session.
- *   A sandbox runtime can start its commands in the session of PID 1
- *   (AgentCore does not say). That server holds the agent port.
+ *   A sandbox runtime can start its commands in the session of PID 1.
+ *   That server holds the agent port.
  * - It is not in this command's process group (this script and its pipes),
  *   and it is not an ancestor of this command (the command runner).
  *
@@ -189,6 +189,74 @@ while [ "$i" -lt 50 ]; do
 done
 echo "processes left: $(found)" >&2
 exit 1`
+
+/**
+ * A script for root that stops every process of `user`, and fails when it
+ * cannot prove that none is left. Each round has two parts, and the script
+ * passes only after a round with a complete first part and an empty list:
+ *
+ * - `kill -KILL -1` with the effective uid of that user: the kernel signals
+ *   each process of the user in one pass, and a process with a pending KILL
+ *   cannot fork. So after a complete pass no process can move to a new pid,
+ *   and the list that root reads next cannot miss one. The list alone could.
+ *   The real uid of this `kill` is 65534 (no process of the sandbox has it).
+ *   So a process of the user cannot trace it or change its result: Linux
+ *   compares the real uid too. It can only end or stop it, and then the
+ *   part is not complete. `timeout` ends a `kill` that was stopped, so the
+ *   script does not wait without end.
+ * - Root lists the processes, freezes each one, then kills each one. No
+ *   process of the user can signal root. The list has the real uid of
+ *   /proc/<pid>/status; a process cannot hide it. A zombie (State `Z`) has
+ *   nothing left to kill, and PID 1 may never reap it, so `found` skips it.
+ *
+ * The user must have no process that the sandbox needs. The sandbox must have
+ * a PID namespace of its own, as each container has by default. A process can
+ * exit before its signal arrives; the script uses `|| true` there, because it
+ * also runs under `set -e`.
+ */
+export function stopUserProcessesScript(user: string): string {
+  return `uid=$(id -u ${user}) && [ -n "$uid" ] || { echo "Cannot read the uid of ${user}" >&2; exit 1; }
+found() {
+  for d in /proc/[0-9]*; do
+    u=$(sed -n 's/^Uid:[[:space:]]*\\([0-9]*\\).*/\\1/p' "$d/status" 2>/dev/null || true)
+    st=$(sed -n 's/^State:[[:space:]]*\\(.\\).*/\\1/p' "$d/status" 2>/dev/null || true)
+    if [ "$u" = "$uid" ] && [ "$st" != "Z" ]; then echo "\${d#/proc/}"; fi
+  done
+  true
+}
+for tool in setpriv timeout /usr/bin/kill; do
+  command -v "$tool" >/dev/null || { echo "The sandbox image has no $tool" >&2; exit 1; }
+done
+i=0
+stopped=
+while [ "$i" -lt 100 ]; do
+  complete=
+  if timeout -s KILL 5 setpriv --ruid=65534 --euid=${user} --regid=${user} --clear-groups /usr/bin/kill -KILL -- -1 >/dev/null 2>&1; then complete=1; fi
+  left=$(found)
+  if [ -n "$complete" ] && [ -z "$left" ]; then stopped=1; break; fi
+  for p in $left; do kill -STOP "$p" 2>/dev/null || true; done
+  for p in $left; do kill -KILL "$p" 2>/dev/null || true; done
+  sleep 0.1
+  i=$((i + 1))
+done
+if [ -z "$stopped" ]; then echo "Processes of ${user} can be left: $(found)" >&2; exit 1; fi`
+}
+
+/**
+ * {@link stopEarlierTurnProcesses} for a nitro session: root stops each
+ * process of `node`, so such a process cannot stop the script. Each command
+ * of a chat turn runs as `node`, and the session agent runs as root. `root`
+ * is the channel handle of the session.
+ */
+export async function stopNodeProcessesAsRoot(
+  root: Pick<SandboxHandle, "process">,
+): Promise<void> {
+  const result = await root.process.exec(stopUserProcessesScript("node"))
+  if (result.exitCode !== 0)
+    throw new Error(
+      `Stopping the processes of an earlier turn failed: ${result.stderr.trim()}`,
+    )
+}
 
 /** A free loopback port that the OS assigns. */
 function osLoopbackPort(): Promise<number> {

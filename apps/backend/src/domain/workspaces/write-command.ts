@@ -17,6 +17,7 @@ import {
   type GitPack,
   type GitRemoteRead,
   type GitWriteCommit,
+  withGitDirectory,
   writeCommitPack,
 } from "../../services/git/pack.js"
 import { prepareUnbornGitCommit } from "../../services/git/unborn-tree.js"
@@ -34,6 +35,7 @@ import {
   assertConnectorMirrorScope,
 } from "./connector-mirror.js"
 import type { IngestPublishSource } from "./extraction-source.js"
+import { orderGithubMirrorChange } from "./github-mirror-order.js"
 import { workspaceGitRead } from "./resolve-revision.js"
 import { sameWorkspaceRevision, type WorkspaceRevision } from "./revision.js"
 import { workspaceRevisionPack, workspaceRootPath } from "./root-path.js"
@@ -319,6 +321,38 @@ export async function prepareSemanticMergeCommit(
     env,
     async (publish) => {
       const change = await readSemanticMergeChange(input, read)
+      // A GitHub pull request or issue file is a provider render: each path
+      // keeps one whole file, with no model and no text merge (ADR-031,
+      // revision 2026-12-22).
+      if (input.mirror && "gitUrl" in input.mirror) {
+        const ordered = await withGitDirectory(
+          pack.sha,
+          (directory) =>
+            orderGithubMirrorChange({
+              directory,
+              root: pack.root ?? "",
+              base: input.previousSha,
+              tip: pack.sha,
+              ...change,
+            }),
+          pack,
+          read,
+        )
+        if ("stopped" in ordered) return ordered
+        if (!ordered.files.length && !ordered.deletePaths.length) return null
+        return prepareGitCommit({
+          pack,
+          ...ordered,
+          subject: await writeCommitSubject(
+            revision.remote,
+            "semantic_merge",
+            ordered,
+          ),
+          createdAt,
+          read,
+          publish,
+        })
+      }
       return prepareGitMerge({
         pack,
         previousSha: input.previousSha,

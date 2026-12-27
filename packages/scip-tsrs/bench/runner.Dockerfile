@@ -19,7 +19,12 @@ RUN --mount=type=cache,id=scip-tsrs-bench-cargo,target=/usr/local/cargo/registry
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1
 # pnpm 12.18.0 is the `packageManager` version of the pnpm monorepo of
 # bench/repos.tsv. Its `engines` field refuses an older pnpm.
-RUN npm install --global @sourcegraph/scip-typescript@0.6.2 pnpm@12.18.0 \
+# `--before` fixes the dependencies of scip-typescript, which a global install
+# takes without a lockfile: its indexes name the svelte that it loads, so a
+# later svelte changes the differences of bench/parity-baseline.tsv. This date
+# gives svelte 5.61.0. Move the date and the baseline together.
+RUN npm install --global --before=2026-12-14T12:00:00Z \
+    @sourcegraph/scip-typescript@0.6.2 pnpm@12.18.0 \
   && npm cache clean --force \
   && apt-get update && apt-get install -y --no-install-recommends python3 \
   && rm -rf /var/lib/apt/lists/*

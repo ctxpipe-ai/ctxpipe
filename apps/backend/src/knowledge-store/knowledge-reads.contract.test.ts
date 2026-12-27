@@ -892,7 +892,10 @@ describe("search", () => {
       await cleanUpStale(uncounted)
       const hits = await searchAt2(counted)
       expect(hitKeys(hits).slice(0, 2)).toEqual(["a-alpha.md", "b-beta.md"])
-      expect(await searchAt2(uncounted)).toEqual(hits)
+      expect(hits[0]?.chunkCount).toBe(1)
+      expect(await searchAt2(uncounted)).toEqual(
+        hits.map((hit) => ({ ...hit, chunkCount: null })),
+      )
     })
   })
 

@@ -1,8 +1,44 @@
 import { withOrgDbContext } from "../../db/client.js"
+import { DOCS_URL } from "../../lib/docs-url.js"
 import {
   getWorkspaceSearchProjection,
   workspaceKnowledgeFolderCounts,
 } from "../../models/workspaces.js"
+
+/**
+ * The prompts of a turn that do not change, so the prompt cache keeps them.
+ * They come before the text of the user, in the same message. The push refuses
+ * a change outside the root folder; the root block tells the agent first.
+ *
+ * A sandbox with a closed network cannot read the docs, so it gets no
+ * instruction to read them: a failed read took the place of the answer. The
+ * agent prompt gives the address (`workspaceChatOpenCodeConfig`).
+ */
+export function workspaceChatFixedPrompts(input: {
+  rootPath: string | undefined
+  closedNetwork: boolean
+}): string[] {
+  const { rootPath } = input
+  return [
+    ...(input.closedNetwork
+      ? []
+      : [
+          JSON.stringify({
+            type: "ctxpipe_docs",
+            instructions: `For a question about ctxpipe itself (Workspaces, sources, upgrades, MCP setup, self-hosting), read ${DOCS_URL}/llms.txt, then the page that matches. Answer from that page, and give its URL without the .mdx ending. Do not answer such a question from the Workspace knowledge: it is about this organization, not about ctxpipe. If you cannot read the docs, give the user ${DOCS_URL}.`,
+          }),
+        ]),
+    ...(rootPath
+      ? [
+          JSON.stringify({
+            type: "workspace_root_folder",
+            rootPath,
+            instructions: `The Workspace is the folder ${rootPath}/ of this repository. Read and change files only below it. Do not change, add, or delete a file outside it: ctxpipe refuses to push such a commit.`,
+          }),
+        ]
+      : []),
+  ]
+}
 
 /**
  * The hard limit of the orientation system prompt, in characters (about 500

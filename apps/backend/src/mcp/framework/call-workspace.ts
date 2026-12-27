@@ -3,7 +3,10 @@ import { and, asc, eq, sql } from "drizzle-orm"
 import { withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { workspaceRevisionSchema } from "../../domain/workspaces/revision.js"
-import { isValidSlug } from "../../domain/workspaces/slug.js"
+import {
+  isValidSlug,
+  normalizeWorkspaceRepositoryUrl,
+} from "../../domain/workspaces/slug.js"
 import { listServedRepositoryPins } from "../../models/workspace-source-state.js"
 import { RepositoryHandles } from "./repository-handles.js"
 import { McpToolError, workspaceNotFound } from "./tool-errors.js"
@@ -25,6 +28,25 @@ export type CallWorkspace = {
   legacyKnowledgeFiles: number
 }
 
+/** The columns of a Workspace that tell its served revision. */
+export const servedColumns = {
+  activeRevision: workspaces.activeRevision,
+  activeProjectionSha: workspaces.activeProjectionSha,
+  desiredDefaultBranch: workspaces.desiredDefaultBranch,
+}
+
+/** The served revision of a Workspace, or null before the first one. */
+export function servedRevision(
+  row: Pick<typeof workspaces.$inferSelect, keyof typeof servedColumns>,
+): Served | null {
+  const revision = workspaceRevisionSchema.safeParse(row.activeRevision)
+  if (revision.success)
+    return { branch: revision.data.defaultBranch, sha: revision.data.sha }
+  return row.activeProjectionSha && row.desiredDefaultBranch
+    ? { branch: row.desiredDefaultBranch, sha: row.activeProjectionSha }
+    : null
+}
+
 /**
  * The Workspace that the `workspace` argument names, in the org of the call.
  * The query runs under the RLS context of that org, so a Workspace of
@@ -42,9 +64,7 @@ export async function resolveCallWorkspace(
         id: workspaces.id,
         slug: workspaces.slug,
         displayName: workspaces.displayName,
-        activeRevision: workspaces.activeRevision,
-        activeProjectionSha: workspaces.activeProjectionSha,
-        desiredDefaultBranch: workspaces.desiredDefaultBranch,
+        ...servedColumns,
         legacyKnowledgeFiles: workspaces.legacyKnowledgeFiles,
       })
       .from(workspaces)
@@ -57,17 +77,11 @@ export async function resolveCallWorkspace(
       .limit(1),
   )
   if (!row) throw await workspaceNotFoundIn(org, slug)
-  const revision = workspaceRevisionSchema.safeParse(row.activeRevision)
-  const served: Served | null = revision.success
-    ? { branch: revision.data.defaultBranch, sha: revision.data.sha }
-    : row.activeProjectionSha && row.desiredDefaultBranch
-      ? { branch: row.desiredDefaultBranch, sha: row.activeProjectionSha }
-      : null
   return {
     id: row.id,
     slug: row.slug,
     title: row.displayName,
-    served,
+    served: servedRevision(row),
     legacyKnowledgeFiles: row.legacyKnowledgeFiles ?? 0,
   }
 }
@@ -134,7 +148,7 @@ export function requireServed(workspace: CallWorkspace): Served {
 }
 
 /** Workspace slugs of one org, in slug order. */
-export async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
+async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
   const rows = await withOrgDbContext(org.id, (db) =>
     db
       .select({ slug: workspaces.slug })
@@ -149,30 +163,22 @@ export async function listOrgWorkspaceSlugs(org: CallOrg): Promise<string[]> {
  * Every repository link of the org: the Workspace and the git URL, oldest
  * first. The GitHub sources of `.ctxpipe/sources.yaml` link repositories; the
  * pinned state of their `workspace_sources` rows lists them (ADR-050). MCP
- * serves only the links of `ok` sources. With `workspaceId`, only the links
- * of that Workspace.
+ * serves only the links of `ok` sources.
+ *
+ * A stored URL is normalized. One that a second normalization changes came
+ * from an address such as `shop.git.git`, which a source can no longer have.
+ * ctxpipe cannot tell that repository from `shop`, so the link is left out:
+ * it must not give access to `shop`.
  */
 export async function listOrgRepositoryLinks(
   org: CallOrg,
-  workspaceId?: string,
 ): Promise<Array<{ workspaceId: string; gitUrl: string }>> {
   const pins = await withOrgDbContext(org.id, (db) =>
-    listServedRepositoryPins(db, { orgId: org.id, workspaceId }),
+    listServedRepositoryPins(db, { orgId: org.id }),
   )
-  return pins.map((pin) => ({
-    workspaceId: pin.workspaceId,
-    gitUrl: pin.gitUrl,
-  }))
-}
-
-/** Git URLs of the repository links of the org, or of one Workspace. */
-export async function listOrgRepositoryUrls(
-  org: CallOrg,
-  workspaceId?: string,
-): Promise<string[]> {
-  return (await listOrgRepositoryLinks(org, workspaceId)).map(
-    (link) => link.gitUrl,
-  )
+  return pins
+    .filter(({ gitUrl }) => normalizeWorkspaceRepositoryUrl(gitUrl) === gitUrl)
+    .map(({ workspaceId, gitUrl }) => ({ workspaceId, gitUrl }))
 }
 
 /**
@@ -183,29 +189,34 @@ export async function listOrgRepositoryUrls(
 export async function loadOrgRepositoryHandles(
   org: CallOrg,
 ): Promise<RepositoryHandles> {
-  return RepositoryHandles.from(await listOrgRepositoryUrls(org))
+  const links = await listOrgRepositoryLinks(org)
+  return RepositoryHandles.from(links.map((link) => link.gitUrl))
 }
 
 /**
- * The handles of the links of one Workspace, from the org-level `handles`.
+ * The handles of the links of one Workspace, from the org-level `handles`,
+ * and their stored URLs (`linkedUrls`). The tools compare the URLs too,
+ * because a handle ignores the scheme, the port and the letter case.
  * `invalid` is true when a stored URL has no handle, because it does not
  * parse as a git address; the URL is left out and never echoed.
  */
 export function workspaceLinkHandles(
   handles: RepositoryHandles,
   links: ReadonlyArray<{ gitUrl: string }>,
-): { linked: Set<string>; invalid: boolean } {
+): { linked: Set<string>; linkedUrls: Set<string>; invalid: boolean } {
   const linked = new Set<string>()
+  const linkedUrls = new Set<string>()
   let invalid = false
   for (const link of links) {
     try {
       linked.add(handles.resolve(link.gitUrl).handle)
+      linkedUrls.add(link.gitUrl)
     } catch (error) {
       if (!(error instanceof McpToolError)) throw error
       invalid = true
     }
   }
-  return { linked, invalid }
+  return { linked, linkedUrls, invalid }
 }
 
 /** The org-level handles, and the handles that one Workspace links. */
@@ -215,6 +226,7 @@ export async function loadWorkspaceHandles(
 ): Promise<{
   handles: RepositoryHandles
   linked: Set<string>
+  linkedUrls: Set<string>
   invalid: boolean
 }> {
   const links = await listOrgRepositoryLinks(org)

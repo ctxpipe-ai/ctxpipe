@@ -4,6 +4,7 @@ import { createRequire, syncBuiltinESMExports } from "node:module"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
+import { CONVERTER } from "./builds.mjs"
 import { noteTables } from "./trace-tables.mjs"
 
 // The semantic edges of a test case: the operations that it used, in the
@@ -194,6 +195,8 @@ function repoPath(root, full) {
 // is not known: `execs` becomes unknown for the test file, and a reader uses
 // the lines of the trace (the child lines included) in its place.
 function hookPrograms(root) {
+  // Read once, before a test can change it.
+  const converterScript = process.env.CTXPIPE_CONVERT
   const note = (file, cwd, shell) => {
     if (typeof file !== "string") return
     const name = basename(file)
@@ -206,6 +209,12 @@ function hookPrograms(root) {
       return
     }
     if (!file.includes("/")) return
+    // The runner on a Mac runs the converter in a container, through a script
+    // outside the repo (prerequisites/converter.mjs). It is the same program.
+    if (file === converterScript) {
+      edges.execs.add(CONVERTER)
+      return
+    }
     const repo = repoPath(
       root,
       resolve(typeof cwd === "string" ? cwd : process.cwd(), file),

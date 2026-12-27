@@ -50,6 +50,41 @@ describe("init --memory (end-to-end)", () => {
     expect(existsSync(join(cwd, ".ai", "memory", "index.md"))).toBe(true)
   })
 
+  it("keeps the MCP server that it writes when it removes the older OpenCode memory instructions", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-init-mem-opencode-"))
+    // The OpenCode setup of an older init, with a server that the MCP step
+    // replaces.
+    mkdirSync(join(cwd, ".opencode"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".opencode", "memory-capture.md"),
+      "## Local memory (ctxpipe)\n\nBefore a non-trivial task, list the rules of this repository with\n`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.\nRead `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,\npromote, or dismiss a memory candidate. It holds the memory instructions.\n",
+    )
+    writeFileSync(
+      join(cwd, "opencode.json"),
+      JSON.stringify({
+        $schema: "https://opencode.ai/config.json",
+        instructions: [".opencode/memory-capture.md"],
+        mcp: { ctxpipe: { type: "remote", url: "https://old.example/mcp" } },
+      }),
+    )
+    runInit(cwd, [
+      "--org",
+      "acme",
+      "--scope",
+      "repo",
+      "--agents",
+      "opencode",
+      "--memory",
+      "--non-interactive",
+    ])
+    const config = JSON.parse(
+      readFileSync(join(cwd, "opencode.json"), "utf8"),
+    ) as { instructions?: unknown; mcp: Record<string, { url?: string }> }
+    expect(config.instructions).toBeUndefined()
+    expect(config.mcp.ctxpipe?.url).toBe("https://app.ctxpipe.ai/mcp")
+    expect(existsSync(join(cwd, ".opencode", "memory-capture.md"))).toBe(false)
+  })
+
   it("creates .ai/memory with a README explaining the canonical store", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-init-mem-"))
     runInit(cwd, [

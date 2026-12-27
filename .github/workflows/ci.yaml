@@ -712,9 +712,9 @@ jobs:
     # In gate mode it builds only the selected images. A person asks for
     # every build with Run workflow (workflow_dispatch) on the PR branch.
     # A full nightly run (by hand, or each 7 days) builds every image: it is
-    # the safety net of the gate. An image build has no cache key, so an
-    # incremental nightly run does not build it (scripts/checks/README.md,
-    # Traces).
+    # the safety net of the gate. This job writes no result record, so the
+    # Nightly plan job leaves the image lanes out of an incremental nightly
+    # run (scripts/checks/README.md, Traces).
     needs: [merge-gate-plan, nightly-change]
     if: |
       !cancelled() && needs.nightly-change.outputs.run != 'false' &&
@@ -2022,6 +2022,8 @@ jobs:
           # The plan compares the manifest that the selector keyed with the
           # listing of the base revision.
           cp "$RUNNER_TEMP/inputs/manifest.json" "$out/manifest.json"
+          # The LLM job takes both from this artifact.
+          cp "$RUNNER_TEMP/inputs/toolchain.json" "$out/toolchain.json"
           rm "$out/select-cause.txt"
           find "$XDG_CACHE_HOME/factory/traces" -name '*.json.gz' -exec cp {} "$out/trace.json.gz" \; -quit || true
       # Main-delta carry (scripts/checks/README.md, Main-delta carry). When
@@ -2032,8 +2034,8 @@ jobs:
       # main's delta, and the plan joins the two. When this step fails, no
       # pass carries, and the checks run.
       - name: Look up the passes of the PR head
-        # A change to a definition of checks gets no carry: its plan does not
-        # use the LLM job.
+        # A change to a definition of checks gets no carry: the base listing
+        # covers only the merge revision, not the PR head (ADR-064).
         if: needs.merge-gate-manifest.outputs.definitions != 'true'
         timeout-minutes: 2
         continue-on-error: true
@@ -2302,20 +2304,18 @@ jobs:
   # results). It runs only the selector release of the
   # select job, after it checks the pinned SHA-256 again, on a checkout
   # without credentials. It runs no package manager and no repository script.
-  # It makes no cache lookup of passes (the select job did that), so a check
-  # that only it selects runs. When it fails, the job fails, the plan keeps
+  # The select job looked up the passes of its own selection, so this job looks
+  # up only the passes of the checks that it adds. Such a check runs when it
+  # has no pass or when that lookup fails. When the stage fails, the job fails, the plan keeps
   # the deterministic selection, and the gate fails with the cause (ADR-064).
   merge-gate-llm:
-    timeout-minutes: 5
+    timeout-minutes: 8
     name: Merge gate LLM selection
     needs: [merge-gate-manifest, merge-gate-select]
     # !cancelled(): the Nightly change job is skipped on a PR (see the select job).
-    # The plan of a change to a definition of checks does not use the LLM
-    # stage, so the job does not run for it.
     if: |
       !cancelled() &&
-      needs.merge-gate-select.result == 'success' &&
-      needs.merge-gate-manifest.outputs.definitions != 'true'
+      needs.merge-gate-select.result == 'success'
     environment: workbench
     runs-on: ubuntu-26.04-arm
     permissions:
@@ -2345,10 +2345,9 @@ jobs:
           git show HEAD^1:.github/merge-gate.json > "$RUNNER_TEMP/gate/.github/merge-gate.json"
       - name: Next cause
         run: echo "the inputs of the select job did not download" > "$RUNNER_TEMP/out/llm-cause.txt"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: merge-gate-inputs
-          path: ${{ runner.temp }}/inputs
+      # The manifest and the toolchain record are those of the select job, by
+      # its artifact id: a job that runs PR code can upload an artifact with
+      # the name of the manifest job.
       - if: needs.merge-gate-select.outputs.artifact-id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -2412,7 +2411,7 @@ jobs:
               echo "the selection of main's delta did not finish in 170 seconds" > "$out/main-delta-cause.txt"
               code=0
               timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^2 --k 3 \
-                --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
+                --manifest "$RUNNER_TEMP/selection/manifest.json" "${trace[@]}" \
                 --include-stochastic --llm-provider openrouter "${stored[@]}" \
                 --dry-run --json > "$RUNNER_TEMP/main-delta-raw.json" || code=$?
               [ "$code" != 124 ] || exit 1
@@ -2430,7 +2429,7 @@ jobs:
           fi
           code=0
           timeout 170 "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
-            --manifest "$RUNNER_TEMP/inputs/manifest.json" "${trace[@]}" \
+            --manifest "$RUNNER_TEMP/selection/manifest.json" "${trace[@]}" \
             --include-stochastic --llm-provider openrouter "${stored[@]}" \
             --dry-run --json > "$RUNNER_TEMP/raw.json" 2> "$RUNNER_TEMP/llm.err" || code=$?
           redact < "$RUNNER_TEMP/llm.err" >&2
@@ -2452,6 +2451,43 @@ jobs:
           # agent host stored for the same prompt. Each writer is the first 16 hex characters of
           # the SHA-256 of its `aws:userid` (factory store.rs `writer_hash`), never the raw name.
           jq -c '.llm | {provider, fallback, cached, latencyMs, usage, kept: (.kept | length), dropped: (.dropped | length), added: (.added | length)}' "$out/llm-selection.json"
+      # The select job made its lookup before this job, so a check that only
+      # the LLM stage selected has none. The same release keys these checks
+      # with the same rules, manifest, trace and toolchain record, and looks
+      # up their passes: a pass that the author's `factory check` stored
+      # counts here too (scripts/checks/README.md, Merge gate). When this step
+      # fails, these checks run.
+      - name: Look up the passes of the checks that the LLM stage added
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/cache
+        run: |
+          out="$RUNNER_TEMP/out"
+          echo "the lookup of the added checks did not finish in 2 minutes" > "$out/added-lookup-cause.txt"
+          jq -r --slurpfile select "$RUNNER_TEMP/selection/selection.json" \
+            '([.selected[].id] - [$select[0].selected[].id])[]' "$out/llm-selection.json" > "$RUNNER_TEMP/added.txt"
+          if [ ! -s "$RUNNER_TEMP/added.txt" ]; then
+            rm "$out/added-lookup-cause.txt"
+            exit 0
+          fi
+          trace=()
+          [ ! -f "$RUNNER_TEMP/selection/trace.json.gz" ] || trace=(--trace "$RUNNER_TEMP/selection/trace.json.gz")
+          code=0
+          "$RUNNER_TEMP/bin/factory" check --repo . --base HEAD^1 --k 3 \
+            --manifest "$RUNNER_TEMP/selection/manifest.json" \
+            --toolchain "$RUNNER_TEMP/selection/toolchain.json" "${trace[@]}" \
+            --added "$RUNNER_TEMP/added.txt" \
+            --include-stochastic --cache-only --llm-provider none --json > "$RUNNER_TEMP/added-raw.json" || code=$?
+          if [ "$code" -gt 1 ]; then
+            echo "the lookup of the added checks failed with exit code $code" > "$out/added-lookup-cause.txt"
+            exit 1
+          fi
+          echo "the lookup of the added checks did not parse" > "$out/added-lookup-cause.txt"
+          # The record is public: it keeps no self-reported writer of a hit.
+          head -n 1 "$RUNNER_TEMP/added-raw.json" | jq -c 'del(.cache.hits[]?.provenance.who)' > "$RUNNER_TEMP/added-lookup.json"
+          mv "$RUNNER_TEMP/added-lookup.json" "$out/added-lookup.json"
+          rm "$out/added-lookup-cause.txt"
       - name: Preserve the LLM selection
         id: preserve
         if: always()
@@ -2543,6 +2579,11 @@ jobs:
           if [ -f "$RUNNER_TEMP/nightly/previous.json.gz" ]; then
             args+=(--trace "$RUNNER_TEMP/nightly/previous.json.gz")
           fi
+          # The Production build job writes no result record, so the run can
+          # neither trace nor audit an image build.
+          for lane in $(jq -r '[.checks[].lane | select(startswith("image-"))] | unique[]' "$RUNNER_TEMP/inputs/manifest.json"); do
+            args+=(--exclude-lane "$lane")
+          done
           # A run by hand is full.
           if [ "$EVENT" = workflow_dispatch ]; then args+=(--full); fi
           "$RUNNER_TEMP/bin/factory" nightly plan "${args[@]}" | tee "$RUNNER_TEMP/nightly/plan.txt"
@@ -2687,6 +2728,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/inputs"
           [ -z "$MODE" ] || printf '%s\n' "$MODE" > "$RUNNER_TEMP/inputs/mode.json"
+      # After a cache miss, a store file that the PR commits must not count as
+      # the store. Keep the path: it is a part of the version of the cache, and
+      # with another path an open PR loses its store and its quarantined keys.
+      - name: Remove a committed PR store
+        if: github.event_name == 'pull_request'
+        run: rm -rf .merge-gate-store
       - name: Restore the PR store
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2892,6 +2939,9 @@ jobs:
             gh_retry api "repos/$REPO/actions/runs/$RUN/attempts/$attempt/jobs?per_page=100" --paginate \
               --jq '.jobs[]'
           done | jq -s '{jobs: .}' > "$RUNNER_TEMP/earlier.json"
+      # As in the plan job.
+      - name: Remove a committed PR store
+        run: rm -rf .merge-gate-store
       - name: Restore the PR store
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

@@ -14,6 +14,10 @@ test("the production docs expose search results and readable agent guides", asyn
   t.after(() => server.close())
   await once(server, "listening")
   const origin = `http://127.0.0.1:${server.address().port}`
+  // An entry shows its plain text and its kinds, each in its own style.
+  const release = await (await fetch(`${origin}/changelog/2026-12-24`)).text()
+  assert.match(release, /<div class="prose changelog-text"><p>/)
+  assert.match(release, /<section class="changelog-section">/)
   // A visitor can see pages outside the current group before any click.
   for (const [entry, link] of [
     ["/docs/getting-started", "/docs/local-memory/capture"],
@@ -31,7 +35,7 @@ test("the production docs expose search results and readable agent guides", asyn
   for (const [term, path] of [
     ["digest", "/docs/local-memory/capture"],
     ["AWS", "/docs/self-hosting/deployment/aws"],
-    ["sandboxHost", "/docs/self-hosting/deployment/aws-reference"],
+    ["agentPoolSize", "/docs/self-hosting/deployment/aws-reference"],
   ]) {
     const response = await fetch(`${origin}/api/search?query=${term}`)
     assert.equal(response.status, 200)
@@ -66,10 +70,10 @@ test("the production docs expose search results and readable agent guides", asyn
   }
   // The accessible name must refer to the heading even if it contains inline code.
   const aws = await (
-    await fetch(`${origin}/docs/self-hosting/deployment/aws`)
+    await fetch(`${origin}/docs/self-hosting/deployment/aws-operations`)
   ).text()
   const headings = [...aws.matchAll(/<h2\b[^>]* id="([^"]+)"/g)]
-  assert.ok(headings.some(([, id]) => id.includes("install-ctxpipeaws-cdk")))
+  assert.ok(headings.some(([, id]) => id.includes("how-to-choose-size")))
   for (const [, id] of headings) {
     assert.ok(aws.includes(`aria-labelledby="copy-${id} ${id}"`), id)
   }

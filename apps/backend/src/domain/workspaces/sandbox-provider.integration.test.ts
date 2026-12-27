@@ -108,7 +108,7 @@ describe("refuseVercelSandboxRows (Postgres)", () => {
   })
 
   it("passes with no Vercel row", async () => {
-    await withSandboxRows(["docker", "agentcore"], async ({ orgId }) => {
+    await withSandboxRows(["docker", "nitro"], async ({ orgId }) => {
       await expect(refuseVercelSandboxRows([orgId])).resolves.toBeUndefined()
     })
     expect(refusalEvents()).toEqual([])

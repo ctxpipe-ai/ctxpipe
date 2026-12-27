@@ -2,6 +2,10 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 import { eq } from "drizzle-orm"
 
 import type { AppEnv } from "../../app/env.js"
+import {
+  approvedForOrganization,
+  earlyAccessKeys,
+} from "../../auth/early-access.js"
 import { getOrgDb, getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { users } from "../../db/schema/auth.js"
 import { orgOnboarding } from "../../db/schema/org_onboarding.js"
@@ -11,6 +15,32 @@ const ErrorResponseSchema = z
   .openapi("OnboardingErrorResponse")
 
 // ── User onboarding ────────────────────────────────────────────────
+
+const getUserOnboardingRoute = createRoute({
+  method: "get",
+  path: "/user",
+  responses: {
+    200: {
+      content: {
+        "application/json": {
+          schema: z
+            .object({
+              canCreateOrganization: z.boolean().openapi({
+                description:
+                  "False during the early access of hosted ctxpipe, when the ctxpipe team did not approve the user to create an organization",
+              }),
+            })
+            .openapi("UserOnboardingStateResponse"),
+        },
+      },
+      description: "User onboarding state",
+    },
+    401: {
+      content: { "application/json": { schema: ErrorResponseSchema } },
+      description: "Unauthorized",
+    },
+  },
+})
 
 const completeUserOnboardingRoute = createRoute({
   method: "post",
@@ -33,9 +63,16 @@ const completeUserOnboardingRoute = createRoute({
   },
 })
 
-export const userOnboardingRoutes = new OpenAPIHono<AppEnv>().openapi(
-  completeUserOnboardingRoute,
-  async (c) => {
+export const userOnboardingRoutes = new OpenAPIHono<AppEnv>()
+  .openapi(getUserOnboardingRoute, async (c) => {
+    const user = c.get("user")
+    if (!user) return c.json({ error: "Unauthorized" }, 401)
+
+    const canCreateOrganization =
+      !earlyAccessKeys(c.var.env) || (await approvedForOrganization(user))
+    return c.json({ canCreateOrganization }, 200)
+  })
+  .openapi(completeUserOnboardingRoute, async (c) => {
     const user = c.get("user")
     if (!user) return c.json({ error: "Unauthorized" }, 401)
 
@@ -47,8 +84,7 @@ export const userOnboardingRoutes = new OpenAPIHono<AppEnv>().openapi(
       .where(eq(users.id, user.id))
 
     return c.json({ completedAt: now.toISOString() }, 200)
-  },
-)
+  })
 
 // ── Org onboarding ─────────────────────────────────────────────────
 

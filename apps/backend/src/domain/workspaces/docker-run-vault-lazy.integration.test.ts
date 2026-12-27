@@ -64,9 +64,10 @@ useMswServer(
   http.post(`${address}/v1/vaults`, () =>
     HttpResponse.json({ name: "created" }, { status: 201 }),
   ),
-  http.post(`${address}/v1/sessions`, () =>
+  http.post(`${address}/v1/agents/:name/delete`, () => HttpResponse.json({})),
+  http.post(`${address}/v1/agents`, () =>
     HttpResponse.json({
-      token: "session",
+      av_agent_token: "session",
       expires_at: new Date(Date.now() + 60_000).toISOString(),
       av_addr: address,
     }),
@@ -143,8 +144,6 @@ describeWithDatabase("a lazy chat vault (Postgres)", () => {
         proxyHost: "10.0.0.1",
         ownerPassword: async () => "owner-password",
       },
-      unmatchedHosts: "deny",
-      workspaceRepositoryOnly: true,
       github: "lazy",
     })
 

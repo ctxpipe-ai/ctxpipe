@@ -9,6 +9,12 @@ export const GITHUB_PR_FILE_STATUSES = [
   "changed",
 ] as const
 
+/**
+ * The most files, reviews or comments of one pull request that the mirror
+ * reads: 20 REST pages of 100.
+ */
+export const GITHUB_PR_LIST_MAX = 2_000
+
 export type GithubPrFileStatus = (typeof GITHUB_PR_FILE_STATUSES)[number]
 
 export type GithubPrFileChange = {

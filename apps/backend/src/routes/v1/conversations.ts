@@ -461,6 +461,15 @@ const getConversationChatRoute = createRoute({
   },
 })
 
+const PrepareFailedSchema = z
+  .object({
+    error: z.string(),
+    code: z.enum(["github_connection_required"]).optional().openapi({
+      description: "Set when `error` tells the user what to do",
+    }),
+  })
+  .openapi("PrepareConversationFailed")
+
 const postConversationPrepareRoute = createRoute({
   method: "post",
   path: "/{conversationId}/prepare",
@@ -491,7 +500,7 @@ const postConversationPrepareRoute = createRoute({
     },
     429: sandboxAtCapacityResponse,
     503: {
-      content: { "application/json": { schema: ErrorResponseSchema } },
+      content: { "application/json": { schema: PrepareFailedSchema } },
       description: "Prepare failed",
     },
   },
@@ -1427,7 +1436,7 @@ export const conversationRoutes = new OpenAPIHono<AppEnv>()
         ? c.json({ error: warmed.error }, 429)
         : warmed.status === 409
           ? c.json({ error: warmed.error }, 409)
-          : c.json({ error: warmed.error }, 503)
+          : c.json({ error: warmed.error, code: warmed.code }, 503)
     return c.body(null, 204)
   })
   .openapi(getConversationPullRequestRoute, async (c) => {

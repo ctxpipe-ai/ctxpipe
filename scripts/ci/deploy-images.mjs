@@ -128,16 +128,17 @@ export const images = [
     context: "scripts/chat-sandbox",
     inputs: ["scripts/chat-sandbox/node-http-proxy.cjs"],
   },
-  // The AgentCore Runtime image of the chat sandbox: the `agentcore` target
-  // of the same Dockerfile, with the shim as its entry point (CTX-1219).
+  // The image of an agent session in a Nitro isolated task: the `nitro`
+  // target, with the session agent as its entry point (ADR-082). Hosted runs
+  // it (factory machines/hosted, CTX-2092).
   {
-    image: "chat-sandbox-agentcore",
+    image: "chat-sandbox-nitro",
     dockerfile: "scripts/chat-sandbox/Dockerfile",
     context: "scripts/chat-sandbox",
-    target: "agentcore",
+    target: "nitro",
     inputs: [
       "scripts/chat-sandbox/node-http-proxy.cjs",
-      "scripts/chat-sandbox/agentcore-shim.mjs",
+      "scripts/chat-sandbox/session-agent.mjs",
     ],
   },
   // The hourly cost job of the observability stack (ops/observability). Its
@@ -157,7 +158,8 @@ export const images = [
     image: "docs",
     dockerfile: "apps/docs/Dockerfile",
     packages: ["@ctxpipe/docs"],
-    inputs: [...workspace, "apps/docs"],
+    // The runbook renders the allowed questions of `ctxpipe aws`.
+    inputs: [...workspace, "apps/docs", "packages/cli/src/aws/questions.json"],
   },
 ]
 

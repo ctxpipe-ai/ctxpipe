@@ -78,9 +78,6 @@
   "apps/backend/src/domain/workspaces/workspace-chat-agui.ts": [
     "WORKSPACE_CHAT_RENAME_EVENT"
   ],
-  "apps/backend/src/domain/workspaces/workspace-chat-opencode-contract.ts": [
-    "DEFAULT_OPENROUTER_BASE"
-  ],
   "apps/backend/src/domain/workspaces/workspace-chat-run-capability.ts": [
     "RUN_CAPABILITY_KEY_PREFIX"
   ],
