@@ -34,13 +34,10 @@ export class DatadogForbiddenError extends Error {
   }
 }
 
-/** A list has more items than one team or service can sync. */
+/** The definitions of one list are too large for one team or service. */
 export class DatadogListTooLongError extends Error {
-  constructor(
-    readonly what: string,
-    readonly max: number,
-  ) {
-    super(`A Datadog list has more than ${max} ${what}`)
+  constructor(readonly what: string) {
+    super(`The Datadog list of ${what} is too large`)
     this.name = "DatadogListTooLongError"
   }
 }
@@ -176,46 +173,41 @@ type Page<T> = {
 /**
  * Each item of a list. A missing item is a delete, so a list that this
  * function cannot read to its end is an error, never a shorter list:
- * - a short page ends the list only when Datadog gives a total and the read
- *   has that many items; else only an empty page ends it;
- * - an empty page before the total, a page with no new item, and a list with
- *   more than `max` items are errors.
+ * - only an empty page ends the list, never a short page;
+ * - an item that comes back again is an error: the pages moved during the
+ *   read, so another item can be missing;
+ * - a list with fewer items than a total that Datadog gave is an error;
+ * - a list with more than 32 MB of definitions is an error.
  */
 async function readList<T extends { id: string }>(
   access: DatadogAccess,
   input: Omit<Read<Page<T>>, "search"> & {
-    pageSize: number
-    max: number
     search: (page: { index: number; offset: number }) => Record<string, string>
   },
 ): Promise<T[]> {
   const items = new Map<string, T>()
-  let offset = 0
+  let total = 0
+  let size = 0
   for (let index = 0; ; index += 1) {
     const page = await read(access, {
       ...input,
-      search: input.search({ index, offset }),
+      search: input.search({ index, offset: items.size }),
     })
     if (page === "not_found")
       throw new Error(`Datadog does not have the list of ${input.what}`)
+    total = Math.max(total, page.total ?? 0)
     if (page.items.length === 0) {
-      if ((page.total ?? 0) > offset)
+      if (total > items.size)
         throw new Error(`Datadog ended the list of ${input.what} too early`)
       return [...items.values()]
     }
-    const known = items.size
-    for (const item of page.items) items.set(item.id, item)
-    if (items.size === known)
-      throw new Error(`Datadog gave the same page of ${input.what} two times`)
-    if (items.size > input.max)
-      throw new DatadogListTooLongError(input.what, input.max)
-    offset += page.items.length
-    if (
-      page.items.length < input.pageSize &&
-      typeof page.total === "number" &&
-      offset >= page.total
-    )
-      return [...items.values()]
+    for (const item of page.items) {
+      if (items.has(item.id))
+        throw new Error(`Datadog gave one of the ${input.what} two times`)
+      items.set(item.id, item)
+      size += JSON.stringify(item).length
+    }
+    if (size > 32 * 1024 * 1024) throw new DatadogListTooLongError(input.what)
   }
 }
 
@@ -232,10 +224,10 @@ const list = <T extends z.ZodTypeAny>(item: T) =>
     .transform((items): Array<z.infer<T>> => items ?? [])
 
 // Each schema has only the fields that a file shows. Zod drops the rest, so
-// people, states, and values never reach the converter.
+// people, states, and values never reach the converter. The `data` of a list is
+// always an array: an answer without it is an error, not an empty list.
 
 const entitySchema = z.object({
-  apiVersion: text,
   metadata: z
     .object({
       additionalOwners: list(z.object({ name: z.string() })),
@@ -268,11 +260,10 @@ const entitySchema = z.object({
 
 const servicePageSchema = z
   .object({
-    data: list(
+    data: z.array(
       z.object({
         id: z.string(),
         attributes: z.object({
-          kind: text,
           name: z.string(),
           namespace: text,
           displayName: text,
@@ -344,8 +335,6 @@ const servicePageSchema = z
     }
   })
 
-const MAX_ITEMS = 2_000
-
 /**
  * The services of the Software Catalog that a filter selects, in one list
  * with their definitions.
@@ -360,8 +349,6 @@ export function listDatadogServices(
     scope: "apm_service_catalog_read",
     what: "services",
     schema: servicePageSchema,
-    pageSize: 100,
-    max: MAX_ITEMS,
     search: ({ offset }) => ({
       "filter[kind]": "service",
       ...("owner" in filter
@@ -435,8 +422,6 @@ export function listDatadogMonitors(
     scope: "monitors_read",
     what: "monitors",
     schema: z.array(monitorSchema).transform((items) => ({ items })),
-    pageSize: 200,
-    max: MAX_ITEMS,
     search: ({ index }) => ({
       monitor_tags: tag,
       page: String(index),
@@ -556,7 +541,7 @@ export function listDatadogSlos(
     what: "SLOs",
     schema: z
       .object({
-        data: list(sloSchema),
+        data: z.array(sloSchema),
         metadata: z
           .object({
             page: z.object({ total_filtered_count: number }).nullish(),
@@ -567,8 +552,6 @@ export function listDatadogSlos(
         items: data,
         total: metadata?.page?.total_filtered_count,
       })),
-    pageSize: 200,
-    max: MAX_ITEMS,
     search: ({ offset }) => ({
       tags_query: tag,
       limit: "200",
@@ -649,6 +632,12 @@ export async function verifyDatadogAccess(
           "Datadog does not accept this access token on this site. Check the site and the token.",
       }
     const user = await send(access, "/api/v2/current_user", {}, maxWaitMs)
+    if (user.status === 401 || user.status === 403)
+      return {
+        ok: false,
+        error:
+          "Datadog does not give the organization of this access token. Use a token of a service account or a person.",
+      }
     if (!user.ok)
       throw new Error(`The Datadog organization read failed (${user.status})`)
     const { data, included } = await parseBody(
@@ -718,11 +707,12 @@ export async function listDatadogCatalog(access: DatadogAccess): Promise<{
   teams: string[]
   services: string[]
   notebooks: Array<{ id: number; name: string }>
-  truncated: boolean
 }> {
   const maxPages = 10
-  let truncated = false
-  /** The pages of a picker list. A shorter list is not a delete here. */
+  /**
+   * The pages of a picker list, up to a cap: a shorter list is not a delete
+   * here, and the source file takes each other name.
+   */
   const pages = async <T>(
     input: Omit<Read<T[]>, "search" | "maxWaitMs">,
     search: (offset: number) => Record<string, string>,
@@ -738,7 +728,6 @@ export async function listDatadogCatalog(access: DatadogAccess): Promise<{
       items.push(...got)
       if (got.length < 100) return items
     }
-    truncated = true
     return items
   }
   const services = await pages(
@@ -762,7 +751,7 @@ export async function listDatadogCatalog(access: DatadogAccess): Promise<{
       what: "notebooks",
       schema: z
         .object({
-          data: list(
+          data: z.array(
             z.object({
               id: z.number().int().positive(),
               attributes: z.object({ name: z.string() }),
@@ -794,6 +783,5 @@ export async function listDatadogCatalog(access: DatadogAccess): Promise<{
     teams: unique(services.flatMap((service) => service.owners)),
     services: unique(services.map((service) => service.name)),
     notebooks,
-    truncated,
   }
 }

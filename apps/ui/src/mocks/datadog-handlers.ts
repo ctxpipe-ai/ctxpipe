@@ -7,13 +7,9 @@ import type {
 
 /** The teams, services, and notebooks that the story connection can read. */
 export const datadogStoryCatalog: DatadogCatalog = {
-  teams: ["payments", "platform", "storefront"],
-  services: ["checkout-api", "ledger", "search-indexer", "web-store"],
-  notebooks: [
-    { id: 4821907, name: "Checkout latency runbook" },
-    { id: 5130442, name: "Ledger failover steps" },
-  ],
-  truncated: false,
+  teams: ["payments", "platform"],
+  services: ["checkout-api", "web-store"],
+  notebooks: [{ id: 5130442, name: "Ledger failover steps" }],
 }
 
 export const datadogStoryStatus = (

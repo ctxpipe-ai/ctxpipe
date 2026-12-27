@@ -134,19 +134,48 @@ describe("Datadog lists", () => {
     ).toBe("Datadog ended the list of SLOs too early")
   })
 
-  it("fails on a page that comes back again, and on a list over the cap", async () => {
+  it("fails on an answer with no list, which is not an empty list", async () => {
+    server.use(
+      http.get(`${API}/api/v1/slo`, () => HttpResponse.json({ data: null })),
+      http.get(`${API}/api/v2/catalog/entity`, () => HttpResponse.json({})),
+    )
+    await errorOf(listDatadogSlos(access, "team:payments"))
+    await errorOf(listDatadogServices(access, { owner: "payments" }))
+  })
+
+  it("fails when the pages moved during the read, so that an item can be missing", async () => {
+    server.use(
+      http.get(`${API}/api/v1/monitor`, ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get("page"))
+        return HttpResponse.json(
+          [
+            [monitor(1), monitor(2)],
+            [monitor(2), monitor(4)],
+          ][page] ?? [],
+        )
+      }),
+    )
+    expect(
+      (await errorOf(listDatadogMonitors(access, "team:payments"))).message,
+    ).toBe("Datadog gave one of the monitors two times")
+  })
+
+  it("fails on a page that comes back again, and on a list that is too large", async () => {
     server.use(
       http.get(`${API}/api/v1/monitor`, () => HttpResponse.json([monitor(1)])),
     )
     expect(
       (await errorOf(listDatadogMonitors(access, "team:payments"))).message,
-    ).toBe("Datadog gave the same page of monitors two times")
+    ).toBe("Datadog gave one of the monitors two times")
 
     server.use(
       http.get(`${API}/api/v1/monitor`, ({ request }) => {
         const page = Number(new URL(request.url).searchParams.get("page"))
         return HttpResponse.json(
-          Array.from({ length: 200 }, (_, i) => monitor(page * 200 + i + 1)),
+          Array.from({ length: 200 }, (_, i) => ({
+            ...monitor(page * 200 + i + 1),
+            message: "x".repeat(60_000),
+          })),
         )
       }),
     )
@@ -159,6 +188,8 @@ describe("Datadog lists", () => {
     server.use(
       http.get(`${API}/api/v2/catalog/entity`, ({ request }) => {
         const { searchParams } = new URL(request.url)
+        if (searchParams.get("page[offset]") === "1")
+          return HttpResponse.json({ data: [], meta: { count: 1 } })
         expect(Object.fromEntries(searchParams)).toEqual({
           "filter[kind]": "service",
           "filter[owner]": "payments",
@@ -389,7 +420,7 @@ describe("verifyDatadogAccess", () => {
 })
 
 describe("listDatadogCatalog", () => {
-  it("lists owners, services, and notebooks for the picker, and says when there are more", async () => {
+  it("lists owners, services, and notebooks for the picker, up to 1,000 of each", async () => {
     const entity = (name: string, owner: string | null) => ({
       id: name,
       attributes: { kind: "service", name, owner },
@@ -420,7 +451,6 @@ describe("listDatadogCatalog", () => {
     expect(catalog.teams).toEqual(["payments"])
     expect(catalog.services).toEqual(["api", "web"])
     expect(catalog.notebooks).toHaveLength(1_000)
-    expect(catalog.truncated).toBe(true)
   })
 
   it("gives empty lists for an empty account", async () => {
@@ -436,7 +466,6 @@ describe("listDatadogCatalog", () => {
       teams: [],
       services: [],
       notebooks: [],
-      truncated: false,
     })
   })
 })

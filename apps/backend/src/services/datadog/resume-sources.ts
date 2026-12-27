@@ -1,56 +1,38 @@
-import type { Env } from "../../config/env.js"
 import { enqueueConnectionSourcesSync } from "../../domain/workspace-sources/enqueue.js"
-import { datadogSourceScopeSchema } from "../../domain/workspace-sources/providers/datadog.js"
 import {
   listConnectionSourceRows,
   recordSourceAccessCheck,
 } from "../../models/workspace-sources.js"
-import { datadogSourceAdapter } from "./workspace-source-adapter.js"
 
 /**
- * After a reconnect: check again each source that the old token could not
- * read, and start a sync of the connection. A sync reads only `ok` sources,
- * so without the check such a source waits for its next commit.
+ * After a reconnect: start a sync of the connection at once, also for each
+ * source that the old token could not read. A sync reads only `ok` sources,
+ * so each `out_of_access` source becomes `ok` first. The sync then checks it:
+ * its failure counts stay on the connection, so an item that is still missing
+ * puts the source out of access again.
  */
 export async function resumeDatadogSources(input: {
   orgId: string
   connectionId: string
-  env: Env
 }): Promise<void> {
-  const { orgId, connectionId, env } = input
   const rows = await listConnectionSourceRows({
-    orgId,
-    connectionId,
+    ...input,
     status: "out_of_access",
   })
-  for (const { source } of rows) {
-    const scope = datadogSourceScopeSchema.safeParse(source.scope).data
-    if (!scope) continue
-    const detail = await datadogSourceAdapter.checkAccess?.({
-      orgId,
-      connectionId,
-      scope,
-      env,
-    })
+  for (const { source } of rows)
     await recordSourceAccessCheck({
-      orgId,
+      orgId: input.orgId,
       id: source.id,
       revision: source.revision,
-      status: typeof detail === "string" ? "out_of_access" : "ok",
-      statusDetail: typeof detail === "string" ? detail : null,
+      status: "ok",
+      statusDetail: null,
     })
-  }
-  const ready = await listConnectionSourceRows({
-    orgId,
-    connectionId,
-    status: "ok",
-  })
+  const ready = await listConnectionSourceRows({ ...input, status: "ok" })
   // Not "Sync now": that queues nothing in the minute after its last click,
   // which can be the sync that found the refused token.
   if (ready.length)
     await enqueueConnectionSourcesSync({
-      orgId,
-      connectionId,
+      ...input,
       provider: "datadog",
       manual: true,
     })

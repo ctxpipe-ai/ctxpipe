@@ -5,7 +5,11 @@ import {
   type DatadogSite,
 } from "../../domain/workspace-sources/providers/datadog.js"
 import { githubRepositoryUrl } from "../buildkite/converter.js"
-import { articleText, safeHref } from "../connectors/customer-text.js"
+import {
+  articleText,
+  safeHref,
+  technicalText,
+} from "../connectors/customer-text.js"
 import type { GitFileChange } from "../git/file-change.js"
 
 export type DatadogService = {
@@ -101,58 +105,55 @@ export const datadogServiceRoot = (service: string) =>
   `datadog/services/${segment(service)}/`
 export const datadogNotebookRoot = (id: number) => `datadog/notebooks/${id}/`
 
-/**
- * Text without email addresses. A team handle (`@slack-payments`) and an SSH
- * remote (`git@github.com:acme/web`) stay. It runs before the Markdown
- * redaction, and its marker has no Markdown character.
- */
-function withoutEmails(text: string): string {
-  return text.replace(
-    /[\p{L}\p{N}._%+'-]{1,64}(?:@|%40)(?:[\p{L}\p{N}-]{1,63}\.)+\p{L}{2,63}/giu,
-    (address) => (/^git@/i.test(address) ? address : "(email removed)"),
-  )
-}
-
-/** Text with no control or format character, which can hide other text. */
-const visible = (text: string) =>
-  text.replace(/\r\n?/g, "\n").replace(/[^\P{Cc}\n\t]|\p{Cf}/gu, "")
-
 /** One line of text for the front matter. */
-function plainLine(text: string, maxLength = 300): string {
-  const chars = Array.from(
-    withoutEmails(visible(text)).replace(/\s+/g, " ").trim(),
-  )
-  return chars.length > maxLength
-    ? `${chars.slice(0, maxLength).join("").trimEnd()}…`
+function plainLine(text: string): string {
+  const chars = Array.from(technicalText(text.replace(/\s+/g, " ")).trim())
+  return chars.length > 300
+    ? `${chars.slice(0, 300).join("").trimEnd()}…`
     : chars.join("")
 }
 
 /** One line of text inside Markdown, in which no link or HTML can form. */
-const line = (text: string, maxLength?: number) =>
-  plainLine(text, maxLength).replace(/[\\[\]<>`*]/g, "\\$&")
+const line = (text: string) => plainLine(text).replace(/[\\[\]<>`*]/g, "\\$&")
 
 /**
- * Markdown that people wrote in Datadog. An image becomes its text: Datadog
- * hosts it behind a sign-in. The shared redaction removes credentials, HTML,
- * and links that are not https.
+ * Markdown that people wrote in Datadog. The shared redaction removes email
+ * addresses, credentials, HTML, and links that are not https. When one link
+ * is not safe, it makes the whole text inert, so each link is safe before:
+ * - a link inside Datadog (`/monitors/7`) gets the address of the site;
+ * - another link that is not https keeps its text;
+ * - an image becomes its text: Datadog hosts it behind a sign-in.
  */
-function markdown(text: string): string {
+function markdown(text: string, { site }: Origin): string {
   const maxLength = 100_000
-  let kept = visible(text)
+  let kept = text.replace(/\r\n?/g, "\n")
   if (kept.length > maxLength)
     kept = `${kept.slice(0, kept.lastIndexOf("\n", maxLength) + 1 || maxLength)}\n(The rest of this text is in Datadog.)`
-  return articleText(
-    withoutEmails(kept).replace(
-      /!\[([^\]\n]{0,300})\]\([^)\n]{0,4000}\)/g,
-      (_image, alt: string) => `(Image: ${alt.trim() || "no text"})`,
-    ),
-    "credential-links",
-  ).trim()
+  const linked = kept
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
+    .map((part, index) =>
+      index % 2
+        ? part
+        : part.replace(
+            /(!?)\[([^\]\n]{0,300})\]\(\s*<?((?:[^()\s<>]|\([^()\s<>]*\)){0,4000})>?(?:\s+"[^"\n]*")?\s*\)/g,
+            (_link, image: string, label: string, href: string) => {
+              if (image) return `(Image: ${label.trim() || "no text"})`
+              const target = webUrl(
+                /^\/(?!\/)/.test(href)
+                  ? `${DATADOG_SITES[site].appUrl}${href}`
+                  : href,
+              )
+              return target ? `[${label}](${target})` : label
+            },
+          ),
+    )
+    .join("")
+  return articleText(linked, "technical").trim()
 }
 
 /** A query as a code block. The fence is longer than each fence in it. */
 function codeBlock(text: string): string {
-  const code = withoutEmails(visible(text)).trim()
+  const code = technicalText(text.replace(/\r\n?/g, "\n")).trim()
   const longest = Math.max(
     2,
     ...Array.from(code.matchAll(/`+/g), ([run]) => run.length),
@@ -163,12 +164,21 @@ function codeBlock(text: string): string {
 
 /** An https URL with no credential and no email address, or null. */
 function webUrl(url: string): string | null {
-  return withoutEmails(url) === url ? safeHref(url, "credential-links") : null
+  return technicalText(url.replace(/%40/g, "@")).includes("[email removed]")
+    ? null
+    : safeHref(url, "credential-links")
 }
 
-function link(label: string, url: string): string {
+/**
+ * A link, or its name when the URL is not safe. A URL can be the only name of
+ * an item, so a refused URL is never the text: it can hold a credential.
+ */
+function link(name: string | null, url: string): string {
   const target = webUrl(url)
-  return target ? `[${line(label)}](${target})` : line(label)
+  const label = name && name !== url ? line(name) : null
+  if (target) return `[${label ?? line(url)}](${target})`
+  // A contact can be a handle, which is not a URL.
+  return label ?? (/[/:?=]/.test(url) ? "(link removed)" : line(url))
 }
 
 /** The https URL of a git remote, without `.git`, or null. */
@@ -251,7 +261,7 @@ function serviceFile(
 ): GitFileChange {
   // An owner can be a person. Their address is not a team.
   const owners = service.owners.filter(
-    (owner) => withoutEmails(owner) === owner,
+    (owner) => !technicalText(owner).includes("[email removed]"),
   )
   const links = [...service.links].sort((a, b) => a.url.localeCompare(b.url))
   // A repository is a code location, or a link of the type `repo`.
@@ -261,8 +271,20 @@ function serviceFile(
       .filter((item) => item.type?.toLowerCase() === "repo")
       .map((item) => ({ repository: item.url, paths: [] as string[] })),
   ].flatMap(({ repository, paths }) => {
-    const url = repositoryUrl(repository)
-    return url ? [{ repository: url, paths: sorted(paths) }] : []
+    // A link can go to a folder of the repository on GitHub.
+    const folder =
+      /^(https:\/\/github\.com\/[^/]+\/[^/]+)\/(?:tree|blob)\/[^/]+\/([^?#]+)/i.exec(
+        repository.trim(),
+      )
+    const url = repositoryUrl(folder?.[1] ?? repository)
+    return url
+      ? [
+          {
+            repository: url,
+            paths: sorted(folder?.[2] ? [...paths, folder[2]] : paths),
+          },
+        ]
+      : []
   })
   const locations = code.filter(
     (item, index) =>
@@ -285,7 +307,7 @@ function serviceFile(
       tags: sorted(service.tags),
     },
     sections: [
-      service.description && markdown(service.description),
+      service.description && markdown(service.description, origin),
       bullets([
         ["Service", line(service.name)],
         ["Owner teams", names(owners)],
@@ -320,7 +342,7 @@ function serviceFile(
             .filter((item) => item.type?.toLowerCase() !== "repo")
             .map(
               (item) =>
-                `${line(item.type || "link")}: ${link(item.name || item.url, item.url)}`,
+                `${line(item.type || "link")}: ${link(item.name, item.url)}`,
             ),
         ),
       ),
@@ -331,10 +353,10 @@ function serviceFile(
             .filter((contact) => contact.type?.toLowerCase() !== "email")
             .map(
               (contact) =>
-                `${line(contact.type || "contact")}: ${link(contact.name || contact.contact, contact.contact)}`,
+                `${line(contact.type || "contact")}: ${link(contact.name, contact.contact)}`,
             )
             .sort(),
-          ...service.onCall.map((url) => `on-call: ${link(url, url)}`),
+          ...service.onCall.map((url) => `on-call: ${link(null, url)}`),
         ]),
       ),
     ],
@@ -396,22 +418,18 @@ function monitorFile(
       ),
       section(
         "Runbooks",
-        list(
-          monitor.runbooks.map((item) => link(item.name || item.url, item.url)),
-        ),
+        list(monitor.runbooks.map((item) => link(item.name, item.url))),
       ),
-      section("Message", markdown(monitor.message ?? "")),
-      section("Escalation message", markdown(monitor.escalationMessage ?? "")),
+      section("Message", markdown(monitor.message ?? "", origin)),
+      section(
+        "Escalation message",
+        markdown(monitor.escalationMessage ?? "", origin),
+      ),
     ],
   })
 }
 
-function sloFile(
-  root: string,
-  origin: Origin,
-  slo: DatadogSlo,
-  mirrored: ReadonlySet<string>,
-): GitFileChange {
+function sloFile(root: string, origin: Origin, slo: DatadogSlo): GitFileChange {
   const { appUrl } = DATADOG_SITES[origin.site]
   const monitorIds = [...slo.monitorIds].sort()
   const url = `${appUrl}/slo?slo_id=${encodeURIComponent(slo.id)}`
@@ -431,7 +449,7 @@ function sloFile(
       updated_at: slo.updatedAt,
     },
     sections: [
-      slo.description && markdown(slo.description),
+      slo.description && markdown(slo.description, origin),
       bullets([
         ["Datadog", `[${line(slo.name)}](${url})`],
         ["Type", line(slo.type)],
@@ -458,11 +476,9 @@ function sloFile(
       section(
         "Monitors",
         list(
-          monitorIds.map((id) =>
-            mirrored.has(id)
-              ? `[Monitor ${id}](../monitors/${segment(id)}.md)`
-              : `[Monitor ${id}](${appUrl}/monitors/${id})`,
-          ),
+          // Not the path of the monitor file, which depends on the scope. The
+          // graph finds that file by the ids in the front matter.
+          monitorIds.map((id) => `[Monitor ${id}](${appUrl}/monitors/${id})`),
         ),
       ),
     ],
@@ -480,10 +496,9 @@ function monitorAndSloFiles(
   root: string,
   { origin, monitors, slos }: Content,
 ): GitFileChange[] {
-  const mirrored = new Set(monitors.map((monitor) => monitor.id))
   return [
     ...monitors.map((monitor) => monitorFile(root, origin, monitor)),
-    ...slos.map((slo) => sloFile(root, origin, slo, mirrored)),
+    ...slos.map((slo) => sloFile(root, origin, slo)),
   ]
 }
 
@@ -585,7 +600,7 @@ export function datadogNotebookFile(
       `- Datadog: [Notebook ${notebook.id}](${url})`,
       ...notebook.cells.map((cell) =>
         cell.type === "markdown"
-          ? markdown(cell.text ?? "")
+          ? markdown(cell.text ?? "", origin)
           : cell.title
             ? `Graph: ${line(cell.title)}`
             : null,

@@ -26,13 +26,13 @@ const orgSlug = "acme"
 const connectionId = "con_story_datadog"
 
 /** The dialog with its connection id in state, as the Connectors page holds it. */
-function Dialog(props: { connectionId?: string; replaceToken?: boolean }) {
+function Dialog(props: { connectionId?: string; reconnect?: boolean }) {
   const [id, setId] = useState(props.connectionId)
   return (
     <DatadogSetupDialog
       orgSlug={orgSlug}
       connectionId={id}
-      replaceToken={props.replaceToken}
+      reconnect={props.reconnect}
       isOpen
       onOpenChange={() => {}}
       onConnectionIdChange={setId}
@@ -261,7 +261,7 @@ export const Reconnect = meta.story({
  * card: it opens at the token, and a saved token moves it to the Workspaces.
  */
 export const ReplaceToken = meta.story({
-  args: { connectionId, replaceToken: true },
+  args: { connectionId, reconnect: true },
   parameters: {
     visual: {
       skip: "Behavior test: it ends in the same state as ConnectWithToken.",

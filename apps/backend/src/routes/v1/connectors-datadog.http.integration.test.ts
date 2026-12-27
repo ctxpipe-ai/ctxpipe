@@ -244,7 +244,6 @@ describe("Datadog connector routes (Postgres + msw)", () => {
       teams: ["payments"],
       services: ["checkout"],
       notebooks: [{ id: 42, name: "Runbook" }],
-      truncated: false,
     })
 
     // The scope was taken from the token later: the token still works.

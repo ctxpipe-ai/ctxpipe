@@ -179,25 +179,108 @@ describe("Datadog files", () => {
     expect(content).not.toMatch(/jo\.smith/)
   })
 
-  it("links an SLO to the mirrored monitors, and to Datadog for the others", () => {
+  it("writes an SLO in the same way when its monitors are in the scope or not", () => {
+    const one = slo({
+      indicator: ["Good events: a"],
+      queries: [{ name: "a", query: "sum:web.hits{*}.as_count()" }],
+    })
+    const path = "datadog/teams/payments/slos/abc123.md"
+    const content = textOf(team({ monitors: [monitor()], slos: [one] }), path)
+    expect(content).toContain("- 30d: 99.90%, warning at 99.95%")
+    expect(content).toContain(
+      "- [Monitor 7](https://app.datadoghq.eu/monitors/7)",
+    )
+    expect(content).toContain("sum:web.hits{*}.as_count()")
+    expect(frontMatter(content).monitors).toEqual(["7", "8"])
+    expect(textOf(team({ slos: [one] }), path)).toBe(content)
+  })
+
+  it("keeps the good links of a message when another link is relative or not safe", () => {
     const content = textOf(
       team({
-        monitors: [monitor()],
-        slos: [
-          slo({
-            indicator: ["Good events: a"],
-            queries: [{ name: "a", query: "sum:web.hits{*}.as_count()" }],
+        monitors: [
+          monitor({
+            message:
+              "# Steps\n[runbook](https://wiki.example.com/r), [graph](/dash/1), [local](docs/x.md), [old](http://x.example/), `a[0](x)`",
           }),
         ],
       }),
-      "datadog/teams/payments/slos/abc123.md",
+      "datadog/teams/payments/monitors/7.md",
     )
-    expect(content).toContain("- 30d: 99.90%, warning at 99.95%")
-    expect(content).toContain("- [Monitor 7](../monitors/7.md)")
     expect(content).toContain(
-      "- [Monitor 8](https://app.datadoghq.eu/monitors/8)",
+      "# Steps\n[runbook](https://wiki.example.com/r), [graph](https://app.datadoghq.eu/dash/1), local, old, `a[0](x)`",
     )
-    expect(content).toContain("sum:web.hits{*}.as_count()")
+  })
+
+  it("does not write a refused URL as the text of its own link", () => {
+    const url = "https://hooks.example.com/x?token=SECRET"
+    const files = team({
+      services: [
+        service({
+          links: [{ name: null, type: "doc", url }],
+          contacts: [
+            { name: url, type: "chat", contact: url },
+            { name: null, type: "slack", contact: "#payments" },
+          ],
+          onCall: [url],
+        }),
+      ],
+      monitors: [
+        monitor({
+          name: "Errors api_key=SECRET",
+          query: "logs(token=SECRET) > 1",
+          runbooks: [{ name: null, url }],
+        }),
+      ],
+    })
+    for (const { content } of files) expect(content).not.toContain("SECRET")
+    const content = textOf(files, "datadog/teams/payments/services/checkout.md")
+    expect(content).toContain("- doc: (link removed)")
+    expect(content).toContain("- slack: #payments")
+  })
+
+  it("removes an address in full-width characters, and a mailbox named git", () => {
+    const content = textOf(
+      team({
+        monitors: [
+          monitor({
+            name: "Ask tanaka\uFF20example.co.jp",
+            query: 'logs("@user:git@example.com") > 1',
+            message:
+              "tanaka\uFF20example.co.jp or git@example.com, clone git@github.com:acme/web.git",
+          }),
+        ],
+      }),
+      "datadog/teams/payments/monitors/7.md",
+    )
+    expect(content).not.toMatch(/tanaka|git@example/)
+    expect(content).toContain("clone git@github.com:acme/web.git")
+  })
+
+  it("reads the repository and the folder of a GitHub link", () => {
+    const content = textOf(
+      team({
+        services: [
+          service({
+            code: [],
+            links: [
+              {
+                name: null,
+                type: "repo",
+                url: "https://github.com/acme/shop/tree/main/services/checkout",
+              },
+            ],
+          }),
+        ],
+      }),
+      "datadog/teams/payments/services/checkout.md",
+    )
+    expect(frontMatter(content).code_locations).toEqual([
+      {
+        repository: "https://github.com/acme/shop",
+        paths: ["services/checkout"],
+      },
+    ])
   })
 
   it("writes the text cells of a notebook and the title of each graph", () => {

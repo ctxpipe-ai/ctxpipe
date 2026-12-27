@@ -19,6 +19,7 @@ import { connections } from "../../db/schema/connections.js"
 import type { DatadogSourceScope } from "../../domain/workspace-sources/providers/datadog.js"
 import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
+  cleanupRemovedSources,
   syncConnectionSources,
   type WorkspaceSliceWrite,
 } from "../../domain/workspace-sources/sync.js"
@@ -80,6 +81,8 @@ useMswServer(
         id: name,
         attributes: { kind: "service", name, owner },
       }))
+    if (Number(searchParams.get("page[offset]")) > 0)
+      return HttpResponse.json({ data: [], meta: { count: data.length } })
     return (
       refused("services") ??
       HttpResponse.json({ data, meta: { count: data.length } })
@@ -110,7 +113,10 @@ useMswServer(
     )
   }),
   http.get(`${API}/api/v1/slo`, ({ request }) => {
-    const tag = new URL(request.url).searchParams.get("tags_query") ?? ""
+    const { searchParams } = new URL(request.url)
+    const tag = searchParams.get("tags_query") ?? ""
+    if (Number(searchParams.get("offset")) > 0)
+      return HttpResponse.json({ data: [] })
     const data = dd.slos
       .filter(({ tags }) => tags.some((item) => item.startsWith(tag)))
       .map(({ id, name, tags }) => ({
@@ -447,6 +453,37 @@ describe("Datadog source adapter (Postgres + msw)", () => {
       /Reconnect Datadog/,
     )
     expect((await storedConfig(connection)).status).toBe("revoked")
+  })
+
+  it("removes the folders of a removed source, and keeps those that another source still selects", async () => {
+    const connection = await connect()
+    const workspaceId = await addSource(connection, "dd-removed", {
+      teams: ["payments"],
+    })
+    const writes: WorkspaceSliceWrite[] = []
+    await cleanupRemovedSources({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "b".repeat(40),
+      removed: [
+        {
+          provider: "datadog",
+          connectionId: connection,
+          scope: { teams: ["payments", "ops"], notebooks: [42] },
+        },
+      ],
+      adapters: { datadog: datadogSourceAdapter },
+      write: async (write) => {
+        writes.push(write)
+      },
+    })
+    expect(writes).toMatchObject([
+      {
+        files: [],
+        ownedPrefixes: ["datadog/notebooks/42/", "datadog/teams/ops/"],
+        keepPrefixes: [],
+      },
+    ])
   })
 
   it("does not give a connection to another organization", async () => {

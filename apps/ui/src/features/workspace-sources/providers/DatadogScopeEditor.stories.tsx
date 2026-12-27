@@ -70,14 +70,19 @@ export const SelectTeamServiceAndNotebook = meta.story({
 })
 
 /**
- * Datadog scope editor in the Add source dialog for a large account: the list
- * is not complete, and a note says how to add an item that it does not have.
- * The user filters for ledger, and the selected team stays in the list.
+ * Datadog scope editor in the Add source dialog, for an account with more
+ * services: the user filters for ledger, and the selected team stays in the
+ * list. A note tells how to add a name that the list does not have.
  */
-export const FilterALargeAccount = meta.story({
+export const FilterKeepsTheSelection = meta.story({
   args: { label: "Payments", initialScope: { teams: ["payments"] } },
   beforeEach: ({ msw }) => {
-    msw.use(datadogCatalogHandler({ ...datadogStoryCatalog, truncated: true }))
+    msw.use(
+      datadogCatalogHandler({
+        ...datadogStoryCatalog,
+        services: ["checkout-api", "ledger", "search-indexer", "web-store"],
+      }),
+    )
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
@@ -96,18 +101,18 @@ export const FilterALargeAccount = meta.story({
       canvas.getByRole("checkbox", { name: "payments" }),
     ).toBeChecked()
     await expect(
-      canvas.getByText(/has more items than this list/),
+      canvas.getByText(/add other names in the source file/),
     ).toBeVisible()
   },
 })
 
 /**
  * Datadog scope editor, where the user picks the teams, services, and
- * notebooks of a Workspace source: a selected notebook that Datadog no longer
- * lists shows by its id, and the user clears it.
+ * notebooks of a Workspace source: Datadog no longer lists two selected
+ * notebooks. The user cleared one, and the other one shows by its id.
  */
 export const RemovedItemCanBeCleared = meta.story({
-  args: { initialScope: { teams: ["platform"], notebooks: [3307115] } },
+  args: { initialScope: { notebooks: [3307115, 3307122] } },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     const old = await canvas.findByRole("checkbox", {
@@ -116,8 +121,11 @@ export const RemovedItemCanBeCleared = meta.story({
     await expect(old).toBeChecked()
     await userEvent.click(old)
     await expect(args.onChange).toHaveBeenLastCalledWith({
-      teams: ["platform"],
+      notebooks: [3307122],
     })
+    await expect(
+      canvas.getByRole("checkbox", { name: "Notebook 3307122" }),
+    ).toBeChecked()
   },
 })
 

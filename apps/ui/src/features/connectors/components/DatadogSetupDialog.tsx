@@ -39,7 +39,7 @@ type DatadogSetupDialogProps = {
   orgSlug: string
   connectionId?: string
   /** Open a working connection at the token, to replace it. */
-  replaceToken?: boolean
+  reconnect?: boolean
   isOpen: boolean
   onOpenChange: (open: boolean) => void
   onConnectionIdChange: (connectionId: string) => void
@@ -53,13 +53,13 @@ type DatadogSetupDialogProps = {
 export function DatadogSetupDialog({
   orgSlug,
   connectionId,
-  replaceToken = false,
+  reconnect = false,
   isOpen,
   onOpenChange,
   onConnectionIdChange,
 }: DatadogSetupDialogProps) {
   const queryClient = useQueryClient()
-  const [replacing, setReplacing] = useState(replaceToken)
+  const [reconnecting, setReconnecting] = useState(reconnect)
   const [pullRequests, setPullRequests] = useState<OpenedPullRequest[]>([])
   const workspacesDone = pullRequests.length > 0
 
@@ -72,7 +72,7 @@ export function DatadogSetupDialog({
   const status = statusQuery.data
   const step = getDatadogSetupStep(status, {
     workspacesDone,
-    replaceToken: replacing,
+    reconnect: reconnecting,
   })
   const stepIndex =
     step === "done"
@@ -119,7 +119,7 @@ export function DatadogSetupDialog({
                 queryKey: orgConnectionsKeys.list(orgSlug),
               }),
             ])
-            setReplacing(false)
+            setReconnecting(false)
           }}
         />
       )

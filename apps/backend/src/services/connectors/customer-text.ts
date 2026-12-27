@@ -200,6 +200,13 @@ function withoutEmails(text: string, mark: Marker): string {
   return out + text.slice(copied)
 }
 
+/** `withoutEmails`, but an SSH remote (`git@github.com:acme/web`) stays. */
+const withoutPeopleEmails = (text: string, mark: Marker) =>
+  text
+    .split(/((?<![\p{L}\p{N}._%+-])git@[\w.-]+:[\w.~-]+\/[\w.~/-]+)/u)
+    .map((part, index) => (index % 2 ? part : withoutEmails(part, mark)))
+    .join("")
+
 /**
  * The names of a credential parameter. The same list serves the parameters
  * in text and the queries of an article link.
@@ -450,9 +457,16 @@ const liveMarkdown: Output = {
  * - `queries`: remove the query, the fragment, and the userinfo of each URL;
  *   keep addresses and phone numbers.
  * - `full`: the ticket rules (Zendesk).
+ * - `technical`: `credential-links`, and no email address (Datadog). Phone
+ *   numbers stay, because a threshold or an account id looks like one. An
+ *   SSH remote stays.
  * Each policy also removes credential parameters in text.
  */
-export type ArticlePolicy = "credential-links" | "queries" | "full"
+export type ArticlePolicy =
+  | "credential-links"
+  | "queries"
+  | "full"
+  | "technical"
 
 /**
  * The redaction, in the order that the security rule needs: URLs first, so
@@ -462,12 +476,13 @@ export type ArticlePolicy = "credential-links" | "queries" | "full"
  */
 function redacted(text: string, policy: ArticlePolicy, to: Output): string {
   const linked = withoutUserinfos(
-    policy === "credential-links"
+    policy === "credential-links" || policy === "technical"
       ? withoutCredentialUrls(text, to)
       : withoutUrlQueries(text, to),
     to,
   )
   const safe = withoutCredentialParameters(linked, to)
+  if (policy === "technical") return withoutPeopleEmails(safe, to.mark)
   return policy === "full"
     ? withoutPhones(withoutEmails(safe, to.mark), to.mark)
     : safe
@@ -789,6 +804,21 @@ export function customerPlainLine(
 ): string {
   const { safe, cut } = redactedLine(text, opts.maxChars)
   return `${safe}${cut ? "…" : ""}`
+}
+
+/**
+ * Technical text that is not Markdown (a query, a tag, a name of a service):
+ * stripped, with no credential parameter, no userinfo, and no email address.
+ * URLs and numbers stay, because a query can hold a path or a long number.
+ */
+export function technicalText(text: string): string {
+  return withoutPeopleEmails(
+    withoutCredentialParameters(
+      withoutUserinfos(stripped(text), plainText),
+      plainText,
+    ),
+    plainText.mark,
+  )
 }
 
 /** The strip, the cut, and the redaction of a one-line field. */

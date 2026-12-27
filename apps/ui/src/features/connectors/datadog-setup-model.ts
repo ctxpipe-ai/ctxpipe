@@ -16,10 +16,10 @@ export function getDatadogSetupStep(
   progress: {
     workspacesDone: boolean
     /** The admin opened setup to replace the token. */
-    replaceToken: boolean
+    reconnect: boolean
   },
 ): DatadogSetupStep {
-  if (!status || status.status === "revoked" || progress.replaceToken)
+  if (!status || status.status === "revoked" || progress.reconnect)
     return "connect"
   return progress.workspacesDone ? "done" : "workspaces"
 }

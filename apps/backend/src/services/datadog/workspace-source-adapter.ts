@@ -115,7 +115,7 @@ function permanentReason(error: unknown, item: Item): string | null {
   if (error instanceof DatadogForbiddenError)
     return `ctxpipe cannot read ${label(item)}. Give the access token the scope ${error.scope}, and give its owner access in Datadog.`
   if (error instanceof DatadogListTooLongError)
-    return `${label(item)} has more than ${error.max.toLocaleString("en-US")} ${error.what}, which is more than one source item can sync. Select single services instead.`
+    return `${label(item)} has more than 32 MB of ${error.what}, which is more than one source item can sync. Select single services instead.`
   return null
 }
 
@@ -150,22 +150,22 @@ export const datadogSourceAdapter: SourceAdapter<DatadogSourceScope> = {
       return { files: [], keepPaths: all.map((item) => item.root) }
 
     // After Datadog limits one read for minutes, it limits the next ones too.
-    let limited: DatadogRateLimitedError | undefined
+    let limited = false
     return syncSourceItems({
       provider: "datadog",
       orgId,
       connectionId,
       items: all,
+      skip: () => limited,
       sourceSync: connection.sourceSync,
       countFailures,
       existing,
       read: async (item) => {
-        if (limited) throw limited
         try {
           const files = await readItem(connection, item)
           return files === "not_found" ? { missing: notFound(item) } : { files }
         } catch (error) {
-          if (error instanceof DatadogRateLimitedError) limited = error
+          if (error instanceof DatadogRateLimitedError) limited = true
           const missing = permanentReason(error, item)
           if (missing) return { missing }
           throw error
@@ -183,8 +183,9 @@ export const datadogSourceAdapter: SourceAdapter<DatadogSourceScope> = {
       await assertDatadogToken(connection)
       // A team or a service can be empty, so only a notebook can be missing.
       for (const item of items([{ notebooks: scope.notebooks }])) {
+        if (item.kind !== "notebook") continue
         try {
-          if ((await readItem(connection, item)) === "not_found")
+          if ((await getDatadogNotebook(connection, item.id)) === "not_found")
             problems.push(notFound(item))
         } catch (error) {
           const reason = permanentReason(error, item)

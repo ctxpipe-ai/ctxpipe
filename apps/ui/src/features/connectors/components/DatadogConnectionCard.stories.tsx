@@ -105,7 +105,7 @@ export const ReplaceAccessToken = meta.story({
     await userEvent.click(
       await canvas.findByRole("button", { name: "Replace the access token" }),
     )
-    await expect(onOpenSetup).toHaveBeenCalledWith({ replaceToken: true })
+    await expect(onOpenSetup).toHaveBeenCalledWith({ reconnect: true })
   },
 })
 

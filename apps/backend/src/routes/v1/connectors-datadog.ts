@@ -102,8 +102,6 @@ const catalogRoute = createRoute({
             teams: z.array(z.string()),
             services: z.array(z.string()),
             notebooks: z.array(z.object({ id: z.number(), name: z.string() })),
-            /** True when Datadog has more items than ctxpipe lists. */
-            truncated: z.boolean(),
           }),
         },
       },
@@ -166,17 +164,15 @@ export const datadogConnectorRoutes = new OpenAPIHono<AppEnv>({
             409,
           )
     // The connection is saved: a failed start must not fail the request. The
-    // daily sync reads the sources again.
-    await resumeDatadogSources({
-      orgId,
-      connectionId: saved.connectionId,
-      env: c.var.env,
-    }).catch((error: unknown) =>
-      getLogger().error(
-        error instanceof Error ? error : new Error(String(error)),
-        { step: "datadog_connect.resume", connectionId: saved.connectionId },
-      ),
-    )
+    // daily sync reads the sources again. A new connection has no source.
+    if (connectionId)
+      await resumeDatadogSources({ orgId, connectionId }).catch(
+        (error: unknown) =>
+          getLogger().error(
+            error instanceof Error ? error : new Error(String(error)),
+            { step: "datadog_connect.resume", connectionId },
+          ),
+      )
     return c.json({ connectionId: saved.connectionId }, 200)
   })
   .openapi(statusRoute, async (c) => {

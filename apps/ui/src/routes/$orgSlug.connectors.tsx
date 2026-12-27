@@ -126,10 +126,8 @@ type PageSetup = SetupRequest & {
   isOpen: boolean
   /** Buildkite: replace the webhook. */
   replaceWebhook?: boolean
-  /** Plain: save a new key for a revoked connection. */
+  /** Plain and Datadog: open an existing connection at its key or token. */
   reconnect?: boolean
-  /** Datadog: replace the token of a working connection. */
-  replaceToken?: boolean
 }
 
 /**
@@ -414,7 +412,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                     openSetup({
                       type: "datadog",
                       connectionId: row.id,
-                      replaceToken: Boolean(options?.replaceToken),
+                      reconnect: Boolean(options?.reconnect),
                     })
                   }
                 />
@@ -617,7 +615,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         key={datadog?.connectionId ?? "datadog-setup"}
         orgSlug={orgSlug}
         connectionId={datadog?.connectionId}
-        replaceToken={Boolean(datadog?.replaceToken)}
+        reconnect={Boolean(datadog?.reconnect)}
         isOpen={datadog?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {

@@ -22,8 +22,8 @@ type DatadogConnectionCardProps = {
   connectionId: string
   /** The catalog Fix marks the card for a moment. */
   marked?: boolean
-  /** With `replaceToken`, the setup of a working connection opens at the token. */
-  onOpenSetup: (options?: { replaceToken: true }) => void
+  /** With `reconnect`, the setup of a working connection opens at the token. */
+  onOpenSetup: (options?: { reconnect: true }) => void
 }
 
 /**
@@ -116,7 +116,7 @@ export function DatadogConnectionCard({
         <Button
           variant="quiet"
           edge="start"
-          onPress={() => onOpenSetup({ replaceToken: true })}
+          onPress={() => onOpenSetup({ reconnect: true })}
         >
           Replace the access token
         </Button>

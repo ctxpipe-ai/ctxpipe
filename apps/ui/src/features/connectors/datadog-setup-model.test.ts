@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { getDatadogSetupStep } from "./datadog-setup-model"
 
 const installed = { status: "installed" as const }
-const noProgress = { workspacesDone: false, replaceToken: false }
+const noProgress = { workspacesDone: false, reconnect: false }
 
 describe("getDatadogSetupStep", () => {
   it("starts at connect without a connection, after a revoke, and to replace the token", () => {
@@ -12,7 +12,7 @@ describe("getDatadogSetupStep", () => {
       "connect",
     )
     expect(
-      getDatadogSetupStep(installed, { ...noProgress, replaceToken: true }),
+      getDatadogSetupStep(installed, { ...noProgress, reconnect: true }),
     ).toBe("connect")
   })
 

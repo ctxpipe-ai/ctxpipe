@@ -11,6 +11,7 @@ import {
   customerText,
   isUnsafeMarkdown,
   safeHref,
+  technicalText,
 } from "./customer-text.js"
 
 const body = (text: string) => customerText(text, { maxChars: 20_000 }).text
@@ -1882,4 +1883,26 @@ describe("time", () => {
       expect(out.replace(/\\[!-/:-@[-`{-~]/g, "")).not.toMatch(/[!-/:-@[-`{-~]/)
     }
   }, 120_000)
+})
+
+describe("technical text (Datadog)", () => {
+  it.each([
+    ["Markdown", (text: string) => articleText(text, "technical")],
+    ["plain text", technicalText],
+  ])(
+    "removes addresses and credentials, and keeps numbers and SSH remotes: %s",
+    (_name, redact) => {
+      const out = redact(
+        "jo@example.com git@example.com jo\uFF20example.com api_key=SECRET > 1000000000 git@github.com:acme/web.git",
+      )
+      expect(out).not.toMatch(/@example|SECRET/)
+      expect(out).toContain("1000000000")
+      expect(out).toContain("git@github.com:acme/web.git")
+    },
+  )
+
+  it("keeps a path in a query", () => {
+    const query = 'logs("@http.url_details.path:/api/x") > 5'
+    expect(technicalText(query)).toBe(query)
+  })
 })

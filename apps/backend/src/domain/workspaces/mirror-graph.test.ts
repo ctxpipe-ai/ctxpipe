@@ -563,7 +563,7 @@ describe("Datadog mirror units", () => {
   ]
   const root = "datadog/teams/payments/"
 
-  it("gives each file its kind, and links the team, its services, and the monitors of an SLO", () => {
+  it("gives each file its kind, and links the team to its services", () => {
     const { unit, edges } = hydrate(files)
     expect(files.map(({ path }) => [path, unit(path).kind])).toEqual([
       [`${root}team.md`, "Team"],
@@ -575,10 +575,6 @@ describe("Datadog mirror units", () => {
     expect(edges).toContainEqual({
       from: `${root}team.md`,
       to: `${root}services/checkout.md`,
-    })
-    expect(edges).toContainEqual({
-      from: `${root}slos/slo1.md`,
-      to: `${root}monitors/7.md`,
     })
   })
 })
