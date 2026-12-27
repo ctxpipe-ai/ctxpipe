@@ -10,6 +10,7 @@ import { buildkiteSourceUi } from "./providers/buildkite"
 import { confluenceSourceUi } from "./providers/confluence"
 import { gitSourceUi } from "./providers/git"
 import { githubSourceUi } from "./providers/github"
+import { incidentIoSourceUi } from "./providers/incident-io"
 import { linearSourceUi } from "./providers/linear"
 import { notionSourceUi } from "./providers/notion"
 import { pagerdutySourceUi } from "./providers/pagerduty"
@@ -58,6 +59,7 @@ export const SOURCE_PROVIDER_UI: Record<SourceProvider, SourceProviderUi> = {
   pagerduty: pagerdutySourceUi,
   buildkite: buildkiteSourceUi,
   plain: plainSourceUi,
+  "incident-io": incidentIoSourceUi,
   git: gitSourceUi,
 }
 

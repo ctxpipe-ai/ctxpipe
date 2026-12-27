@@ -290,6 +290,26 @@ const seeds: {
     status: "needs_reconnect",
   },
   {
+    name: "incident_io_installed",
+    type: "incident-io",
+    config: {
+      organizationSlug: "example",
+      apiKeyEnc: SECRET,
+      status: "installed",
+    },
+    status: "connected",
+  },
+  {
+    name: "incident_io_revoked",
+    type: "incident-io",
+    config: {
+      organizationSlug: "example-2",
+      apiKeyEnc: SECRET,
+      status: "revoked",
+    },
+    status: "needs_reconnect",
+  },
+  {
     name: "plain_installed",
     type: "plain",
     config: {
