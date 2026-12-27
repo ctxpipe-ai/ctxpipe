@@ -17,6 +17,7 @@ import { googleDriveSetupHandler } from "@/mocks/google-drive-handlers"
 import { githubAppInstalledHandlers, signedInHandlers } from "@/mocks/handlers"
 import { linearOauthAppHandler } from "@/mocks/linear-handlers"
 import { plainStatusHandler, plainStoryStatus } from "@/mocks/plain-handlers"
+import { teamsSetupHandler } from "@/mocks/teams-handlers"
 import {
   sideNavHandlers,
   workspaceListHandler,
@@ -1023,6 +1024,67 @@ export const AzureDevOpsNotConfigured = meta.story({
     await waitFor(() =>
       expect(
         body.getByRole("link", { name: /how to set up Azure DevOps/ }),
+      ).toBeVisible(),
+    )
+    await expect(
+      body.queryByRole("button", { name: "Connect Microsoft account" }),
+    ).toBeNull()
+  },
+})
+
+/**
+ * Connectors page of a self-hosted ctxpipe without a Teams bot: the
+ * admin chose Microsoft Teams in the catalog, and the setup says that the operator
+ * must add the settings first.
+ */
+export const TeamsNotConfigured = meta.story({
+  render: pageRender,
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.get(
+        ({ request }) =>
+          new URL(request.url).pathname === `/${orgSlug}/api/v1/connectors`,
+        () =>
+          HttpResponse.json({
+            items: [
+              {
+                id: "conn_teams_1",
+                type: "teams",
+                displayName: "Robin Lee",
+                status: "connected",
+                createdAt: "2025-01-01T00:00:00.000Z",
+                updatedAt: "2025-01-02T00:00:00.000Z",
+              },
+            ],
+          }),
+      ),
+      teamsSetupHandler(false),
+      // The org shell lists the Workspaces.
+      workspaceListHandler([]),
+    )
+  },
+  parameters: {
+    storyRoute: connectorsRoute,
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    // The saved connection keeps its card, so the admin can remove it.
+    await body.findByRole("button", {
+      name: "Microsoft Teams connector actions",
+    })
+    await userEvent.click(body.getByRole("button", { name: "Add connection" }))
+    await userEvent.click(
+      await body.findByRole("button", {
+        name: "Add another Microsoft Teams connection",
+      }),
+    )
+    await body.findByText(
+      "Microsoft Teams is not set up on this ctxpipe deployment",
+    )
+    await animationsEnded(canvasElement.ownerDocument)
+    await waitFor(() =>
+      expect(
+        body.getByRole("link", { name: /how to set up Microsoft Teams/ }),
       ).toBeVisible(),
     )
     await expect(

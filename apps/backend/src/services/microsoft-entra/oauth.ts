@@ -22,6 +22,8 @@ export type MicrosoftProvider = {
   resource: string
   /** The delegated permissions of the resource. */
   permissions: readonly string[]
+  /** Set when the connector needs more settings than the Entra app. */
+  isConfigured?: (env: Env) => boolean
 }
 
 type MicrosoftApp = {
@@ -41,6 +43,10 @@ export function microsoftApp(env: Env): MicrosoftApp | null {
       }
     : null
 }
+
+/** The Entra app, or null when the deployment cannot offer this connector. */
+export const microsoftAppOf = (provider: MicrosoftProvider, env: Env) =>
+  provider.isConfigured?.(env) === false ? null : microsoftApp(env)
 
 /**
  * `organizations` accepts the accounts of each tenant, and no personal
@@ -131,12 +137,12 @@ const tokenAnswerSchema = z.object({
   scope: z.string(),
 })
 
-async function requestTokens(
-  provider: MicrosoftProvider,
+/** One request to the token endpoint. An error holds only short codes. */
+async function tokenRequest(
   app: MicrosoftApp,
   tenantId: string | null,
   body: Record<string, string>,
-) {
+): Promise<unknown> {
   assertNotInOrgDbContext()
   const response = await fetch(endpoint(tenantId, "token"), {
     method: "POST",
@@ -145,7 +151,6 @@ async function requestTokens(
     signal: AbortSignal.timeout(30_000),
     body: new URLSearchParams({
       ...body,
-      scope: scopeOf(provider),
       client_id: app.clientId,
       client_secret: app.clientSecret,
     }),
@@ -176,8 +181,44 @@ async function requestTokens(
       `The Microsoft token request failed (${[response.status, error, ...error_codes].join(" ")})`,
     )
   }
+  return readBoundedJson(response, 256 * 1024)
+}
+
+/**
+ * A token of the app alone, for one resource in one tenant, with the client
+ * credentials flow
+ * (https://learn.microsoft.com/en-us/graph/auth-v2-service#4-request-an-access-token).
+ */
+export async function requestMicrosoftAppToken(input: {
+  app: MicrosoftApp
+  tenantId: string
+  resource: string
+}): Promise<{ accessToken: string; expiresAt: number }> {
+  const answer = z
+    .object({
+      access_token: z.string().min(1),
+      expires_in: z.number().positive(),
+    })
+    .parse(
+      await tokenRequest(input.app, input.tenantId, {
+        grant_type: "client_credentials",
+        scope: `${input.resource}/.default`,
+      }),
+    )
+  return {
+    accessToken: answer.access_token,
+    expiresAt: Date.now() + answer.expires_in * 1000,
+  }
+}
+
+async function requestTokens(
+  provider: MicrosoftProvider,
+  app: MicrosoftApp,
+  tenantId: string | null,
+  body: Record<string, string>,
+) {
   const answer = tokenAnswerSchema.parse(
-    await readBoundedJson(response, 256 * 1024),
+    await tokenRequest(app, tenantId, { ...body, scope: scopeOf(provider) }),
   )
   // Microsoft can write the resource in another form, so only the last part
   // of each scope counts.

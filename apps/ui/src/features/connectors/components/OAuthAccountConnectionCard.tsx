@@ -41,7 +41,7 @@ export function OAuthAccountConnectionCard({
   marked,
   onOpenSetup,
 }: OAuthAccountConnectionCardProps & {
-  provider: "google-drive" | "azure-devops"
+  provider: "google-drive" | "azure-devops" | "teams"
   /** The product name, for example Google Drive. */
   label: string
   Icon: ComponentType<{ className?: string }>

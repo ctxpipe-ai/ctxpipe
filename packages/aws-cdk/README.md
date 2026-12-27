@@ -274,7 +274,7 @@ decisionModel: { provider: "openai", apiKey: decisionSecret },
 
 ## Optional props
 
-- `connectorSecrets`: deployment-wide connector settings for GitHub, Atlassian, Slack, Linear, Notion, PagerDuty, Google Drive, and Azure DevOps. Omit for first boot if connectors are not configured yet. With your own GitHub App, set `githubAppSlug` (the last part of `https://github.com/apps/<slug>`, a plain string): else the install links open the app of hosted ctxpipe. Linear uses `linearClientId`, `linearClientSecret`, optional `linearRedirectUri`, and `linearWebhookSecret`; Notion uses `notionClientId`, `notionClientSecret`, and `notionWebhookSecret`; Slack uses `slackClientId`, `slackClientSecret`, and `slackSigningSecret`; PagerDuty uses `pagerdutyClientId`, `pagerdutyClientSecret`, and optional `pagerdutyRedirectUri` (no shared webhook secret); Google Drive uses `googleDriveClientId`, `googleDriveClientSecret`, and `googleDrivePickerApiKey`; Azure DevOps uses `microsoftEntraClientId`, `microsoftEntraClientSecret`, and optional `microsoftEntraTenantId`.
+- `connectorSecrets`: deployment-wide connector settings for GitHub, Atlassian, Slack, Linear, Notion, PagerDuty, Google Drive, Azure DevOps, and Microsoft Teams. Omit for first boot if connectors are not configured yet. With your own GitHub App, set `githubAppSlug` (the last part of `https://github.com/apps/<slug>`, a plain string): else the install links open the app of hosted ctxpipe. Linear uses `linearClientId`, `linearClientSecret`, optional `linearRedirectUri`, and `linearWebhookSecret`; Notion uses `notionClientId`, `notionClientSecret`, and `notionWebhookSecret`; Slack uses `slackClientId`, `slackClientSecret`, and `slackSigningSecret`; PagerDuty uses `pagerdutyClientId`, `pagerdutyClientSecret`, and optional `pagerdutyRedirectUri` (no shared webhook secret); Google Drive uses `googleDriveClientId`, `googleDriveClientSecret`, and `googleDrivePickerApiKey`; Azure DevOps uses `microsoftEntraClientId`, `microsoftEntraClientSecret`, and optional `microsoftEntraTenantId`; Microsoft Teams uses the settings of Azure DevOps and `microsoftTeamsBotTenantId`.
 - `network`, `email`, `loadBalancer`: see [An existing setup](#an-existing-setup-vpc-certificate-external-dns).
 - `size`: deployment capacity profile (`small`, `medium`, `large`). Defaults to `small` when omitted.
 - `otel`: optional OTLP export to your collector. Omit it and the tasks get no `OTEL_*` environment. The construct does not deploy a collector or ClickStack.
@@ -532,4 +532,5 @@ cluster.engineVersion = "16.15"; // the EngineVersion that `aws rds describe-db-
 - `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_PICKER_API_KEY`
 - `MICROSOFT_ENTRA_CLIENT_ID`, `MICROSOFT_ENTRA_CLIENT_SECRET`
 - `MICROSOFT_ENTRA_TENANT_ID` (optional; only accounts of this tenant can connect)
+- `MICROSOFT_TEAMS_BOT_TENANT_ID` (the tenant that has the Azure Bot of Microsoft Teams)
 

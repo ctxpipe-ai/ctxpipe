@@ -1,0 +1,2 @@
+ALTER TABLE "connection_directory" ADD COLUMN "microsoft_team_keys" text[];--> statement-breakpoint
+CREATE INDEX "connection_directory_microsoft_team_keys_idx" ON "connection_directory" USING gin ("microsoft_team_keys");

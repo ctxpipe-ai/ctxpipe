@@ -27,7 +27,14 @@ import {
   toSlackChannelIndexFile,
   toSlackThreadMarkdownFile,
 } from "../../services/slack/converter.js"
+import type { TeamsMessage } from "../../services/teams/client.js"
+import {
+  teamsChannelRoot,
+  teamsThreadFile,
+  teamsThreadRoot,
+} from "../../services/teams/converter.js"
 import { shopIssue } from "../../test/github-issue.js"
+import { PLANS, ROOT, SHOP_TEAM, teamsMessage } from "../../test/teams.js"
 import { GOOGLE_DRIVE_MIME_TYPES } from "../workspace-sources/providers/google-drive.js"
 import { claimsUpgradeRemainder } from "./hydrate-write-jobs.js"
 import {
@@ -698,5 +705,96 @@ describe("Azure DevOps mirror units", () => {
     expect(edges.filter((edge) => edge.from === from.path)).toEqual([
       { from: from.path, to: workItem(14).path },
     ])
+  })
+})
+
+describe("Microsoft Teams mirror units", () => {
+  const url = (channel: string, message: string, query = "") =>
+    `https://teams.microsoft.com/l/message/${channel}/${message}?groupId=${SHOP_TEAM}${query}`
+  const threadOf = (rootId: string, content: string) => {
+    const message = teamsMessage(rootId, content, {
+      subject: `Thread ${rootId}`,
+      webUrl: url(encodeURIComponent(PLANS), rootId),
+    }) as unknown as TeamsMessage
+    return teamsThreadFile({
+      root: teamsThreadRoot(teamsChannelRoot(SHOP_TEAM, PLANS), rootId),
+      rootId,
+      team: "Web Shop",
+      channel: "Plans",
+      first: message,
+      messages: [message],
+      isCut: false,
+      capturedAt: "2026-12-01T10:10:00.000Z",
+      capturedBy: "Sam Park",
+      imageOf: () => null,
+    })
+  }
+  const thread = threadOf(ROOT, "<p>We keep Postgres.</p>")
+
+  it("gives a thread its kind and its title", () => {
+    expect(hydrate([thread]).unit(thread.path)).toMatchObject({
+      kind: "Thread",
+      title: `Thread ${ROOT}`,
+    })
+  })
+
+  it.each([
+    ["the URL of the thread", url("19:shopPlans@thread.tacv2", ROOT)],
+    ["an encoded URL", url("19%3AshopPlans%40thread.tacv2", ROOT)],
+    [
+      "the URL of a reply",
+      url(
+        "19%3AshopPlans%40thread.tacv2",
+        "1796119500000",
+        `&parentMessageId=${ROOT}`,
+      ),
+    ],
+  ])("links a GitHub text with %s to the thread", (_, href) => {
+    const from = shopIssue({ title: "A change", body: `See ${href}` })
+    expect(hydrate([from, thread]).edges).toContainEqual({
+      from: from.path,
+      to: thread.path,
+    })
+  })
+
+  it("links a thread to a reply of another thread", () => {
+    const reply = url(PLANS, "1796119500000", `&amp;parentMessageId=${ROOT}`)
+    const from = threadOf(
+      "1796200000000",
+      `<p><a href="${reply}">before</a></p>`,
+    )
+    expect(hydrate([from, thread]).edges).toContainEqual({
+      from: from.path,
+      to: thread.path,
+    })
+  })
+
+  it("links a thread to another thread and to a GitHub issue", () => {
+    const issue = shopIssue({ title: "A change", body: "Nothing" })
+    const issueUrl = /^url: (\S+)$/m.exec(issue.content)?.[1]
+    const from = threadOf(
+      "1796200000000",
+      `<p><a href="${url(PLANS, ROOT)}">before</a> and <a href="${issueUrl}">the issue</a></p>`,
+    )
+    const { edges } = hydrate([from, thread, issue])
+    expect(edges).toContainEqual({ from: from.path, to: thread.path })
+    expect(edges).toContainEqual({ from: from.path, to: issue.path })
+  })
+
+  it.each([
+    ["another channel", url("19:other@thread.tacv2", ROOT)],
+    ["another message", url("19:shopPlans@thread.tacv2", "1796119200001")],
+    [
+      "another host",
+      url("19:shopPlans@thread.tacv2", ROOT).replace(
+        "microsoft.com",
+        "example",
+      ),
+    ],
+  ])("makes no link for %s", (_, href) => {
+    const from = shopIssue({ title: "A change", body: `See ${href}` })
+    expect(
+      hydrate([from, thread]).edges.filter((edge) => edge.from === from.path),
+    ).toEqual([])
   })
 })

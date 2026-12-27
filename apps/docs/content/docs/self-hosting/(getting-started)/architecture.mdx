@@ -21,7 +21,7 @@ backend origin.
    Extra worker replicas do not raise ingest throughput unless codesearch
    memory (and `OPENWORKFLOW_CONCURRENCY` / indexer caps) also grow.
 6. The worker runs durable jobs for ingestion, connector setup, scoped source
-   mirrors, Slack thread capture, and Forge provisioning.
+   mirrors, Slack and Microsoft Teams thread capture, and Forge provisioning.
 7. The worker writes the documents, their sections, and their relations to
    ClickHouse, the knowledge store.
 8. Chat and MCP tools retrieve from Postgres, codesearch, and ClickHouse before

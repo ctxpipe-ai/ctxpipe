@@ -45,7 +45,8 @@ const LINEAR_KINDS: Record<string, string> = {
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
  * `plain/threads/labels/<id>/…`, `google-drive/files/<file>/index.md`,
  * `azure-devops/<organization>/<project>/work-items/<id>.md`,
- * `azure-devops/<organization>/<project>/wiki/<wiki>/<page>/…/index.md`.
+ * `azure-devops/<organization>/<project>/wiki/<wiki>/<page>/…/index.md`,
+ * `teams/<team>/channels/<channel>/threads/<thread>/thread.md`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -93,6 +94,12 @@ export function mirrorUnitKind(path: string): string | null {
       if (azureDevOpsWorkItemIdOfPath(path)) return "Issue"
       return parts[3] === "wiki" && parts.length >= 7 && file === "index.md"
         ? "Page"
+        : null
+    case "teams":
+      return parts[4] === "threads" &&
+        parts.length === 7 &&
+        file === "thread.md"
+        ? "Thread"
         : null
     default:
       return null
@@ -223,6 +230,37 @@ export function* azureBoardsReferences(
     yield { index: match.index, text: match[0], key: `ab:${match[1]}` }
 }
 
+const TEAMS_HOSTS = new Set(["teams.microsoft.com", "teams.cloud.microsoft"])
+
+/**
+ * A link to Microsoft Teams with no `@` in it. The id of a channel
+ * (`19:…@thread.tacv2`) looks like an email address, which no mirror file
+ * holds. Another URL stays as it is.
+ */
+export const teamsMessageHref = (rawUrl: string): string =>
+  URL.canParse(rawUrl) && TEAMS_HOSTS.has(new URL(rawUrl).hostname)
+    ? rawUrl.replaceAll("@thread.", "%40thread.")
+    : rawUrl
+
+/**
+ * `thr:teams:<channel>:<first message>` for the URL of a Teams message, else
+ * null. The URL of a reply names its thread in `parentMessageId`.
+ */
+export function parseTeamsMessageUrl(rawUrl: string): string | null {
+  // A mirrored file writes `&` as `&amp;`.
+  const text = rawUrl.trim().replaceAll("&amp;", "&")
+  if (!URL.canParse(text)) return null
+  const url = new URL(text)
+  if (!TEAMS_HOSTS.has(url.hostname)) return null
+  const [, channel, message] =
+    /^\/l\/message\/19(?::|%3a)([\w-]{1,100})(?:@|%40)thread\.(?:tacv2|skype)\/(\d{10,15})\/?$/i.exec(
+      url.pathname,
+    ) ?? []
+  if (!channel || !message) return null
+  const parent = url.searchParams.get("parentMessageId") ?? ""
+  return `thr:teams:${channel}:${/^\d{10,15}$/.test(parent) ? parent : message}`
+}
+
 /** Keys that a provider URL can name. Unknown URLs give no key. */
 function urlKeys(url: string, sites: ProviderSites): string[] {
   const keys: string[] = []
@@ -245,6 +283,8 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
   if (drive) keys.push(drive)
   const azureDevOps = parseAzureDevOpsUrl(url)
   if (azureDevOps) keys.push(azureDevOps)
+  const teams = parseTeamsMessageUrl(url)
+  if (teams) keys.push(teams)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
   return keys

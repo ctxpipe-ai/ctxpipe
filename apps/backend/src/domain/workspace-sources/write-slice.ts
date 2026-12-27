@@ -22,12 +22,13 @@ import type { ExistingBlob, StampOwner, WorkspaceSliceWrite } from "./sync.js"
  * the sources changed after the rows' revision, and queue one connector
  * mirror commit fenced by the sources fence id (`sourcesFenceAt`: the
  * `sources/` tree and `.ctxpipe/sources.yaml`). A cleanup is fenced only on
- * its removed targets: the head sources must not have them.
+ * its removed targets: the head sources must not have them. `isUnchanged`
+ * tells that the head has the files already, so no write is lost.
  */
 export async function writeWorkspaceSlice(
   write: WorkspaceSliceWrite,
   env: Env,
-): Promise<{ queued: boolean }> {
+): Promise<{ queued: boolean; isUnchanged?: true }> {
   // Each changed path must be safe and under a path that this write owns:
   // another source of the Workspace owns the other paths of the provider.
   // A delete names an existing path, so it needs only a valid repository
@@ -75,7 +76,7 @@ export async function writeWorkspaceSlice(
   if (!captured?.fresh) return { queued: false }
   const change = diffSlice(write, captured.paths)
   if (!change.files.length && !change.deletePaths.length)
-    return { queued: false }
+    return { queued: false, isUnchanged: true }
   // Admission reads the Workspace in the org context, as the read above.
   const admitted = await withOrgIdContext(org, () =>
     enqueueWorkspaceWriteCommit(

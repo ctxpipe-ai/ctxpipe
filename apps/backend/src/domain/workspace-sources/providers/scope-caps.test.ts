@@ -20,6 +20,7 @@ import {
 import { PAGERDUTY_SOURCE_MAX_SERVICES } from "./pagerduty.js"
 import { PLAIN_SOURCE_MAX_ITEMS } from "./plain.js"
 import { SLACK_SOURCE_MAX_CHANNELS } from "./slack.js"
+import { TEAMS_SOURCE_MAX_CHANNELS } from "./teams.js"
 
 const ids = (count: number, make: (i: number) => string) =>
   Array.from({ length: count }, (_, i) => make(i))
@@ -131,6 +132,23 @@ const lists = [
       ).map((id) => ({ id, name: id, include: ["wiki"] })),
     }),
     message: `projects: Select at most ${AZURE_DEVOPS_SOURCE_MAX_PROJECTS} Azure DevOps projects`,
+  },
+  {
+    provider: "teams",
+    max: TEAMS_SOURCE_MAX_CHANNELS,
+    scope: (n: number) => ({
+      teams: [
+        {
+          id: "11111111-2222-4333-8444-000000000001",
+          name: "Web Shop",
+          channels: ids(n, (i) => `19:channel${i}@thread.tacv2`).map((id) => ({
+            id,
+            name: id,
+          })),
+        },
+      ],
+    }),
+    message: `teams: Select at most ${TEAMS_SOURCE_MAX_CHANNELS} Teams channels`,
   },
 ]
 

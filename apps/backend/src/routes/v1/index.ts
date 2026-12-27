@@ -41,6 +41,10 @@ import {
   slackConnectorRoutes,
   slackOAuthCallbackRoutes,
 } from "./connectors-slack.js"
+import {
+  teamsConnectorRoutes,
+  teamsOauthCallbackRoutes,
+} from "./connectors-teams.js"
 import { conversationRoutes } from "./conversations.js"
 import {
   githubInstallationReadRoutes,
@@ -124,6 +128,10 @@ const azureDevOpsConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", azureDevOpsConnectorRoutes)
 
+const teamsConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", teamsConnectorRoutes)
+
 const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
@@ -153,6 +161,10 @@ function createOrgScopedV1<BasePath extends string>(
         "/connectors/azure-devops/*",
         browserSessionOnly("Sign in to manage Azure DevOps"),
       )
+      .use(
+        "/connectors/teams/*",
+        browserSessionOnly("Sign in to manage Microsoft Teams"),
+      )
       .use("*", withCookieAuth)
       .use("*", withBearerAuth)
       .use("*", requireAuth)
@@ -174,6 +186,7 @@ function createOrgScopedV1<BasePath extends string>(
       .route("/connectors/plain", plainConnectorScoped)
       .route("/connectors/google-drive", googleDriveConnectorScoped)
       .route("/connectors/azure-devops", azureDevOpsConnectorScoped)
+      .route("/connectors/teams", teamsConnectorScoped)
       .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
       .route("/connectors/slack", slackConnectorScoped)
       .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
@@ -228,6 +241,10 @@ function createUserScopedV1() {
         "/integrations/azure-devops/*",
         browserSessionOnly("Sign in to connect Azure DevOps"),
       )
+      .use(
+        "/integrations/teams/*",
+        browserSessionOnly("Sign in to connect Microsoft Teams"),
+      )
       .use("*", withCookieAuth)
       .use("*", withBearerAuth)
       .use("*", requireAuth)
@@ -237,6 +254,7 @@ function createUserScopedV1() {
       .route("/integrations/pagerduty", pagerdutyOauthCallbackRoutes)
       .route("/integrations/google-drive", googleDriveOauthCallbackRoutes)
       .route("/integrations/azure-devops", azureDevOpsOauthCallbackRoutes)
+      .route("/integrations/teams", teamsOauthCallbackRoutes)
       .route("/me/github/installations", meGithubInstallationsRoutes)
       .route("/me/connected-apps", meConnectedAppsRoutes)
       .route("/me/api-keys", meApiKeysRoutes)

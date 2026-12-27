@@ -13,6 +13,7 @@ import {
   getSlackConnectionByConnectionId,
 } from "../../models/slack-connector.js"
 import { getSlackMentionMirrorFailure } from "../../models/slack-mention-workflow.js"
+import { captureWorkspaceLinks } from "../../services/connectors/mention-capture.js"
 import {
   postSlackThreadMessage,
   SLACK_MENTION_STATUS_WORKING,
@@ -21,7 +22,6 @@ import {
   formatSlackMentionStatusText,
   type SlackMentionAgentResult,
   selectSlackMentionIntent,
-  slackCaptureWorkspaceLinks,
 } from "../../services/slack/mention-agent.js"
 import { publishSlackMentionStatus } from "../../services/slack/mention-status.js"
 import { captureSlackThreadToSources } from "../../services/slack/source-adapter.js"
@@ -153,7 +153,7 @@ export const slackMentionAgent = defineWorkflow(
       const workspaces =
         sources.kind === "captured" && threadPath
           ? await step.run({ name: "link-captured-workspaces" }, () =>
-              slackCaptureWorkspaceLinks({
+              captureWorkspaceLinks({
                 orgId: input.orgId,
                 workspaceIds: sources.workspaces,
                 threadPath,

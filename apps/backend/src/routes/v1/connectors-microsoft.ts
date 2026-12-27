@@ -19,7 +19,7 @@ import {
   exchangeMicrosoftCode,
   MicrosoftMissingAccessError,
   type MicrosoftProvider,
-  microsoftApp,
+  microsoftAppOf,
   microsoftAuthorizeUrl,
   microsoftOAuthState,
   microsoftPkceCookie,
@@ -90,7 +90,10 @@ const deleteRoute = createRoute({
 export const microsoftConnectorRoutes = (provider: MicrosoftProvider) =>
   new OpenAPIHono<AppEnv>()
     .openapi(setupRoute, (c) =>
-      c.json({ isConfigured: microsoftApp(c.var.env) !== null }, 200),
+      c.json(
+        { isConfigured: microsoftAppOf(provider, c.var.env) !== null },
+        200,
+      ),
     )
     .openapi(oauthStartRoute, async (c) => {
       const user = c.get("user")
@@ -99,7 +102,7 @@ export const microsoftConnectorRoutes = (provider: MicrosoftProvider) =>
       if (!user || !orgId || !orgSlug)
         return c.json({ error: "Unauthorized" }, 401)
       const env = c.var.env
-      const app = microsoftApp(env)
+      const app = microsoftAppOf(provider, env)
       if (!app) return c.json({ error: notConfigured(provider.label) }, 503)
       const { connectionId } = c.req.valid("query")
       const connection =
@@ -221,7 +224,7 @@ export const microsoftOauthCallbackRoutes = (provider: MicrosoftProvider) =>
         error: `You no longer have permission to connect ${label} to this organization`,
       })
     try {
-      const app = microsoftApp(env)
+      const app = microsoftAppOf(provider, env)
       if (!app) return relay({ error: notConfigured(label) })
       const { account, tokens } = await exchangeMicrosoftCode({
         provider,

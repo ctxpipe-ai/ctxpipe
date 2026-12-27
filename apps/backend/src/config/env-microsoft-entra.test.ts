@@ -11,9 +11,11 @@ describe("parseEnv Microsoft Entra optional settings", () => {
       MICROSOFT_ENTRA_CLIENT_ID: "",
       MICROSOFT_ENTRA_CLIENT_SECRET: "",
       MICROSOFT_ENTRA_TENANT_ID: "",
+      MICROSOFT_TEAMS_BOT_TENANT_ID: "",
     })
     expect(env.MICROSOFT_ENTRA_CLIENT_ID).toBeUndefined()
     expect(env.MICROSOFT_ENTRA_CLIENT_SECRET).toBeUndefined()
     expect(env.MICROSOFT_ENTRA_TENANT_ID).toBeUndefined()
+    expect(env.MICROSOFT_TEAMS_BOT_TENANT_ID).toBeUndefined()
   })
 })

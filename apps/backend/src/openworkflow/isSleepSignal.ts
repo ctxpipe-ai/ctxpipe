@@ -15,6 +15,20 @@ export function isWorkflowControlSignal(err: unknown): boolean {
 }
 
 /**
+ * True for a step that failed and that OpenWorkflow runs again. A workflow
+ * that handles the failure of a step must throw this error again, or it gives
+ * a result before the last try.
+ */
+export function isStepRetryPending(err: unknown): boolean {
+  if (!(err instanceof Error) || err.name !== "StepError") return false
+  const { stepFailedAttempts, retryPolicy } = err as Error & {
+    stepFailedAttempts: number
+    retryPolicy: { maximumAttempts: number }
+  }
+  return stepFailedAttempts < retryPolicy.maximumAttempts
+}
+
+/**
  * Run `fn`, then `cleanUp` when the execution ends: it returns or it fails.
  * A control signal only parks the execution (for example to wait for a
  * child), and the run continues later, so it keeps its resources.

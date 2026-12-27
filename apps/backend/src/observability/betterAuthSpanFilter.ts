@@ -5,7 +5,12 @@ import type {
   SpanProcessor,
 } from "@opentelemetry/sdk-trace-base"
 
+/** The mark of `dropRequestTelemetry` on a span. */
+export const DROP_TELEMETRY = "ctxpipe.telemetry.drop"
+
 /**
+ * Also drops a span with the mark of `dropRequestTelemetry`.
+ *
  * better-auth 1.6.23 starts spans on scope `better-auth` and has no off switch.
  * No HyperDX dashboard or saved search reads that scope, so drop it except
  * real failures. A 4xx `APIError` is the HTTP answer of better-auth (for
@@ -37,7 +42,9 @@ export class BetterAuthSpanFilter implements SpanProcessor {
     const failed =
       span.status.code === SpanStatusCode.ERROR &&
       !(typeof status === "number" && status >= 400 && status < 500)
-    const drop = span.instrumentationScope.name === "better-auth" && !failed
+    const drop =
+      span.attributes[DROP_TELEMETRY] === true ||
+      (span.instrumentationScope.name === "better-auth" && !failed)
     if (!drop) this.next.onEnd(span)
   }
 

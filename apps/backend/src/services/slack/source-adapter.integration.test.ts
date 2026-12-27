@@ -26,10 +26,10 @@ import {
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
+import { captureWorkspaceLinks } from "../connectors/mention-capture.js"
 import { connectorPathSegment } from "../connectors/path-segment.js"
 import { gitFileBytes } from "../git/file-change.js"
 import { getSlackThreadPath } from "./converter.js"
-import { slackCaptureWorkspaceLinks } from "./mention-agent.js"
 import {
   captureSlackThreadToSources,
   slackSourceAdapter,
@@ -323,7 +323,7 @@ describe("Slack mention capture through Workspace sources (Postgres, msw, git)",
     const slug = (name: string) =>
       `${name}-${seed.suffix.replaceAll("_", "-")}`.slice(0, 60)
     const pane = encodeURIComponent(`file:${encodeURIComponent(threadPath)}`)
-    const links = await slackCaptureWorkspaceLinks({
+    const links = await captureWorkspaceLinks({
       orgId: seed.orgId,
       workspaceIds: result.workspaces,
       threadPath,

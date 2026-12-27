@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm"
+import { arrayContains, eq } from "drizzle-orm"
 
 import {
   afterOrgDbCommit,
@@ -12,6 +12,7 @@ import {
   connections,
 } from "../db/schema/connections.js"
 import { recordOrgMilestone } from "../domain/crm-intake.js"
+import { microsoftConnectionConfigStoredSchema } from "../lib/connection-config.js"
 import type { ConnectionRow } from "./connection-rows.js"
 import { storedConnectionStatus } from "./connection-status.js"
 
@@ -22,6 +23,17 @@ function nonemptyText(value: unknown): string | null {
   if (typeof value !== "string") return null
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : null
+}
+
+/** How a bot request names a team: its tenant, and the id of the team there. */
+export const microsoftTeamKey = (tenantId: string, threadId: string) =>
+  `${tenantId.toLowerCase()}/${threadId}`
+
+function microsoftTeamKeysOf(config: Record<string, unknown>): string[] | null {
+  const parsed = microsoftConnectionConfigStoredSchema.safeParse(config)
+  if (!parsed.success || !parsed.data.teams?.length) return null
+  const { tenantId, teams } = parsed.data
+  return teams.map((team) => microsoftTeamKey(tenantId, team.threadId))
 }
 
 export function directoryValuesFromConnection(row: {
@@ -46,6 +58,8 @@ export function directoryValuesFromConnection(row: {
     forgeCloudId: row.type === "forge" ? nonemptyText(config.cloudId) : null,
     forgeInstallationId:
       row.type === "forge" ? nonemptyText(config.installationId) : null,
+    microsoftTeamKeys:
+      row.type === "teams" ? microsoftTeamKeysOf(config) : null,
     updatedAt: new Date(),
   }
 }
@@ -86,6 +100,7 @@ export async function upsertConnectionDirectory(
           notionBotId: values.notionBotId,
           forgeCloudId: values.forgeCloudId,
           forgeInstallationId: values.forgeInstallationId,
+          microsoftTeamKeys: values.microsoftTeamKeys,
           updatedAt: values.updatedAt,
         },
       })
@@ -172,6 +187,15 @@ export async function listConnectionDirectoryByForgeInstallationId(
     .select()
     .from(connectionDirectory)
     .where(eq(connectionDirectory.forgeInstallationId, installationId))
+}
+
+export async function listConnectionDirectoryByMicrosoftTeam(
+  teamKey: string,
+): Promise<ConnectionDirectoryRow[]> {
+  return getSystemDb()
+    .select()
+    .from(connectionDirectory)
+    .where(arrayContains(connectionDirectory.microsoftTeamKeys, [teamKey]))
 }
 
 export async function listConnectionDirectoryByType(
