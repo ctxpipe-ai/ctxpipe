@@ -206,9 +206,9 @@ function linearIdentifierOf(
 /**
  * The keys under which other files can name one mirror unit: from its
  * `notion_id`, its `url` (the keys that `keysOfUrl` gives), its Linear
- * `identifier`, the `id` of a Linear file (CTX-1716), the `short_id` of a
- * Sentry issue, and the path of a Confluence page or a Slack thread. The knowledge plane gives its own
- * `keysOfUrl` (CTX-1400).
+ * `identifier`, the `id` of a Linear file (CTX-1716), the `short_id` and the
+ * `sentry_id` of a Sentry issue, and the path of a Confluence page or a Slack
+ * thread. The knowledge plane gives its own `keysOfUrl` (CTX-1400).
  */
 export function mirrorUnitKeys(
   path: string,
@@ -239,8 +239,14 @@ export function mirrorUnitKeys(
     path.startsWith("sentry/") &&
     typeof attributes.organization === "string" &&
     typeof attributes.short_id === "string"
-  )
+  ) {
     keys.push(sentryIssueDedupKey(attributes.organization, attributes.short_id))
+    // Sentry can give an issue without a URL, and a link names the number.
+    if (typeof attributes.sentry_id === "string")
+      keys.push(
+        sentryIssueDedupKey(attributes.organization, attributes.sentry_id),
+      )
+  }
   const page = confluencePageIdOfPath(path)
   if (page) keys.push(confluencePageDedupKey(page))
   const thread =

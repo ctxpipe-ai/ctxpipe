@@ -16,6 +16,7 @@ import {
   listSentryIssues,
   listSentryProjects,
   SentryUnauthorizedError,
+  SentryUnavailableError,
   verifySentryAccess,
 } from "./client.js"
 
@@ -213,15 +214,41 @@ describe("listSentryIssues", () => {
     expect(requests).toHaveLength(7)
   })
 
-  it("throws when a next page has no cursor", async () => {
+  it.each([
+    ["a next page with no cursor", `<${API}/x/>; rel="next"; results="true"`],
+    ["a next link with no result", `<${API}/x/>; rel="next"; cursor="0:1:0"`],
+    ["only a previous link", `<${API}/x/>; rel="previous"; results="false"`],
+    ["no link", undefined],
+  ])("throws on a list with %s", async (_name, value) => {
     server.use(
       http.get(issuesUrl, () =>
         HttpResponse.json([issue(1)], {
-          headers: { Link: `<${API}/x/>; rel="next"; results="true"` },
+          headers: value ? { Link: value } : {},
         }),
       ),
     )
-    await expect(read()).rejects.toThrow("without a cursor")
+    await expect(read()).rejects.toThrow("without its next page")
+  })
+
+  it.each([
+    ["no JSON", "jo.smith@example.com {"],
+    [
+      "another shape",
+      JSON.stringify([issue(1, { status: { a: "jo.smith" } })]),
+    ],
+  ])("throws no text of an answer with %s", async (_name, answer) => {
+    server.use(
+      http.get(issuesUrl, () =>
+        HttpResponse.text(answer, { headers: link("0:100:0", false) }),
+      ),
+    )
+    const error = await read().catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(SentryUnavailableError)
+    expect(error).toHaveProperty(
+      "message",
+      "Sentry issue list gave an answer that ctxpipe cannot read",
+    )
+    expect(error).not.toHaveProperty("cause")
   })
 
   it("throws when the pages do not end and hold few issues", async () => {
@@ -270,7 +297,7 @@ describe("listSentryIssues", () => {
                 },
               },
             )
-          : HttpResponse.json([])
+          : HttpResponse.json([], { headers: link("0:100:0", false) })
       }),
     )
 

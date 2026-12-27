@@ -39,6 +39,12 @@ vi.hoisted(() => {
 
 const API = "https://sentry.io/api/0"
 const REGION_API = "https://us.sentry.io/api/0"
+/** The headers of the last page of a list. */
+const LAST_PAGE = {
+  headers: {
+    Link: `<${REGION_API}/x/>; rel="next"; results="false"; cursor="0:100:0"`,
+  },
+}
 const GOOD_TOKEN = "good-token-fixture"
 const CLIENT_SECRET = "client-secret-fixture"
 const organization = (slug: string) =>
@@ -57,10 +63,13 @@ const server = setupServer(
       : HttpResponse.json({ detail: "Not found" }, { status: 404 }),
   ),
   http.get(`${REGION_API}/organizations/acme/projects/`, () =>
-    HttpResponse.json([
-      { slug: "web-app", name: "Web App" },
-      { slug: "checkout", name: "Checkout" },
-    ]),
+    HttpResponse.json(
+      [
+        { slug: "web-app", name: "Web App" },
+        { slug: "checkout", name: "Checkout" },
+      ],
+      LAST_PAGE,
+    ),
   ),
 )
 
@@ -326,7 +335,7 @@ describe("Sentry connector routes (Postgres + msw)", () => {
     ).json()) as { connectionId: string }
     server.use(
       http.get(`${REGION_API}/organizations/acme/projects/`, () =>
-        HttpResponse.json([]),
+        HttpResponse.json([], LAST_PAGE),
       ),
     )
     const res = await request(`/sentry/projects?connectionId=${connectionId}`)

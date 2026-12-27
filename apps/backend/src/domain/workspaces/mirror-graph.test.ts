@@ -488,7 +488,7 @@ describe("Buildkite mirror units", () => {
 })
 
 describe("Sentry mirror units", () => {
-  const [project, error] = sentryProjectFiles({
+  const input: Parameters<typeof sentryProjectFiles>[0] = {
     organizationSlug: "acme",
     project: {
       id: "1",
@@ -519,6 +519,27 @@ describe("Sentry mirror units", () => {
         ],
       },
     ],
+  }
+  const [project, error] = sentryProjectFiles(input)
+
+  it("joins an error with no URL to the file that names its number", () => {
+    const [, noUrl] = sentryProjectFiles({
+      ...input,
+      issues: input.issues.map((item) => ({ ...item, url: null })),
+    })
+    if (!noUrl) throw new Error("no Sentry file")
+    const names = underTeam(
+      renderLinearIssue(
+        issue({
+          id: "a1",
+          identifier: "ENG-8",
+          description: "See https://acme.sentry.io/issues/4501/",
+        }),
+      ),
+      "ENG",
+    )
+    const { edges } = hydrate([noUrl, names])
+    expect(edges).toContainEqual({ from: names.path, to: noUrl.path })
   })
 
   it("joins an error to its project, its ticket, and the files that name its URL", () => {

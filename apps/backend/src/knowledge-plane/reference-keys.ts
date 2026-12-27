@@ -407,6 +407,9 @@ export function textsOfKey(key: string, path: string): string[] {
   // A permalink of a reply names the time of its thread in `thread_ts`.
   const thread = /^thr:slack:[^:]+:(\d+)\.(\d+)$/.exec(key)
   if (thread) return [`p${thread[1]}${thread[2]}`, `${thread[1]}.${thread[2]}`]
+  // Each Sentry URL of an issue holds this, before an event or a query.
+  const sentryIssue = /^iss:sentry:[^/]+\/(.+)$/.exec(key)?.[1]
+  if (sentryIssue) return [`issues/${sentryIssue}`]
   const id = key.slice(key.lastIndexOf(":") + 1).replace(/@.*$/, "")
   const uuid = /^notion:(.{8})(.{4})(.{4})(.{4})(.{12})$/.exec(key)
   return uuid ? [id, uuid.slice(1).join("-")] : [id]

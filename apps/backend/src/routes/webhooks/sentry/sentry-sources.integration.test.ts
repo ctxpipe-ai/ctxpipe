@@ -274,7 +274,11 @@ describe("Sentry webhook routes to Workspace sources (Postgres)", () => {
           `${url.pathname}?project=${url.searchParams.get("project")}`,
         )
         return url.pathname.endsWith("/issues/")
-          ? HttpResponse.json([])
+          ? HttpResponse.json([], {
+              headers: {
+                Link: `<https://us.sentry.io/x/>; rel="next"; results="false"; cursor="0:100:0"`,
+              },
+            })
           : HttpResponse.json({ id: "101", name: "Web App" })
       }),
     )

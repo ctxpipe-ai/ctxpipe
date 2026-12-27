@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { stringify } from "yaml"
 
+import { sentryIssueDedupKey } from "../domain/codeIngestion/referenceResolver.js"
 import { withoutOwnSentryId } from "../domain/workspaces/mirror-units.js"
 import { sentryProjectFiles } from "../services/sentry/converter.js"
 import { shopIssue as issue, SHOP_SOURCE_PATH } from "../test/github-issue.js"
 import { parseKnowledgeFile, workspaceBlobPath } from "./parse-file.js"
+import { textsOfKey } from "./reference-keys.js"
 
 const SHOP = "https://github.com/acme/shop"
 
@@ -448,7 +450,7 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
 })
 
 describe("Sentry issue files (CTX-2291)", () => {
-  const [, file] = sentryProjectFiles({
+  const input: Parameters<typeof sentryProjectFiles>[0] = {
     organizationSlug: "acme",
     project: {
       id: "1",
@@ -489,7 +491,8 @@ describe("Sentry issue files (CTX-2291)", () => {
         tickets: [],
       },
     ],
-  })
+  }
+  const [, file] = sentryProjectFiles(input)
 
   it("states the keys of its number and its short id, and links its pull request", () => {
     if (!file) throw new Error("no Sentry file")
@@ -504,6 +507,27 @@ describe("Sentry issue files (CTX-2291)", () => {
       expect.stringContaining("APP-123"),
     ])
   })
+
+  it("states the key of its number when Sentry gives no URL", () => {
+    const [, noUrl] = sentryProjectFiles({
+      ...input,
+      issues: input.issues.map((issue) => ({ ...issue, url: null })),
+    })
+    if (!noUrl) throw new Error("no Sentry file")
+    expect(referencesOf(noUrl.path, noUrl.content).keys.toSorted()).toEqual([
+      "iss:sentry:acme/4501",
+      "iss:sentry:acme/WEB-APP-12",
+    ])
+  })
+
+  it.each(["4501", "WEB-APP-12"])(
+    "gives a text that a link to the issue %s holds",
+    (id) => {
+      const url = `https://acme.sentry.io/issues/${id}/events/1/`
+      const [text] = textsOfKey(sentryIssueDedupKey("acme", id), "a.md")
+      expect(url).toContain(text)
+    },
+  )
 
   it("reads the label of a Sentry link as a part of the link", () => {
     const { links } = referencesOf(

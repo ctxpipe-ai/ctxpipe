@@ -227,6 +227,11 @@ updated_at: "2026-12-06"
     'Error: {"password"=>"a fixture-value"}',
     "Error: {Authorization=Basic fixture-value}",
     "Error: { authorization: [ 'Basic fixture-value' ] }",
+    "Error: {'HTTP_AUTHORIZATION': 'Basic fixture-value'}",
+    "Error: [('Authorization', 'Basic fixture-value')]",
+    'Error: headers["Authorization"] = "Basic fixture-value"',
+    "Error: invalid token: fixture-value",
+    "Error: password: a;b&c#fixture-value",
     `Error: ${JSON.stringify(JSON.stringify({ Cookie: 'theme="dark"; sid=fixture-value' }))}`,
   ])("removes a credential from the title of an error: %s", (title) => {
     const text = render({ title })

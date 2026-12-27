@@ -694,18 +694,22 @@ describe("credentials", () => {
 
   it.each([
     ["token=SECRET", "token=\\[removed\\]"],
-    ["my api_key=SECRET here", "my api_key=\\[removed\\] here"],
-    ["x&secret=SECRET&y=1", "x&secret=\\[removed\\]&y=1"],
+    ["my api_key=SECRET here", "my api_key=\\[removed\\]"],
+    ["x&secret=SECRET&y=1", "x&secret=\\[removed\\]"],
     ["Sig=SECRET", "Sig=\\[removed\\]"],
     ["client.password=SECRET", "client.password=\\[removed\\]"],
     ["Bearer abc123.def-456 failed", "Bearer \\[removed\\] failed"],
     ["bearer abcdefghijklmnopqrst", "bearer \\[removed\\]"],
-    ["X-API-Key: fixture-value failed", "X-API-Key: \\[removed\\] failed"],
-    ["X-Vault-Token: abc failed", "X-Vault-Token: \\[removed\\] failed"],
+    ["X-API-Key: fixture-value failed", "X-API-Key: \\[removed\\]"],
+    ["X-Vault-Token: abc failed", "X-Vault-Token: \\[removed\\]"],
     ["PRIVATE-TOKEN: abc", "PRIVATE-TOKEN: \\[removed\\]"],
     ["AWS_SECRET_ACCESS_KEY: abc", "AWS_SECRET_ACCESS_KEY: \\[removed\\]"],
     ["The bearer token is missing", "The bearer token is missing"],
-    ["Unexpected token: punc", "Unexpected token: punc"],
+    // The cost of the rule: the rest of the line goes, whatever it holds.
+    ["Unexpected token: punc\nNext", "Unexpected token: \\[removed\\]\nNext"],
+    ["Unexpected token, expected ;", "Unexpected token, expected ;"],
+    ["Unexpected token '}' at 1:2", "Unexpected token '}' at 1:2"],
+    ["Password reset: it fails", "Password reset: it fails"],
     ["The authorization failed", "The authorization failed"],
     ['{"code":"ENOENT","key":"cart"}', '{"code":"ENOENT","key":"cart"}'],
   ])("removes a credential outside a URL: %s", (text, kept) => {
@@ -732,6 +736,17 @@ describe("credentials", () => {
     "{'Authorization': b'Basic fixture'}",
     "{Authorization=Basic fixture, Cookie=sid=fixture}",
     "{ authorization: [ 'Basic fixture' ] }",
+    "{'HTTP_AUTHORIZATION': 'Basic fixture', 'HTTP_COOKIE': 'sid=fixture'}",
+    "HTTP_COOKIE=sid=abc; other=fixture",
+    "[('Authorization', 'Basic fixture')]",
+    'headers["Authorization"] = "Basic fixture"',
+    "token: fixture",
+    "Unexpected secret: abc,fixture;fixture&fixture#fixture",
+    "GITHUB_TOKEN_PROD: fixture",
+    "The API key: fixture",
+    "<password>fixture</password>",
+    "Authorization -> Basic fixture",
+    "Bearer abc1,fixture;fixture",
   ])("removes the credential of a header or an object: %s", (text) => {
     expect(body(text)).toContain("\\[removed\\]")
     expect(body(text)).not.toContain("fixture")
@@ -744,7 +759,7 @@ describe("credentials", () => {
       "postgres://admin:pa`ss@db.example.com/prod",
       "postgres://\\[credentials removed\\]@db.example.com/prod",
     ],
-    ["token=abc`def", "token=\\[removed\\]"],
+    ["code=abc`def", "code=\\[removed\\]"],
     ["https://x.com/a`?k=SECRET", "https://x.com/a`"],
     ["https://x.com/a?k=SEC`RET", "https://x.com/a"],
   ])("removes all of a secret with a backtick: %s", (text, kept) => {
@@ -1566,8 +1581,8 @@ describe("parser check", () => {
       ).toBe(
         "Use \\[a\\]\\(\\/b\\) and \\[x\\]\\(https\\:\\/\\/ok\\.example\\/a\\) now",
       )
-      expect(articleText("See [x](/a) and token=SECRET now", policy)).toBe(
-        "See \\[x\\]\\(\\/a\\) and token\\=\\[removed\\] now",
+      expect(articleText("See [x](/a) and code=SECRET now", policy)).toBe(
+        "See \\[x\\]\\(\\/a\\) and code\\=\\[removed\\] now",
       )
     },
   )
@@ -1576,11 +1591,11 @@ describe("parser check", () => {
     "writes a long article as inert, redacted text (%s)",
     (policy) => {
       const out = articleText(
-        `See token=SECRET and [x](https://ok.example/) ${"a ".repeat(100_000)}`,
+        `See code=SECRET and [x](https://ok.example/) ${"a ".repeat(100_000)}`,
         policy,
       )
       expect(out).toMatch(
-        /^See token\\=\\\[removed\\\] and \\\[x\\\]\\\(https\\:\\\/\\\/ok\\\.example\\\/\\\) a a/,
+        /^See code\\=\\\[removed\\\] and \\\[x\\\]\\\(https\\:\\\/\\\/ok\\\.example\\\/\\\) a a/,
       )
       expect(targets(out)).toEqual([])
     },

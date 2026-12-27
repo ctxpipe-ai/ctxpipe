@@ -38,8 +38,9 @@ ctxpipe leaves out:
 
 <Callout type="warn" title="An error title can hold personal data">
   Your code writes the title of an error, and it can hold data of an end user.
-  ctxpipe removes email addresses, phone numbers, and credentials from the text
-  that it writes. Other personal data, for example a name, can remain. Git
+  ctxpipe removes email addresses, phone numbers, and credentials that have a
+  name, for example `password: …`, from the text that it writes. Other personal
+  data, for example a name, and a credential with no name can remain. Git
   keeps every version of a file, so keep the repository private.
 </Callout>
 

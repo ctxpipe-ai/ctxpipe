@@ -107,14 +107,12 @@ const server = setupServer(
           count: String(sentry.eventCount),
           metadata: { value: "do-not-mirror" },
         })),
-        // A second page exists only in the rate limit test.
-        Number.isFinite(sentry.limitedFromPage)
-          ? {
-              headers: {
-                Link: `<${API}/x/>; rel="next"; results="true"; cursor="${page + 1}"`,
-              },
-            }
-          : undefined,
+        {
+          headers: {
+            // A second page exists only in the rate limit test.
+            Link: `<${API}/x/>; rel="next"; results="${Number.isFinite(sentry.limitedFromPage)}"; cursor="${page + 1}"`,
+          },
+        },
       )
     )
   }),
@@ -201,6 +199,7 @@ describe("Sentry source adapter (Postgres + msw)", () => {
     env = parseEnv(process.env)
   })
   afterEach(() => {
+    server.resetHandlers()
     vi.useRealTimers()
     sentry.unauthorized = false
     sentry.limitedFromPage = Number.POSITIVE_INFINITY
@@ -344,38 +343,48 @@ describe("Sentry source adapter (Postgres + msw)", () => {
     expect((await storedConfig(connection)).sourceSync?.failures).toEqual({})
   })
 
-  it("logs no token, no project, and no text of Sentry", async () => {
-    const connection = await seed.addConnection("sentry", installed())
-    await addSource(connection, "sn-logs", ["web-app", "checkout"])
-    sentry.projectStatus.set("web-app", 503)
-    // setup-evlog turns evlog off; this test reads the drained events.
-    const events: unknown[] = []
-    initLogger({
-      pretty: false,
-      silent: true,
-      drain: (ctx) => {
-        events.push(ctx.event)
-      },
-    })
-    const logger = createLogger({ test: "sentry-logs" })
-    try {
-      await withLogger(logger, () =>
-        syncConnectionSources({
-          orgId: seed.orgId,
-          connectionId: connection,
-          env,
-          adapter: sentrySourceAdapter,
-          write: async () => undefined,
-        }),
+  it.each([
+    ["an outage", 503, "Sentry project failed (503)"],
+    ["a malformed answer", 200, "an answer that ctxpipe cannot read"],
+  ])(
+    "logs no token, no project, and no text of Sentry on %s",
+    async (_name, status, message) => {
+      const connection = await seed.addConnection("sentry", installed())
+      await addSource(connection, `sn-logs-${status}`, ["web-app"])
+      server.use(
+        http.get(`${API}/projects/acme/web-app/`, () =>
+          HttpResponse.text("do-not-log {", { status }),
+        ),
       )
-      logger.emit()
-    } finally {
-      initLogger({ enabled: false, env: { service: "ctxpipe-backend-test" } })
-    }
-    const text = JSON.stringify(events)
-    expect(text).toContain("Sentry project failed (503)")
-    expect(text).not.toMatch(/fixture-api-token|web-app|acme|Error 3/)
-  })
+      // setup-evlog turns evlog off; this test reads the drained events.
+      const events: unknown[] = []
+      initLogger({
+        pretty: false,
+        silent: true,
+        drain: (ctx) => {
+          events.push(ctx.event)
+        },
+      })
+      const logger = createLogger({ test: "sentry-logs" })
+      try {
+        await withLogger(logger, () =>
+          syncConnectionSources({
+            orgId: seed.orgId,
+            connectionId: connection,
+            env,
+            adapter: sentrySourceAdapter,
+            write: async () => undefined,
+          }),
+        )
+        logger.emit()
+      } finally {
+        initLogger({ enabled: false, env: { service: "ctxpipe-backend-test" } })
+      }
+      const text = JSON.stringify(events)
+      expect(text).toContain(message)
+      expect(text).not.toMatch(/fixture-api-token|web-app|acme|Error 3|do-not/)
+    },
+  )
 
   it("deletes the projects of a removed source that no other source selects", async () => {
     const connection = await seed.addConnection("sentry", installed())

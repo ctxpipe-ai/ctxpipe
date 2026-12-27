@@ -31,8 +31,9 @@
  *   URL, a URL with no scheme, and a URL inside another URL.
  * - Credential parameters: removed anywhere in the text, not only after
  *   `?`, `&`, or `#` (Plain had the list; Zendesk had none outside URLs).
- * - Headers and JSON keys: the value of `Authorization` and `Cookie`, of a key
- *   such as `X-API-Key`, and after `Bearer`, is removed (CTX-2291).
+ * - Named credentials: after a name with a credential word (`Authorization`,
+ *   `X-API-Key`, `password`) and a separator, the rest of the line is removed.
+ *   So is the value after `Bearer` (CTX-2291, `withoutNamedCredentials`).
  * - Emails: Unicode local parts and domains. Both converters matched ASCII
  *   only.
  * - Phones: one digit-count rule (Zendesk), which also catches what Plain's
@@ -44,9 +45,9 @@
  * Known costs in normal text:
  * - Any run of 9 to 15 digits becomes `[phone removed]`: an order number, a
  *   Unix time, a SKU, an ISBN, a ZIP+4 code, or a `Ref:` number.
- * - `Authorization:`, `Cookie:`, and a credential name with a value in quotes
- *   or brackets remove the rest of the line. `password: too short` becomes
- *   `password: [removed] short`.
+ * - A credential name removes the rest of the line: `password: too short`
+ *   becomes `password: [removed]`, and so do `Unexpected token: punc` and
+ *   `max_tokens: 5`.
  * - `code=` is a credential name, so `status code=404` becomes
  *   `code=[removed]`.
  * - An `@` in a query reads as the end of a userinfo:
@@ -227,53 +228,53 @@ function withoutCredentialParameters(text: string, to: Output): string {
   )
 }
 
-/** The headers whose full value is a credential. */
-const credentialHeader = /(?:(?:proxy-)?authorization|(?:set-)?cookie)/.source
-
-/** The names of a credential in a header or an object key (`X-API-Key: …`). */
-const credentialKey =
-  /[\w.-]*(?:api[-_]?key|(?:access|client|private|secret)[-_]?(?:access[-_]?)?key|password|passwd)|[\w.-]+(?:token|secret)/
-    .source
+/** A name that holds one of these words names a credential. */
+const credentialWord =
+  /authori[sz]ation|cookie|token|secret|passw|passphrase|credential|signature|jwt|(?:api|access|client|private)[-_. ]?key|(?:auth|sig|pwd)$/i
 
 /**
- * Text without the credentials of HTTP headers and object keys. After a
- * credential name, the rest of the line goes when the value has a structure
- * (quotes, a list, an object) or when it is the value of a header. Each
- * language prints a map in its own way, and a rule that looks for the end of
- * the value leaves a part of it in some of them. A plain value is one word:
- * `password: x`. `Bearer <value>` goes anywhere, when the value has 16
+ * Text without the credentials that have a name: one rule for each header,
+ * object key, and setting. When a name holds a credential word and a
+ * separator follows it, the rest of the line goes. The rule does not look for
+ * the end of the value or for its form, because each language prints a header
+ * or a map in its own way. It removes too much, and that is the known cost.
+ *
+ * The separator is `:`, `=`, or `>` (`=>`, `->`, an XML tag), and a comma only
+ * after a closing quote (`('Cookie', 'x')`): "Unexpected token, expected" and
+ * "Unexpected token '<'" stay.
+ *
+ * `Bearer <value>` needs no separator. It goes when the value has 16
  * characters or more, or a digit: "bearer token" stays.
+ *
+ * Not covered: a credential with no name and separator before it on its line
+ * (`password is x`, a value alone, the later lines of a value with more than
+ * one line), a name that is not in the list, and encoded text (percent,
+ * base64, HTML entities).
  */
-function withoutHeaderCredentials(text: string, to: Output): string {
-  const start = String.raw`(?<![\w.-])`
-  // `:`, `=`, or `=>`, also after the closing quote of the name.
-  const separator = String.raw`\s*(?:=>|[:=])\s*`
-  const after = String.raw`\\*["']?${separator}`
-  const rest = String.raw`[^\r\n${to.stop}]*`
-  const word = String.raw`[^\s"',;&#${to.stop}]`
-  // A string can have a prefix: `b'x'` in Python.
-  const quote = String.raw`[a-z]{0,2}\\*["']`
-  // These names count only with quotes: "Unexpected token: x" stays.
-  const plainName = "(?:token|secret|signature|pwd|sig|auth)"
-  const patterns = [
-    String.raw`${start}(${credentialHeader}${after})([^\s${to.stop}]${rest})`,
-    String.raw`${start}((?:${credentialKey})${after})((?:${quote}|[[{(<])${rest})`,
-    String.raw`${start}(${plainName}\\*["']${separator})([^\s${to.stop}]${rest})`,
-    String.raw`${start}(${plainName}${separator})(${quote}${rest})`,
-    String.raw`${start}((?:${credentialKey})${after})(${word}+)`,
-    String.raw`\b(bearer\s+)(${word}{16,}|(?=\S*\d)${word}+)`,
-  ]
-  return patterns.reduce(
-    (redactedText, pattern) =>
-      redactedText.replace(
-        new RegExp(pattern, "gi"),
-        (match, before: string, secret: string) =>
-          // The marker of an earlier pattern stays as it is.
-          secret.startsWith(to.mark("removed"))
-            ? match
-            : `${before}${to.mark("removed")}${escapeAt(secret, secret.length)}`,
-      ),
-    text,
+function withoutNamedCredentials(text: string, to: Output): string {
+  // The name can have a second word: `API key`. The name is whole (the
+  // lookahead), so a long run of `-` is read once.
+  const named =
+    /(?<![\w.-])([\w.-]+(?: key)?)(?![\w.-])(?:\\*["']\]?\s*,|(?:\\*["'])?\]?\s*(?:[-=]*>|[:=]))\s*/gi
+  const value = new RegExp(`[^\\r\\n${to.stop}]+`, "y")
+  let out = ""
+  let copied = 0
+  for (let match = named.exec(text); match; match = named.exec(text)) {
+    if (!credentialWord.test(match[1] ?? "")) continue
+    value.lastIndex = named.lastIndex
+    const secret = value.exec(text)?.[0]
+    if (!secret) continue
+    out += `${text.slice(copied, named.lastIndex)}${to.mark("removed")}${escapeAt(secret, secret.length)}`
+    copied = value.lastIndex
+    named.lastIndex = copied
+  }
+  return (out + text.slice(copied)).replace(
+    new RegExp(
+      String.raw`\b(bearer\s+)([^\s"'${to.stop}]{16,}|(?=\S*\d)[^\s"'${to.stop}]+)`,
+      "gi",
+    ),
+    (_match, before: string, secret: string) =>
+      `${before}${to.mark("removed")}${escapeAt(secret, secret.length)}`,
   )
 }
 
@@ -512,9 +513,8 @@ export type ArticlePolicy = "credential-links" | "queries" | "full"
 /**
  * The redaction, in the order that the security rule needs: URLs first, so
  * that a userinfo is not an address; then each userinfo that the URL pass
- * kept (in a URL inside another URL, or with no scheme); then credential
- * header credentials and parameters outside a URL; then addresses and phone
- * numbers.
+ * kept (in a URL inside another URL, or with no scheme); then named
+ * credentials and parameters outside a URL; then addresses and phone numbers.
  */
 function redacted(text: string, policy: ArticlePolicy, to: Output): string {
   const linked = withoutUserinfos(
@@ -523,11 +523,11 @@ function redacted(text: string, policy: ArticlePolicy, to: Output): string {
       : withoutUrlQueries(text, to),
     to,
   )
-  // Header credentials go first: the value of a parameter ends at a space. An
+  // Named credentials go first: the value of a parameter ends at a space. An
   // article is public documentation, and keeps its examples of headers.
   if (policy !== "full") return withoutCredentialParameters(linked, to)
   const safe = withoutCredentialParameters(
-    withoutHeaderCredentials(linked, to),
+    withoutNamedCredentials(linked, to),
     to,
   )
   return withoutPhones(withoutEmails(safe, to.mark), to.mark)

@@ -101,24 +101,36 @@ async function readJson<T>(
     throw new SentryUnavailableError(
       `Sentry ${what} failed (${response.status})`,
     )
-  return schema.parse(
-    await readBoundedJson(response, SENTRY_MAX_RESPONSE_BYTES),
-  )
+  try {
+    return schema.parse(
+      await readBoundedJson(response, SENTRY_MAX_RESPONSE_BYTES),
+    )
+  } catch {
+    // The message of a JSON or schema error can hold text of the answer, and
+    // the text of an issue must not go into a log: no cause here.
+    throw new SentryUnavailableError(
+      `Sentry ${what} gave an answer that ctxpipe cannot read`,
+    )
+  }
 }
 
 /**
  * The cursor of the next page, or null on the last page. Sentry gives a
- * `rel="next"` link on each page, and `results="false"` when it is empty.
+ * `rel="next"` link on each page, and `results="false"` on the last one. An
+ * answer without it does not tell that the list is complete, so it fails: an
+ * issue that is not in the list loses its file.
  */
 function nextCursor(response: Response): string | null {
   const next = response.headers
     .get("link")
     ?.split(/,\s*(?=<)/)
     .find((link) => link.includes('rel="next"'))
-  if (!next?.includes('results="true"')) return null
-  const cursor = /cursor="([^"]+)"/.exec(next)?.[1]
-  // Without the next page, a partial list would look complete.
-  if (!cursor) throw new Error("Sentry gave a next page without a cursor")
+  if (next?.includes('results="false"')) return null
+  const cursor = next?.includes('results="true"')
+    ? /cursor="([^"]+)"/.exec(next)?.[1]
+    : null
+  if (!cursor)
+    throw new SentryUnavailableError("Sentry gave a list without its next page")
   return cursor
 }
 
