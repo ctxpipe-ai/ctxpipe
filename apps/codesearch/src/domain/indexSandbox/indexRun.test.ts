@@ -115,6 +115,7 @@ type TaskState =
   | "stopped"
   | "noCapacity"
   | "failedToStart"
+  | "failedToStartLate"
   | "nearMiss"
   | "longReason"
 type Task = { state: TaskState }
@@ -309,6 +310,15 @@ beforeAll(async () => {
   const noCapacity = await recording(
     "describetasks-failed-to-start-no-capacity",
   )
+  // Made by hand: the recorded task that did not start, with a reason
+  // that is not about capacity. A failed pull names the image (here of a
+  // made-up account) and the task definition.
+  const failedToStart = JSON.parse(
+    JSON.stringify(noCapacity).replace(
+      /"stoppedReason":"[^"]*"/,
+      `"stoppedReason":"CannotPullContainerError: pull image manifest has been retried 1 time(s): failed to resolve ref 111122223333.dkr.ecr.us-west-2.amazonaws.com/ctxpipe/codesearch@sha256:${"a".repeat(64)}: not found (arn:aws:ecs:us-west-2:111122223333:task-definition/index-run:3), mirror 10.0.0.1:5000/team/image:latest, account_111122223333"`,
+    ),
+  ) as Recorded
   describeAnswers = {
     provisioning: await recording("describetasks-provisioning"),
     running: await recording("describetasks-running"),
@@ -338,15 +348,9 @@ beforeAll(async () => {
         '"stoppedReason":"ResourceInitializationError: NotVcpuLimitExceededYet"',
       ),
     ) as Recorded,
-    // Made by hand: the recorded task that did not start, with a reason
-    // that is not about capacity. A failed pull names the image (here of a
-    // made-up account) and the task definition.
-    failedToStart: JSON.parse(
-      JSON.stringify(noCapacity).replace(
-        /"stoppedReason":"[^"]*"/,
-        `"stoppedReason":"CannotPullContainerError: pull image manifest has been retried 1 time(s): failed to resolve ref 111122223333.dkr.ecr.us-west-2.amazonaws.com/ctxpipe/codesearch@sha256:${"a".repeat(64)}: not found (arn:aws:ecs:us-west-2:111122223333:task-definition/index-run:3)"`,
-      ),
-    ) as Recorded,
+    failedToStart,
+    // Made by hand: the task that did not start, stopped after the deadline.
+    failedToStartLate: late(failedToStart),
     // Made by hand: a reason that is longer than the log takes.
     longReason: JSON.parse(
       JSON.stringify(noCapacity).replace(
@@ -856,9 +860,9 @@ describe("runIndexSandbox", () => {
           "codesearch.index.sandbox.started",
         ),
       )
-      const { runId } = events.find(
+      const runId = events.find(
         (event) => event["step"] === "codesearch.index.sandbox.started",
-      )!
+      )?.["runId"]
       logRunsCutOff()
       expect(events).toContainEqual(
         expect.objectContaining({
@@ -953,10 +957,11 @@ describe("runIndexSandbox", () => {
     })
 
     it.each([
-      // 61 s of a 7-minute run leave 359 s, less than the 390 s bound.
-      [7 * 60_000, 1],
-      // 61 s of an 8-minute run leave 419 s: one more attempt, which runs.
-      [8 * 60_000, 2],
+      // The first attempt takes 61 s and the wait 20 ms: 1 ms less than
+      // 390 s is left.
+      [61_020 + 390_000 - 1, 1],
+      // Exactly 390 s are left: one more attempt, which runs.
+      [61_020 + 390_000, 2],
     ])(
       "starts a new attempt only when a cold start, the runner's work and its 60 s margin are left after the wait (run of %i ms)",
       async (runMs, attempts) => {
@@ -1058,10 +1063,34 @@ describe("runIndexSandbox", () => {
         (event) => event["step"] === "codesearch.index.sandbox.start_failed",
       )
       expect(warn?.["stoppedReason"]).toBe(
-        "CannotPullContainerError: pull image manifest has been retried 1 time(s): failed to resolve ref <image> not found (<arn>)",
+        "CannotPullContainerError: pull image manifest has been retried 1 time(s): failed to resolve ref <image> not found (<arn>), mirror <image>, account_<account>",
       )
       expect(JSON.stringify(events)).not.toMatch(
-        /111122223333|dkr\.ecr|sha256|arn:aws/,
+        /111122223333|dkr\.ecr|sha256|arn:aws|10\.0\.0\.1|team\/image/,
+      )
+    })
+
+    it("logs the reason of a task that did not start also when its start marker raises the alarm", async () => {
+      runner = async (configUrl, runTask) => {
+        await putMarker(await getConfig(configUrl))
+        runTask.state = "failedToStart"
+      }
+      await expect(run({ runMs: 10 * 60_000 })).rejects.toThrow(/start marker/)
+      expect(events.map((event) => event["step"])).toEqual(
+        expect.arrayContaining([
+          "codesearch.index.sandbox.start_failed",
+          "codesearch.index.sandbox.start_marker_taken",
+        ]),
+      )
+    })
+
+    it("logs the reason of a task that did not start also when it stopped after the deadline", async () => {
+      runner = async (_configUrl, runTask) => {
+        runTask.state = "failedToStartLate"
+      }
+      expect((await run({ runMs: 10 * 60_000 })).status).toBe("timeout")
+      expect(events.map((event) => event["step"])).toContain(
+        "codesearch.index.sandbox.start_failed",
       )
     })
 

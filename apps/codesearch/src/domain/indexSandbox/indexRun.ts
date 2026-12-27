@@ -269,8 +269,8 @@ function latestRetryStart(deadline: Date | undefined): number {
 }
 
 /**
- * The runs whose task this process started and that did not end: the run id
- * and the attempt of each.
+ * The runs of this process that started and did not end: the run id and the
+ * attempt of each.
  */
 const runsInFlight = new Map<string, number>()
 
@@ -336,6 +336,8 @@ async function run(
   const pollMs = input.pollMs ?? 5000
   let taskArn: string | undefined
   let stopped = false
+  // From its first step: ECS can have the task before startTask returns.
+  runsInFlight.set(runId, attempt)
   try {
     await putCheckoutTarball(input, keys.tarball)
     firstDeadline.deadline ??= new Date(Date.now() + input.runMs)
@@ -365,7 +367,6 @@ async function run(
     // The signatures and the config PUT take time too.
     if (late()) return { status: "no_capacity", runId }
     taskArn = await startTask(target, runId, urls.configGetUrl)
-    runsInFlight.set(runId, attempt)
     log.info({ step: "codesearch.index.sandbox.started", runId, attempt })
 
     let configDeleted = false
@@ -399,9 +400,7 @@ async function run(
     // the alarm, with no new run.
     if (
       task.stopCode === "TaskFailedToStart" &&
-      /\b(VcpuLimitExceeded|InsufficientInstanceCapacity)\b/.test(
-        task.stoppedReason ?? "",
-      ) &&
+      capacityStop(task) &&
       !(await objectExists(s3, Bucket, keys.startMarker))
     ) {
       // Only this reason goes on the span: another one, such as a failed
@@ -418,6 +417,16 @@ async function run(
       return { status: "no_capacity", runId }
     }
 
+    // Another reason of a task that did not start, before the alarm and the
+    // timeout below end the run.
+    if (task.stopCode === "TaskFailedToStart" && !capacityStop(task))
+      log.warn({
+        step: "codesearch.index.sandbox.start_failed",
+        runId,
+        attempt,
+        stopCode: task.stopCode,
+        stoppedReason: redactedStopReason(task.stoppedReason),
+      })
     const taskStart = recordTaskStart(task)
     const exitCode = task.containers?.find(
       (container) => container.name === INDEX_SANDBOX_CONTAINER_NAME,
@@ -448,14 +457,6 @@ async function run(
       return { status: "timeout", runId }
     }
 
-    if (task.stopCode === "TaskFailedToStart")
-      log.warn({
-        step: "codesearch.index.sandbox.start_failed",
-        runId,
-        attempt,
-        stopCode: task.stopCode,
-        stoppedReason: redactedStopReason(task.stoppedReason),
-      })
     if (exitCode !== INDEX_SANDBOX_EXIT_CODE.ok)
       throw new IndexRunFailedError(
         exitCode === undefined
@@ -548,16 +549,23 @@ async function run(
   }
 }
 
+/** No instance could launch for the task: a vCPU quota, or no free instance. */
+function capacityStop(task: Task): boolean {
+  return /\b(VcpuLimitExceeded|InsufficientInstanceCapacity)\b/.test(
+    task.stoppedReason ?? "",
+  )
+}
+
 /**
  * A stop reason for the log. A failed pull names the image of the account,
- * so each image URI, ARN and account id goes, and at most 300 characters
- * stay.
+ * so each ARN, image reference (a `/` in a word, with its host and port) and
+ * account id goes, and at most 300 characters stay.
  */
 function redactedStopReason(reason: string | undefined): string {
   return (reason ?? "")
     .replace(/arn:aws[\w-]*:[^\s"',;()]+/g, "<arn>")
-    .replace(/\b[\w.-]+\.[a-z]{2,}(?::\d+)?\/[^\s"',;()]+/gi, "<image>")
-    .replace(/\b\d{12}\b/g, "<account>")
+    .replace(/[\w.-]+(?::\d+)?\/[^\s"',;()]+/g, "<image>")
+    .replace(/(?<!\d)\d{12}(?!\d)/g, "<account>")
     .slice(0, 300)
 }
 
