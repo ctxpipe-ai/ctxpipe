@@ -35,8 +35,9 @@ function itemCount(nodes: Node[]) {
  * In an entry of content/changelog, wraps each `## Features`, `## Improvements` and `## Fixes` heading of an
  * entry, and the content up to the next heading, in a `<section>` with the
  * kind and the item count. The page renders that section with its label and
- * its count (app/changelog/changelog-timeline.tsx). Content before the first
- * heading, and a heading with another name, stay as they are.
+ * its count (app/changelog/changelog-timeline.tsx). The other content, before
+ * the first heading and under a heading with another name, gets a `<section>`
+ * with no kind, which the page renders as plain text.
  */
 export function rehypeChangelogSections() {
   return (tree: Node, file: { path?: string }) => {
@@ -44,25 +45,33 @@ export function rehypeChangelogSections() {
     if (!file.path?.includes("/content/changelog/")) return
     const children: Node[] = []
     let section: Node | null = null
-    for (const node of tree.children ?? []) {
-      if (node.type === "element" && node.tagName === "h2") {
-        const kind = textOf(node).trim()
-        section = isChangelogKind(kind)
-          ? {
-              type: "element",
-              tagName: "section",
-              properties: { dataKind: kind },
-              children: [],
-            }
-          : null
-        if (section) {
-          children.push(section)
-          continue
-        }
+    const open = (properties: Node["properties"]) => {
+      const next = {
+        type: "element",
+        tagName: "section",
+        properties,
+        children: [] as Node[],
       }
+      children.push(next)
+      return next
+    }
+    for (const node of tree.children ?? []) {
       // An ESM node (the exports that fumadocs-mdx adds) stays at the top level.
-      if (section && node.type !== "mdxjsEsm") section.children?.push(node)
-      else children.push(node)
+      // So does the line break before the first block: it must not open an
+      // empty section.
+      if (node.type === "mdxjsEsm" || (!section && node.type === "text")) {
+        children.push(node)
+        continue
+      }
+      const heading = node.type === "element" && node.tagName === "h2"
+      const kind = heading ? textOf(node).trim() : ""
+      if (isChangelogKind(kind)) {
+        section = open({ dataKind: kind })
+        continue
+      }
+      if (!section || (heading && section.properties?.dataKind))
+        section = open({})
+      section.children?.push(node)
     }
     for (const node of children) {
       if (node.tagName === "section" && node.properties?.dataKind)

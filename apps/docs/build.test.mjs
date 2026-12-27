@@ -14,6 +14,10 @@ test("the production docs expose search results and readable agent guides", asyn
   t.after(() => server.close())
   await once(server, "listening")
   const origin = `http://127.0.0.1:${server.address().port}`
+  // An entry shows its plain text and its kinds, each in its own style.
+  const release = await (await fetch(`${origin}/changelog/2026-12-24`)).text()
+  assert.match(release, /<div class="prose changelog-text"><p>/)
+  assert.match(release, /<section class="changelog-section">/)
   // A visitor can see pages outside the current group before any click.
   for (const [entry, link] of [
     ["/docs/getting-started", "/docs/local-memory/capture"],
