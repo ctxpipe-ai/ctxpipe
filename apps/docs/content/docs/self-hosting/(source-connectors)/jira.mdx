@@ -88,7 +88,8 @@ from:
 - the app that the connection saved. Provisioning saves it before the install;
 - when the connection has no saved app: the app in `JIRA_FORGE_INSTALL_URL`.
 
-ctxpipe binds an install to a Jira setup of the person who installed the app. An
+ctxpipe binds an install to a Jira setup of the person who installed the app, when
+this person is an owner or an admin of the organization. An
 install of the Confluence app never binds to a Jira setup.
 
 ## 3. Finish the connector
@@ -104,8 +105,8 @@ the step **Add to Workspaces**.
 3. Confirm that the Workspace repository has files under `jira/projects/`.
 4. Add a comment to an issue of a selected project. Confirm that the issue file
    changes.
-5. Open a pull request in a linked repository with the issue key in its title.
-   After the next sync, confirm that the graph links it to the issue.
+5. Open a pull request in a linked repository with the issue key in its title,
+   and merge it. After the next sync, confirm that the graph links it to the issue.
 
 ## How access works
 
@@ -115,7 +116,7 @@ the step **Add to Workspaces**.
   expires. The next sync then marks the connection **Needs reconnect**.
 - A Jira site belongs to one connection. A new install for another connection of
   the deployment takes the site over, and the earlier connection shows **Needs
-  reconnect** at once.
+  reconnect** at once. A late call of the earlier installation changes nothing.
 - Atlassian limits the use of the API for each app and hour. The worker waits for
   the time that Atlassian gives, for at most 65 minutes.
 

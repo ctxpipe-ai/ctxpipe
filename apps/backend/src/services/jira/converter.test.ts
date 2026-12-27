@@ -121,6 +121,40 @@ describe("Jira issue file", () => {
     expect(content).not.toContain("@example.com")
   })
 
+  it("removes each address, but keeps a git remote", () => {
+    const { content } = render({
+      reporter: { displayName: "git@example.com" },
+      description: doc(
+        paragraph(
+          text("Mail git@example.com. Clone git@github.com:acme/web.git"),
+        ),
+      ),
+    })
+    expect(content).not.toContain("git@example.com")
+    expect(content).toContain("git@github.com:acme/web.git")
+  })
+
+  it("names an external image by its host, without its URL", () => {
+    const { content } = render({
+      description: doc({
+        type: "mediaSingle",
+        content: [
+          {
+            type: "media",
+            attrs: {
+              type: "external",
+              alt: "Chart",
+              url: "https://cdn.example.com/chart.png?X-Amz-Signature=abc",
+            },
+          },
+        ],
+      }),
+    })
+    expect(content).toContain("image: Chart, on cdn.example.com")
+    expect(content).not.toContain("Signature")
+    expect(content).not.toContain("chart.png")
+  })
+
   it("shows a custom field only when the source names it", () => {
     const overrides = { customfield_10031: { value: "High" } }
     expect(render(overrides).content).not.toContain("Severity")

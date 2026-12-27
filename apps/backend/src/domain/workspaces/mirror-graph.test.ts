@@ -547,6 +547,38 @@ describe("Jira mirror units", () => {
   })
 })
 
+describe("Linear and Jira issues with one key", () => {
+  const linear = (identifier: string) => ({
+    path: `linear/issues/a--${identifier.toLowerCase()}.md`,
+    content: `---\nidentifier: ${identifier}\ntitle: A\nurl: https://linear.app/acme/issue/${identifier}/a\n---\n\nText\n`,
+  })
+  const jira = jiraIssueFile({
+    siteUrl: "https://acme.atlassian.net",
+    issue: jiraIssue({ parent: null, issuelinks: [] }, { key: "ENG-12" }),
+    fields: { sprintId: null, names: new Map() },
+    customFields: [],
+    copied: new Set(),
+  })
+  const targets = (body: string, ...files: (typeof jira)[]) => {
+    const from = shopIssue({ title: "A change", body })
+    return hydrate([from, ...files])
+      .edges.filter((edge) => edge.from === from.path)
+      .map((edge) => edge.to)
+      .sort()
+  }
+
+  it("a URL links to its own tracker only, and a key alone to both", () => {
+    const own = linear("ENG-12")
+    const url = "https://linear.app/acme/issue/ENG-12/a"
+    expect(targets(`See ${url}`, own, jira)).toEqual([own.path])
+    expect(targets("See ENG-12", own, jira)).toEqual(
+      [jira.path, own.path].sort(),
+    )
+    // The Workspace mirrors the Linear workspace, but not this issue.
+    expect(targets(`See ${url}`, linear("OPS-1"), jira)).toEqual([])
+  })
+})
+
 describe("Plain mirror units", () => {
   const article = plainArticleFile({
     helpCenterId: "hc_1",

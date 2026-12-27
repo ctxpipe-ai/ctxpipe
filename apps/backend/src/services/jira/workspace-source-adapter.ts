@@ -14,6 +14,7 @@ import {
   jiraApiAccess,
   markJiraConnectionRevoked,
 } from "../../models/jira-connector.js"
+import { getLogger } from "../../observability/logger.js"
 import {
   connectorAssetCommitFile,
   consumeConnectorAssetBytePool,
@@ -102,6 +103,9 @@ function projectProblem(
     : null
 }
 
+/** An issue file with the list of custom fields that it shows. */
+type IssueVariant = { list: string; file: GitFileChange }
+
 /** One sync of a connection: what the reads and the files of it share. */
 type JiraSync = {
   api: JiraApi
@@ -129,9 +133,14 @@ const listKey = (customFields: readonly string[] | undefined) =>
 async function renderIssues(
   sync: JiraSync,
   issues: readonly JiraIssue[],
-): Promise<{ files: GitFileChange[]; preserve: string[] }> {
+): Promise<{
+  files: GitFileChange[]
+  preserve: string[]
+  variants: IssueVariant[]
+}> {
   const files: GitFileChange[] = []
   const preserve: string[] = []
+  const variants: IssueVariant[] = []
   for (const issue of issues) {
     const budget = createConnectorAssetBudget()
     const copied = new Set<string>()
@@ -157,8 +166,8 @@ async function renderIssues(
         copied.add(attachment.id)
         assets.push(connectorAssetCommitFile(path, download.bytes))
       } else if (sync.existing.has(path)) {
-        // One Workspace has a copy, and this read failed: the copy stays.
-        copied.add(attachment.id)
+        // One Workspace has a copy, and this read failed. The copy stays, but the
+        // others have none, so the shared issue file does not link to it now.
         preserve.push(path)
       }
     }
@@ -172,14 +181,20 @@ async function renderIssues(
         copied,
       })
       if (index === 0) files.push(file)
-      if (lists.length > 1) {
-        const key = listKey(customFields)
-        sync.variants.set(key, [...(sync.variants.get(key) ?? []), file])
-      }
+      if (lists.length > 1) variants.push({ list: listKey(customFields), file })
     }
     files.push(...assets)
   }
-  return { files, preserve }
+  return { files, preserve, variants }
+}
+
+/** Keep the variants of a read that is complete. */
+function addVariants(sync: JiraSync, variants: readonly IssueVariant[]) {
+  for (const { list, file } of variants) {
+    const files = sync.variants.get(list)
+    if (files) files.push(file)
+    else sync.variants.set(list, [file])
+  }
 }
 
 /** Give each scope the issue files with its own custom fields. */
@@ -214,28 +229,26 @@ async function syncChangedIssues(
   projects: ReadonlySet<string>,
   customFields: readonly string[],
 ): Promise<{ files: GitFileChange[]; deletePaths: string[] }> {
-  const issues = event.issues.length
-    ? await getJiraIssues({
-        api: sync.api,
-        idsOrKeys: event.issues.map((issue) => issue.id),
-        fields: sync.fields,
-        customFields,
-      })
-    : []
-  const read = await renderIssues(
-    sync,
-    issues.filter((issue) => projects.has(issue.fields.project.key)),
-  )
-  const keep = new Set([
-    ...read.files.map((file) => file.path),
-    ...read.preserve,
-  ])
+  const files: GitFileChange[] = []
+  const keep = new Set<string>()
+  const keys = new Set(event.keys)
+  for await (const issues of getJiraIssues({
+    api: sync.api,
+    issueIds: event.issueIds,
+    fields: sync.fields,
+    customFields,
+  })) {
+    const read = await renderIssues(
+      sync,
+      issues.filter((issue) => projects.has(issue.fields.project.key)),
+    )
+    files.push(...read.files)
+    addVariants(sync, read.variants)
+    for (const path of read.preserve) keep.add(path)
+    for (const issue of issues) keys.add(issue.key)
+  }
+  for (const file of files) keep.add(file.path)
   // An issue that Jira does not give any more is gone, moved, or restricted.
-  const keys = new Set([
-    ...event.removedKeys,
-    ...event.issues.flatMap((issue) => issue.key ?? []),
-    ...issues.map((issue) => issue.key),
-  ])
   const owned = [...keys].map((key) => {
     const project = jiraProjectOfKey(key)
     return {
@@ -243,13 +256,14 @@ async function syncChangedIssues(
       assets: jiraIssueAssetPrefix(project, key),
     }
   })
-  const files = new Set(owned.map((item) => item.file))
+  const issueFiles = new Set(owned.map((item) => item.file))
   return {
-    files: read.files,
+    files,
     deletePaths: [...sync.existing.keys()].filter(
       (path) =>
         !keep.has(path) &&
-        (files.has(path) || owned.some((item) => path.startsWith(item.assets))),
+        (issueFiles.has(path) ||
+          owned.some((item) => path.startsWith(item.assets))),
     ),
   }
 }
@@ -344,8 +358,11 @@ export const jiraSourceAdapter: SourceAdapter<JiraSourceScope> = {
         const problem = projectProblem(projectKey, project)
         if (problem || project === "not_found")
           return { missing: problem ?? "" }
-        const files = [jiraProjectFile(sync.siteUrl, project)]
+        const files: GitFileChange[] = []
         const preserve: string[] = []
+        const variants: IssueVariant[] = []
+        let textBytes = 0
+        let cutAfter: string | null = null
         for await (const issues of listJiraProjectIssues({
           api,
           projectId: project.id,
@@ -355,7 +372,25 @@ export const jiraSourceAdapter: SourceAdapter<JiraSourceScope> = {
           const read = await renderIssues(sync, issues)
           files.push(...read.files)
           preserve.push(...read.preserve)
+          variants.push(...read.variants)
+          for (const file of read.files)
+            if (file.encoding !== "base64")
+              textBytes += Buffer.byteLength(file.content)
+          const oldest = issues.at(-1)
+          // One sync keeps 64 MiB of issue text of a project, the newest issues
+          // first. The project file tells where the mirror stops.
+          if (oldest && textBytes > 64 * 1024 * 1024) {
+            cutAfter = oldest.key
+            getLogger().warn("jira_project_text_limit", {
+              connectionId,
+              projectKey,
+              textBytes,
+            })
+            break
+          }
         }
+        addVariants(sync, variants)
+        files.push(jiraProjectFile(sync.siteUrl, project, cutAfter))
         return { files, preserve }
       },
       isRevoked: (error) => error instanceof JiraUnauthorizedError,

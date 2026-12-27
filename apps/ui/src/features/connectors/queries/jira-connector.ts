@@ -15,21 +15,15 @@ export const jiraConnectorKeys = {
 }
 
 /**
- * The connection that the next Jira install can bind: the draft of this user,
- * or `connectionId` for a reconnect.
+ * Give the Jira draft of this user. With `connectionId`, the user opens the
+ * install for that connection now, for a setup or for a reconnect.
  */
-export async function openJiraSetup(
-  orgSlug: string,
-  options: { installOpened?: boolean; connectionId?: string } = {},
-) {
+export async function openJiraSetup(orgSlug: string, connectionId?: string) {
   const res = await client[
     ":orgSlug"
   ].api.v1.connectors.jira.installation.$post({
     param: { orgSlug },
-    query: {
-      ...(options.installOpened ? { installOpened: "true" as const } : {}),
-      ...(options.connectionId ? { connectionId: options.connectionId } : {}),
-    },
+    query: connectionId ? { connectionId } : {},
   })
   return readApiJson(res, { message: "Failed to start the Jira setup" })
 }

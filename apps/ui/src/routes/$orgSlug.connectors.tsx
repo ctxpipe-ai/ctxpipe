@@ -351,7 +351,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 <JiraConnectionCard
                   key={row.id}
                   orgSlug={orgSlug}
-                  connectionId={row.id}
+                  connection={row}
                   marked={marked}
                   onOpenSetup={() =>
                     openSetup({ type: "jira", connectionId: row.id })

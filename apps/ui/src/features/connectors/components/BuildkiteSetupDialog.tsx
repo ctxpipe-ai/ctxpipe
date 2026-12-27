@@ -31,6 +31,7 @@ import { BuildkiteMark } from "./BuildkiteMark"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 import { SetupInstructions } from "./SetupInstructions"
+import { SetupLoadError } from "./SetupLoadError"
 
 type BuildkiteSetupDialogProps = {
   orgSlug: string
@@ -82,18 +83,10 @@ export function BuildkiteSetupDialog({
     }
     if (connectionId && (statusQuery.isError || !status)) {
       return (
-        <div className="space-y-related">
-          <InlineAlert variant="error">
-            Could not load the Buildkite connector.
-          </InlineAlert>
-          <Button
-            variant="secondary"
-            className="rounded-md"
-            onPress={() => void statusQuery.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
+        <SetupLoadError
+          message="Could not load the Buildkite connector."
+          onRetry={() => void statusQuery.refetch()}
+        />
       )
     }
     if (step === "connect") {

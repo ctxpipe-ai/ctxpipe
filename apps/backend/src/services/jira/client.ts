@@ -44,8 +44,6 @@ const JIRA_MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 /** Issues in one page of a search, and in one bulk fetch with comments. */
 const JIRA_ISSUE_PAGE_SIZE = 100
-/** The most issues of one project that a source keeps: the newest ones. */
-export const JIRA_MAX_ISSUES_PER_PROJECT = 10_000
 
 function retryDelayMs(response: Response, attempt: number): number {
   const seconds = Number(response.headers.get("retry-after"))
@@ -78,7 +76,7 @@ async function jiraRequest(
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(Math.min(60_000, maxWaitMs)),
     })
     if (response.status === 401) {
       if (!reloaded && (await api.reloadToken())) {
@@ -134,7 +132,11 @@ const issueSchema = z.object({
   key: z.string(),
   fields: z
     .object({
-      project: z.object({ id: z.string(), key: z.string() }),
+      project: z.object({
+        id: z.string(),
+        key: z.string(),
+        projectTypeKey: z.string().nullish(),
+      }),
       summary: z.string().nullish(),
       description: z.unknown().optional(),
       issuetype: named,
@@ -251,8 +253,9 @@ const projectSchema = z.object({
 export type JiraProject = z.infer<typeof projectSchema>
 
 /** A service project holds requests of customers, so no source selects it. */
-export const isJiraServiceProject = (project: JiraProject) =>
-  project.projectTypeKey === "service_desk"
+export const isJiraServiceProject = (
+  project: Pick<JiraProject, "projectTypeKey">,
+) => project.projectTypeKey === "service_desk"
 
 /**
  * One project with its lead. Jira also finds a project by a key that it had
@@ -275,7 +278,7 @@ export async function listJiraProjects(
   api: JiraApi,
 ): Promise<Array<{ key: string; name: string }>> {
   const projects: JiraProject[] = []
-  for (let page = 0; page < 50; page += 1) {
+  for (;;) {
     const { values, isLast } = await readJson(
       await jiraRequest(
         api,
@@ -307,12 +310,12 @@ const isCut = (issue: JiraIssue) => {
 
 async function bulkFetch(
   api: JiraApi,
-  issueIdsOrKeys: readonly string[],
+  issueIds: readonly string[],
   fields: readonly string[],
 ): Promise<JiraIssue[]> {
   const { issues } = await readJson(
     await jiraRequest(api, "/rest/api/3/issue/bulkfetch", {
-      issueIdsOrKeys,
+      issueIdsOrKeys: issueIds,
       fields,
     }),
     z.object({ issues: z.array(issueSchema).default([]) }),
@@ -327,7 +330,7 @@ async function listComments(
   issueId: string,
 ): Promise<JiraComment[]> {
   const comments: JiraComment[] = []
-  for (let page = 0; page < 50; page += 1) {
+  for (;;) {
     const next = await readJson(
       await jiraRequest(
         api,
@@ -396,16 +399,12 @@ export async function* listJiraProjectIssues(input: {
   const { api } = input
   const seen = new Set<string>()
   let nextPageToken: string | undefined
-  let count = 0
-  while (count < JIRA_MAX_ISSUES_PER_PROJECT) {
+  for (;;) {
     const page = await readJson(
       await jiraRequest(api, "/rest/api/3/search/jql", {
         jql: `project = ${Number(input.projectId)} ORDER BY created DESC, key DESC`,
         fields: issueFields(input.fields, input.customFields),
-        maxResults: Math.min(
-          JIRA_ISSUE_PAGE_SIZE,
-          JIRA_MAX_ISSUES_PER_PROJECT - count,
-        ),
+        maxResults: JIRA_ISSUE_PAGE_SIZE,
         ...(nextPageToken ? { nextPageToken } : {}),
       }),
       z.object({
@@ -414,7 +413,6 @@ export async function* listJiraProjectIssues(input: {
       }),
       "issue search",
     )
-    count += page.issues.length
     yield await withAllComments(
       api,
       page.issues.filter((issue) => !isRestrictedJiraIssue(issue)),
@@ -429,31 +427,32 @@ export async function* listJiraProjectIssues(input: {
 }
 
 /**
- * Issues by id or key, with their comments. Jira leaves out an issue that is
- * gone or that the app cannot see. Restricted issues are left out too.
+ * Issues by id, one page of 100 at a time, with their comments. Jira leaves out
+ * an issue that is gone or that the app cannot see. Restricted issues and
+ * requests of a service project are left out too.
  */
-export async function getJiraIssues(input: {
+export async function* getJiraIssues(input: {
   api: JiraApi
-  idsOrKeys: readonly string[]
+  issueIds: readonly string[]
   fields: JiraFields
   customFields: readonly string[]
-}): Promise<JiraIssue[]> {
-  const issues: JiraIssue[] = []
-  for (let at = 0; at < input.idsOrKeys.length; at += JIRA_ISSUE_PAGE_SIZE) {
+}): AsyncGenerator<JiraIssue[]> {
+  for (let at = 0; at < input.issueIds.length; at += JIRA_ISSUE_PAGE_SIZE) {
     const read = await bulkFetch(
       input.api,
-      input.idsOrKeys.slice(at, at + JIRA_ISSUE_PAGE_SIZE),
+      input.issueIds.slice(at, at + JIRA_ISSUE_PAGE_SIZE),
       issueFields(input.fields, input.customFields),
     )
-    issues.push(
-      ...(await withAllComments(
-        input.api,
-        read.filter((issue) => !isRestrictedJiraIssue(issue)),
-        "bulk",
-      )),
+    yield await withAllComments(
+      input.api,
+      read.filter(
+        (issue) =>
+          !isRestrictedJiraIssue(issue) &&
+          !isJiraServiceProject(issue.fields.project),
+      ),
+      "bulk",
     )
   }
-  return issues
 }
 
 /**

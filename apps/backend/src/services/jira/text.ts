@@ -1,11 +1,11 @@
 /**
  * An email address. People write addresses into issues, and Jira shows an
- * address as the name of a person with no public name. A git remote
- * (`git@github.com:…`) is not a person. The local part has a bounded length,
+ * address as the name of a person with no public name. A git remote with a path
+ * (`git@github.com:acme/web`) is not a person. The local part has a bounded length,
  * so the match is linear.
  */
 const EMAIL =
-  /(?<![\p{L}\p{N}._%+-])(?!git@)[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63})+/gu
+  /(?<![\p{L}\p{N}._%+-])(?!git@[\p{L}\p{N}.-]+[:/][^\s:/])[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63})+/gu
 
 /** Text with no control or format character, and with no email address. */
 export function cleanJiraText(value: string): string {

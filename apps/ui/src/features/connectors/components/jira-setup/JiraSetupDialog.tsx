@@ -5,8 +5,6 @@ import { IconBrandJira } from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
-import { Button } from "@/components/ui/Button"
-import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
@@ -34,6 +32,7 @@ import { RegisterAtlassianOauthStep } from "../confluence-setup/steps/RegisterAt
 import { WaitForInstallStep } from "../confluence-setup/steps/WaitForInstallStep"
 import { ConnectorSetupFrame } from "../ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "../ConnectorSetupStepper"
+import { SetupLoadError } from "../SetupLoadError"
 import { JiraInstallStep } from "./JiraInstallStep"
 
 type JiraSetupDialogProps = {
@@ -82,6 +81,11 @@ export function JiraSetupDialog({
       const next = await fetchJiraConnectorStatus(orgSlug, connectionId)
       if (previous?.status === "pending" && next.status === "installed")
         HyperDX.addAction("connector_connect", { connector: "jira" })
+      // The card shows the state of the list.
+      if (previous && previous.status !== next.status)
+        void queryClient.invalidateQueries({
+          queryKey: orgConnectionsKeys.list(orgSlug),
+        })
       return next
     },
     enabled,
@@ -138,21 +142,13 @@ export function JiraSetupDialog({
     if (!connectionId) return null
     if (failed)
       return (
-        <div className="space-y-related">
-          <InlineAlert variant="error">
-            Could not load the Jira connector.
-          </InlineAlert>
-          <Button
-            variant="secondary"
-            className="rounded-md"
-            onPress={() => {
-              void statusQuery.refetch()
-              void oauthQuery.refetch()
-            }}
-          >
-            Retry
-          </Button>
-        </div>
+        <SetupLoadError
+          message="Could not load the Jira connector."
+          onRetry={() => {
+            void statusQuery.refetch()
+            void oauthQuery.refetch()
+          }}
+        />
       )
     if (!status || !oauth)
       return <InlineLoader label="Loading the Jira connector" />

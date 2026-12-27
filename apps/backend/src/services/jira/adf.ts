@@ -88,9 +88,12 @@ function textNode(node: AdfNode): string {
 
 function mediaText(node: AdfNode, context: Context): string {
   const alt = attr(node, "alt")
+  // The URL of an external image can be signed or expire, so it stays out of
+  // git (ADR-028). The host tells where the image is.
   const url =
     attr(node, "type") === "external" ? jiraLinkUrl(node.attrs?.url) : null
-  if (url) return `[${jiraInline(alt || "image")}](${url})`
+  if (url)
+    return `\\[image${alt ? `: ${jiraInline(alt)}` : ""}, on ${jiraInline(new URL(url).hostname)}\\]`
   return (
     (alt && context.attachment(alt)) ||
     `\\[file${alt ? `: ${jiraInline(alt)}` : ""}, see the attachments\\]`

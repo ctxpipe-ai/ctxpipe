@@ -156,7 +156,9 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
   const linearWorkspace = linearWorkspaceOfUrl(url)
   if (linearWorkspace && sites.linearWorkspaces.has(linearWorkspace)) {
     const issue = parseLinearIssueUrl(url)
-    if (issue) keys.push(issueDedupKey(issue))
+    // The URL names Linear, so its key is not the key of a bare identifier,
+    // which a Jira issue can have too.
+    if (issue) keys.push(`${issueDedupKey(issue)}@${linearWorkspace}`)
     const entity = parseLinearEntityUrl(url)
     if (entity) keys.push(entity)
   }

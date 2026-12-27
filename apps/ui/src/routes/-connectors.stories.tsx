@@ -936,7 +936,7 @@ export const JiraFromCatalog = meta.story({
                     id: "conn_jira_1",
                     type: "jira",
                     displayName: "Jira",
-                    status: "pending_setup",
+                    status: "setup_pending",
                     createdAt: "2026-01-01T00:00:00.000Z",
                     updatedAt: "2026-01-01T00:00:00.000Z",
                   },

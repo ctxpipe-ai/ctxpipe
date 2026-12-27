@@ -12,7 +12,7 @@ import {
   deleteJiraConnection,
   getJiraConnection,
   hasPendingJiraSetupElsewhere,
-  openJiraReconnect,
+  openJiraInstall,
   openJiraSetup,
   patchJiraConnection,
 } from "../../models/jira-connector.js"
@@ -41,9 +41,10 @@ const setupRoute = createRoute({
   path: "/installation",
   request: {
     query: z.object({
-      /** "true" when the user opens the Forge install from the setup. */
-      installOpened: z.enum(["true"]).optional(),
-      /** Set to install again for this connection (a reconnect). */
+      /**
+       * The connection for which the user opens the Forge install now: a setup
+       * or a reconnect. Without it, the route gives the draft of the user.
+       */
       connectionId: z.string().min(1).optional(),
     }),
   },
@@ -182,21 +183,16 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
     const orgId = c.get("orgId")
     const user = c.get("user")
     if (!orgId || !user) return c.json({ error: "Unauthorized" }, 401)
-    const { connectionId, installOpened } = c.req.valid("query")
+    const { connectionId } = c.req.valid("query")
     const current = connectionId
       ? await getJiraConnection(orgId, connectionId)
       : undefined
     if (connectionId && !current)
       return c.json({ error: UNKNOWN_CONNECTION }, 404)
-    if (current && current.status !== "pending") {
-      await openJiraReconnect({
-        orgId,
-        userId: user.id,
-        connectionId: current.id,
-      })
-      return c.json({ id: current.id }, 200)
-    }
-    if (await hasPendingJiraSetupElsewhere({ userId: user.id, orgId }))
+    if (
+      (!current || current.status === "pending") &&
+      (await hasPendingJiraSetupElsewhere({ userId: user.id, orgId }))
+    )
       return c.json(
         {
           error:
@@ -204,11 +200,14 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
         },
         409,
       )
-    const connection = await openJiraSetup({
-      orgId,
-      userId: user.id,
-      installOpened: installOpened === "true",
-    })
+    const connection = current
+      ? await openJiraInstall({
+          orgId,
+          userId: user.id,
+          connectionId: current.id,
+        })
+      : await openJiraSetup({ orgId, userId: user.id })
+    if (!connection) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     return c.json({ id: connection.id }, 200)
   })
   .openapi(cancelRoute, async (c) => {
@@ -265,13 +264,7 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
         listJiraProjects(access.api),
         listJiraCustomFields(access.api),
       ])
-      return c.json(
-        {
-          projects: projects.map(({ key, name }) => ({ key, name })),
-          customFields,
-        },
-        200,
-      )
+      return c.json({ projects, customFields }, 200)
     } catch (caught) {
       if (!(caught instanceof JiraUnauthorizedError)) throw caught
       await access.markRevoked()

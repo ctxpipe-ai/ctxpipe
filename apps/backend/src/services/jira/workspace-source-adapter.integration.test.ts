@@ -49,6 +49,7 @@ const site = {
   token: "token-1",
   /** Answers one search with this status, then works again. */
   failSearch: 0,
+  failAttachments: false,
   reads: [] as string[],
 }
 function reset() {
@@ -59,6 +60,7 @@ function reset() {
   site.issues = [issue("ENG-1"), issue("ENG-2"), issue("OPS-1")]
   site.token = "token-1"
   site.failSearch = 0
+  site.failAttachments = false
   site.reads = []
 }
 function issue(key: string, fields: Record<string, unknown> = {}): Issue {
@@ -119,7 +121,9 @@ useMswServer(
         })
       }
       if (path.startsWith("/attachment/content/"))
-        return HttpResponse.text("log")
+        return site.failAttachments
+          ? new HttpResponse(null, { status: 404 })
+          : HttpResponse.text("log")
       if (path === "/issue/bulkfetch")
         return HttpResponse.json({
           issues: site.issues.filter((i) =>
@@ -268,6 +272,58 @@ describe("Jira full sync (Postgres + msw)", () => {
     expect(both.paths).toContain("jira/projects/OPS/project.md")
   })
 
+  it("writes no part of a project whose read fails, for each list of custom fields", async () => {
+    const connection = await addConnection()
+    const plain = await addSource(connection, "jira-part-plain", {
+      projects: ["ENG"],
+    })
+    const custom = await addSource(connection, "jira-part-custom", {
+      projects: ["ENG"],
+      customFields: ["customfield_10031"],
+    })
+    site.issues = Array.from({ length: 150 }, (_, index) =>
+      issue(`ENG-${index + 1}`),
+    )
+    site.failSearch = 100
+    expect((await sync(connection, plain)).paths).toEqual([])
+    expect((await sync(connection, custom)).paths).toEqual([])
+    site.failSearch = 0
+    expect((await sync(connection, custom)).paths).toHaveLength(151)
+  })
+
+  it("keeps the newest issues when the text of a project is over the limit, and says so", async () => {
+    // Jira gives the newest issue first. Each one has 100,000 characters.
+    const summary = "Large"
+    const body = {
+      type: "doc",
+      version: 1,
+      content: [
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "word ".repeat(20_000) }],
+        },
+      ],
+    }
+    site.issues = Array.from({ length: 900 }, (_, index) =>
+      issue(`ENG-${900 - index}`, { summary, description: body }),
+    )
+    const connection = await addConnection()
+    const workspace = await addSource(connection, "jira-over-limit", {
+      projects: ["ENG"],
+    })
+    const { files, paths } = await sync(connection, workspace)
+    expect(paths).toContain(file("ENG-900"))
+    expect(paths).not.toContain(file("ENG-1"))
+    const oldest = Math.min(
+      ...paths
+        .flatMap((path) => /ENG-(\d+)\.md$/.exec(path)?.[1] ?? [])
+        .map(Number),
+    )
+    expect(files.get("jira/projects/ENG/project.md")).toContain(
+      `back to ENG-${oldest}.`,
+    )
+  })
+
   it("syncs an empty project", async () => {
     site.issues = []
     const connection = await addConnection()
@@ -332,6 +388,37 @@ describe("Jira full sync (Postgres + msw)", () => {
     expect((await sync(connection, workspace)).paths).not.toContain(path)
   })
 
+  it("does not link an attachment in a Workspace that has no copy of it", async () => {
+    site.issues = [
+      issue("ENG-1", {
+        attachment: [{ id: "501", filename: "app.log", size: 3 }],
+      }),
+    ]
+    const connection = await addConnection()
+    const first = await addSource(connection, "jira-asset-first", {
+      projects: ["ENG"],
+    })
+    const path = "jira/projects/ENG/issues/ENG-1/assets/501--app.log"
+    expect((await sync(connection, first)).paths).toContain(path)
+
+    const second = await addSource(connection, "jira-asset-second", {
+      projects: ["ENG"],
+    })
+    site.failAttachments = true
+    const without = await sync(connection, second)
+    expect(without.paths).not.toContain(path)
+    expect(without.files.get(file("ENG-1"))).toContain(
+      "app.log (not copied, open the issue in Jira)",
+    )
+    // The first Workspace keeps its copy.
+    expect((await sync(connection, first)).paths).toContain(path)
+
+    site.failAttachments = false
+    const { files, paths } = await sync(connection, second)
+    expect(paths).toContain(path)
+    expect(files.get(file("ENG-1"))).toContain("](ENG-1/assets/501--app.log)")
+  })
+
   it("keeps the files of a renamed project, and tells the new key", async () => {
     const connection = await addConnection()
     const workspace = await addSource(connection, "jira-renamed", {
@@ -380,6 +467,28 @@ describe("Jira webhook sync (Postgres + msw)", () => {
       "/issue/bulkfetch",
       "/serverInfo",
     ])
+  })
+
+  it("writes nothing of a project that became a service project", async () => {
+    const { connection, workspace } = await synced("jira-ev-service")
+    site.reads = []
+    site.issues = [
+      issue("ENG-3", {
+        project: { id: "10000", key: "ENG", projectTypeKey: "service_desk" },
+        summary: "A request of a customer",
+        attachment: [{ id: "502", filename: "request.log" }],
+      }),
+    ]
+    const { write, paths } = await sync(
+      connection,
+      workspace,
+      event("avi:jira:created:issue", { issue: { id: "10003", key: "ENG-3" } }),
+    )
+    expect(write?.files ?? []).toEqual([])
+    expect(paths).not.toContain(file("ENG-3"))
+    expect(
+      site.reads.filter((read) => read.startsWith("/attachment/")),
+    ).toEqual([])
   })
 
   it("deletes a deleted issue with its attachments", async () => {

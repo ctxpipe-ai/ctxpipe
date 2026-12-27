@@ -117,7 +117,6 @@ describe("Jira connector routes (Postgres + msw)", () => {
   const install = (id: string, token = "token-1") =>
     patchJiraConnection(seed.orgId, id, {
       status: "installed",
-      cloudId: "cloud-1",
       apiBaseUrl: "https://api.atlassian.com/ex/jira/cloud-1",
       appSystemTokenEnc: encryptConnectionSecret(token, env),
     })
@@ -170,7 +169,8 @@ describe("Jira connector routes (Postgres + msw)", () => {
     expect(await getJiraConnection(seed.orgId, id)).toBeUndefined()
 
     // An install event can come after the user opened the install.
-    const opened = await setup("?installOpened=true")
+    const opened = await setup()
+    expect(await setup(`?connectionId=${opened}`)).toBe(opened)
     expect(
       (
         await request(`/connectors/jira/installation?connectionId=${opened}`, {
@@ -181,8 +181,29 @@ describe("Jira connector routes (Postgres + msw)", () => {
     await removeAll()
   })
 
+  it("gives the setup of another admin to the user who opens its install", async () => {
+    const id = await setup()
+    await patchJiraConnection(seed.orgId, id, {
+      installedByUserId: "user_of_another_admin",
+    })
+    expect(await setup(`?connectionId=${id}`)).toBe(id)
+    const row = await read(id)
+    expect(row.installedByUserId).toBe(seed.userId)
+    expect(row.installOpenedAt).toBeTruthy()
+    // No second draft: the install event can bind only this one.
+    expect(await setup()).toBe(id)
+    expect(
+      (
+        await request("/connectors/jira/installation?connectionId=con_none", {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(404)
+    await removeAll()
+  })
+
   it("refuses a second setup in another organization", async () => {
-    await setup("?installOpened=true")
+    await setup(`?connectionId=${await setup()}`)
     await getSystemDb()
       .insert(members)
       .values({

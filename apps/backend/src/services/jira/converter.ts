@@ -8,7 +8,6 @@ import {
   type JiraComment,
   type JiraFields,
   type JiraIssue,
-  JIRA_MAX_ISSUES_PER_PROJECT,
   type JiraProject,
 } from "./client.js"
 import { jiraInline, jiraLine } from "./text.js"
@@ -122,9 +121,11 @@ function issueLinks(issue: JiraIssue): Array<{ type: string; key: string }> {
   )
 }
 
+/** `cutAfter` is the oldest issue in the mirror, when older ones do not fit. */
 export function jiraProjectFile(
   siteUrl: string,
   project: JiraProject,
+  cutAfter: string | null = null,
 ): GitFileChange {
   const name = jiraLine(project.name, 200)
   const lead = personName(project.lead)
@@ -138,13 +139,13 @@ export function jiraProjectFile(
       title: name,
       url,
       lead,
-    })}---\n\n# ${jiraInline(name)}\n\nJira project [${project.key}](${url})${lead ? `, led by ${jiraInline(lead)}` : ""}. ctxpipe keeps its ${JIRA_MAX_ISSUES_PER_PROJECT.toLocaleString("en-US")} newest issues.\n`,
+    })}---\n\n# ${jiraInline(name)}\n\nJira project [${project.key}](${url})${lead ? `, led by ${jiraInline(lead)}` : ""}.${cutAfter ? ` The issues of this project are more text than ctxpipe mirrors. The folder has the newest issues, back to ${cutAfter}. Read older issues in Jira.` : ""}\n`,
   }
 }
 
 /**
- * One issue as Markdown. `assets` gives the path of each attachment that is
- * in the repository; the others stay a name.
+ * One issue as Markdown. An attachment in `copied` is a link to its file in the
+ * repository; the others stay a name.
  */
 export function jiraIssueFile(input: {
   siteUrl: string

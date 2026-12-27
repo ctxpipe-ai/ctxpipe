@@ -2,7 +2,6 @@ import { HttpResponse, http } from "msw"
 import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
 import { signedInHandlers } from "@/mocks/handlers"
-import { jiraStatusHandler, jiraStoryStatus } from "@/mocks/jira-handlers"
 import {
   activeMemberRoleHandler,
   connectionUsageHandler,
@@ -21,7 +20,15 @@ const deleted = fn()
 const meta = preview.meta({
   title: "Components/Connections/JiraCard",
   component: JiraConnectionCard,
-  args: { orgSlug, connectionId, onOpenSetup: fn() },
+  args: {
+    orgSlug,
+    connection: {
+      id: connectionId,
+      status: "connected",
+      displayName: "acme.atlassian.net",
+    },
+    onOpenSetup: fn(),
+  },
   decorators: [
     (Story) => (
       <div className="max-w-xl p-6">
@@ -52,9 +59,6 @@ const meta = preview.meta({
  * connected and used in one Workspace, and the details end with Manage.
  */
 export const Connected = meta.story({
-  beforeEach: ({ msw }) => {
-    msw.use(jiraStatusHandler(() => jiraStoryStatus()))
-  },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(await canvas.findByText("Connected")).toBeInTheDocument()
@@ -70,13 +74,15 @@ export const Connected = meta.story({
  * not installed yet, so the card offers to continue.
  */
 export const SetupNotFinished = meta.story({
+  args: {
+    connection: {
+      id: connectionId,
+      status: "setup_pending",
+      displayName: null,
+    },
+  },
   beforeEach: ({ msw }) => {
-    msw.use(
-      jiraStatusHandler(() =>
-        jiraStoryStatus({ status: "pending", siteHost: null }),
-      ),
-      connectionUsageHandler([]),
-    )
+    msw.use(connectionUsageHandler([]))
   },
   play: async ({ canvasElement }) => {
     await expect(
@@ -90,8 +96,12 @@ export const SetupNotFinished = meta.story({
  * on the site, so the card shows Needs reconnect and tells what to do.
  */
 export const NeedsReconnect = meta.story({
-  beforeEach: ({ msw }) => {
-    msw.use(jiraStatusHandler(() => jiraStoryStatus({ status: "revoked" })))
+  args: {
+    connection: {
+      id: connectionId,
+      status: "needs_reconnect",
+      displayName: "acme.atlassian.net",
+    },
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement)
@@ -109,15 +119,48 @@ export const NeedsReconnect = meta.story({
   },
 })
 
+async function openRemove(canvasElement: HTMLElement) {
+  const canvas = within(canvasElement)
+  await canvas.findByText("Connected")
+  await userEvent.click(
+    canvas.getByRole("button", { name: "Jira connector actions" }),
+  )
+  const body = within(canvasElement.ownerDocument.body)
+  await userEvent.click(
+    await body.findByRole("menuitem", { name: "Remove connector" }),
+  )
+  const dialog = within(await body.findByRole("alertdialog"))
+  await waitFor(() =>
+    expect(
+      dialog.getByText(/uninstall it in the Jira admin settings/),
+    ).toBeVisible(),
+  )
+  return dialog
+}
+
 /**
  * Jira card on the Connectors page: the admin removes the connector, and the
  * dialog tells that the app stays in Jira until an admin uninstalls it there.
  */
+export const ConfirmRemove = meta.story({
+  play: async ({ canvasElement }) => {
+    await openRemove(canvasElement)
+  },
+})
+
+/**
+ * Jira card on the Connectors page after the admin confirmed the removal:
+ * ctxpipe deletes this connection and no other one.
+ */
 export const Remove = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as Connected.",
+    },
+  },
   beforeEach: ({ msw }) => {
     deleted.mockClear()
     msw.use(
-      jiraStatusHandler(() => jiraStoryStatus()),
       http.delete(
         ({ request }) =>
           new URL(request.url).pathname.endsWith("/api/v1/connectors/jira"),
@@ -129,21 +172,7 @@ export const Remove = meta.story({
     )
   },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await canvas.findByText("Connected")
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Jira connector actions" }),
-    )
-    const body = within(canvasElement.ownerDocument.body)
-    await userEvent.click(
-      await body.findByRole("menuitem", { name: "Remove connector" }),
-    )
-    const dialog = within(await body.findByRole("alertdialog"))
-    await waitFor(() =>
-      expect(
-        dialog.getByText(/uninstall it in the Jira admin settings/),
-      ).toBeVisible(),
-    )
+    const dialog = await openRemove(canvasElement)
     await userEvent.click(
       dialog.getByRole("button", { name: "Remove connector" }),
     )

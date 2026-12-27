@@ -2,16 +2,20 @@ import { z } from "zod"
 
 import type { JiraSourceScope } from "../../domain/workspace-sources/providers/jira.js"
 
-/** The changes of one or more Jira events, for the sources sync. */
+/**
+ * The changes of one or more Jira events, for the sources sync. A change with no
+ * issue and no key does not tell which files it touches: read all projects.
+ */
 const jiraSourceEventSchema = z.object({
   /** The projects that the change touches, or "any" when it does not tell. */
   projectKeys: z.union([z.literal("any"), z.array(z.string())]),
-  /** The issues to read again. An attachment event has only the issue id. */
-  issues: z.array(z.object({ id: z.string(), key: z.string().optional() })),
-  /** The keys that an issue no longer has: it is deleted, or it moved. */
-  removedKeys: z.array(z.string()),
-  /** The change does not tell which files it touches: read all projects. */
-  full: z.boolean(),
+  /** The issues to read again. */
+  issueIds: z.array(z.string()),
+  /**
+   * Each key that the changed issues have or had. The file of a key goes away
+   * when the read does not give an issue with this key.
+   */
+  keys: z.array(z.string()),
 })
 export type JiraSourceEvent = z.infer<typeof jiraSourceEventSchema>
 
@@ -57,16 +61,10 @@ export function jiraSourceEventFromPayload(
   eventType: string,
   payload: unknown,
 ): JiraSourceEvent | null {
-  const full: JiraSourceEvent = {
-    projectKeys: "any",
-    issues: [],
-    removedKeys: [],
-    full: true,
-  }
-  const byId = (...ids: string[]): JiraSourceEvent => ({
+  const full: JiraSourceEvent = { projectKeys: "any", issueIds: [], keys: [] }
+  const byId = (...issueIds: string[]): JiraSourceEvent => ({
     ...full,
-    issues: ids.map((id) => ({ id })),
-    full: false,
+    issueIds,
   })
   switch (eventType) {
     case "avi:jira:created:issue":
@@ -77,19 +75,17 @@ export function jiraSourceEventFromPayload(
       const parsed = issuePayload.safeParse(payload)
       if (!parsed.success) return full
       const { issue, changelog, jiraEventTypeName } = parsed.data
-      const projectKeys = [jiraProjectOfKey(issue.key)]
-      if (eventType === "avi:jira:deleted:issue")
-        return {
-          projectKeys,
-          issues: [],
-          removedKeys: [issue.key],
-          full: false,
-        }
+      const change = (...keys: string[]): JiraSourceEvent => ({
+        projectKeys: [...new Set(keys.map(jiraProjectOfKey))],
+        issueIds: eventType === "avi:jira:deleted:issue" ? [] : [issue.id],
+        keys,
+      })
+      if (eventType === "avi:jira:deleted:issue") return change(issue.key)
       const items = changelog?.items ?? []
       const changed = (field: string) =>
         items.find((item) => item.field.toLowerCase() === field)
       if (jiraEventTypeName !== "issue_moved" && !changed("project"))
-        return { projectKeys, issues: [issue], removedKeys: [], full: false }
+        return change(issue.key)
       // A move gives the issue a new key. The old key names the old file.
       const old = [changed("key")?.fromString, changed("key")?.from].flatMap(
         (value) => {
@@ -97,14 +93,7 @@ export function jiraSourceEventFromPayload(
           return key.success ? [key.data] : []
         },
       )[0]
-      return old
-        ? {
-            projectKeys: [...new Set([...projectKeys, jiraProjectOfKey(old)])],
-            issues: [issue],
-            removedKeys: [old],
-            full: false,
-          }
-        : full
+      return old ? change(issue.key, old) : full
     }
     case "avi:jira:created:attachment":
     case "avi:jira:deleted:attachment": {
@@ -128,7 +117,9 @@ export function parseJiraSourceEvent(
   event: unknown,
 ): JiraSourceEvent | undefined {
   const parsed = jiraSourceEventSchema.safeParse(event)
-  return parsed.success && !parsed.data.full ? parsed.data : undefined
+  if (!parsed.success) return undefined
+  const { issueIds, keys } = parsed.data
+  return issueIds.length || keys.length ? parsed.data : undefined
 }
 
 /** Whether an event can touch a file of a source. */
@@ -143,10 +134,7 @@ export function jiraEventMatches(
   )
 }
 
-/**
- * Join the events of one window. Each issue is read one time, as it is now.
- * `undefined` gives a full sync.
- */
+/** Join the events of one window. `undefined` gives a full sync. */
 export function mergeJiraSourceEvents(
   events: readonly unknown[],
 ): JiraSourceEvent | undefined {
@@ -156,38 +144,13 @@ export function mergeJiraSourceEvents(
     if (!change) return undefined
     parsed.push(change)
   }
-  const issues = new Map<string, JiraSourceEvent["issues"][number]>()
-  for (const issue of parsed.flatMap((event) => event.issues))
-    issues.set(issue.id, { ...issues.get(issue.id), ...issue })
-  // More changed issues than this cost as much as a full sync.
-  if (issues.size > 1_000) return undefined
-  const projectKeys: JiraSourceEvent["projectKeys"] = parsed.some(
-    (event) => event.projectKeys === "any",
-  )
-    ? "any"
-    : [
-        ...new Set(
-          parsed.flatMap((event) =>
-            event.projectKeys === "any" ? [] : event.projectKeys,
-          ),
-        ),
-      ]
+  const union = (lists: string[][]) => [...new Set(lists.flat())]
+  const projects = parsed.map((event) => event.projectKeys)
   return {
-    projectKeys,
-    issues: [...issues.values()],
-    // An issue can have two keys in one window, so each old key counts.
-    removedKeys: [
-      ...new Set([
-        ...parsed.flatMap((event) => event.removedKeys),
-        ...parsed.flatMap((event) =>
-          event.issues.flatMap((issue) =>
-            issue.key && issues.get(issue.id)?.key !== issue.key
-              ? [issue.key]
-              : [],
-          ),
-        ),
-      ]),
-    ],
-    full: false,
+    projectKeys: projects.includes("any")
+      ? "any"
+      : union(projects.filter((keys) => keys !== "any")),
+    issueIds: union(parsed.map((event) => event.issueIds)),
+    keys: union(parsed.map((event) => event.keys)),
   }
 }

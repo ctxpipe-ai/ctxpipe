@@ -378,9 +378,9 @@ export const forgeProvision = defineWorkflow(
       dryRun,
     })
 
-    // The result of a step is stored, so it holds no token.
+    // The result of a step is stored, so the token stays outside of it.
+    const target = await loadForgeProvisionTarget(input)
     const loaded = await step.run({ name: "load-forge-app" }, async () => {
-      const target = await loadForgeProvisionTarget(input)
       if (!target) {
         log.error({
           step: "forge-provision.load-connection",
@@ -418,7 +418,7 @@ export const forgeProvision = defineWorkflow(
     const site = (row.siteHost ?? "")
       .replace(/^https?:\/\//, "")
       .replace(/\/$/, "")
-    const token = (await loadForgeProvisionTarget(input))?.token
+    const token = target?.token
     const operatorEmail = (row.operatorEmail ?? "").trim()
     if (!site || !token) {
       log.error({

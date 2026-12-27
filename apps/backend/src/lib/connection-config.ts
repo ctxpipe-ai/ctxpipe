@@ -858,6 +858,11 @@ export const jiraConnectionConfigStoredSchema = z.object({
   /** The API base URL of the site, from the signed invocation token. */
   apiBaseUrl: z.string().nullish(),
   installationId: z.string().nullish(),
+  /**
+   * When a new installation of the site bound another connection. The
+   * installation of this row is over, so no late call can bring it back.
+   */
+  replacedAt: z.string().nullish(),
   /** The Forge app of this connection, as a full ARI. */
   appId: z.string().nullish(),
   appSystemTokenEnc: z.string().nullish(),

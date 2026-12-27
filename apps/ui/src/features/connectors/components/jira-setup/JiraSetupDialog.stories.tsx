@@ -115,7 +115,7 @@ export const InstallAndWait = meta.story({
       }),
     )
     await heading(canvasElement, "Waiting for installation")
-    await expect(calls).toEqual([{ installOpened: "true", connectionId }])
+    await expect(calls).toEqual([{ connectionId }])
     await expect(window.open).toHaveBeenCalledWith(
       installUrl,
       "ctxpipe-forge-install",
@@ -137,7 +137,7 @@ export const SelfHostedInstallFailed = meta.story({
           siteHost: "acme.atlassian.net",
           provisionStatus: "failed",
           provisionMessage:
-            "Account cannot install on this Jira site (admin may be required)",
+            "This Atlassian account cannot install apps on the Jira site. Use the account of a Jira admin, then try again.",
         }),
       ),
       atlassianOauthHandler({ oauthAppSaved: true }, connectionId),
@@ -153,7 +153,7 @@ export const SelfHostedInstallFailed = meta.story({
       ),
     )
     await expect(
-      body.getByText(/Account cannot install on this Jira site/),
+      body.getByText(/Use the account of a Jira admin/),
     ).toBeVisible()
     await expect(
       body.getByRole("button", { name: "Install Jira app" }),

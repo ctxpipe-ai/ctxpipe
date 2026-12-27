@@ -97,7 +97,9 @@ export function userMessageForProvisionError(
     case "forge_deploy_forbidden":
       return "This Atlassian user cannot deploy this app"
     case "confluence_install_forbidden":
-      return `Account cannot install on this ${productName} site (admin may be required)`
+      return product === "jira"
+        ? "This Atlassian account cannot install apps on the Jira site. Use the account of a Jira admin, then try again."
+        : `Account cannot install on this ${productName} site (admin may be required)`
     case "confluence_install_site":
       return `Check site host and that ${productName} is on this cloud site`
     case "network":

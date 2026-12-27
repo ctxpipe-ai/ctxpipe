@@ -13,7 +13,7 @@ ctxpipe only reads from Jira. The Forge app has no permission to change
 anything. The connector works with Jira Cloud. Jira Data Center is not
 supported.
 
-## What ctxpipe reads
+## What is mirrored
 
 | ctxpipe reads | ctxpipe leaves out |
 | --- | --- |
@@ -21,7 +21,7 @@ supported.
 | Issue: summary, description, type, status, resolution, priority, labels, components, fix versions, sprints, parent, linked issues (by key), and dates | Each issue with a security level |
 | The names of the reporter and the assignee | Email addresses, watchers, votes, and worklogs |
 | Comments that each person with access to the issue can see, in order | Comments that are limited to a role or a group, and internal notes |
-| Attachments | Attachments over the [size limits](#limits). The issue file keeps the name. |
+| Attachments | Attachments over the [size limits](#limits), and images from other sites. The issue file names them. |
 | The custom fields that you select | Each other custom field |
 
 ctxpipe replaces an email address in an issue or a comment with
@@ -41,7 +41,8 @@ You need:
 
 - the owner or admin role in your ctxpipe organization;
 - an Atlassian account that is an admin of the Jira site. The same person links
-  the account and installs the app;
+  the account and installs the app, and must still have the owner or admin role
+  in ctxpipe at that time;
 - a [Workspace](/docs/workspaces) whose repository the ctxpipe GitHub App can
   write to, with format 2 or higher. See
   [Upgrades](/docs/workspaces/settings#upgrades).
@@ -131,22 +132,13 @@ text has one of these:
 When a Linear team and a Jira project in one Workspace have the same key, a key
 alone links to both issues.
 
-## Keeping content current
-
-- **Events:** Jira tells ctxpipe when an issue, a comment, an attachment, or an
-  issue link changes. ctxpipe then reads only the changed issues.
-- **Daily sync:** ctxpipe syncs each connection once a day. This finds what an
-  event missed.
-- **Sync now:** an owner or admin can select **Sync now** in the menu of the
-  connector card.
-
 ## Limits
 
 | Limit | Value |
 | --- | --- |
 | Projects in one source | 50 |
 | Custom fields in one source | 20 |
-| Issues in one project | The 10,000 newest |
+| Issues in one project | 64 MiB of issue text, the newest issues first. `project.md` names the oldest issue that ctxpipe keeps. |
 | One attachment | 25 MiB |
 | The attachments of one issue | 100 files, and 100 MiB in total |
 | New attachments in one sync | 250 files, and 64 MiB in total. A later sync copies more. |
@@ -163,6 +155,19 @@ gets the events and the access of the site. The earlier connection then shows
 
 To use a site in more than one Workspace, add a source to each Workspace with the
 same connection.
+
+## Check the setup
+
+1. Confirm that the Jira card on **Connectors** shows **Connected** and the host
+   of your site.
+2. Merge the pull request that adds `sources/jira/<name>.md`. Confirm that the
+   Workspace repository has files under `jira/projects/`.
+3. Add a comment to an issue of a selected project. Confirm that the issue file
+   has the comment some minutes later.
+
+For the sync model, see
+[How content stays current](/docs/connections#how-content-stays-current). For a
+Jira event, ctxpipe reads only the changed issues.
 
 ## Troubleshooting
 
@@ -220,8 +225,9 @@ Open the **Settings** of the Workspace and read the reason of the source:
 
 </summary>
 
-The issue can have a security level, or it is not one of the 10,000 newest
-issues of its project.
+The issue can have a security level, or its project has more text than the
+[limit](#limits). Then `jira/projects/<KEY>/project.md` names the oldest issue
+that ctxpipe keeps.
 
 </details>
 

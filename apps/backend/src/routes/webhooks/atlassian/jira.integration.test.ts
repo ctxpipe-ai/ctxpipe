@@ -21,7 +21,7 @@ import {
 import {
   getJiraConnection,
   markJiraConnectionRevoked,
-  openJiraReconnect,
+  openJiraInstall,
 } from "../../../models/jira-connector.js"
 import { listOrgConnections } from "../../../models/org-connections.js"
 import { createTestLogger } from "../../../test/hono-test-logger.js"
@@ -34,6 +34,8 @@ const CONFLUENCE_APP_ARI = `ari:cloud:ecosystem::app/${CONFLUENCE_APP}`
 const installUrl = (app: string) =>
   `https://developer.atlassian.com/console/install/${app}?signature=x`
 
+/** False: Jira does not tell the address of the site. */
+let siteAnswers = true
 let signingKey: CryptoKey
 let otherKey: CryptoKey
 let publicJwk: JWK
@@ -41,6 +43,13 @@ useMswServer(
   http.get(
     "https://forge.cdn.prod.atlassian-dev.net/.well-known/jwks.json",
     () => HttpResponse.json({ keys: [publicJwk] }),
+  ),
+  http.get(
+    "https://api.atlassian.com/ex/jira/:cloudId/rest/api/3/serverInfo",
+    () =>
+      siteAnswers
+        ? HttpResponse.json({ baseUrl: "https://acme.atlassian.net" })
+        : new HttpResponse(null, { status: 403 }),
   ),
 )
 
@@ -91,7 +100,7 @@ const newSite = (cloudId: string = uuid()): Site => ({
 })
 
 /** A person with a linked Atlassian account, in both organizations. */
-async function addPerson(orgs = [orgA, orgB]) {
+async function addPerson(orgs = [orgA, orgB], role = "owner") {
   const userId = `user_jira_${uuid()}`
   const accountId = `atl_${uuid()}`
   userIds.push(userId)
@@ -111,7 +120,7 @@ async function addPerson(orgs = [orgA, orgB]) {
       id: `mem_${uuid()}`,
       organizationId: org.orgId,
       userId,
-      role: "owner",
+      role,
       createdAt: new Date(),
     })
   return { userId, accountId }
@@ -234,6 +243,7 @@ describe("Jira install event (Postgres)", () => {
       cloudId: site.cloudId,
       appId: JIRA_APP_ARI,
       apiBaseUrl: `https://api.atlassian.com/ex/jira/${site.cloudId}`,
+      siteHost: "acme.atlassian.net",
     })
     expect(JSON.stringify(row)).not.toContain("token-1")
     expect(tokenOf(row)).toBe("token-1")
@@ -378,6 +388,53 @@ describe("Jira install event (Postgres)", () => {
     expect(await listStatus(orgA, a)).toBe("needs_reconnect")
   })
 
+  it.each([
+    ["an installed connection", false],
+    ["a connection that Jira refused before", true],
+  ])(
+    "does not bring back %s with a late call of the replaced installation",
+    async (_name, refused) => {
+      const person = await addPerson()
+      const a = await addPending(orgA, person)
+      const first = newSite()
+      await install(first, person.accountId)
+      if (refused) await markJiraConnectionRevoked(await jira(orgA, a))
+      const b = await addPending(orgB, person)
+      const second = newSite(first.cloudId)
+      await install(second, person.accountId, { token: "token-2" })
+      const before = [await jira(orgA, a), await jira(orgB, b)]
+      const runs = await queued(a)
+
+      expect(await refresh(first, { token: "late" })).toBe(202)
+      expect(await install(first, person.accountId, { token: "late" })).toBe(
+        202,
+      )
+      expect(
+        await event(first, {
+          eventType: "avi:jira:updated:issue",
+          issue: { id: "10001", key: "ENG-1" },
+        }),
+      ).toBe(202)
+
+      expect([await jira(orgA, a), await jira(orgB, b)]).toEqual(before)
+      expect(await listStatus(orgA, a)).toBe("needs_reconnect")
+      expect(await queued(a)).toEqual(runs)
+
+      // A reconnect of A takes the site back, with a new installation.
+      await openJiraInstall({
+        orgId: orgA.orgId,
+        userId: person.userId,
+        connectionId: a,
+      })
+      const third = newSite(first.cloudId)
+      expect(await install(third, person.accountId)).toBe(204)
+      expect(await listStatus(orgA, a)).toBe("connected")
+      expect(await listStatus(orgB, b)).toBe("needs_reconnect")
+      expect(await refresh(third, { token: "token-4" })).toBe(204)
+      expect(tokenOf(await jira(orgA, a))).toBe("token-4")
+    },
+  )
+
   it("changes nothing for an app that is not trusted", async () => {
     const person = await addPerson()
     const pending = await addPending(orgA, person)
@@ -425,6 +482,18 @@ describe("Jira install event (Postgres)", () => {
     expect((await jira(orgA, id)).status).toBe("pending")
   })
 
+  it("does not bind the setup of a person who is no admin any more", async () => {
+    const member = await addPerson([orgA], "member")
+    const id = await addPending(orgA, member)
+    expect(await install(newSite(), member.accountId)).toBe(202)
+    expect((await jira(orgA, id)).status).toBe("pending")
+
+    const admin = await addPerson([orgA], "admin")
+    const other = await addPending(orgA, admin)
+    expect(await install(newSite(), admin.accountId)).toBe(204)
+    expect((await jira(orgA, other)).status).toBe("installed")
+  })
+
   it("binds nothing when another person installs the app", async () => {
     const person = await addPerson()
     const id = await addPending(orgA, person)
@@ -462,7 +531,7 @@ describe("Jira install event (Postgres)", () => {
     await install(site, first.accountId)
     const second = await addPerson()
     const draft = await addPending(orgB, second)
-    await openJiraReconnect({
+    await openJiraInstall({
       orgId: orgA.orgId,
       userId: second.userId,
       connectionId: id,
@@ -502,9 +571,8 @@ describe("Jira events and token refresh (Postgres)", () => {
     expect((await queued(id)).events).toEqual([
       {
         projectKeys: ["ENG"],
-        issues: [{ id: "10001", key: "ENG-1" }],
-        removedKeys: [],
-        full: false,
+        issueIds: ["10001"],
+        keys: ["ENG-1"],
       },
     ])
   })
@@ -538,6 +606,16 @@ describe("Jira events and token refresh (Postgres)", () => {
     expect(await refresh(site, { token: "token-3" })).toBe(204)
     expect(await jira(orgA, id)).toMatchObject({ status: "installed" })
     expect((await queued(id)).runs).toBe(2)
+  })
+
+  it("installs without the address of the site, and saves it with the next token", async () => {
+    siteAnswers = false
+    const { id, site } = await installed()
+    expect(await jira(orgA, id)).toMatchObject({ status: "installed" })
+    expect((await jira(orgA, id)).siteHost ?? null).toBeNull()
+    siteAnswers = true
+    await refresh(site)
+    expect((await jira(orgA, id)).siteHost).toBe("acme.atlassian.net")
   })
 
   it("does not mark a connection revoked when Forge sent a newer token", async () => {

@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 `/{orgSlug}/connectors`. Types: GitHub, Buildkite, Confluence, Jira, Notion, Linear, Slack, Plain, PagerDuty. **Add connection** opens the connector catalog: one row for each connector, with its state for the org and one action (**Connect**, **Add another**, or **Ask for it**). The cards on the page show each connection. Content connectors fetch provider content and hand it to a typed mirror job that commits it into a Workspace repository (`linear/`, `notion/`, `slack/`, `confluence/`, `pagerduty/`, `github/`); scope is a `<connector>/config.yaml` reviewed in a pull request. [Harness](../harness.md) is `PASS`. Flow format: [run-setup](../run-setup.md#flow-format).
 
-Provider flows (CON-3 to CON-7) depend on the `ready-for-human` test workspaces in [run-setup](../run-setup.md#connector-test-workspaces): each is `SKIP(needs-human)` until the user supplies them and a human is at the OAuth consent screen. A flow that completes OAuth also needs flag `live-oauth` and this origin's OAuth and webhook URLs registered with that provider (hosted previews: *uncertain*; ask before assuming).
+Provider flows (CON-3 to CON-7, and CON-9) depend on the `ready-for-human` test workspaces in [run-setup](../run-setup.md#connector-test-workspaces): each is `SKIP(needs-human)` until the user supplies them and a human is at the OAuth consent screen. A flow that completes OAuth also needs flag `live-oauth` and this origin's OAuth and webhook URLs registered with that provider (hosted previews: *uncertain*; ask before assuming).
 
 Health chips on a closed card: **Connected** · **Not yet connected** · **Couldn't load** · **Sync failed** · **Config PR failed** · **Checking**. **Connected** means Postgres plus UI health and a finished initial mirror, not Slack capture or a merged config PR by itself.
 
@@ -72,18 +72,6 @@ Same shape as CON-3. **Requires** `NOTION_TEST` with a page or database shared w
 **Budget** 5 min / 15 min, merge to files in git.
 **Evidence** `CON-6-1.png`; PR URL; commit; run ids.
 
-### CON-8 Jira: connect through Forge install, source PR, sync (`needs-human`, `gated-live-oauth`)
-**Requires** `JIRA_TEST`; ONB-3; ONB-4.
-**Steps**
-1. Select **Add connection**, then **Connect** on the **Jira** row; link the Atlassian account (OAuth), install the Jira app in the site (human, a Jira admin with the linked account), select Workspace 1 and one project.
-2. Merge the pull request that adds `sources/jira/<name>.md`.
-3. Add a comment to an issue of the project in Jira.
-
-**Expect (UI)** the dialog continues by itself after the install; the card is **Connected** and shows the host of the site.
-**Expect (backend)** `connections` row type `jira`; a `workspace-sources-sync` run; files under `jira/projects/<KEY>/`; the comment is in the issue file after the event.
-**Budget** 5 min / 15 min, merge to files in git.
-**Evidence** `CON-8-1.png`; PR URL; commit; run ids.
-
 ### CON-7 PagerDuty: connect, config PR, initial sync (`needs-human`, `gated-live-oauth`)
 Same shape as CON-3. **Requires** `PAGERDUTY_TEST` with a service and an incident. **Expect (backend)** `pagerduty/config.yaml` PR; after merge `pagerduty-sync-config`, `pagerduty-sync-entity`, files under `pagerduty/incidents/`. **Budget**, **Evidence** as CON-3.
 
@@ -99,6 +87,18 @@ Same shape as CON-3. **Requires** `PAGERDUTY_TEST` with a service and an inciden
 **Expect (backend)** link triggers the backfill (up to 200 most recently updated merged PRs); each merged PR produces **one** mirror job per linking Workspace (idempotency key includes the Workspace id), so both repos get the file for step 3; after unlink only Workspace 1 gets step 4's file; files already mirrored into Workspace 2 stay in git; no `ctxpipe-context` repository is read or written.
 **Budget** 2 min / 5 min, merge (or link) to the commit in each workspace repository.
 **Evidence** `CON-8-1.png`; `gh api` commits for both repos; run ids and traces for each job.
+
+### CON-9 Jira: connect through Forge install, source PR, sync (`needs-human`, `gated-live-oauth`)
+**Requires** `JIRA_TEST`; ONB-3; ONB-4.
+**Steps**
+1. Select **Add connection**, then **Connect** on the **Jira** row; link the Atlassian account (OAuth), install the Jira app in the site (human, a Jira admin with the linked account), select Workspace 1 and one project.
+2. Merge the pull request that adds `sources/jira/<name>.md`.
+3. Add a comment to an issue of the project in Jira.
+
+**Expect (UI)** the dialog continues by itself after the install; the card is **Connected** and shows the host of the site.
+**Expect (backend)** `connections` row type `jira`; a `workspace-sources-sync` run; files under `jira/projects/<KEY>/`; the comment is in the issue file after the event.
+**Budget** 5 min / 15 min, merge to files in git.
+**Evidence** `CON-9-1.png`; PR URL; commit; run ids.
 
 ## Status
 

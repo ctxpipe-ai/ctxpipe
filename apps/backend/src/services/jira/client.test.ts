@@ -101,12 +101,14 @@ describe("Jira issue search", () => {
     expect((await readAll()).flat().map((issue) => issue.key)).toEqual([
       "ENG-12",
     ])
-    const read = await getJiraIssues({
+    const read = []
+    for await (const issues of getJiraIssues({
       api: api(),
-      idsOrKeys: ["10001", "2"],
+      issueIds: ["10001", "2"],
       fields,
       customFields: [],
-    })
+    }))
+      read.push(...issues)
     expect(read.map((issue) => issue.key)).toEqual(["ENG-12"])
   })
 

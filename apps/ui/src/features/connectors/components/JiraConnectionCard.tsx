@@ -1,34 +1,28 @@
 "use client"
 
 import { IconBrandJira } from "@tabler/icons-react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { ConnectorUsedIn } from "@/features/workspace-sources/ConnectorUsedIn"
 import { useConnectorSync } from "@/features/workspace-sources/useConnectorSync"
 
 import { resolveConnectorHealth } from "../connectorHealth"
+import { deleteJiraConnector } from "../queries/jira-connector"
 import {
-  deleteJiraConnector,
-  fetchJiraConnectorStatus,
-  jiraConnectorKeys,
-} from "../queries/jira-connector"
-import { orgConnectionsKeys } from "../queries/org-connections"
+  type OrgConnectionListItem,
+  orgConnectionsKeys,
+} from "../queries/org-connections"
 import { ConnectorListItem, connectorDash } from "./ConnectorListItem"
 
 type JiraConnectionCardProps = {
   orgSlug: string
-  connectionId: string
+  /** The row of the connections list. It has all that the card shows. */
+  connection: Pick<OrgConnectionListItem, "id" | "status" | "displayName">
   /** The catalog Fix marks the card for a moment. */
   marked?: boolean
   onOpenSetup: () => void
 }
-
-const ACTIONS = {
-  pending: "Continue setup",
-  installed: "Manage",
-  revoked: "Reconnect Jira",
-} as const
 
 /**
  * The Jira row on the connectors page. It shows the connection health and the
@@ -37,20 +31,14 @@ const ACTIONS = {
  */
 export function JiraConnectionCard({
   orgSlug,
-  connectionId,
+  connection,
   marked,
   onOpenSetup,
 }: JiraConnectionCardProps) {
+  const connectionId = connection.id
+  const connected = connection.status === "connected"
+  const draft = connection.status === "setup_pending"
   const queryClient = useQueryClient()
-  const {
-    data: status,
-    isPending,
-    isError,
-    refetch,
-  } = useQuery({
-    queryKey: jiraConnectorKeys.status(orgSlug, connectionId),
-    queryFn: () => fetchJiraConnectorStatus(orgSlug, connectionId),
-  })
   const removeMutation = useMutation({
     mutationFn: () => deleteJiraConnector(orgSlug, connectionId),
     onSuccess: async () => {
@@ -63,11 +51,10 @@ export function JiraConnectionCard({
   })
   const sync = useConnectorSync({ orgSlug, connectionId, provider: "jira" })
   const health = resolveConnectorHealth({
-    installationStatus: status?.status,
-    statusError: isError,
-    checking: isPending,
-    connected: status?.status === "installed",
-    draft: status?.status === "pending",
+    statusError: false,
+    checking: false,
+    connected,
+    draft,
   })
 
   return (
@@ -90,13 +77,13 @@ export function JiraConnectionCard({
           "This removes the Jira connection from ctxpipe. The Workspace sources that use it stop syncing. Files already in GitHub stay in place. To remove the app from Jira too, uninstall it in the Jira admin settings.",
         onConfirm: () => removeMutation.mutate(),
       }}
-      workspace={connectorDash(status?.siteHost)}
-      actionLabel={isError ? "Retry" : status && ACTIONS[status.status]}
-      onAction={
-        isError ? () => void refetch() : status ? onOpenSetup : undefined
+      workspace={connectorDash(connection.displayName)}
+      actionLabel={
+        connected ? "Manage" : draft ? "Continue setup" : "Reconnect Jira"
       }
+      onAction={onOpenSetup}
     >
-      {status?.status === "revoked" ? (
+      {!connected && !draft ? (
         <p className="type-body text-muted-foreground">
           Jira does not accept the ctxpipe app of this connection any more.
           Install the app again on the same site.

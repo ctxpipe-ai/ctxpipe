@@ -12,11 +12,14 @@ import {
   installJiraConnection,
   type JiraConnection,
   listJiraInstallCandidates,
+  patchJiraConnection,
   revokeReplacedJiraConnections,
   saveJiraSystemToken,
 } from "../../../models/jira-connector.js"
 import { getLogger } from "../../../observability/logger.js"
+import { readJiraSiteUrl } from "../../../services/jira/client.js"
 import { jiraSourceEventFromPayload } from "../../../services/jira/source-event.js"
+import { jiraApiOf } from "../../../services/jira/workspace-source-adapter.js"
 import { noteResolvedWebhookConnections } from "../attribution.js"
 
 /** What the signed token and the headers of a Forge call from Jira state. */
@@ -64,6 +67,12 @@ async function resolveConnection(
     refused("forge_jira_untrusted_app")
     return c.json(INVALID_TOKEN, 401)
   }
+  // Another connection has the site now. This installation is over, so a call
+  // of it that comes late changes nothing.
+  if (connection.replacedAt) {
+    refused("forge_jira_replaced_installation")
+    return c.body(null, 202)
+  }
   if (connection.cloudId !== call.cloudId) {
     refused("forge_jira_cloud_id_mismatch")
     return c.body(null, 202)
@@ -78,6 +87,31 @@ async function syncAll(connection: JiraConnection): Promise<void> {
     connectionId: connection.id,
     provider: "jira",
   })
+}
+
+/**
+ * Save the host of the site, which names the connection on the Connectors
+ * page. A setup with an install URL does not ask for it, and the signed token
+ * does not hold it. A failure does not matter: the next token tries again.
+ */
+async function saveSiteHost(
+  c: Context<AppEnv>,
+  connection: JiraConnection,
+): Promise<void> {
+  if (connection.siteHost) return
+  const access = jiraApiOf(connection, c.get("env"), 5_000)
+  if (!access) return
+  try {
+    const siteUrl = await readJiraSiteUrl(access.api)
+    await patchJiraConnection(connection.orgId, connection.id, {
+      siteHost: new URL(siteUrl).hostname,
+    })
+  } catch {
+    getLogger().warn("forge_jira_site_host_unknown", {
+      connectionId: connection.id,
+      orgId: connection.orgId,
+    })
+  }
 }
 
 async function handleInstall(
@@ -121,6 +155,7 @@ async function handleInstall(
     noteResolvedWebhookConnections([connection])
     await revokeReplacedJiraConnections(connection)
     await syncAll(connection)
+    await saveSiteHost(c, connection)
     return c.body(null, 204)
   }
   getLogger().warn("forge_jira_install_without_setup")
@@ -172,6 +207,8 @@ export async function handleJiraTokenRefresh(
     apiBaseUrl: call.apiBaseUrl,
     appSystemToken: call.appSystemToken,
   })
-  if (saved && connection.status === "revoked") await syncAll(saved)
-  return c.body(null, saved ? 204 : 202)
+  if (!saved) return c.body(null, 202)
+  if (connection.status === "revoked") await syncAll(saved)
+  await saveSiteHost(c, saved)
+  return c.body(null, 204)
 }

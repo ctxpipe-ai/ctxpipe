@@ -277,7 +277,7 @@ describe("checkSourcePath", () => {
     ["sources/linear/Eng.md", /segment/],
     ["sources/linear/eng", /\.md/],
     ["sources/linear/.eng.md", /segment/],
-    ["sources/jira/eng.md", /provider/],
+    ["sources/redmine/eng.md", /provider/],
     ["sources/eng.md", /sources\/<provider>/],
     ["sources/linear/a/b/eng.md", /sources\/<provider>/],
     ["knowledge/linear/eng.md", /sources\//],

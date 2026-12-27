@@ -26,7 +26,6 @@ import type { ConnectionRow } from "./connection-rows.js"
 export type JiraConnection = JiraConnectionConfigStored & {
   id: string
   orgId: string
-  createdAt: Date
   updatedAt: Date
 }
 
@@ -35,7 +34,6 @@ function toConnection(row: ConnectionRow): JiraConnection {
     ...jiraConnectionConfigStoredSchema.parse(row.config),
     id: row.id,
     orgId: row.orgId,
-    createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
 }
@@ -77,16 +75,12 @@ export async function getJiraConnectionByInstallationId(
   return undefined
 }
 
-/**
- * Change some keys of the stored config in one statement, so that a parallel
- * change of other keys stays. `where` limits the row that can change.
- */
-export async function patchJiraConnection(
+async function updateJiraRow(
   orgId: string,
   connectionId: string,
   patch: Partial<JiraConnectionConfigStored>,
   where?: ReturnType<typeof and>,
-): Promise<JiraConnection | undefined> {
+): Promise<ConnectionRow | undefined> {
   const [row] = await withOrgDbContext(orgId, (db) =>
     db
       .update(connections)
@@ -97,9 +91,25 @@ export async function patchJiraConnection(
       .where(and(jiraRowWhere(orgId, connectionId), where))
       .returning(),
   )
-  if (!row) return undefined
-  await upsertConnectionDirectory(row)
-  return toConnection(row)
+  return row
+}
+
+/**
+ * Change some keys of the stored config in one statement, so that a parallel
+ * change of other keys stays. `where` limits the row that can change. The
+ * installation and the site change only in `installJiraConnection`, which also
+ * writes the connection directory.
+ */
+export async function patchJiraConnection(
+  orgId: string,
+  connectionId: string,
+  patch: Partial<
+    Omit<JiraConnectionConfigStored, "installationId" | "cloudId">
+  >,
+  where?: ReturnType<typeof and>,
+): Promise<JiraConnection | undefined> {
+  const row = await updateJiraRow(orgId, connectionId, patch, where)
+  return row && toConnection(row)
 }
 
 const isPendingOf = (userId: string) =>
@@ -109,11 +119,21 @@ const isPendingOf = (userId: string) =>
     sql`${configText("installedByUserId")} = ${userId}`,
   )
 
-async function organizationsOf(userId: string): Promise<string[]> {
+/**
+ * The organizations in which the person is an owner or an admin now. Only they
+ * can set up a connection, so an install of a person who lost the role binds
+ * nothing.
+ */
+async function managedOrganizationsOf(userId: string): Promise<string[]> {
   const rows = await getSystemDb()
     .select({ orgId: members.organizationId })
     .from(members)
-    .where(eq(members.userId, userId))
+    .where(
+      and(
+        eq(members.userId, userId),
+        sql`string_to_array(${members.role}, ',') && array['owner', 'admin']`,
+      ),
+    )
   return rows.map((row) => row.orgId)
 }
 
@@ -126,7 +146,7 @@ export async function hasPendingJiraSetupElsewhere(input: {
   userId: string
   orgId: string
 }): Promise<boolean> {
-  for (const orgId of await organizationsOf(input.userId)) {
+  for (const orgId of await managedOrganizationsOf(input.userId)) {
     if (orgId === input.orgId) continue
     const rows = await withOrgDbContext(orgId, (db) =>
       db
@@ -144,33 +164,18 @@ export async function hasPendingJiraSetupElsewhere(input: {
 export async function openJiraSetup(input: {
   orgId: string
   userId: string
-  /** The user opened the install, so an install event can come. */
-  installOpened: boolean
 }): Promise<JiraConnection> {
-  const opened = input.installOpened
-    ? { installOpenedAt: new Date().toISOString() }
-    : {}
-  const row = await withOrgDbContext(input.orgId, async (db) => {
-    // The row lock orders the change with a concurrent cancel.
-    const [existing] = await db
+  const [existing] = await withOrgDbContext(input.orgId, (db) =>
+    db
       .select()
       .from(connections)
       .where(and(eq(connections.orgId, input.orgId), isPendingOf(input.userId)))
       .orderBy(desc(connections.updatedAt))
-      .for("update")
-      .limit(1)
-    if (existing) {
-      const [updated] = await db
-        .update(connections)
-        .set({
-          config: sql`${connections.config} || ${JSON.stringify(opened)}::jsonb`,
-          updatedAt: new Date(),
-        })
-        .where(eq(connections.id, existing.id))
-        .returning()
-      return updated
-    }
-    const [created] = await db
+      .limit(1),
+  )
+  if (existing) return toConnection(existing)
+  const [created] = await withOrgDbContext(input.orgId, (db) =>
+    db
       .insert(connections)
       .values({
         id: generateObjectId("con"),
@@ -180,22 +185,21 @@ export async function openJiraSetup(input: {
           status: "pending",
           provisionStatus: "idle",
           installedByUserId: input.userId,
-          ...opened,
         } satisfies JiraConnectionConfigStored,
       })
-      .returning()
-    return created
-  })
-  if (!row) throw new Error("Failed to save the Jira setup")
-  await upsertConnectionDirectory(row)
-  return toConnection(row)
+      .returning(),
+  )
+  if (!created) throw new Error("Failed to save the Jira setup")
+  await upsertConnectionDirectory(created)
+  return toConnection(created)
 }
 
 /**
- * Prepare a new install for a connection that needs a reconnect. The install
- * event names the person who installs, so that person takes it over.
+ * The user opens the install for this connection: a setup, also one that
+ * another admin started, or a reconnect. The install event names only the
+ * person who installs, so that person takes the connection over.
  */
-export function openJiraReconnect(input: {
+export function openJiraInstall(input: {
   orgId: string
   userId: string
   connectionId: string
@@ -275,7 +279,7 @@ export async function listJiraInstallCandidates(input: {
     )
   const found: JiraConnection[] = []
   for (const { userId } of users)
-    for (const orgId of await organizationsOf(userId)) {
+    for (const orgId of await managedOrganizationsOf(userId)) {
       const rows = await withOrgDbContext(orgId, (db) =>
         db
           .select()
@@ -318,7 +322,7 @@ export async function listJiraInstallCandidates(input: {
  * Bind a signed Forge install to a connection. A connection of another site
  * stays as it is: two installs at the same time cannot share one row.
  */
-export function installJiraConnection(input: {
+export async function installJiraConnection(input: {
   connection: JiraConnection
   env: Env
   installationId: string
@@ -327,12 +331,13 @@ export function installJiraConnection(input: {
   appId: string
   appSystemToken: string
 }): Promise<JiraConnection | undefined> {
-  return patchJiraConnection(
+  const row = await updateJiraRow(
     input.connection.orgId,
     input.connection.id,
     {
       status: "installed",
       installationId: input.installationId,
+      replacedAt: null,
       cloudId: input.cloudId,
       apiBaseUrl: input.apiBaseUrl,
       appId: input.appId,
@@ -343,13 +348,18 @@ export function installJiraConnection(input: {
     },
     sql`coalesce(${configText("cloudId")}, ${input.cloudId}) = ${input.cloudId}`,
   )
+  if (!row) return undefined
+  await upsertConnectionDirectory(row)
+  return toConnection(row)
 }
 
 /**
- * Mark each other connection of the same app and site as revoked. A site has
+ * Mark each other connection of the same app and site as replaced. A site has
  * one installation of an app, so a new installation ends the one before it:
  * the other connection gets no event and no token any more. It must show that
- * it needs a reconnect at once, not when its last token ends.
+ * it needs a reconnect at once, not when its last token ends. Also a
+ * connection that Jira refused before is marked, because a late token of its
+ * old installation must not bring it back.
  */
 export async function revokeReplacedJiraConnections(
   installed: JiraConnection,
@@ -363,6 +373,7 @@ export async function revokeReplacedJiraConnections(
     if (row?.type !== CONNECTION_TYPE_JIRA) continue
     const other = toConnection(row)
     if (
+      !other.installationId ||
       other.appId !== installed.appId ||
       other.installationId === installed.installationId
     )
@@ -370,27 +381,39 @@ export async function revokeReplacedJiraConnections(
     await patchJiraConnection(
       other.orgId,
       other.id,
-      { status: "revoked" },
-      and(
-        sql`${configText("status")} = 'installed'`,
-        sql`${configText("installationId")} = ${other.installationId}`,
-      ),
+      { status: "revoked", replacedAt: new Date().toISOString() },
+      sql`${configText("installationId")} = ${other.installationId}`,
     )
   }
 }
 
-/** Save the hourly token. A refused token before it is no problem any more. */
+/**
+ * Save the hourly token. A refused token before it is no problem any more. The
+ * update applies only while the row has this installation, and no other
+ * connection replaced it.
+ */
 export function saveJiraSystemToken(input: {
   connection: JiraConnection
   env: Env
   apiBaseUrl: string
   appSystemToken: string
 }): Promise<JiraConnection | undefined> {
-  return patchJiraConnection(input.connection.orgId, input.connection.id, {
-    status: "installed",
-    apiBaseUrl: input.apiBaseUrl,
-    appSystemTokenEnc: encryptConnectionSecret(input.appSystemToken, input.env),
-  })
+  return patchJiraConnection(
+    input.connection.orgId,
+    input.connection.id,
+    {
+      status: "installed",
+      apiBaseUrl: input.apiBaseUrl,
+      appSystemTokenEnc: encryptConnectionSecret(
+        input.appSystemToken,
+        input.env,
+      ),
+    },
+    and(
+      sql`${configText("installationId")} = ${input.connection.installationId}`,
+      sql`${configText("replacedAt")} is null`,
+    ),
+  )
 }
 
 /**
