@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { config } from "dotenv"
-import { eq, sql } from "drizzle-orm"
+import { eq } from "drizzle-orm"
 import pg from "pg"
 import {
   afterAll,
@@ -1062,139 +1062,36 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
       expect(config?.sourceSync).toEqual({ failures })
     })
 
-    it("renews the mark of a refresh that runs long", async () => {
-      const connectionId = generateObjectId("con")
-      await insertConnection(
-        connectionId,
-        storedConfig({
-          accountId: "acme",
-          status: "installed",
-          accessToken: "access-old",
-          refreshToken: "refresh-old",
-        }),
-      )
-      const marks = async () =>
-        Object.values(
-          ((await storedConfigOf(connectionId))?.tokenRefreshes ??
-            {}) as Record<string, number>,
-        )
-      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
-      try {
-        await refreshPagerdutyConnectionTokensWithLock({
-          orgId: storageOrgId,
-          connectionId,
-          env: storageEnv,
-          expectedRefreshToken: "refresh-old",
-          expectedAccessToken: "access-old",
-          refresh: async () => {
-            const [start = 0] = await marks()
-            vi.advanceTimersByTime(300_000)
-            for (;;) {
-              const [renewed = 0] = await marks()
-              if (renewed >= start + 300_000) break
-              await new Promise((resolve) => setTimeout(resolve, 20))
-            }
-            return {
-              accessToken: "access-fresh",
-              refreshToken: "refresh-rotated",
-              accessTokenExpiresAt: expires,
-            }
-          },
+    it.each([
+      ["that can still run", 120_000, "did not end. Try again later."],
+      ["of a worker that stopped", 3_600_000, "invalid_grant"],
+    ])(
+      "give a refused caller beside a refresh %s the right error",
+      async (_, age, message) => {
+        const connectionId = generateObjectId("con")
+        await insertConnection(connectionId, {
+          ...storedConfig({
+            accountId: "acme",
+            status: "installed",
+            accessToken: "access-old",
+            refreshToken: "refresh-old",
+          }),
+          tokenRefreshes: { other: Date.now() - age },
         })
-        expect(vi.getTimerCount()).toBe(0)
-      } finally {
-        vi.useRealTimers()
-      }
-      expect(await marks()).toEqual([])
-    })
-
-    it("does not wait for a refresh of a worker that stopped", async () => {
-      const connectionId = generateObjectId("con")
-      await insertConnection(connectionId, {
-        ...storedConfig({
-          accountId: "acme",
-          status: "installed",
-          accessToken: "access-old",
-          refreshToken: "refresh-old",
-        }),
-        tokenRefreshes: { stopped: Date.now() - 120_000 },
-      })
-      await expect(
-        refreshPagerdutyConnectionTokensWithLock({
-          orgId: storageOrgId,
-          connectionId,
-          env: storageEnv,
-          expectedRefreshToken: "refresh-old",
-          expectedAccessToken: "access-old",
-          refresh: async () => {
-            throw new Error("invalid_grant")
-          },
-        }),
-      ).rejects.toThrow("invalid_grant")
-    })
-
-    it("give the refused caller the tokens of a save that waits very long for a lock", async () => {
-      const connectionId = generateObjectId("con")
-      await insertConnection(
-        connectionId,
-        storedConfig({
-          accountId: "acme",
-          status: "installed",
-          accessToken: "access-old",
-          refreshToken: "refresh-old",
-        }),
-      )
-      const fresh = {
-        accessToken: "access-fresh",
-        refreshToken: "refresh-rotated",
-        accessTokenExpiresAt: expires,
-      }
-      const refreshWith = (refresh: () => Promise<typeof fresh>) =>
-        refreshPagerdutyConnectionTokensWithLock({
-          orgId: storageOrgId,
-          connectionId,
-          env: storageEnv,
-          expectedRefreshToken: "refresh-old",
-          expectedAccessToken: "access-old",
-          refresh,
-        })
-      const refreshes = await getSystemDb().transaction(async (db) => {
-        // Another writer holds the lock of the connection.
-        await db.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${connectionId}, 0))`,
-        )
-        const { rows } = await db.execute<{ pid: number }>(
-          sql`select pg_backend_pid() as pid`,
-        )
-        const waiting = (count: number) =>
-          vi.waitFor(
-            async () => {
-              const blocked = await getSystemDb().execute(
-                sql`select pid from pg_stat_activity where ${rows[0]?.pid} = any(pg_blocking_pids(pid))`,
-              )
-              expect(blocked.rows).toHaveLength(count)
+        await expect(
+          refreshPagerdutyConnectionTokensWithLock({
+            orgId: storageOrgId,
+            connectionId,
+            env: storageEnv,
+            expectedRefreshToken: "refresh-old",
+            expectedAccessToken: "access-old",
+            refresh: async () => {
+              throw new Error("invalid_grant")
             },
-            { timeout: 10_000 },
-          )
-        const first = refreshWith(async () => {
-          // The mark of this refresh is too old when the other one reads it.
-          await withOrgDbContext(storageOrgId, (tx) =>
-            tx.execute(
-              sql`update ${connections} set config = jsonb_set(config, '{tokenRefreshes}', '{"first": 1}') where id = ${connectionId}`,
-            ),
-          )
-          return fresh
-        })
-        await waiting(1)
-        const second = refreshWith(async () => {
-          throw new Error("invalid_grant")
-        })
-        await waiting(2)
-        // An array, so that this transaction ends before the refreshes do.
-        return [first, second]
-      })
-      expect(await Promise.all(refreshes)).toEqual([fresh, fresh])
-    })
+          }),
+        ).rejects.toThrow(message)
+      },
+    )
 
     it("both fail at once when the provider refuses both", async () => {
       const arrive = bothArrive()

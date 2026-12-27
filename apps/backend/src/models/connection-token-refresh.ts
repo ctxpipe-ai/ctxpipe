@@ -28,9 +28,7 @@ export type ConnectionTokens = {
  * - Both calls succeed: the first save stays, and the second caller gets it.
  * - The provider accepts a refresh token only one time: the second call is
  *   refused, and that caller waits for the save of the first. The key
- *   `tokenRefreshes` of the config holds a mark for each refresh that runs. A
- *   refresh renews its mark until it ends, so a mark that gets old is from a
- *   worker that stopped. The caller waits only while another mark is there,
+ *   `tokenRefreshes` of the config holds the start of each refresh that runs,
  *   so a refused caller with no other refresh beside it fails at once. A save
  *   of the tokens removes the key, because no config schema has it.
  */
@@ -100,77 +98,58 @@ export async function refreshConnectionTokens(input: {
     return stored
   })
   if (!before.isExpected) return before.tokens
-  // It changes only a mark that is there: the save removes it.
-  const renewal = setInterval(() => {
-    withOrgDbContext(orgId, (tx) =>
-      tx.execute(
-        sql`update ${connections} set config = jsonb_set(config, array['tokenRefreshes', ${refreshId}::text], ${JSON.stringify(Date.now())}::jsonb) where ${where} and config #> array['tokenRefreshes', ${refreshId}::text] is not null`,
-      ),
-    ).catch(() => {
-      // The next renewal is in 10 seconds. A live refresh also ends its request
-      // and asks for the save lock in less than the 2 minutes of a mark: its
-      // request has a limit of 30 seconds, and so has each wait for a database
-      // connection, one before the request and one after it.
-    })
-  }, 10_000)
-
+  let refreshed: ConnectionTokens
   try {
-    let refreshed: ConnectionTokens
-    try {
-      refreshed = await input.refresh(expected.refreshToken)
-    } catch (error) {
-      await withOrgDbContext(orgId, (tx) =>
-        tx.execute(
-          sql`update ${connections} set config = config #- array['tokenRefreshes', ${refreshId}::text] where ${where}`,
-        ),
-      )
-      for (;;) {
-        // An error of the database goes to the caller: it is no revocation.
-        const stored = await withOrgDbContext(orgId, read)
-        if (!stored.isExpected) return stored.tokens
-        const others = z
+    refreshed = await input.refresh(expected.refreshToken)
+  } catch (error) {
+    await withOrgDbContext(orgId, (tx) =>
+      tx.execute(
+        sql`update ${connections} set config = config #- array['tokenRefreshes', ${refreshId}::text] where ${where}`,
+      ),
+    )
+    for (;;) {
+      // An error of the database goes to the caller: it is no revocation.
+      const stored = await withOrgDbContext(orgId, read)
+      if (!stored.isExpected) return stored.tokens
+      const ages = Object.values(
+        z
           .record(z.string(), z.number())
           .catch({})
-          .parse(stored.row.config.tokenRefreshes)
-        if (
-          !Object.values(others).some(
-            (renewedAt) => Date.now() - renewedAt < 120_000,
-          )
-        )
-          break
+          .parse(stored.row.config.tokenRefreshes),
+      ).map((startedAt) => Date.now() - startedAt)
+      if (ages.some((age) => age < 60_000)) {
         await wait(200)
+        continue
       }
-      // A save that waits for a lock is before this caller in the queue of that
-      // lock, so this read sees its tokens, however long it waited.
-      const last = await withOrgDbContext(orgId, async (tx) => {
-        await lockRow(tx)
-        return read(tx)
-      })
-      if (!last.isExpected) return last.tokens
+      // Nobody can tell a slow refresh from a worker that stopped. So this
+      // is not the refusal of the provider, which marks the row as revoked.
+      // After an hour, the other worker did stop.
+      if (ages.some((age) => age < 3_600_000))
+        throw new Error(
+          `Another refresh of the ${label} connection did not end. Try again later.`,
+        )
       throw error
     }
-    const tokens: ConnectionTokens = {
-      ...refreshed,
-      refreshToken: refreshed.refreshToken ?? expected.refreshToken,
-    }
-
-    return await withOrgDbContext(orgId, async (tx) => {
-      await lockRow(tx)
-      const current = await read(tx)
-      if (!current.isExpected) return current.tokens
-      const [updated] = await tx
-        .update(connections)
-        .set({
-          config: input.withTokens(current.row, tokens),
-          updatedAt: new Date(),
-        })
-        .where(where)
-        .returning({ id: connections.id })
-      if (!updated)
-        throw new Error(`${label} connection was removed during token refresh`)
-      return tokens
-    })
-  } finally {
-    clearInterval(renewal)
   }
+  const tokens: ConnectionTokens = {
+    ...refreshed,
+    refreshToken: refreshed.refreshToken ?? expected.refreshToken,
+  }
+
+  return withOrgDbContext(orgId, async (tx) => {
+    await lockRow(tx)
+    const current = await read(tx)
+    if (!current.isExpected) return current.tokens
+    const [updated] = await tx
+      .update(connections)
+      .set({
+        config: input.withTokens(current.row, tokens),
+        updatedAt: new Date(),
+      })
+      .where(where)
+      .returning({ id: connections.id })
+    if (!updated)
+      throw new Error(`${label} connection was removed during token refresh`)
+    return tokens
+  })
 }
