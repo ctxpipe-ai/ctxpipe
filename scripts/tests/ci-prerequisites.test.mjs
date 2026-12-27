@@ -319,6 +319,7 @@ async function converterFixture(platform = "darwin", installed = false) {
     readFileSync,
     realpathSync,
     rmSync,
+    symlinkSync,
     writeFileSync,
   } = await import("node:fs")
   const { tmpdir } = await import("node:os")
@@ -369,6 +370,15 @@ chmod +x target/release/ctxpipe-convert`,
 esac`,
     )
   docker()
+  // The programs that the fakes use. The PATH has no folder of the machine: it
+  // can hold a real Docker (on the CI runner, /usr/bin does).
+  for (const name of ["cat", "chmod", "grep"]) {
+    const program = ["/usr/bin", "/bin"]
+      .map((folder) => join(folder, name))
+      .find((path) => existsSync(path))
+    assert.ok(program, `${name} is not on this machine`)
+    symlinkSync(program, join(dir, "bin", name))
+  }
   const host = `data:text/javascript,${encodeURIComponent(`
 import fs from "node:fs"
 import { syncBuiltinESMExports } from "node:module"
@@ -380,7 +390,7 @@ fs.existsSync = (path) =>
 syncBuiltinESMExports()`)}`
   const env = {
     ...process.env,
-    PATH: `${join(dir, "bin")}:/usr/bin:/bin`,
+    PATH: join(dir, "bin"),
     NODE_OPTIONS: `--import=${host}`,
     CTXPIPE_TEST_OWNER: "test-host/7",
   }
