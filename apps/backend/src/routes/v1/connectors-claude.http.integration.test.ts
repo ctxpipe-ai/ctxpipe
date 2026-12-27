@@ -379,7 +379,7 @@ describe("Claude connector routes (Postgres + msw)", () => {
     await addSource(connectionId, "claude-part-one", "ok")
     await addSource(connectionId, "claude-part-two", "ok", SECOND_ORG)
     // The first pages of a large organization do not decide.
-    claude.privatePages = 3
+    claude.privatePages = 40
     const res = await connect({ apiKey: FOREIGN_KEY, connectionId })
     expect(res.status).toBe(409)
     const { error } = (await res.json()) as { error: string }

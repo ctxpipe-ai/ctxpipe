@@ -61,6 +61,14 @@ export class ClaudeContentUnavailableError extends Error {
   }
 }
 
+/** The list did not end in the time that an admin can wait for it. */
+export class ClaudeListTooSlowError extends Error {
+  constructor() {
+    super("The Claude artifact list did not end in time")
+    this.name = "ClaudeListTooSlowError"
+  }
+}
+
 /** Claude has too many requests, and an interactive read does not wait. */
 export class ClaudeRateLimitedError extends Error {
   constructor() {
@@ -300,7 +308,8 @@ export async function relistClaudeArtifacts(input: {
 /**
  * Check a key for an admin, and give the organizations that it covers. With
  * `organizations`, it looks for an artifact of each one, shared or not, and
- * gives those that have one. Without them, it reads one page.
+ * gives those that have one: only the end of a list proves that there is
+ * none. Without them, it reads one page.
  */
 export async function claudeKeyOrganizations(
   apiKey: string,
@@ -310,9 +319,12 @@ export async function claudeKeyOrganizations(
     return (await listPage({ apiKey, page: null, interactive: true }))
       .organizations
   const covered: string[] = []
+  // An admin waits. A slow list decides nothing, so it is an error.
+  const stopAt = Date.now() + 45_000
   for (const organization of organizations) {
     let page: string | null = null
-    for (let count = 0; count < CLAUDE_CATALOG_PAGES; count += 1) {
+    for (;;) {
+      if (Date.now() > stopAt) throw new ClaudeListTooSlowError()
       const answer: ArtifactPage = await listPage({
         apiKey,
         organizations: [organization],

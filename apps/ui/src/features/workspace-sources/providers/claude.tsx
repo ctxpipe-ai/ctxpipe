@@ -120,6 +120,16 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
       Show more artifacts
     </Button>
   ) : null
+  // The admin can check the reach of the key also before anything is shared.
+  const covered = organizations.length ? (
+    <p className="type-body text-muted-foreground">
+      The key gives artifacts of these Claude organizations:{" "}
+      <code className="font-mono text-xs text-foreground">
+        {organizations.map(({ id }) => id).join(", ")}
+      </code>
+      . An organization with no artifact does not show here.
+    </p>
+  ) : null
   const heading = label ? `Claude artifacts for ${label}` : "Claude artifacts"
 
   return (
@@ -142,13 +152,17 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
           <p className="type-body text-muted-foreground">
             No shared artifact in the first part of the list.
           </p>
+          {covered}
           {more}
         </>
       ) : nothingShared && !selection.organization ? (
-        <InlineAlert variant="warning">
-          No artifact is shared with a whole organization. Share one in Claude,
-          then open this step again.
-        </InlineAlert>
+        <>
+          <InlineAlert variant="warning">
+            No artifact is shared with a whole organization. Share one in
+            Claude, then open this step again.
+          </InlineAlert>
+          {covered}
+        </>
       ) : (
         <>
           {organizations.length > 1 ? (
@@ -231,7 +245,11 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
                         </span>
                         {/* A later part of the list can still have it. */}
                         {name === id && !catalogQuery.hasNextPage ? (
-                          <span className="shrink-0 text-muted-foreground">
+                          <span className="inline-flex shrink-0 items-center gap-2 font-mono text-xs text-muted-foreground">
+                            <span
+                              aria-hidden
+                              className="size-1.5 rounded-full bg-amber-400"
+                            />
                             Not shared any more, does not sync
                           </span>
                         ) : null}

@@ -15,7 +15,9 @@ import {
   ClaudeApiOffError,
   ClaudeContentUnavailableError,
   ClaudeKeyError,
+  ClaudeListTooSlowError,
   ClaudeRateLimitedError,
+  claudeKeyOrganizations,
   downloadClaudeArtifact,
   listClaudeArtifacts,
 } from "./client.js"
@@ -258,6 +260,32 @@ describe("listClaudeArtifacts", () => {
       http.get(LIST, () => HttpResponse.redirect("https://evil.example/", 302)),
     )
     await expect(listClaudeArtifacts({ apiKey })).rejects.toThrow()
+  })
+})
+
+describe("claudeKeyOrganizations", () => {
+  it("decides only at the end of a list, and gives an error for a slow one", async () => {
+    let count = 0
+    let seconds = 0
+    let last: unknown[] = [artifact({ read_mode: "owner" })]
+    server.use(
+      http.get(LIST, () => {
+        count += 1
+        vi.setSystemTime(Date.now() + seconds * 1_000)
+        return count < 60 ? page([], `page-${count}`) : page(last)
+      }),
+    )
+    // The clock of this file runs fast.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    expect(await claudeKeyOrganizations(apiKey, [ORG])).toEqual([ORG])
+    count = 0
+    last = []
+    expect(await claudeKeyOrganizations(apiKey, [ORG])).toEqual([])
+    count = 0
+    seconds = 20
+    await expect(claudeKeyOrganizations(apiKey, [ORG])).rejects.toBeInstanceOf(
+      ClaudeListTooSlowError,
+    )
   })
 })
 

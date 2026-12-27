@@ -16,6 +16,7 @@ import {
   claudeKeyOrganizations,
   ClaudeApiOffError,
   ClaudeKeyError,
+  ClaudeListTooSlowError,
   ClaudeRateLimitedError,
   listClaudeArtifacts,
 } from "../../services/claude/client.js"
@@ -127,6 +128,8 @@ function adminMessage(error: unknown): string | null {
       : "Claude does not accept this key. Check that you copied all of it, and that it is not deleted or disabled."
   if (error instanceof ClaudeApiOffError)
     return "Claude refuses the list of artifacts. Turn on the Compliance API for the organization, and check that the key is for that organization."
+  if (error instanceof ClaudeListTooSlowError)
+    return "Claude did not send the whole list of artifacts in time, so ctxpipe could not check the key. Try again."
   if (error instanceof ClaudeRateLimitedError)
     return "Claude has too many requests now. Try again in one minute."
   return null
