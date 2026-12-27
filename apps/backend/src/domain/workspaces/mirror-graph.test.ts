@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { buildkitePipelineFiles } from "../../services/buildkite/converter.js"
+import { claudeArtifactFile } from "../../services/claude/converter.js"
 import { toConfluenceMarkdownFile } from "../../services/confluence/converter.js"
 import {
   type LinearIssueForMirror,
@@ -520,5 +521,34 @@ describe("Plain mirror units", () => {
     const { unit } = hydrate([article, thread])
     expect(unit(article.path).kind).toBe("Article")
     expect(unit(thread.path).kind).toBe("Ticket")
+  })
+})
+
+describe("Claude mirror units", () => {
+  it("gives an artifact its kind, and links it to the pull request that it names", async () => {
+    const artifact = await claudeArtifactFile(
+      {
+        id: "cart_01Plan",
+        type: "code",
+        name: "Rollout plan",
+        organization: "a1b2c3d4-e5f6-4789-a012-3456789abcde",
+        versionId: "1",
+        updatedAt: "2026-10-14T00:00:00Z",
+      },
+      {
+        mime: "text/html",
+        bytes: Buffer.from(
+          '<h2>Steps</h2><p>After <a href="https://github.com/acme/shop/pull/12">the change</a>.</p>',
+        ),
+      },
+    )
+    const pull = {
+      path: "github/pulls/acme/shop/12.md",
+      content:
+        '---\nurl: "https://github.com/acme/shop/pull/12"\n---\n# Change\n',
+    }
+    const { unit, edges } = hydrate([artifact, pull])
+    expect(unit(artifact.path).kind).toBe("Artifact")
+    expect(edges).toContainEqual({ from: artifact.path, to: pull.path })
   })
 })

@@ -3,6 +3,8 @@ import { defineConfig } from "vitest/config"
 export default defineConfig({
   test: {
     environment: "node",
+    // The Claude converter test runs the file converter.
+    globalSetup: ["src/test/global-setup-converter.ts"],
     // Native OpenWorkflow/Postgres proof and real-Postgres integration tests
     // need DATABASE_URL. They are not
     // part of the unit-level connector-asset gate.

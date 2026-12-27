@@ -11,6 +11,7 @@ import {
   customerText,
   isUnsafeMarkdown,
   safeHref,
+  withSafeLinks,
 } from "./customer-text.js"
 
 const body = (text: string) => customerText(text, { maxChars: 20_000 }).text
@@ -1882,4 +1883,32 @@ describe("time", () => {
       expect(out.replace(/\\[!-/:-@[-`{-~]/g, "")).not.toMatch(/[!-/:-@[-`{-~]/)
     }
   }, 120_000)
+})
+
+describe("safe links of converted Markdown", () => {
+  const safe = (markdown: string) => withSafeLinks(markdown, "full")
+
+  it("keeps an https link, and makes each other link its text", () => {
+    expect(
+      safe(
+        "[a *b*](https://example.com/x?q=1 'title') [c](/d) [e](http://example.com) [f](javascript:x) [](https://example.com) <https://example.com/y>",
+      ),
+    ).toBe(
+      "[a *b*](https://example.com/x) c e f  [https://example.com/y](https://example.com/y)",
+    )
+  })
+
+  it("replaces an image with its text, also in a link", () => {
+    expect(safe("![A [b]](x.png) ![](y.png)")).toBe(
+      "\\[Image: A \\[b\\]\\] ",
+    )
+    expect(safe("[![logo](x.png) home](https://example.com/)")).toBe(
+      "[\\[Image: logo\\] home](https://example.com/)",
+    )
+  })
+
+  it("leaves code and text without links as they are", () => {
+    const text = "# T\n\n`[a](/b)`\n\n```\n![a](b)\n```\n"
+    expect(safe(text)).toBe(text)
+  })
 })
