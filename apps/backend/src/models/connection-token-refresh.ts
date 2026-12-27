@@ -77,6 +77,17 @@ export async function refreshConnectionTokens(input: {
     }
   }
 
+  // Some writers of the config take the first lock, and others the row lock.
+  // A save without both can undo their change.
+  const lockRow = async (tx: Db) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${connectionId}, 0))`,
+    )
+    await tx.execute(
+      sql`select 1 from ${connections} where ${where} for update`,
+    )
+  }
+
   const refreshId = randomUUID()
   const before = await withOrgDbContext(orgId, async (tx) => {
     const stored = await read(tx)
@@ -105,16 +116,23 @@ export async function refreshConnectionTokens(input: {
         .catch({})
         .parse(stored?.row.config.tokenRefreshes)
       // The request of the other refresh has ended after `TOKEN_REQUEST_MAX_MS`.
-      // The same time again is for its save. An older mark is from a worker
-      // that stopped.
+      // An older mark is from a worker that saves now, or that stopped.
       if (
         !Object.values(others).some(
           (startedAt) => Date.now() - startedAt < 2 * TOKEN_REQUEST_MAX_MS,
         )
       )
-        throw error
+        break
       await wait(200)
     }
+    // A save that waits for a lock is before this caller in the queue of that
+    // lock, so this read sees its tokens, however long it waited.
+    const last = await withOrgDbContext(orgId, async (tx) => {
+      await lockRow(tx)
+      return read(tx)
+    }).catch(() => null)
+    if (last && !last.isExpected) return last.tokens
+    throw error
   }
   const tokens: ConnectionTokens = {
     ...refreshed,
@@ -122,14 +140,7 @@ export async function refreshConnectionTokens(input: {
   }
 
   return withOrgDbContext(orgId, async (tx) => {
-    // Some writers of the config take the first lock, and others the row lock.
-    // A save without both can undo their change.
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${connectionId}, 0))`,
-    )
-    await tx.execute(
-      sql`select 1 from ${connections} where ${where} for update`,
-    )
+    await lockRow(tx)
     const current = await read(tx)
     if (!current.isExpected) return current.tokens
     const [updated] = await tx

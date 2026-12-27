@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { config } from "dotenv"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import pg from "pg"
 import {
   afterAll,
@@ -1086,6 +1086,69 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
           },
         }),
       ).rejects.toThrow("invalid_grant")
+    })
+
+    it("give the refused caller the tokens of a save that waits very long for a lock", async () => {
+      const connectionId = generateObjectId("con")
+      await insertConnection(
+        connectionId,
+        storedConfig({
+          accountId: "acme",
+          status: "installed",
+          accessToken: "access-old",
+          refreshToken: "refresh-old",
+        }),
+      )
+      const fresh = {
+        accessToken: "access-fresh",
+        refreshToken: "refresh-rotated",
+        accessTokenExpiresAt: expires,
+      }
+      const refreshWith = (refresh: () => Promise<typeof fresh>) =>
+        refreshPagerdutyConnectionTokensWithLock({
+          orgId: storageOrgId,
+          connectionId,
+          env: storageEnv,
+          expectedRefreshToken: "refresh-old",
+          expectedAccessToken: "access-old",
+          refresh,
+        })
+      const refreshes = await getSystemDb().transaction(async (db) => {
+        // Another writer holds the lock of the connection.
+        await db.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${connectionId}, 0))`,
+        )
+        const { rows } = await db.execute<{ pid: number }>(
+          sql`select pg_backend_pid() as pid`,
+        )
+        const waiting = (count: number) =>
+          vi.waitFor(
+            async () => {
+              const blocked = await getSystemDb().execute(
+                sql`select pid from pg_stat_activity where ${rows[0]?.pid} = any(pg_blocking_pids(pid))`,
+              )
+              expect(blocked.rows).toHaveLength(count)
+            },
+            { timeout: 10_000 },
+          )
+        const first = refreshWith(async () => {
+          // The mark of this refresh is too old when the other one reads it.
+          await withOrgDbContext(storageOrgId, (tx) =>
+            tx.execute(
+              sql`update ${connections} set config = jsonb_set(config, '{tokenRefreshes}', '{"first": 1}') where id = ${connectionId}`,
+            ),
+          )
+          return fresh
+        })
+        await waiting(1)
+        const second = refreshWith(async () => {
+          throw new Error("invalid_grant")
+        })
+        await waiting(2)
+        // An array, so that this transaction ends before the refreshes do.
+        return [first, second]
+      })
+      expect(await Promise.all(refreshes)).toEqual([fresh, fresh])
     })
 
     it("both fail at once when the provider refuses both", async () => {
