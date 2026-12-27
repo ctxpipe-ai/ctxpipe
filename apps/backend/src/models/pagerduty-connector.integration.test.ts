@@ -39,6 +39,7 @@ import {
   serialisePagerdutyConnectionConfigForDb,
 } from "../lib/connection-config.js"
 import { generateObjectId } from "../lib/id.js"
+import { TOKEN_REQUEST_MAX_MS } from "../services/connectors/oauth/token-request.js"
 import { getConnectionDirectoryByConnectionId } from "./connection-directory.js"
 import {
   claimPagerdutyBindingInitialSync,
@@ -1060,6 +1061,31 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
       expect(config).not.toHaveProperty("tokenRefreshes")
       // The refresh keeps the failure counts of the sync.
       expect(config?.sourceSync).toEqual({ failures })
+    })
+
+    it("does not wait for a refresh of a worker that stopped", async () => {
+      const connectionId = generateObjectId("con")
+      await insertConnection(connectionId, {
+        ...storedConfig({
+          accountId: "acme",
+          status: "installed",
+          accessToken: "access-old",
+          refreshToken: "refresh-old",
+        }),
+        tokenRefreshes: { stopped: Date.now() - 2 * TOKEN_REQUEST_MAX_MS },
+      })
+      await expect(
+        refreshPagerdutyConnectionTokensWithLock({
+          orgId: storageOrgId,
+          connectionId,
+          env: storageEnv,
+          expectedRefreshToken: "refresh-old",
+          expectedAccessToken: "access-old",
+          refresh: async () => {
+            throw new Error("invalid_grant")
+          },
+        }),
+      ).rejects.toThrow("invalid_grant")
     })
 
     it("both fail at once when the provider refuses both", async () => {

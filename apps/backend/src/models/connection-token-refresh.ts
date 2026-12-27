@@ -9,6 +9,7 @@ import {
   withOrgDbContext,
 } from "../db/client.js"
 import { type ConnectionType, connections } from "../db/schema/connections.js"
+import { TOKEN_REQUEST_MAX_MS } from "../services/connectors/oauth/token-request.js"
 import type { ConnectionRow } from "./connection-rows.js"
 
 export type ConnectionTokens = {
@@ -103,10 +104,12 @@ export async function refreshConnectionTokens(input: {
         .record(z.string(), z.number())
         .catch({})
         .parse(stored?.row.config.tokenRefreshes)
-      // A refresh of more than a minute ended without a save.
+      // The request of the other refresh has ended after `TOKEN_REQUEST_MAX_MS`.
+      // The same time again is for its save. An older mark is from a worker
+      // that stopped.
       if (
         !Object.values(others).some(
-          (startedAt) => Date.now() - startedAt < 60_000,
+          (startedAt) => Date.now() - startedAt < 2 * TOKEN_REQUEST_MAX_MS,
         )
       )
         throw error
