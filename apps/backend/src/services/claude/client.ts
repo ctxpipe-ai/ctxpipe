@@ -254,13 +254,15 @@ export async function listClaudeArtifacts(input: {
     organizations: new Set(),
     next: null,
   }
+  // An account can have any number of artifacts. At the rate limit, this time
+  // is enough for more than a million.
+  const stopAt = Date.now() + 30 * 60 * 1000
   const cursors = new Set<string>()
   let cursor = input.from ?? null
   for (let count = 0; ; count += 1) {
     if (count === interactivePages) return { ...list, next: cursor }
-    // 100,000 artifacts, shared or not.
-    if (count === 1_000)
-      throw new Error("The Claude artifact list has too many pages")
+    if (Date.now() > stopAt)
+      throw new Error("The Claude artifact list did not end in 30 minutes")
     const page: ArtifactPage = await listPage({
       apiKey: input.apiKey,
       organizations: input.organizations,

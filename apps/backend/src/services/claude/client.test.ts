@@ -138,6 +138,23 @@ describe("listClaudeArtifacts", () => {
     )
   })
 
+  it("reads a list of any length, and fails when it does not end in its time", async () => {
+    let count = 0
+    let minutes = 0
+    server.use(
+      http.get(LIST, () => {
+        count += 1
+        vi.setSystemTime(Date.now() + minutes * 60_000)
+        return page([], count < 1_100 ? `page-${count}` : null)
+      }),
+    )
+    expect((await listClaudeArtifacts({ apiKey })).next).toBeNull()
+    expect(count).toBe(1_100)
+    count = 0
+    minutes = 10
+    await expect(listClaudeArtifacts({ apiKey })).rejects.toThrow("did not end")
+  })
+
   it("fails when the list goes on but gives no cursor", async () => {
     for (const next of [null, ""]) {
       server.use(

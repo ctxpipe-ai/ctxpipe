@@ -83,7 +83,10 @@ const catalogRoute = createRoute({
       content: {
         "application/json": {
           schema: z.object({
-            /** The organizations that share an artifact with all members. */
+            /**
+             * The organizations that gave the key an artifact, with those
+             * that all members can read. An organization can have none.
+             */
             organizations: z.array(
               z.object({
                 id: z.string(),
@@ -162,15 +165,25 @@ export const claudeConnectorRoutes = new OpenAPIHono<AppEnv>({
     const orgId = c.get("orgId")
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
     const { apiKey, connectionId } = c.req.valid("json")
-    if (connectionId && !(await getClaudeConnectionConfig(orgId, connectionId)))
+    const current = connectionId
+      ? await getClaudeConnectionConfig(orgId, connectionId)
+      : undefined
+    if (connectionId && !current)
       return c.json({ error: UNKNOWN_CONNECTION }, 404)
     const organizations = connectionId
       ? await sourceOrganizations(orgId, connectionId)
       : []
+    // An organization with no artifact left cannot prove anything. It stays
+    // as it was, and there is no file of it that a wrong key could delete.
+    const empty = organizations.filter(
+      (id) => current?.organizations?.[id] === "empty",
+    )
     let covered: string[]
     try {
       covered = await claudeKeyOrganizations(apiKey, organizations)
-      const lost = organizations.filter((id) => !covered.includes(id))
+      const lost = organizations.filter(
+        (id) => !covered.includes(id) && !empty.includes(id),
+      )
       if (lost.length)
         return c.json(
           {
@@ -188,7 +201,10 @@ export const claudeConnectorRoutes = new OpenAPIHono<AppEnv>({
       env: c.var.env,
       connectionId,
       apiKey,
-      organizations: covered,
+      organizations: Object.fromEntries([
+        ...empty.map((id) => [id, "empty"]),
+        ...covered.map((id) => [id, "artifacts"]),
+      ]),
     })
     if (!saved) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     // The connection is saved: a failed start must not fail the request. The
@@ -210,7 +226,11 @@ export const claudeConnectorRoutes = new OpenAPIHono<AppEnv>({
     const connection = await getClaudeConnection(orgId, connectionId, c.var.env)
     if (!connection) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     try {
-      const { pages, next } = await listClaudeArtifacts({
+      const {
+        pages,
+        next,
+        organizations: covered,
+      } = await listClaudeArtifacts({
         apiKey: connection.apiKey,
         interactivePages: CLAUDE_CATALOG_PAGES,
         from: cursor,
@@ -219,6 +239,7 @@ export const claudeConnectorRoutes = new OpenAPIHono<AppEnv>({
         string,
         Array<{ id: string; name: string }>
       >()
+      for (const id of covered) organizations.set(id, [])
       for (const { artifacts } of pages)
         for (const { id, name, organization } of artifacts)
           organizations.set(organization, [

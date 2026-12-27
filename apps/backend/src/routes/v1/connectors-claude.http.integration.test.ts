@@ -284,7 +284,10 @@ describe("Claude connector routes (Postgres + msw)", () => {
         await request(`/claude/catalog?connectionId=${connectionId}${cursor}`)
       ).json()) as { organizations: unknown[]; next: string | null }
     const first = await part("")
-    expect(first).toEqual({ organizations: [], next: "20" })
+    expect(first).toEqual({
+      organizations: [{ id: ORG, artifacts: [] }],
+      next: "20",
+    })
     const second = await part(`&cursor=${first.next}`)
     expect(second.organizations).toHaveLength(2)
     expect(second.next).toBeNull()
@@ -384,7 +387,27 @@ describe("Claude connector routes (Postgres + msw)", () => {
     expect(error).not.toContain(SECOND_ORG)
     expect((await connect({ apiKey: NEW_KEY, connectionId })).status).toBe(200)
     expect(await configOf(connectionId)).toMatchObject({
-      organizations: expect.arrayContaining([ORG, SECOND_ORG]),
+      organizations: { [ORG]: "artifacts", [SECOND_ORG]: "artifacts" },
+    })
+  })
+
+  it("reconnects when the last sync found an organization with no artifact left", async () => {
+    const connectionId = await connected()
+    await addSource(connectionId, "claude-empty", "ok")
+    await addSource(connectionId, "claude-not-empty", "ok", SECOND_ORG)
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(connections)
+        .set({
+          config: sql`jsonb_set(${connections.config}, '{organizations}', ${JSON.stringify({ [ORG]: "empty", [SECOND_ORG]: "artifacts" })}::jsonb)`,
+        })
+        .where(eq(connections.id, connectionId)),
+    )
+    // This key gives artifacts of the second organization only.
+    const res = await connect({ apiKey: FOREIGN_KEY, connectionId })
+    expect(res.status).toBe(200)
+    expect(await configOf(connectionId)).toMatchObject({
+      organizations: { [ORG]: "empty", [SECOND_ORG]: "artifacts" },
     })
   })
 

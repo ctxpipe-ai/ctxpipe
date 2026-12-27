@@ -882,9 +882,13 @@ export const claudeConnectionConfigStoredSchema = z.object({
   /**
    * The Claude organizations that gave an artifact to the current key. The
    * organizations of a key cannot change, so an empty list of one of these
-   * means that its artifacts are deleted, not that the key is wrong.
+   * means that its artifacts are deleted, not that the key is wrong. `empty`:
+   * the last sync found its artifacts deleted. A new key cannot prove that it
+   * covers such an organization, so a reconnect does not ask for that.
    */
-  organizations: z.array(z.string()).optional(),
+  organizations: z
+    .record(z.string(), z.enum(["artifacts", "empty"]))
+    .optional(),
 })
 
 export type ClaudeConnectionConfigStored = z.infer<

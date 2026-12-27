@@ -84,8 +84,8 @@ export async function saveClaudeConnection(input: {
   env: Env
   connectionId?: string | undefined
   apiKey: string
-  /** The Claude organizations that the key covers, as the check found. */
-  organizations: string[]
+  /** The Claude organizations of the key, as the check found them. */
+  organizations: NonNullable<ClaudeConnectionConfigStored["organizations"]>
 }): Promise<string | null> {
   const { orgId, connectionId } = input
   const config = {

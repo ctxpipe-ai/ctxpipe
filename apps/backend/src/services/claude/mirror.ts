@@ -170,17 +170,13 @@ export async function mirrorClaudeArtifacts(input: {
       connectionId: connection.connectionId,
       waiting,
     })
+  const covered = { ...connection.organizations }
+  for (const id of organizations)
+    if (list.organizations.has(id)) covered[id] = "artifacts"
+    else if (covered[id]) covered[id] = "empty"
   return {
     artifacts: [...mirrored.values()],
-    state: {
-      artifacts: written,
-      organizations: [
-        ...new Set([
-          ...(connection.organizations ?? []),
-          ...list.organizations,
-        ]),
-      ],
-    },
+    state: { artifacts: written, organizations: covered },
   }
 }
 

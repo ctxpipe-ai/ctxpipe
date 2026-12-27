@@ -30,7 +30,7 @@ Facts that set the design, from the documentation of Anthropic (December 2026):
 9. **Kinds:** a page, a Markdown file, a Doc, and a Sheet give their text. A version with many files gives its HTML and Markdown files. The docs do not describe the data files of Slides, Design, and Motion, so the file says how many files it leaves out.
 10. **A page with scripts gets a line** that says that data from a script is not in the file. ctxpipe runs no page.
 11. **Graph:** the kind is `Artifact`. The links in the text to pull requests, issues, and pages become edges through the shared resolver. An artifact has no key of its own, because the API gives no URL.
-12. **A refused key** (`401`, `403`, or a `404` of the list) marks the connection revoked, with a compare and set on the ciphertext. If the Compliance API is off (`400`), the files stay and the source tells it after three syncs. A reconnect starts a sync at once. It refuses a key that gives no artifact for one of the organizations that the sources use.
+12. **A refused key** (`401`, `403`, or a `404` of the list) marks the connection revoked, with a compare and set on the ciphertext. If the Compliance API is off (`400`), the files stay and the source tells it after three syncs. A reconnect starts a sync at once. It refuses a key that gives no artifact for one of the organizations that the sources use, unless the last sync found that this organization has no artifact left.
 
 ## Differences from CTX-2304
 

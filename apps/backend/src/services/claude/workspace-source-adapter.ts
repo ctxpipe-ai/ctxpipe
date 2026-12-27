@@ -96,11 +96,20 @@ export const claudeSourceAdapter: SourceAdapter<ClaudeSourceScope> = {
         return error
       throw error
     })
+    // A full source has the files of each list of the same organization, so
+    // only its item syncs. What the sync says about it is also true for them.
+    const full = new Set(
+      all.flatMap((item) => (item.artifact ? [] : item.organization)),
+    )
+    const rootsIn = (path: string) =>
+      all.flatMap(({ root }) => (root.startsWith(path) ? root : []))
     const result = await syncSourceItems({
       provider: "claude",
       orgId,
       connectionId,
-      items: all,
+      items: all.filter(
+        (item) => !item.artifact || !full.has(item.organization),
+      ),
       sourceSync: connection.sourceSync,
       countFailures,
       existing,
@@ -110,7 +119,7 @@ export const claudeSourceAdapter: SourceAdapter<ClaudeSourceScope> = {
           return { missing: API_OFF_DETAIL }
         // A key of another organization gives an empty list, and that must
         // not look like an organization whose artifacts are all deleted.
-        if (!mirror.state.organizations.includes(organization))
+        if (!mirror.state.organizations[organization])
           return { missing: noArtifacts(organization) }
         const read = mirror.artifacts.filter(
           (entry) =>
@@ -129,16 +138,13 @@ export const claudeSourceAdapter: SourceAdapter<ClaudeSourceScope> = {
     })
     if (!(mirror instanceof Error))
       await saveClaudeSyncState(connection, mirror.state)
-    // One artifact can be in two sources: a full one, and a list.
-    return "files" in result
-      ? {
-          ...result,
-          files: [
-            ...new Map(result.files.map((file) => [file.path, file])).values(),
-          ],
-          deletePaths: [...new Set(result.deletePaths)],
-        }
-      : result
+    return {
+      ...result,
+      keepPaths: result.keepPaths?.flatMap(rootsIn),
+      unreachable: result.unreachable?.flatMap((lost) =>
+        rootsIn(lost.path).map((path) => ({ ...lost, path })),
+      ),
+    }
   },
   async checkAccess({ orgId, connectionId, scope, env }) {
     const connection = await loadConnection(orgId, connectionId, env)
@@ -154,7 +160,7 @@ export const claudeSourceAdapter: SourceAdapter<ClaudeSourceScope> = {
       if (list.next) return null
       if (
         !list.organizations.has(organization) &&
-        !connection.organizations?.includes(organization)
+        !connection.organizations?.[organization]
       )
         return noArtifacts(organization)
       const shared = new Set(

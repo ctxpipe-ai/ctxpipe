@@ -358,6 +358,9 @@ describe("Claude source adapter (Postgres + msw)", () => {
     await sync(connection, trees)
 
     expect(names(trees, all)).toEqual([])
+    expect(
+      (await getClaudeConnection(seed.orgId, connection, env))?.organizations,
+    ).toEqual({ [ORG]: "empty" })
     const [row] = await listWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: all,
@@ -587,7 +590,7 @@ describe("Claude source adapter (Postgres + msw)", () => {
           env,
           connectionId,
           apiKey: "sk-ant-api01-other",
-          organizations: [OTHER_ORG],
+          organizations: { [OTHER_ORG]: "artifacts" },
         })
       },
       "Check that the key covers it",
@@ -598,6 +601,10 @@ describe("Claude source adapter (Postgres + msw)", () => {
       claude.artifacts = [plan]
       const connection = await addConnection()
       const all = await addSource(connection, slug)
+      const one = await addSource(connection, `${slug}-one`, {
+        organization: ORG,
+        artifacts: [plan.id],
+      })
       const trees: Trees = new Map()
       await sync(connection, trees)
       await change(connection)
@@ -608,13 +615,18 @@ describe("Claude source adapter (Postgres + msw)", () => {
         await sync(connection, trees)
       }
 
-      expect(names(trees, all)).toEqual(["cart_01Plan/rollout-plan.md"])
-      const [row] = await listWorkspaceSourceRows({
-        orgId: seed.orgId,
-        workspaceId: all,
-      })
-      expect(row?.status).toBe("out_of_access")
-      expect(row?.statusDetail).toContain(detail)
+      // The full source, and the list of the same organization.
+      for (const workspaceId of [all, one]) {
+        expect(names(trees, workspaceId)).toEqual([
+          "cart_01Plan/rollout-plan.md",
+        ])
+        const [row] = await listWorkspaceSourceRows({
+          orgId: seed.orgId,
+          workspaceId,
+        })
+        expect(row?.status).toBe("out_of_access")
+        expect(row?.statusDetail).toContain(detail)
+      }
     },
   )
 

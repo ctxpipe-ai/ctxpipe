@@ -100,7 +100,10 @@ export const TwoOrganizations = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(
       claudeCatalogHandler(
-        { organizations: [], next: "part-2" },
+        {
+          organizations: [{ id: CLAUDE_STORY_ORGANIZATION, artifacts: [] }],
+          next: "part-2",
+        },
         {
           organizations: [
             ...claudeStoryCatalog.organizations,
@@ -165,7 +168,7 @@ export const RemovedArtifactCanBeCleared = meta.story({
     await expect(
       canvas.queryByRole("checkbox", { name: "Search latency investigation" }),
     ).toBeNull()
-    const gone = canvas.getByRole("checkbox", { name: "cart_01Gone" })
+    const gone = canvas.getByRole("checkbox", { name: /^cart_01Gone/ })
     await expect(gone).toBeChecked()
     await userEvent.click(gone)
     await expect(args.onChange).toHaveBeenLastCalledWith({
@@ -173,7 +176,7 @@ export const RemovedArtifactCanBeCleared = meta.story({
       artifacts: ["cart_01Old"],
     })
     await expect(
-      canvas.getByRole("checkbox", { name: "cart_01Old" }),
+      canvas.getByRole("checkbox", { name: /^cart_01Old/ }),
     ).toBeChecked()
   },
 })

@@ -75,6 +75,9 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
   })
   const loading = useSkeletonHold(catalogQuery.isPending)
   const organizations = joinedOrganizations(catalogQuery.data?.pages ?? [])
+  const nothingShared = organizations.every(
+    ({ artifacts }) => artifacts.length === 0,
+  )
   const only = organizations.length === 1 ? organizations[0]?.id : undefined
   const organization = selection.organization ?? only ?? null
   const shared =
@@ -134,14 +137,14 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
             ? catalogQuery.error.message
             : "Could not load Claude artifacts. Try again."}
         </InlineAlert>
-      ) : organizations.length === 0 && !organization && more ? (
+      ) : nothingShared && !selection.organization && more ? (
         <>
           <p className="type-body text-muted-foreground">
             No shared artifact in the first part of the list.
           </p>
           {more}
         </>
-      ) : organizations.length === 0 && !organization ? (
+      ) : nothingShared && !selection.organization ? (
         <InlineAlert variant="warning">
           No artifact is shared with a whole organization. Share one in Claude,
           then open this step again.
@@ -226,6 +229,12 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
                         >
                           {name}
                         </span>
+                        {/* A later part of the list can still have it. */}
+                        {name === id && !catalogQuery.hasNextPage ? (
+                          <span className="shrink-0 text-muted-foreground">
+                            Not shared any more, does not sync
+                          </span>
+                        ) : null}
                       </Checkbox>
                     ))}
                   </CheckboxGroup>
