@@ -43,7 +43,9 @@ const LINEAR_KINDS: Record<string, string> = {
  * `pagerduty/incidents/…`, `github/pulls/<owner>/<repo>/<file>.md`,
  * `github/issues/<owner>/<repo>/<number>.md`,
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
- * `plain/threads/labels/<id>/…`, `google-drive/files/<file>/index.md`.
+ * `plain/threads/labels/<id>/…`, `google-drive/files/<file>/index.md`,
+ * `azure-devops/<organization>/<project>/work-items/<id>.md`,
+ * `azure-devops/<organization>/<project>/wiki/<wiki>/<page>/…/index.md`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -87,9 +89,22 @@ export function mirrorUnitKind(path: string): string | null {
       return parts[1] === "files" && parts.length === 4 && file === "index.md"
         ? "Document"
         : null
+    case "azure-devops":
+      if (azureDevOpsWorkItemIdOfPath(path)) return "Issue"
+      return parts[3] === "wiki" && parts.length >= 7 && file === "index.md"
+        ? "Page"
+        : null
     default:
       return null
   }
+}
+
+/** The id of the work item of an Azure DevOps mirror file, or null. */
+export function azureDevOpsWorkItemIdOfPath(path: string): string | null {
+  return (
+    /^azure-devops\/[^/]+\/[^/]+\/work-items\/(\d+)\.md$/.exec(path)?.[1] ??
+    null
+  )
 }
 
 /**
@@ -170,6 +185,43 @@ export function parseGoogleDriveUrl(rawUrl: string): string | null {
   return id ? `gdrive:${id}` : null
 }
 
+/**
+ * The key of an Azure DevOps work item or wiki page from its URL, else null:
+ * `ado:<organization>:item:<id>` or `ado:<organization>:<project>/<wiki>:<id>`.
+ * An organization has two hosts, and a work item can have its project in the
+ * path or not. A page id is unique only in its wiki.
+ */
+export function parseAzureDevOpsUrl(rawUrl: string): string | null {
+  if (!URL.canParse(rawUrl.trim())) return null
+  const url = new URL(rawUrl.trim())
+  const path = url.pathname.toLowerCase()
+  const legacy = /^([a-z0-9-]+)\.visualstudio\.com$/.exec(url.hostname)?.[1]
+  const [, organization, rest] =
+    url.hostname === "dev.azure.com"
+      ? (/^\/([a-z0-9-]+)(\/.*)$/.exec(path) ?? [])
+      : legacy
+        ? [path, legacy, path.replace(/^\/defaultcollection(?=\/)/, "")]
+        : []
+  if (!organization || !rest) return null
+  const item = /^(?:\/[^/]+)?\/_workitems\/edit\/(\d+)\/?$/.exec(rest)?.[1]
+  if (item) return `ado:${organization}:item:${item}`
+  const page = /^\/([^/]+)\/_wiki\/wikis\/([^/]+)\/(\d+)(?:\/|$)/.exec(rest)
+  return page ? `ado:${organization}:${page[1]}/${page[2]}:${page[3]}` : null
+}
+
+/**
+ * The keys of the work items that a text names as `AB#123`, the form that
+ * Azure Boards reads in GitHub
+ * (https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github).
+ * It does not name the organization.
+ */
+export function* azureBoardsReferences(
+  text: string,
+): Generator<{ index: number; text: string; key: string }> {
+  for (const match of text.matchAll(/(?<![\w/#])AB#([1-9]\d{0,9})(?!\w)/g))
+    yield { index: match.index, text: match[0], key: `ab:${match[1]}` }
+}
+
 /** Keys that a provider URL can name. Unknown URLs give no key. */
 function urlKeys(url: string, sites: ProviderSites): string[] {
   const keys: string[] = []
@@ -190,6 +242,8 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
   if (notionId) keys.push(notionId)
   const drive = parseGoogleDriveUrl(url)
   if (drive) keys.push(drive)
+  const azureDevOps = parseAzureDevOpsUrl(url)
+  if (azureDevOps) keys.push(azureDevOps)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
   return keys
@@ -214,7 +268,7 @@ function linearIdentifierOf(
  * The keys under which other files can name one mirror unit: from its
  * `notion_id`, its `url` (the keys that `keysOfUrl` gives), its Linear
  * `identifier`, the `id` of a Linear file (CTX-1716), and the path of a
- * Confluence page or a Slack thread. The knowledge plane gives its own
+ * Confluence page, a Slack thread or an Azure DevOps work item. The knowledge plane gives its own
  * `keysOfUrl` (CTX-1400).
  */
 export function mirrorUnitKeys(
@@ -244,6 +298,8 @@ export function mirrorUnitKeys(
   if (linearId) keys.push(linearId)
   const page = confluencePageIdOfPath(path)
   if (page) keys.push(confluencePageDedupKey(page))
+  const workItem = azureDevOpsWorkItemIdOfPath(path)
+  if (workItem) keys.push(`ab:${workItem}`)
   const thread =
     /^slack\/channels\/[^/]+--([A-Z0-9]+)\/threads\/\d{4}\/\d{2}\/(\d+\.\d+)\/thread\.md$/.exec(
       path,
@@ -405,6 +461,9 @@ export function referenceLinks(input: {
       for (const identifier of findLinearIdentifiers(text, [...teamKeys])) {
         addKey(issueDedupKey(identifier))
       }
+    })
+    guarded("Azure Boards", () => {
+      for (const { key } of azureBoardsReferences(text)) addKey(key)
     })
     const dir = unit.path.split("/").slice(0, -1).join("/")
     for (const href of unit.links) {

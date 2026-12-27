@@ -5,6 +5,7 @@ import {
   githubConnectionConfigStoredSchema,
   googleDriveConnectionConfigStoredSchema,
   linearConnectionConfigStoredSchema,
+  microsoftConnectionConfigStoredSchema,
   notionConnectionConfigSchema,
   pagerdutyConnectionConfigStoredSchema,
   plainConnectionConfigStoredSchema,
@@ -174,6 +175,12 @@ export function storedConnectionStatus(
     case "google-drive": {
       // A row exists only after the tokens are saved.
       const parsed = googleDriveConnectionConfigStoredSchema.safeParse(config)
+      if (!parsed.success) return "setup_pending"
+      return statusFrom(parsed.data.status, parsed.data.status === "installed")
+    }
+    case "azure-devops": {
+      // A row exists only after the tokens are saved.
+      const parsed = microsoftConnectionConfigStoredSchema.safeParse(config)
       if (!parsed.success) return "setup_pending"
       return statusFrom(parsed.data.status, parsed.data.status === "installed")
     }

@@ -20,9 +20,12 @@ import {
 } from "../domain/codeIngestion/referenceResolver.js"
 import { resolveHydrateLink } from "../domain/workspaces/hydrate.js"
 import {
+  azureBoardsReferences,
+  azureDevOpsWorkItemIdOfPath,
   confluencePageIdOfPath,
   githubBlobOf,
   mirrorUnitKeys,
+  parseAzureDevOpsUrl,
   parseGoogleDriveUrl,
   parseNotionPageUrl,
 } from "../domain/workspaces/mirror-units.js"
@@ -95,6 +98,8 @@ export function referenceKeysOfUrl(url: string): string[] {
   if (notion) keys.push(notion)
   const drive = parseGoogleDriveUrl(url)
   if (drive) keys.push(drive)
+  const azureDevOps = parseAzureDevOpsUrl(url)
+  if (azureDevOps) keys.push(azureDevOps)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
   return keys
@@ -127,6 +132,24 @@ function linearIssueIdLinks(
     ]),
     ...links("HAS_LABEL", asStringArray(attributes.labelIds)),
   ]
+}
+
+/** An Azure DevOps work item is `PART_OF` its parent, for example its epic. */
+function azureDevOpsParentLinks(
+  path: string,
+  attributes: Record<string, unknown>,
+): ReferenceLink[] {
+  const { url, parent } = attributes
+  if (
+    !azureDevOpsWorkItemIdOfPath(path) ||
+    typeof url !== "string" ||
+    typeof parent !== "number"
+  )
+    return []
+  const key = parseAzureDevOpsUrl(url.replace(/\d+$/, String(parent)))
+  return key
+    ? [{ key, predicate: "PART_OF", confidence: 1, validFrom: null, text: "" }]
+    : []
 }
 
 /**
@@ -381,6 +404,7 @@ export function textReferences(prose: string, path: string): TextReference[] {
   return [
     ...githubReferencesOf(prose, githubRepositoryOfPath(path)),
     ...linearReferencesOf(prose),
+    ...azureBoardsReferences(prose),
   ].sort((a, b) => a.index - b.index)
 }
 
@@ -671,6 +695,8 @@ export function fileReferences(input: {
   // target when it is read, and it stores no placeholder row.
   for (const { text: identifier, key } of linearReferencesOf(text))
     linkTo(key, identifier)
+  for (const { text: reference, key } of azureBoardsReferences(text))
+    linkTo(key, reference)
   // The repository of a GitHub mirror file names the repository of a bare
   // `#N` (CTX-1900).
   // A file with no valid `repository` takes it from its mirror path.
@@ -688,6 +714,7 @@ export function fileReferences(input: {
   ))
     linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
+  for (const link of azureDevOpsParentLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it
   // finds the page after the page moved.
   const dir = path.split("/").slice(0, -1).join("/")

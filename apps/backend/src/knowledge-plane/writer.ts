@@ -418,10 +418,11 @@ const fileVersion = (blobSha: string, variant: string) =>
  *   resolves to a Workspace path (`workspaceBlobPath`);
  * - the source repositories of the tree, because the `CHANGED` keys of a
  *   package file come from them;
- * - the Google Drive source, if the tree has one. A file that an earlier code
- *   version stored has no key for a link to a Google file. Only a Workspace
- *   with this source can use the key, so only its files are written again
- *   (ADR-086), and `KNOWLEDGE_PROJECTION_CODE_VERSION` stays.
+ * - `google-drive` and `azure-devops`, each if the tree has a source of it. A
+ *   file that an earlier code version stored has no key for a link to such
+ *   content. Only a Workspace with this source can use the key, so only its
+ *   files are written again (ADR-086, ADR-089), and
+ *   `KNOWLEDGE_PROJECTION_CODE_VERSION` stays.
  *
  * A full rebuild after lost rows also adds its `rebuildId` (ADR-067 decision
  * 8), so that it writes each file version again. Without it, the variant is
@@ -432,7 +433,7 @@ const fileVariant = (
   knowledge: {
     remoteUrl: string
     sourceRepositories: ReadonlyMap<string, string>
-    hasGoogleDriveSource: boolean
+    linkedProviders: readonly string[]
   } | null,
   rebuildId: string | null,
 ) =>
@@ -443,7 +444,7 @@ const fileVariant = (
         knowledge && [
           knowledge.remoteUrl,
           [...knowledge.sourceRepositories].sort(),
-          ...(knowledge.hasGoogleDriveSource ? ["google-drive"] : []),
+          ...knowledge.linkedProviders,
         ],
         ...(rebuildId ? [rebuildId] : []),
       ]),
@@ -517,8 +518,10 @@ async function applyChangeSet(input: {
       {
         remoteUrl: input.remote.url,
         sourceRepositories,
-        hasGoogleDriveSource: [...tree.keys()].some((path) =>
-          path.startsWith(`${SOURCES_FOLDER_PREFIX}google-drive/`),
+        linkedProviders: ["google-drive", "azure-devops"].filter((provider) =>
+          [...tree.keys()].some((path) =>
+            path.startsWith(`${SOURCES_FOLDER_PREFIX}${provider}/`),
+          ),
         ),
       },
       input.rebuildId,

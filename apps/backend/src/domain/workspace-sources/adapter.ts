@@ -1,4 +1,5 @@
 import type { Env } from "../../config/env.js"
+import { azureDevOpsSourceAdapter } from "../../services/azure-devops/workspace-source-adapter.js"
 import { buildkiteSourceAdapter } from "../../services/buildkite/workspace-source-adapter.js"
 import { confluenceSourceAdapter } from "../../services/confluence/workspace-source-adapter.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
@@ -146,4 +147,5 @@ export const SOURCE_ADAPTERS: Partial<Record<SourceProvider, SourceAdapter>> = {
   slack: slackSourceAdapter,
   buildkite: buildkiteSourceAdapter as SourceAdapter,
   "google-drive": googleDriveSourceAdapter as SourceAdapter,
+  "azure-devops": azureDevOpsSourceAdapter as SourceAdapter,
 }

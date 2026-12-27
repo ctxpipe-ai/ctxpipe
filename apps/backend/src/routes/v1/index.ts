@@ -13,6 +13,10 @@ import { ingestToolBridgeRoutes } from "../../domain/ingestion/ingest-tools.js"
 import { atlassianOauthCallbackRoutes } from "./atlassian-oauth-callback.js"
 import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
+import {
+  azureDevOpsConnectorRoutes,
+  azureDevOpsOauthCallbackRoutes,
+} from "./connectors-azure-devops.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
 import {
   googleDriveConnectorRoutes,
@@ -116,6 +120,10 @@ const googleDriveConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", googleDriveConnectorRoutes)
 
+const azureDevOpsConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", azureDevOpsConnectorRoutes)
+
 const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
@@ -141,6 +149,10 @@ function createOrgScopedV1<BasePath extends string>(
         "/connectors/google-drive/*",
         browserSessionOnly("Sign in to manage Google Drive"),
       )
+      .use(
+        "/connectors/azure-devops/*",
+        browserSessionOnly("Sign in to manage Azure DevOps"),
+      )
       .use("*", withCookieAuth)
       .use("*", withBearerAuth)
       .use("*", requireAuth)
@@ -161,6 +173,7 @@ function createOrgScopedV1<BasePath extends string>(
       .route("/connectors/buildkite", buildkiteConnectorScoped)
       .route("/connectors/plain", plainConnectorScoped)
       .route("/connectors/google-drive", googleDriveConnectorScoped)
+      .route("/connectors/azure-devops", azureDevOpsConnectorScoped)
       .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
       .route("/connectors/slack", slackConnectorScoped)
       .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
@@ -211,6 +224,10 @@ function createUserScopedV1() {
         "/integrations/google-drive/*",
         browserSessionOnly("Sign in to connect Google Drive"),
       )
+      .use(
+        "/integrations/azure-devops/*",
+        browserSessionOnly("Sign in to connect Azure DevOps"),
+      )
       .use("*", withCookieAuth)
       .use("*", withBearerAuth)
       .use("*", requireAuth)
@@ -219,6 +236,7 @@ function createUserScopedV1() {
       .route("/integrations/linear", linearOauthCallbackRoutes)
       .route("/integrations/pagerduty", pagerdutyOauthCallbackRoutes)
       .route("/integrations/google-drive", googleDriveOauthCallbackRoutes)
+      .route("/integrations/azure-devops", azureDevOpsOauthCallbackRoutes)
       .route("/me/github/installations", meGithubInstallationsRoutes)
       .route("/me/connected-apps", meConnectedAppsRoutes)
       .route("/me/api-keys", meApiKeysRoutes)

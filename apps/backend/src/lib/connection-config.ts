@@ -885,3 +885,49 @@ export const googleDriveConnectionConfigStoredSchema = z.object({
 export type GoogleDriveConnectionConfigStored = z.infer<
   typeof googleDriveConnectionConfigStoredSchema
 >
+
+/**
+ * Where the last sync of the work items of one Azure DevOps project ended
+ * (ADR-089). The next sync reads only the later changes, but only when the
+ * files in the repository are the files of that sync (`files`).
+ */
+const azureDevOpsCheckpointSchema = z.object({
+  /** The time of Azure DevOps at the start of the sync. */
+  changedSince: z.string(),
+  /** A hash of the paths and the contents of all files of the project. */
+  files: z.string(),
+  /** The size of the text, to know when it can pass the limit. */
+  textBytes: z.number(),
+  /** Set when the limit stopped the sync: no older work item has a file. */
+  oldestId: z.number().optional(),
+  /** Work items with an attachment that did not download. */
+  retryIds: z.array(z.number()),
+})
+export type AzureDevOpsCheckpoint = z.infer<typeof azureDevOpsCheckpointSchema>
+
+/**
+ * Stored in `connections.config` for each connector that signs in with
+ * Microsoft Entra ID (ADR-089). A row exists only after a person connected a
+ * Microsoft account.
+ */
+export const microsoftConnectionConfigStoredSchema = z.object({
+  /** The Entra tenant (`tid`). The connection never changes to another one. */
+  tenantId: z.string().min(1),
+  /** The object id (`oid`) of the person in the tenant. */
+  accountId: z.string().min(1),
+  accountName: z.string(),
+  accessTokenEnc: z.string().min(1),
+  refreshTokenEnc: z.string().min(1),
+  accessTokenExpiresAt: z.string().datetime(),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+  /**
+   * Azure DevOps only, by the root path of the work items of a project. A
+   * reconnect removes them: another person can see other work items.
+   */
+  checkpoints: z.record(z.string(), azureDevOpsCheckpointSchema).optional(),
+})
+
+export type MicrosoftConnectionConfigStored = z.infer<
+  typeof microsoftConnectionConfigStoredSchema
+>

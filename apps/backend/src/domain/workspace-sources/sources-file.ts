@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { azureDevOpsSourceScope } from "./providers/azure-devops.js"
 import { buildkiteSourceScope } from "./providers/buildkite.js"
 import { confluenceSourceScope } from "./providers/confluence.js"
 import { gitSourceScope } from "./providers/git.js"
@@ -38,6 +39,7 @@ const PROVIDER_SCOPES = {
   buildkite: buildkiteSourceScope,
   plain: plainSourceScope,
   "google-drive": googleDriveSourceScope,
+  "azure-devops": azureDevOpsSourceScope,
   git: gitSourceScope,
 }
 

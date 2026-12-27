@@ -353,6 +353,8 @@ function sourceTypeOf(file: {
     case "plain":
     case "pagerduty":
       return "issue"
+    case "azure-devops":
+      return file.kind === "Issue" ? "issue" : "docs"
     case "slack":
       return "chat"
     default:
