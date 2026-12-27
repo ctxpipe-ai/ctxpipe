@@ -2,6 +2,7 @@
   "title": "Connectors",
   "pages": [
     "github",
+    "azure-devops",
     "buildkite",
     "confluence",
     "google-drive",

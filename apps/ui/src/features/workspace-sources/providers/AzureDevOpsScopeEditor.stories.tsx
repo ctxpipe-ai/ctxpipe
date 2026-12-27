@@ -112,7 +112,9 @@ export const OrganizationWithoutProjects = meta.story({
       await canvas.findByRole("option", { name: "acme-labs" }),
     )
     await waitFor(() =>
-      expect(canvas.getByText(/No projects found/)).toBeVisible(),
+      expect(
+        canvas.getByText(/cannot open a project of this organization/),
+      ).toBeVisible(),
     )
     await expect(args.onChange).toHaveBeenLastCalledWith(null)
   },

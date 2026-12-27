@@ -244,6 +244,10 @@ export interface CtxPipeConnectorSecretsProps {
   readonly googleDriveClientSecret?: cdk.SecretValue
   /** The browser API key of the Google Picker. */
   readonly googleDrivePickerApiKey?: cdk.SecretValue
+  readonly microsoftEntraClientId?: cdk.SecretValue
+  readonly microsoftEntraClientSecret?: cdk.SecretValue
+  /** Set it to let only the accounts of this Microsoft Entra tenant connect. */
+  readonly microsoftEntraTenantId?: cdk.SecretValue
 }
 
 /**

@@ -65,12 +65,6 @@ const RECONNECT_DETAIL =
  */
 const CONTENT_MAX_BYTES = 64 * 1024 * 1024
 
-/**
- * The version of the text of a work item file. Raise it when the converter
- * changes, so that the next sync reads each work item again.
- */
-const WORK_ITEM_FORMAT = 1
-
 type Item = SourceItem & {
   organization: string
   project: { id: string; name: string }
@@ -101,7 +95,9 @@ type ExistingFile = { path: string; sha: string | null }
  * the result is null.
  */
 function filesHash(files: ReadonlyMap<string, string | null>): string | null {
-  const hash = createHash("sha256").update(String(WORK_ITEM_FORMAT))
+  // The version of the text of a work item file. Raise it when the converter
+  // changes, so that the next sync reads each work item again.
+  const hash = createHash("sha256").update("1")
   for (const [path, sha] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (!sha) return null
     hash.update(`\0${path}\0${sha}`)

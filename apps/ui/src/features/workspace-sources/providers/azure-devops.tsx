@@ -139,12 +139,14 @@ export function AzureDevOpsScopeEditor(props: SourceScopeEditorProps) {
       )}
       {organization ? (
         <>
-          <SearchField
-            aria-label={`Filter Azure DevOps projects for ${label ?? "this source"}`}
-            placeholder="Filter projects"
-            value={filter}
-            onChange={setFilter}
-          />
+          {loadingProjects || catalog.length ? (
+            <SearchField
+              aria-label={`Filter Azure DevOps projects for ${label ?? "this source"}`}
+              placeholder="Filter projects"
+              value={filter}
+              onChange={setFilter}
+            />
+          ) : null}
           {loadingProjects || listed.length || !error ? (
             <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
               {loadingProjects ? (
@@ -188,8 +190,9 @@ export function AzureDevOpsScopeEditor(props: SourceScopeEditorProps) {
                 </ul>
               ) : (
                 <p className="type-body text-muted-foreground">
-                  No projects found. Check the filter, or the access of the
-                  account.
+                  {catalog.length
+                    ? "No projects match the filter."
+                    : "The connected account cannot open a project of this organization. Give it access in Azure DevOps, or select another organization."}
                 </p>
               )}
             </div>
@@ -202,7 +205,7 @@ export function AzureDevOpsScopeEditor(props: SourceScopeEditorProps) {
             ? error.message
             : "Could not load the Azure DevOps projects. Try again."}
         </InlineAlert>
-      ) : organization && !loadingProjects && selected.length === 0 ? (
+      ) : catalog.length > 0 && selected.length === 0 ? (
         <p className="type-body text-muted-foreground">
           Select at least one project.
         </p>

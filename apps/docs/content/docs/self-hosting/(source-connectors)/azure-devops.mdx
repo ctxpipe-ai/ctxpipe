@@ -1,0 +1,209 @@
+---
+title: Azure DevOps
+description: Make an app registration in Microsoft Entra ID, approve it, and set it on a self-hosted ctxpipe.
+---
+
+## Overview
+
+Self-hosted Azure DevOps needs an app registration in Microsoft Entra ID that
+you own. People sign in with it and give ctxpipe access to read work items and
+wikis. The values are deployment settings. The traffic goes between your
+deployment, the browser, and Microsoft.
+
+## What you need
+
+- Permission to register an app in the
+  [Microsoft Entra admin center](https://entra.microsoft.com).
+- An Azure DevOps organization that is connected to a Microsoft Entra tenant.
+  Azure DevOps does not accept a personal Microsoft account from an Entra app.
+- The public HTTPS address of ctxpipe (`AUTH_BASE_URL`).
+- Network access from the backend and the worker to
+  `login.microsoftonline.com`, `dev.azure.com`, and
+  `app.vssps.visualstudio.com`.
+
+## Set up Microsoft Entra ID
+
+<Steps>
+  <Step>
+    ### Register the app
+
+    Open **Entra ID → App registrations → New registration**. Set the name, for
+    example ctxpipe.
+
+    - Select **Single tenant** when all users are in your tenant. You must then
+      also set `MICROSOFT_ENTRA_TENANT_ID`.
+    - Select **Multiple Entra ID tenants** when people of other companies connect
+      their own Azure DevOps.
+
+    Under **Redirect URI**, select the platform **Web**, and add this URI
+    exactly:
+
+    ```text
+    {AUTH_BASE_URL}/api/v1/integrations/azure-devops/callback
+    ```
+
+    Copy the **Application (client) ID** and the **Directory (tenant) ID**.
+  </Step>
+
+  <Step>
+    ### Add the permissions
+
+    Open **API permissions → Add a permission → Azure DevOps → Delegated
+    permissions**. Add these three:
+
+    | Permission | Use |
+    | --- | --- |
+    | `vso.work` | Read work items, their comments, and their files |
+    | `vso.wiki` | Read wikis |
+    | `vso.profile` | List the organizations and the projects of the account |
+
+    ctxpipe also asks for `openid`, `profile`, and `offline_access` of
+    Microsoft Graph. They give the tenant and the name of the account, and the
+    refresh of the access.
+  </Step>
+
+  <Step>
+    ### Approve the app for the company
+
+    When your tenant lets only an admin approve apps, a Microsoft Entra admin
+    selects **Grant admin consent** on the same page. For an app with multiple
+    tenants, the admin of each tenant opens this address one time:
+
+    ```text
+    https://login.microsoftonline.com/{tenant-id}/adminconsent?client_id={client-id}
+    ```
+  </Step>
+
+  <Step>
+    ### Create the client secret
+
+    Under **Certificates & secrets**, create a client secret and copy its
+    **Value**, not its ID. Write down the day on which it expires: after that
+    day no connection can sync until you set a new one.
+  </Step>
+</Steps>
+
+## Set the values
+
+Set the values on the backend and the worker. The worker needs them to refresh
+the access.
+
+### Docker Compose
+
+Add the values to the root `.env`, then restart the backend and the worker:
+
+```bash
+MICROSOFT_ENTRA_CLIENT_ID=00000000-0000-0000-0000-000000000000
+MICROSOFT_ENTRA_CLIENT_SECRET=...
+# Optional: only accounts of this tenant can connect.
+MICROSOFT_ENTRA_TENANT_ID=11111111-1111-1111-1111-111111111111
+pnpm start
+```
+
+### AWS CDK
+
+Pass the values through `connectorSecrets`:
+
+```ts
+new CtxPipe(stack, "CtxPipe", {
+  // other required settings
+  connectorSecrets: {
+    microsoftEntraClientId: cdk.SecretValue.secretsManager(
+      "microsoft-entra/client-id",
+    ),
+    microsoftEntraClientSecret: cdk.SecretValue.secretsManager(
+      "microsoft-entra/client-secret",
+    ),
+    // Optional: only accounts of this tenant can connect.
+    microsoftEntraTenantId: cdk.SecretValue.secretsManager(
+      "microsoft-entra/tenant-id",
+    ),
+  },
+});
+```
+
+ctxpipe encrypts the tokens of each connection in its database, with the
+connection secret key of the deployment. There is no webhook.
+
+## Verify the connector
+
+1. Open **Connectors**, select **Add connection**, then select **Connect** on
+   the **Azure DevOps** row.
+2. Select **Connect Microsoft account** and accept the access. The setup goes to
+   **Add to Workspaces**.
+3. Select a Workspace, the organization, and one small project.
+4. Choose **Add to Workspaces**, and merge the pull request that adds
+   `sources/azure-devops/<name>.md`.
+5. Confirm that the source shows **Connected** in the Workspace settings, and
+   that files appear under `azure-devops/`.
+6. Change a work item and select **Sync now** in the menu of the connector card.
+   Confirm the commit with the change.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### “Azure DevOps is not set up on this ctxpipe deployment”
+
+</summary>
+
+The client ID or the client secret is missing on the backend. Set the values and
+restart.
+
+</details>
+
+<details>
+<summary>
+
+### Microsoft shows AADSTS50011
+
+</summary>
+
+The redirect URI of the app must be the same as
+`{AUTH_BASE_URL}/api/v1/integrations/azure-devops/callback`, with the same scheme
+and host, and with no slash at the end. Its platform must be **Web**.
+
+</details>
+
+<details>
+<summary>
+
+### Microsoft shows AADSTS50194
+
+</summary>
+
+The app is for one tenant, and `MICROSOFT_ENTRA_TENANT_ID` is not set. Set it, or
+change the app to multiple tenants.
+
+</details>
+
+<details>
+<summary>
+
+### Microsoft shows AADSTS650053 or “invalid_scope”
+
+</summary>
+
+A permission of Azure DevOps is missing in the app. Add the three delegated
+permissions, then connect again.
+
+</details>
+
+<details>
+<summary>
+
+### All connections stop to sync on the same day
+
+</summary>
+
+The client secret expired. Create a new one, set
+`MICROSOFT_ENTRA_CLIENT_SECRET` on the backend and the worker, and restart. The
+connections then sync again, with no reconnect.
+
+</details>
+
+## User guide
+
+See [Azure DevOps connector](/docs/connections/source-connectors/azure-devops)
+for the scope, the files, and product troubleshooting.

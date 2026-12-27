@@ -90,6 +90,7 @@ Register callback and webhook URLs against your public origin.
 | Notion OAuth | `{AUTH_BASE_URL}/api/v1/connectors/notion/oauth/callback` |
 | Notion webhook | `{AUTH_BASE_URL}/api/v1/webhook/notion?provisioningToken=...` |
 | Google Drive OAuth | `{AUTH_BASE_URL}/api/v1/integrations/google-drive/callback` |
+| Azure DevOps OAuth | `{AUTH_BASE_URL}/api/v1/integrations/azure-devops/callback` |
 | PagerDuty OAuth | `{AUTH_BASE_URL}/api/v1/integrations/pagerduty/callback` |
 | PagerDuty webhook | `{AUTH_BASE_URL}/api/v1/webhook/pagerduty` |
 | Buildkite webhook | `{AUTH_BASE_URL}/api/v1/webhook/buildkite/<connectionId>` |
@@ -197,6 +198,10 @@ Before inviting users:
   `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, and
   `GOOGLE_DRIVE_PICKER_API_KEY` on the backend and the worker. Confirm that both
   can reach `oauth2.googleapis.com` and `www.googleapis.com`.
+- If you use Azure DevOps, register the exact OAuth callback, and set
+  `MICROSOFT_ENTRA_CLIENT_ID` and `MICROSOFT_ENTRA_CLIENT_SECRET` on the backend
+  and the worker. Confirm that both can reach `login.microsoftonline.com`,
+  `dev.azure.com`, and `app.vssps.visualstudio.com`.
 - If you use PagerDuty, register the exact OAuth callback.
 - Save the client ID and secret in the connector wizard. Or set
   `PAGERDUTY_CLIENT_ID` and `PAGERDUTY_CLIENT_SECRET` on the backend and the
@@ -225,6 +230,7 @@ Before inviting users:
   <Card title="Linear" href="/docs/self-hosting/linear" description="Linear OAuth, signed webhooks, and end-to-end verification." />
   <Card title="Notion" href="/docs/self-hosting/notion" description="Notion OAuth, webhook signing, and end-to-end verification." />
   <Card title="Google Drive" href="/docs/self-hosting/google-drive" description="Google Cloud project, OAuth client, Picker key, and end-to-end verification." />
+  <Card title="Azure DevOps" href="/docs/self-hosting/azure-devops" description="Microsoft Entra app registration, permissions, admin consent, and end-to-end verification." />
   <Card title="PagerDuty" href="/docs/self-hosting/pagerduty" description="PagerDuty OAuth, automatic webhooks, and end-to-end verification." />
   <Card title="Buildkite" href="/docs/self-hosting/buildkite" description="API access token, the webhook of each connection, and end-to-end verification." />
 </Cards>
