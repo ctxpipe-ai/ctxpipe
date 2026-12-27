@@ -132,23 +132,53 @@ describe("googleDriveFileChanges", () => {
   it("keeps no URL of an image that it does not copy", () => {
     const { content } = convert(
       [
-        "![One][image1], ![two][], ![Three] and ![Both][both]",
+        "![One][image1](a note), ![two][], ![Three], ![Four][next] and ![Both][both]",
+        '![Five [5]]( <https://example.com/private-5.png> "Title" ) and [![Six](https://example.com/private-6.png)](https://example.com/page)',
+        "",
         "[A link][both], [another][site] and ![no image]",
+        "",
+        "> ![Quote][quote]",
+        ">",
+        "> [quote]: https://example.com/private-7.png",
         "",
         "[image1]: https://example.com/private-1.png",
         "[TWO]: <https://example.com/private-2.png>",
-        '[three]: https://example.com/private-3.png "Title"',
+        "[three]: https://example.com/private-3.png",
+        "  'Title'",
+        "[next]:",
+        "  https://example.com/private-4.png",
         "[both]: https://example.com/both",
         "[site]: https://example.com/site",
+        "",
+        '<img src="https://example.com/private-8.png">',
       ].join("\n"),
     )
-    expect(content).not.toContain("private-")
-    expect(content).toContain(
-      "_Image not copied: One_, _Image not copied: two_, _Image not copied: Three_ and _Image not copied: Both_",
-    )
+    expect(content).not.toMatch(/private-|Title/)
+    for (const alt of ["One", "two", "Three", "Four", "Both", "Six", "Quote"])
+      expect(content).toContain(`_Image not copied: ${alt}_`)
+    expect(content).toContain("_Image not copied: Five [5]_")
+    expect(content).toContain("](https://example.com/page)")
     expect(content).toContain("[A link][both], [another][site] and ![no image]")
     expect(content).toContain("[both]: https://example.com/both")
     expect(content).toContain("[site]: https://example.com/site")
+  })
+
+  it("keeps the images of the export beside an image that it does not copy", () => {
+    const { content, assets } = convert(
+      `![Chart](data:image/png;base64,${PNG}) ![Remote](https://example.com/x.png)`,
+    )
+    expect(content).toContain(
+      `![Chart](${assets[0]?.path}) _Image not copied: Remote_`,
+    )
+  })
+
+  it("cuts a long document that has an image from another place", () => {
+    const { content } = convert(
+      `![Remote](https://example.com/x.png)\n${"A line of text.\n".repeat(10_000)}`,
+    )
+    expect(content).toContain("_Image not copied: Remote_")
+    expect(content).toContain("_The text is cut here")
+    expect(content.length).toBeLessThan(51_000)
   })
 
   it("stops at the image limit of one file", () => {
@@ -189,6 +219,8 @@ describe("googleDriveFileChanges", () => {
   })
 
   it.each([
+    "![x](y) > ",
+    "[![",
     "![",
     "![a]",
     "[a]",

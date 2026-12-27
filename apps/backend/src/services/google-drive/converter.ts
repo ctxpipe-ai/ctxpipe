@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 
 import slugify from "@sindresorhus/slugify"
+import { fromMarkdown } from "mdast-util-from-markdown"
 import { stringify } from "yaml"
 
 import { GOOGLE_DRIVE_MIME_TYPES } from "../../domain/workspace-sources/providers/google-drive.js"
@@ -14,9 +15,6 @@ import {
 import { withoutEmails } from "../connectors/customer-text.js"
 import type { GitFileChange } from "../git/file-change.js"
 import type { GoogleDriveFile } from "./client.js"
-
-/** The most text of one file. It is about 200 pages. */
-const TEXT_MAX_CHARS = 500_000
 
 /**
  * The folder of one picked file. The title comes from the source file, not
@@ -76,12 +74,8 @@ const markdownWithoutEmails = (markdown: string) =>
 const line = (text: string) =>
   withoutEmailAddresses(text.replace(/\s+/g, " ").trim())
 
-const IMAGE_EXTENSIONS: Record<string, string> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
-}
+const notCopied = (alt: string) =>
+  `_Image not copied${alt.trim() ? `: ${line(alt)}` : ""}_`
 
 /**
  * The images of a document. The Markdown export holds each image as a `data:`
@@ -96,11 +90,17 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 function withImageFiles(
   markdown: string,
   pool: ConnectorAssetBytePool,
-): { markdown: string; assets: GitFileChange[] } {
+): { markdown: string; isCut: boolean; assets: GitFileChange[] } {
+  const extensions: Record<string, string> = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/gif": "gif",
+    "image/webp": "webp",
+  }
   const assets = new Map<string, GitFileChange>()
   const save = (url: string): string | null => {
     const data = /^data:(image\/[a-z]+);base64,([A-Za-z0-9+/=]+)$/.exec(url)
-    const extension = IMAGE_EXTENSIONS[data?.[1] ?? ""]
+    const extension = extensions[data?.[1] ?? ""]
     if (!extension || !data?.[2]) return null
     const bytes = Buffer.from(data[2], "base64")
     const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 16)
@@ -115,69 +115,110 @@ function withImageFiles(
     assets.set(name, connectorAssetCommitFile(name, bytes))
     return name
   }
-  const notCopied = (alt: string) =>
-    `_Image not copied${alt.trim() ? `: ${alt.trim()}` : ""}_`
-
-  // A reference definition: `[image1]: <data:image/png;base64,…>`. The label
-  // of a definition has no upper and lower case.
+  // A reference definition: `[image1]: <data:image/png;base64,…>`.
   const references = new Map<string, string | null>()
-  const text = markdown.replace(
-    /^ {0,3}\[([^\]\n]+)\]:[ \t]*<?(data:[^\s>]+)>?[ \t]*$/gm,
-    (_match, label: string, url: string) => {
-      references.set(label.toLowerCase(), save(url))
-      return ""
-    },
-  )
-  // The other definitions, for example of a remote image.
-  const definition = /^ {0,3}\[([^\]\n]+)\]:[^\n]*$/gm
-  const remote = new Set(
-    [...text.matchAll(definition)].map(([, label = ""]) => label.toLowerCase()),
-  )
-  const images = new Set<string>()
-  const withoutReferences = text.replace(
-    /!\[((?:\\.|[^\][\\\n]){0,2000})\](?:\[([^\][\n]{0,200})\])?(?!\()/g,
-    (match, alt: string, label: string | undefined) => {
-      const key = (label || alt).toLowerCase()
-      // `![text]` with no definition is only a text.
-      if (label === undefined && !references.has(key) && !remote.has(key))
-        return match
-      images.add(key)
-      const path = references.get(key)
-      return path ? `![${alt}](${path})` : notCopied(alt)
-    },
-  )
-  // The URL of an image that is not copied must not stay in Git (ADR-028). A
-  // definition that a link uses too stays.
-  const links = new Set(
-    [
-      ...withoutReferences
-        .replace(definition, "")
-        .matchAll(/\[([^\][\n]{1,200})\](?!\()/g),
-    ].map(([, label = ""]) => label.toLowerCase()),
-  )
-  const body = withoutReferences.replace(definition, (match, label: string) => {
-    const key = label.toLowerCase()
-    return images.has(key) && !links.has(key) ? "" : match
-  })
-  return {
-    markdown: body.replace(
-      /!\[((?:\\.|[^\][\\\n]){0,2000})\]\(<?([^()\s>]+(?:\([^()\s>]*\)[^()\s>]*)*)>?(?:[ \t]+"[^"\n]{0,2000}")?\)/g,
-      (match, alt: string, url: string) => {
-        if (assets.has(url)) return match
+  const text = markdown
+    .replace(
+      /^\[([^\]\n]+)\]:[ \t]*<?(data:[^\s>]+)>?[ \t]*$/gm,
+      (_match, label: string, url: string) => {
+        references.set(label, save(url))
+        return ""
+      },
+    )
+    .replace(
+      /!\[((?:\\.|[^\][\\\n]){0,2000})\]\[([^\][\n]{0,200})\]/g,
+      (match, alt: string, label: string) => {
+        if (!references.has(label)) return match
+        const path = references.get(label)
+        return path ? `![${alt}](${path})` : notCopied(alt)
+      },
+    )
+    .replace(
+      /!\[((?:\\.|[^\][\\\n]){0,2000})\]\(<?(data:[^()\s>]+)>?\)/g,
+      (_match, alt: string, url: string) => {
         const path = save(url)
         return path ? `![${alt}](${path})` : notCopied(alt)
       },
-    ),
-    assets: [...assets.values()],
-  }
+    )
+  return { ...withoutOtherImages(text, assets), assets: [...assets.values()] }
 }
 
-/** The first `TEXT_MAX_CHARS` of a text, cut at the end of a line. */
-function cut(text: string): { text: string; isCut: boolean } {
-  if (text.length <= TEXT_MAX_CHARS) return { text, isCut: false }
-  const end = text.lastIndexOf("\n", TEXT_MAX_CHARS)
+type MarkdownNode = {
+  type: string
+  alt?: string | null
+  url?: string
+  value?: string
+  identifier?: string
+  children?: MarkdownNode[]
+  position?: { start: { offset?: number }; end: { offset?: number } }
+}
+
+/**
+ * Makes a text of each image that is not in `assets`, and removes its URL,
+ * also from a definition that no link uses: such a URL can be private or can
+ * expire (ADR-028). Google embeds the images of a document, so a document
+ * normally has no other image, and then no parser runs. The parser can need
+ * quadratic time, so it gets at most 50,000 characters.
+ */
+function withoutOtherImages(
+  markdown: string,
+  assets: ReadonlyMap<string, unknown>,
+): { markdown: string; isCut: boolean } {
+  const others = markdown.replace(
+    /!\[(?:\\.|[^\][\\\n]){0,2000}\]\(assets\/[0-9a-f]{16}\.[a-z]+\)/g,
+    "",
+  )
+  if (!/!\[|<img/i.test(others)) return { markdown, isCut: false }
+  const { text, isCut } = cut(markdown, 50_000)
+  const nodes: MarkdownNode[] = []
+  try {
+    const visit = (node: MarkdownNode) => {
+      nodes.push(node)
+      node.children?.forEach(visit)
+    }
+    visit(
+      fromMarkdown(text, {
+        extensions: [{ disable: { null: ["attention"] } }],
+      }),
+    )
+  } catch {
+    // A very deep nesting ends the stack of the parser.
+    return {
+      markdown: text.replace(/https?:\/\/[^\s<>)\]]+/gi, "[link removed]"),
+      isCut,
+    }
+  }
+  const identifiers = (type: string) =>
+    new Set(
+      nodes.filter((node) => node.type === type).map((node) => node.identifier),
+    )
+  const images = identifiers("imageReference")
+  const links = identifiers("linkReference")
+  let result = ""
+  let end = 0
+  for (const node of nodes) {
+    const isImage =
+      node.type === "imageReference" ||
+      (node.type === "image" && !assets.has(node.url ?? "")) ||
+      (node.type === "html" && /<img/i.test(node.value ?? ""))
+    const isDefinition =
+      node.type === "definition" &&
+      images.has(node.identifier) &&
+      !links.has(node.identifier)
+    if (!isImage && !isDefinition) continue
+    result += text.slice(end, node.position?.start.offset)
+    if (isImage) result += notCopied(node.alt ?? "")
+    end = node.position?.end.offset ?? end
+  }
+  return { markdown: result + text.slice(end), isCut }
+}
+
+/** The first `maxChars` of a text, cut at the end of a line. */
+function cut(text: string, maxChars: number): { text: string; isCut: boolean } {
+  if (text.length <= maxChars) return { text, isCut: false }
+  const end = text.lastIndexOf("\n", maxChars)
   return {
-    text: text.slice(0, end > 0 ? end : TEXT_MAX_CHARS),
+    text: text.slice(0, end > 0 ? end : maxChars),
     isCut: true,
   }
 }
@@ -228,22 +269,25 @@ export function googleDriveFileChanges(input: {
     // Google starts a plain text export with a byte order mark.
     const exported = input.text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")
     let full = ""
+    let isImageCut = false
     if (file.mimeType === GOOGLE_DRIVE_MIME_TYPES.document) {
       const converted = withImageFiles(exported, input.assetPool)
       assets = converted.assets
+      isImageCut = converted.isCut
       full = markdownWithoutEmails(converted.markdown).trim()
     } else if (exported.trim()) {
       // Slides and Sheets are not Markdown: their text stays as it is.
       full = withoutEmailAddresses(exported.replace(/\n$/, ""))
     }
-    const { text, isCut } = cut(full)
+    // The most text of one file is about 200 pages.
+    const { text, isCut } = cut(full, 500_000)
     if (file.mimeType === GOOGLE_DRIVE_MIME_TYPES.spreadsheet)
       sections.push(
         `_This file holds the first sheet only. See all sheets in ${product}: ${url}_`,
         text ? codeBlock("csv", text) : "_The first sheet is empty._",
       )
     else sections.push(text || "_This file has no text._")
-    if (isCut)
+    if (isCut || isImageCut)
       sections.push(
         `_The text is cut here, because the file is very long. See all of it in ${product}: ${url}_`,
       )
