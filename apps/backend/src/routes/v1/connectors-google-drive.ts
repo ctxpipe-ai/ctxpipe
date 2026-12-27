@@ -86,33 +86,10 @@ const oauthStartRoute = createRoute({
   },
 })
 
-const statusRoute = createRoute({
-  method: "get",
-  path: "/status",
-  request: { query: ConnectionIdQuerySchema },
-  responses: {
-    200: {
-      content: {
-        "application/json": {
-          schema: z.object({
-            status: z.enum(["installed", "revoked"]),
-            accountName: z.string(),
-          }),
-        },
-      },
-      description: "The Google Drive connection, without secrets",
-    },
-    401: error("Unauthorized"),
-    404: error(UNKNOWN_CONNECTION),
-  },
-})
-
 const PickedFilesSchema = z.object({
   /** True for the person who connected the account. */
   canPick: z.boolean(),
-  files: z.array(
-    z.object({ id: z.string(), name: z.string(), mimeType: z.string() }),
-  ),
+  files: z.array(z.object({ id: z.string(), name: z.string() })),
 })
 
 const listFilesRoute = createRoute({
@@ -252,20 +229,6 @@ export const googleDriveConnectorRoutes = new OpenAPIHono<AppEnv>()
       200,
     )
   })
-  .openapi(statusRoute, async (c) => {
-    const orgId = c.get("orgId")
-    if (!orgId) return c.json({ error: "Unauthorized" }, 401)
-    const connection = await getGoogleDriveConnection(
-      orgId,
-      c.req.valid("query").connectionId,
-      c.var.env,
-    )
-    if (!connection) return c.json({ error: UNKNOWN_CONNECTION }, 404)
-    return c.json(
-      { status: connection.status, accountName: connection.accountName },
-      200,
-    )
-  })
   .openapi(listFilesRoute, async (c) => {
     const orgId = c.get("orgId")
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
@@ -349,13 +312,7 @@ export const googleDriveConnectorRoutes = new OpenAPIHono<AppEnv>()
         files: read.flatMap((file) =>
           "missing" in file
             ? []
-            : [
-                {
-                  id: file.id,
-                  name: withoutEmailAddresses(file.name),
-                  mimeType: file.mimeType,
-                },
-              ],
+            : [{ id: file.id, name: withoutEmailAddresses(file.name) }],
         ),
       })
       if (!files)
@@ -372,6 +329,7 @@ export const googleDriveConnectorRoutes = new OpenAPIHono<AppEnv>()
         connectionId,
         provider: "google-drive",
         env,
+        sync: "restored",
       })
       return c.json(
         {
@@ -494,6 +452,7 @@ export const googleDriveOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
           connectionId: saved.connectionId,
           provider: "google-drive",
           env,
+          sync: "always",
         })
       return relay({ connectionId: saved.connectionId })
     } catch (caught) {

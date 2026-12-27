@@ -100,20 +100,26 @@ describe("Google Drive OAuth", () => {
     expect(body.get("code_verifier")).toBe("verifier-1")
   })
 
-  it("refuses an answer without the scope", async () => {
+  it.each([
+    "openid",
+    `${DRIVE_FILE} https://www.googleapis.com/auth/drive.readonly`,
+  ])("refuses a token with the access %j", async (scope) => {
     server.use(
       http.post(TOKEN_URL, () =>
         HttpResponse.json({
           access_token: "access-1",
           refresh_token: "refresh-1",
           expires_in: 3599,
-          scope: "openid",
+          scope,
         }),
       ),
     )
     await expect(exchange()).rejects.toBeInstanceOf(
       GoogleDriveMissingAccessError,
     )
+    await expect(
+      refreshGoogleDriveTokens(app(), "refresh-1"),
+    ).rejects.toBeInstanceOf(GoogleDriveMissingAccessError)
   })
 
   it("tells a revoked access from another failure, without the secrets", async () => {

@@ -10,6 +10,7 @@ import { repositories } from "../db/schema/repositories.js"
 import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
 import {
   encodePagerdutyOAuthClientSecretForDb,
+  encodePagerdutyTokensForDb,
   encodePagerdutyWebhookSecretForDb,
   envHasPagerdutyOAuthApp,
   type PagerdutyConnectionConfigStored,
@@ -103,6 +104,9 @@ function mergePagerdutyStoredConfig(
     webhookSecretEnc: string | undefined
     oauthClientId: string | undefined
     oauthClientSecretEnc: string | undefined
+    accessTokenEnc: string | undefined
+    refreshTokenEnc: string | undefined
+    accessTokenExpiresAt: string | null
     status: string
   }>,
 ): Record<string, unknown> {
@@ -513,14 +517,11 @@ export function refreshPagerdutyConnectionTokensWithLock(input: {
     // PagerDuty accepted the refresh. A slower caller that PagerDuty refused
     // can have marked the row as revoked before this save.
     withTokens: (row, tokens) =>
-      pagerdutyShapeToConfig(
-        {
-          ...pagerdutyConnectionToShape(row, input.env),
-          ...tokens,
-          status: "installed",
-        },
-        input.env,
-      ),
+      mergePagerdutyStoredConfig(row, {
+        ...encodePagerdutyTokensForDb(tokens, input.env),
+        accessTokenExpiresAt: tokens.accessTokenExpiresAt,
+        status: "installed",
+      }),
     refresh: input.refresh,
   })
 }

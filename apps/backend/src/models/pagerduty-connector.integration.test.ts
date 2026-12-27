@@ -1001,6 +1001,72 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
       expect(results).toEqual([fresh, fresh])
       await expect(readConnection(connectionId)).resolves.toMatchObject(fresh)
     })
+
+    it("end with an installed row when the save comes after the wait of the refused caller", async () => {
+      const connectionId = generateObjectId("con")
+      const failures = { "service:PSVC": { tries: 2, detail: "Not found" } }
+      await insertConnection(connectionId, {
+        ...storedConfig({
+          accountId: "acme",
+          status: "installed",
+          accessToken: "access-old",
+          refreshToken: "refresh-old",
+        }),
+        sourceSync: { failures },
+      })
+      const refreshWith = (
+        refresh: Parameters<
+          typeof refreshPagerdutyConnectionTokensWithLock
+        >[0]["refresh"],
+      ) =>
+        refreshPagerdutyConnectionTokensWithLock({
+          orgId: storageOrgId,
+          connectionId,
+          env: storageEnv,
+          expectedRefreshToken: "refresh-old",
+          expectedAccessToken: "access-old",
+          refresh,
+        })
+      let save = () => {}
+      const answer = new Promise<void>((resolve) => {
+        save = resolve
+      })
+      const first = refreshWith(async () => {
+        await answer
+        return {
+          accessToken: "access-fresh",
+          refreshToken: "refresh-rotated",
+          accessTokenExpiresAt: expires,
+        }
+      })
+      await expect(
+        refreshWith(async () => {
+          throw new Error("invalid_grant")
+        }),
+      ).rejects.toThrow("invalid_grant")
+      // The refused caller marks the row, as `resolveFreshAccessToken` does.
+      await withOrgDbContext(storageOrgId, () =>
+        recordPagerdutyOAuthRevocation({
+          orgId: storageOrgId,
+          connectionId,
+          env: storageEnv,
+          expectedAccessToken: "access-old",
+        }),
+      )
+      save()
+      await first
+
+      await expect(readConnection(connectionId)).resolves.toMatchObject({
+        status: "installed",
+        accessToken: "access-fresh",
+        refreshToken: "refresh-rotated",
+      })
+      const [row] = await withOrgDbContext(storageOrgId, (db) =>
+        db.select().from(connections).where(eq(connections.id, connectionId)),
+      )
+      // The refresh keeps the failure counts of the sync.
+      expect(row?.config.sourceSync).toEqual({ failures })
+    })
   })
 
   it("clears every binding for a deleted repository", async () => {

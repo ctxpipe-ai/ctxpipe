@@ -86,11 +86,11 @@ export class GoogleDriveRevokedError extends Error {
   }
 }
 
-/** The person did not give the access that the connector needs. */
+/** Google gave another access than the one that the connector asks for. */
 export class GoogleDriveMissingAccessError extends Error {
   constructor() {
     super(
-      "Google did not give ctxpipe access to the files that you pick. Connect again, and allow the access.",
+      "Google did not give ctxpipe access to only the files that you pick. Connect again, and allow the access.",
     )
     this.name = "GoogleDriveMissingAccessError"
   }
@@ -132,8 +132,11 @@ async function requestTokens(
   const answer = tokenAnswerSchema.parse(
     await readBoundedJson(response, 64 * 1024),
   )
+  // The browser gets this token, so a broader one is refused too. Without the
+  // field, the access is the one that the request asked for (RFC 6749, 5.1).
+  if ((answer.scope ?? GOOGLE_DRIVE_SCOPE) !== GOOGLE_DRIVE_SCOPE)
+    throw new GoogleDriveMissingAccessError()
   return {
-    scopes: answer.scope?.split(" ") ?? [],
     accessToken: answer.access_token,
     refreshToken: answer.refresh_token ?? null,
     accessTokenExpiresAt: new Date(
@@ -148,14 +151,12 @@ export async function exchangeGoogleDriveCode(input: {
   code: string
   codeVerifier: string
 }) {
-  const { scopes, refreshToken, ...tokens } = await requestTokens(input.app, {
+  const { refreshToken, ...tokens } = await requestTokens(input.app, {
     grant_type: "authorization_code",
     code: input.code,
     code_verifier: input.codeVerifier,
     redirect_uri: googleDriveRedirectUri(input.env),
   })
-  if (!scopes.includes(GOOGLE_DRIVE_SCOPE))
-    throw new GoogleDriveMissingAccessError()
   // Without it, the connection stops after one hour.
   if (!refreshToken) throw new Error("Google gave no refresh token")
   return { ...tokens, refreshToken }

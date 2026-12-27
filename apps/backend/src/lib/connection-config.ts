@@ -878,9 +878,7 @@ export const googleDriveConnectionConfigStoredSchema = z.object({
   accessTokenExpiresAt: z.string().datetime(),
   status: z.enum(["installed", "revoked"]),
   /** The files that the owner picked for this organization. */
-  pickedFiles: z.array(
-    z.object({ id: z.string(), name: z.string(), mimeType: z.string() }),
-  ),
+  pickedFiles: z.array(z.object({ id: z.string(), name: z.string() })),
   sourceSync: sourceSyncStateSchema.optional(),
 })
 

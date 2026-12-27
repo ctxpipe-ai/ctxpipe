@@ -532,7 +532,6 @@ describe("Plain mirror units", () => {
 describe("Google Drive mirror units", () => {
   const driveFile = (id: string, title: string, text: string) => {
     const [index] = googleDriveFileChanges({
-      root: googleDriveFileRoot({ id, title }),
       file: {
         id,
         name: title,
@@ -544,7 +543,10 @@ describe("Google Drive mirror units", () => {
       assetPool: createConnectorAssetBytePool(),
     })
     if (!index?.content) throw new Error("no Google Drive file")
-    return { path: index.path, content: index.content }
+    return {
+      path: `${googleDriveFileRoot({ id, title })}${index.path}`,
+      content: index.content,
+    }
   }
 
   it("links a document to a picked file by each form of its URL", () => {

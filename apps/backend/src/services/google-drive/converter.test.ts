@@ -15,8 +15,6 @@ import {
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
-const root = googleDriveFileRoot({ id: "1AbcDEFghi01", title: "Launch plan" })
-
 const driveFile = (overrides: Partial<GoogleDriveFile> = {}) => ({
   id: "1AbcDEFghi01",
   name: "Launch plan",
@@ -33,7 +31,6 @@ const convert = (
   assetPool = createConnectorAssetBytePool(),
 ) => {
   const [index, ...assets] = googleDriveFileChanges({
-    root,
     file: driveFile(overrides),
     text,
     assetPool,
@@ -43,7 +40,9 @@ const convert = (
 
 describe("googleDriveFileRoot", () => {
   it("names the folder by the title in the source file and the file id", () => {
-    expect(root).toBe("google-drive/files/launch-plan--1AbcDEFghi01/")
+    expect(
+      googleDriveFileRoot({ id: "1AbcDEFghi01", title: "Launch plan" }),
+    ).toBe("google-drive/files/launch-plan--1AbcDEFghi01/")
     expect(googleDriveFileRoot({ id: "1AbcDEFghi01", title: "???" })).toBe(
       "google-drive/files/untitled--1AbcDEFghi01/",
     )
@@ -53,7 +52,7 @@ describe("googleDriveFileRoot", () => {
 describe("googleDriveFileChanges", () => {
   it("writes the metadata and the text of a document", () => {
     const { path, content, assets } = convert("\uFEFFShip it.\r\n\r\nSoon.\r\n")
-    expect(path).toBe(`${root}index.md`)
+    expect(path).toBe("index.md")
     expect(assets).toEqual([])
     expect(content).toBe(
       [
@@ -107,7 +106,7 @@ describe("googleDriveFileChanges", () => {
       ].join("\n"),
     )
     expect(assets).toHaveLength(1)
-    const name = assets[0]?.path.slice(root.length)
+    const name = assets[0]?.path
     expect(name).toMatch(/^assets\/[0-9a-f]{16}\.png$/)
     expect(content).toContain(`![Chart](${name}) and ![Same](${name})`)
     expect(content).toContain(`![Inline](${name})`)
@@ -118,12 +117,16 @@ describe("googleDriveFileChanges", () => {
     const { content, assets } = convert(
       [
         `![Drawing](data:image/svg+xml;base64,${PNG})`,
-        "![Remote](https://example.com/x.png)",
+        "![Remote](https://example.com/x_(1).png)",
+        "![By reference][image1]",
+        "",
+        "[image1]: https://example.com/y.png",
       ].join("\n"),
     )
     expect(assets).toEqual([])
     expect(content).toContain("_Image not copied: Drawing_")
     expect(content).toContain("_Image not copied: Remote_")
+    expect(content).toContain("_Image not copied: By reference_")
   })
 
   it("stops at the image limit of one file", () => {
@@ -145,6 +148,34 @@ describe("googleDriveFileChanges", () => {
     expect(content).toContain("_This file holds the first sheet only.")
     expect(content).toContain("````csv\nname,note\napp,```\n````")
   })
+
+  it("keeps the text of slides and sheets as it is", () => {
+    const text = " ,1\\.5\n[a](mailto:x),2\n\n"
+    expect(
+      convert(text, { mimeType: GOOGLE_DRIVE_MIME_TYPES.spreadsheet }).content,
+    ).toContain("```csv\n ,1\\.5\n[a](mailto:x),2\n\n```")
+    expect(
+      convert(text, { mimeType: GOOGLE_DRIVE_MIME_TYPES.presentation }).content,
+    ).toContain("\n\n ,1\\.5\n[a](mailto:x),2\n")
+  })
+
+  it("reads a sheet with very many backtick runs", () => {
+    const { content } = convert("` ".repeat(240_000), {
+      mimeType: GOOGLE_DRIVE_MIME_TYPES.spreadsheet,
+    })
+    expect(content).toContain("```csv\n` `")
+  })
+
+  it.each(["![", "![](", "![a][", "![](a(b)", "[a](mailto:", "[", "`"])(
+    "reads a very long line of %j in a short time",
+    (part) => {
+      const start = performance.now()
+      convert(part.repeat(1_000_000))
+      // Quadratic work on this line takes hours.
+      expect(performance.now() - start).toBeLessThan(10_000)
+    },
+    30_000,
+  )
 
   it("says when a file is empty, very long, or too large to export", () => {
     expect(convert("").content).toContain("_This file has no text._")

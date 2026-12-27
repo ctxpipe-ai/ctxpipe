@@ -19,7 +19,7 @@ import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
 import type { AppEnv } from "../../app/env.js"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb, initDb, withOrgDbContext } from "../../db/client.js"
-import { members } from "../../db/schema/auth.js"
+import { members, sessions } from "../../db/schema/auth.js"
 import {
   connectionDirectory,
   connections,
@@ -208,6 +208,39 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
       as,
     )
 
+  /** A Workspace source of the connection that lost its access. */
+  async function addLostSource(connectionId: string, slug: string) {
+    const workspaceId = `ws_${slug}_${Date.now()}`
+    await withOrgDbContext(seed.orgId, (db) =>
+      db.insert(workspaces).values({
+        id: workspaceId,
+        orgId: seed.orgId,
+        slug,
+        displayName: slug,
+        workspaceRepositoryUrl: `https://github.com/acme/${workspaceId}.git`,
+        desiredDefaultBranch: "main",
+      }),
+    )
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "a".repeat(40),
+      rows: [
+        {
+          sourceKey: "docs",
+          provider: "google-drive",
+          connectionId,
+          scope: { files: [{ id: PLAN, title: "Plan" }] },
+          status: "out_of_access",
+          statusDetail: "Lost",
+        },
+      ],
+    })
+    return async () =>
+      (await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId }))[0]
+        ?.status
+  }
+
   const queuedSyncs = async (connectionId: string) =>
     (await backend.listWorkflowRuns({ limit: 1000 })).data.filter(
       (run) =>
@@ -269,16 +302,15 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
       status: "installed",
       pickedFiles: [],
     })
-    const status = await (
-      await request(`/google-drive/status?connectionId=${row?.id}`)
-    ).text()
-    expect(JSON.parse(status)).toEqual({
-      status: "installed",
-      accountName: "Robin Lee [email removed]",
-    })
     const list = await (await request("")).text()
-    expect(list).toContain(row?.id)
-    for (const text of [page, status, list, JSON.stringify(row?.config)])
+    expect(JSON.parse(list).items).toMatchObject([
+      {
+        id: row?.id,
+        status: "connected",
+        displayName: "Robin Lee [email removed]",
+      },
+    ])
+    for (const text of [page, list, JSON.stringify(row?.config)])
       expect(text).not.toMatch(/secret-|robin@example/)
     // The code goes to Google with the verifier of this browser.
     expect(google.tokenBodies[0]?.get("code_verifier")).toBeTruthy()
@@ -294,12 +326,18 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
     expect(await rows()).toEqual([])
   })
 
-  it("saves nothing when Google does not give the scope", async () => {
-    google.scope = "openid"
+  it.each([
+    ["no access to files", "openid"],
+    [
+      "a broader access",
+      `${DRIVE_FILE} https://www.googleapis.com/auth/drive.readonly`,
+    ],
+  ])("saves nothing when Google gives %s", async (_, scope) => {
+    google.scope = scope
 
     const page = await (await callback(await start())).text()
 
-    expect(page).toContain("did not give ctxpipe access to the files")
+    expect(page).toContain("did not give ctxpipe access to only the files")
     expect(await rows()).toEqual([])
   })
 
@@ -356,39 +394,10 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
   it("reconnects the same account, keeps the picked files, and starts a sync at once", async () => {
     const connectionId = await connected()
     expect((await pick(connectionId, [PLAN])).status).toBe(200)
-    const workspaceId = `ws_gdrive_${Date.now()}`
-    await withOrgDbContext(seed.orgId, (db) =>
-      db.insert(workspaces).values({
-        id: workspaceId,
-        orgId: seed.orgId,
-        slug: "gdrive-reconnect",
-        displayName: "Reconnect",
-        workspaceRepositoryUrl: `https://github.com/acme/${workspaceId}.git`,
-        desiredDefaultBranch: "main",
-      }),
-    )
-    await replaceWorkspaceSourceRows({
-      orgId: seed.orgId,
-      workspaceId,
-      revision: "a".repeat(40),
-      rows: [
-        {
-          sourceKey: "docs",
-          provider: "google-drive",
-          connectionId,
-          scope: { files: [{ id: PLAN, title: "Plan" }] },
-          status: "out_of_access",
-          statusDetail: "Reconnect Google Drive",
-        },
-      ],
-    })
+    const sourceStatus = await addLostSource(connectionId, "gdrive-reconnect")
     google.isRevoked = true
     expect((await pickerToken(connectionId)).status).toBe(400)
-    expect(
-      await (
-        await request(`/google-drive/status?connectionId=${connectionId}`)
-      ).json(),
-    ).toMatchObject({ status: "revoked" })
+    expect((await rows())[0]?.config).toMatchObject({ status: "revoked" })
     google.isRevoked = false
     const syncs = await queuedSyncs(connectionId)
 
@@ -402,10 +411,7 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
       pickedFiles: [{ id: PLAN }],
     })
     expect(await queuedSyncs(connectionId)).toBe(syncs + 1)
-    expect(
-      (await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId }))[0]
-        ?.status,
-    ).toBe("ok")
+    expect(await sourceStatus()).toBe("ok")
   })
 
   it("refuses a reconnect with another Google account", async () => {
@@ -455,16 +461,69 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
 
     expect(await res.json()).toEqual({
       canPick: true,
-      files: [
-        {
-          id: PLAN,
-          name: `File ${PLAN}`,
-          mimeType: GOOGLE_DRIVE_MIME_TYPES.document,
-        },
-      ],
+      files: [{ id: PLAN, name: `File ${PLAN}` }],
       refused: [expect.stringContaining("it is deleted")],
     })
     expect((await pick(connectionId, ["../secret-path"])).status).toBe(400)
+  })
+
+  it("starts a sync after a pick only when a source has its access back", async () => {
+    const connectionId = await connected()
+
+    expect((await pick(connectionId, [PLAN])).status).toBe(200)
+    expect(await queuedSyncs(connectionId)).toBe(0)
+
+    const sourceStatus = await addLostSource(connectionId, "gdrive-pick")
+    expect((await pick(connectionId, [PLAN])).status).toBe(200)
+    expect((await pick(connectionId, [PLAN])).status).toBe(200)
+    expect(await sourceStatus()).toBe("ok")
+    expect(await queuedSyncs(connectionId)).toBe(1)
+  })
+
+  it("does not take the owner from a bearer token and the admin from a cookie", async () => {
+    const connectionId = await connected()
+    const flow = await start()
+    await getSystemDb()
+      .insert(members)
+      .values({
+        id: `member_${Date.now()}`,
+        organizationId: seed.orgId,
+        userId: otherSeed.userId,
+        role: "admin",
+        createdAt: new Date(),
+      })
+    const [ownerSession] = await getSystemDb()
+      .select({ token: sessions.token })
+      .from(sessions)
+      .where(eq(sessions.userId, seed.userId))
+    const mixed = {
+      authorization: `Bearer ${ownerSession?.token}`,
+      cookie: otherSeed.cookie,
+    }
+    try {
+      const token = await request(
+        `/google-drive/picker-token?connectionId=${connectionId}`,
+        { method: "POST", headers: mixed },
+      )
+      expect(await token.text()).not.toContain("secret-access")
+      expect(token.status).toBe(403)
+      const answer = await createApp().request(
+        `http://backend.test/api/v1/integrations/google-drive/callback?code=code-1&state=${flow.state}`,
+        {
+          headers: { ...mixed, cookie: `${otherSeed.cookie}; ${flow.cookie}` },
+        },
+      )
+      expect(answer.status).toBe(403)
+    } finally {
+      await getSystemDb()
+        .delete(members)
+        .where(
+          and(
+            eq(members.organizationId, seed.orgId),
+            eq(members.userId, otherSeed.userId),
+          ),
+        )
+    }
   })
 
   it("gives an admin of another org 404, and changes nothing", async () => {
@@ -472,7 +531,6 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
     const query = `?connectionId=${connectionId}`
 
     const answers = await Promise.all([
-      request(`/google-drive/status${query}`, {}, otherSeed),
       request(`/google-drive/files${query}`, {}, otherSeed),
       request(`/google-drive/oauth/start${query}`, {}, otherSeed),
       pickerToken(connectionId, otherSeed),
@@ -480,9 +538,7 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
       request(`/google-drive${query}`, { method: "DELETE" }, otherSeed),
     ])
 
-    expect(answers.map((res) => res.status)).toEqual([
-      404, 404, 404, 404, 404, 404,
-    ])
+    expect(answers.map((res) => res.status)).toEqual([404, 404, 404, 404, 404])
     expect(await rows()).toHaveLength(1)
   })
 

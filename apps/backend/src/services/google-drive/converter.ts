@@ -49,23 +49,29 @@ const TYPES = {
 } as const satisfies Record<GoogleDriveFile["mimeType"], object>
 
 /**
- * A text without the email addresses in it. A link to an address keeps its
- * text. An SSH clone URL (`git@github.com:acme/web.git`) is not an address,
- * and stays.
+ * A text without the email addresses in it. An SSH clone URL
+ * (`git@github.com:acme/web.git`) is not an address, and stays.
  */
 export function withoutEmailAddresses(text: string): string {
-  return (
-    text
-      .replace(/(?<!!)\[([^\][\n]*)\]\(<?mailto:[^)\n]*\)/gi, "$1")
-      // The Markdown export of Google writes a needless `\` inside a word.
-      .replace(/(?<=[\p{L}\p{N}])\\([.-])(?=[\p{L}\p{N}])/gu, "$1")
-      .split(/((?<![\w.+%-])git@[\w.-]{1,253}:[\w./~-]+)/)
-      .map((part, index) =>
-        index % 2 ? part : withoutEmails(part, (label) => `[${label}]`),
-      )
-      .join("")
-  )
+  return text
+    .split(/((?<![\w.+%-])git@[\w.-]{1,253}:[\w./~-]+)/)
+    .map((part, index) =>
+      index % 2 ? part : withoutEmails(part, (label) => `[${label}]`),
+    )
+    .join("")
 }
+
+/** The same for Markdown. A link to an address keeps its text. */
+const markdownWithoutEmails = (markdown: string) =>
+  withoutEmailAddresses(
+    markdown
+      .replace(
+        /(?<!!)\[([^\][\n]{0,1000})\]\(<?mailto:[^()\n]{0,1000}\)/gi,
+        "$1",
+      )
+      // The Markdown export of Google writes a needless `\` inside a word.
+      .replace(/(?<=[\p{L}\p{N}])\\([.-])(?=[\p{L}\p{N}])/gu, "$1"),
+  )
 
 const line = (text: string) =>
   withoutEmailAddresses(text.replace(/\s+/g, " ").trim())
@@ -83,10 +89,12 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
  * file in `assets/`, named by its content, so an image that did not change
  * gives no commit. An image that does not fit the limits (ADR-028), or that
  * is not in the export, becomes a text.
+ *
+ * The document is untrusted, so each pattern stops at the next `[` or `(`: a
+ * long line of `![` must not start a read to the end of the line each time.
  */
 function withImageFiles(
   markdown: string,
-  root: string,
   pool: ConnectorAssetBytePool,
 ): { markdown: string; assets: GitFileChange[] } {
   const assets = new Map<string, GitFileChange>()
@@ -104,7 +112,7 @@ function withImageFiles(
       !consumeConnectorAssetBytePool(pool, bytes.byteLength)
     )
       return null
-    assets.set(name, connectorAssetCommitFile(`${root}${name}`, bytes))
+    assets.set(name, connectorAssetCommitFile(name, bytes))
     return name
   }
   const notCopied = (alt: string) =>
@@ -122,15 +130,14 @@ function withImageFiles(
   return {
     markdown: body
       .replace(
-        /!\[([^\]\n]*)\]\[([^\]\n]+)\]/g,
-        (match, alt: string, label: string) => {
-          if (!references.has(label)) return match
+        /!\[((?:\\.|[^\][\\\n]){0,2000})\]\[([^\][\n]{0,200})\]/g,
+        (_match, alt: string, label: string) => {
           const path = references.get(label)
           return path ? `![${alt}](${path})` : notCopied(alt)
         },
       )
       .replace(
-        /!\[([^\]\n]*)\]\(<?([^)\s>]+)>?(?:[ \t]+"[^"\n]*")?\)/g,
+        /!\[((?:\\.|[^\][\\\n]){0,2000})\]\(<?([^()\s>]+(?:\([^()\s>]*\)[^()\s>]*)*)>?(?:[ \t]+"[^"\n]{0,2000}")?\)/g,
         (match, alt: string, url: string) => {
           if (assets.has(url)) return match
           const path = save(url)
@@ -153,27 +160,26 @@ function cut(text: string): { text: string; isCut: boolean } {
 
 /** A code block whose fence is longer than each backtick run in the text. */
 function codeBlock(language: string, text: string): string {
-  const longest = Math.max(
-    2,
-    ...[...text.matchAll(/`+/g)].map(([run]) => run.length),
-  )
+  let longest = 2
+  for (const [run] of text.matchAll(/`+/g))
+    longest = Math.max(longest, run.length)
   const fence = "`".repeat(longest + 1)
   return `${fence}${language}\n${text}\n${fence}`
 }
 
 /**
- * The files of one picked file: `index.md`, and the images of a document.
+ * The files of one picked file, with their paths in its folder: `index.md`,
+ * and the images of a document.
  * `text` is the export, or null when the file is larger than the export limit
  * of Google.
  */
 export function googleDriveFileChanges(input: {
-  root: string
   file: GoogleDriveFile
   text: string | null
   /** The image budget of the whole sync. */
   assetPool: ConnectorAssetBytePool
 }): GitFileChange[] {
-  const { root, file } = input
+  const { file } = input
   const { type, product, path } = TYPES[file.mimeType]
   const url = `https://docs.google.com/${path}/d/${file.id}`
   const title = line(file.name) || "Untitled"
@@ -197,14 +203,16 @@ export function googleDriveFileChanges(input: {
   } else {
     // Google starts a plain text export with a byte order mark.
     const exported = input.text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n")
-    const isDocument = file.mimeType === GOOGLE_DRIVE_MIME_TYPES.document
-    const converted = isDocument
-      ? withImageFiles(exported, root, input.assetPool)
-      : { markdown: exported, assets }
-    assets = converted.assets
-    const { text, isCut } = cut(
-      withoutEmailAddresses(converted.markdown).trim(),
-    )
+    let full = ""
+    if (file.mimeType === GOOGLE_DRIVE_MIME_TYPES.document) {
+      const converted = withImageFiles(exported, input.assetPool)
+      assets = converted.assets
+      full = markdownWithoutEmails(converted.markdown).trim()
+    } else if (exported.trim()) {
+      // Slides and Sheets are not Markdown: their text stays as it is.
+      full = withoutEmailAddresses(exported.replace(/\n$/, ""))
+    }
+    const { text, isCut } = cut(full)
     if (file.mimeType === GOOGLE_DRIVE_MIME_TYPES.spreadsheet)
       sections.push(
         `_This file holds the first sheet only. See all sheets in ${product}: ${url}_`,
@@ -217,7 +225,7 @@ export function googleDriveFileChanges(input: {
       )
   }
   return [
-    { path: `${root}index.md`, content: `${sections.join("\n\n")}\n` },
+    { path: "index.md", content: `${sections.join("\n\n")}\n` },
     ...assets,
   ]
 }

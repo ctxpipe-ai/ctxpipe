@@ -1,8 +1,8 @@
-import { eq } from "drizzle-orm"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { eq, sql } from "drizzle-orm"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { parseEnv } from "../config/env.js"
-import { withOrgDbContext } from "../db/client.js"
+import { getSystemDb, withOrgDbContext } from "../db/client.js"
 import { connections } from "../db/schema/connections.js"
 import { seedSourcesOrg } from "../test/workspace-sources-fixture.js"
 import {
@@ -13,7 +13,7 @@ import {
   saveGoogleDriveConnection,
 } from "./google-drive-connector.js"
 
-const plan = { id: "1PlanDoc000001", name: "Launch plan", mimeType: "doc" }
+const plan = { id: "1PlanDoc000001", name: "Launch plan" }
 
 describe("Google Drive connection (Postgres)", () => {
   let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
@@ -73,7 +73,11 @@ describe("Google Drive connection (Postgres)", () => {
       env,
       refresh: async () => {
         await answered
-        return { accessToken: "access-2", refreshToken: null }
+        return {
+          accessToken: "access-2",
+          refreshToken: null,
+          accessTokenExpiresAt: null,
+        }
       },
     })
     // The pick holds the row while the refresh saves its tokens.
@@ -82,8 +86,19 @@ describe("Google Drive connection (Postgres)", () => {
         .update(connections)
         .set({ updatedAt: new Date() })
         .where(eq(connections.id, connection.id))
+      const { rows } = await db.execute<{ pid: number }>(
+        sql`select pg_backend_pid() as pid`,
+      )
       answer()
-      await new Promise((resolve) => setTimeout(resolve, 500))
+      await vi.waitFor(
+        async () => {
+          const waiting = await getSystemDb().execute(
+            sql`select pid from pg_stat_activity where ${rows[0]?.pid} = any(pg_blocking_pids(pid))`,
+          )
+          expect(waiting.rows).not.toEqual([])
+        },
+        { timeout: 10_000 },
+      )
       const [row] = await db
         .select({ config: connections.config })
         .from(connections)

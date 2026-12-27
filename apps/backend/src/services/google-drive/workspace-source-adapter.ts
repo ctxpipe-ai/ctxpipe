@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto"
+
 import type { Env } from "../../config/env.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { GoogleDriveSourceScope } from "../../domain/workspace-sources/providers/google-drive.js"
 import {
+  SOURCE_ITEM_MAX_TRIES,
   type SourceItem,
   syncSourceItems,
 } from "../../domain/workspace-sources/sync-items.js"
@@ -20,10 +23,25 @@ import {
   getGoogleDriveFile,
 } from "./client.js"
 import { googleDriveFileChanges, googleDriveFileRoot } from "./converter.js"
-import { GoogleDriveRevokedError } from "./oauth.js"
+import { GoogleDriveRevokedError, googleDriveApp } from "./oauth.js"
 
 const RECONNECT_DETAIL =
   "Google does not accept the ctxpipe access any more. Reconnect Google Drive on the Connectors page."
+const NOT_CONFIGURED_DETAIL =
+  "The operator of this ctxpipe deployment removed the Google Drive settings, so the files do not sync."
+
+/**
+ * The most text that one sync of a connection holds. It is 200 files of the
+ * longest text, and it bounds the memory of the worker.
+ */
+const SYNC_MAX_CHARS = 100_000_000
+
+/**
+ * The key of the failure count of a file. The logs show it, so it does not
+ * hold the file id: the id opens a file that its owner shares by link.
+ */
+const failureKey = (fileId: string) =>
+  `file:${createHash("sha256").update(fileId).digest("hex").slice(0, 16)}`
 
 type Item = SourceItem & { id: string; title: string }
 
@@ -33,7 +51,7 @@ const items = (scopes: readonly GoogleDriveSourceScope[]): Item[] => [
       .flatMap((scope) => scope.files)
       .map((file) => {
         const root = googleDriveFileRoot(file)
-        return [root, { ...file, root, key: `file:${file.id}` }] as const
+        return [root, { ...file, root, key: failureKey(file.id) }] as const
       }),
   ).values(),
 ]
@@ -88,6 +106,30 @@ export const googleDriveSourceAdapter: SourceAdapter<GoogleDriveSourceScope> = {
     // A file fails with a rate limit only after all its tries. The next files
     // would wait as long, so they stay as they are until the next sync.
     let isRateLimited = false
+    let chars = 0
+    const read = async (item: Item) => {
+      try {
+        const file = await readFile(connection, env, item)
+        if ("missing" in file) return file
+        const text = await withGoogleDriveToken(connection, env, (token) =>
+          exportGoogleDriveFile(token, file),
+        )
+        const files = googleDriveFileChanges({ file, text, assetPool })
+        chars += files[0]?.content?.length ?? 0
+        return chars > SYNC_MAX_CHARS
+          ? {
+              missing: `Google Drive file "${item.title}": the picked files of this connection have too much text together. Remove files from the source.`,
+            }
+          : { files }
+      } catch (error) {
+        isRateLimited =
+          error instanceof GoogleDriveApiError && error.isRateLimit
+        throw error
+      }
+    }
+    // Two sources can give one file two titles, and so two folders. Google
+    // gets one request for it, and both folders share one text.
+    const reads = new Map<string, ReturnType<typeof read>>()
     return syncSourceItems({
       provider: "google-drive",
       orgId,
@@ -98,25 +140,17 @@ export const googleDriveSourceAdapter: SourceAdapter<GoogleDriveSourceScope> = {
       countFailures,
       existing,
       read: async (item) => {
-        try {
-          const file = await readFile(connection, env, item)
-          if ("missing" in file) return file
-          const text = await withGoogleDriveToken(connection, env, (token) =>
-            exportGoogleDriveFile(token, file),
-          )
-          return {
-            files: googleDriveFileChanges({
-              root: item.root,
-              file,
-              text,
-              assetPool,
-            }),
-          }
-        } catch (error) {
-          isRateLimited =
-            error instanceof GoogleDriveApiError && error.isRateLimit
-          throw error
-        }
+        const pending = reads.get(item.id) ?? read(item)
+        reads.set(item.id, pending)
+        const result = await pending
+        return "missing" in result
+          ? result
+          : {
+              files: result.files.map((file) => ({
+                ...file,
+                path: `${item.root}${file.path}`,
+              })),
+            }
       },
       isRevoked: (error) => error instanceof GoogleDriveRevokedError,
       // `withGoogleDriveToken` marked the row before it threw the error.
@@ -125,14 +159,29 @@ export const googleDriveSourceAdapter: SourceAdapter<GoogleDriveSourceScope> = {
   },
   async checkAccess({ orgId, connectionId, scope, env }) {
     const connection = await loadConnection(orgId, connectionId, env)
+    if (connection.status === "revoked") return RECONNECT_DETAIL
+    // The source stays `ok`, so that it syncs when the settings are back.
+    if (!googleDriveApp(env)) return { okDetail: NOT_CONFIGURED_DETAIL }
     try {
-      const files = await mapWithConcurrency(scope.files, 5, (file) =>
-        readFile(connection, env, file),
+      const problems = await mapWithConcurrency(
+        scope.files,
+        5,
+        async (file) => {
+          try {
+            const read = await readFile(connection, env, file)
+            return "missing" in read ? [read.missing] : []
+          } catch (error) {
+            if (error instanceof GoogleDriveRevokedError) throw error
+            // During an outage, a failure that the sync recorded still shows.
+            const recorded =
+              connection.sourceSync?.failures[failureKey(file.id)]
+            return recorded && recorded.tries >= SOURCE_ITEM_MAX_TRIES
+              ? [recorded.detail]
+              : []
+          }
+        },
       )
-      const problems = files.flatMap((file) =>
-        "missing" in file ? [file.missing] : [],
-      )
-      return problems.length ? problems.join(" ") : null
+      return problems.flat().join(" ") || null
     } catch (error) {
       if (error instanceof GoogleDriveRevokedError) return RECONNECT_DETAIL
       throw error

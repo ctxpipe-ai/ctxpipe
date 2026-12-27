@@ -17,6 +17,7 @@ import { parseEnv } from "../../config/env.js"
 import { GOOGLE_DRIVE_MIME_TYPES } from "../../domain/workspace-sources/providers/google-drive.js"
 import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
+  cleanupRemovedSources,
   syncConnectionSources,
   type WorkspaceSliceWrite,
 } from "../../domain/workspace-sources/sync.js"
@@ -49,6 +50,7 @@ const drive = {
   refuseRefresh: false,
   refreshes: 0,
   reads: [] as string[],
+  exports: [] as string[],
 }
 
 const mimeTypes: Record<string, string> = {
@@ -96,10 +98,12 @@ const server = setupServer(
   ),
   http.get(
     "https://www.googleapis.com/drive/v3/files/:id/export",
-    ({ params, request }) =>
-      isAllowed(request)
+    ({ params, request }) => {
+      drive.exports.push(String(params.id))
+      return isAllowed(request)
         ? HttpResponse.text(texts[String(params.id)])
-        : failure(401, "authError"),
+        : failure(401, "authError")
+    },
   ),
 )
 
@@ -115,11 +119,7 @@ const connect = (picked = [PLAN, DECK, SHEET]) =>
     refreshTokenEnc: encryptConnectionSecret("refresh-1", env),
     accessTokenExpiresAt: "2099-01-01T00:00:00.000Z",
     status: "installed",
-    pickedFiles: picked.map((id) => ({
-      id,
-      name: id,
-      mimeType: mimeTypes[id],
-    })),
+    pickedFiles: picked.map((id) => ({ id, name: id })),
   })
 
 const titles: Record<string, string> = {
@@ -199,6 +199,7 @@ describe("Google Drive source adapter (Postgres + msw)", () => {
     drive.refuseRefresh = false
     drive.refreshes = 0
     drive.reads.length = 0
+    drive.exports.length = 0
   })
   afterEach(() => vi.useRealTimers())
   afterAll(async () => {
@@ -225,6 +226,87 @@ describe("Google Drive source adapter (Postgres + msw)", () => {
     expect(writes.get(plan)?.files[0]?.content).toContain(
       "Ship it. Ask [email removed].",
     )
+  })
+
+  it("asks Google one time for a file that two sources give another title", async () => {
+    const connection = await connect()
+    const first = await addSource(connection, "gd-title-1", PLAN)
+    const second = await seed.addWorkspace("gd-title-2")
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId: second,
+      revision: "a".repeat(40),
+      rows: [
+        {
+          sourceKey: "gd-title-2",
+          provider: "google-drive",
+          connectionId: connection,
+          scope: { files: [{ id: PLAN, title: "Another title" }] },
+          status: "ok",
+          statusDetail: null,
+        },
+      ],
+    })
+
+    const writes = await sync(connection)
+
+    expect(drive.exports).toEqual([PLAN])
+    expect(paths(writes.get(first))).toEqual([
+      `${root(PLAN, "launch-plan")}index.md`,
+    ])
+    expect(paths(writes.get(second))).toEqual([
+      `${root(PLAN, "another-title")}index.md`,
+    ])
+  })
+
+  it("deletes the folders of a removed source, but not of a file that another source selects", async () => {
+    const connection = await connect()
+    const workspaceId = await addSource(connection, "gd-removed", PLAN)
+    const writes: WorkspaceSliceWrite[] = []
+
+    await cleanupRemovedSources({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "b".repeat(40),
+      removed: [
+        {
+          provider: "google-drive",
+          connectionId: connection,
+          scope: scopeOf(PLAN, DECK),
+        },
+      ],
+      adapters: { "google-drive": googleDriveSourceAdapter },
+      write: async (write) => {
+        writes.push(write)
+      },
+    })
+
+    // The prefix also holds the `assets/` of the file.
+    expect(writes).toMatchObject([
+      { workspaceId, files: [], ownedPrefixes: [root(DECK, "deck")] },
+    ])
+  })
+
+  it("keeps a source usable during an outage of Google and without the settings", async () => {
+    const connection = await connect()
+    drive.answers.set(PLAN, "rateLimit")
+    vi.useFakeTimers({
+      toFake: ["setTimeout"],
+      shouldAdvanceTime: true,
+      advanceTimeDelta: 5_000,
+    })
+    const check = (checkEnv: typeof env) =>
+      googleDriveSourceAdapter.checkAccess?.({
+        orgId: seed.orgId,
+        connectionId: connection,
+        scope: scopeOf(PLAN, DECK),
+        env: checkEnv,
+      })
+
+    expect(await check(env)).toBeNull()
+    expect(await check({ ...env, GOOGLE_DRIVE_CLIENT_ID: undefined })).toEqual({
+      okDetail: expect.stringContaining("removed the Google Drive settings"),
+    })
   })
 
   it("keeps the folder of a renamed file, skips unchanged files and deletes old images", async () => {

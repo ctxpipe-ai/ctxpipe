@@ -6,7 +6,6 @@ import {
   withOrgDbContext,
 } from "../db/client.js"
 import { type ConnectionType, connections } from "../db/schema/connections.js"
-import { upsertConnectionDirectory } from "./connection-directory.js"
 import type { ConnectionRow } from "./connection-rows.js"
 
 export type ConnectionTokens = {
@@ -46,11 +45,7 @@ export async function refreshConnectionTokens(input: {
     row: ConnectionRow,
     tokens: ConnectionTokens,
   ) => Record<string, unknown>
-  refresh: (refreshToken: string) => Promise<{
-    accessToken: string
-    refreshToken: string | null
-    accessTokenExpiresAt?: string | null
-  }>
+  refresh: (refreshToken: string) => Promise<ConnectionTokens>
 }): Promise<ConnectionTokens> {
   assertNotInOrgDbContext()
   const { type, label, orgId, connectionId, expected } = input
@@ -78,11 +73,12 @@ export async function refreshConnectionTokens(input: {
   const before = await withOrgDbContext(orgId, read)
   if (!before.isExpected) return before.tokens
 
-  let refreshed: Awaited<ReturnType<typeof input.refresh>>
+  let refreshed: ConnectionTokens
   try {
     refreshed = await input.refresh(expected.refreshToken)
   } catch (error) {
-    // The caller that used the token first saves it within this time.
+    // The caller that used the token first normally saves it within this
+    // time. When its save comes later, `withTokens` sets the row to installed.
     const deadline = Date.now() + 2_000
     for (;;) {
       const stored = await withOrgDbContext(orgId, read).catch(() => null)
@@ -92,12 +88,11 @@ export async function refreshConnectionTokens(input: {
     }
   }
   const tokens: ConnectionTokens = {
-    accessToken: refreshed.accessToken,
+    ...refreshed,
     refreshToken: refreshed.refreshToken ?? expected.refreshToken,
-    accessTokenExpiresAt: refreshed.accessTokenExpiresAt ?? null,
   }
 
-  const result = await withOrgDbContext(orgId, async (tx) => {
+  return withOrgDbContext(orgId, async (tx) => {
     // Some writers of the config take the first lock, and others the row lock.
     // A save without both can undo their change.
     await tx.execute(
@@ -107,17 +102,17 @@ export async function refreshConnectionTokens(input: {
       sql`select 1 from ${connections} where ${where} for update`,
     )
     const current = await read(tx)
-    if (!current.isExpected) return { tokens: current.tokens, saved: null }
-    const config = input.withTokens(current.row, tokens)
+    if (!current.isExpected) return current.tokens
     const [updated] = await tx
       .update(connections)
-      .set({ config, updatedAt: new Date() })
+      .set({
+        config: input.withTokens(current.row, tokens),
+        updatedAt: new Date(),
+      })
       .where(where)
       .returning({ id: connections.id })
     if (!updated)
       throw new Error(`${label} connection was removed during token refresh`)
-    return { tokens, saved: { ...current.row, config } }
+    return tokens
   })
-  if (result.saved) await upsertConnectionDirectory(result.saved)
-  return result.tokens
 }

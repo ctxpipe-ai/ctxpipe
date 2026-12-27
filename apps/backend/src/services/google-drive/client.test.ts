@@ -14,6 +14,7 @@ import {
 import { GOOGLE_DRIVE_MIME_TYPES } from "../../domain/workspace-sources/providers/google-drive.js"
 import {
   exportGoogleDriveFile,
+  type GoogleDriveFile,
   GoogleDriveUnauthorizedError,
   getGoogleDriveAccount,
   getGoogleDriveFile,
@@ -177,23 +178,15 @@ describe("Google Drive client", () => {
         ),
       ),
     )
-    const formatOf = (mimeType: (typeof file)["mimeType"]) =>
+    const formatOf = (mimeType: GoogleDriveFile["mimeType"]) =>
       exportGoogleDriveFile("token-1", { id: ID, mimeType })
     expect(await formatOf(GOOGLE_DRIVE_MIME_TYPES.document)).toBe(
       "text/markdown",
     )
-    expect(
-      await exportGoogleDriveFile("token-1", {
-        id: ID,
-        mimeType: GOOGLE_DRIVE_MIME_TYPES.presentation,
-      }),
-    ).toBe("text/plain")
-    expect(
-      await exportGoogleDriveFile("token-1", {
-        id: ID,
-        mimeType: GOOGLE_DRIVE_MIME_TYPES.spreadsheet,
-      }),
-    ).toBe("text/csv")
+    expect(await formatOf(GOOGLE_DRIVE_MIME_TYPES.presentation)).toBe(
+      "text/plain",
+    )
+    expect(await formatOf(GOOGLE_DRIVE_MIME_TYPES.spreadsheet)).toBe("text/csv")
   })
 
   it("takes a document as plain text when its Markdown is too large", async () => {

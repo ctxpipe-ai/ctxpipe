@@ -23,8 +23,6 @@ import {
   pagerdutyOAuthAppMetadata,
   patchPagerdutyConnectorConfig,
   persistPagerdutyWebhookSubscriptionIfAbsent,
-  recordPagerdutyOAuthRevocation,
-  refreshPagerdutyConnectionTokensWithLock,
   releasePagerdutyConfigPrCreationClaim,
   resolvePagerdutyConnectionForOrgDetailed,
   savePagerdutyOAuthApp,
@@ -44,10 +42,8 @@ import {
   exchangePagerdutyOAuthCode,
   getPagerdutyAccountIdentity,
   getPagerdutyOAuthAuthorizeUrl,
-  isPagerdutyAuthorizationRevokedError,
   listPagerdutyServices,
   pagerdutyWebhookDeliveryUrl,
-  refreshPagerdutyOAuthToken,
 } from "../../services/pagerduty/client.js"
 import { loadPagerdutyScopeFromRepo } from "../../services/pagerduty/config-from-repo.js"
 import {
@@ -60,6 +56,7 @@ import {
   pagerdutyPkceCookieFromHeader,
   verifyPagerdutyOAuthState,
 } from "../../services/pagerduty/oauth-state.js"
+import { resolveFreshAccessToken } from "../../services/pagerduty/sync.js"
 
 const ErrorResponseSchema = z.object({ error: z.string() })
 const ConnectionIdQuerySchema = z.object({
@@ -595,43 +592,6 @@ function resolvePagerdutyCredsForConnection(
   return resolvePagerdutyOAuthAppCreds(connection, env)
 }
 
-function pagerdutyTokenRefresh(
-  orgId: string,
-  connection: PagerdutyConnection,
-  env: AppEnv["Variables"]["env"],
-) {
-  return async (expectedRefreshToken: string, expectedAccessToken: string) => {
-    try {
-      return await refreshPagerdutyConnectionTokensWithLock({
-        orgId,
-        connectionId: connection.id,
-        env,
-        expectedRefreshToken,
-        expectedAccessToken,
-        refresh: async (refreshToken) => {
-          const creds = resolvePagerdutyOAuthAppCreds(connection, env)
-          if (!creds) {
-            throw new Error("PagerDuty OAuth is not configured")
-          }
-          return refreshPagerdutyOAuthToken({ env, creds, refreshToken })
-        },
-      })
-    } catch (error) {
-      if (isPagerdutyAuthorizationRevokedError(error)) {
-        await withOrgDbContext(orgId, () =>
-          recordPagerdutyOAuthRevocation({
-            orgId,
-            connectionId: connection.id,
-            env,
-            expectedAccessToken,
-          }),
-        )
-      }
-      throw error
-    }
-  }
-}
-
 export const pagerdutyConnectorRoutes = new OpenAPIHono<AppEnv>()
   .openapi(postSetupRoute, async (c) => {
     const user = c.get("user")
@@ -815,28 +775,12 @@ export const pagerdutyConnectorRoutes = new OpenAPIHono<AppEnv>()
         400,
       )
     }
-    if (installed.connection.refreshToken) {
-      const expiresAt = installed.connection.accessTokenExpiresAt
-      if (!expiresAt || Date.parse(expiresAt) - 60_000 <= Date.now()) {
-        const refreshed = await pagerdutyTokenRefresh(
-          orgId,
-          installed.connection,
-          c.var.env,
-        )(installed.connection.refreshToken, installed.connection.accessToken)
-        installed.connection.accessToken = refreshed.accessToken
-        installed.connection.refreshToken = refreshed.refreshToken
-        installed.connection.accessTokenExpiresAt =
-          refreshed.accessTokenExpiresAt
-      }
-    }
-    if (!installed.connection.accessToken) {
-      return c.json(
-        { error: "PagerDuty authorization is revoked; reconnect the account" },
-        400,
-      )
-    }
     const page = await listPagerdutyServices({
-      accessToken: installed.connection.accessToken,
+      accessToken: await resolveFreshAccessToken({
+        orgId,
+        env: c.var.env,
+        connection: installed.connection,
+      }),
       region: installed.connection.region,
       query: query.q,
       offset: query.offset,
