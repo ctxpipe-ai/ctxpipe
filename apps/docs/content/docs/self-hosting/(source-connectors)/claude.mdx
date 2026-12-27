@@ -1,0 +1,46 @@
+---
+title: Claude artifacts
+description: Use the Claude artifacts connector on a self-hosted ctxpipe. It needs no environment variables.
+---
+
+## Overview
+
+Self-hosted ctxpipe uses the same Claude artifacts connector flow as hosted
+ctxpipe. An organization admin pastes a Compliance Access Key of Claude
+Enterprise in the setup. ctxpipe encrypts the key on the connection with the
+connection secret key of the deployment.
+
+There is no environment variable for this connector. You do not need to change
+Compose or CDK settings. The key is not the key of a model provider.
+
+<Callout type="warn" title="Protect the database and the connection secret key">
+  A Compliance Access Key can read every chat, file, project, and session in the
+  Claude organizations that it covers. ctxpipe reads only shared artifacts with
+  it, but a person who can decrypt the key can read all of that.
+</Callout>
+
+## What you need
+
+- A ctxpipe GitHub App connection with write access to each Workspace repository
+  that syncs artifacts.
+- Network access over HTTPS from the backend and the worker to
+  `api.anthropic.com`.
+
+ctxpipe sends the key only to that host. The connector has no webhook, so Claude
+does not need to reach your deployment.
+
+## Verify the connector
+
+1. Open **Connectors**, select **Add connection**, then select **Connect** on the
+   **Claude artifacts** row.
+2. Paste a key with only the scope `read:compliance_user_data`.
+3. In the **Add to Workspaces** step, select a Workspace and one artifact. Merge
+   the pull request that adds the source file under `sources/claude/`.
+4. Confirm that the source shows **Connected** in the Workspace settings, and
+   that a file appears under `claude/artifacts/`.
+
+If the setup or a sync fails with a network error, confirm that the backend and
+the worker can reach `api.anthropic.com`.
+
+See [Claude artifacts connector](/docs/connections/source-connectors/claude) for
+the files, the sync, and product troubleshooting.

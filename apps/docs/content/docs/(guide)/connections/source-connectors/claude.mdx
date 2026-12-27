@@ -1,0 +1,213 @@
+---
+title: Claude artifacts connector
+description: Connect Claude Enterprise with a Compliance Access Key, and sync the artifacts that are shared with your whole organization into a Workspace.
+---
+
+The **Claude artifacts connector** writes the artifacts that your team shares in
+Claude into a [Workspace's](/docs/workspaces) GitHub repository: design options,
+investigations, runbooks, and documents. ctxpipe then indexes them like other
+knowledge files.
+
+You need the **Claude Enterprise** plan. Claude has no API for artifacts on the
+Team, Pro, and Max plans. ctxpipe only reads from Claude. For the shared setup,
+the sync model, and the general troubleshooting, see
+[Connections](/docs/connections).
+
+## What the key can read, and what ctxpipe reads
+
+<Callout type="warn" title="The key can read much more than artifacts">
+  Claude has no scope for artifacts alone. A key with
+  `read:compliance_user_data` can read every chat, file, project, and session in
+  the organizations that it covers. ctxpipe uses it for two requests only: the
+  list of artifacts, and the content of an artifact. It keeps the key encrypted
+  and never shows it again.
+</Callout>
+
+ctxpipe reads the content of an artifact only when it is shared with your
+**whole organization**. These artifacts stay out, and ctxpipe does not keep
+their names:
+
+- private artifacts;
+- artifacts that are shared with named people;
+- artifacts with a public link.
+
+When an artifact is deleted, or is not shared with the organization any more,
+the next sync deletes its file. Git history keeps the old versions of a file.
+
+## What is mirrored
+
+| Artifact | In the file |
+| --- | --- |
+| Page (HTML) | Headings, text, tables, links, captions, alternative text, and the labels of SVG drawings |
+| Markdown | The text |
+| Claude Doc | The text of each tab. No comments and no uploaded files. |
+| Claude Sheet | The cells, as tables. No charts. |
+| Slides, Design, Motion, Dashboard, and a page with many files | The text of its HTML and Markdown files. The file says how many other files the artifact has. |
+
+- ctxpipe does not run a page. When a page has scripts, the file says that text
+  or data from a script is not in it. A dashboard with live data thus gives only
+  its own text.
+- ctxpipe reads the version that your colleagues see. A newer version that the
+  owner did not publish stays out.
+- A text of more than 150,000 characters is cut, and the file says so.
+- ctxpipe removes email addresses, phone numbers, credentials, and the query of
+  each URL. A number of 9 to 15 digits is also removed, because it can be a phone
+  number. Other personal data in the text can remain, for example a name.
+- Claude does not give a link to an artifact, or the name of its owner. The file
+  has the title, the kind, the version, and the date.
+
+The knowledge graph links an artifact to the pull requests, issues, and pages
+that its text links to, when they are in the same Workspace.
+
+## Connect Claude
+
+On your own deployment, [check the operator requirements](/docs/self-hosting/claude) first.
+
+<Steps>
+  <Step>
+    ### Turn on the Compliance API
+
+    The primary owner opens the
+    [API settings](https://claude.ai/admin-settings/api-access) in Claude and
+    turns on the **Compliance API**. This also starts the recording of activity
+    in Claude. See the
+    [setup page of Anthropic](https://platform.claude.com/docs/en/manage-claude/compliance-api-access).
+  </Step>
+
+  <Step>
+    ### Create a key
+
+    On the same page, an owner selects **Create key**. Select only the scope
+    `read:compliance_user_data`.
+
+    Never use a key with the scope `delete:compliance_user_data`: it can delete
+    chats, files, and artifacts. ctxpipe cannot see the scopes of a key, so check
+    them in Claude before you continue. The scopes of a key cannot change later.
+
+    The key covers the organization where you create it. A key from
+    admin.claude.com can cover each organization of your company. Use a key of
+    one organization when that is enough.
+
+    Copy the key. It starts with `sk-ant-api01-`.
+  </Step>
+
+  <Step>
+    ### Connect
+
+    In ctxpipe, open **Connectors**, select **Add connection**, then select
+    **Connect** on the **Claude artifacts** row. Paste the key, and select
+    **Connect Claude**.
+
+    Then [add Claude artifacts to Workspaces](/docs/connections#add-a-tool-to-a-workspace).
+    Select artifacts by name, or select all artifacts that are shared with the
+    organization. ctxpipe shows an organization by its ID, because the name needs
+    one more scope.
+  </Step>
+</Steps>
+
+## Source file
+
+The scope is in a source file in each Workspace, at `sources/claude/<name>.md`.
+
+```markdown
+---
+provider: claude
+connection: con_example
+organization: a1b2c3d4-e5f6-4789-a012-3456789abcde
+artifacts: [cart_01Example]
+---
+
+Design options of the payments team.
+```
+
+One source names one Claude organization and at most 50 artifacts. Without
+`artifacts`, each artifact that is shared with the organization syncs, also new
+ones. That works for an organization that shares at most 1,000 artifacts.
+
+## Files in the repository
+
+```text
+claude/artifacts/<organization-id>/<artifact-id>/<title>.md
+```
+
+Do not edit these files. ctxpipe writes them again when the artifact changes.
+
+There is no webhook. ctxpipe syncs once a day, and when an owner or admin
+selects **Sync now** in the menu of the connector card. All tools that use the
+Compliance API of your company share 600 requests each minute. ctxpipe reads the
+content of an artifact only when it changed, and it waits when Claude asks for
+it.
+
+## Remove the access
+
+Remove the connector in ctxpipe, then delete the key in the
+[API settings](https://claude.ai/admin-settings/api-access) of Claude. A deleted
+key stops at once.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### The setup says that the key does not have the scope
+
+</summary>
+
+Create a new key with `read:compliance_user_data`. The scopes of a key cannot
+change.
+
+</details>
+
+<details>
+<summary>
+
+### Claude refuses the list of artifacts
+
+</summary>
+
+The Compliance API is off for the organization, or the key is for another one.
+Ask the primary owner to turn it on. ctxpipe keeps the files, and the next sync
+continues with the same key.
+
+</details>
+
+<details>
+<summary>
+
+### The card shows “Needs reconnect”
+
+</summary>
+
+Someone deleted or disabled the key. ctxpipe keeps the files and stops the sync.
+Select **Reconnect Claude** and paste a new key of the same organization. A sync
+starts at once.
+
+</details>
+
+<details>
+<summary>
+
+### An artifact is missing
+
+</summary>
+
+Check in Claude that it is shared with the whole organization, not only with
+named people or by a public link. Then select **Sync now**. The list in the setup
+shows only a part of a very large account: add the id of the artifact to the
+source file.
+
+</details>
+
+<details>
+<summary>
+
+### A source shows “Out of access”
+
+</summary>
+
+Read the reason of the row in the **Settings** of the Workspace. The usual causes
+are a key that does not cover the organization of the source, and an organization
+that shares more than 1,000 artifacts. ctxpipe keeps the files. This also occurs
+when the organization has no artifact left at all.
+
+</details>
