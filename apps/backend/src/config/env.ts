@@ -108,6 +108,13 @@ const envSchema = z
     PAGERDUTY_CLIENT_ID: z.string().min(1).optional(),
     PAGERDUTY_CLIENT_SECRET: z.string().min(1).optional(),
     PAGERDUTY_REDIRECT_URI: z.string().url().optional(),
+    /**
+     * The Google app of the Google Drive connector (ADR-086). It is not the
+     * app of the Google sign-in. All three must be set.
+     */
+    GOOGLE_DRIVE_CLIENT_ID: z.string().min(1).optional(),
+    GOOGLE_DRIVE_CLIENT_SECRET: z.string().min(1).optional(),
+    GOOGLE_DRIVE_PICKER_API_KEY: z.string().min(1).optional(),
     /** HMAC signing secret for the deployment's single Notion webhook subscription (Notion "verification token"). Set from the Notion developer UI after the first delivery. */
     NOTION_WEBHOOK_SECRET: z.string().min(1).optional(),
     /** Optional fallback when a forge `connections.config` row has no `confluenceForgeInstallUrl` (capabilities / Install step). */

@@ -15,6 +15,10 @@ import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
 import {
+  googleDriveConnectorRoutes,
+  googleDriveOauthCallbackRoutes,
+} from "./connectors-google-drive.js"
+import {
   linearConnectorRoutes,
   linearOauthCallbackRoutes,
 } from "./connectors-linear.js"
@@ -108,6 +112,10 @@ const buildkiteConnectorScoped = buildkiteConnectorScopedGate.route(
   buildkiteConnectorRoutes,
 )
 
+const googleDriveConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", googleDriveConnectorRoutes)
+
 const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
@@ -145,6 +153,7 @@ function createOrgScopedV1<BasePath extends string>(
     .route("/connectors/pagerduty", pagerdutyConnectorScoped)
     .route("/connectors/buildkite", buildkiteConnectorScoped)
     .route("/connectors/plain", plainConnectorScoped)
+    .route("/connectors/google-drive", googleDriveConnectorScoped)
     .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
     .route("/connectors/slack", slackConnectorScoped)
     .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
@@ -197,6 +206,7 @@ function createUserScopedV1() {
       .route("/connectors/slack", slackOAuthCallbackRoutes)
       .route("/integrations/linear", linearOauthCallbackRoutes)
       .route("/integrations/pagerduty", pagerdutyOauthCallbackRoutes)
+      .route("/integrations/google-drive", googleDriveOauthCallbackRoutes)
       .route("/me/github/installations", meGithubInstallationsRoutes)
       .route("/me/connected-apps", meConnectedAppsRoutes)
       .route("/me/api-keys", meApiKeysRoutes)

@@ -1,0 +1,174 @@
+import { z } from "zod"
+
+import type { Env } from "../../config/env.js"
+import { assertNotInOrgDbContext } from "../../db/client.js"
+import { readBoundedJson } from "../connectors/bounded-json.js"
+import { pkceCookie, pkceVerifierFromHeader } from "../connectors/oauth/pkce.js"
+import { connectorOAuthState } from "../connectors/oauth/state.js"
+
+/**
+ * The only scope of the connector (ADR-086): the files that a person picked
+ * for this app. Google does not ask for a security assessment for it.
+ */
+const GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+
+const TOKEN_URL = "https://oauth2.googleapis.com/token"
+
+export type GoogleDriveApp = {
+  clientId: string
+  clientSecret: string
+  /** The browser key of the Google Picker. It is not a secret. */
+  pickerApiKey: string
+  /** The number of the Google Cloud project, which the Picker needs. */
+  projectNumber: string
+}
+
+/**
+ * The Google app of this deployment, or null when a setting is missing. A
+ * Google client id starts with the number of its Cloud project.
+ */
+export function googleDriveApp(env: Env): GoogleDriveApp | null {
+  const projectNumber = /^(\d+)-/.exec(env.GOOGLE_DRIVE_CLIENT_ID ?? "")?.[1]
+  return env.GOOGLE_DRIVE_CLIENT_ID &&
+    env.GOOGLE_DRIVE_CLIENT_SECRET &&
+    env.GOOGLE_DRIVE_PICKER_API_KEY &&
+    projectNumber
+    ? {
+        clientId: env.GOOGLE_DRIVE_CLIENT_ID,
+        clientSecret: env.GOOGLE_DRIVE_CLIENT_SECRET,
+        pickerApiKey: env.GOOGLE_DRIVE_PICKER_API_KEY,
+        projectNumber,
+      }
+    : null
+}
+
+export function googleDriveRedirectUri(env: Env): string {
+  return `${env.AUTH_BASE_URL.replace(/\/$/, "")}/api/v1/integrations/google-drive/callback`
+}
+
+export const googleDriveOAuthState = connectorOAuthState("google-drive")
+
+const PKCE_COOKIE = "google_drive_pkce"
+
+export const googleDrivePkceCookie = (env: Env) =>
+  pkceCookie(PKCE_COOKIE, googleDriveRedirectUri(env))
+
+export const googleDrivePkceVerifier = (
+  cookieHeader: string | undefined,
+  nonce: string,
+) => pkceVerifierFromHeader(PKCE_COOKIE, cookieHeader, nonce)
+
+export function googleDriveAuthorizeUrl(input: {
+  env: Env
+  app: GoogleDriveApp
+  state: string
+  codeChallenge: string
+}): string {
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth")
+  url.search = new URLSearchParams({
+    client_id: input.app.clientId,
+    redirect_uri: googleDriveRedirectUri(input.env),
+    response_type: "code",
+    scope: GOOGLE_DRIVE_SCOPE,
+    access_type: "offline",
+    // Google gives a refresh token only with a new consent.
+    prompt: "select_account consent",
+    state: input.state,
+    code_challenge: input.codeChallenge,
+    code_challenge_method: "S256",
+  }).toString()
+  return url.toString()
+}
+
+/** The person or an admin took the access away, or the refresh token ended. */
+export class GoogleDriveRevokedError extends Error {
+  constructor() {
+    super("Google does not accept the access of this connection any more")
+    this.name = "GoogleDriveRevokedError"
+  }
+}
+
+/** The person did not give the access that the connector needs. */
+export class GoogleDriveMissingAccessError extends Error {
+  constructor() {
+    super(
+      "Google did not give ctxpipe access to the files that you pick. Connect again, and allow the access.",
+    )
+    this.name = "GoogleDriveMissingAccessError"
+  }
+}
+
+const tokenAnswerSchema = z.object({
+  access_token: z.string().min(1),
+  refresh_token: z.string().min(1).optional(),
+  expires_in: z.number().positive(),
+  scope: z.string().optional(),
+})
+
+async function requestTokens(
+  app: GoogleDriveApp,
+  body: Record<string, string>,
+) {
+  assertNotInOrgDbContext()
+  const response = await fetch(TOKEN_URL, {
+    method: "POST",
+    // A redirect must not take the client secret to another host.
+    redirect: "error",
+    signal: AbortSignal.timeout(30_000),
+    body: new URLSearchParams({
+      ...body,
+      client_id: app.clientId,
+      client_secret: app.clientSecret,
+    }),
+  })
+  if (!response.ok) {
+    const { error } = z
+      .object({ error: z.string().max(100).catch("unknown") })
+      .catch({ error: "unknown" })
+      .parse(await readBoundedJson(response, 64 * 1024).catch(() => null))
+    if (error === "invalid_grant") throw new GoogleDriveRevokedError()
+    throw new Error(
+      `The Google token request failed (${response.status} ${error})`,
+    )
+  }
+  const answer = tokenAnswerSchema.parse(
+    await readBoundedJson(response, 64 * 1024),
+  )
+  return {
+    scopes: answer.scope?.split(" ") ?? [],
+    accessToken: answer.access_token,
+    refreshToken: answer.refresh_token ?? null,
+    accessTokenExpiresAt: new Date(
+      Date.now() + answer.expires_in * 1000,
+    ).toISOString(),
+  }
+}
+
+export async function exchangeGoogleDriveCode(input: {
+  env: Env
+  app: GoogleDriveApp
+  code: string
+  codeVerifier: string
+}) {
+  const { scopes, refreshToken, ...tokens } = await requestTokens(input.app, {
+    grant_type: "authorization_code",
+    code: input.code,
+    code_verifier: input.codeVerifier,
+    redirect_uri: googleDriveRedirectUri(input.env),
+  })
+  if (!scopes.includes(GOOGLE_DRIVE_SCOPE))
+    throw new GoogleDriveMissingAccessError()
+  // Without it, the connection stops after one hour.
+  if (!refreshToken) throw new Error("Google gave no refresh token")
+  return { ...tokens, refreshToken }
+}
+
+export function refreshGoogleDriveTokens(
+  app: GoogleDriveApp,
+  refreshToken: string,
+) {
+  return requestTokens(app, {
+    grant_type: "refresh_token",
+    refresh_token: refreshToken,
+  })
+}

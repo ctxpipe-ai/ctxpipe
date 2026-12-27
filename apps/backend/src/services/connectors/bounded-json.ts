@@ -1,12 +1,20 @@
-/**
- * Read the JSON body of a provider answer, at most `maxBytes`. The read stops
- * when the body passes the limit, so one provider answer cannot fill the
- * memory of the backend or the worker.
- */
+/** {@link readBoundedText} of a JSON body. */
 export async function readBoundedJson(
   response: Response,
   maxBytes: number,
 ): Promise<unknown> {
+  return JSON.parse(await readBoundedText(response, maxBytes))
+}
+
+/**
+ * Read the text body of a provider answer, at most `maxBytes`. The read stops
+ * when the body passes the limit, so one provider answer cannot fill the
+ * memory of the backend or the worker.
+ */
+export async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+): Promise<string> {
   const tooLarge = () =>
     new Error(`The provider answer is larger than ${maxBytes} bytes`)
   // The cancel is not awaited: a stream can wait for its source to stop,
@@ -28,5 +36,5 @@ export async function readBoundedJson(
     }
     chunks.push(next.value)
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"))
+  return Buffer.concat(chunks).toString("utf8")
 }

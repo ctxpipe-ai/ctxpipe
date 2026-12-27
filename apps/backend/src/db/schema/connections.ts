@@ -22,6 +22,7 @@ export const CONNECTION_TYPE_NOTION = "notion" as const
 export const CONNECTION_TYPE_PAGERDUTY = "pagerduty" as const
 export const CONNECTION_TYPE_BUILDKITE = "buildkite" as const
 export const CONNECTION_TYPE_PLAIN = "plain" as const
+export const CONNECTION_TYPE_GOOGLE_DRIVE = "google-drive" as const
 
 export type { ConnectionType }
 

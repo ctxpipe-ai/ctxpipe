@@ -23,6 +23,7 @@ import {
   confluencePageIdOfPath,
   githubBlobOf,
   mirrorUnitKeys,
+  parseGoogleDriveUrl,
   parseNotionPageUrl,
 } from "../domain/workspaces/mirror-units.js"
 import {
@@ -92,6 +93,8 @@ export function referenceKeysOfUrl(url: string): string[] {
   if (thread) keys.push(threadDedupKey(thread.channelId, thread.ts))
   const notion = parseNotionPageUrl(url)
   if (notion) keys.push(notion)
+  const drive = parseGoogleDriveUrl(url)
+  if (drive) keys.push(drive)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
   return keys
