@@ -259,9 +259,7 @@ describe("readClaudeArchive", () => {
     const view = new DataView(zip.buffer, zip.byteOffset)
     // The central directory entry: the real size is at offset 24.
     const entry = Buffer.from(zip).lastIndexOf(
-      "PK\x01\x02",
-      undefined,
-      "latin1",
+      Buffer.from("PK\x01\x02", "latin1"),
     )
     view.setUint32(entry + 24, 10, true)
     expect(readClaudeArchive(zip, all)?.[0]?.bytes).toHaveLength(10)

@@ -19,12 +19,6 @@ import {
 const ARTIFACTS_URL =
   "https://api.anthropic.com/v1/compliance/apps/code/artifacts"
 
-/** https://platform.claude.com/docs/en/api/versioning */
-const API_VERSION = "2026-10-21"
-
-/** The most list pages of one full read: 100,000 artifacts. */
-const MAX_LIST_PAGES = 1_000
-
 /**
  * The list pages of an interactive read, for the scope picker and the access
  * check: 2,000 artifacts, shared or not. A person waits for this read.
@@ -91,7 +85,11 @@ async function claudeGet(
       // The key must go only to this host: a redirect is an error.
       redirect: "error",
       signal: AbortSignal.timeout(interactive ? 15_000 : 120_000),
-      headers: { "x-api-key": apiKey, "anthropic-version": API_VERSION },
+      headers: {
+        "x-api-key": apiKey,
+        // https://platform.claude.com/docs/en/api/versioning
+        "anthropic-version": "2026-10-21",
+      },
     })
     const { status } = response
     if (response.ok) return response
@@ -269,7 +267,8 @@ export async function listClaudeArtifacts(input: {
   let cursor: string | null = null
   for (let count = 0; ; count += 1) {
     if (count === interactivePages) return list
-    if (count === MAX_LIST_PAGES)
+    // 100,000 artifacts, shared or not.
+    if (count === 1_000)
       throw new Error("The Claude artifact list has too many pages")
     const page: ArtifactPage = await listPage({
       apiKey: input.apiKey,

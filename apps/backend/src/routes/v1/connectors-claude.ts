@@ -28,8 +28,6 @@ const errorResponse = (description: string) => ({
   description,
 })
 const UNKNOWN_CONNECTION = "Unknown Claude connection"
-const ANOTHER_ORGANIZATION =
-  "This key gives no artifact of the Claude organizations that the sources of this connection use. Paste a key of the same organization, or add a new connection."
 
 const connectRoute = createRoute({
   method: "post",
@@ -188,7 +186,13 @@ export const claudeConnectorRoutes = new OpenAPIHono<AppEnv>({
         interactivePages: 1,
       })
       if (organizations.length && list.complete && !list.organizations.size)
-        return c.json({ error: ANOTHER_ORGANIZATION }, 409)
+        return c.json(
+          {
+            error:
+              "This key gives no artifact of the Claude organizations that the sources of this connection use. Paste a key of the same organization, or add a new connection.",
+          },
+          409,
+        )
     } catch (error) {
       const message = adminMessage(error)
       if (!message) throw error

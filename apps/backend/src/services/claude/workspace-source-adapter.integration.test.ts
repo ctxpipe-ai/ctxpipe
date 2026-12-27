@@ -177,7 +177,7 @@ const secret = { id: "cart_01Secret", name: "Layoffs", mode: "owner" }
 
 describe("Claude source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedSourcesOrg("wsrc_claude")
     env = parseEnv(process.env)
   })

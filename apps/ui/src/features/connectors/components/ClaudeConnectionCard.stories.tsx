@@ -143,9 +143,12 @@ export const Remove = meta.story({
       await body.findByRole("menuitem", { name: "Remove connector" }),
     )
     const dialog = await body.findByRole("alertdialog")
-    await expect(
-      within(dialog).getByText(/Delete the key in Claude too/),
-    ).toBeVisible()
+    // The dialog fades in.
+    await waitFor(() =>
+      expect(
+        within(dialog).getByText(/Delete the key in Claude too/),
+      ).toBeVisible(),
+    )
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Remove connector" }),
     )

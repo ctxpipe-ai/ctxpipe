@@ -48,7 +48,7 @@ const page = (data: unknown[], next: string | null = null) =>
   HttpResponse.json({ data, has_more: next !== null, next_page: next })
 
 const server = setupServer()
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 5_000 })
 })

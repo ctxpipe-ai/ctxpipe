@@ -1,7 +1,5 @@
 import { unzipSync } from "fflate"
 
-/** The API puts at most 4,096 files and one index in an archive. */
-const MAX_ENTRIES = 5_000
 const MAX_FILE_BYTES = 16 * 1024 * 1024
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024
 
@@ -23,7 +21,8 @@ export function readClaudeArchive(
     const files = unzipSync(bytes, {
       filter: ({ name, originalSize }) => {
         entries += 1
-        if (entries > MAX_ENTRIES) throw new Error("too many entries")
+        // The API puts at most 4,096 files and one index in an archive.
+        if (entries > 5_000) throw new Error("too many entries")
         const unsafe =
           name.length > 1_000 ||
           /^\/|\\|\0/.test(name) ||

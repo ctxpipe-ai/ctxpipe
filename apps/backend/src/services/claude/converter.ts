@@ -13,9 +13,6 @@ import type { GitFileChange } from "../git/file-change.js"
 import { readClaudeArchive } from "./archive.js"
 import type { ClaudeArtifact, ClaudeContent } from "./client.js"
 
-/** Raise it when the same artifact gives another file. */
-const FILE_FORMAT = 1
-
 /** The most Markdown of one artifact. A longer text is cut. */
 const MAX_BODY_CHARS = 150_000
 
@@ -41,8 +38,10 @@ export function claudeArtifactRoot(organization: string, id: string): string {
  */
 export function claudeArtifactVersion(artifact: ClaudeArtifact): string {
   const { name, type, versionId, updatedAt } = artifact
+  // Raise it when the same artifact gives another file.
+  const fileFormat = 1
   return createHash("sha256")
-    .update(JSON.stringify([FILE_FORMAT, name, type, versionId, updatedAt]))
+    .update(JSON.stringify([fileFormat, name, type, versionId, updatedAt]))
     .digest("hex")
     .slice(0, 16)
 }
@@ -125,14 +124,15 @@ type Body = {
   notes?: string[]
 }
 
-const SCRIPT_NOTE =
-  "This page has scripts. Text or data that a script loads or draws is not in this file."
-
 async function htmlBody(bytes: Buffer): Promise<Body> {
   const html = bytes.toString("utf8")
   return {
     text: await converted("html", Buffer.from(preparedHtml(html))),
-    notes: /<script/i.test(html) ? [SCRIPT_NOTE] : [],
+    notes: /<script/i.test(html)
+      ? [
+          "This page has scripts. Text or data that a script loads or draws is not in this file.",
+        ]
+      : [],
   }
 }
 

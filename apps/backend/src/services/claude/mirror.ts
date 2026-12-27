@@ -25,9 +25,6 @@ import {
  */
 export const CLAUDE_SOURCE_MAX_SHARED = 1_000
 
-/** The reads between two checks of the sharing state. */
-const READS_FOR_EACH_CHECK = 10
-
 /** The reads that can fail before the sync stops to read. */
 const MAX_FAILED_READS = 5
 
@@ -103,7 +100,8 @@ export async function mirrorClaudeArtifacts(input: {
       if (!same) changed.push(artifact)
     }
     while (changed.length && failed < MAX_FAILED_READS) {
-      const group = changed.splice(0, READS_FOR_EACH_CHECK)
+      // At most ten reads between two checks of the sharing state.
+      const group = changed.splice(0, 10)
       try {
         // No endpoint gives one artifact, so the same list page tells if the
         // organization can still read each one, and its version now.

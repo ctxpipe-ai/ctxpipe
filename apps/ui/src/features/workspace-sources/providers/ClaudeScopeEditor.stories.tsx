@@ -76,9 +76,11 @@ export const AllArtifacts = meta.story({
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
-    await expect(
-      await canvas.findByRole("checkbox", { name: "Ledger failover runbook" }),
-    ).toBeChecked()
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("checkbox", { name: "Ledger failover runbook" }),
+      ).toBeChecked(),
+    )
     await userEvent.click(
       canvas.getByRole("radio", { name: /All artifacts shared/ }),
     )
@@ -110,9 +112,10 @@ export const TwoOrganizations = meta.story({
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
+    await canvas.findByRole("button", { name: /Claude organization/ })
     await expect(canvas.queryByRole("checkbox")).toBeNull()
     await userEvent.click(
-      await canvas.findByRole("button", { name: /Claude organization/ }),
+      canvas.getByRole("button", { name: /Claude organization/ }),
     )
     await userEvent.click(
       await canvas.findByRole("option", {
