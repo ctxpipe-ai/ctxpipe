@@ -9,7 +9,7 @@ import type { GranolaListedNote, GranolaNote } from "./converter.js"
 export class GranolaStatusError extends Error {
   constructor(
     /** The path with no id in it. */
-    readonly path: string,
+    path: string,
     readonly status: number,
   ) {
     super(`Granola ${path} failed (${status})`)
@@ -27,7 +27,8 @@ export class GranolaUnauthorizedError extends GranolaStatusError {
 
 /**
  * One GET request. On a rate limit, wait and send the same request again, so
- * that the sync still succeeds. An `interactive` request (an admin waits for
+ * that the sync still succeeds. A sync sends one request at a time, and the
+ * answer 429 gives its pace: other clients of the workspace use the same limit. An `interactive` request (an admin waits for
  * it) retries one time and waits at most 5 seconds. No error holds a value of
  * the answer: an answer can hold the text of a meeting.
  */
@@ -214,7 +215,8 @@ export async function listGranolaFolderNotes(input: {
     {
       path: "/v1/notes",
       rows: "notes",
-      maxPages: 400,
+      // Only a stop for a list with no end: 60,000 notes.
+      maxPages: 2_000,
       query: {
         folder_id: input.folderId,
         created_after: input.since.toISOString(),

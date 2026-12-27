@@ -25,6 +25,7 @@ import {
 import { orgConnectionsKeys } from "../queries/org-connections"
 import { getWebhookSetupStep, webhookSetupSteps } from "../webhook-setup-model"
 import { BuildkiteMark } from "./BuildkiteMark"
+import { ConnectorLoadError } from "./ConnectorLoadError"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 import { SetupInstructions } from "./SetupInstructions"
@@ -80,18 +81,10 @@ export function BuildkiteSetupDialog({
     }
     if (connectionId && (statusQuery.isError || !status)) {
       return (
-        <div className="space-y-related">
-          <InlineAlert variant="error">
-            Could not load the Buildkite connector.
-          </InlineAlert>
-          <Button
-            variant="secondary"
-            className="rounded-md"
-            onPress={() => void statusQuery.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
+        <ConnectorLoadError
+          name="Buildkite"
+          onRetry={() => void statusQuery.refetch()}
+        />
       )
     }
     if (step === "connect") {

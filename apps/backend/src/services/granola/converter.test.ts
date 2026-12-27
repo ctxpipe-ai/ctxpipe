@@ -90,6 +90,34 @@ updated_at: "2026-10-20T16:45:00.000Z"
     expect(text).not.toMatch(/zoom|meet\.google|teams\.microsoft|data:|@/)
   })
 
+  it("leaves out the links that join a call in each text", () => {
+    const joins = [
+      "https://meet.google.com/abc-defg-hij",
+      "https://acme.zoom.us/j/99999",
+      "teams.microsoft.com/l/meetup-join/1",
+    ]
+    for (const join of joins) {
+      const file = granolaNoteFile(
+        { ...folder, name: `Folder ${join}` },
+        note({
+          title: `Weekly ${join}`,
+          summary: `[Join](${join}) or [${join}](${join}), <${join}>, ${join}.\n\n[1]: ${join}\n\nAgreed: ship it.`,
+          links: [{ url: "https://example.com/doc", label: `Doc ${join}` }],
+        }),
+      )
+      const text = `${file.path}\n${file.content}`
+      expect(text).not.toMatch(
+        /abc-defg-hij|99999|meetup-join|zoom|google|microsoft/,
+      )
+      expect(text).toContain("Join or")
+      expect(text).toContain("Agreed: ship it.")
+    }
+    // The name of a call tool, with no address, is normal text.
+    expect(content({ summary: "Move from zoom.us to Meet." })).toContain(
+      "Move from zoom.us to Meet.",
+    )
+  })
+
   it("removes email addresses, phone numbers, and credentials from the summary", () => {
     const text = content({
       title: "Call with oat@example.com",

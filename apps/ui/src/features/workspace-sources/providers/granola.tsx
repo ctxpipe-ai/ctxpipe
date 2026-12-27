@@ -123,9 +123,13 @@ export function GranolaScopeEditor(props: SourceScopeEditorProps) {
             <Checkbox
               key={folder.id}
               value={folder.id}
-              isDisabled={folder.included}
+              // Not disabled: the user must be able to read what syncs.
+              isReadOnly={folder.included}
             >
               <span className="min-w-0 truncate">{folder.title}</span>
+              {folder.included ? (
+                <span className="shrink-0 text-muted-foreground">Included</span>
+              ) : null}
             </Checkbox>
           ))}
         </CheckboxGroup>

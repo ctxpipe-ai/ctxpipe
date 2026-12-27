@@ -126,7 +126,8 @@ export const KeyRefused = meta.story({
       recordConnect(() =>
         HttpResponse.json(
           {
-            error: "Granola does not accept this API key",
+            error:
+              "Granola does not accept this API key. Check that it is active and that you copied all of it, then paste it again.",
           },
           { status: 400 },
         ),
@@ -143,7 +144,7 @@ export const KeyRefused = meta.story({
     await userEvent.click(body.getByRole("button", { name: "Connect Granola" }))
     await waitFor(() =>
       expect(
-        body.getByText("Granola does not accept this API key"),
+        body.getByText(/Granola does not accept this API key/),
       ).toBeVisible(),
     )
     await expect(

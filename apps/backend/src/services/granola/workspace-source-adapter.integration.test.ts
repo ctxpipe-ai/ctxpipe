@@ -343,6 +343,40 @@ describe("Granola source adapter (Postgres + msw)", () => {
     )
   })
 
+  it("writes a new title that gives the same file name", async () => {
+    const connection = await addConnection()
+    const one = await addSource(connection)
+    const files = await synced(connection, one)
+    granola.notes[0] = note(1, { title: "MEETING 1" })
+    const after = await synced(connection, one, files)
+    expect(names(after)).toEqual(names(files))
+    expect(after.get(pathOf(1))).toContain("# MEETING 1")
+    expect(noteReads()).toBe(1)
+  })
+
+  it("reads a note in two folders one time", async () => {
+    const connection = await addConnection()
+    const one = await addSource(connection, [
+      GRANOLA_FOLDER,
+      GRANOLA_OTHER_FOLDER,
+    ])
+    granola.notes = [note(1, {}, [GRANOLA_FOLDER, GRANOLA_OTHER_FOLDER])]
+    expect(names(await synced(connection, one))).toEqual(
+      [pathOf(1), pathOf(1, OTHER_ROOT)].sort(),
+    )
+    expect(noteReads()).toBe(1)
+  })
+
+  it("copies a note only when it has a summary", async () => {
+    const connection = await addConnection()
+    const one = await addSource(connection)
+    granola.notes = [note(1, { summary_markdown: null, summary_text: " " })]
+    expect((await synced(connection, one)).size).toBe(0)
+    // The summary comes later, with the same update time.
+    granola.notes = [note(1)]
+    expect(names(await synced(connection, one))).toEqual([pathOf(1)])
+  })
+
   it("writes the new name of a renamed folder", async () => {
     const connection = await addConnection()
     const one = await addSource(connection)
@@ -415,7 +449,7 @@ describe("Granola source adapter (Postgres + msw)", () => {
     expect(names(files)).toEqual([pathOf(1), pathOf(2)])
   })
 
-  it("keeps the newest 1,000 notes, and reads at most 1,500 in one sync", async () => {
+  it("reads at most 1,500 notes in one sync, and keeps each note of a folder", async () => {
     const connection = await addConnection()
     const one = await addSource(connection, [
       GRANOLA_FOLDER,
@@ -449,15 +483,8 @@ describe("Granola source adapter (Postgres + msw)", () => {
     expect(await sourceStatus(connection)).toBeNull()
 
     const after = await synced(connection, one, files)
-    expect(noteReads()).toBe(500)
-    expect(after.size).toBe(2_000)
-    // The oldest ten notes of a folder are over the limit.
-    expect(names(after).some((path) => path.includes("meeting-10--"))).toBe(
-      false,
-    )
-    expect(names(after).some((path) => path.includes("meeting-11--"))).toBe(
-      true,
-    )
+    expect(noteReads()).toBe(520)
+    expect(after.size).toBe(2_020)
     expect((await health(connection))?.syncProblem).toBeNull()
   })
 
@@ -546,7 +573,9 @@ describe("Granola source adapter (Postgres + msw)", () => {
       )
       granola.failures.set(path, status(403))
 
-      expect((await sync(connection, files)).has(one)).toBe(false)
+      if (path === "/v1/notes:")
+        await expect(sync(connection, files)).rejects.toThrow("failed (403)")
+      else expect((await sync(connection, files)).has(one)).toBe(false)
       expect(noteReads()).toBeLessThanOrEqual(1)
       expect(await health(connection)).toMatchObject({
         status: "installed",
@@ -571,29 +600,53 @@ describe("Granola source adapter (Postgres + msw)", () => {
     expect(await sourceStatus(connection)).toBeNull()
   })
 
-  it("keeps the files of a folder that is gone, then marks its source", async () => {
+  it("keeps the files of a folder that is gone, names it, and syncs the other folders", async () => {
     const connection = await addConnection()
-    const one = await addSource(connection)
+    const one = await addSource(connection, [
+      GRANOLA_FOLDER,
+      GRANOLA_OTHER_FOLDER,
+    ])
     const files = await synced(connection, one)
-    granola.folders = []
+    const all = granola.folders
+    granola.folders = all.slice(2)
     for (let cycle = 1; cycle <= SOURCE_ITEM_MAX_TRIES; cycle += 1) {
       vi.setSystemTime(new Date(Date.UTC(2026, 10, 2, cycle * 2)))
+      expect(await sourceStatus(connection)).toBeNull()
       expect((await sync(connection, files)).has(one)).toBe(false)
     }
+    expect(await sourceStatus(connection)).toEqual({
+      status: "out_of_access",
+      detail: expect.stringContaining(`cannot read folder ${GRANOLA_FOLDER}`),
+    })
+
+    // The source still syncs: a note that left the other folder goes away.
+    granola.notes.pop()
+    expect(names(await synced(connection, one, files))).toEqual([
+      pathOf(1),
+      pathOf(2),
+    ])
     const [row] = await listWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: one,
     })
-    expect(row?.status).toBe("out_of_access")
-    expect(row?.statusDetail).toContain(`cannot read folder ${GRANOLA_FOLDER}`)
+    expect(row?.status).toBe("ok")
+
+    granola.folders = all
+    await sync(connection, files)
+    expect(await sourceStatus(connection)).toBeNull()
   })
 
   it("names a folder that the key cannot read when the source is checked", async () => {
     const connection = await addConnection()
     expect(await checkAccess(connection)).toBeNull()
+    const lost = expect.stringContaining(
+      "cannot read folder fol_ZZZZZZZZZZZZZZ",
+    )
+    expect(await checkAccess(connection, ["fol_ZZZZZZZZZZZZZZ"])).toEqual(lost)
+    // The source goes on with the folder that the key can read.
     expect(
       await checkAccess(connection, [GRANOLA_FOLDER, "fol_ZZZZZZZZZZZZZZ"]),
-    ).toContain("cannot read folder fol_ZZZZZZZZZZZZZZ")
+    ).toEqual({ okDetail: lost })
   })
 
   it.each([
@@ -608,7 +661,9 @@ describe("Granola source adapter (Postgres + msw)", () => {
       granola.notes = [note(1, { updated_at: "2026-10-25T10:00:00Z" })]
       granola.failures.set(path, status(401))
 
-      expect((await sync(connection, files)).has(one)).toBe(false)
+      if (path === "/v1/notes:")
+        await expect(sync(connection, files)).rejects.toThrow("failed (401)")
+      else expect((await sync(connection, files)).has(one)).toBe(false)
 
       expect((await health(connection))?.status).toBe("revoked")
       expect(await sourceStatus(connection)).toEqual({

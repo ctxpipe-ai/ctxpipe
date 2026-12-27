@@ -223,7 +223,7 @@ export async function getGranolaWebhookTarget(
       // as an unknown connection, and the sender cannot tell them apart.
       log.warn({
         step: "granola_webhook.decrypt",
-        message: "The signing secret of an Granola connection does not decrypt",
+        message: "The signing secret of a Granola connection does not decrypt",
         connectionId,
       })
       return undefined

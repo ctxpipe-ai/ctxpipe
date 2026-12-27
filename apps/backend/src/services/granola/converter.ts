@@ -44,7 +44,9 @@ export function granolaNotePath(
   folderId: string,
   note: GranolaListedNote,
 ): string {
-  const title = customerPlainLine(note.title ?? "", { maxChars: 200 })
+  const title = customerPlainLine(withoutCallLinks(note.title ?? ""), {
+    maxChars: 200,
+  })
   const slug = slugify(title).slice(0, 80).replace(/-+$/, "") || "untitled-note"
   return `${granolaFolderRoot(folderId)}${note.createdAt.slice(0, 10)}-${slug}--${note.id}.md`
 }
@@ -58,24 +60,38 @@ const emailsShown = (text: string) =>
     .replace(/%(?:25){0,3}40/g, "@")
     .replace(/(@[^\s/@%]{1,200})%(?:25){0,3}2e/gi, "$1.")
 
-const line = (text: string, maxChars = 1_000) =>
-  customerLine(emailsShown(text), { maxChars })
+/**
+ * Text without the addresses that join a call, with or without a scheme. Such
+ * an address is a calendar detail, and it can let a person in.
+ */
+const withoutCallLinks = (text: string) =>
+  text.replace(
+    /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]{1,63}\.){0,5}(?:zoom\.us|zoomgov\.com|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com)(?::\d{1,5})?[/?#][^\s<>()[\]"]*/gi,
+    "(call link)",
+  )
 
-/** The https address of a link, without a credential or an email, or null. */
+const line = (text: string, maxChars = 1_000) =>
+  customerLine(withoutCallLinks(emailsShown(text)), { maxChars })
+
+/**
+ * The https address of a link, or null when it holds a credential or an email,
+ * or joins a call.
+ */
 function linkHref(url: string): string | null {
   const href = safeHref(emailsShown(url), "full")
-  return href && URL.canParse(href) && !/[^\s/@]@[^\s/@]+\.[^\s/@]/.test(href)
-    ? href
-    : null
+  if (!href || !URL.canParse(href)) return null
+  // The parsed address has no encoded character in its host.
+  const parsed = new URL(href).href
+  return /[^\s/@]@[^\s/@]+\.[^\s/@]/.test(href) ||
+    withoutCallLinks(parsed) !== parsed
+    ? null
+    : href
 }
-
-/** A link to join a call is a calendar detail, and it can let a person in. */
-const CALL_HOSTS =
-  /(?:^|\.)(?:zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com)$/i
 
 /**
  * The summary as Markdown that is safe in git. An image becomes its text, a
- * link keeps only a safe https address, and the shared redaction removes email
+ * link keeps only a safe https address, a link that joins a call goes away, and
+ * the shared redaction removes email
  * addresses, phone numbers, and credentials. The patterns have bounds, so that
  * a text with many open brackets cannot block the worker.
  */
@@ -86,18 +102,20 @@ function summaryBody(markdown: string): string {
     ? markdown.slice(0, Math.max(markdown.lastIndexOf("\n", limit), 0))
     : markdown
   const body = articleText(
-    emailsShown(head)
-      .replace(
-        /!\[([^\]\n]{0,500})\]\([^)\n]{0,2000}\)/g,
-        (_image, alt: string) => `\\[Image: ${line(alt) || "image"}\\]`,
-      )
-      .replace(
-        /(?<!\\)\[([^\]\n]{0,500})\]\(\s{0,5}<?([^\s)>]{1,2000})>?(?:\s{1,5}"[^"\n]{0,500}")?\s{0,5}\)/g,
-        (_link, text: string, url: string) => {
-          const href = linkHref(url)
-          return href ? `[${text}](${href})` : text
-        },
-      ),
+    withoutCallLinks(
+      emailsShown(head)
+        .replace(
+          /!\[([^\]\n]{0,500})\]\([^)\n]{0,2000}\)/g,
+          (_image, alt: string) => `\\[Image: ${line(alt) || "image"}\\]`,
+        )
+        .replace(
+          /(?<!\\)\[([^\]\n]{0,500})\]\(\s{0,5}<?([^\s)>]{1,2000})>?(?:\s{1,5}"[^"\n]{0,500}")?\s{0,5}\)/g,
+          (_link, text: string, url: string) => {
+            const href = linkHref(url)
+            return href ? `[${text}](${href})` : text
+          },
+        ),
+    ),
     "full",
   ).trim()
   return cut ? `${body}\n\n\\[The rest of this summary is in Granola.\\]` : body
@@ -125,7 +143,7 @@ export function granolaNoteFile(
   const links = new Map<string, string>()
   for (const { url: address, label } of note.links) {
     const href = linkHref(address)
-    if (!href || CALL_HOSTS.test(new URL(href).hostname)) continue
+    if (!href) continue
     if (links.size < 50 && !links.has(href))
       links.set(href, line(label, 500) || "Link")
   }

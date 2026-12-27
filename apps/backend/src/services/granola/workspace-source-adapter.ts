@@ -4,7 +4,10 @@ import { formatUnknownError } from "../../db/transientDbRetry.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { GranolaSourceScope } from "../../domain/workspace-sources/providers/granola.js"
 import { gitBlobSha } from "../../domain/workspace-sources/stamp-sources.js"
-import { syncSourceItems } from "../../domain/workspace-sources/sync-items.js"
+import {
+  SOURCE_ITEM_MAX_TRIES,
+  syncSourceItems,
+} from "../../domain/workspace-sources/sync-items.js"
 import type { GranolaSyncProblem } from "../../lib/connection-config.js"
 import {
   getGranolaConnection,
@@ -23,17 +26,12 @@ import {
 } from "./client.js"
 import {
   type GranolaListedNote,
+  type GranolaNote,
   granolaFolderRoot,
   granolaNoteFile,
   granolaNotePath,
 } from "./converter.js"
 
-/** The newest notes that one folder keeps. */
-const MAX_NOTES_PER_FOLDER = 1_000
-/** At 5 requests a second, one sync reads notes for about 5 minutes. */
-const MAX_NOTE_READS = 1_500
-/** Raise it when the text of a note file changes: each note is read again. */
-const FILE_FORMAT = 1
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** The text of a sync problem that does not stop the connection. */
@@ -89,8 +87,7 @@ async function listFolders(input: {
         .sort(
           (a, b) =>
             b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
-        )
-        .slice(0, MAX_NOTES_PER_FOLDER),
+        ),
     })
   }
   return folders
@@ -109,25 +106,35 @@ function noteReader(input: {
 }) {
   // Null for a path that is not the same in each Workspace that owns it.
   const shaOf = new Map(input.existing.map((file) => [file.path, file.sha]))
-  let readsLeft = MAX_NOTE_READS
+  // At 5 requests a second, one sync reads notes for about 5 minutes.
+  let readsLeft = 1_500
   let failuresInARow = 0
   const result = {
     problem: null as GranolaSyncProblem | null,
     copies: [] as string[],
   }
 
+  /** The answers of this sync: a note can be in more than one folder. */
+  const answers = new Map<string, GranolaNote | null>()
+
   /** The file, `gone`, or `waiting` when ctxpipe cannot read the note now. */
   async function readNote(
     folder: { id: string; name: string },
     listed: GranolaListedNote,
   ): Promise<GitFileChange | "gone" | "waiting"> {
-    if (readsLeft <= 0 || failuresInARow >= 5) return "waiting"
-    readsLeft -= 1
     try {
-      const note = await getGranolaNote(input.apiKey, listed.id)
-      failuresInARow = 0
-      // The note can leave the folder between the list and this read.
-      if (!note?.folderIds.includes(folder.id)) return "gone"
+      let note = answers.get(listed.id)
+      if (note === undefined) {
+        if (readsLeft <= 0 || failuresInARow >= 5) return "waiting"
+        readsLeft -= 1
+        note = await getGranolaNote(input.apiKey, listed.id)
+        failuresInARow = 0
+        answers.set(listed.id, note)
+      }
+      // The note can leave the folder between the list and this read. A note
+      // with no summary has nothing to copy, and its title must not show.
+      if (!note?.folderIds.includes(folder.id) || !note.summary.trim())
+        return "gone"
       return granolaNoteFile(folder, note)
     } catch (error) {
       if (error instanceof GranolaUnauthorizedError) throw error
@@ -151,17 +158,27 @@ function noteReader(input: {
   ) {
     const files: GitFileChange[] = []
     const preserve: string[] = []
-    const copyHash = (path: string, sha: string, updatedAt: string) =>
+    const copyHash = (path: string, sha: string, listed: GranolaListedNote) =>
       createHash("sha256")
         .update(
-          JSON.stringify([FILE_FORMAT, path, sha, updatedAt, folder.name]),
+          JSON.stringify([
+            // The file format. Raise it when the text of a note file changes:
+            // each note is read again.
+            1,
+            path,
+            sha,
+            listed.updatedAt,
+            // Two titles can give the same path.
+            listed.title,
+            folder.name,
+          ]),
         )
         .digest("hex")
         .slice(0, 16)
     for (const listed of notes) {
       const path = granolaNotePath(folder.id, listed)
       const sha = shaOf.get(path)
-      const current = sha && copyHash(path, sha, listed.updatedAt)
+      const current = sha && copyHash(path, sha, listed)
       if (current && input.before.has(current)) {
         preserve.push(path)
         result.copies.push(current)
@@ -182,9 +199,7 @@ function noteReader(input: {
         continue
       }
       files.push(note)
-      result.copies.push(
-        copyHash(note.path, gitBlobSha(note.content), listed.updatedAt),
-      )
+      result.copies.push(copyHash(note.path, gitBlobSha(note.content), listed))
     }
     return { files, preserve }
   }
@@ -218,21 +233,19 @@ export const granolaSourceAdapter: SourceAdapter<GranolaSourceScope> = {
     const row = { orgId, connectionId, apiKeyEnc }
 
     // The lists come first: a list that fails must not delete a file, and it
-    // fails the full sync. A refused key or plan has its own status, and a
-    // retry does not help.
+    // fails the full sync. A refused key or plan also shows on the card.
     let folders: Awaited<ReturnType<typeof listFolders>>
     try {
       folders = await listFolders({ apiKey, folderIds, existing })
     } catch (error) {
       const status = error instanceof GranolaStatusError ? error.status : null
       if (status === 401) await markGranolaConnectionRevoked(row)
-      else if (status === 403)
+      if (status === 403)
         await saveGranolaSyncResult({
           ...row,
           result: { syncProblem: "access" },
         })
-      else throw error
-      return keepAll
+      throw error
     }
 
     const reader = noteReader({
@@ -275,12 +288,15 @@ export const granolaSourceAdapter: SourceAdapter<GranolaSourceScope> = {
           copies: reader.result.copies,
         },
       })
-    return patch
+    // An unreachable path stops its full source, also the folders that the key
+    // can read. The files of a lost folder stay, and `syncStatus` names it.
+    return { ...patch, unreachable: [] }
   },
   /**
    * A refused key gives null here, and `syncStatus` shows it. A stored
    * `out_of_access` would stay after the reconnect, and the source would not
-   * sync until the next projection.
+   * sync until the next projection. A source with one folder that the key can
+   * read goes on, with the lost folders in its detail.
    */
   async checkAccess({ orgId, connectionId, scope, env }) {
     const connection = await getGranolaConnection(orgId, connectionId, env)
@@ -291,7 +307,11 @@ export const granolaSourceAdapter: SourceAdapter<GranolaSourceScope> = {
         (await listGranolaFolders(connection.apiKey)).map(({ id }) => id),
       )
       const missing = scope.folders.filter((id) => !known.has(id))
-      return missing.length ? missing.map(missingDetail).join("; ") : null
+      if (!missing.length) return null
+      const detail = missing.map(missingDetail).join("; ")
+      return missing.length === scope.folders.length
+        ? detail
+        : { okDetail: detail }
     } catch (error) {
       if (!(error instanceof GranolaUnauthorizedError)) throw error
       await markGranolaConnectionRevoked({
@@ -302,14 +322,21 @@ export const granolaSourceAdapter: SourceAdapter<GranolaSourceScope> = {
       return null
     }
   },
-  async syncStatus({ orgId, connectionId }) {
+  async syncStatus({ orgId, connectionId, scope }) {
     const health = await getGranolaConnectionConfig(orgId, connectionId)
     const detail =
       health?.status === "revoked"
         ? "Granola does not accept the API key of this connection any more. Reconnect Granola on the Connectors page."
         : health?.syncProblem === "access"
           ? GRANOLA_PROBLEMS.access
-          : null
+          : scope.folders
+              .flatMap((id) => {
+                const lost = health?.sourceSync?.failures[`folder:${id}`]
+                return lost && lost.tries >= SOURCE_ITEM_MAX_TRIES
+                  ? [lost.detail]
+                  : []
+              })
+              .join("; ")
     return detail ? { status: "out_of_access" as const, detail } : null
   },
 }

@@ -249,6 +249,7 @@ describe("Granola connector routes (Postgres + msw)", () => {
     ["no name", { workspaceName: undefined }, null, "Enter the name"],
     ["a key that cannot list", {}, 404, "cannot list folders"],
     ["a plan that is not active", {}, 403, "plan is active"],
+    ["a rate limit that does not end", {}, 429, "too many requests"],
   ])(
     "gives the reason for %s, and saves nothing",
     async (_name, body, granolaStatus, reason) => {

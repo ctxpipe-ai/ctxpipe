@@ -54,13 +54,19 @@ export const SelectFolders = meta.story({
     ).toBeVisible()
     await expect(canvas.queryByRole("checkbox", { name: /all/i })).toBeNull()
     await expect(args.onChange).not.toHaveBeenCalled()
-    const weekly = await canvas.findByRole("checkbox", {
-      name: "Product decisions / Weekly",
-    })
-    await userEvent.click(weekly)
+    await userEvent.click(
+      await canvas.findByRole("checkbox", {
+        name: "Product decisions / Weekly",
+      }),
+    )
     await expect(args.onChange).toHaveBeenLastCalledWith({
       folders: ["fol_Weekly00000000"],
     })
+    // An empty selection is not a scope, so the dialog cannot save.
+    await userEvent.click(
+      canvas.getByRole("checkbox", { name: "Product decisions / Weekly" }),
+    )
+    await expect(args.onChange).toHaveBeenLastCalledWith(null)
     // The parent takes its subfolder along, so the source lists only one.
     await userEvent.click(
       canvas.getByRole("checkbox", { name: "Product decisions" }),
@@ -68,39 +74,51 @@ export const SelectFolders = meta.story({
     await expect(args.onChange).toHaveBeenLastCalledWith({
       folders: ["fol_Product0000000"],
     })
-    await expect(weekly).toBeChecked()
-    await expect(weekly).toBeDisabled()
+    // The included row does not change on a click.
+    await userEvent.click(canvas.getByRole("checkbox", { name: /Included/ }))
+    await waitFor(() => {
+      const weekly = canvas.getByRole("checkbox", {
+        name: "Product decisions / Weekly Included",
+      })
+      return expect(weekly).toBeChecked()
+    })
+    await expect(args.onChange).toHaveBeenCalledTimes(3)
   },
 })
 
 /**
  * Granola scope editor in the Edit source dialog, with a filter: the saved
- * scope has a folder that the key can no longer read, which shows by its id
- * and stays in the filtered list, so that the user can clear it.
+ * scope had two folders that the key can no longer read. The user cleared one.
+ * The other one shows by its id and stays in the filtered list.
  */
 export const LostFolderCanBeCleared = meta.story({
   args: {
-    initialScope: { folders: ["fol_Gone0000000000", "fol_Hiring00000000"] },
+    initialScope: {
+      folders: [
+        "fol_Gone0000000000",
+        "fol_Lost0000000000",
+        "fol_Hiring00000000",
+      ],
+    },
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
-    const gone = await canvas.findByRole("checkbox", {
-      name: "fol_Gone0000000000",
-    })
+    await canvas.findByRole("checkbox", { name: "fol_Gone0000000000" })
     await userEvent.type(canvas.getByRole("searchbox"), "hir")
     await expect(
       canvas.queryByRole("checkbox", { name: "Product decisions" }),
     ).toBeNull()
-    await expect(gone).toBeChecked()
-    await userEvent.click(gone)
+    await userEvent.click(
+      canvas.getByRole("checkbox", { name: "fol_Gone0000000000" }),
+    )
     await expect(args.onChange).toHaveBeenLastCalledWith({
-      folders: ["fol_Hiring00000000"],
+      folders: ["fol_Lost0000000000", "fol_Hiring00000000"],
     })
-    // A cleared selection is not a scope, so the dialog cannot save.
-    const hiring = canvas.getByRole("checkbox", { name: "Hiring" })
-    await userEvent.click(hiring)
-    await expect(args.onChange).toHaveBeenLastCalledWith(null)
-    await userEvent.click(hiring)
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("checkbox", { name: "fol_Lost0000000000" }),
+      ).toBeChecked(),
+    )
   },
 })
 

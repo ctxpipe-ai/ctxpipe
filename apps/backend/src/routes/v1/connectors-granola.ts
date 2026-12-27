@@ -33,6 +33,9 @@ const UNKNOWN_CONNECTION = "Unknown Granola connection"
 const RECONNECT_MESSAGE =
   "Granola does not accept the API key of this connection. Reconnect Granola."
 
+const BUSY_MESSAGE =
+  "Granola gets too many requests now. Wait one minute, then try again."
+
 const connectRoute = createRoute({
   method: "post",
   path: "/",
@@ -174,9 +177,10 @@ const deleteRoute = createRoute({
 
 /** The answers of Granola to a key that ctxpipe cannot use. */
 const KEY_REFUSALS: Record<number, string | undefined> = {
-  401: "Granola does not accept this API key",
+  401: "Granola does not accept this API key. Check that it is active and that you copied all of it, then paste it again.",
   403: GRANOLA_PROBLEMS.access,
   404: "This API key cannot list folders. Use a workspace API key.",
+  429: BUSY_MESSAGE,
 }
 
 /**
@@ -339,6 +343,8 @@ export const granolaConnectorRoutes = new OpenAPIHono<AppEnv>()
       }
       if (error instanceof GranolaStatusError && error.status === 403)
         return c.json({ error: GRANOLA_PROBLEMS.access }, 400)
+      if (error instanceof GranolaStatusError && error.status === 429)
+        return c.json({ error: BUSY_MESSAGE }, 400)
       throw error
     }
   })

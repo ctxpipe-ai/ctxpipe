@@ -150,8 +150,8 @@ describe("lists", () => {
   it("stops at the page cap", async () => {
     let page = 0
     serve("/v1/notes", () => notes([], `page-${(page += 1)}`)())
-    await expect(list()).rejects.toThrow("more than 400 pages")
-    expect(requests).toHaveLength(400)
+    await expect(list()).rejects.toThrow("more than 2000 pages")
+    expect(requests).toHaveLength(2_000)
   })
 })
 

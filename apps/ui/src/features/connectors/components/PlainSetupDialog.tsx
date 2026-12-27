@@ -22,6 +22,7 @@ import {
   fetchPlainConnectorStatus,
   plainConnectorKeys,
 } from "../queries/plain-connector"
+import { ConnectorLoadError } from "./ConnectorLoadError"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 import { PlainMark } from "./PlainMark"
@@ -75,18 +76,10 @@ export function PlainSetupDialog({
     }
     if (connectionId && (statusQuery.isError || !status)) {
       return (
-        <div className="space-y-related">
-          <InlineAlert variant="error">
-            Could not load the Plain connector.
-          </InlineAlert>
-          <Button
-            variant="secondary"
-            className="rounded-md"
-            onPress={() => void statusQuery.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
+        <ConnectorLoadError
+          name="Plain"
+          onRetry={() => void statusQuery.refetch()}
+        />
       )
     }
     if (step === "connect") {

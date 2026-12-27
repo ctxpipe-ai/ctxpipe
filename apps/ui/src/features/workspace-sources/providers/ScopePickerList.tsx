@@ -2,7 +2,6 @@ import type { ReactNode } from "react"
 
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Skeleton, SkeletonText } from "@/components/ui/Skeleton"
-import { cn } from "@/lib/utils"
 
 /**
  * The scrolling list of a scope editor whose choices come from the provider,
@@ -17,19 +16,12 @@ export function ScopePickerList(props: {
   error: string | null
   /** The message of an empty list, or null when the list has items. */
   empty: ReactNode
-  /** For a list that needs another height. */
-  className?: string
   children: ReactNode
 }) {
   if (props.error && !props.loading)
     return <InlineAlert variant="error">{props.error}</InlineAlert>
   return (
-    <div
-      className={cn(
-        "max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3",
-        props.className,
-      )}
-    >
+    <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
       {props.loading ? (
         <div className="flex flex-col gap-2" aria-busy>
           <span className="sr-only">{props.loadingLabel}</span>
