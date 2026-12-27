@@ -35,7 +35,7 @@ export function GET() {
     "  <channel>",
     "    <title>ctxpipe changelog</title>",
     `    <link>${docsOrigin}/changelog</link>`,
-    "    <description>Release notes, weekly changes and the story behind ctxpipe.</description>",
+    "    <description>What shipped in ctxpipe, week by week.</description>",
     "    <language>en-us</language>",
     `    <atom:link href="${feedUrl}" rel="self" type="application/rss+xml" />`,
     ...(newest

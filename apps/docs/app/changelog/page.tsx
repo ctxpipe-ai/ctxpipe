@@ -6,7 +6,7 @@ import { changelogEntries } from "@/lib/changelog"
 import { ChangelogTimeline, RssLink } from "./changelog-timeline"
 
 const description =
-  "Release notes, weekly changes and the story behind ctxpipe."
+  "What shipped in ctxpipe, week by week. We update this page each week."
 
 export const metadata: Metadata = {
   title: "Changelog - ctxpipe docs",
@@ -35,11 +35,19 @@ export default function ChangelogPage() {
       <header className="changelog-header">
         <div>
           <DocsTitle>Changelog</DocsTitle>
-          <DocsDescription>{description}</DocsDescription>
+          <DocsDescription>
+            What shipped in ctxpipe. We update this page each week.
+          </DocsDescription>
         </div>
         <RssLink />
       </header>
-      <ChangelogTimeline entries={changelogEntries} />
+      {changelogEntries.length > 0 ? (
+        <ChangelogTimeline entries={changelogEntries} />
+      ) : (
+        <p className="changelog-empty">
+          No entries yet. The first weekly entry comes soon.
+        </p>
+      )}
     </DocsPage>
   )
 }

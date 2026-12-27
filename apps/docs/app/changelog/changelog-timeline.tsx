@@ -37,8 +37,8 @@ function KindSection({
   children?: ReactNode
 }) {
   const kind = kindName ? kinds[kindName] : undefined
-  // A <section> that the rehype step did not make stays as it is.
-  if (!kind) return <section>{children}</section>
+  // The text of an entry outside its kinds.
+  if (!kind) return <div className="prose changelog-text">{children}</div>
   const count = Number(countText)
 
   const heading = (
@@ -80,34 +80,17 @@ type MdxBody = ComponentType<{
 
 function ChangelogItem({
   entry,
-  latest,
   headingLevel,
 }: {
   entry: ChangelogEntry
-  latest: boolean
   headingLevel: "h1" | "h2"
 }) {
   const Body = entry.body as MdxBody
   const Heading = headingLevel
-  const content = (
-    <Body
-      components={{
-        a: defaultMdxComponents.a,
-        pre: defaultMdxComponents.pre,
-        section: KindSection,
-      }}
-    />
-  )
-  const story = <div className="prose changelog-story">{content}</div>
   return (
-    <li className="changelog-item" data-edition={entry.edition}>
+    <li className="changelog-item">
       <span aria-hidden className="changelog-dot" />
       <div className="changelog-date">
-        {entry.edition !== "weekly" && (
-          <span className="changelog-edition">
-            {entry.edition === "major" ? "Major release" : "Retrospective"}
-          </span>
-        )}
         <time dateTime={entry.isoDate}>{formatChangelogDate(entry)}</time>
         {entry.draft ? <span className="changelog-draft">Draft</span> : null}
       </div>
@@ -125,18 +108,13 @@ function ChangelogItem({
         {entry.image ? (
           <img src={entry.image} alt="" className="changelog-entry-image" />
         ) : null}
-        {entry.edition === "retrospective" && headingLevel === "h2" ? (
-          <details className="changelog-history" open={latest}>
-            <summary>
-              Read the story <ChevronDown className="changelog-chevron" />
-            </summary>
-            {story}
-          </details>
-        ) : entry.edition === "weekly" ? (
-          content
-        ) : (
-          story
-        )}
+        <Body
+          components={{
+            a: defaultMdxComponents.a,
+            pre: defaultMdxComponents.pre,
+            section: KindSection,
+          }}
+        />
       </article>
     </li>
   )
@@ -156,10 +134,9 @@ export function ChangelogTimeline({
 }) {
   return (
     <ol className="changelog-timeline">
-      {entries.map((entry, index) => (
+      {entries.map((entry) => (
         <ChangelogItem
           key={entry.isoDate}
-          latest={index === 0}
           entry={entry}
           headingLevel={headingLevel}
         />
