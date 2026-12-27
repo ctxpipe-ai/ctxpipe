@@ -30,7 +30,11 @@ type GithubPopupFlowState = {
   startedAtMs: number
 }
 
-export type GithubSetupPopupResult = { status: GithubSetupRegistrationStatus }
+export type GithubSetupPopupResult = {
+  status: GithubSetupRegistrationStatus
+  /** With `registration_failed`: what the user can do, when the backend knows it. */
+  message?: string
+}
 
 /** A Workspace whose access the user changes on GitHub, and its connection. */
 export type GithubAccessTarget = {
@@ -150,10 +154,14 @@ export function consumeGithubSetupReturn(): GithubAccessTarget | null {
   const raw = localStorage.getItem(GITHUB_SETUP_RETURN_KEY)
   localStorage.removeItem(GITHUB_SETUP_RETURN_KEY)
   if (!raw) return null
-  const { startedAtMs, ...target } = JSON.parse(raw) as GithubAccessTarget & {
-    startedAtMs: number
+  try {
+    const { startedAtMs, ...target } = JSON.parse(raw) as GithubAccessTarget & {
+      startedAtMs: number
+    }
+    return safeNowMs() - startedAtMs > GITHUB_POPUP_FLOW_TTL_MS ? null : target
+  } catch {
+    return null
   }
-  return safeNowMs() - startedAtMs > GITHUB_POPUP_FLOW_TTL_MS ? null : target
 }
 
 /**
@@ -385,6 +393,7 @@ export async function handleGithubSetupPopupResult(
   }
 
   let status: GithubSetupRegistrationStatus = "no_result"
+  let message: string | undefined
 
   if (raw) {
     try {
@@ -409,6 +418,7 @@ export async function handleGithubSetupPopupResult(
             json: {
               installationId,
               ...(connectionId ? { connectionId } : {}),
+              ...(target ? { workspaceSlug: target.workspaceSlug } : {}),
             },
           })
           try {
@@ -447,10 +457,11 @@ export async function handleGithubSetupPopupResult(
           }
         }
       }
-    } catch {
+    } catch (e) {
       // Registration may fail — query invalidation below will reflect
       // current server state.
       status = "registration_failed"
+      if (e instanceof ApiError && e.status === 409) message = e.message
     }
   }
 
@@ -502,7 +513,7 @@ export async function handleGithubSetupPopupResult(
 
   clearGithubPopupFlow()
 
-  return { status }
+  return { status, message }
 }
 
 export function consumeNotionSetupPopupResult(): NotionSetupPopupResult {

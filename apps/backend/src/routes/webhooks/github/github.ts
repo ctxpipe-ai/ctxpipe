@@ -20,7 +20,7 @@ import {
 import { findRepositoryByGithubInstallation } from "../../../models/repositories.js"
 import { startLostAccessRebuilds } from "../../../openworkflow/enqueue-codesearch-rebuild.js"
 import { enqueueRepositoryIngestionWorkflow } from "../../../openworkflow/enqueue-repository-ingestion.js"
-import { enqueueWorkspaceTipCheck } from "../../../openworkflow/enqueue-workspace-tip-check.js"
+import { enqueueRequestedTipCheck } from "../../../openworkflow/enqueue-workspace-tip-check.js"
 import { noteResolvedWebhookConnections } from "../attribution.js"
 import { maybeEnqueueConfluenceSyncOnConfigPush } from "./github-confluence-push.js"
 import {
@@ -438,8 +438,8 @@ async function processInstallationRepositoriesEvent(
  * An installation event can change the access of each org on the
  * installation: one org can remove a repository that another org uses. Check
  * the access of all of them now, so that no Workspace waits for the hourly
- * check. This is the one check of the event: a rebind before it queues none,
- * and a redelivery queues no second check.
+ * check. This is the one check of the event: a rebind before it queues none.
+ * Events that come together share a check.
  */
 async function enqueueAccessTipChecks(
   payload: unknown,
@@ -455,11 +455,8 @@ async function enqueueAccessTipChecks(
     opts?.connectionId,
     ctx.env,
   )
-  const cause = opts?.deliveryId ?? new Date().toISOString()
   for (const orgId of new Set(installations.map((row) => row.orgId)))
-    await enqueueWorkspaceTipCheck(orgId, ctx.log, {
-      idempotencyKey: `workspace-tip-check-access:${orgId}:${cause}`,
-    })
+    await enqueueRequestedTipCheck(orgId, ctx.log)
 }
 
 export async function processGithubWebhookPayload(

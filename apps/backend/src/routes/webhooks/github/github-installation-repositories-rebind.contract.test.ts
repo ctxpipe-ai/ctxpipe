@@ -95,6 +95,13 @@ it(
         await event("added", "fixture/other")
         expect(await pasted()).toMatchObject({ githubConnectionId: null })
 
+        // The check of the earlier events ended, so it serves no later event.
+        await getSystemDb().execute(sql`
+          update openworkflow.workflow_runs
+          set status = 'completed'
+          where workflow_name = 'workspace-tip-check'
+            and input->>'orgId' = ${f.org.id}
+        `)
         const before = await tipChecks()
         await event("added", "fixture/added-later")
         expect(await pasted()).toMatchObject({
@@ -116,7 +123,7 @@ it.each([
   ["installation", "unsuspend"],
   ["installation", "new_permissions_accepted"],
 ])(
-  "%s %s checks the access of each organization on the installation, once for each delivery",
+  "%s %s checks the access of each organization on the installation, and events that come together share the check",
   { timeout: 45_000 },
   async (eventName, action) => {
     await withNativeHydrationFixture({ github: true }, async (f) => {
@@ -134,7 +141,7 @@ it.each([
       for (const orgId of orgIds)
         await upsertInstallation(orgId, installationId, env)
       const errors: string[] = []
-      const deliver = () =>
+      const deliver = (deliveryId: string) =>
         processGithubWebhookPayload(
           eventName,
           {
@@ -147,17 +154,17 @@ it.each([
             env,
             log: { error: (error: Error) => errors.push(error.message) },
           } as unknown as Parameters<typeof processGithubWebhookPayload>[2],
-          { deliveryId: `delivery-${f.id}` },
+          { deliveryId },
         )
-      await deliver()
-      await deliver()
+      await deliver(`delivery-${f.id}-1`)
+      await deliver(`delivery-${f.id}-2`)
 
       const { rows } = await getSystemDb().execute<{ org: string }>(sql`
         select input->>'orgId' as org
         from openworkflow.workflow_runs
         where workflow_name = 'workspace-tip-check'
           and input->>'orgId' in (${f.org.id}, ${second.id})
-          and idempotency_key like 'workspace-tip-check-access:%'
+          and idempotency_key like 'tip-check-requested:%'
         order by 1
       `)
       expect(rows.map((row) => row.org)).toEqual([...orgIds].sort())

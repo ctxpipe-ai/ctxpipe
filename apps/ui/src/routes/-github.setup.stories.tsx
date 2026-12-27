@@ -210,7 +210,7 @@ export const BlockedPopupReturnsToWorkspace = meta.story({
       { timeout: 10_000 },
     )
     await expect(returned.requests).toEqual([
-      { installationId: 42, connectionId: "con_docs" },
+      { installationId: 42, connectionId: "con_docs", workspaceSlug: "docs" },
       "check",
     ])
   },

@@ -72,6 +72,8 @@ const RegisterInstallationBodySchema = z
     installationId: z.number(),
     /** When completing install for a draft row created via POST .../draft. */
     connectionId: z.string().min(1).optional(),
+    /** The Workspace that the user comes back to after `authorizeUrl`. */
+    workspaceSlug: z.string().min(1).optional(),
   })
   .openapi("RegisterInstallationBody")
 
@@ -142,9 +144,12 @@ async function githubInstallationResponsePayload(
     id: installation.id,
     orgId: installation.orgId,
     appSlug: installation.appSlug,
+    // An installation of the deployment's App stores no slug.
     installUrl: installation.appSlug
       ? githubAppInstallUrl(env, installation.appSlug)
-      : null,
+      : installation.installationId
+        ? hostedDefaultGithubAppInstallUrl(env)
+        : null,
     installationId: installation.installationId,
     accountSlug: installation.accountSlug,
     ingestAllRepositories: installation.ingestAllRepositories,
@@ -908,6 +913,7 @@ export const githubInstallationRoutes = new OpenAPIHono<AppEnv>()
               userId: user.id,
               installationId: body.installationId,
               connectionId: body.connectionId,
+              workspaceSlug: body.workspaceSlug,
             },
           )
           if (!authorizeUrl) {

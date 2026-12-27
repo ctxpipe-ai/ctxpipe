@@ -49,29 +49,33 @@ export async function enqueueWorkspaceTipCheck(
 }
 
 /**
- * The tip check that a person asks for, at most one each minute. Its key is
- * not the key of a page load, which can use the same minute first. When the
- * check of this minute already started, the next minute gets one: a person who
- * comes back from GitHub always gets a check of the change.
+ * The tip check after a click, or after a change of the access on GitHub. Its
+ * key is not the key of a page load, which can use the same minute first. A
+ * check that did not start yet serves each request. A check that already
+ * started can miss the change, so the next one starts at once, up to 3 in a
+ * minute. After that, one check waits for the next minute.
  */
 export async function enqueueRequestedTipCheck(
   orgId: string,
   log: { error: (err: Error) => void },
 ): Promise<void> {
   const minute = Math.floor(Date.now() / 60_000)
-  const key = (at: number) => `tip-check-requested:${orgId}:${at}`
-  const status = await queueTipCheck(orgId, log, {
-    idempotencyKey: key(minute),
-  })
-  if (status !== "pending")
-    await queueTipCheck(orgId, log, {
-      idempotencyKey: key(minute + 1),
-      availableAt: new Date((minute + 1) * 60_000),
+  const key = (at: number, turn: number) =>
+    `tip-check-requested:${orgId}:${at}:${turn}`
+  for (let turn = 0; turn < 3; turn++) {
+    const status = await queueTipCheck(orgId, log, {
+      idempotencyKey: key(minute, turn),
     })
+    if (status === "pending" || status === null) return
+  }
+  await queueTipCheck(orgId, log, {
+    idempotencyKey: key(minute + 1, 0),
+    availableAt: new Date((minute + 1) * 60_000),
+  })
 }
 
 /**
- * Whether a tip check that a person asked for is not finished. The run queue
+ * Whether a tip check of {@link enqueueRequestedTipCheck} is not finished. The run queue
  * is the source, so the Workspace row keeps its last known write access. After
  * 3 minutes the run does not count: the UI then offers a new check.
  */

@@ -51,6 +51,8 @@ type ConnectGithubViewProps = {
   installationId: number
   selectedOrganizationSlug: string
   connectionId?: string
+  /** The Workspace that the user comes back to after GitHub asks to authorize. */
+  workspaceSlug?: string
   /** Replaces the GitHub setup page of the organization as the next page. */
   onRegistered?: () => void
 }
@@ -173,6 +175,7 @@ export function ConnectGithubView({
   installationId,
   selectedOrganizationSlug,
   connectionId,
+  workspaceSlug,
   onRegistered,
 }: ConnectGithubViewProps) {
   const navigate = useNavigate()
@@ -186,6 +189,7 @@ export function ConnectGithubView({
         json: {
           installationId,
           ...(connectionId ? { connectionId } : {}),
+          ...(workspaceSlug ? { workspaceSlug } : {}),
         },
       })
       await readApiJson(res, {
@@ -355,6 +359,7 @@ export function WorkspaceReturnView(props: {
         installationId={installationId}
         selectedOrganizationSlug={target.orgSlug}
         connectionId={target.connectionId}
+        workspaceSlug={target.workspaceSlug}
         onRegistered={() => setRegistered(true)}
       />
     )

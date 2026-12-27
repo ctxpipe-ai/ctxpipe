@@ -128,7 +128,11 @@ export const AppInstalledAgain = meta.story({
     }
     await waitFor(() =>
       expect(installedAgain.requests).toEqual([
-        { installationId: 5151, connectionId: "con_story_github" },
+        {
+          installationId: 5151,
+          connectionId: "con_story_github",
+          workspaceSlug: args.workspace.slug,
+        },
         "check",
       ]),
     )

@@ -640,6 +640,26 @@ export async function getGithubUserAccessToken(
 }
 
 /**
+ * Whether GitHub says that the installation does not exist. An answer that
+ * does not settle it (a rate limit, refused credentials, no answer) throws.
+ */
+export async function githubInstallationIsGone(
+  row: ConnectionRow,
+  installationId: number,
+  env: Env,
+): Promise<boolean> {
+  try {
+    await buildAppForConnection(row, env).octokit.rest.apps.getInstallation({
+      installation_id: installationId,
+    })
+    return false
+  } catch (e) {
+    if (e instanceof RequestError && e.status === 404) return true
+    throw e
+  }
+}
+
+/**
  * Whether the App behind `row` (its own credentials, else the deployment's)
  * owns `installationId`. Asked with the App's JWT, so it proves the caller
  * holds that App's private key.
@@ -932,8 +952,10 @@ export async function getRepoReadCloneToken(
   input: {
     githubConnectionId?: string
     repoFullName: string
-    /** Mint a new token instead of reusing a cached one (it may be revoked). */
+    /** A new token that is not in the shared cache, so the caller can revoke it. */
     fresh?: boolean
+    /** Replace the cached token: GitHub can have revoked it. */
+    refresh?: boolean
   },
 ): Promise<string | undefined> {
   const installation = input.githubConnectionId
@@ -960,6 +982,7 @@ export async function getRepoReadCloneToken(
     type: "installation",
     repositoryNames: request.repositoryNames,
     permissions: request.permissions,
+    refresh: input.refresh,
   })) as { token: string }
   return token
 }

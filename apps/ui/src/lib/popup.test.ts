@@ -277,7 +277,26 @@ describe("handleGithubSetupPopupResult for a connection that exists", () => {
     expect(
       await handleGithubSetupPopupResult("acme", new QueryClient(), target),
     ).toEqual({ status: "registered" })
-    expect(bodies).toEqual([{ installationId: 42, connectionId: "con_docs" }])
+    expect(bodies).toEqual([
+      { installationId: 42, connectionId: "con_docs", workspaceSlug: "docs" },
+    ])
+  })
+
+  it("says what to do when the user selected another GitHub account", async () => {
+    const message = "Try again and select that account."
+    server.use(
+      http.post("*/acme/api/v1/github/installation", () =>
+        HttpResponse.json({ message }, { status: 409 }),
+      ),
+    )
+    localStorage.setItem(
+      GITHUB_SETUP_RESULT_KEY,
+      JSON.stringify({ installationId: 42 }),
+    )
+
+    expect(
+      await handleGithubSetupPopupResult("acme", new QueryClient(), target),
+    ).toEqual({ status: "registration_failed", message })
   })
 })
 
@@ -317,6 +336,13 @@ describe("openGithubInstallPopup", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("ignores a stored value that it cannot read", () => {
+    stubWindow(null)
+    localStorage.setItem("github-setup-return", "{")
+
+    expect(consumeGithubSetupReturn()).toBeNull()
   })
 
   it("keeps nothing when the popup opens", () => {

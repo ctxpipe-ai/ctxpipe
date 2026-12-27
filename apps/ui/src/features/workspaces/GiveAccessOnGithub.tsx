@@ -39,11 +39,14 @@ export function GiveAccessOnGithub(props: {
   const comeBack = useMutation({
     mutationFn: (target: GithubAccessTarget) =>
       handleGithubSetupPopupResult(orgSlug, queryClient, target),
-    onSuccess: ({ status }) => {
+    onSuccess: ({ status, message }) => {
       // This page goes to GitHub, where the user confirms the new install.
       if (status === "redirected") return
       if (status === "registration_failed")
-        toast.error("Could not connect the new GitHub installation. Try again.")
+        toast.error(
+          message ??
+            "Could not connect the new GitHub installation. Try again.",
+        )
       props.onReturn()
     },
   })

@@ -620,7 +620,8 @@ it(
       const now = vi.spyOn(Date, "now").mockReturnValue(Date.now())
       const minute = Math.floor(Date.now() / 60_000)
       const onRead = `tip-check-on-demand:${f.org.id}:${minute}`
-      const onRequest = `tip-check-requested:${f.org.id}:${minute}`
+      const onRequest = (at: number, turn: number) =>
+        `tip-check-requested:${f.org.id}:${at}:${turn}`
       try {
         for (let i = 0; i < 2; i++) {
           const detail = await app.request("/workspaces/knowledge")
@@ -637,20 +638,27 @@ it(
           readOnlyReason: null,
           writeAccessFix: null,
         })
-        expect(await newKeys()).toEqual([onRead, onRequest])
+        // A check that did not start yet also serves the next click.
+        await checkAgain()
+        expect(await newKeys()).toEqual([onRead, onRequest(minute, 0)])
 
-        // The check of this minute ended before the second click, so it did
-        // not see a change on GitHub after it. The next minute gets one.
-        await endRuns()
-        await failed()
-        expect(await checkAgain()).toMatchObject({
-          readOnlyReason: null,
-          writeAccessFix: null,
-        })
+        // A check that ended before a click did not see a change on GitHub
+        // after it. So a new one starts at once, up to 3 in a minute, and the
+        // next minute gets one more.
+        for (let click = 0; click < 3; click++) {
+          await endRuns()
+          await failed()
+          expect(await checkAgain()).toMatchObject({
+            readOnlyReason: null,
+            writeAccessFix: null,
+          })
+        }
         expect(await newKeys()).toEqual([
           onRead,
-          onRequest,
-          `tip-check-requested:${f.org.id}:${minute + 1}`,
+          onRequest(minute, 0),
+          onRequest(minute, 1),
+          onRequest(minute, 2),
+          onRequest(minute + 1, 0),
         ])
       } finally {
         now.mockRestore()
