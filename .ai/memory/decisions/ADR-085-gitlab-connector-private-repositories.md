@@ -35,5 +35,6 @@ The work has two parts. The first one is the connection, the private repositorie
 - A connection gives each Workspace of the organization the reach of its token, as the GitHub App installation does.
 - Each read of a gitlab.com repository costs one API request for each connection until one matches.
 - A source with an `http://` URL or another port never gets the token.
-- The connector stays `coming_soon` in the catalog until a live proof on a real GitLab group. GitLab's docs do not say that `/personal_access_tokens/self` answers for a group or project token. The live proof must use a group token.
+- A renamed or moved project: git still reads the old path, and the API answers with a 301 to the numeric id. The token check follows it one time, only on `gitlab.com`. A push event has the new path, so only the hourly check finds the push until a person changes the URL in the source file.
+- The connector is `available` in the catalog, because the owner evaluates it in a preview before the merge. Then the live proof is a condition of the merge. GitLab's docs do not say that `/personal_access_tokens/self` answers for a group or project token. The live proof must use a group token.
 - No env, Terraform, Compose or CDK change.

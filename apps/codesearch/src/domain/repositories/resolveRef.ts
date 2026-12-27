@@ -40,6 +40,10 @@ async function resolveDefaultBranch(remote: GitRemote): Promise<string> {
     })
     throw error
   }
+  if (!stdout.trim())
+    throw new Error(
+      "The repository has no commit yet. Push a first commit, then retry.",
+    )
   const firstLine = stdout.split("\n")[0] ?? ""
   const match = firstLine.match(/^ref:\s+refs\/heads\/(.+)\s+HEAD$/)
   if (!match || !match[1]) {

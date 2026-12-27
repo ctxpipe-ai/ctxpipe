@@ -95,7 +95,7 @@ export type ConnectorEntry =
     })
   | (EntryBase & {
       /** A planned connector: the catalog offers "Ask for it". */
-      id: "backstage" | "figma" | "gitlab" | "google-drive" | "zendesk"
+      id: "backstage" | "figma" | "google-drive" | "zendesk"
       availability: "coming_soon"
     })
 
@@ -121,14 +121,13 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
     isBusy: ({ githubApp }) => githubApp.isBusy,
   },
   {
-    // The setup is ready. It becomes available after a proof on a real
-    // GitLab group (ADR-085).
     id: "gitlab",
     name: "GitLab",
     description: "Sync code and docs from private repositories.",
     group: "code",
     Mark: IconBrandGitlab,
-    availability: "coming_soon",
+    availability: "available",
+    start: openSetup,
   },
   {
     id: "buildkite",

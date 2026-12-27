@@ -30,13 +30,13 @@ async function gitlabGet(
     url.searchParams.set(name, value)
   let waitedMs = 0
   for (let attempt = 0; ; attempt += 1) {
-    // No redirect: the token stays on the GitLab API host.
+    // Follow no redirect: the token stays on the GitLab API host.
     const response = await fetch(url, {
       headers: {
         accept: "application/json",
         authorization: `Bearer ${accessToken}`,
       },
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(15_000),
     })
     if (response.status === 401) throw new GitlabUnauthorizedError()
@@ -76,7 +76,11 @@ export async function verifyGitlabToken(
     response = await gitlabGet(accessToken, "/personal_access_tokens/self")
   } catch (error) {
     if (error instanceof GitlabUnauthorizedError)
-      return { ok: false, error: "GitLab does not accept this access token." }
+      return {
+        ok: false,
+        error:
+          "GitLab does not accept this access token. Check that you copied all of it, and that it is not expired or revoked.",
+      }
     throw error
   }
   const missing = (scopes: string[]) => ({
@@ -128,19 +132,29 @@ export async function verifyGitlabToken(
 /**
  * True when the token can read the code of the project `projectPath`
  * (`group/subgroup/project`). The branch list needs the same role as a
- * clone, so a Guest of a private project gets false.
+ * clone, so a Guest of a private project gets false. After a rename or a
+ * move, git still reads the old path, and the API answers with a redirect to
+ * the numeric id of the project.
  */
 export async function gitlabTokenReadsCode(
   accessToken: string,
   projectPath: string,
 ): Promise<boolean> {
-  const response = await gitlabGet(
-    accessToken,
-    `/projects/${encodeURIComponent(projectPath)}/repository/branches`,
-    { per_page: "1" },
-  )
-  // The caller needs only the status.
-  response.body?.cancel().catch(() => {})
+  const branches = async (project: string) => {
+    const response = await gitlabGet(
+      accessToken,
+      `/projects/${encodeURIComponent(project)}/repository/branches`,
+      { per_page: "1" },
+    )
+    // The caller needs only the status and the headers.
+    response.body?.cancel().catch(() => {})
+    return response
+  }
+  let response = await branches(projectPath)
+  const movedTo = response.headers
+    .get("location")
+    ?.match(/^https:\/\/gitlab\.com\/api\/v4\/projects\/(\d+)\//)?.[1]
+  if (response.status === 301 && movedTo) response = await branches(movedTo)
   if (response.ok) return true
   if (response.status === 403 || response.status === 404) return false
   throw new Error(`GitLab project check failed (${response.status})`)

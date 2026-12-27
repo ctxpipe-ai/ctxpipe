@@ -50,6 +50,17 @@ describe("resolveRepositoryRef", () => {
     expect(command).toContain("refs/heads/main")
   })
 
+  it("tells that a repository has no commit yet", async () => {
+    spawnMock.mockReturnValueOnce({
+      stdout: streamFromString(""),
+      stderr: streamFromString(""),
+      exited: Promise.resolve(0),
+    })
+    await expect(resolveRepositoryRef({ remote })).rejects.toThrow(
+      "The repository has no commit yet",
+    )
+  })
+
   it("resolves default branch then branch hash when branch is omitted", async () => {
     spawnMock
       .mockReturnValueOnce({

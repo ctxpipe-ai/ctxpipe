@@ -16,6 +16,7 @@ import { agentVaultServices } from "../../test/agent-vault-services.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import {
   checkedPlainGitRemote,
+  plainGitRemote,
   usePlainGitNetwork,
 } from "../git/plain-git-remote.js"
 import { gitlabReadToken } from "./read-token.js"
@@ -46,6 +47,8 @@ useMswServer(
         "",
       )
       received.push(token)
+      if (token === "glpat-outage")
+        return HttpResponse.json({ message: "502" }, { status: 502 })
       if (!readable[token])
         return HttpResponse.json({ message: "401" }, { status: 401 })
       return readable[token].includes(String(params.path))
@@ -60,6 +63,7 @@ let alpha: Org
 let beta: Org
 let none: Org
 let revoked: Org
+let outage: Org
 let restoreNetwork: () => void
 
 const connect = (org: Org, accessToken: string) =>
@@ -96,7 +100,8 @@ beforeAll(async () => {
   beta = await seedSourcesOrg("gitlab_beta")
   none = await seedSourcesOrg("gitlab_none")
   revoked = await seedSourcesOrg("gitlab_revoked")
-  for (const org of [alpha, beta, none, revoked])
+  outage = await seedSourcesOrg("gitlab_outage")
+  for (const org of [alpha, beta, none, revoked, outage])
     await selectRepositories(org, [
       "shared/lib",
       "globex/api",
@@ -112,7 +117,7 @@ beforeEach(() => {
 })
 afterAll(async () => {
   restoreNetwork?.()
-  for (const org of [alpha, beta, none, revoked]) {
+  for (const org of [alpha, beta, none, revoked, outage]) {
     // A cleanup closes the pool, so open it again for the next one.
     initDb(process.env.DATABASE_URL ?? "")
     await org?.cleanup()
@@ -187,6 +192,20 @@ describe("gitlabReadToken", () => {
   })
 })
 
+it("uses the other connection while GitLab fails for the first one, and throws when none matches", async () => {
+  await connect(outage, "glpat-outage")
+  await connect(outage, "glpat-beta")
+  const read = (project: string) =>
+    gitlabReadToken({
+      orgId: outage.orgId,
+      url: `https://gitlab.com/${project}.git`,
+    })
+  expect(await read("globex/api")).toBe("glpat-beta")
+  await expect(read("acme/web")).rejects.toThrow(
+    "GitLab project check failed (502)",
+  )
+})
+
 describe("the readers of a plain git source", () => {
   it("gives codesearch the token of the organization, and the URL with .git", async () => {
     const url = "https://gitlab.com/shared/lib"
@@ -198,6 +217,26 @@ describe("the readers of a plain git source", () => {
     expect(await checkedPlainGitRemote({ orgId: none.orgId, url })).toEqual({
       url: `${url}.git`,
       http: expect.any(Boolean),
+    })
+  })
+
+  it("reads a public repository with no credential when the organization has no connection, or only a revoked one", async () => {
+    const id = (await connect(revoked, "glpat-expired-too")) ?? ""
+    for (const org of [none, revoked])
+      for (const url of [
+        "https://gitlab.com/shared/lib",
+        "https://git.example.org/team/tools",
+      ]) {
+        const remote = await plainGitRemote({ orgId: org.orgId, url })
+        expect(remote.url).toBe(
+          url.startsWith("https://gitlab.com/") ? `${url}.git` : url,
+        )
+        expect(JSON.stringify(remote.env)).not.toMatch(
+          /CTXPIPE_GIT_TOKEN|glpat/,
+        )
+      }
+    expect(await getGitlabConnectionConfig(revoked.orgId, id)).toMatchObject({
+      status: "revoked",
     })
   })
 
