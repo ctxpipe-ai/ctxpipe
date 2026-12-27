@@ -3,7 +3,11 @@ import { createHash } from "node:crypto"
 import { base32nopad } from "@scure/base"
 
 import { connectorMirrorRoot } from "../codeIngestion/connectorMirrorPaths.js"
-import { githubSourceRepositories } from "../workspace-sources/github-sources.js"
+import {
+  githubSourceRepositories,
+  plainGitSources,
+  sourceFileRepositories,
+} from "../workspace-sources/github-sources.js"
 import type {
   PreviousSourceRow,
   SourceFileBlob,
@@ -350,13 +354,15 @@ export function hydrateKnowledgeTree(input: {
   }
   // Each GitHub repository of the Workspace, from every connection. The
   // CHANGED lookup uses all of them; `linked` keeps the connected ones.
+  const sourceFiles =
+    input.sourceFiles ??
+    input.files
+      .filter((file) => file.path.startsWith(SOURCES_FOLDER_PREFIX))
+      .map((file) => ({ path: file.path, text: file.content }))
   const repositories = githubSourceRepositories(
     input.sourcesFile ?? null,
     null,
-    input.sourceFiles ??
-      input.files
-        .filter((file) => file.path.startsWith(SOURCES_FOLDER_PREFIX))
-        .map((file) => ({ path: file.path, text: file.content })),
+    sourceFiles,
     {
       previousRows: input.previousSourceRows,
       workspaceUrl: input.workspaceUrl,
@@ -368,10 +374,12 @@ export function hydrateKnowledgeTree(input: {
       ...unit,
       attributes: attributes.get(unit.path) ?? {},
     })),
-    new Map(
-      repositories
-        .filter((source) => source.path.startsWith(SOURCES_FOLDER_PREFIX))
-        .map((source) => [source.path, source.gitUrl]),
+    sourceFileRepositories(
+      repositories,
+      plainGitSources(sourceFiles, {
+        previousRows: input.previousSourceRows,
+        workspaceUrl: input.workspaceUrl,
+      }),
     ),
   )
   for (const unit of units) unit.claims.push(...(changes.get(unit.path) ?? []))

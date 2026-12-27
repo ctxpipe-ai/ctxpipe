@@ -5,6 +5,7 @@ import { log } from "../../observability/logger.js"
 import { parseGithubPrFiles } from "../../services/github/pull-request-mirror/converter.js"
 import { GITHUB_PR_LIST_MAX } from "../../services/github/pull-request-mirror/types.js"
 import { githubRepositoryNameSchema } from "../workspace-sources/providers/github.js"
+import { gitlabProjectPathSchema } from "../workspace-sources/providers/gitlab.js"
 import { normalizeValidityBound } from "./hydrate-phases.js"
 import { type HydrateClaim, sourcePathOf } from "./hydrate.js"
 import {
@@ -15,7 +16,7 @@ import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
 
 /**
  * `PullRequest CHANGED <unit>` claims from the GitHub pull request mirror
- * (CTX-657). Hydrate matches each changed file of a merged pull request to
+ * (CTX-657) and the GitLab merge request mirror (ADR-085). Hydrate matches each changed file of a merged pull request to
  * the package units (Service, App, Library) of the same repository. The
  * host writes `root` on these units; the model never writes it. The deepest
  * root that holds the file wins. A file outside every root changes the
@@ -39,7 +40,7 @@ type Target = { path: string; root: string | null }
 export function pullRequestChangedClaims(
   units: readonly Unit[],
   /**
-   * Path of each GitHub source file → its repository URL. A `sources` value
+   * Path of each GitHub or plain git source file → its repository URL. A `sources` value
    * is a source path (ADR-050) or, in a unit written before, a URL.
    */
   sourceRepositories: ReadonlyMap<string, string> = new Map(),
@@ -96,7 +97,9 @@ export function pullRequestChangedClaims(
         confidence: 1,
         validFrom: pull.mergedAt,
         validTo: null,
-        source: "github",
+        source: pull.repositoryUrl.startsWith("https://gitlab.com/")
+          ? "gitlab"
+          : "github",
       })),
     )
   }
@@ -112,7 +115,7 @@ export function pullRequestChangedClaims(
  */
 export function changeTargetOf(
   unit: Unit,
-  /** Path of each GitHub source file → its repository URL. */
+  /** Path of each GitHub or plain git source file → its repository URL. */
   sourceRepositories: ReadonlyMap<string, string>,
 ): { repositories: string[]; root: string | null } | "invalid_root" | null {
   const isPackage = PACKAGE_KINDS.has(unit.kind ?? "")
@@ -140,7 +143,7 @@ export function changeTargetOf(
  */
 export function sourceRepositoriesOf(
   attributes: Record<string, unknown>,
-  /** Path of each GitHub source file → its repository URL. */
+  /** Path of each GitHub or plain git source file → its repository URL. */
   sourceRepositories: ReadonlyMap<string, string>,
 ): string[] {
   return stringList(attributes.sources).map((source) => {
@@ -198,13 +201,32 @@ function mirroredPullRequest(attributes: Record<string, unknown>) {
   }
 }
 
-/** The fields of a merged pull request mirror file, else null. */
+/** The fields of a GitLab merge request mirror file, else null. */
+function mirroredMergeRequest(attributes: Record<string, unknown>) {
+  const project = gitlabProjectPathSchema.safeParse(attributes.repository)
+  if (
+    attributes.source !== "gitlab" ||
+    attributes.type !== "merge_request" ||
+    !project.success
+  )
+    return null
+  return {
+    repositoryUrl: `https://gitlab.com/${project.data.toLowerCase()}`,
+    merged: attributes.merged === true,
+    files: stringList(attributes.files)
+      .slice(0, GITHUB_PR_LIST_MAX)
+      .map((path) => ({ path, previousPath: undefined })),
+  }
+}
+
+/** The fields of a merged pull or merge request mirror file, else null. */
 export function mergedPullRequest(attributes: Record<string, unknown>): {
   repositoryUrl: string
   mergedAt: string
   paths: string[]
 } | null {
-  const pull = mirroredPullRequest(attributes)
+  const pull =
+    mirroredPullRequest(attributes) ?? mirroredMergeRequest(attributes)
   if (!pull?.merged) return null
   const mergedAt =
     attributes.mergedAt instanceof Date

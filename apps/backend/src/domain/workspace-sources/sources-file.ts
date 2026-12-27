@@ -7,6 +7,7 @@ import {
   githubLegacyScopeSchema,
   githubSourceScope,
 } from "./providers/github.js"
+import { gitlabSourceScope } from "./providers/gitlab.js"
 import { linearSourceScope } from "./providers/linear.js"
 import { notionSourceScope } from "./providers/notion.js"
 import { pagerdutySourceScope } from "./providers/pagerduty.js"
@@ -36,18 +37,15 @@ const PROVIDER_SCOPES = {
   pagerduty: pagerdutySourceScope,
   buildkite: buildkiteSourceScope,
   plain: plainSourceScope,
+  gitlab: gitlabSourceScope,
   git: gitSourceScope,
 }
 
 export type SourceProvider = keyof typeof PROVIDER_SCOPES
-/**
- * The value of `connections.type`: a Confluence connection is `forge`. A
- * GitLab connection has no source of its own: it reads plain git sources
- * (ADR-085).
- */
-export type ConnectionType =
-  | NonNullable<(typeof PROVIDER_SCOPES)[SourceProvider]["connectionType"]>
-  | "gitlab"
+/** The value of `connections.type`: a Confluence connection is `forge`. */
+export type ConnectionType = NonNullable<
+  (typeof PROVIDER_SCOPES)[SourceProvider]["connectionType"]
+>
 
 export const SOURCE_SCOPES: Record<
   SourceProvider,
@@ -55,12 +53,9 @@ export const SOURCE_SCOPES: Record<
 > = PROVIDER_SCOPES
 
 export const SOURCE_PROVIDERS = Object.keys(PROVIDER_SCOPES) as SourceProvider[]
-export const CONNECTION_TYPES: ConnectionType[] = [
-  ...Object.values(PROVIDER_SCOPES).flatMap(
-    (scope) => scope.connectionType ?? [],
-  ),
-  "gitlab",
-]
+export const CONNECTION_TYPES = Object.values(PROVIDER_SCOPES).flatMap(
+  (scope) => scope.connectionType ?? [],
+)
 
 export const sourceProviderSchema = z.enum(SOURCE_PROVIDERS)
 

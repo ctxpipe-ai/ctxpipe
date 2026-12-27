@@ -34,6 +34,37 @@ export function githubIssueOrPullDedupKey(rawUrl: string): string | null {
   return `ghn:${owner.toLowerCase()}/${repo.toLowerCase()}#${Number(number)}`
 }
 
+/** The key of an item of a GitLab project or group: `!` a merge request, `#` an issue, `&` an epic. */
+export function gitlabItemKey(
+  path: string,
+  sigil: "!" | "#" | "&",
+  iid: string | number,
+): string {
+  return `gl:${path.toLowerCase()}${sigil}${Number(iid)}`
+}
+
+/**
+ * The key of a merge request, issue or epic URL on gitlab.com. Each project
+ * numbers its merge requests and its issues apart. GitLab gives an issue and
+ * an epic a `work_items` URL too.
+ */
+export function gitlabItemDedupKey(rawUrl: string): string | null {
+  if (!URL.canParse(rawUrl.trim())) return null
+  const url = new URL(rawUrl.trim())
+  if (url.hostname.toLowerCase() !== "gitlab.com") return null
+  const [, group, path, kind, iid] =
+    /^\/(groups\/)?(.+?)\/-\/(merge_requests|issues|work_items|epics)\/(\d+)(?:\/|$)/.exec(
+      url.pathname,
+    ) ?? []
+  if (!path || !kind || !iid) return null
+  if (group)
+    return kind === "epics" || kind === "work_items"
+      ? gitlabItemKey(path, "&", iid)
+      : null
+  if (kind === "epics") return null
+  return gitlabItemKey(path, kind === "merge_requests" ? "!" : "#", iid)
+}
+
 /** `prq:${sourceRepositoryId}:${number}`; falls back to the GitHub name when unresolved. */
 export function pullRequestDedupKey(input: {
   sourceRepositoryId?: string | null

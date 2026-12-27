@@ -15,29 +15,30 @@ export class GitlabUnauthorizedError extends Error {
 }
 
 /**
- * One GET on the REST API of gitlab.com. On a rate limit, wait for the time
- * that GitLab gives and send the same request again, at most four times and
- * at most 30 seconds in all. Then the 429 answer goes to the caller.
+ * One request to gitlab.com: a GET, or a POST when it has a `body`. On a rate
+ * limit, wait for the time that GitLab gives and send the same request again,
+ * at most four times and at most 30 seconds in all. Then the 429 answer goes
+ * to the caller.
  */
-async function gitlabGet(
+export async function gitlabRequest(
   accessToken: string,
   path: string,
-  search: Record<string, string> = {},
+  body?: object,
 ): Promise<Response> {
   assertNotInOrgDbContext()
-  const url = new URL(`https://gitlab.com/api/v4${path}`)
-  for (const [name, value] of Object.entries(search))
-    url.searchParams.set(name, value)
   let waitedMs = 0
   for (let attempt = 0; ; attempt += 1) {
     // No redirect: the token stays on the GitLab API host.
-    const response = await fetch(url, {
+    const response = await fetch(new URL(path, "https://gitlab.com"), {
       headers: {
         accept: "application/json",
         authorization: `Bearer ${accessToken}`,
+        ...(body ? { "content-type": "application/json" } : {}),
       },
+      ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
       redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+      // GitLab stops a GraphQL query after 30 seconds.
+      signal: AbortSignal.timeout(body ? 35_000 : 15_000),
     })
     if (response.status === 401) throw new GitlabUnauthorizedError()
     if (response.status !== 429 || attempt >= 4) return response
@@ -49,14 +50,27 @@ async function gitlabGet(
   }
 }
 
-async function readJson<T>(
+/** One GET on the REST API. */
+function gitlabGet(
+  accessToken: string,
+  path: string,
+  search: Record<string, string> = {},
+): Promise<Response> {
+  return gitlabRequest(
+    accessToken,
+    `/api/v4${path}?${new URLSearchParams(search)}`,
+  )
+}
+
+export async function readGitlabJson<T>(
   response: Response,
   schema: z.ZodType<T>,
   what: string,
+  maxBytes = 1024 * 1024,
 ): Promise<T> {
   if (!response.ok)
     throw new Error(`GitLab ${what} failed (${response.status})`)
-  return schema.parse(await readBoundedJson(response, 1024 * 1024))
+  return schema.parse(await readBoundedJson(response, maxBytes))
 }
 
 /**
@@ -84,7 +98,7 @@ export async function verifyGitlabToken(
     error: `Give the token these scopes: ${scopes.join(", ")}.`,
   })
   if (response.status === 403) return missing(GITLAB_REQUIRED_SCOPES)
-  const token = await readJson(
+  const token = await readGitlabJson(
     response,
     z.object({
       name: z.string(),
@@ -105,7 +119,7 @@ export async function verifyGitlabToken(
     (scope) => !token.scopes.includes(scope),
   )
   if (absent.length) return missing(absent)
-  const projects = await readJson(
+  const projects = await readGitlabJson(
     await gitlabGet(accessToken, "/projects", {
       membership: "true",
       // Reporter: the lowest role that reads the code of a private project.
@@ -144,4 +158,55 @@ export async function gitlabTokenReadsCode(
   if (response.ok) return true
   if (response.status === 403 || response.status === 404) return false
   throw new Error(`GitLab project check failed (${response.status})`)
+}
+
+/** The paths of a list, at most 1,000: a person selects from it. */
+async function listPaths<T>(
+  accessToken: string,
+  path: string,
+  search: Record<string, string>,
+  schema: z.ZodType<T>,
+): Promise<T[]> {
+  const items: T[] = []
+  for (let page = 1; page <= 10; page += 1) {
+    const read = await readGitlabJson(
+      await gitlabGet(accessToken, path, {
+        ...search,
+        // Reporter reads the merge requests of a private project.
+        min_access_level: "20",
+        per_page: "100",
+        page: String(page),
+      }),
+      z.array(schema),
+      "list",
+      8 * 1024 * 1024,
+    )
+    items.push(...read)
+    if (read.length < 100) break
+  }
+  return items
+}
+
+/** The projects and groups that a source can select, by their full path. */
+export async function listGitlabCatalog(
+  accessToken: string,
+): Promise<{ projects: string[]; groups: string[] }> {
+  const [projects, groups] = await Promise.all([
+    listPaths(
+      accessToken,
+      "/projects",
+      {
+        membership: "true",
+        archived: "false",
+        simple: "true",
+        order_by: "last_activity_at",
+      },
+      z.object({ path_with_namespace: z.string() }),
+    ),
+    listPaths(accessToken, "/groups", {}, z.object({ full_path: z.string() })),
+  ])
+  return {
+    projects: projects.map((project) => project.path_with_namespace),
+    groups: groups.map((group) => group.full_path),
+  }
 }

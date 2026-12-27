@@ -4,11 +4,17 @@ import type { AppEnv } from "../../app/env.js"
 import {
   addGitlabSigningToken,
   deleteGitlabConnection,
+  getGitlabConnection,
   getGitlabConnectionConfig,
+  markGitlabConnectionRevoked,
   saveGitlabConnection,
 } from "../../models/gitlab-connector.js"
 import { getLogger } from "../../observability/logger.js"
-import { verifyGitlabToken } from "../../services/gitlab/client.js"
+import {
+  GitlabUnauthorizedError,
+  listGitlabCatalog,
+  verifyGitlabToken,
+} from "../../services/gitlab/client.js"
 import { retryFailedGitlabRepositories } from "../../services/gitlab/repositories.js"
 import { GITLAB_SIGNING_TOKEN } from "../../services/gitlab/signature.js"
 
@@ -80,6 +86,29 @@ const statusRoute = createRoute({
       },
       description: "The GitLab connection, without secrets",
     },
+    401: errorResponse("Unauthorized"),
+    404: errorResponse(UNKNOWN_CONNECTION),
+  },
+})
+
+const catalogRoute = createRoute({
+  method: "get",
+  path: "/catalog",
+  request: { query: ConnectionIdQuerySchema },
+  responses: {
+    200: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            projects: z.array(z.string()),
+            groups: z.array(z.string()),
+          }),
+        },
+      },
+      description:
+        "The full paths of the projects and groups, for the scope picker",
+    },
+    400: errorResponse("GitLab does not accept the saved token"),
     401: errorResponse("Unauthorized"),
     404: errorResponse(UNKNOWN_CONNECTION),
   },
@@ -183,6 +212,27 @@ export const gitlabConnectorRoutes = new OpenAPIHono<AppEnv>({
       },
       200,
     )
+  })
+  .openapi(catalogRoute, async (c) => {
+    const orgId = c.get("orgId")
+    if (!orgId) return c.json({ error: "Unauthorized" }, 401)
+    const { connectionId } = c.req.valid("query")
+    const connection = await getGitlabConnection(orgId, connectionId, c.var.env)
+    if (!connection) return c.json({ error: UNKNOWN_CONNECTION }, 404)
+    try {
+      return c.json(await listGitlabCatalog(connection.accessToken), 200)
+    } catch (error) {
+      if (!(error instanceof GitlabUnauthorizedError)) throw error
+      await markGitlabConnectionRevoked({
+        orgId,
+        connectionId,
+        accessTokenEnc: connection.accessTokenEnc,
+      })
+      return c.json(
+        { error: "GitLab does not accept the saved token. Reconnect GitLab." },
+        400,
+      )
+    }
   })
   .openapi(signingTokenRoute, async (c) => {
     const orgId = c.get("orgId")

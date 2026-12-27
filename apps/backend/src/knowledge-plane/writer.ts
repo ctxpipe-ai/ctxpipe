@@ -2,7 +2,11 @@ import { createHash } from "node:crypto"
 
 import { metrics, type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 
-import { githubSourceRepositories } from "../domain/workspace-sources/github-sources.js"
+import {
+  githubSourceRepositories,
+  plainGitSources,
+  sourceFileRepositories,
+} from "../domain/workspace-sources/github-sources.js"
 import {
   isSourcesTreePath,
   SOURCES_FOLDER_PREFIX,
@@ -1087,7 +1091,7 @@ async function projectFiles(input: {
 }
 
 /**
- * The repository URL of each GitHub source file of the tree, for the
+ * The repository URL of each GitHub or plain git source file of the tree, for the
  * `CHANGED` keys of a package file. A change of the sources starts a full
  * rebuild (ADR-067 decision 4), so each package file gets the new URLs.
  */
@@ -1105,17 +1109,14 @@ async function sourceRepositoriesAt(
   const text = new Map(
     paths.map((path, index) => [path, blobs[index]?.toString("utf8") ?? ""]),
   )
-  return new Map(
-    githubSourceRepositories(
-      text.get(SOURCES_FILE_PATH) ?? null,
-      null,
-      paths
-        .filter((path) => path.startsWith(SOURCES_FOLDER_PREFIX))
-        .map((path) => ({ path, text: text.get(path) ?? "" })),
-      { workspaceUrl },
-    )
-      .filter((source) => source.path.startsWith(SOURCES_FOLDER_PREFIX))
-      .map((source) => [source.path, source.gitUrl]),
+  const files = paths
+    .filter((path) => path.startsWith(SOURCES_FOLDER_PREFIX))
+    .map((path) => ({ path, text: text.get(path) ?? "" }))
+  return sourceFileRepositories(
+    githubSourceRepositories(text.get(SOURCES_FILE_PATH) ?? null, null, files, {
+      workspaceUrl,
+    }),
+    plainGitSources(files, { workspaceUrl }),
   )
 }
 

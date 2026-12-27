@@ -80,16 +80,16 @@ export function githubSourceRepositories(
 }
 
 /**
- * The URL of each `ok` plain git source of a Workspace revision (CTX-815),
- * in the checked form, with the winners of the projection.
+ * Each `ok` plain git source of a Workspace revision (CTX-815): its file, and
+ * its URL in the checked form, with the winners of the projection.
  */
-export function plainGitSourceUrls(
+export function plainGitSources(
   sourceFiles: ReadonlyArray<SourceFileBlob>,
   options: {
     previousRows?: ReadonlyArray<PreviousSourceRow>
     workspaceUrl?: string | null
   } = {},
-): string[] {
+): Array<{ path: string; url: string }> {
   return resolveSourceRows({
     text: null,
     files: sourceFiles,
@@ -101,8 +101,33 @@ export function plainGitSourceUrls(
       row.provider === "git" && row.status === "ok"
         ? gitSourceScopeUrl(row.scope)
         : null
-    return url ? [url] : []
+    return url ? [{ path: row.sourceKey, url }] : []
   })
+}
+
+/**
+ * The repository URL of each source file of a Workspace that names a GitHub or
+ * a plain git repository, by its path: the `CHANGED` claims match it. GitLab
+ * ignores the case of a path, and its mirror writes the lowercase one.
+ */
+export function sourceFileRepositories(
+  github: readonly DeclaredGithubRepository[],
+  plainGit: ReadonlyArray<{ path: string; url: string }>,
+): Map<string, string> {
+  return new Map([
+    ...github
+      .filter((source) => source.path.startsWith(SOURCES_FOLDER_PREFIX))
+      .map((source) => [source.path, source.gitUrl] as const),
+    ...plainGit.map(({ path, url }) => {
+      const gitUrl = normalizeWorkspaceRepositoryUrl(url)
+      return [
+        path,
+        gitUrl.startsWith("https://gitlab.com/")
+          ? gitUrl.toLowerCase()
+          : gitUrl,
+      ] as const
+    }),
+  ])
 }
 
 /**

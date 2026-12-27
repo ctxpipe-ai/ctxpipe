@@ -6,6 +6,8 @@ import {
   confluencePageDedupKey,
   extractUrls,
   githubIssueOrPullDedupKey,
+  gitlabItemDedupKey,
+  gitlabItemKey,
   issueDedupKey,
   LINEAR_ID_KEY_PREFIX,
   linearIdDedupKey,
@@ -22,6 +24,7 @@ import { resolveHydrateLink } from "../domain/workspaces/hydrate.js"
 import {
   confluencePageIdOfPath,
   githubBlobOf,
+  gitlabMirrorProject,
   mirrorUnitKeys,
   parseNotionPageUrl,
 } from "../domain/workspaces/mirror-units.js"
@@ -94,6 +97,8 @@ export function referenceKeysOfUrl(url: string): string[] {
   if (notion) keys.push(notion)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
+  const gitlab = gitlabItemDedupKey(url)
+  if (gitlab) keys.push(gitlab)
   return keys
 }
 
@@ -358,6 +363,36 @@ function* githubReferencesOf(
 }
 
 /**
+ * The GitLab cross-references of `prose`, a text of a GitLab mirror file with
+ * no code and no URL: `!12` (a merge request) and `#12` (an issue) of its own
+ * `project`, and `acme/web!12` and `acme/web#12`. A file of an epic has no
+ * project.
+ */
+function* gitlabReferencesOf(
+  prose: string,
+  project: string | null,
+): Generator<TextReference> {
+  for (const match of prose.matchAll(
+    /(?<![\w&#!./-])([A-Za-z0-9_][\w.-]*(?:\/[\w.-]+)+)?([!#])([1-9]\d*)(?!\w)/g,
+  )) {
+    const path = match[1] ?? project
+    if (path)
+      yield {
+        index: match.index,
+        text: match[0],
+        key: gitlabItemKey(path, match[2] === "!" ? "!" : "#", match[3] ?? ""),
+      }
+  }
+}
+
+/** The cross-references of `prose` in the tracker of the file at `path`. */
+function trackerReferencesOf(prose: string, path: string) {
+  return connectorMirrorRoot(path) === "gitlab"
+    ? gitlabReferencesOf(prose, gitlabMirrorProject(path))
+    : githubReferencesOf(prose, githubRepositoryOfPath(path))
+}
+
+/**
  * The Linear identifiers of a text. A file names no Linear team, so each
  * identifier in capitals is a key. A large file can hold millions of them,
  * so they come one at a time.
@@ -376,7 +411,7 @@ function* linearReferencesOf(text: string): Generator<TextReference> {
  */
 export function textReferences(prose: string, path: string): TextReference[] {
   return [
-    ...githubReferencesOf(prose, githubRepositoryOfPath(path)),
+    ...trackerReferencesOf(prose, path),
     ...linearReferencesOf(prose),
   ].sort((a, b) => a.index - b.index)
 }
@@ -400,6 +435,18 @@ export function textsOfKey(key: string, path: string): string[] {
         ? [`#${number}`, `GH-${number}`]
         : []),
     ]
+  const [, project, sigil, iid] = /^gl:(.*)([!#&])(\d+)$/.exec(key) ?? []
+  if (project && sigil && iid) {
+    const kinds =
+      sigil === "!"
+        ? ["merge_requests"]
+        : ["work_items", sigil === "#" ? "issues" : "epics"]
+    return [
+      `${project}${sigil}${iid}`,
+      ...kinds.map((kind) => `${project}/-/${kind}/${iid}`),
+      ...(gitlabMirrorProject(path) === project ? [`${sigil}${iid}`] : []),
+    ]
+  }
   // A permalink of a reply names the time of its thread in `thread_ts`.
   const thread = /^thr:slack:[^:]+:(\d+)\.(\d+)$/.exec(key)
   if (thread) return [`p${thread[1]}${thread[2]}`, `${thread[1]}.${thread[2]}`]
@@ -600,7 +647,7 @@ export function fileReferences(input: {
   links: readonly string[]
   attributes: Record<string, unknown>
   /**
-   * Path of each GitHub source file → its repository URL. A change of the
+   * Path of each GitHub or plain git source file → its repository URL. A change of the
    * sources starts a full rebuild (ADR-067 decision 4).
    */
   sourceRepositories: ReadonlyMap<string, string>
@@ -678,12 +725,11 @@ export function fileReferences(input: {
         ? attributes.repository
         : githubRepositoryOfPath(path)
       : null
-  for (const { text: reference, key } of githubReferences(
-    input.body,
-    path,
-    repository,
-  ))
-    linkTo(key, reference)
+  const references =
+    connectorMirrorRoot(path) === "gitlab"
+      ? gitlabReferencesOf(proseOf(input.body).prose, gitlabMirrorProject(path))
+      : githubReferences(input.body, path, repository)
+  for (const { text: reference, key } of references) linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it
   // finds the page after the page moved.
@@ -712,14 +758,18 @@ export function fileReferences(input: {
           text: "",
         })
 
-  // The repositories of an issue are those of its `sources`, which the
-  // mirror writes (`stampMirrorFiles`), as for a package unit.
+  // The repositories of a GitHub issue are those of its `sources`, which the
+  // mirror writes (`stampMirrorFiles`), as for a package unit. The source of
+  // a GitLab issue selects many projects, so its path names the repository.
+  const gitlabProject = gitlabMirrorProject(path)
   if (input.kind === "Issue")
     for (const link of mentionLinks({
       title: typeof attributes.title === "string" ? attributes.title : "",
       body: input.body,
       attributes,
-      repositories: sourceRepositoriesOf(attributes, input.sourceRepositories),
+      repositories: gitlabProject
+        ? [`https://gitlab.com/${gitlabProject}`]
+        : sourceRepositoriesOf(attributes, input.sourceRepositories),
       urls,
     }))
       add(link)

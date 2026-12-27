@@ -2,10 +2,15 @@ import type { OpenAPIHono } from "@hono/zod-openapi"
 import { z } from "zod"
 
 import type { AppEnv } from "../../../app/env.js"
+import { enqueueConnectionSourcesSync } from "../../../domain/workspace-sources/enqueue.js"
 import { getGitlabWebhookTarget } from "../../../models/gitlab-connector.js"
 import { getLogger } from "../../../observability/logger.js"
 import { ingestGitlabProject } from "../../../services/gitlab/repositories.js"
 import { verifyGitlabWebhookSignature } from "../../../services/gitlab/signature.js"
+import {
+  type GitlabSourceEvent,
+  gitlabItemChange,
+} from "../../../services/gitlab/source-event.js"
 import { noteResolvedWebhookConnections } from "../attribution.js"
 
 const pushEventSchema = z.object({
@@ -30,7 +35,8 @@ function parseJson(rawBody: Buffer): unknown {
  * so the URL names the connection (ADR-085). A push to the default branch
  * starts the ingestion of the repository, when the organization has it. With a
  * revoked token, the ingestion of a private repository fails, and a reconnect
- * starts it again.
+ * starts it again. A merge request, issue or comment event updates the one
+ * mirrored file of its item.
  */
 export function registerGitlabWebhookRoute(app: OpenAPIHono<AppEnv>) {
   // The body limit is in `registerWebhookRoutes`, before this handler.
@@ -53,24 +59,30 @@ export function registerGitlabWebhookRoute(app: OpenAPIHono<AppEnv>) {
 
     // The signature does not cover the `X-Gitlab-Event` header, so the event
     // name comes from the signed body.
-    const push = pushEventSchema.safeParse(parseJson(rawBody))
-    if (
-      !push.success ||
-      push.data.ref !== `refs/heads/${push.data.project.default_branch}`
-    )
-      return c.body(null, 200)
+    const payload = parseJson(rawBody)
+    const push = pushEventSchema.safeParse(payload).data
+    const change = gitlabItemChange(payload)
     try {
-      await ingestGitlabProject(
-        target.orgId,
-        push.data.project.path_with_namespace,
-        getLogger(),
-      )
+      if (push && push.ref === `refs/heads/${push.project.default_branch}`)
+        await ingestGitlabProject(
+          target.orgId,
+          push.project.path_with_namespace,
+          getLogger(),
+        )
+      // One sync applies the item events of a window (`mergeEvents`).
+      else if (change)
+        await enqueueConnectionSourcesSync({
+          orgId: target.orgId,
+          connectionId,
+          provider: "gitlab",
+          event: { changes: [change] } satisfies GitlabSourceEvent,
+        })
     } catch (error) {
       getLogger().error(
         error instanceof Error ? error : new Error(String(error)),
-        { step: "gitlab_webhook.push", connectionId },
+        { step: "gitlab_webhook.event", connectionId },
       )
-      return c.json({ error: "Failed to start the ingestion" }, 503)
+      return c.json({ error: "Failed to start the sync" }, 503)
     }
     return c.body(null, 200)
   })

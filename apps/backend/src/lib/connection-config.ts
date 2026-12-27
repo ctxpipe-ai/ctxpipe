@@ -877,6 +877,7 @@ export const gitlabConnectionConfigStoredSchema = z.object({
   accessTokenEnc: z.string().min(1),
   signingTokensEnc: z.array(z.string().min(1)),
   status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
 })
 
 export type GitlabConnectionConfigStored = z.infer<

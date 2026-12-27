@@ -44,6 +44,25 @@ export async function getGitlabConnectionConfig(
   return row ? gitlabConnectionConfigStoredSchema.parse(row.config) : undefined
 }
 
+/** A connection with its access token decrypted. */
+export type GitlabConnection = GitlabConnectionConfigStored & {
+  accessToken: string
+}
+
+export async function getGitlabConnection(
+  orgId: string,
+  connectionId: string,
+  env: Env,
+): Promise<GitlabConnection | undefined> {
+  const config = await getGitlabConnectionConfig(orgId, connectionId)
+  return (
+    config && {
+      ...config,
+      accessToken: decryptConnectionSecret(config.accessTokenEnc, env),
+    }
+  )
+}
+
 /**
  * The connections of the organization whose token GitLab still accepts, the
  * oldest first, each with its access token still encrypted.
