@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 
 import { eq } from "drizzle-orm"
+import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import { setupServer } from "msw/node"
 import {
@@ -19,6 +20,7 @@ import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
 import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
+  cleanupRemovedSources,
   syncConnectionSources,
   type WorkspaceSliceWrite,
 } from "../../domain/workspace-sources/sync.js"
@@ -346,12 +348,15 @@ describe("Sentry source adapter (Postgres + msw)", () => {
     const connection = await seed.addConnection("sentry", installed())
     await addSource(connection, "sn-logs", ["web-app", "checkout"])
     sentry.projectStatus.set("web-app", 503)
-    const lines: string[] = []
-    const spies = (["log", "info", "warn", "error"] as const).map((level) =>
-      vi.spyOn(console, level).mockImplementation((...args) => {
-        lines.push(JSON.stringify(args))
-      }),
-    )
+    // setup-evlog turns evlog off; this test reads the drained events.
+    const events: unknown[] = []
+    initLogger({
+      pretty: false,
+      silent: true,
+      drain: (ctx) => {
+        events.push(ctx.event)
+      },
+    })
     const logger = createLogger({ test: "sentry-logs" })
     try {
       await withLogger(logger, () =>
@@ -365,11 +370,38 @@ describe("Sentry source adapter (Postgres + msw)", () => {
       )
       logger.emit()
     } finally {
-      for (const spy of spies) spy.mockRestore()
+      initLogger({ enabled: false, env: { service: "ctxpipe-backend-test" } })
     }
-    const text = lines.join("\n")
+    const text = JSON.stringify(events)
     expect(text).toContain("Sentry project failed (503)")
     expect(text).not.toMatch(/fixture-api-token|web-app|acme|Error 3/)
+  })
+
+  it("deletes the projects of a removed source that no other source selects", async () => {
+    const connection = await seed.addConnection("sentry", installed())
+    const workspaceId = await addSource(connection, "sn-removed", ["checkout"])
+    const writes: WorkspaceSliceWrite[] = []
+    await cleanupRemovedSources({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "f".repeat(40),
+      removed: [
+        {
+          provider: "sentry",
+          connectionId: connection,
+          scope: { projects: ["web-app", "checkout"] },
+        },
+      ],
+      adapters: { sentry: sentrySourceAdapter },
+      write: async (write) => {
+        writes.push(write)
+      },
+    })
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toMatchObject({
+      files: [],
+      ownedPrefixes: ["sentry/projects/web-app/"],
+    })
   })
 
   it("names a missing project in the access check", async () => {

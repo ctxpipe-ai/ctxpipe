@@ -1,5 +1,5 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
-import { and, eq } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import { evlog } from "evlog/hono"
 import { HttpResponse, http } from "msw"
 import { setupServer } from "msw/node"
@@ -22,6 +22,9 @@ import {
   connectionDirectory,
   connections,
 } from "../../db/schema/connections.js"
+import { workspaces } from "../../db/schema/workspaces.js"
+import { generateObjectId } from "../../lib/id.js"
+import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import {
   contextStorage,
   withTestRequestLogger,
@@ -140,6 +143,9 @@ describe("Sentry connector routes (Postgres + msw)", () => {
   afterEach(() => server.resetHandlers())
   afterAll(async () => {
     server.close()
+    await getSystemDb().execute(
+      sql`delete from openworkflow.workflow_runs where input->>'orgId' = ${seed.orgId}`,
+    )
     await withOrgDbContext(seed.orgId, (db) =>
       db.delete(connections).where(eq(connections.orgId, seed.orgId)),
     )
@@ -337,12 +343,43 @@ describe("Sentry connector routes (Postgres + msw)", () => {
 
     expect(res.status).toBe(400)
     expect(await status()).toBe("revoked")
+    const workspaceId = generateObjectId("ws")
+    await withOrgDbContext(seed.orgId, (db) =>
+      db.insert(workspaces).values({
+        id: workspaceId,
+        orgId: seed.orgId,
+        slug: "sentry-reconnect",
+        displayName: "Reconnect",
+        workspaceRepositoryUrl: `https://github.com/acme/${workspaceId}.git`,
+        desiredDefaultBranch: "main",
+      }),
+    )
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "a".repeat(40),
+      rows: [
+        {
+          sourceKey: "errors",
+          provider: "sentry",
+          connectionId,
+          scope: { projects: ["web-app"] },
+          status: "ok",
+          statusDetail: null,
+        },
+      ],
+    })
     await connect({
       connectionId,
       organizationSlug: "acme",
       apiToken: GOOD_TOKEN,
     })
     expect(await status()).toBe("installed")
+    // The files are old after a revoke, so the reconnect queues a sync.
+    const runs = await getSystemDb().execute(
+      sql`select id from openworkflow.workflow_runs where workflow_name = 'workspace-sources-sync' and input->>'connectionId' = ${connectionId}`,
+    )
+    expect(runs.rows).toHaveLength(1)
   })
 
   it("replaces the token on a reconnect, but not for another organization", async () => {
