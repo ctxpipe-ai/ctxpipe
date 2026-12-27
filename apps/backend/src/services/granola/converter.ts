@@ -1,0 +1,166 @@
+import slugify from "@sindresorhus/slugify"
+
+import {
+  articleText,
+  customerLine,
+  customerPlainLine,
+  safeHref,
+} from "../connectors/customer-text.js"
+import type { GitFileChange } from "../git/file-change.js"
+
+/** A note as the list of a folder gives it, with no content. */
+export type GranolaListedNote = {
+  id: string
+  title: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** A note with its shared content. The client drops each other field. */
+export type GranolaNote = GranolaListedNote & {
+  url: string | null
+  /** Display names. */
+  attendees: string[]
+  /** The folders of the note, with their parent folders. */
+  folderIds: string[]
+  /** The AI summary as Markdown. */
+  summary: string
+  links: Array<{ url: string; label: string }>
+}
+
+/**
+ * The folder of one Granola folder in a Workspace source (ADR-092). The
+ * sources sync gives ownership by path prefix, so each folder has its own.
+ */
+export function granolaFolderRoot(folderId: string): string {
+  return `granola/folders/${folderId}/`
+}
+
+/**
+ * The path of a note. The list gives each part of it, so the sync knows the
+ * path before it reads the note.
+ */
+export function granolaNotePath(
+  folderId: string,
+  note: GranolaListedNote,
+): string {
+  const title = customerPlainLine(note.title ?? "", { maxChars: 200 })
+  const slug = slugify(title).slice(0, 80).replace(/-+$/, "") || "untitled-note"
+  return `${granolaFolderRoot(folderId)}${note.createdAt.slice(0, 10)}-${slug}--${note.id}.md`
+}
+
+/**
+ * Text in which an encoded `@` or `.` of a URL is the character, so that the
+ * shared redaction finds the email address in the path of a URL.
+ */
+const emailsShown = (text: string) =>
+  text
+    .replace(/%(?:25){0,3}40/g, "@")
+    .replace(/(@[^\s/@%]{1,200})%(?:25){0,3}2e/gi, "$1.")
+
+const line = (text: string, maxChars = 1_000) =>
+  customerLine(emailsShown(text), { maxChars })
+
+/** The https address of a link, without a credential or an email, or null. */
+function linkHref(url: string): string | null {
+  const href = safeHref(emailsShown(url), "full")
+  return href && URL.canParse(href) && !/[^\s/@]@[^\s/@]+\.[^\s/@]/.test(href)
+    ? href
+    : null
+}
+
+/** A link to join a call is a calendar detail, and it can let a person in. */
+const CALL_HOSTS =
+  /(?:^|\.)(?:zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com)$/i
+
+/**
+ * The summary as Markdown that is safe in git. An image becomes its text, a
+ * link keeps only a safe https address, and the shared redaction removes email
+ * addresses, phone numbers, and credentials. The patterns have bounds, so that
+ * a text with many open brackets cannot block the worker.
+ */
+function summaryBody(markdown: string): string {
+  const limit = 100_000
+  const cut = markdown.length > limit
+  const head = cut
+    ? markdown.slice(0, Math.max(markdown.lastIndexOf("\n", limit), 0))
+    : markdown
+  const body = articleText(
+    emailsShown(head)
+      .replace(
+        /!\[([^\]\n]{0,500})\]\([^)\n]{0,2000}\)/g,
+        (_image, alt: string) => `\\[Image: ${line(alt) || "image"}\\]`,
+      )
+      .replace(
+        /(?<!\\)\[([^\]\n]{0,500})\]\(\s{0,5}<?([^\s)>]{1,2000})>?(?:\s{1,5}"[^"\n]{0,500}")?\s{0,5}\)/g,
+        (_link, text: string, url: string) => {
+          const href = linkHref(url)
+          return href ? `[${text}](${href})` : text
+        },
+      ),
+    "full",
+  ).trim()
+  return cut ? `${body}\n\n\\[The rest of this summary is in Granola.\\]` : body
+}
+
+/** The page of the note in Granola, else null. */
+function granolaUrl(url: string | null): string | null {
+  const href = url && linkHref(url)
+  return href && /(?:^|\.)granola\.ai$/.test(new URL(href).hostname)
+    ? href
+    : null
+}
+
+/** The Markdown file of a note in one selected folder. */
+export function granolaNoteFile(
+  folder: { id: string; name: string },
+  note: GranolaNote,
+): GitFileChange {
+  const url = granolaUrl(note.url)
+  // Granola can give an email address in place of a name.
+  const attendees = note.attendees
+    .filter((name) => name.trim() && !name.includes("@"))
+    .slice(0, 100)
+    .map((name) => line(name, 200))
+  const links = new Map<string, string>()
+  for (const { url: address, label } of note.links) {
+    const href = linkHref(address)
+    if (!href || CALL_HOSTS.test(new URL(href).hostname)) continue
+    if (links.size < 50 && !links.has(href))
+      links.set(href, line(label, 500) || "Link")
+  }
+  const frontMatter = [
+    ["source", "granola"],
+    ["granola_id", note.id],
+    ["folder_id", folder.id],
+    ...(url ? [["url", url]] : []),
+    ["created_at", note.createdAt],
+    ["updated_at", note.updatedAt],
+  ].map(([name, value]) => `${name}: ${JSON.stringify(value)}`)
+  const summary = summaryBody(note.summary)
+  const lines = [
+    "---",
+    ...frontMatter,
+    "---",
+    "",
+    `# ${line(note.title ?? "") || "Untitled note"}`,
+    "",
+    `- Date: ${note.createdAt.slice(0, 10)}`,
+    `- Folder: ${line(folder.name)}`,
+    ...(attendees.length ? [`- Attendees: ${attendees.join(", ")}`] : []),
+    "",
+    ...(summary ? [summary, ""] : []),
+    ...(links.size
+      ? [
+          "## Links",
+          "",
+          ...[...links].map(([href, label]) => `- [${label}](${href})`),
+          "",
+        ]
+      : []),
+  ]
+  return {
+    path: granolaNotePath(folder.id, note),
+    content: `${lines.join("\n").trimEnd()}\n`,
+  }
+}

@@ -3,6 +3,7 @@ import {
   buildkiteConnectionConfigStoredSchema,
   forgeConnectionConfigSchema,
   githubConnectionConfigStoredSchema,
+  granolaConnectionConfigStoredSchema,
   linearConnectionConfigStoredSchema,
   notionConnectionConfigSchema,
   pagerdutyConnectionConfigStoredSchema,
@@ -173,6 +174,12 @@ export function storedConnectionStatus(
     case "plain": {
       // A row exists only after the key is saved.
       const parsed = plainConnectionConfigStoredSchema.safeParse(config)
+      if (!parsed.success) return "setup_pending"
+      return statusFrom(parsed.data.status, parsed.data.status === "installed")
+    }
+    case "granola": {
+      // A row exists only after the key is saved.
+      const parsed = granolaConnectionConfigStoredSchema.safeParse(config)
       if (!parsed.success) return "setup_pending"
       return statusFrom(parsed.data.status, parsed.data.status === "installed")
     }

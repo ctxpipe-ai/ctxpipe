@@ -290,6 +290,26 @@ const seeds: {
     status: "needs_reconnect",
   },
   {
+    name: "granola_installed",
+    type: "granola",
+    config: {
+      workspaceName: "Example",
+      apiKeyEnc: SECRET,
+      status: "installed",
+    },
+    status: "connected",
+  },
+  {
+    name: "granola_revoked",
+    type: "granola",
+    config: {
+      workspaceName: "Example 2",
+      apiKeyEnc: SECRET,
+      status: "revoked",
+    },
+    status: "needs_reconnect",
+  },
+  {
     name: "plain_installed",
     type: "plain",
     config: {

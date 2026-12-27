@@ -6,6 +6,7 @@ import { applyAttribution } from "../observability/attribution.js"
 import { registerAtlassianWebhookRoute } from "./webhooks/atlassian/atlassian.js"
 import { registerBuildkiteWebhookRoute } from "./webhooks/buildkite/buildkite.js"
 import { registerGithubWebhookRoute } from "./webhooks/github/github.js"
+import { registerGranolaWebhookRoute } from "./webhooks/granola/granola.js"
 import { registerLinearWebhookRoute } from "./webhooks/linear/linear.js"
 import { registerNotionWebhookRoute } from "./webhooks/notion/notion.js"
 import { registerPagerdutyWebhookRoute } from "./webhooks/pagerduty/pagerduty.js"
@@ -40,6 +41,8 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
     // A Plain timeline event can hold a long email, and the route reads none
     // of it.
     ["/api/v1/webhook/plain/*", 5 * MiB],
+    // A Granola event holds only ids and times.
+    ["/api/v1/webhook/granola/*", 1 * MiB],
     // Forge reads only the event envelope; token refresh reads only headers.
     ["/api/v1/webhook/atlassian/*", 1 * MiB],
   ] as const)
@@ -58,4 +61,5 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
   registerPagerdutyWebhookRoute(app)
   registerBuildkiteWebhookRoute(app)
   registerPlainWebhookRoute(app)
+  registerGranolaWebhookRoute(app)
 }

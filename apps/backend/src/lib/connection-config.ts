@@ -862,3 +862,31 @@ export const plainConnectionConfigStoredSchema = z.object({
 export type PlainConnectionConfigStored = z.infer<
   typeof plainConnectionConfigStoredSchema
 >
+
+/**
+ * Stored in `connections.config` for `type === "granola"` (ADR-092). The API
+ * key and the signing secret of the webhook are encrypted. An admin makes both
+ * in Granola.
+ */
+export const granolaConnectionConfigStoredSchema = z.object({
+  /** The admin types it: the Granola API gives no workspace name. */
+  workspaceName: z.string().min(1),
+  apiKeyEnc: z.string().min(1),
+  webhookSecretEnc: z.string().min(1).optional(),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+  /** What stopped a part of the last sync. The connection still works. */
+  syncProblem: z.enum(["access", "waiting"]).nullish(),
+  /**
+   * One hash for each note copy: its path, its blob in git, and the change
+   * time in Granola. A note whose hash is here needs no new read.
+   */
+  copies: z.array(z.string()).optional(),
+})
+
+export type GranolaConnectionConfigStored = z.infer<
+  typeof granolaConnectionConfigStoredSchema
+>
+export type GranolaSyncProblem = NonNullable<
+  GranolaConnectionConfigStored["syncProblem"]
+>
