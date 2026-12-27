@@ -41,9 +41,14 @@ ctxpipe never asks for access to all sites.
 - Each file also has the site, the name of the last editor, and the dates.
 - ctxpipe does not copy personal OneDrive folders, mail, lists, page comments, or
   drafts. While someone edits a published page, the last published copy stays.
+- ctxpipe copies an image of a page only from the **Site Assets** of the site, or
+  from a document library that you select with all its folders. For each other
+  image, the page says that it is not copied.
 - ctxpipe does not copy the images in a document, and it does not read a scan. A
   document with a password has no text.
 - A document can have at most 25 MiB. A larger one gets its name and its link.
+- When a sync cannot read a new document, ctxpipe writes its name and its link, and
+  tries again with the next sync.
 - ctxpipe replaces email addresses in the text with `[email removed]`. Other
   personal data in the text can remain.
 - ctxpipe leaves out a link that holds a password or an access key. The text then

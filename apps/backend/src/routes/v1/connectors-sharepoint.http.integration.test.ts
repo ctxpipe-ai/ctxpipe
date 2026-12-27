@@ -89,12 +89,9 @@ describe("SharePoint connector routes (Postgres + msw)", () => {
     )
 
   /** Starts the flow, and gives the state and the PKCE cookie. */
-  async function start(connectionId?: string, appEnv = env) {
+  async function start(connectionId?: string) {
     const res = await request(
       `/sharepoint/oauth/start${connectionId ? `?connectionId=${connectionId}` : ""}`,
-      {},
-      seed,
-      appEnv,
     )
     expect(res.status).toBe(200)
     const url = new URL(
@@ -110,17 +107,15 @@ describe("SharePoint connector routes (Postgres + msw)", () => {
   const callback = (
     flow: { state: string; cookie: string },
     query: Record<string, string> = { code: "code-1" },
-    as = seed,
-    appEnv = env,
   ) =>
-    createApp(appEnv).request(
+    createApp(env).request(
       `http://backend.test/api/v1/integrations/sharepoint/callback?${new URLSearchParams({ ...query, state: flow.state })}`,
-      { headers: { cookie: `${as.cookie}; ${flow.cookie}` } },
+      { headers: { cookie: `${seed.cookie}; ${flow.cookie}` } },
     )
 
-  const rows = (as = seed) =>
-    withOrgDbContext(as.orgId, (db) =>
-      db.select().from(connections).where(eq(connections.orgId, as.orgId)),
+  const rows = () =>
+    withOrgDbContext(seed.orgId, (db) =>
+      db.select().from(connections).where(eq(connections.orgId, seed.orgId)),
     )
 
   async function connected() {

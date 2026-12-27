@@ -1,4 +1,5 @@
 import type { Env } from "../../config/env.js"
+import { formatUnknownError } from "../../db/transientDbRetry.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { SharePointSourceScope } from "../../domain/workspace-sources/providers/sharepoint.js"
 import {
@@ -47,19 +48,22 @@ import {
 } from "../microsoft-graph/request.js"
 import {
   downloadSharePointFile,
-  downloadSharePointImage,
+  getSharePointListFile,
   getSharePointPage,
   getSharePointSite,
   listSharePointLibraries,
   listSharePointPages,
   readSharePointDelta,
   type SharePointItem,
+  type SharePointPageSummary,
   sharePointGraph,
 } from "./client.js"
 import {
   type NoText,
+  type SharePointImage,
   sharePointDocumentFile,
   sharePointDocuments,
+  sharePointFoldersHash,
   sharePointLibraryRoot,
   sharePointLimitFile,
   sharePointPageFile,
@@ -116,6 +120,11 @@ type Sync = {
   pool: ConnectorAssetBytePool
   remainingBytes: number
   deadlineAt: number
+  sites: Map<string, ReturnType<typeof getSharePointSite>>
+  /** The document libraries of each site. */
+  libraries: Map<string, ReturnType<typeof listSharePointLibraries>>
+  /** The reads of one page, document or image that failed, for the log. */
+  failures: unknown[]
   /** Set after a rate limit that stayed for all tries. */
   isRateLimited: boolean
 }
@@ -129,14 +138,38 @@ type Entry = {
   id: string
   /** False when the file in the repository is still right. */
   isChanged: boolean
-  read: () => Promise<EntryRead | null>
+  /** Null when it went away. After "failed", its old files stay. */
+  read: () => Promise<EntryRead | null | "failed">
 }
 type ContentRead = {
   files: GitFileChange[]
   preserve: string[]
   retryIds: string[]
   isComplete: boolean
+  /** True when Microsoft refused each read. */
+  isRefused: boolean
 }
+
+/** The files of each page or document, by the id in their paths. */
+function pathsById(
+  existing: ExistingSourceFiles,
+  root: string,
+  pattern: RegExp,
+): Map<string, string[]> {
+  const pathsOf = new Map<string, string[]>()
+  for (const path of existing.keys()) {
+    const id = pattern.exec(path.slice(root.length))?.[1]
+    if (id) pathsOf.set(id, [...(pathsOf.get(id) ?? []), path])
+  }
+  return pathsOf
+}
+
+const isRefusal = (error: unknown) =>
+  error instanceof MicrosoftGraphError && error.isNoAccess
+/** These end or pause the whole sync, and not only one read. */
+const isForAll = (error: unknown) =>
+  error instanceof MicrosoftRevokedError ||
+  (error instanceof MicrosoftGraphError && error.isRateLimit)
 
 const bytesOf = (files: readonly GitFileChange[]) =>
   files.reduce(
@@ -158,16 +191,9 @@ async function readEntries(input: {
   what: string
   entries: readonly Entry[]
   existing: ExistingSourceFiles
+  pathsOf: ReadonlyMap<string, string[]>
 }): Promise<ContentRead> {
-  const { sync, root, what, entries, existing } = input
-  const pathsOf = new Map<string, string[]>()
-  for (const path of existing.keys()) {
-    const id = /--([\w-]+)(?:\.md|\/index\.md|\/assets\/[^/]+)$/.exec(path)?.[1]
-    if (!id) continue
-    const paths = pathsOf.get(id)
-    if (paths) paths.push(path)
-    else pathsOf.set(id, [path])
-  }
+  const { sync, root, what, entries, existing, pathsOf } = input
   const storedBytes = (paths: readonly string[]) =>
     paths.reduce((total, path) => total + (existing.get(path)?.bytes ?? 0), 0)
 
@@ -176,8 +202,11 @@ async function readEntries(input: {
     preserve: [],
     retryIds: [],
     isComplete: true,
+    isRefused: false,
   }
   let textBytes = 0
+  let tried = 0
+  let refused = 0
   const read = async (entry: Entry): Promise<EntryRead | null | "failed"> => {
     if (
       sync.isRateLimited ||
@@ -186,13 +215,15 @@ async function readEntries(input: {
     )
       return "failed"
     try {
+      tried += 1
       const done = await entry.read()
-      sync.remainingBytes -= bytesOf(done?.files ?? [])
+      if (done && done !== "failed") sync.remainingBytes -= bytesOf(done.files)
       return done
     } catch (error) {
       if (error instanceof MicrosoftRevokedError) throw error
-      if (error instanceof MicrosoftGraphError && error.isRateLimit)
-        sync.isRateLimited = true
+      if (isForAll(error)) sync.isRateLimited = true
+      if (isRefusal(error)) refused += 1
+      sync.failures.push(error)
       return "failed"
     }
   }
@@ -227,18 +258,69 @@ async function readEntries(input: {
       }
     }
   }
+  result.isRefused = refused > 0 && refused === tried
   return result
+}
+
+/** A page that someone edits now shows its draft. */
+const isPublished = (page: SharePointPageSummary) =>
+  page.publishingState?.level === "published"
+
+/**
+ * The bytes of a page image, or null when the file is not for this page. A
+ * person who edits the page can write the id of each file there, also of one
+ * that only the connected account can open. So the file must be an image, in the
+ * Site Assets of the site or in a library that the source selects completely.
+ */
+async function readImage(input: {
+  sync: Sync
+  site: Site
+  siteUrl: string
+  image: SharePointImage
+  maxBytes: number
+  deadlineAt: number
+}): Promise<Buffer | null> {
+  const { sync, site, siteUrl, image, maxBytes, deadlineAt } = input
+  const file = await getSharePointListFile(
+    sync.graph,
+    site.id,
+    image,
+    deadlineAt,
+  )
+  const { driveId } = file.parentReference
+  const isShared =
+    file.webUrl
+      .toLowerCase()
+      .startsWith(`${siteUrl}/SiteAssets/`.toLowerCase()) ||
+    site.libraries.some(({ id, folder }) => id === driveId && !folder)
+  if (!isShared || !file.file?.mimeType?.startsWith("image/")) return null
+  const bytes = await downloadSharePointFile(
+    sync.graph,
+    driveId,
+    file.id,
+    maxBytes,
+    deadlineAt,
+  )
+  // PNG, JPEG, GIF and WebP.
+  return /^(?:\x89PNG|\xff\xd8\xff|GIF8|RIFF[^]{4}WEBP)/.test(
+    bytes.toString("latin1", 0, 12),
+  )
+    ? bytes
+    : null
 }
 
 /** A page with its images. */
 async function readPage(
   sync: Sync,
   site: Site,
+  siteUrl: string,
   pageId: string,
   existing: ExistingSourceFiles,
-): Promise<EntryRead | null> {
+): Promise<EntryRead | null | "failed"> {
   const page = await getSharePointPage(sync.graph, site.id, pageId)
   if (!page) return null
+  // Someone started to edit it after the list.
+  if (!isPublished(page)) return "failed"
   const folder = `${sharePointPagesRoot(site)}${sharePointPagePath(page).replace(/index\.md$/, "")}`
   const copied = new Set<string>()
   const assets: GitFileChange[] = []
@@ -259,19 +341,29 @@ async function readPage(
     ) {
       keep()
       isPartial ||=
-        sync.pool.remainingAssets <= 0 || sync.pool.remainingBytes <= 0
+        sync.pool.remainingAssets <= 0 ||
+        sync.pool.remainingBytes <= 0 ||
+        budget.deadlineAt <= Date.now()
       continue
     }
     const own = connectorAssetDownloadLimit(budget).maxBytes
     const maxBytes = Math.min(own, sync.pool.remainingBytes)
     try {
-      const bytes = await downloadSharePointImage(
-        sync.graph,
-        site.id,
+      const bytes = await readImage({
+        sync,
+        site,
+        siteUrl,
         image,
         maxBytes,
-      )
+        deadlineAt: budget.deadlineAt,
+      })
+      if (!bytes) continue
       consumeConnectorAssetTransferBytes(budget, bytes.byteLength)
+      // The pool is for new files, so that each sync comes to later images.
+      if (existing.get(path)?.sha === gitBlobSha(bytes)) {
+        keep()
+        continue
+      }
       if (!consumeConnectorAssetBytePool(sync.pool, bytes.byteLength)) {
         keep()
         isPartial = true
@@ -280,14 +372,14 @@ async function readPage(
       copied.add(image.path)
       assets.push(connectorAssetCommitFile(path, bytes))
     } catch (error) {
-      if (error instanceof MicrosoftRevokedError) throw error
+      if (isForAll(error)) throw error
       if (error instanceof ProviderAnswerTooLargeError) {
         consumeConnectorAssetTransferBytes(budget, maxBytes)
         isPartial ||= maxBytes < own
         continue
       }
-      if (error instanceof MicrosoftGraphError && error.isRateLimit) throw error
-      if (error instanceof MicrosoftGraphError && error.isNoAccess) continue
+      sync.failures.push(error)
+      if (isRefusal(error)) continue
       keep()
       isPartial = true
     }
@@ -307,8 +399,13 @@ type ItemResult =
   | {
       files: GitFileChange[]
       preserve: string[]
-      checkpoint: Omit<SharePointCheckpoint, "files"> | null
+      checkpoint: Omit<SharePointCheckpoint, "files">
     }
+
+/** The site is open, but not this part of it. */
+const refusedPart = ({ site, library }: Item) => ({
+  missing: `SharePoint does not let ctxpipe read the ${library ? `library ${library.name}` : "pages"} of the site ${site.name}. Give the connected account access, or remove this part from the source.`,
+})
 
 /**
  * The published pages of a site. The list gives the time of the last change of
@@ -317,6 +414,7 @@ type ItemResult =
 async function readPages(
   sync: Sync,
   item: Item,
+  siteUrl: string,
   existing: ExistingSourceFiles,
   last: SharePointCheckpoint | undefined,
 ): Promise<ItemResult> {
@@ -328,9 +426,12 @@ async function readPages(
     }
   const changedOf = (page: (typeof pages)[number]) =>
     page.lastModifiedDateTime ?? ""
-  // A page that someone edits now shows its draft. Its published copy stays.
-  const isPublished = (page: (typeof pages)[number]) =>
-    page.publishingState?.level === "published"
+  // The title of a draft can be new, so its id finds the published copy.
+  const pathsOf = pathsById(
+    existing,
+    root,
+    /^[^/]*--([0-9a-f-]{36})\/(?:index\.md|assets\/[^/]+)$/,
+  )
   const retry = new Set(last?.retryIds)
   const since = last?.changedSince
   const read = await readEntries({
@@ -338,12 +439,9 @@ async function readPages(
     root,
     what: "pages",
     existing,
+    pathsOf,
     entries: newestFirst(
-      pages.filter(
-        (page) =>
-          isPublished(page) ||
-          existing.has(`${root}${sharePointPagePath(page)}`),
-      ),
+      pages.filter((page) => isPublished(page) || pathsOf.has(page.id)),
       changedOf,
     ).map((page) => ({
       id: page.id,
@@ -353,11 +451,14 @@ async function readPages(
           changedOf(page) >= since ||
           retry.has(page.id) ||
           !existing.has(`${root}${sharePointPagePath(page)}`)),
-      read: () => readPage(sync, site, page.id, existing),
+      read: () => readPage(sync, site, siteUrl, page.id, existing),
     })),
   })
+  if (read.isRefused) return refusedPart(item)
   // A page can be published later with no new time.
-  const drafts = pages.filter((page) => !isPublished(page))
+  const drafts = pages.filter(
+    (page) => !isPublished(page) && pathsOf.has(page.id),
+  )
   return {
     files: read.files,
     preserve: read.preserve,
@@ -424,83 +525,110 @@ async function readLibrary(
 ): Promise<ItemResult> {
   const { site, library, root } = item
   const { graph } = sync
-  const found = (await listSharePointLibraries(graph, site.id)).find(
-    ({ id }) => id === library.id,
-  )
+  const libraries =
+    sync.libraries.get(site.id) ?? listSharePointLibraries(graph, site.id)
+  sync.libraries.set(site.id, libraries)
+  const found = (await libraries).find(({ id }) => id === library.id)
   // Also a library of another site: the source must name its site.
   if (!found)
     return {
       missing: `The site ${site.name} has no document library ${library.name} that the connected account can open. Give it access, or remove the library from the source.`,
     }
-  try {
-    const changes = last?.deltaLink
-      ? await readSharePointDelta(graph, library.id, last.deltaLink)
-      : null
-    const retry = new Set(changes ? last?.retryIds : [])
-    // The root comes with each change below it.
-    const hasChange = [...(changes?.items.values() ?? [])].some(
-      (changed) => !changed.root,
-    )
-    if (changes && last?.isComplete && !retry.size && !hasChange)
-      return {
-        files: [],
-        preserve: [...existing.keys()],
-        checkpoint: {
-          deltaLink: changes.deltaLink,
-          retryIds: [],
-          isComplete: true,
-        },
-      }
-    const all = await readSharePointDelta(graph, library.id)
-    if (!all) throw new Error("Microsoft Graph gave no list of the library")
-    const documents = sharePointDocuments(all.items, library.folder?.id)
-    if (!documents)
-      return {
-        missing: `The folder ${library.folder?.name} is not in the library ${library.name} of the site ${site.name} any more. Select another folder, or remove the library from the source.`,
-      }
-    if (!documents.length && existing.size)
-      return {
-        missing: `SharePoint gives no files of the library ${library.name} of the site ${site.name}. Give the connected account access to them, or remove the library from the source.`,
-      }
-    const { files, preserve, ...state } = await readEntries({
-      sync,
-      root,
-      what: "documents",
-      existing,
-      entries: newestFirst(
-        documents,
-        (document) => document.item.lastModifiedDateTime ?? "",
-      ).map((document) => ({
-        id: document.item.id,
-        isChanged:
-          !changes ||
-          changes.items.has(document.item.id) ||
-          retry.has(document.item.id) ||
-          !existing.has(`${root}${document.path}`),
-        read: async () => ({
+  const changesAfter = async (deltaLink: string | undefined) =>
+    deltaLink ? await readSharePointDelta(graph, library.id, deltaLink) : null
+  const first = await changesAfter(last?.deltaLink)
+  // The root comes with each change below it.
+  const hasChange = [...(first?.items.values() ?? [])].some(
+    (changed) => !changed.root,
+  )
+  if (first && last?.isComplete && !last.retryIds.length && !hasChange)
+    return {
+      files: [],
+      preserve: [...existing.keys()],
+      checkpoint: {
+        deltaLink: first.deltaLink,
+        folders: last.folders,
+        retryIds: [],
+        isComplete: true,
+      },
+    }
+  const all = await readSharePointDelta(graph, library.id)
+  if (!all) throw new Error("Microsoft Graph gave no list of the library")
+  // Read again, so that it names each change that the full list shows.
+  const changes = first && (await changesAfter(last?.deltaLink))
+  const documents = sharePointDocuments(all.items, library.folder?.id)
+  if (!documents)
+    return {
+      missing: `The folder ${library.folder?.name} is not in the library ${library.name} of the site ${site.name} any more. Select another folder, or remove the library from the source.`,
+    }
+  if (!documents.length && existing.size)
+    return {
+      missing: `SharePoint gives no files of the library ${library.name} of the site ${site.name}. Give the connected account access to them, or remove the library from the source.`,
+    }
+  const retry = new Set(last?.retryIds)
+  const pathsOf = pathsById(existing, root, /--([A-Z0-9]+)\.md$/)
+  const folders = sharePointFoldersHash(documents)
+  // The files show the address of their folders, and the delta does not name a
+  // file when only its folder has a new name.
+  const movedFolders = new Set(
+    folders === last?.folders
+      ? []
+      : [...(changes?.items.values() ?? [])]
+          .filter((changed) => changed.folder && !changed.root)
+          .map(({ id }) => id),
+  )
+  const read = await readEntries({
+    sync,
+    root,
+    what: "documents",
+    existing,
+    pathsOf,
+    entries: newestFirst(
+      documents,
+      (document) => document.item.lastModifiedDateTime ?? "",
+    ).map((document) => ({
+      id: document.item.id,
+      isChanged:
+        !changes ||
+        changes.items.has(document.item.id) ||
+        retry.has(document.item.id) ||
+        document.folders.some(({ id }) => movedFolders.has(id)) ||
+        !existing.has(`${root}${document.path}`),
+      read: async () => {
+        const content = await readDocumentText(
+          sync,
+          library.id,
+          document.item,
+        ).catch((error: unknown) => {
+          if (isForAll(error) || pathsOf.has(document.item.id)) throw error
+          sync.failures.push(error)
+          return { noText: "failed" as const }
+        })
+        return {
           files: [
             sharePointDocumentFile({
               site,
               library,
               libraryUrl: found.webUrl,
               document,
-              content: await readDocumentText(sync, library.id, document.item),
+              content,
             }),
           ],
-        }),
-      })),
-    })
-    return {
-      files,
-      preserve,
-      // The older link: a change between the two lists comes again.
-      checkpoint: { ...state, deltaLink: (changes ?? all).deltaLink },
-    }
-  } catch (error) {
-    if (!(error instanceof GraphListTooLongError)) throw error
-    return {
-      missing: `The library ${library.name} of the site ${site.name} has more files than ctxpipe can list. Put the files to share in a smaller library.`,
-    }
+          isPartial: "noText" in content && content.noText === "failed",
+        }
+      },
+    })),
+  })
+  return {
+    files: read.files,
+    preserve: read.preserve,
+    checkpoint: {
+      retryIds: read.retryIds,
+      isComplete: read.isComplete,
+      folders,
+      // The older link: a change between the lists comes again.
+      deltaLink: (first ?? all).deltaLink,
+    },
   }
 }
 
@@ -561,6 +689,9 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
       pool: createConnectorAssetBytePool(),
       remainingBytes: SYNC_MAX_BYTES,
       deadlineAt: Date.now() + SYNC_MAX_MS,
+      sites: new Map(),
+      libraries: new Map(),
+      failures: [],
       isRateLimited: false,
     }
     const saved = connection.sharePointCheckpoints ?? {}
@@ -575,7 +706,6 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
         ),
       ]),
     )
-    const sites = new Map<string, ReturnType<typeof getSharePointSite>>()
     let hasFailedRead = false
     const { unreachable: _unreachable, ...result } = await syncSourceItems({
       provider: "sharepoint",
@@ -597,30 +727,30 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
             : undefined
         try {
           const reading =
-            sites.get(site.id) ?? getSharePointSite(sync.graph, site.id)
-          sites.set(site.id, reading)
-          if (!(await reading)) return { missing: noAccess(site.name) }
+            sync.sites.get(site.id) ?? getSharePointSite(sync.graph, site.id)
+          sync.sites.set(site.id, reading)
+          const open = await reading
+          if (!open) return { missing: noAccess(site.name) }
           const read = library
             ? await readLibrary(sync, { ...item, library }, own, last)
-            : await readPages(sync, item, own, last)
+            : await readPages(sync, item, open.webUrl, own, last)
           if ("missing" in read) return read
           for (const path of staleSourcePaths([...own.keys()], read))
             shas.delete(path)
           for (const file of read.files)
             shas.set(file.path, gitBlobSha(gitFileBytes(file)))
           const files = sourceFilesHash(FILE_VERSION, shas)
-          if (read.checkpoint && files)
-            checkpoints[root] = { ...read.checkpoint, files }
+          if (files) checkpoints[root] = { ...read.checkpoint, files }
           return read
         } catch (error) {
-          // The site is open, but not this part of it.
-          if (error instanceof MicrosoftGraphError && error.isNoAccess)
-            return {
-              missing: `SharePoint does not let ctxpipe read the ${library ? `library ${library.name}` : "pages"} of the site ${site.name}. Give the connected account access, or remove this part from the source.`,
-            }
+          if (isRefusal(error)) return refusedPart(item)
           hasFailedRead = true
           sync.isRateLimited ||=
             error instanceof MicrosoftGraphError && error.isRateLimit
+          if (error instanceof GraphListTooLongError)
+            return {
+              missing: `The ${library ? `library ${library.name}` : "list of pages"} of the site ${site.name} is larger than ctxpipe can list. Remove it from the source, or put the content to share in a smaller library.`,
+            }
           throw error
         }
       },
@@ -628,6 +758,13 @@ export const sharePointSourceAdapter: SourceAdapter<SharePointSourceScope> = {
       // `withMicrosoftToken` marked the row before it threw the error.
       markRevoked: async () => {},
     })
+    if (sync.failures.length)
+      getLogger().warn("sharepoint_reads_failed", {
+        step: "sharepoint.sources.read",
+        connectionId,
+        failed: sync.failures.length,
+        error: formatUnknownError(sync.failures.at(-1)),
+      })
     // An item that was not read keeps its last checkpoint.
     await saveMicrosoftCheckpoints(connection, {
       sharePointCheckpoints: Object.fromEntries(

@@ -916,6 +916,8 @@ const sharePointCheckpointSchema = z.object({
   files: z.string(),
   /** A library: the link of Microsoft Graph that gives the later changes. */
   deltaLink: z.string().optional(),
+  /** A library: a hash of the names and the places of its folders. */
+  folders: z.string().optional(),
   /** Pages: the newest time of a change that the sync saw. */
   changedSince: z.string().optional(),
   /** Changed items that the sync could not read. Their old files stay. */

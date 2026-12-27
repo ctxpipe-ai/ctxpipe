@@ -135,8 +135,6 @@ export async function listSharePointLibraries(
     graph,
     z.object({ value: z.array(driveSchema), ...nextLink }),
     graphUrl(["sites", sharePointSiteIdSchema.parse(siteId), "drives"]),
-    // A site has at most 2,000 lists and libraries.
-    100,
   ))
     libraries.push(...page.value)
   return libraries.filter(
@@ -168,7 +166,6 @@ export async function listSharePointFolders(
       ["drives", sharePointDriveIdSchema.parse(driveId), "root", "children"],
       { $select: "id,name,folder", $top: "200" },
     ),
-    100,
   ))
     for (const { id, name, folder } of page.value)
       if (folder && sharePointItemIdSchema.safeParse(id).success)
@@ -194,12 +191,6 @@ const driveItemSchema = z.object({
   malware: z.object({}).nullish(),
 })
 export type SharePointItem = z.infer<typeof driveItemSchema>
-
-/**
- * The most delta pages of one library. A page has about 200 items, and a sync
- * holds all of them, so this bounds the memory of the worker.
- */
-const DELTA_MAX_PAGES = 1_000
 
 /**
  * The items of a library with the delta query: all of them, or those that
@@ -230,7 +221,6 @@ export async function readSharePointDelta(
               "id,name,size,webUrl,createdDateTime,lastModifiedDateTime,lastModifiedBy,parentReference,file,folder,root,deleted,malware",
           },
         ),
-      DELTA_MAX_PAGES,
     )) {
       // An item can come more than one time, and the last one counts.
       for (const item of page.value) items.set(item.id, item)
@@ -255,6 +245,7 @@ export const downloadSharePointFile = (
   driveId: string,
   itemId: string,
   maxBytes: number,
+  deadlineAt?: number,
 ) =>
   downloadGraphFile(
     graph,
@@ -266,38 +257,47 @@ export const downloadSharePointFile = (
       "content",
     ],
     maxBytes,
+    deadlineAt,
   )
 
-/** The file of a page image, by its ids in the web part. */
-export const downloadSharePointImage = (
+/**
+ * The file that the ids of a web part name. A person who edits a page can
+ * write each id there, so the caller must check what the file is.
+ */
+export const getSharePointListFile = (
   graph: MicrosoftGraph,
   siteId: string,
   image: { listId: string; itemId: string },
-  maxBytes: number,
+  deadlineAt: number,
 ) =>
-  downloadGraphFile(
+  readGraph(
     graph,
-    [
-      "sites",
-      sharePointSiteIdSchema.parse(siteId),
-      "lists",
-      z.guid().parse(image.listId),
-      "items",
-      z.guid().parse(image.itemId),
-      "driveItem",
-      "content",
-    ],
-    maxBytes,
+    z.object({
+      id: z.string(),
+      webUrl: z.string(),
+      file: z.object({ mimeType: text }).nullish(),
+      parentReference: z.object({ driveId: z.string() }),
+    }),
+    graphUrl(
+      [
+        "sites",
+        sharePointSiteIdSchema.parse(siteId),
+        "lists",
+        z.guid().parse(image.listId),
+        "items",
+        z.guid().parse(image.itemId),
+        "driveItem",
+      ],
+      { $select: "id,webUrl,file,parentReference" },
+    ),
+    deadlineAt,
   )
 
 const pageFields = {
   id: z.guid().toLowerCase(),
   name: text,
   title: text,
-  webUrl: z.string(),
-  createdDateTime: text,
   lastModifiedDateTime: text,
-  lastModifiedBy: person,
   publishingState: z.object({ level: text }).nullish(),
 }
 const pageSummarySchema = z.object(pageFields)
@@ -321,7 +321,6 @@ export async function listSharePointPages(
       ],
       { $select: Object.keys(pageFields).join(",") },
     ),
-    1_000,
   ))
     for (const item of page.value) pages.set(item.id, item)
   return [...pages.values()]
@@ -339,7 +338,6 @@ const webPartSchema = z.object({
   data: z
     .object({
       title: text,
-      description: text,
       serverProcessedContent: z
         .object({
           htmlStrings: pairs,
@@ -373,6 +371,9 @@ export type SharePointWebPart = z.infer<typeof webPartSchema>
 
 const pageSchema = z.object({
   ...pageFields,
+  webUrl: z.string(),
+  createdDateTime: text,
+  lastModifiedBy: person,
   description: text,
   canvasLayout: z
     .object({

@@ -20,6 +20,15 @@ export const LIBRARY = "b!AcmeHandbookDocumentsLibrary"
 const ROOT = "01ACMEROOT00"
 const ASSETS_LIST = "22222222-2222-4333-8444-00000000000a"
 
+const ASSETS_DRIVE = "b!AcmeHandbookSiteAssetsLibrary"
+const imageItemId = (key: string) => `01IMAGE${key.slice(-5).toUpperCase()}`
+/** The smallest bytes that are a PNG for ctxpipe. */
+export const png = (size = 16) => {
+  const bytes = Buffer.alloc(size)
+  bytes.write("\x89PNG", "latin1")
+  return bytes
+}
+
 export const fixture = (name: string) =>
   readFileSync(
     new URL(`../knowledge-plane/fixtures/convert/${name}`, import.meta.url),
@@ -35,10 +44,19 @@ type FakeFile = {
   size?: number
   changed?: string
 }
+type FakeImage = {
+  bytes: Buffer
+  /** The folder of its library. The Site Assets without it. */
+  folder?: string
+  mimeType?: string
+  drive?: string
+}
 type FakePage = {
   title: string
   changed: string
   level?: string
+  /** The level that only the page itself gives, and not the list. */
+  ownLevel?: string
   webparts: Array<Record<string, unknown>>
 }
 
@@ -102,7 +120,7 @@ export function fakeSharePoint() {
     isDeltaExpired: false,
     pageSize: 200,
     pages: new Map<string, FakePage>(),
-    images: new Map<string, Buffer>(),
+    images: new Map<string, FakeImage>(),
     /** Where Microsoft Graph sends a download. */
     downloadHost: "acme.sharepoint.com",
     /** The requests, as the path after `/v1.0`. */
@@ -216,7 +234,10 @@ export function fakeSharePoint() {
     lastModifiedBy: {
       user: { displayName: "Sam Park", email: "sam@example.com" },
     },
-    publishingState: { level: page.level ?? "published", versionId: "1.0" },
+    publishingState: {
+      level: (full && page.ownLevel) || (page.level ?? "published"),
+      versionId: "1.0",
+    },
     ...(full && {
       canvasLayout: {
         horizontalSections: [
@@ -297,12 +318,19 @@ export function fakeSharePoint() {
       }),
     ),
     http.get(
-      `${graph}/sites/:id/lists/:list/items/:item/driveItem/content`,
-      api(({ params }) =>
-        state.images.has(String(params.item))
-          ? redirect(String(params.item))
-          : HttpResponse.json({}, { status: 404 }),
-      ),
+      `${graph}/sites/:id/lists/:list/items/:item/driveItem`,
+      api(({ params }) => {
+        const key = String(params.item)
+        const image = state.images.get(key)
+        return image
+          ? HttpResponse.json({
+              id: imageItemId(key),
+              webUrl: `https://acme.sharepoint.com/sites/handbook/${image.folder ?? "SiteAssets"}/flow.png`,
+              file: { mimeType: image.mimeType ?? "image/png" },
+              parentReference: { driveId: image.drive ?? ASSETS_DRIVE },
+            })
+          : HttpResponse.json({}, { status: 404 })
+      }),
     ),
     http.get(
       `${graph}/drives/:drive/root/children`,
@@ -366,7 +394,9 @@ export function fakeSharePoint() {
       (info) => {
         state.authorizations.push(info.request.headers.get("authorization"))
         const key = new URL(info.request.url).searchParams.get("key") ?? ""
-        const bytes = state.files.get(key)?.bytes ?? state.images.get(key)
+        const bytes =
+          state.files.get(key)?.bytes ??
+          [...state.images].find(([id]) => imageItemId(id) === key)?.[1].bytes
         return bytes
           ? HttpResponse.arrayBuffer(new Uint8Array(bytes).buffer)
           : new HttpResponse(null, { status: 404 })

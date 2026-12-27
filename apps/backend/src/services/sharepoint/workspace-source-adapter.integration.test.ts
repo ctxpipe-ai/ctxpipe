@@ -30,6 +30,7 @@ import {
   HANDBOOK,
   imagePart,
   LIBRARY,
+  png,
   POLICIES,
   SP_CLIENT_ID,
   SP_PERSON,
@@ -190,7 +191,7 @@ async function syncUntilLost(sync: () => Promise<unknown>) {
 }
 const requests = (pattern: RegExp) =>
   fake.state.requests.filter((line) => pattern.test(line))
-const downloads = () => requests(/items\/01[^/]+\/content/)
+const downloads = () => requests(/items\/01FILE[^/]+\/content/)
 const pageReads = () => requests(/pages\/5/)
 
 describe("SharePoint source adapter (Postgres + msw)", () => {
@@ -215,7 +216,7 @@ describe("SharePoint source adapter (Postgres + msw)", () => {
 
   it("writes the pages and the documents of a site", async () => {
     const image = "44444444-2222-4333-8444-00000000000a"
-    fake.state.images.set(image, Buffer.from([1, 2, 3]))
+    fake.state.images.set(image, { bytes: png() })
     addPage(1, { webparts: [textPart("<p>Text 1</p>"), imagePart(image)] })
     addFile(1, { name: "Plan.docx", bytes: fixture("sample.docx") })
     addFile(2, { name: "Report.pdf", bytes: fixture("sample.pdf") })
@@ -234,7 +235,7 @@ describe("SharePoint source adapter (Postgres + msw)", () => {
         docPath(3, "deck"),
       ].sort(),
     )
-    expect([...(workspace.repository.get(asset) ?? [])]).toEqual([1, 2, 3])
+    expect(workspace.repository.get(asset)).toEqual(png())
     for (const path of [1, 2, 3].map((n) =>
       docPath(n, ["", "plan", "report", "deck"][n]),
     ))
@@ -352,6 +353,165 @@ describe("SharePoint source adapter (Postgres + msw)", () => {
     expect(workspace.text(pagePath(1))).toContain("Ready")
   })
 
+  it("keeps the published copy when a page becomes a draft with a new title, or during the sync", async () => {
+    addPage(1)
+    addPage(2)
+    const workspace = await setUp("sp-draft-late", onlyPages)
+    await workspace.sync()
+    const before = workspace.paths()
+
+    addPage(1, { title: "New title", level: "draft" })
+    addPage(2, {
+      changed: "2026-11-08T08:00:00Z",
+      ownLevel: "draft",
+      webparts: [textPart("<p>Not ready</p>")],
+    })
+    await workspace.sync()
+    expect(workspace.paths()).toEqual(before)
+    expect(workspace.text(pagePath(2))).toContain("Text 2")
+
+    addPage(1, { title: "New title" })
+    addPage(2, { webparts: [textPart("<p>Ready</p>")] })
+    await workspace.sync()
+    expect(workspace.paths()).toEqual([pagePath(1, "new-title"), pagePath(2)])
+    expect(workspace.text(pagePath(2))).toContain("Ready")
+  })
+
+  describe("images of a page", () => {
+    const image = (n: number) => `44444444-2222-4333-8444-00000000000${n}`
+    const imagePath = (n: number) =>
+      `${PAGES}page-1--${pageId(1)}/assets/${image(n)}--flow.png`
+    const images = (path: string) => path.includes("/assets/")
+
+    it("copies only an image file of the Site Assets or of a selected library", async () => {
+      const secret = { folder: "Restricted", drive: "b!AcmeRestrictedLibrary0" }
+      fake.state.images.set(image(1), { bytes: png(), ...secret })
+      fake.state.images.set(image(2), {
+        bytes: png(),
+        folder: "Shared%20Documents",
+        drive: LIBRARY,
+      })
+      fake.state.images.set(image(3), {
+        bytes: Buffer.from("PK a document"),
+      })
+      fake.state.images.set(image(4), {
+        bytes: png(),
+        mimeType: "application/pdf",
+      })
+      addPage(1, { webparts: [1, 2, 3, 4].map((n) => imagePart(image(n))) })
+      const workspace = await setUp("sp-images", both)
+      await workspace.sync()
+      expect(workspace.paths().filter(images)).toEqual([imagePath(2)])
+      expect(requests(/items\/01IMAGE00001\/content/)).toEqual([])
+
+      const pages = await setUp("sp-images-pages", onlyPages)
+      await pages.sync()
+      expect(pages.paths().filter(images)).toEqual([])
+    })
+
+    it("comes to the last image of a page when the first ones fill a sync", async () => {
+      for (const n of [1, 2, 3])
+        fake.state.images.set(image(n), { bytes: png(24 * 1024 * 1024 + n) })
+      addPage(1, { webparts: [1, 2, 3].map((n) => imagePart(image(n))) })
+      const workspace = await setUp("sp-images-large", onlyPages)
+      await workspace.sync()
+      expect(workspace.paths().filter(images)).toHaveLength(2)
+      await workspace.sync()
+      expect(workspace.paths().filter(images)).toHaveLength(3)
+    })
+
+    it("does not wait for an image longer than the time of a page", async () => {
+      fake.state.images.set(image(1), { bytes: png() })
+      addPage(1, { webparts: [imagePart(image(1))] })
+      fake.state.failures = [
+        { match: /driveItem/, status: 429, retryAfter: "200" },
+      ]
+      const workspace = await setUp("sp-images-wait", onlyPages)
+      await workspace.sync()
+      expect(workspace.text(pagePath(1))).toContain("_Image not copied")
+
+      fake.state.failures = []
+      await workspace.sync()
+      expect(workspace.paths()).toContain(imagePath(1))
+    })
+  })
+
+  it("keeps an unchanged file in a folder with the name Assets", async () => {
+    fake.state.files.set("01ASSETS0001", { name: "Assets", isFolder: true })
+    addFile(1, { parent: "01ASSETS0001" })
+    addFile(2)
+    const workspace = await setUp("sp-assets-folder", onlyDocuments)
+    await workspace.sync()
+    const before = workspace.paths()
+    expect(before).toContain(docPath(1, "assets/file-1"))
+
+    addFile(2, { bytes: Buffer.from("Changed") })
+    fake.state.changed.add(fileId(2))
+    await workspace.sync()
+    expect(downloads()).toHaveLength(1)
+    expect(workspace.paths()).toEqual(before)
+  })
+
+  it("writes new addresses when the selected folder has a new name", async () => {
+    const folder = { id: "01SPECS00001", name: "Specs" }
+    fake.state.files.set(folder.id, { name: "Specs", isFolder: true })
+    addFile(1, { name: "Plan.docx", parent: folder.id })
+    fake.state.files.set("01OTHER00001", { name: "Other", isFolder: true })
+    const scope = {
+      sites: [
+        {
+          ...handbook,
+          pages: false,
+          libraries: [{ ...documents, folder }],
+        },
+      ],
+    }
+    fake.state.files.set(fileId(1), {
+      name: "Plan.docx",
+      parent: folder.id,
+      bytes: fixture("sample.docx"),
+    })
+    const workspace = await setUp("sp-folder-name", scope)
+    await workspace.sync()
+    const [path = ""] = workspace.paths()
+    expect(workspace.text(path)).toContain("/Specs/Plan.docx")
+
+    fake.state.files.set(folder.id, { name: "Designs", isFolder: true })
+    fake.state.changed.add(folder.id)
+    await workspace.sync()
+    expect(workspace.paths()).toEqual([path])
+    expect(workspace.text(path)).toContain("/Designs/Plan.docx")
+
+    // The delta gives the folder again, but its name is the same.
+    await workspace.sync()
+    expect(downloads()).toEqual([])
+  })
+
+  it("writes a new file that it cannot read with its link, and tries again", async () => {
+    addFile(1)
+    addFile(2)
+    fake.state.failures = [{ match: /FILE000001\/content/, status: 403 }]
+    const workspace = await setUp("sp-refused-file", onlyDocuments)
+    await workspace.sync()
+    expect(workspace.text(docPath(1))).toContain("The next sync tries again")
+    expect(workspace.text(docPath(1))).toContain("url: https://acme")
+    expect(workspace.text(docPath(2))).toContain("Text 2")
+
+    fake.state.failures = []
+    await workspace.sync()
+    expect(workspace.text(docPath(1))).toContain("Text 1")
+  })
+
+  it("reads the list of libraries of a site one time", async () => {
+    const policies = { id: "b!AcmeHandbookPoliciesLibrary", name: "Policies" }
+    fake.state.libraries.push(policies)
+    const workspace = await setUp("sp-two-libraries", {
+      sites: [{ ...handbook, pages: false, libraries: [documents, policies] }],
+    })
+    await workspace.sync()
+    expect(requests(/drives$/)).toHaveLength(1)
+  })
+
   it("accepts an empty site", async () => {
     const workspace = await setUp("sp-empty", both)
     await workspace.sync()
@@ -401,17 +561,23 @@ describe("SharePoint source adapter (Postgres + msw)", () => {
     expect(workspace.paths()).toEqual(before)
   })
 
-  it("syncs the documents when SharePoint refuses the pages", async () => {
-    addPage(1)
-    addFile(1)
-    fake.state.failures = [{ match: /pages/, status: 403 }]
-    const workspace = await setUp("sp-no-pages", both)
-    await syncUntilLost(workspace.sync)
-    expect(workspace.paths()).toEqual([docPath(1)])
-    expect(await workspace.status()).toMatchObject({
-      detail: expect.stringContaining("read the pages of the site Handbook"),
-    })
-  })
+  it.each([
+    ["the list of the pages", "sp-no-pages", /pages/],
+    ["each page", "sp-no-page", /pages\/5/],
+  ])(
+    "syncs the documents when SharePoint refuses %s",
+    async (_name, slug, match) => {
+      addPage(1)
+      addFile(1)
+      fake.state.failures = [{ match, status: 403 }]
+      const workspace = await setUp(slug, both)
+      await syncUntilLost(workspace.sync)
+      expect(workspace.paths()).toEqual([docPath(1)])
+      expect(await workspace.status()).toMatchObject({
+        detail: expect.stringContaining("read the pages of the site Handbook"),
+      })
+    },
+  )
 
   it("refuses a library that is not a library of its site", async () => {
     addFile(1)
@@ -430,26 +596,32 @@ describe("SharePoint source adapter (Postgres + msw)", () => {
     expect(requests(/drives\/b!/)).toEqual([])
   })
 
-  it("deletes nothing after a list that did not come to its end", async () => {
-    fake.state.pageSize = 2
-    for (const n of [1, 2, 3, 4, 5]) addFile(n)
-    addPage(1)
-    addPage(2)
-    const workspace = await setUp("sp-cut-list", both)
-    await workspace.sync()
-    const before = workspace.paths()
+  it.each([
+    ["fails", "sp-cut-list", 500],
+    ["is refused", "sp-cut-refused", 403],
+  ])(
+    "deletes nothing when the next page of a list %s",
+    async (_name, slug, status) => {
+      fake.state.pageSize = 2
+      for (const n of [1, 2, 3, 4, 5]) addFile(n)
+      addPage(1)
+      addPage(2)
+      const workspace = await setUp(slug, both)
+      await workspace.sync()
+      const before = workspace.paths()
 
-    // The first page of the delta comes, and the next one fails.
-    fake.state.isDeltaExpired = true
-    fake.state.pages.delete(pageId(2))
-    fake.state.failures = [{ match: /delta/, status: 500, after: 2 }]
-    await workspace.sync()
-    expect(workspace.paths()).toEqual(before)
+      // The first page of the delta comes, and the next one fails.
+      fake.state.isDeltaExpired = true
+      fake.state.pages.delete(pageId(2))
+      fake.state.failures = [{ match: /delta/, status, after: 2 }]
+      await workspace.sync()
+      expect(workspace.paths()).toEqual(before)
 
-    fake.state.failures = []
-    await workspace.sync()
-    expect(workspace.paths()).toHaveLength(before.length - 1)
-  })
+      fake.state.failures = []
+      await workspace.sync()
+      expect(workspace.paths()).toHaveLength(before.length - 1)
+    },
+  )
 
   it("keeps what it read before a rate limit, and continues in the next sync", async () => {
     for (let n = 1; n <= 30; n += 1) addFile(n)

@@ -61,17 +61,24 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  * (https://learn.microsoft.com/en-us/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online).
  * The answer is good, or a redirect that the caller must check.
  */
-async function request(graph: MicrosoftGraph, url: string): Promise<Response> {
+async function request(
+  graph: MicrosoftGraph,
+  url: string,
+  deadlineAt = Number.POSITIVE_INFINITY,
+): Promise<Response> {
   assertNotInOrgDbContext()
   if (!isGraphUrl(url))
     throw new Error("The URL is not a URL of Microsoft Graph")
+  /** Refuses a wait after the deadline. */
+  const waitFor = async (ms: number) => {
+    if (Date.now() + ms >= deadlineAt)
+      throw new Error("The deadline of the Microsoft Graph request is over")
+    await sleep(ms)
+  }
   const maxRetries = graph.isInteractive ? 1 : 5
   for (let attempt = 0; ; attempt += 1) {
     const pause = graph.pausedUntil - Date.now()
-    if (pause > 0) {
-      if (graph.isInteractive) throw new MicrosoftGraphError(429)
-      await sleep(pause)
-    }
+    if (pause > 0) await waitFor(pause)
     const response = await graph
       .withToken(async (token) => {
         const answer = await fetch(url, {
@@ -83,7 +90,9 @@ async function request(graph: MicrosoftGraph, url: string): Promise<Response> {
           },
           // A redirect must not take the token to another host.
           redirect: "manual",
-          signal: AbortSignal.timeout(60_000),
+          signal: AbortSignal.timeout(
+            Math.max(1, Math.min(60_000, deadlineAt - Date.now())),
+          ),
         })
         if (answer.status === 401) throw new MicrosoftUnauthorizedError()
         return answer
@@ -104,7 +113,7 @@ async function request(graph: MicrosoftGraph, url: string): Promise<Response> {
     // The other requests of this sync wait too.
     if (wait && !graph.isInteractive)
       graph.pausedUntil = Math.max(graph.pausedUntil, Date.now() + wait)
-    else await sleep(graph.isInteractive ? Math.min(delay, 2_000) : delay)
+    else await waitFor(graph.isInteractive ? Math.min(delay, 2_000) : delay)
   }
 }
 
@@ -130,13 +139,14 @@ export async function readGraph<T>(
   graph: MicrosoftGraph,
   schema: z.ZodType<T>,
   url: string,
+  deadlineAt?: number,
 ): Promise<T> {
-  const response = await request(graph, url)
+  const response = await request(graph, url, deadlineAt)
   if (!response.ok) throw new MicrosoftGraphError(response.status)
   return schema.parse(await readBoundedJson(response, JSON_MAX_BYTES))
 }
 
-/** A list has more pages than ctxpipe reads. */
+/** A list has more data than ctxpipe holds. */
 export class GraphListTooLongError extends Error {
   constructor() {
     super("A list of Microsoft Graph is too long")
@@ -145,8 +155,9 @@ export class GraphListTooLongError extends Error {
 }
 
 /**
- * Each page of a list, from its first URL. A list that repeats a page, or that
- * has no end, throws: a caller must not take a part of it for all of it.
+ * Each page of a list, from its first URL. A list that does not come to its
+ * end throws: a caller must not take a part of it for all of it. The limits are
+ * for the memory of the worker and for a list with no end.
  */
 export async function* graphPages<
   T extends { "@odata.nextLink"?: string | undefined },
@@ -154,14 +165,26 @@ export async function* graphPages<
   graph: MicrosoftGraph,
   schema: z.ZodType<T>,
   first: string,
-  maxPages: number,
 ): AsyncGenerator<T> {
   const seen = new Set<string>()
+  const deadlineAt = Date.now() + 60 * 60 * 1000
+  let bytes = 0
   for (let url: string | undefined = first; url;) {
     if (seen.has(url)) throw new Error("Microsoft Graph repeated a list page")
-    if (seen.size >= maxPages) throw new GraphListTooLongError()
     seen.add(url)
-    const page: T = await readGraph(graph, schema, url)
+    const page: T = await readGraph(graph, schema, url).catch(
+      (error: unknown) => {
+        // The start of the list was open, so this is not a lost access.
+        throw seen.size > 1 &&
+          error instanceof MicrosoftGraphError &&
+          error.isNoAccess
+          ? new Error("A list of Microsoft Graph did not come to its end")
+          : error
+      },
+    )
+    bytes += JSON.stringify(page).length
+    if (bytes > 128 * 1024 * 1024 || Date.now() > deadlineAt)
+      throw new GraphListTooLongError()
     yield page
     url = page["@odata.nextLink"]
   }
@@ -191,9 +214,10 @@ export async function downloadGraphFile(
   graph: MicrosoftGraph,
   segments: readonly string[],
   maxBytes: number,
+  deadlineAt = Number.POSITIVE_INFINITY,
 ): Promise<Buffer> {
   for (let attempt = 0; ; attempt += 1) {
-    const answer = await request(graph, graphUrl(segments))
+    const answer = await request(graph, graphUrl(segments), deadlineAt)
     if (answer.ok) return readBoundedBytes(answer, maxBytes)
     void answer.body?.cancel().catch(() => {})
     const location = answer.headers.get("location")
@@ -203,7 +227,9 @@ export async function downloadGraphFile(
     try {
       const file = await fetch(location, {
         redirect: "manual",
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.timeout(
+          Math.max(1, Math.min(120_000, deadlineAt - Date.now())),
+        ),
       })
       if (file.ok) return await readBoundedBytes(file, maxBytes)
       void file.body?.cancel().catch(() => {})
@@ -213,7 +239,8 @@ export async function downloadGraphFile(
       // The error of `fetch` can hold the URL.
     }
     // The URL can end before its use, so each try asks for a new one.
-    if (attempt >= 2) throw new MicrosoftGraphError(status)
+    if (attempt >= 2 || Date.now() >= deadlineAt)
+      throw new MicrosoftGraphError(status)
     await sleep(2 ** attempt * 1000)
   }
 }

@@ -117,6 +117,31 @@ See [the rules](https://acme.sharepoint.com/sites/handbook/SitePages/Rules.aspx)
     expect(content([])).toContain("_Image not copied: The on-call flow_")
   })
 
+  it("copies an image in a text, and shows no other image", () => {
+    const [, collection, web] = HANDBOOK.split(",")
+    const inText = (webid: string | undefined) =>
+      textPart(
+        `<p>Before</p><div class="imagePlugin" data-imageurl="/sites/handbook/SiteAssets/Flow.png" data-captiontext="The flow" data-siteid="{${collection}}" data-webid="${webid}" data-listid="22222222-2222-4333-8444-00000000000A" data-uniqueid="${IMAGE.toUpperCase()}"></div><div>After</div><p><img src="https://example.com/a.png" alt="Other"></p>`,
+      )
+    const one = page([inText(web)])
+    const [image, ...others] = sharePointPageImages(one, HANDBOOK)
+    expect(others).toEqual([])
+    expect(image?.path).toBe(`assets/${IMAGE}--flow.png`)
+    expect(
+      sharePointPageFile({
+        site,
+        page: one,
+        copied: new Set([image?.path ?? ""]),
+      }).content,
+    ).toContain(
+      `Before\n\n![The flow](assets/${IMAGE}--flow.png)\n\nAfter\n\n_Image not copied: Other_`,
+    )
+    expect(sharePointPageImages(page([inText(collection)]), HANDBOOK)).toEqual(
+      [],
+    )
+    expect(pageText(inText(web))).toContain("_Image not copied: The flow_")
+  })
+
   it("does not ask for an image of another site", () => {
     const other = imagePart(IMAGE, {
       siteid: "99999999-2222-4333-8444-00000000000a",

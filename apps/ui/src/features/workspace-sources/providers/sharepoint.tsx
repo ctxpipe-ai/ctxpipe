@@ -301,39 +301,60 @@ function LibraryRow(props: {
     ...found,
   ]
   return (
-    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <Checkbox
-        className="min-w-0"
-        aria-label={`${name} of ${props.siteName}`}
-        isSelected={library !== undefined}
-        onChange={(selected) => onChange(selected ? fallback : null)}
-      >
-        <span className="min-w-0 truncate">{name}</span>
-      </Checkbox>
-      {library && folders.length ? (
-        <Select
-          className="shrink-0 pl-6.5 sm:w-48 sm:pl-0"
-          aria-label={`Folder of ${name}`}
-          selectedKey={folder?.id ?? WHOLE_LIBRARY}
-          onSelectionChange={(key) => {
-            const next = folders.find(({ id }) => id === key)
-            onChange({
-              id: library.id,
-              name: library.name,
-              ...(next && {
-                folder: { id: next.id, name: shortName(next.name) },
-              }),
-            })
-          }}
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <Checkbox
+          className="min-w-0"
+          aria-label={`${name} of ${props.siteName}`}
+          isSelected={library !== undefined}
+          onChange={(selected) => onChange(selected ? fallback : null)}
         >
-          {[{ id: WHOLE_LIBRARY, name: "All folders" }, ...folders].map(
-            (item) => (
-              <SelectItem key={item.id} id={item.id}>
-                {item.name}
-              </SelectItem>
-            ),
-          )}
-        </Select>
+          <span className="min-w-0 truncate">{name}</span>
+        </Checkbox>
+        {library && !foldersQuery.isError ? (
+          <Select
+            className="shrink-0 pl-6.5 sm:w-48 sm:pl-0"
+            aria-label={`Folder of ${name}`}
+            isDisabled={foldersQuery.isPending}
+            selectedKey={folder?.id ?? WHOLE_LIBRARY}
+            onSelectionChange={(key) => {
+              const next = folders.find(({ id }) => id === key)
+              onChange({
+                id: library.id,
+                name: library.name,
+                ...(next && {
+                  folder: { id: next.id, name: shortName(next.name) },
+                }),
+              })
+            }}
+          >
+            {[{ id: WHOLE_LIBRARY, name: "All folders" }, ...folders].map(
+              (item) => (
+                <SelectItem key={item.id} id={item.id}>
+                  {item.name}
+                </SelectItem>
+              ),
+            )}
+          </Select>
+        ) : null}
+      </div>
+      {library && foldersQuery.isError ? (
+        <div className="type-meta flex items-center justify-between gap-4 pl-6.5 text-muted-foreground">
+          <span>
+            Could not load the folders.{" "}
+            {folder ? `Only ${folder.name} is` : "All folders are"} selected.
+          </span>
+          <Button
+            variant="quiet"
+            size="sm"
+            className="shrink-0"
+            aria-label={`Load the folders of ${name} again`}
+            isPending={foldersQuery.isFetching}
+            onPress={() => void foldersQuery.refetch()}
+          >
+            Try again
+          </Button>
+        </div>
       ) : null}
     </div>
   )

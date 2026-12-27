@@ -94,9 +94,11 @@ export const SelectFolder = meta.story({
       await canvas.findByRole("checkbox", { name: "Pages of Handbook" }),
     )
     await canvas.findByRole("checkbox", { name: "Policies of Handbook" })
-    await userEvent.click(
-      await canvas.findByRole("button", { name: /Folder of Documents/ }),
-    )
+    const folder = await canvas.findByRole("button", {
+      name: /Folder of Documents/,
+    })
+    await waitFor(() => expect(folder).toBeEnabled())
+    await userEvent.click(folder)
     await userEvent.click(await canvas.findByRole("option", { name: "Specs" }))
     // The saved names stay: a new one would move the files.
     await waitFor(() =>
@@ -110,6 +112,39 @@ export const SelectFolder = meta.story({
         ],
       }),
     )
+  },
+})
+
+/**
+ * SharePoint scope editor of a saved source when the folders of its document
+ * library do not load: it says that all folders are selected, and the user can
+ * try again.
+ */
+export const FoldersNotLoaded = meta.story({
+  args: { initialScope: savedScope },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.get(
+        sharePointPath("/folders"),
+        () =>
+          HttpResponse.json(
+            { error: "SharePoint did not answer. Try again." },
+            { status: 400 },
+          ),
+        { once: true },
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body)
+    await waitFor(() =>
+      expect(canvas.getByText(/All folders are selected/)).toBeVisible(),
+    )
+    await expect(
+      canvas.getByRole("button", {
+        name: "Load the folders of Documents again",
+      }),
+    ).toBeEnabled()
   },
 })
 

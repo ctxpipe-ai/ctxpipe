@@ -1,11 +1,16 @@
 import { posix } from "node:path"
 
-import slugify from "@sindresorhus/slugify"
 import { NodeHtmlMarkdown } from "node-html-markdown"
-import { stringify } from "yaml"
 
 import { sanitizeConnectorAssetName } from "../connectors/assets.js"
 import { safeHref, withoutEmailAddresses } from "../connectors/customer-text.js"
+import {
+  cutMirrorText,
+  imageNotCopied as notCopied,
+  mirrorFrontMatter as frontMatter,
+  mirrorSlug as slug,
+  withoutPrivateUrls as withoutUrls,
+} from "../connectors/mirror-text.js"
 import type { GitFileChange } from "../git/file-change.js"
 import type {
   AzureDevOpsComment,
@@ -13,12 +18,6 @@ import type {
   AzureDevOpsWikiPage,
   AzureDevOpsWorkItem,
 } from "./client.js"
-
-/** The most text of one file. It is about 200 pages. */
-const TEXT_MAX_CHARS = 500_000
-
-const slug = (text: string, fallback: string) =>
-  slugify(text, { lowercase: true }).slice(0, 60).replace(/-+$/, "") || fallback
 
 /**
  * The folder of one project. The name comes from the source file, so a new
@@ -44,19 +43,6 @@ const label = (text: string) => oneLine(text).replace(/[\\[\]]/g, "\\$&")
 
 const workItemUrl = (organization: string, id: number | string) =>
   `https://dev.azure.com/${organization}/_workitems/edit/${id}`
-
-const frontMatter = (metadata: Record<string, unknown>) =>
-  `---\n${stringify(
-    Object.fromEntries(
-      Object.entries(metadata).filter(([, value]) => value || value === 0),
-    ),
-  ).trimEnd()}\n---`
-
-function cut(text: string, url: string): string {
-  if (text.length <= TEXT_MAX_CHARS) return text
-  const end = text.lastIndexOf("\n", TEXT_MAX_CHARS)
-  return `${text.slice(0, end > 0 ? end : TEXT_MAX_CHARS)}\n\n_The text is cut here, because it is very long. See all of it in Azure DevOps: ${url}_`
-}
 
 /** Rich text of a work item as Markdown. Each image stays as an image link. */
 const htmlToMarkdown = (html: string) =>
@@ -85,26 +71,17 @@ const htmlToMarkdown = (html: string) =>
     },
   )
 
-const notCopied = (alt: string) =>
-  `_Image not copied${alt.trim() ? `: ${alt.trim()}` : ""}_`
-
 /**
  * A text without the URLs that open something for each reader: a URL that
- * `safeHref` refuses as a link, and the download URL of an attachment. A URL
- * can hold brackets and quotes, so only the marks at its end are not part of
- * it.
+ * `safeHref` refuses as a link, and the download URL of an attachment.
  */
 const withoutPrivateUrls = (text: string) =>
-  text.replace(/https?:\/\/[^\s<>"]+/gi, (url) => {
-    // Markdown writes `_` as `\_`, and HTML writes `&` as `&amp;`.
-    const plain = url.replaceAll("\\", "").replaceAll("&amp;", "&")
-    const isPrivate =
-      attachmentIdOf(plain) ||
-      !safeHref(plain.replace(/^http:/i, "https:"), "credential-links")
-    if (!isPrivate) return url
-    const marks = /(?<![)\].,;:!?*_`'~])[)\].,;:!?*_`'~]+$/.exec(url)?.[0] ?? ""
-    return `[private link omitted]${marks}`
-  })
+  withoutUrls(
+    text,
+    (url) =>
+      Boolean(attachmentIdOf(url)) ||
+      !safeHref(url.replace(/^http:/i, "https:"), "credential-links"),
+  )
 
 /**
  * The parts of the Markdown of Azure DevOps that mean nothing outside it:
@@ -327,7 +304,7 @@ export function workItemFile(input: {
   ]
   return {
     path: `${input.root}${item.id}.md`,
-    content: `${frontMatter(metadata)}\n\n${cut(sections.join("\n\n"), url)}\n`,
+    content: `${frontMatter(metadata)}\n\n${cutMirrorText(sections.join("\n\n"), { product: "Azure DevOps", url })}\n`,
   }
 }
 
@@ -419,7 +396,7 @@ export function wikiFiles(input: {
           url,
           title,
           wiki: oneLine(wiki.name),
-        })}\n\n# ${title}\n\n${cut(body, url) || "_This page has no text._"}\n`,
+        })}\n\n# ${title}\n\n${cutMirrorText(body, { product: "Azure DevOps", url }) || "_This page has no text._"}\n`,
       }
     },
   }
