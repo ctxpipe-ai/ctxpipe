@@ -45,6 +45,7 @@ import {
 } from "./contract.js"
 import {
   IndexRunFailedError,
+  logRunsCutOff,
   presignRunUrls,
   runIndexSandbox,
 } from "./indexRun.js"
@@ -115,6 +116,7 @@ type TaskState =
   | "noCapacity"
   | "failedToStart"
   | "nearMiss"
+  | "longReason"
 type Task = { state: TaskState }
 let describeAnswers: Record<TaskState, Recorded>
 let runTaskAnswer: Recorded
@@ -337,11 +339,19 @@ beforeAll(async () => {
       ),
     ) as Recorded,
     // Made by hand: the recorded task that did not start, with a reason
-    // that is not about capacity.
+    // that is not about capacity. A failed pull names the image (here of a
+    // made-up account) and the task definition.
     failedToStart: JSON.parse(
       JSON.stringify(noCapacity).replace(
         /"stoppedReason":"[^"]*"/,
-        '"stoppedReason":"CannotPullContainerError: pull image manifest has been retried 1 time(s)"',
+        `"stoppedReason":"CannotPullContainerError: pull image manifest has been retried 1 time(s): failed to resolve ref 111122223333.dkr.ecr.us-west-2.amazonaws.com/ctxpipe/codesearch@sha256:${"a".repeat(64)}: not found (arn:aws:ecs:us-west-2:111122223333:task-definition/index-run:3)"`,
+      ),
+    ) as Recorded,
+    // Made by hand: a reason that is longer than the log takes.
+    longReason: JSON.parse(
+      JSON.stringify(noCapacity).replace(
+        /"stoppedReason":"[^"]*"/,
+        `"stoppedReason":"ResourceInitializationError: ${"x".repeat(2_000)}"`,
       ),
     ) as Recorded,
   }
@@ -829,6 +839,45 @@ describe("runIndexSandbox", () => {
     expect(await s3Server.keys()).toEqual([])
   })
 
+  it("logs each run in flight when codesearch stops, and no run that ended", async () => {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    runner = async (configUrl, runTask) => {
+      runTask.state = "running"
+      await held
+      await honestRunner(configUrl, runTask)
+    }
+    const result = run()
+    try {
+      await vi.waitFor(() =>
+        expect(events.map((event) => event["step"])).toContain(
+          "codesearch.index.sandbox.started",
+        ),
+      )
+      const { runId } = events.find(
+        (event) => event["step"] === "codesearch.index.sandbox.started",
+      )!
+      logRunsCutOff()
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          step: "codesearch.index.sandbox.cut_off",
+          runId,
+          attempt: 1,
+        }),
+      )
+    } finally {
+      // The run ends also when an expect failed: no task of it is left.
+      release()
+    }
+    expect((await result).status).toBe("done")
+    events.length = 0
+    logRunsCutOff()
+    expect(events).toEqual([])
+  })
+
   describe("a task that did not start because no instance could launch", () => {
     /** The runner of each attempt: the first `failures` find no instance. */
     function noCapacityFirst(failures: number) {
@@ -903,27 +952,37 @@ describe("runIndexSandbox", () => {
       expect(await s3Server.keys()).toEqual([])
     })
 
-    it("ends with no new task when less than a cold start would be left after the wait", async () => {
-      // Only Date is fake: the first attempt takes 61 s of a 6-minute run.
-      vi.useFakeTimers({ toFake: ["Date"] })
-      try {
-        runner = async (_configUrl, runTask) => {
-          vi.setSystemTime(Date.now() + 61_000)
-          runTask.state = "noCapacity"
+    it.each([
+      // 61 s of a 7-minute run leave 359 s, less than the 390 s bound.
+      [7 * 60_000, 1],
+      // 61 s of an 8-minute run leave 419 s: one more attempt, which runs.
+      [8 * 60_000, 2],
+    ])(
+      "starts a new attempt only when a cold start, the runner's work and its 60 s margin are left after the wait (run of %i ms)",
+      async (runMs, attempts) => {
+        // Only Date is fake: the first attempt takes 61 s.
+        vi.useFakeTimers({ toFake: ["Date"] })
+        try {
+          let tries = 0
+          runner = async (configUrl, runTask) => {
+            tries += 1
+            if (tries > 1) return honestRunner(configUrl, runTask)
+            vi.setSystemTime(Date.now() + 61_000)
+            runTask.state = "noCapacity"
+          }
+          const result = await run({ runMs })
+          expect(result.status).toBe(attempts === 1 ? "no_capacity" : "done")
+          expect(runTaskBodies).toHaveLength(attempts)
+        } finally {
+          vi.useRealTimers()
         }
-        const result = await run({ runMs: 6 * 60_000 })
-        expect(result.status).toBe("no_capacity")
-        expect(runTaskBodies).toHaveLength(1)
-        expect(await s3Server.keys()).toEqual([])
-      } finally {
-        vi.useRealTimers()
-      }
-    })
+      },
+    )
 
     it("starts no new attempt when the wait woke so late that less than a cold start is left", async () => {
       // Only Date is fake. The wait (its own length, 4_321 ms) wakes 100 s
-      // late: 6.5 minutes of the run, less the wait and the delay, leave
-      // less than 5 minutes for the second attempt.
+      // late: 8 minutes of the run, less the wait and the delay, leave less
+      // than the 390 s that a second attempt needs.
       vi.useFakeTimers({ toFake: ["Date"] })
       const realSetTimeout = globalThis.setTimeout
       const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
@@ -937,7 +996,7 @@ describe("runIndexSandbox", () => {
       }) as typeof setTimeout)
       try {
         noCapacityFirst(Number.POSITIVE_INFINITY)
-        const result = await run({ runMs: 390_000, capacityWaitMs: 4_321 })
+        const result = await run({ runMs: 8 * 60_000, capacityWaitMs: 4_321 })
         expect(result.status).toBe("no_capacity")
         expect(runTaskBodies).toHaveLength(1)
         // No second attempt: no span, no upload.
@@ -976,9 +1035,49 @@ describe("runIndexSandbox", () => {
         expect(status).toBe(
           "The index run stopped with no exit code: TaskFailedToStart",
         )
+        expect(events).toContainEqual(
+          expect.objectContaining({
+            level: "warn",
+            step: "codesearch.index.sandbox.start_failed",
+            attempt: 1,
+            stopCode: "TaskFailedToStart",
+          }),
+        )
         expect(await s3Server.keys()).toEqual([])
       },
     )
+
+    it("logs the reason of a task that did not start with no image, no ARN and no account", async () => {
+      runner = async (_configUrl, runTask) => {
+        runTask.state = "failedToStart"
+      }
+      await expect(run({ runMs: 10 * 60_000 })).rejects.toThrow(
+        IndexRunFailedError,
+      )
+      const warn = events.find(
+        (event) => event["step"] === "codesearch.index.sandbox.start_failed",
+      )
+      expect(warn?.["stoppedReason"]).toBe(
+        "CannotPullContainerError: pull image manifest has been retried 1 time(s): failed to resolve ref <image> not found (<arn>)",
+      )
+      expect(JSON.stringify(events)).not.toMatch(
+        /111122223333|dkr\.ecr|sha256|arn:aws/,
+      )
+    })
+
+    it("logs at most 300 characters of the reason of a task that did not start", async () => {
+      runner = async (_configUrl, runTask) => {
+        runTask.state = "longReason"
+      }
+      await expect(run({ runMs: 10 * 60_000 })).rejects.toThrow(
+        IndexRunFailedError,
+      )
+      const reason = events.find(
+        (event) => event["step"] === "codesearch.index.sandbox.start_failed",
+      )?.["stoppedReason"]
+      expect(reason).toMatch(/^ResourceInitializationError: x+$/)
+      expect(String(reason)).toHaveLength(300)
+    })
 
     it("raises the alarm, with no new run, when a task that did not start has a start marker", async () => {
       runner = async (configUrl, runTask) => {

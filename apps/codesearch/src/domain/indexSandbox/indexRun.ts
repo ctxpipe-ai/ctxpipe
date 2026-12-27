@@ -257,14 +257,31 @@ export async function runIndexSandbox(
 }
 
 /**
- * The latest time at which a later attempt may start its task: it needs the
- * time of a cold start before the deadline. Production, 21 Dec 2026
- * (codesearch.index.sandbox.report, startMs): the first cold start took
- * 216 s, and warm starts at most 111 s; the probe of ADR-081 measured 129 s
- * cold. 5 minutes leaves room above 216 s.
+ * The latest time at which a later attempt may start its task: before the
+ * deadline, it needs a cold start, the work of the runner, and the 60 s in
+ * which the runner starts no job (`runner.ts`). Production, 21 to 28 Dec 2026
+ * (156 reports of codesearch.index.sandbox.report): a cold start took up to
+ * 285 s (216 s at p95), and the runner up to 45 s (`totalMs`). 285 + 45 + 60
+ * is 390 s.
  */
 function latestRetryStart(deadline: Date | undefined): number {
-  return (deadline?.getTime() ?? 0) - 5 * 60_000
+  return (deadline?.getTime() ?? 0) - 390_000
+}
+
+/**
+ * The runs whose task this process started and that did not end: the run id
+ * and the attempt of each.
+ */
+const runsInFlight = new Map<string, number>()
+
+/**
+ * Logs each run in flight, when codesearch stops (SIGTERM). The broker does
+ * not stop their tasks: the runner ends its jobs before the deadline, and
+ * the URLs of the run end at the deadline.
+ */
+export function logRunsCutOff(): void {
+  for (const [runId, attempt] of runsInFlight)
+    log.warn({ step: "codesearch.index.sandbox.cut_off", runId, attempt })
 }
 
 /**
@@ -348,6 +365,7 @@ async function run(
     // The signatures and the config PUT take time too.
     if (late()) return { status: "no_capacity", runId }
     taskArn = await startTask(target, runId, urls.configGetUrl)
+    runsInFlight.set(runId, attempt)
     log.info({ step: "codesearch.index.sandbox.started", runId, attempt })
 
     let configDeleted = false
@@ -430,6 +448,14 @@ async function run(
       return { status: "timeout", runId }
     }
 
+    if (task.stopCode === "TaskFailedToStart")
+      log.warn({
+        step: "codesearch.index.sandbox.start_failed",
+        runId,
+        attempt,
+        stopCode: task.stopCode,
+        stoppedReason: redactedStopReason(task.stoppedReason),
+      })
     if (exitCode !== INDEX_SANDBOX_EXIT_CODE.ok)
       throw new IndexRunFailedError(
         exitCode === undefined
@@ -482,6 +508,7 @@ async function run(
     emitRunReport(report, endedAt.getTime(), taskStart, attempt)
     return { status: "done", runId, report, files }
   } finally {
+    runsInFlight.delete(runId)
     // An error of the broker while the task runs: the task must not run on.
     if (taskArn && !stopped)
       await stopTask(target, taskArn, pollMs, runId, "broker_error").catch(
@@ -519,6 +546,19 @@ async function run(
         }),
       )
   }
+}
+
+/**
+ * A stop reason for the log. A failed pull names the image of the account,
+ * so each image URI, ARN and account id goes, and at most 300 characters
+ * stay.
+ */
+function redactedStopReason(reason: string | undefined): string {
+  return (reason ?? "")
+    .replace(/arn:aws[\w-]*:[^\s"',;()]+/g, "<arn>")
+    .replace(/\b[\w.-]+\.[a-z]{2,}(?::\d+)?\/[^\s"',;()]+/gi, "<image>")
+    .replace(/\b\d{12}\b/g, "<account>")
+    .slice(0, 300)
 }
 
 async function putCheckoutTarball(
