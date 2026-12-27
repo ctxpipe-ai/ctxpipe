@@ -155,10 +155,9 @@ export async function resolveWorkspaceReadRevision(input: {
         : { token: undefined, tip: null }
     const tip = {
       sha: refresh ? resolved?.sha : workspace.desiredSha,
-      branch:
-        (refresh ? null : workspace.desiredDefaultBranch) ??
-        resolved?.branch ??
-        workspace.desiredDefaultBranch,
+      branch: refresh
+        ? (resolved?.branch ?? workspace.desiredDefaultBranch)
+        : (workspace.desiredDefaultBranch ?? resolved?.branch),
     }
     if (!tip.sha || !tip.branch) {
       if (

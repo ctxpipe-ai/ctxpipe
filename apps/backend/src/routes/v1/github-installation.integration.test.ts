@@ -433,21 +433,24 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
       // GitHub answers 404 for it.
       old: 999_999,
       status: 200,
+      keeps: false,
       after: [installationId],
     },
     {
-      name: "keeps a connection on its installation when the user chose another GitHub account",
+      name: "keeps a connection on its installation when the user chose another GitHub account, which gets its own connection",
       old: ownAppInstallationId,
       status: 200,
+      keeps: true,
       after: [ownAppInstallationId, installationId],
     },
     {
       name: "changes no connection when GitHub does not say if its installation exists",
       old: unclearInstallationId,
       status: 500,
+      keeps: true,
       after: [unclearInstallationId],
     },
-  ])("$name", async ({ old, status, after }) => {
+  ])("$name", async ({ old, status, keeps, after }) => {
     const appEnv = { ...env, GITHUB_PRIVATE_KEY: ownAppPrivateKey }
     await linkGithub(visibleToken)
     const connection = await upsertInstallation(seed.orgId, old, appEnv)
@@ -459,6 +462,10 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
 
     expect(res.status).toBe(status)
     expect((await attachedInstallationIds()).sort()).toEqual(after.sort())
+    const named = (await listGithubConnectionsForOrg(seed.orgId)).find(
+      (row) => row.id === connection.id,
+    )
+    expect(named?.installationId).toBe(keeps ? old : installationId)
   })
 
   it("keeps a connection with its own App on its installation, and says which account to select", async () => {

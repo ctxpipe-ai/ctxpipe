@@ -71,6 +71,8 @@ export async function attachGithubInstallation(input: {
     })
     if (!installation) return undefined
   } else {
+    // The connection of this installation, or a new one. The named connection
+    // (`kept`) does not change.
     installation = await upsertInstallation(orgId, installationId, env)
     installation =
       (await refreshGithubConnectionAccountSlug(orgId, installation.id, env)) ??
