@@ -36,6 +36,7 @@ const DISPLAY_NAME_KEYS: Record<ConnectionType, readonly string[]> = {
   plain: ["workspaceName"],
   "google-drive": ["accountName"],
   "azure-devops": ["accountName"],
+  sharepoint: ["accountName"],
 }
 
 /** Read only the non-secret name keys of a connection config. */

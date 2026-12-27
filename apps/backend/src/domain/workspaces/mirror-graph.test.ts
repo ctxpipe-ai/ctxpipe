@@ -23,6 +23,11 @@ import {
   plainArticleFile,
   plainThreadFile,
 } from "../../services/plain/converter.js"
+import type { SharePointItem } from "../../services/sharepoint/client.js"
+import {
+  sharePointDocumentFile,
+  sharePointPageFile,
+} from "../../services/sharepoint/converter.js"
 import {
   toSlackChannelIndexFile,
   toSlackThreadMarkdownFile,
@@ -698,5 +703,111 @@ describe("Azure DevOps mirror units", () => {
     expect(edges.filter((edge) => edge.from === from.path)).toEqual([
       { from: from.path, to: workItem(14).path },
     ])
+  })
+})
+
+describe("SharePoint mirror units", () => {
+  const site = {
+    id: "acme.sharepoint.com,11111111-2222-4333-8444-00000000000a,11111111-2222-4333-8444-00000000000b",
+    name: "Handbook",
+  }
+  const host = "https://acme.sharepoint.com"
+  const DOC = "33333333-2222-4333-8444-00000000000a"
+  const page = (name: string, html = "") =>
+    sharePointPageFile({
+      site,
+      copied: new Set(),
+      page: {
+        id: `55555555-2222-4333-8444-${name.length.toString().padStart(12, "0")}`,
+        name: `${name}.aspx`,
+        title: name,
+        webUrl: `${host}/sites/handbook/SitePages/${name}.aspx`,
+        createdDateTime: null,
+        lastModifiedDateTime: null,
+        lastModifiedBy: null,
+        publishingState: null,
+        description: null,
+        canvasLayout: {
+          verticalSection: { webparts: [{ innerHtml: html, data: null }] },
+        },
+      },
+    })
+  const document = (id: string, name: string, webUrl: string) =>
+    sharePointDocumentFile({
+      site,
+      library: { id: "b!AcmeHandbookDocumentsLibrary", name: "Documents" },
+      libraryUrl: `${host}/sites/handbook/Shared%20Documents`,
+      document: {
+        folders: ["Specs"],
+        path: `specs/plan--${id}.md`,
+        item: { id, name, size: 1, webUrl } as SharePointItem,
+      },
+      content: { text: "The plan." },
+    })
+  const plan = document(
+    "01PLAN",
+    "Plan.docx",
+    `${host}/sites/handbook/_layouts/15/Doc.aspx?sourcedoc=%7B${DOC}%7D&file=Plan.docx`,
+  )
+  const report = document(
+    "01REPORT",
+    "Report.pdf",
+    `${host}/sites/handbook/Shared%20Documents/Specs/Report.pdf`,
+  )
+
+  it("gives pages and documents kinds, and links them", () => {
+    const rules = page("Rules")
+    const home = page(
+      "Welcome",
+      '<a href="/sites/handbook/SitePages/rules.aspx?web=1">rules</a> <a href="/sites/handbook/Shared Documents/Specs/Plan.docx">plan</a>',
+    )
+    const { unit, edges } = hydrate([rules, home, plan])
+    expect(unit(rules.path)).toMatchObject({ kind: "Page", title: "Rules" })
+    expect(unit(plan.path)).toMatchObject({
+      kind: "Document",
+      title: "Plan.docx",
+    })
+    expect(edges).toContainEqual({ from: home.path, to: rules.path })
+    expect(edges).toContainEqual({ from: home.path, to: plan.path })
+  })
+
+  it.each([
+    [
+      "its id",
+      `${host}/:w:/r/sites/handbook/_layouts/15/Doc.aspx?sourcedoc=%7B${DOC.toUpperCase()}%7D`,
+      plan,
+    ],
+    [
+      "its folders",
+      `${host}/:b:/r/sites/handbook/Shared%20Documents/Specs/Report.pdf?web=1`,
+      report,
+    ],
+    [
+      "a library view",
+      `${host}/sites/handbook/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2Fhandbook%2FShared%20Documents%2FSpecs%2FReport.pdf&parent=x`,
+      report,
+    ],
+  ])("links a GitHub text that names a file by %s", (_, url, target) => {
+    const from = shopIssue({ title: "A change", body: `See ${url}` })
+    expect(hydrate([from, plan, report]).edges).toContainEqual({
+      from: from.path,
+      to: target.path,
+    })
+  })
+
+  it.each([
+    ["a sharing link", `${host}/:w:/s/handbook/EaBcDeF123?e=x`],
+    [
+      "another tenant",
+      "https://other.sharepoint.com/sites/handbook/Shared%20Documents/Specs/Report.pdf",
+    ],
+    ["the site only", `${host}/sites/handbook`],
+  ])("makes no link for %s", (_, url) => {
+    const from = shopIssue({ title: "A change", body: `See ${url}` })
+    expect(
+      hydrate([from, plan, report]).edges.filter(
+        (edge) => edge.from === from.path,
+      ),
+    ).toEqual([])
   })
 })

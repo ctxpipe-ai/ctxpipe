@@ -8,6 +8,7 @@ import { linearSourceAdapter } from "../../services/linear/source-adapter.js"
 import { notionSourceAdapter } from "../../services/notion/workspace-source-adapter.js"
 import { pagerdutySourceAdapter } from "../../services/pagerduty/workspace-source-adapter.js"
 import { plainSourceAdapter } from "../../services/plain/workspace-source-adapter.js"
+import { sharePointSourceAdapter } from "../../services/sharepoint/workspace-source-adapter.js"
 import { slackSourceAdapter } from "../../services/slack/source-adapter.js"
 import type { SourceProvider } from "./sources-file.js"
 
@@ -152,4 +153,5 @@ export const SOURCE_ADAPTERS: Partial<Record<SourceProvider, SourceAdapter>> = {
   buildkite: buildkiteSourceAdapter as SourceAdapter,
   "google-drive": googleDriveSourceAdapter as SourceAdapter,
   "azure-devops": azureDevOpsSourceAdapter as SourceAdapter,
+  sharepoint: sharePointSourceAdapter as SourceAdapter,
 }

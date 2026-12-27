@@ -1761,6 +1761,7 @@ describe("reference keys (CTX-1400)", () => {
   it.each([
     ["google-drive", "ADR-086"],
     ["azure-devops", "ADR-089"],
+    ["sharepoint", "ADR-090"],
   ])(
     "the first %s source writes the stored files again, so that a link of an old file gets its key (%s)",
     async (linked) => {

@@ -14,6 +14,7 @@ import { notionSourceScope } from "./providers/notion.js"
 import { pagerdutySourceScope } from "./providers/pagerduty.js"
 import { plainSourceScope } from "./providers/plain.js"
 import type { SourceScopeDefinition } from "./providers/scope.js"
+import { sharePointSourceScope } from "./providers/sharepoint.js"
 import { slackSourceScope } from "./providers/slack.js"
 
 /**
@@ -40,6 +41,7 @@ const PROVIDER_SCOPES = {
   plain: plainSourceScope,
   "google-drive": googleDriveSourceScope,
   "azure-devops": azureDevOpsSourceScope,
+  sharepoint: sharePointSourceScope,
   git: gitSourceScope,
 }
 

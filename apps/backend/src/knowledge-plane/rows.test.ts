@@ -622,6 +622,7 @@ describe("knowledgeRows", () => {
     ["google-drive/files/plan--1PlanDoc000001/index.md", "Plan.\n", "docs"],
     ["azure-devops/acme/shop--1/work-items/7.md", "Item.\n", "issue"],
     ["azure-devops/acme/shop--1/wiki/w--1/a--1/index.md", "Page.\n", "docs"],
+    ["sharepoint/sites/hr--1/documents/docs--1/a--01A.md", "Plan.\n", "docs"],
     ["github/issues/acme/app/7.md", "Issue.\n", "issue"],
     ["linear/issues/ENG-1.md", "Issue.\n", "issue"],
     ["plain/threads/t1.md", "Thread.\n", "issue"],

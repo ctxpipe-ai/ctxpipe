@@ -45,7 +45,9 @@ const LINEAR_KINDS: Record<string, string> = {
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
  * `plain/threads/labels/<id>/…`, `google-drive/files/<file>/index.md`,
  * `azure-devops/<organization>/<project>/work-items/<id>.md`,
- * `azure-devops/<organization>/<project>/wiki/<wiki>/<page>/…/index.md`.
+ * `azure-devops/<organization>/<project>/wiki/<wiki>/<page>/…/index.md`,
+ * `sharepoint/sites/<site>/pages/<page>/index.md`,
+ * `sharepoint/sites/<site>/documents/<library>/…/<name>--<id>.md`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -93,6 +95,14 @@ export function mirrorUnitKind(path: string): string | null {
       if (azureDevOpsWorkItemIdOfPath(path)) return "Issue"
       return parts[3] === "wiki" && parts.length >= 7 && file === "index.md"
         ? "Page"
+        : null
+    case "sharepoint":
+      if (parts[3] === "pages")
+        return parts.length === 6 && file === "index.md" ? "Page" : null
+      return parts[3] === "documents" &&
+        parts.length >= 6 &&
+        /--[A-Z0-9]+\.md$/.test(file ?? "")
+        ? "Document"
         : null
     default:
       return null
@@ -210,6 +220,38 @@ export function parseAzureDevOpsUrl(rawUrl: string): string | null {
 }
 
 /**
+ * The key of a SharePoint page or file from its URL, else null:
+ * `sharepoint:<host>:<id>` for an Office file that the URL names by its id, or
+ * `sharepoint:<host>/<path>`. A sharing link (`/:w:/s/…`) names nothing that a
+ * file knows, so it gives no key.
+ */
+export function parseSharePointUrl(rawUrl: string): string | null {
+  if (!URL.canParse(rawUrl.trim())) return null
+  const url = new URL(rawUrl.trim())
+  if (!/^[a-z0-9-]+\.sharepoint\.com$/.test(url.hostname)) return null
+  let path: string
+  try {
+    // A library view (`/Forms/AllItems.aspx`) names the file in `id`.
+    path = /\/forms\/[^/]+\.aspx$/i.test(url.pathname)
+      ? (url.searchParams.get("id") ?? "")
+      : decodeURIComponent(url.pathname)
+  } catch {
+    return null
+  }
+  path = path.toLowerCase().replace(/^\/:[a-z]:\/r(?=\/)/, "")
+  if (/\/_layouts\/15\/(?:doc|wopiframe)\d?\.aspx$/.test(path)) {
+    const id = /^\{?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\}?$/i.exec(
+      url.searchParams.get("sourcedoc") ?? "",
+    )?.[1]
+    return id ? `sharepoint:${url.hostname}:${id.toLowerCase()}` : null
+  }
+  return /^\/(?!:|_layouts\/).*[^/]\.[a-z0-9]{1,10}$/.test(path) &&
+    !path.includes("/_layouts/")
+    ? `sharepoint:${url.hostname}${path}`
+    : null
+}
+
+/**
  * The keys of the work items that a text names as `AB#123`, the form that
  * Azure Boards reads in GitHub
  * (https://learn.microsoft.com/en-us/azure/devops/boards/github/link-to-from-github).
@@ -245,6 +287,8 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
   if (drive) keys.push(drive)
   const azureDevOps = parseAzureDevOpsUrl(url)
   if (azureDevOps) keys.push(azureDevOps)
+  const sharePoint = parseSharePointUrl(url)
+  if (sharePoint) keys.push(sharePoint)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
   return keys
@@ -291,6 +335,9 @@ export function mirrorUnitKeys(
   if (typeof attributes.url === "string") {
     keys.push(...keysOfUrl(attributes.url))
   }
+  // An Office file has two URLs: one with its id, and one with its folders.
+  if (path.startsWith("sharepoint/") && typeof attributes.location === "string")
+    keys.push(...keysOfUrl(attributes.location))
   const identifier = linearIdentifierOf(attributes)
   if (identifier) keys.push(issueDedupKey(identifier))
   const linearId = path.startsWith("linear/")
