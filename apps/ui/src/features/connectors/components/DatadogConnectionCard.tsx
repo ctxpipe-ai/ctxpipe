@@ -1,25 +1,24 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { ConnectorUsedIn } from "@/features/workspace-sources/ConnectorUsedIn"
 import { useConnectorSync } from "@/features/workspace-sources/useConnectorSync"
 
-import { resolveConnectorHealth } from "../connectorHealth"
+import { deleteDatadogConnector } from "../queries/datadog-connector"
 import {
-  datadogConnectorKeys,
-  deleteDatadogConnector,
-  fetchDatadogConnectorStatus,
-} from "../queries/datadog-connector"
-import { orgConnectionsKeys } from "../queries/org-connections"
+  type OrgConnectionListItem,
+  orgConnectionsKeys,
+} from "../queries/org-connections"
 import { ConnectorListItem, connectorDash } from "./ConnectorListItem"
 import { DatadogMark } from "./DatadogMark"
 
 type DatadogConnectionCardProps = {
   orgSlug: string
-  connectionId: string
+  /** The row of the connections list. It has all that the card shows. */
+  connection: Pick<OrgConnectionListItem, "id" | "displayName" | "status">
   /** The catalog Fix marks the card for a moment. */
   marked?: boolean
   /** With `reconnect`, the setup of a working connection opens at the token. */
@@ -34,20 +33,13 @@ type DatadogConnectionCardProps = {
  */
 export function DatadogConnectionCard({
   orgSlug,
-  connectionId,
+  connection,
   marked,
   onOpenSetup,
 }: DatadogConnectionCardProps) {
   const queryClient = useQueryClient()
-  const {
-    data: status,
-    isPending,
-    isError,
-    refetch,
-  } = useQuery({
-    queryKey: datadogConnectorKeys.status(orgSlug, connectionId),
-    queryFn: () => fetchDatadogConnectorStatus(orgSlug, connectionId),
-  })
+  const connectionId = connection.id
+  const connected = connection.status === "connected"
   const removeMutation = useMutation({
     mutationFn: () => deleteDatadogConnector(orgSlug, connectionId),
     onSuccess: async () => {
@@ -59,14 +51,6 @@ export function DatadogConnectionCard({
     onError: (error: Error) => toast.error(error.message),
   })
   const sync = useConnectorSync({ orgSlug, connectionId, provider: "datadog" })
-  // A connection holds auth only (ADR-050): a saved token is connected.
-  const health = resolveConnectorHealth({
-    installationStatus: status?.status,
-    statusError: isError,
-    checking: isPending,
-    connected: status?.status === "installed",
-    draft: false,
-  })
 
   return (
     <ConnectorListItem
@@ -82,37 +66,17 @@ export function DatadogConnectionCard({
       sync={sync}
       name="Datadog"
       icon={<DatadogMark className="size-5 text-foreground" />}
-      health={health}
+      health={connected ? "connected" : "reconnect"}
       remove={{
         description:
           "This removes the Datadog connection and its saved token. The Workspace sources that use it stop syncing. Files already in GitHub stay in place. Revoke the token in Datadog too.",
         onConfirm: () => removeMutation.mutate(),
       }}
-      workspace={connectorDash(status?.organizationName)}
-      actionLabel={
-        isError
-          ? "Retry"
-          : status
-            ? status.status === "revoked"
-              ? "Reconnect Datadog"
-              : "Manage"
-            : undefined
-      }
-      onAction={
-        isError
-          ? () => void refetch()
-          : status
-            ? () => onOpenSetup()
-            : undefined
-      }
+      workspace={connectorDash(connection.displayName)}
+      actionLabel={connected ? "Manage" : "Reconnect Datadog"}
+      onAction={() => onOpenSetup()}
     >
-      {status?.status === "revoked" ? (
-        <p className="type-body text-muted-foreground">
-          Datadog does not accept the saved token. It is revoked or expired.
-          Reconnect with a new token.
-        </p>
-      ) : null}
-      {status?.status === "installed" ? (
+      {connected ? (
         <Button
           variant="quiet"
           edge="start"
@@ -120,7 +84,12 @@ export function DatadogConnectionCard({
         >
           Replace the access token
         </Button>
-      ) : null}
+      ) : (
+        <p className="type-body text-muted-foreground">
+          Datadog does not accept the saved token. It is revoked or expired.
+          Reconnect with a new token.
+        </p>
+      )}
     </ConnectorListItem>
   )
 }

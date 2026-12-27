@@ -200,9 +200,16 @@ function withoutEmails(text: string, mark: Marker): string {
   return out + text.slice(copied)
 }
 
-/** `withoutEmails`, but an SSH remote (`git@github.com:acme/web`) stays. */
+/**
+ * `withoutEmails`, also for an address in a URL (`jo%40example.com`). An SSH
+ * remote (`git@github.com:acme/web`) stays.
+ */
 const withoutPeopleEmails = (text: string, mark: Marker) =>
   text
+    .replace(
+      /[\p{L}\p{M}\p{N}._%+-]{1,64}%40(?:[\p{L}\p{N}-]{1,63}\.)+\p{L}{2,63}/giu,
+      () => mark("email removed"),
+    )
     .split(/((?<![\p{L}\p{N}._%+-])git@[\w.-]+:[\w.~-]+\/[\w.~/-]+)/u)
     .map((part, index) => (index % 2 ? part : withoutEmails(part, mark)))
     .join("")
@@ -819,6 +826,12 @@ export function technicalText(text: string): string {
     ),
     plainText.mark,
   )
+}
+
+/** Whether `technicalText` removes an email address from the text. */
+export const holdsEmail = (text: string) => {
+  const clean = stripped(text)
+  return withoutPeopleEmails(clean, plainText.mark) !== clean
 }
 
 /** The strip, the cut, and the redaction of a one-line field. */

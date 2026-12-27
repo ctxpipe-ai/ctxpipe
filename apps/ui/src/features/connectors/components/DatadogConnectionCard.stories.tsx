@@ -1,11 +1,7 @@
-import { delay, HttpResponse, http } from "msw"
-import type { ReactNode } from "react"
+import { HttpResponse, http } from "msw"
+import type { ComponentProps } from "react"
 import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
-import {
-  datadogStatusHandler,
-  datadogStoryStatus,
-} from "@/mocks/datadog-handlers"
 import { signedInHandlers } from "@/mocks/handlers"
 import {
   connectionUsageHandler,
@@ -20,12 +16,17 @@ import { DatadogConnectionCard } from "./DatadogConnectionCard"
 
 const orgSlug = "acme"
 const connectionId = "con_story_datadog"
+const connection = {
+  id: connectionId,
+  displayName: "Acme Production",
+  status: "connected" as const,
+}
 const onOpenSetup = fn()
 
 const meta = preview.meta({
   title: "Components/Connections/DatadogCard",
   component: DatadogConnectionCard,
-  args: { orgSlug, connectionId, onOpenSetup },
+  args: { orgSlug, connection, onOpenSetup },
   beforeEach: ({ msw }) => {
     msw.use(
       ...signedInHandlers,
@@ -47,15 +48,11 @@ const meta = preview.meta({
   },
 })
 
-const shell = (story: ReactNode) => <div className="max-w-xl p-6">{story}</div>
-const card = () =>
-  shell(
-    <DatadogConnectionCard
-      orgSlug={orgSlug}
-      connectionId={connectionId}
-      onOpenSetup={onOpenSetup}
-    />,
-  )
+const card = (props: ComponentProps<typeof DatadogConnectionCard>) => (
+  <div className="max-w-xl p-6">
+    <DatadogConnectionCard {...props} />
+  </div>
+)
 
 /**
  * Datadog connection card on the Connectors page: connected to the
@@ -63,9 +60,6 @@ const card = () =>
  */
 export const Connected = meta.story({
   render: card,
-  beforeEach: ({ msw }) => {
-    msw.use(datadogStatusHandler(datadogStoryStatus()))
-  },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await waitFor(() =>
@@ -92,9 +86,6 @@ export const ReplaceAccessToken = meta.story({
     visual: { skip: "Behavior test: it ends in the same state as Connected." },
   },
   render: card,
-  beforeEach: ({ msw }) => {
-    msw.use(datadogStatusHandler(datadogStoryStatus()))
-  },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await waitFor(() =>
@@ -117,15 +108,7 @@ export const ReplaceAccessToken = meta.story({
 export const RevokedOpensReconnect = meta.story({
   name: "Revoked, reconnect opens setup",
   render: card,
-  beforeEach: ({ msw }) => {
-    msw.use(
-      datadogStatusHandler(
-        datadogStoryStatus({
-          status: "revoked",
-        }),
-      ),
-    )
-  },
+  args: { connection: { ...connection, status: "needs_reconnect" } },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await waitFor(() =>
@@ -154,10 +137,14 @@ const deleted = fn()
  * connector through the actions menu and a confirm dialog.
  */
 export const Remove = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: after the remove, the product no longer shows this card.",
+    },
+  },
   render: card,
   beforeEach: ({ msw }) => {
     msw.use(
-      datadogStatusHandler(datadogStoryStatus()),
       http.delete(
         ({ request }) =>
           new URL(request.url).pathname.endsWith("/api/v1/connectors/datadog"),
@@ -188,27 +175,5 @@ export const Remove = meta.story({
     // When the dialog closes, the focus goes back to the actions button.
     await waitFor(() => expect(body.queryByRole("alertdialog")).toBeNull())
     await waitFor(() => expect(actions).toHaveFocus())
-  },
-})
-
-/**
- * Datadog connection card on the Connectors page: the status request has not
- * returned, so the card is still checking.
- */
-export const Checking = meta.story({
-  render: card,
-  beforeEach: ({ msw }) => {
-    msw.use(
-      http.get(
-        ({ request }) =>
-          new URL(request.url).pathname.endsWith(
-            "/api/v1/connectors/datadog/status",
-          ),
-        async () => {
-          await delay("infinite")
-          return HttpResponse.json({})
-        },
-      ),
-    )
   },
 })

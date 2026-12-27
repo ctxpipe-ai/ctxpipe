@@ -205,7 +205,7 @@ async function readList<T extends { id: string }>(
       if (items.has(item.id))
         throw new Error(`Datadog gave one of the ${input.what} two times`)
       items.set(item.id, item)
-      size += JSON.stringify(item).length
+      size += Buffer.byteLength(JSON.stringify(item))
     }
     if (size > 32 * 1024 * 1024) throw new DatadogListTooLongError(input.what)
   }

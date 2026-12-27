@@ -163,6 +163,28 @@ function assertFetchedPaths(
   }
 }
 
+type ConnectionSyncResult = {
+  fetchedScopes: number
+  workspaces: string[]
+  /** `SourceFetchResult.failed` */
+  failed?: string[]
+}
+
+/**
+ * Fails the run of a sync that did not read each item. Call it outside the
+ * step of the sync: the good items are written, and a retry of the step would
+ * read all of them again.
+ */
+export function assertCompleteSync<T extends ConnectionSyncResult>(
+  result: T,
+): T {
+  if (result.failed?.length)
+    throw new Error(
+      `The sync could not read ${result.failed.join(", ")}. Their files did not change.`,
+    )
+  return result
+}
+
 /**
  * Sync one connection: fetch the union of its `ok` source scopes one time,
  * then write each Workspace's slice in one commit. With `event`, only the
@@ -185,7 +207,7 @@ export async function syncConnectionSources(input: {
     workspaceId: string,
     owners: readonly StampOwner[],
   ) => Promise<ReadonlyArray<ExistingBlob>>
-}): Promise<{ fetchedScopes: number; workspaces: string[] }> {
+}): Promise<ConnectionSyncResult> {
   const { adapter } = input
   const rows = (
     await listConnectionSourceRows({
@@ -354,7 +376,11 @@ export async function syncConnectionSources(input: {
     })
     written.push(workspaceId)
   }
-  return { fetchedScopes: scopes.length, workspaces: written }
+  return {
+    fetchedScopes: scopes.length,
+    workspaces: written,
+    ...(result.failed?.length ? { failed: result.failed } : {}),
+  }
 }
 
 /**

@@ -151,7 +151,8 @@ export const datadogSourceAdapter: SourceAdapter<DatadogSourceScope> = {
 
     // After Datadog limits one read for minutes, it limits the next ones too.
     let limited = false
-    return syncSourceItems({
+    const failed: string[] = []
+    const result = await syncSourceItems({
       provider: "datadog",
       orgId,
       connectionId,
@@ -168,12 +169,15 @@ export const datadogSourceAdapter: SourceAdapter<DatadogSourceScope> = {
           if (error instanceof DatadogRateLimitedError) limited = true
           const missing = permanentReason(error, item)
           if (missing) return { missing }
+          if (!(error instanceof DatadogUnauthorizedError))
+            failed.push(item.key)
           throw error
         }
       },
       isRevoked: (error) => error instanceof DatadogUnauthorizedError,
       markRevoked: () => markDatadogConnectionRevoked(connection),
     })
+    return { ...result, failed }
   },
   async checkAccess({ orgId, connectionId, scope, env }) {
     const connection = await loadConnection(orgId, connectionId, env)

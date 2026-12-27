@@ -406,7 +406,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 <DatadogConnectionCard
                   key={row.id}
                   orgSlug={orgSlug}
-                  connectionId={row.id}
+                  connection={row}
                   marked={marked}
                   onOpenSetup={(options) =>
                     openSetup({

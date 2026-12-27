@@ -10,6 +10,7 @@ import {
   syncQueuedSourceEvents,
 } from "../../domain/workspace-sources/sync-events.js"
 import {
+  assertCompleteSync,
   cleanupRemovedSources,
   syncConnectionSources,
 } from "../../domain/workspace-sources/sync.js"
@@ -172,8 +173,10 @@ export const workspaceSourcesSync = defineWorkflow(
       getLogger().set({ sourcesSync: { coalescedEvents: synced.events } })
       return synced.result ?? { fetchedScopes: 0, workspaces: [] }
     }
-    return step.run({ name: "sync-connection-sources" }, () =>
-      sync(input.event),
+    return assertCompleteSync(
+      await step.run({ name: "sync-connection-sources" }, () =>
+        sync(input.event),
+      ),
     )
   },
 )

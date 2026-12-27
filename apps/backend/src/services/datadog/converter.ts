@@ -7,6 +7,7 @@ import {
 import { githubRepositoryUrl } from "../buildkite/converter.js"
 import {
   articleText,
+  holdsEmail,
   safeHref,
   technicalText,
 } from "../connectors/customer-text.js"
@@ -164,9 +165,7 @@ function codeBlock(text: string): string {
 
 /** An https URL with no credential and no email address, or null. */
 function webUrl(url: string): string | null {
-  return technicalText(url.replace(/%40/g, "@")).includes("[email removed]")
-    ? null
-    : safeHref(url, "credential-links")
+  return holdsEmail(url) ? null : safeHref(url, "credential-links")
 }
 
 /**
@@ -260,9 +259,7 @@ function serviceFile(
   service: DatadogService,
 ): GitFileChange {
   // An owner can be a person. Their address is not a team.
-  const owners = service.owners.filter(
-    (owner) => !technicalText(owner).includes("[email removed]"),
-  )
+  const owners = service.owners.filter((owner) => !holdsEmail(owner))
   const links = [...service.links].sort((a, b) => a.url.localeCompare(b.url))
   // A repository is a code location, or a link of the type `repo`.
   const code = [

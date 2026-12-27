@@ -1893,9 +1893,9 @@ describe("technical text (Datadog)", () => {
     "removes addresses and credentials, and keeps numbers and SSH remotes: %s",
     (_name, redact) => {
       const out = redact(
-        "jo@example.com git@example.com jo\uFF20example.com api_key=SECRET > 1000000000 git@github.com:acme/web.git",
+        "jo@example.com https://cal.example.com/embed?src=jo.smith%40example.com git@example.com jo\uFF20example.com api_key=SECRET > 1000000000 git@github.com:acme/web.git",
       )
-      expect(out).not.toMatch(/@example|SECRET/)
+      expect(out).not.toMatch(/(?:@|%40)example|SECRET/)
       expect(out).toContain("1000000000")
       expect(out).toContain("git@github.com:acme/web.git")
     },

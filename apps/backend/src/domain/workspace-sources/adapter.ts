@@ -131,6 +131,12 @@ export type SourceFetchResult = (
    * `files`.
    */
   deletePaths?: string[]
+  /**
+   * The items that the provider did not give in full (an outage, a rate
+   * limit, an incomplete list). Their files stay and the other items are
+   * written; then the workflow run fails, so that it does not report success.
+   */
+  failed?: string[]
 }
 
 /**

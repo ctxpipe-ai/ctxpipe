@@ -81,60 +81,64 @@ export function CatalogScopePicker(props: {
         value={filter}
         onChange={setFilter}
       />
-      <div className="max-h-[min(320px,calc(var(--visual-viewport-height)*0.45))] min-h-0 overflow-auto rounded-md border border-border p-3">
-        {loading ? (
-          <div className="flex flex-col gap-2" aria-busy>
-            <span className="sr-only">Loading {items}</span>
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex h-5 items-center gap-2">
-                <Skeleton className="size-4.5 shrink-0" />
-                <SkeletonText
-                  className="min-w-0 flex-1 text-sm"
-                  boneClassName="h-3.5 w-48"
-                />
-              </div>
-            ))}
-          </div>
-        ) : query.isError ? (
-          <InlineAlert variant="error">
-            {query.error instanceof Error
-              ? query.error.message
-              : `Could not load ${items}. Try again.`}
-          </InlineAlert>
-        ) : (
-          <div className="flex flex-col gap-4">
-            {groups.map((group) => {
-              const options = listed(group, needle)
-              return (
-                <CheckboxGroup
-                  key={group.name}
-                  label={group.name}
-                  value={group.value}
-                  // Keep the order of the selection, then add new picks.
-                  onChange={(picked) =>
-                    group.onChange([
-                      ...group.value.filter((id) => picked.includes(id)),
-                      ...picked.filter((id) => !group.value.includes(id)),
-                    ])
-                  }
-                >
-                  {options.length ? (
-                    options.map((option) => (
-                      <Checkbox key={option.id} value={option.id}>
-                        <span className="min-w-0 truncate">{option.name}</span>
-                      </Checkbox>
-                    ))
-                  ) : (
-                    <p className="type-body text-muted-foreground">
-                      None found.
-                    </p>
-                  )}
-                </CheckboxGroup>
-              )
-            })}
-          </div>
-        )}
-      </div>
+      {query.isError && !loading ? (
+        <InlineAlert variant="error">
+          {query.error instanceof Error
+            ? query.error.message
+            : `Could not load ${items}. Try again.`}
+        </InlineAlert>
+      ) : (
+        <div className="max-h-[min(320px,calc(var(--visual-viewport-height)*0.45))] min-h-0 overflow-auto rounded-md border border-border p-3">
+          {loading ? (
+            <div className="flex flex-col gap-2" aria-busy>
+              <span className="sr-only">Loading {items}</span>
+              {[0, 1, 2].map((row) => (
+                <div key={row} className="flex h-5 items-center gap-2">
+                  <Skeleton className="size-4.5 shrink-0" />
+                  <SkeletonText
+                    className="min-w-0 flex-1 text-sm"
+                    boneClassName="h-3.5 w-48"
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {groups.map((group) => {
+                const options = listed(group, needle)
+                return (
+                  <CheckboxGroup
+                    key={group.name}
+                    label={group.name}
+                    value={group.value}
+                    // Keep the order of the selection, then add new picks.
+                    onChange={(picked) =>
+                      group.onChange([
+                        ...group.value.filter((id) => picked.includes(id)),
+                        ...picked.filter((id) => !group.value.includes(id)),
+                      ])
+                    }
+                  >
+                    {options.length ? (
+                      options.map((option) => (
+                        <Checkbox key={option.id} value={option.id}>
+                          <span className="min-w-0 truncate">
+                            {option.name}
+                          </span>
+                        </Checkbox>
+                      ))
+                    ) : (
+                      <p className="type-body text-muted-foreground">
+                        None found.
+                      </p>
+                    )}
+                  </CheckboxGroup>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
       {props.note}
       {/* A failed load shows its error alone: the user cannot select now. */}
       {empty && !query.isError ? (

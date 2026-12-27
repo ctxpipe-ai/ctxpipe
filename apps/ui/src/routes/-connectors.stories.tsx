@@ -12,10 +12,6 @@ import {
   buildkiteStatusHandler,
   buildkiteStoryStatus,
 } from "@/mocks/buildkite-handlers"
-import {
-  datadogStatusHandler,
-  datadogStoryStatus,
-} from "@/mocks/datadog-handlers"
 import { githubAppInstalledHandlers, signedInHandlers } from "@/mocks/handlers"
 import { linearOauthAppHandler } from "@/mocks/linear-handlers"
 import { plainStatusHandler, plainStoryStatus } from "@/mocks/plain-handlers"
@@ -924,10 +920,7 @@ export const DatadogFromCatalog = meta.story({
   render: pageRender,
   beforeEach: ({ msw, loaded }) => {
     // The play reads it from the same story context.
-    loaded.firstCard = mockedResponses(msw, [
-      `/${orgSlug}/api/v1/connectors`,
-      "/api/v1/connectors/datadog/status",
-    ])
+    loaded.firstCard = mockedResponses(msw, [`/${orgSlug}/api/v1/connectors`])
     msw.use(
       http.get(
         ({ request }) =>
@@ -946,7 +939,6 @@ export const DatadogFromCatalog = meta.story({
             ],
           }),
       ),
-      datadogStatusHandler(datadogStoryStatus()),
       // The org shell lists the Workspaces.
       workspaceListHandler([]),
     )
@@ -956,7 +948,7 @@ export const DatadogFromCatalog = meta.story({
   },
   play: async ({ canvasElement, loaded }) => {
     const body = within(canvasElement.ownerDocument.body)
-    // The card comes after MSW answers the list and the status.
+    // The card comes after MSW answers the list.
     await loaded.firstCard
     await waitFor(() =>
       expect(

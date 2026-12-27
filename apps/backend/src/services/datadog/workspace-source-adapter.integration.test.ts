@@ -19,6 +19,7 @@ import { connections } from "../../db/schema/connections.js"
 import type { DatadogSourceScope } from "../../domain/workspace-sources/providers/datadog.js"
 import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
+  assertCompleteSync,
   cleanupRemovedSources,
   syncConnectionSources,
   type WorkspaceSliceWrite,
@@ -198,13 +199,16 @@ const blobSha = (content: string) =>
     .update(content)
     .digest("hex")
 
+/** The result of the last sync. */
+let lastSync: Awaited<ReturnType<typeof syncConnectionSources>>
+
 /** One sync. `before` is the write of an earlier sync, now in the repository. */
 async function sync(
   connectionId: string,
   before?: WorkspaceSliceWrite,
 ): Promise<Map<string, WorkspaceSliceWrite>> {
   const writes: WorkspaceSliceWrite[] = []
-  await withLogger(createLogger({ test: "datadog-sources" }), () =>
+  lastSync = await withLogger(createLogger({ test: "datadog-sources" }), () =>
     syncConnectionSources({
       orgId: seed.orgId,
       connectionId,
@@ -312,6 +316,7 @@ describe("Datadog source adapter (Postgres + msw)", () => {
       teams: ["payments"],
     })
     const first = (await sync(connection)).get(workspace)
+    expect(assertCompleteSync(lastSync)).toBe(lastSync)
 
     dd.monitors = dd.monitors.map((item) => ({ ...item, state: "Alert" }))
     const same = (await sync(connection, first)).get(workspace)
@@ -346,6 +351,10 @@ describe("Datadog source adapter (Postgres + msw)", () => {
       expect(write?.keepPrefixes ?? ["datadog/teams/payments/"]).toContain(
         "datadog/teams/payments/",
       )
+      expect(lastSync.failed).toEqual(["team:payments"])
+      expect(() => assertCompleteSync(lastSync)).toThrow(
+        "The sync could not read team:payments",
+      )
     }
     expect((await storedConfig(connection)).sourceSync?.failures).toEqual({})
   })
@@ -365,6 +374,7 @@ describe("Datadog source adapter (Postgres + msw)", () => {
     expect(dd.reads).toEqual(["services", ...Array(5).fill("monitors")])
     expect(write?.files ?? []).toEqual([])
     expect(write?.deletePaths ?? []).toEqual([])
+    expect(lastSync.failed).toEqual(["team:payments"])
     expect((await storedConfig(connection)).status).toBe("installed")
   })
 
