@@ -10,7 +10,7 @@ import {
   getClaudeConnection,
   getClaudeConnectionConfig,
   markClaudeConnectionRevoked,
-  saveClaudeArtifactState,
+  saveClaudeSyncState,
 } from "../../models/claude-connector.js"
 import {
   CLAUDE_CATALOG_PAGES,
@@ -19,7 +19,7 @@ import {
   listClaudeArtifacts,
 } from "./client.js"
 import { claudeArtifactRoot, claudeOrganizationRoot } from "./converter.js"
-import { CLAUDE_SOURCE_MAX_SHARED, mirrorClaudeArtifacts } from "./mirror.js"
+import { mirrorClaudeArtifacts } from "./mirror.js"
 
 const RECONNECT_DETAIL =
   "Claude does not accept the key of this connection any more. Reconnect Claude on the Connectors page."
@@ -109,13 +109,9 @@ export const claudeSourceAdapter: SourceAdapter<ClaudeSourceScope> = {
         if (mirror instanceof ClaudeApiOffError)
           return { missing: API_OFF_DETAIL }
         // A key of another organization gives an empty list, and that must
-        // not look like an organization that shares nothing.
-        if (!mirror.organizations.has(organization))
+        // not look like an organization whose artifacts are all deleted.
+        if (!mirror.state.organizations.includes(organization))
           return { missing: noArtifacts(organization) }
-        if (!artifact && mirror.tooMany.has(organization))
-          return {
-            missing: `The organization shares more than ${CLAUDE_SOURCE_MAX_SHARED} artifacts. Select artifacts by name in the source.`,
-          }
         const read = mirror.artifacts.filter(
           (entry) =>
             entry.organization === organization &&
@@ -125,14 +121,14 @@ export const claudeSourceAdapter: SourceAdapter<ClaudeSourceScope> = {
           files: read.flatMap((entry) => entry.file ?? []),
           preserve: read
             .filter((entry) => !entry.file)
-            .map((entry) => claudeArtifactRoot(organization, entry.id)),
+            .map((entry) => entry.keep),
         }
       },
       isRevoked: (error) => error instanceof ClaudeKeyError,
       markRevoked: () => markClaudeConnectionRevoked(connection),
     })
     if (!(mirror instanceof Error))
-      await saveClaudeArtifactState(connection, mirror.state)
+      await saveClaudeSyncState(connection, mirror.state)
     // One artifact can be in two sources: a full one, and a list.
     return "files" in result
       ? {
@@ -140,6 +136,7 @@ export const claudeSourceAdapter: SourceAdapter<ClaudeSourceScope> = {
           files: [
             ...new Map(result.files.map((file) => [file.path, file])).values(),
           ],
+          deletePaths: [...new Set(result.deletePaths)],
         }
       : result
   },
@@ -154,8 +151,11 @@ export const claudeSourceAdapter: SourceAdapter<ClaudeSourceScope> = {
         interactivePages: CLAUDE_CATALOG_PAGES,
       })
       // A list that is not complete proves nothing about a missing artifact.
-      if (!list.complete) return null
-      if (!list.organizations.has(organization))
+      if (list.next) return null
+      if (
+        !list.organizations.has(organization) &&
+        !connection.organizations?.includes(organization)
+      )
         return noArtifacts(organization)
       const shared = new Set(
         list.pages.flatMap((page) => page.artifacts.map(({ id }) => id)),

@@ -122,7 +122,7 @@ Design options of the payments team.
 
 One source names one Claude organization and at most 50 artifacts. Without
 `artifacts`, each artifact that is shared with the organization syncs, also new
-ones. That works for an organization that shares at most 1,000 artifacts.
+ones.
 
 ## Files in the repository
 
@@ -132,11 +132,12 @@ claude/artifacts/<organization-id>/<artifact-id>/<title>.md
 
 Do not edit these files. ctxpipe writes them again when the artifact changes.
 
-There is no webhook. ctxpipe syncs once a day, and when an owner or admin
-selects **Sync now** in the menu of the connector card. All tools that use the
+Claude has no webhook for artifacts, so a change arrives with the
+[daily sync or **Sync now**](/docs/connections). All tools that use the
 Compliance API of your company share 600 requests each minute. ctxpipe reads the
 content of an artifact only when it changed, and it waits when Claude asks for
-it.
+it. One sync reads content for at most 20 minutes. When an organization shares
+very many artifacts, the next syncs read the rest.
 
 ## Remove the access
 
@@ -166,8 +167,9 @@ change.
 </summary>
 
 The Compliance API is off for the organization, or the key is for another one.
-Ask the primary owner to turn it on. ctxpipe keeps the files, and the next sync
-continues with the same key.
+Ask the primary owner to turn it on. ctxpipe keeps the files. When a source
+already shows **Out of access**, select **Replace the key** on the connector card
+and paste the same key again. A sync then starts at once.
 
 </details>
 
@@ -193,8 +195,7 @@ starts at once.
 
 Check in Claude that it is shared with the whole organization, not only with
 named people or by a public link. Then select **Sync now**. The list in the setup
-shows only a part of a very large account: add the id of the artifact to the
-source file.
+shows a very large account in parts: select **Show more artifacts**.
 
 </details>
 
@@ -206,8 +207,8 @@ source file.
 </summary>
 
 Read the reason of the row in the **Settings** of the Workspace. The usual causes
-are a key that does not cover the organization of the source, and an organization
-that shares more than 1,000 artifacts. ctxpipe keeps the files. This also occurs
-when the organization has no artifact left at all.
+are a key that does not cover the organization of the source, and a Compliance
+API that is off. ctxpipe keeps the files. Correct the cause, then select
+**Replace the key** on the connector card.
 
 </details>

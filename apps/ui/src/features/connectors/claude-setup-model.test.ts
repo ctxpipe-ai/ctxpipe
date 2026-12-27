@@ -2,24 +2,22 @@ import { describe, expect, it } from "vitest"
 
 import { getClaudeSetupStep } from "./claude-setup-model"
 
-const installed = { status: "installed" as const }
-const noProgress = { workspacesDone: false, reconnect: false }
+const connected = { connected: true, workspacesDone: false, reconnect: false }
 
 describe("getClaudeSetupStep", () => {
-  it("starts at connect without a connection, after a revoke, and to replace the key", () => {
-    expect(getClaudeSetupStep(undefined, noProgress)).toBe("connect")
-    expect(getClaudeSetupStep({ status: "revoked" }, noProgress)).toBe(
+  it("starts at connect without a working key, and to replace the key", () => {
+    expect(getClaudeSetupStep({ ...connected, connected: false })).toBe(
       "connect",
     )
-    expect(
-      getClaudeSetupStep(installed, { ...noProgress, reconnect: true }),
-    ).toBe("connect")
+    expect(getClaudeSetupStep({ ...connected, reconnect: true })).toBe(
+      "connect",
+    )
   })
 
   it("goes to the Workspaces step, and is done after it", () => {
-    expect(getClaudeSetupStep(installed, noProgress)).toBe("workspaces")
-    expect(
-      getClaudeSetupStep(installed, { ...noProgress, workspacesDone: true }),
-    ).toBe("done")
+    expect(getClaudeSetupStep(connected)).toBe("workspaces")
+    expect(getClaudeSetupStep({ ...connected, workspacesDone: true })).toBe(
+      "done",
+    )
   })
 })

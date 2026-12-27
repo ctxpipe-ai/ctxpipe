@@ -1,3 +1,4 @@
+import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import { setupServer } from "msw/node"
 import {
@@ -12,9 +13,11 @@ import {
 
 import { parseEnv } from "../../config/env.js"
 import { initDb } from "../../db/client.js"
+import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { ClaudeSourceScope } from "../../domain/workspace-sources/providers/claude.js"
 import { SOURCE_ITEM_MAX_TRIES } from "../../domain/workspace-sources/sync-items.js"
 import {
+  cleanupRemovedSources,
   syncConnectionSources,
   type WorkspaceSliceWrite,
 } from "../../domain/workspace-sources/sync.js"
@@ -22,6 +25,7 @@ import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
 import {
   getClaudeConnection,
   markClaudeConnectionRevoked,
+  saveClaudeConnection,
 } from "../../models/claude-connector.js"
 import {
   listWorkspaceSourceRows,
@@ -30,7 +34,6 @@ import {
 import { createLogger, withLogger } from "../../observability/logger.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { gitBlobSha } from "../connectors/assets.js"
-import { CLAUDE_SOURCE_MAX_SHARED } from "./mirror.js"
 import { claudeSourceAdapter } from "./workspace-source-adapter.js"
 
 const BASE = "https://api.anthropic.com/v1/compliance"
@@ -137,6 +140,9 @@ async function addSource(
   return workspaceId
 }
 
+/** The log lines, as the drain of production gets them. */
+const events: unknown[] = []
+
 /** The Git tree of each Workspace, which a sync changes. */
 type Trees = Map<string, Map<string, string>>
 
@@ -162,7 +168,8 @@ async function sync(connectionId: string, trees: Trees) {
       },
     }),
   )
-  return JSON.stringify(logger.getContext())
+  logger.emit()
+  return JSON.stringify(events.splice(0))
 }
 
 const root = `claude/artifacts/${ORG}/`
@@ -178,6 +185,12 @@ const secret = { id: "cart_01Secret", name: "Layoffs", mode: "owner" }
 describe("Claude source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: "error" })
+    initLogger({
+      env: { service: "ctxpipe-backend-test" },
+      pretty: false,
+      silent: true,
+      drain: (ctx) => void events.push(ctx.event),
+    })
     seed = await seedSourcesOrg("wsrc_claude")
     env = parseEnv(process.env)
   })
@@ -190,6 +203,7 @@ describe("Claude source adapter (Postgres + msw)", () => {
   })
   afterAll(async () => {
     server.close()
+    initLogger({ enabled: false, env: { service: "ctxpipe-backend-test" } })
     await seed.cleanup()
   })
 
@@ -221,6 +235,7 @@ describe("Claude source adapter (Postgres + msw)", () => {
     ])
     expect(names(trees, one)).toEqual(["cart_01Plan/rollout-plan.md"])
     const written = JSON.stringify([...trees.values()].map((tree) => [...tree]))
+    expect(logged).toContain("claude-sources")
     expect(written + logged).not.toMatch(/Layoffs|owner@example\.com|user_01/)
     expect(written + logged).not.toContain(KEY)
     for (const hidden of ["cart_01Secret", "cart_01Few", "cart_01Web"])
@@ -309,6 +324,130 @@ describe("Claude source adapter (Postgres + msw)", () => {
       "GET /apps/code/artifacts/cart_01Runbook/versions/1",
     ])
     expect(names(trees, all)).toEqual(["cart_01Runbook/runbook.md"])
+  })
+
+  it("removes the file of an artifact that became private during the sync", async () => {
+    claude.artifacts = [plan, runbook]
+    const connection = await addConnection()
+    const all = await addSource(connection, "cl-race-old")
+    const trees: Trees = new Map()
+    await sync(connection, trees)
+
+    claude.artifacts = [{ ...plan, version: "2" }, runbook]
+    claude.requests.length = 0
+    claude.before = (request, count) => {
+      if (isList(request) && count === 2)
+        claude.artifacts = [{ ...plan, mode: "users" }, runbook]
+      return undefined
+    }
+    await sync(connection, trees)
+
+    expect(reads()).toEqual([])
+    expect(names(trees, all)).toEqual(["cart_01Runbook/runbook.md"])
+  })
+
+  it("removes the last artifact of an organization that the key covers", async () => {
+    claude.artifacts = [plan]
+    const connection = await addConnection()
+    const all = await addSource(connection, "cl-last")
+    const trees: Trees = new Map()
+    await sync(connection, trees)
+    expect(names(trees, all)).toHaveLength(1)
+
+    claude.artifacts = []
+    await sync(connection, trees)
+
+    expect(names(trees, all)).toEqual([])
+    const [row] = await listWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId: all,
+    })
+    expect(row?.status).toBe("ok")
+  })
+
+  it("restores a file that someone moved, and removes the moved copy", async () => {
+    claude.artifacts = [plan]
+    const connection = await addConnection()
+    const all = await addSource(connection, "cl-moved")
+    const trees: Trees = new Map()
+    await sync(connection, trees)
+    const tree = trees.get(all)
+    const path = `${root}cart_01Plan/rollout-plan.md`
+    const text = tree?.get(path) ?? ""
+
+    tree?.delete(path)
+    tree?.set(`${root}cart_01Plan/moved.md`, text)
+    await sync(connection, trees)
+    expect(names(trees, all)).toEqual(["cart_01Plan/rollout-plan.md"])
+
+    tree?.set(`${root}cart_01Plan/copy.md`, text)
+    await sync(connection, trees)
+    expect(names(trees, all)).toEqual(["cart_01Plan/rollout-plan.md"])
+  })
+
+  it("writes what it read in its time, and goes on in the next sync", async () => {
+    claude.artifacts = Array.from({ length: 13 }, (_, index) => ({
+      id: `cart_n${index}`,
+      name: `N ${index}`,
+    }))
+    const connection = await addConnection()
+    const all = await addSource(connection, "cl-slow")
+    const trees: Trees = new Map()
+    vi.useFakeTimers({ toFake: ["Date"] })
+    claude.before = (request) => {
+      if (!isList(request)) vi.setSystemTime(Date.now() + 3 * 60_000)
+      return undefined
+    }
+
+    const logged = await sync(connection, trees)
+    expect(names(trees, all)).toHaveLength(10)
+    expect(logged).toContain('"waiting":3')
+
+    claude.requests.length = 0
+    await sync(connection, trees)
+    expect(reads()).toHaveLength(3)
+    expect(names(trees, all)).toHaveLength(13)
+  })
+
+  it("deletes the files of a removed source that no other source owns", async () => {
+    const connection = await addConnection()
+    const workspaceId = await addSource(connection, "cl-removed", {
+      organization: ORG,
+      artifacts: [plan.id],
+    })
+    const cleanup = async (scope: ClaudeSourceScope) => {
+      const writes: WorkspaceSliceWrite[] = []
+      await cleanupRemovedSources({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: "b".repeat(40),
+        removed: [{ provider: "claude", connectionId: connection, scope }],
+        adapters: { claude: claudeSourceAdapter as SourceAdapter },
+        write: async (write) => void writes.push(write),
+      })
+      return writes.map(({ ownedPrefixes, keepPrefixes, files }) => ({
+        ownedPrefixes,
+        keepPrefixes,
+        files,
+      }))
+    }
+    // The full source goes away, and the list of the other source stays.
+    expect(await cleanup({ organization: ORG })).toEqual([
+      {
+        ownedPrefixes: [root],
+        keepPrefixes: [`${root}cart_01Plan/`],
+        files: [],
+      },
+    ])
+    expect(
+      await cleanup({ organization: ORG, artifacts: [plan.id, runbook.id] }),
+    ).toEqual([
+      {
+        ownedPrefixes: [`${root}cart_01Runbook/`],
+        keepPrefixes: [],
+        files: [],
+      },
+    ])
   })
 
   it("fails and deletes nothing when the list does not come to its end", async () => {
@@ -433,29 +572,25 @@ describe("Claude source adapter (Postgres + msw)", () => {
     [
       "the Compliance API is off",
       "cl-off",
-      () => {
+      async () => {
         claude.before = () => HttpResponse.json({ error: {} }, { status: 400 })
       },
       "Compliance API is on",
     ],
     [
-      "the key gives no artifact of the organization",
+      "a new key never gave an artifact of the organization",
       "cl-wrong-org",
-      () => {
+      async (connectionId: string) => {
         claude.artifacts = []
+        await saveClaudeConnection({
+          orgId: seed.orgId,
+          env,
+          connectionId,
+          apiKey: "sk-ant-api01-other",
+          organizations: [OTHER_ORG],
+        })
       },
       "Check that the key covers it",
-    ],
-    [
-      "the organization shares too many artifacts",
-      "cl-many",
-      () => {
-        claude.artifacts = Array.from(
-          { length: CLAUDE_SOURCE_MAX_SHARED + 1 },
-          (_, index) => ({ id: `cart_n${index}`, name: `N ${index}` }),
-        )
-      },
-      "Select artifacts by name",
     ],
   ])(
     "keeps the files when %s, and tells it after some syncs",
@@ -465,7 +600,7 @@ describe("Claude source adapter (Postgres + msw)", () => {
       const all = await addSource(connection, slug)
       const trees: Trees = new Map()
       await sync(connection, trees)
-      change()
+      await change(connection)
 
       vi.useFakeTimers({ toFake: ["Date"] })
       for (let cycle = 1; cycle <= SOURCE_ITEM_MAX_TRIES; cycle += 1) {

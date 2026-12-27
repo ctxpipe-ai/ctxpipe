@@ -13,6 +13,7 @@ import { listConnectionSourceRows } from "../../models/workspace-sources.js"
 import { getLogger } from "../../observability/logger.js"
 import {
   CLAUDE_CATALOG_PAGES,
+  claudeKeyOrganizations,
   ClaudeApiOffError,
   ClaudeKeyError,
   ClaudeRateLimitedError,
@@ -68,28 +69,15 @@ const connectRoute = createRoute({
   },
 })
 
-const statusRoute = createRoute({
-  method: "get",
-  path: "/status",
-  request: { query: ConnectionIdQuerySchema },
-  responses: {
-    200: {
-      content: {
-        "application/json": {
-          schema: z.object({ status: z.enum(["installed", "revoked"]) }),
-        },
-      },
-      description: "The Claude connection, without secrets",
-    },
-    401: errorResponse("Unauthorized"),
-    404: errorResponse(UNKNOWN_CONNECTION),
-  },
-})
-
 const catalogRoute = createRoute({
   method: "get",
   path: "/catalog",
-  request: { query: ConnectionIdQuerySchema },
+  request: {
+    query: ConnectionIdQuerySchema.extend({
+      /** The `next` of the part before this one. */
+      cursor: z.string().min(1).max(4_000).optional(),
+    }),
+  },
   responses: {
     200: {
       content: {
@@ -104,12 +92,12 @@ const catalogRoute = createRoute({
                 ),
               }),
             ),
-            /** False when Claude has more artifacts than ctxpipe read. */
-            complete: z.boolean(),
+            /** The cursor of the next part, or null at the end. */
+            next: z.string().nullable(),
           }),
         },
       },
-      description: "The shared artifacts, for the scope picker",
+      description: "One part of the shared artifacts, for the scope picker",
     },
     400: errorResponse("Claude refuses the key or the request"),
     401: errorResponse("Unauthorized"),
@@ -179,17 +167,14 @@ export const claudeConnectorRoutes = new OpenAPIHono<AppEnv>({
     const organizations = connectionId
       ? await sourceOrganizations(orgId, connectionId)
       : []
+    let covered: string[]
     try {
-      const list = await listClaudeArtifacts({
-        apiKey,
-        organizations,
-        interactivePages: 1,
-      })
-      if (organizations.length && list.complete && !list.organizations.size)
+      covered = await claudeKeyOrganizations(apiKey, organizations)
+      const lost = organizations.filter((id) => !covered.includes(id))
+      if (lost.length)
         return c.json(
           {
-            error:
-              "This key gives no artifact of the Claude organizations that the sources of this connection use. Paste a key of the same organization, or add a new connection.",
+            error: `Sources of this connection use the Claude organization ${lost.join(", ")}, and this key gives no artifact of it. Paste a key that covers it, or add a new connection.`,
           },
           409,
         )
@@ -203,6 +188,7 @@ export const claudeConnectorRoutes = new OpenAPIHono<AppEnv>({
       env: c.var.env,
       connectionId,
       apiKey,
+      organizations: covered,
     })
     if (!saved) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     // The connection is saved: a failed start must not fail the request. The
@@ -217,24 +203,17 @@ export const claudeConnectorRoutes = new OpenAPIHono<AppEnv>({
       )
     return c.json({ connectionId: saved }, 200)
   })
-  .openapi(statusRoute, async (c) => {
-    const orgId = c.get("orgId")
-    if (!orgId) return c.json({ error: "Unauthorized" }, 401)
-    const { connectionId } = c.req.valid("query")
-    const config = await getClaudeConnectionConfig(orgId, connectionId)
-    if (!config) return c.json({ error: UNKNOWN_CONNECTION }, 404)
-    return c.json({ status: config.status }, 200)
-  })
   .openapi(catalogRoute, async (c) => {
     const orgId = c.get("orgId")
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
-    const { connectionId } = c.req.valid("query")
+    const { connectionId, cursor } = c.req.valid("query")
     const connection = await getClaudeConnection(orgId, connectionId, c.var.env)
     if (!connection) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     try {
-      const { pages, complete } = await listClaudeArtifacts({
+      const { pages, next } = await listClaudeArtifacts({
         apiKey: connection.apiKey,
         interactivePages: CLAUDE_CATALOG_PAGES,
+        from: cursor,
       })
       const organizations = new Map<
         string,
@@ -252,7 +231,7 @@ export const claudeConnectorRoutes = new OpenAPIHono<AppEnv>({
             id,
             artifacts: artifacts.sort((a, b) => a.name.localeCompare(b.name)),
           })),
-          complete,
+          next,
         },
         200,
       )

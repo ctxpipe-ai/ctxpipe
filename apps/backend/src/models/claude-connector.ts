@@ -27,6 +27,15 @@ const claudeRowWhere = (orgId: string, connectionId: string) =>
     eq(connections.type, CONNECTION_TYPE_CLAUDE),
   )
 
+/** The row, only while it still has the key that `connection` has. */
+const claudeRowWithKey = (
+  connection: Pick<ClaudeConnection, "orgId" | "connectionId" | "apiKeyEnc">,
+) =>
+  and(
+    claudeRowWhere(connection.orgId, connection.connectionId),
+    sql`${connections.config}->>'apiKeyEnc' = ${connection.apiKeyEnc}`,
+  )
+
 /** The stored config of a connection, with its key still encrypted. */
 export async function getClaudeConnectionConfig(
   orgId: string,
@@ -75,11 +84,14 @@ export async function saveClaudeConnection(input: {
   env: Env
   connectionId?: string | undefined
   apiKey: string
+  /** The Claude organizations that the key covers, as the check found. */
+  organizations: string[]
 }): Promise<string | null> {
   const { orgId, connectionId } = input
   const config = {
     apiKeyEnc: encryptConnectionSecret(input.apiKey, input.env),
     status: "installed",
+    organizations: input.organizations,
   } satisfies ClaudeConnectionConfigStored
   const [row] = await withOrgDbContext(orgId, (db) =>
     connectionId
@@ -121,27 +133,28 @@ export async function markClaudeConnectionRevoked(
         config: sql`jsonb_set(${connections.config}, '{status}', '"revoked"'::jsonb)`,
         updatedAt: new Date(),
       })
-      .where(
-        and(
-          claudeRowWhere(connection.orgId, connection.connectionId),
-          sql`${connections.config}->>'apiKeyEnc' = ${connection.apiKeyEnc}`,
-        ),
-      ),
+      .where(claudeRowWithKey(connection)),
   )
 }
 
-/** Save what the last sync wrote. A concurrent edit of another key stays. */
-export async function saveClaudeArtifactState(
-  connection: Pick<ClaudeConnection, "orgId" | "connectionId">,
-  artifacts: NonNullable<ClaudeConnectionConfigStored["artifacts"]>,
+/**
+ * Save what the last sync wrote and saw. A concurrent edit of another key
+ * stays. After a reconnect with a new key the update does nothing, because
+ * the organizations are those of the old key.
+ */
+export async function saveClaudeSyncState(
+  connection: Pick<ClaudeConnection, "orgId" | "connectionId" | "apiKeyEnc">,
+  state: Required<
+    Pick<ClaudeConnectionConfigStored, "artifacts" | "organizations">
+  >,
 ): Promise<void> {
   await withOrgDbContext(connection.orgId, (db) =>
     db
       .update(connections)
       .set({
-        config: sql`jsonb_set(${connections.config}, '{artifacts}', ${JSON.stringify(artifacts)}::jsonb)`,
+        config: sql`${connections.config} || ${JSON.stringify(state)}::jsonb`,
       })
-      .where(claudeRowWhere(connection.orgId, connection.connectionId)),
+      .where(claudeRowWithKey(connection)),
   )
 }
 

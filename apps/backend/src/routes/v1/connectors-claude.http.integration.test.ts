@@ -48,6 +48,8 @@ const ORG = "a1b2c3d4-e5f6-4789-a012-3456789abcde"
 const SECOND_ORG = "b1b2c3d4-e5f6-4789-a012-3456789abcde"
 
 const claude = {
+  /** Each page is private artifacts, and one more page follows. */
+  privatePages: 0,
   /** An HTTP status for each request, as after an admin deletes the key. */
   status: null as number | null,
   requests: [] as string[],
@@ -80,8 +82,17 @@ const server = setupServer(
         { error: { type: "any", message: "vendor text" } },
         { status: claude.status },
       )
-    const key = request.headers.get("x-api-key")
+    const from = Number(url.searchParams.get("page") ?? 0)
     const orgs = url.searchParams.getAll("organization_ids[]")
+    if (from < claude.privatePages)
+      return HttpResponse.json({
+        data: orgs.length
+          ? []
+          : [artifact("cart_3", "Private salary list", "owner")],
+        has_more: true,
+        next_page: String(from + 1),
+      })
+    const key = request.headers.get("x-api-key")
     const all =
       key === FOREIGN_KEY
         ? [artifact("cart_9", "Foreign", "org", SECOND_ORG)]
@@ -160,6 +171,7 @@ describe("Claude connector routes (Postgres + msw)", () => {
     connectionId: string,
     slug: string,
     status: "ok" | "out_of_access",
+    organization = ORG,
   ) {
     const workspaceId = generateObjectId("ws")
     await withOrgDbContext(seed.orgId, (db) =>
@@ -181,7 +193,7 @@ describe("Claude connector routes (Postgres + msw)", () => {
           sourceKey: "sources/claude/design.md",
           provider: "claude",
           connectionId,
-          scope: { organization: ORG },
+          scope: { organization },
           status,
           statusDetail: status === "ok" ? null : "Reconnect Claude",
         },
@@ -199,6 +211,7 @@ describe("Claude connector routes (Postgres + msw)", () => {
   })
   afterEach(() => {
     claude.status = null
+    claude.privatePages = 0
     claude.requests.length = 0
   })
   afterAll(async () => {
@@ -229,13 +242,12 @@ describe("Claude connector routes (Postgres + msw)", () => {
     expect(stored).not.toContain(KEY)
     const query = `?connectionId=${connectionId}`
     const answers = await Promise.all(
-      ["", `/claude/status${query}`, `/claude/catalog${query}`].map(
-        async (path) => (await request(path)).text(),
+      ["", `/claude/catalog${query}`].map(async (path) =>
+        (await request(path)).text(),
       ),
     )
     expect(answers.join()).toContain(connectionId)
     expect(answers.join()).not.toContain("sk-ant")
-    expect(JSON.parse(answers[1] ?? "")).toEqual({ status: "installed" })
     expect(new Set(claude.requests)).toEqual(
       new Set(["GET /v1/compliance/apps/code/artifacts"]),
     )
@@ -259,9 +271,23 @@ describe("Claude connector routes (Postgres + msw)", () => {
           artifacts: [{ id: "cart_4", name: "Untitled artifact" }],
         },
       ],
-      complete: true,
+      next: null,
     })
     expect(text).not.toMatch(/salary|cart_3|owner/)
+  })
+
+  it("gives the list in parts, so that a large account hides no artifact", async () => {
+    const connectionId = await connected()
+    claude.privatePages = 25
+    const part = async (cursor: string) =>
+      (await (
+        await request(`/claude/catalog?connectionId=${connectionId}${cursor}`)
+      ).json()) as { organizations: unknown[]; next: string | null }
+    const first = await part("")
+    expect(first).toEqual({ organizations: [], next: "20" })
+    const second = await part(`&cursor=${first.next}`)
+    expect(second.organizations).toHaveLength(2)
+    expect(second.next).toBeNull()
   })
 
   it.each([
@@ -345,6 +371,23 @@ describe("Claude connector routes (Postgres + msw)", () => {
     expect(await syncRuns(connectionId)).toBe(0)
   })
 
+  it("refuses a reconnect with a key that covers only some of the organizations", async () => {
+    const connectionId = await connected()
+    await addSource(connectionId, "claude-part-one", "ok")
+    await addSource(connectionId, "claude-part-two", "ok", SECOND_ORG)
+    // The first pages of a large organization do not decide.
+    claude.privatePages = 3
+    const res = await connect({ apiKey: FOREIGN_KEY, connectionId })
+    expect(res.status).toBe(409)
+    const { error } = (await res.json()) as { error: string }
+    expect(error).toContain(ORG)
+    expect(error).not.toContain(SECOND_ORG)
+    expect((await connect({ apiKey: NEW_KEY, connectionId })).status).toBe(200)
+    expect(await configOf(connectionId)).toMatchObject({
+      organizations: expect.arrayContaining([ORG, SECOND_ORG]),
+    })
+  })
+
   it("removes the connection and its directory row", async () => {
     const connectionId = await connected()
     const res = await request(`/claude?connectionId=${connectionId}`, {
@@ -366,12 +409,11 @@ describe("Claude connector routes (Postgres + msw)", () => {
     claude.requests.length = 0
     const query = `?connectionId=${connectionId}`
     const responses = [
-      await request(`/claude/status${query}`, {}, otherSeed),
       await request(`/claude/catalog${query}`, {}, otherSeed),
       await request(`/claude${query}`, { method: "DELETE" }, otherSeed),
       await connect({ apiKey: NEW_KEY, connectionId }, otherSeed),
     ]
-    expect(responses.map((res) => res.status)).toEqual([404, 404, 404, 404])
+    expect(responses.map((res) => res.status)).toEqual([404, 404, 404])
     expect(claude.requests).toEqual([])
     expect(await configOf(connectionId)).toEqual(before)
   })

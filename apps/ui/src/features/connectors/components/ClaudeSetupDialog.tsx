@@ -1,25 +1,19 @@
 "use client"
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
-import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
 import { TextField } from "@/components/ui/TextField"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
-import { retryQuery } from "@/lib/api-result"
 
 import { CLAUDE_SETUP_STEPS, getClaudeSetupStep } from "../claude-setup-model"
-import {
-  claudeConnectorKeys,
-  connectClaude,
-  fetchClaudeConnectorStatus,
-} from "../queries/claude-connector"
+import { connectClaude } from "../queries/claude-connector"
 import { orgConnectionsKeys } from "../queries/org-connections"
 import { ClaudeMark } from "./ClaudeMark"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
@@ -29,6 +23,8 @@ import { SetupInstructions } from "./SetupInstructions"
 type ClaudeSetupDialogProps = {
   orgSlug: string
   connectionId?: string
+  /** The connections list says that Claude refuses the saved key. */
+  revoked?: boolean
   /** Open a working connection at the key, to replace it. */
   reconnect?: boolean
   isOpen: boolean
@@ -44,6 +40,7 @@ type ClaudeSetupDialogProps = {
 export function ClaudeSetupDialog({
   orgSlug,
   connectionId,
+  revoked = false,
   reconnect = false,
   isOpen,
   onOpenChange,
@@ -54,14 +51,8 @@ export function ClaudeSetupDialog({
   const [pullRequests, setPullRequests] = useState<OpenedPullRequest[]>([])
   const workspacesDone = pullRequests.length > 0
 
-  const statusQuery = useQuery({
-    queryKey: claudeConnectorKeys.status(orgSlug, connectionId ?? ""),
-    queryFn: () => fetchClaudeConnectorStatus(orgSlug, connectionId ?? ""),
-    enabled: isOpen && Boolean(connectionId),
-    retry: retryQuery,
-  })
-  const status = statusQuery.data
-  const step = getClaudeSetupStep(status, {
+  const step = getClaudeSetupStep({
+    connected: Boolean(connectionId) && !revoked,
     workspacesDone,
     reconnect: reconnecting,
   })
@@ -71,41 +62,18 @@ export function ClaudeSetupDialog({
       : CLAUDE_SETUP_STEPS.findIndex((candidate) => candidate.id === step)
 
   const body = (() => {
-    if (connectionId && statusQuery.isPending) {
-      return <InlineLoader label="Loading the Claude connector" />
-    }
-    if (connectionId && (statusQuery.isError || !status)) {
-      return (
-        <div className="space-y-related">
-          <InlineAlert variant="error">
-            Could not load the Claude connector.
-          </InlineAlert>
-          <Button
-            variant="secondary"
-            className="rounded-md"
-            onPress={() => void statusQuery.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
-      )
-    }
     if (step === "connect") {
       return (
         <ConnectStep
           orgSlug={orgSlug}
           connectionId={connectionId}
-          revoked={status?.status === "revoked"}
+          revoked={revoked}
           onConnected={async (nextConnectionId) => {
             onConnectionIdChange(nextConnectionId)
-            await Promise.all([
-              queryClient.invalidateQueries({
-                queryKey: claudeConnectorKeys.status(orgSlug, nextConnectionId),
-              }),
-              queryClient.invalidateQueries({
-                queryKey: orgConnectionsKeys.list(orgSlug),
-              }),
-            ])
+            // The list gives the new state of a connection that was revoked.
+            await queryClient.invalidateQueries({
+              queryKey: orgConnectionsKeys.list(orgSlug),
+            })
             setReconnecting(false)
           }}
         />
@@ -179,7 +147,7 @@ function ConnectStep(props: {
         description="You need a Claude Enterprise plan. ctxpipe reads only artifacts that are shared with your whole organization, and keeps the key encrypted."
       />
       {props.revoked ? (
-        <InlineAlert variant="warning">
+        <InlineAlert variant="error">
           Claude does not accept the saved key. Paste a new one.
         </InlineAlert>
       ) : null}

@@ -92,35 +92,41 @@ export const AllArtifacts = meta.story({
 })
 
 /**
- * Claude scope editor for a key that covers two organizations: the user must
- * select the organization by its ID before the artifacts show.
+ * Claude scope editor for a large account, whose list comes in parts: the
+ * first part has no shared artifact, and the next one has two organizations.
+ * The user selects one by its ID before the artifacts show.
  */
 export const TwoOrganizations = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(
-      claudeCatalogHandler({
-        organizations: [
-          ...claudeStoryCatalog.organizations,
-          {
-            id: SECOND_ORGANIZATION,
-            artifacts: [{ id: "cart_02Brand", name: "Brand guide" }],
-          },
-        ],
-        complete: false,
-      }),
+      claudeCatalogHandler(
+        { organizations: [], next: "part-2" },
+        {
+          organizations: [
+            ...claudeStoryCatalog.organizations,
+            {
+              id: SECOND_ORGANIZATION,
+              artifacts: [{ id: "cart_02Brand", name: "Brand guide" }],
+            },
+          ],
+          next: "part-3",
+        },
+      ),
     )
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
+    await canvas.findByText("No shared artifact in the first part of the list.")
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Show more artifacts" }),
+    )
     await canvas.findByRole("button", { name: /Claude organization/ })
     await expect(canvas.queryByRole("checkbox")).toBeNull()
     await userEvent.click(
       canvas.getByRole("button", { name: /Claude organization/ }),
     )
     await userEvent.click(
-      await canvas.findByRole("option", {
-        name: `${SECOND_ORGANIZATION} (1 shared)`,
-      }),
+      await canvas.findByRole("option", { name: SECOND_ORGANIZATION }),
     )
     await userEvent.click(
       await canvas.findByRole("checkbox", { name: "Brand guide" }),
@@ -129,9 +135,6 @@ export const TwoOrganizations = meta.story({
       organization: SECOND_ORGANIZATION,
       artifacts: ["cart_02Brand"],
     })
-    await expect(
-      canvas.getByText(/Claude has more artifacts than this list shows/),
-    ).toBeVisible()
   },
 })
 
@@ -181,7 +184,7 @@ export const RemovedArtifactCanBeCleared = meta.story({
  */
 export const NothingShared = meta.story({
   beforeEach: ({ msw }) => {
-    msw.use(claudeCatalogHandler({ organizations: [], complete: true }))
+    msw.use(claudeCatalogHandler({ organizations: [], next: null }))
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)

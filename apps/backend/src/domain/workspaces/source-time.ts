@@ -30,7 +30,7 @@ export type DocumentTimes<T = string> = {
  *
  * `createdAt`:
  * - a connector mirror file: its `createdAt` (GitHub, Linear, Plain,
- *   PagerDuty, Buildkite, Confluence, Claude) or `createdTime` (Notion), or the `threadTs` of a
+ *   PagerDuty, Buildkite, Confluence) or `createdTime` (Notion), or the `threadTs` of a
  *   Slack thread;
  * - a design record (front matter kind `Decision`, or an `ADR-<n>` file
  *   name): its front matter `date`, else its `**Date:**` (or `Date:`) line.

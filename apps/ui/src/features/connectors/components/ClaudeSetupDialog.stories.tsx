@@ -5,7 +5,6 @@ import { expect, userEvent, waitFor, within } from "storybook/test"
 import {
   CLAUDE_STORY_ORGANIZATION,
   claudeCatalogHandler,
-  claudeStatusHandler,
 } from "@/mocks/claude-handlers"
 import { signedInHandlers } from "@/mocks/handlers"
 import { workspaceListHandler } from "@/mocks/workspace-handlers"
@@ -24,12 +23,17 @@ const orgSlug = "acme"
 const connectionId = "con_story_claude"
 
 /** The dialog with its connection id in state, as the Connectors page holds it. */
-function Dialog(props: { connectionId?: string; reconnect?: boolean }) {
+function Dialog(props: {
+  connectionId?: string
+  revoked?: boolean
+  reconnect?: boolean
+}) {
   const [id, setId] = useState(props.connectionId)
   return (
     <ClaudeSetupDialog
       orgSlug={orgSlug}
       connectionId={id}
+      revoked={props.revoked}
       reconnect={props.reconnect}
       isOpen
       onOpenChange={() => {}}
@@ -71,7 +75,6 @@ async function visible(element: HTMLElement) {
 }
 
 const workspacesHandlers = [
-  claudeStatusHandler("installed"),
   workspaceListHandler([docsWorkspace]),
   connectionUsageHandler([]),
   claudeCatalogHandler(),
@@ -242,12 +245,9 @@ export const AddAllArtifacts = meta.story({
  * accepts the saved key, and the admin pastes a new one.
  */
 export const Reconnect = meta.story({
-  args: { connectionId },
+  args: { connectionId, revoked: true },
   beforeEach: ({ msw }) => {
-    msw.use(
-      claudeStatusHandler("revoked"),
-      recordConnect(() => HttpResponse.json({ connectionId })),
-    )
+    msw.use(recordConnect(() => HttpResponse.json({ connectionId })))
   },
   play: async ({ canvasElement }) => {
     calls.length = 0

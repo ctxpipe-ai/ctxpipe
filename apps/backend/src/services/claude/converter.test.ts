@@ -96,6 +96,43 @@ API \\& queue
 `)
   })
 
+  it.each([
+    [
+      "a script tag in a comment",
+      "<p>A</p><!-- the <script> below draws it --><h2>Kept</h2><script>x</script><p>End</p>",
+      "## Kept",
+    ],
+    [
+      "the start of an end tag in a script",
+      "<script>a = '</scripture><p>leak</p>'</script><h2>Kept</h2>",
+      "## Kept",
+    ],
+    [
+      "an SVG in an SVG",
+      "<svg><svg><text>In</text></svg><text>Kept</text></svg>",
+      "In\n\nKept",
+    ],
+    [
+      "an SVG with no end",
+      "<h2>Up</h2><svg><text>Kept</text>",
+      "## Up\n\nKept",
+    ],
+    [
+      "a data value with no quotes",
+      "<img src=data:image/png;base64,QUJD alt=Kept>",
+      "Image: Kept",
+    ],
+    [
+      "text that looks like data",
+      "<p>Scope 'data:read' (data: 5 ms)</p>",
+      "Scope 'data:read' (data: 5 ms)",
+    ],
+  ])("reads a page with %s", async (_name, body, kept) => {
+    const text = await html(body)
+    expect(text).toContain(kept)
+    expect(text).not.toMatch(/leak|QUJD|draws it/)
+  })
+
   it("keeps Markdown, and makes its links and its HTML safe", async () => {
     const text = await render(
       content(
@@ -170,6 +207,19 @@ API \\& queue
     expect(text).toContain("The artifact has 2 more files")
   })
 
+  it("reads each file of a version, and stops only when the text is full", async () => {
+    const files = (count: number, text: string) =>
+      versionZip(
+        Object.fromEntries(
+          Array.from({ length: count }, (_, i) => [`p${100 + i}.md`, text]),
+        ),
+      )
+    const small = await render(files(60, "Short"))
+    expect(small.match(/^## File /gm)).toHaveLength(60)
+    const large = await render(files(20, "One line of text.\n".repeat(1_000)))
+    expect(large).toMatch(/This file has the first \d+ of 20 pages\./)
+  })
+
   it.each([
     ["no content", null],
     ["an unknown type", content("application/octet-stream", "secret bytes")],
@@ -201,6 +251,8 @@ API \\& queue
     ["many open scripts", "<script ".repeat(300_000)],
     ["many open comments", "<!--".repeat(300_000)],
     ["one very long line", "x[".repeat(1_000_000)],
+    ["many labels", `<svg>${"<text>a</text>".repeat(500_000)}</svg>`],
+    ["many end tags", "<a>".repeat(200_000) + "</b>".repeat(200_000)],
     ["a long SVG with open tags", `<svg>${"<".repeat(1_000_000)}</svg>`],
   ])("ends in a bounded time for %s", async (_name, body) => {
     const start = Date.now()
@@ -252,6 +304,15 @@ describe("readClaudeArchive", () => {
         all,
       ),
     ).toBeNull()
+  })
+
+  it("refuses a stored file that is larger than the archive states", () => {
+    const zip = zipSync({ a: new Uint8Array(1_000) }, { level: 0 })
+    const entry = Buffer.from(zip).lastIndexOf(
+      Buffer.from("PK\x01\x02", "latin1"),
+    )
+    new DataView(zip.buffer, zip.byteOffset).setUint32(entry + 24, 0, true)
+    expect(readClaudeArchive(zip, all)).toBeNull()
   })
 
   it("never unpacks more than the size that the archive states", () => {

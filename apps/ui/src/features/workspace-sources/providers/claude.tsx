@@ -1,24 +1,22 @@
-import { useQuery } from "@tanstack/react-query"
+import { useInfiniteQuery } from "@tanstack/react-query"
 import {
   type ClaudeSourceScope,
   claudeSourceScopeSchema,
 } from "backend/domain/workspace-sources/providers/claude"
 import { useState } from "react"
 
+import { Button } from "@/components/ui/Button"
 import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Radio, RadioGroup } from "@/components/ui/RadioGroup"
 import { SearchField } from "@/components/ui/SearchField"
 import { Select, SelectItem } from "@/components/ui/Select"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { ClaudeMark } from "@/features/connectors/components/ClaudeMark"
 import {
+  type ClaudeCatalog,
   claudeConnectorKeys,
   fetchClaudeCatalog,
 } from "@/features/connectors/queries/claude-connector"
@@ -29,12 +27,25 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopePickerList, ScopePickerSkeleton } from "./ScopePickerList"
 
 type Selection = {
   /** Null until the user selects one. A single organization is the default. */
   organization: string | null
   mode: "all" | "list"
   artifacts: string[]
+}
+
+/** The organizations of all parts of the list, each one time. */
+function joinedOrganizations(parts: readonly ClaudeCatalog[]) {
+  const joined = new Map<
+    string,
+    ClaudeCatalog["organizations"][number]["artifacts"]
+  >()
+  for (const { organizations } of parts)
+    for (const { id, artifacts } of organizations)
+      joined.set(id, [...(joined.get(id) ?? []), ...artifacts])
+  return [...joined].map(([id, artifacts]) => ({ id, artifacts }))
 }
 
 /**
@@ -54,13 +65,16 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
     }
   })
   const [filter, setFilter] = useState("")
-  const catalogQuery = useQuery({
+  const catalogQuery = useInfiniteQuery({
     queryKey: claudeConnectorKeys.catalog(orgSlug, connectionId),
-    queryFn: () => fetchClaudeCatalog(orgSlug, connectionId),
+    queryFn: ({ pageParam }) =>
+      fetchClaudeCatalog(orgSlug, connectionId, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next,
     retry: retryQuery,
   })
   const loading = useSkeletonHold(catalogQuery.isPending)
-  const organizations = catalogQuery.data?.organizations ?? []
+  const organizations = joinedOrganizations(catalogQuery.data?.pages ?? [])
   const only = organizations.length === 1 ? organizations[0]?.id : undefined
   const organization = selection.organization ?? only ?? null
   const shared =
@@ -71,7 +85,8 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
     ...(next.mode === "list" ? { artifacts: next.artifacts } : {}),
   })
   const update = (change: Partial<Selection>) => {
-    const next = { ...selection, ...change }
+    // The organization stays when a later part of the list has another one.
+    const next = { ...selection, organization, ...change }
     setSelection(next)
     const parsed = claudeSourceScopeSchema.safeParse(scopeOf(next))
     onChange(parsed.success ? parsed.data : null)
@@ -89,6 +104,19 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
         selection.artifacts.includes(id) || name.toLowerCase().includes(needle),
     ),
   ]
+  // Claude gives a large account in parts, and a part can hold no shared
+  // artifact, so nothing is missing before the last part.
+  const more = catalogQuery.hasNextPage ? (
+    <Button
+      variant="quiet"
+      edge="start"
+      className="self-start"
+      isPending={catalogQuery.isFetchingNextPage}
+      onPress={() => void catalogQuery.fetchNextPage()}
+    >
+      Show more artifacts
+    </Button>
+  ) : null
   const heading = label ? `Claude artifacts for ${label}` : "Claude artifacts"
 
   return (
@@ -99,24 +127,20 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
         description="Only artifacts that are shared with the whole organization sync. Private artifacts and public links do not."
       />
       {loading ? (
-        <div className="flex flex-col gap-2" aria-busy>
-          <span className="sr-only">Loading Claude artifacts</span>
-          {[0, 1, 2].map((row) => (
-            <div key={row} className="flex h-5 items-center gap-2">
-              <Skeleton className="size-4.5 shrink-0" />
-              <SkeletonText
-                className="min-w-0 flex-1 text-sm"
-                boneClassName="h-3.5 w-48"
-              />
-            </div>
-          ))}
-        </div>
+        <ScopePickerSkeleton label="Loading Claude artifacts" />
       ) : catalogQuery.isError ? (
         <InlineAlert variant="error">
           {catalogQuery.error instanceof Error
             ? catalogQuery.error.message
             : "Could not load Claude artifacts. Try again."}
         </InlineAlert>
+      ) : organizations.length === 0 && !organization && more ? (
+        <>
+          <p className="type-body text-muted-foreground">
+            No shared artifact in the first part of the list.
+          </p>
+          {more}
+        </>
       ) : organizations.length === 0 && !organization ? (
         <InlineAlert variant="warning">
           No artifact is shared with a whole organization. Share one in Claude,
@@ -134,9 +158,9 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
                 update({ organization: String(key), artifacts: [] })
               }
             >
-              {organizations.map(({ id, artifacts }) => (
+              {organizations.map(({ id }) => (
                 <SelectItem key={id} id={id} textValue={id}>
-                  {id} ({artifacts.length} shared)
+                  <span className="font-mono text-xs">{id}</span>
                 </SelectItem>
               ))}
             </Select>
@@ -168,7 +192,7 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
                 value={filter}
                 onChange={setFilter}
               />
-              <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
+              <ScopePickerList>
                 {listed.length === 0 ? (
                   <p className="type-body text-muted-foreground">
                     No artifacts found.
@@ -193,18 +217,20 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
                   >
                     {listed.map(({ id, name }) => (
                       <Checkbox key={id} value={id}>
-                        <span className="min-w-0 truncate">{name}</span>
+                        <span
+                          className={
+                            name === id
+                              ? "min-w-0 truncate font-mono text-xs"
+                              : "min-w-0 truncate"
+                          }
+                        >
+                          {name}
+                        </span>
                       </Checkbox>
                     ))}
                   </CheckboxGroup>
                 )}
-              </div>
-              {catalogQuery.data?.complete === false ? (
-                <p className="type-body text-muted-foreground">
-                  Claude has more artifacts than this list shows. You can add
-                  other artifact IDs in the source file.
-                </p>
-              ) : null}
+              </ScopePickerList>
               {selection.artifacts.length === 0 ? (
                 <p className="type-body text-muted-foreground">
                   Select at least one artifact.
@@ -217,6 +243,7 @@ export function ClaudeScopeEditor(props: SourceScopeEditorProps) {
               )}
             </>
           ) : null}
+          {more}
         </>
       )}
     </section>

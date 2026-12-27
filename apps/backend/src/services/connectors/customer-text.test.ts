@@ -1886,7 +1886,7 @@ describe("time", () => {
 })
 
 describe("safe links of converted Markdown", () => {
-  const safe = (markdown: string) => withSafeLinks(markdown, "full")
+  const safe = (markdown: string) => withSafeLinks(markdown)
 
   it("keeps an https link, and makes each other link its text", () => {
     expect(
@@ -1902,6 +1902,16 @@ describe("safe links of converted Markdown", () => {
     expect(safe("![A [b]](x.png) ![](y.png)")).toBe("\\[Image: A \\[b\\]\\] ")
     expect(safe("[![logo](x.png) home](https://example.com/)")).toBe(
       "[\\[Image: logo\\] home](https://example.com/)",
+    )
+  })
+
+  it("gives a link with a reference the target of its first definition", () => {
+    expect(
+      safe(
+        "See [the *PR*][1], [Notes], ![Map][m] and [x][no].\n\n[1]: https://example.com/pull/1?w=1\n[1]: https://example.com/other\n[notes]: /local\n[m]: map.png\n",
+      ).trim(),
+    ).toBe(
+      "See [the *PR*](https://example.com/pull/1), Notes, \\[Image: Map\\] and [x][no].",
     )
   })
 

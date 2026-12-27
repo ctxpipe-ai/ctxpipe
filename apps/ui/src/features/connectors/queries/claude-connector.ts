@@ -3,31 +3,12 @@ import { readApiJson } from "@/lib/api-result"
 
 export type ClaudeCatalog = Awaited<ReturnType<typeof fetchClaudeCatalog>>
 
-export type ClaudeConnectorStatus = Awaited<
-  ReturnType<typeof fetchClaudeConnectorStatus>
->
-
 export const claudeConnectorKeys = {
-  status: (orgSlug: string, connectionId: string) =>
-    ["claude-connector-status", orgSlug, connectionId] as const,
   catalog: (orgSlug: string, connectionId: string) =>
     ["claude-connector-catalog", orgSlug, connectionId] as const,
 }
 
 const claude = () => client[":orgSlug"].api.v1.connectors.claude
-
-export async function fetchClaudeConnectorStatus(
-  orgSlug: string,
-  connectionId: string,
-) {
-  const res = await claude().status.$get({
-    param: { orgSlug },
-    query: { connectionId },
-  })
-  return readApiJson(res, {
-    message: "Failed to fetch Claude connector status",
-  })
-}
 
 /**
  * Check the key with Claude and save the connection. With `connectionId`,
@@ -41,13 +22,15 @@ export async function connectClaude(
   return readApiJson(res, { message: "Failed to connect Claude" })
 }
 
+/** One part of the shared artifacts. `cursor` is the `next` of the last part. */
 export async function fetchClaudeCatalog(
   orgSlug: string,
   connectionId: string,
+  cursor?: string,
 ) {
   const res = await claude().catalog.$get({
     param: { orgSlug },
-    query: { connectionId },
+    query: { connectionId, ...(cursor ? { cursor } : {}) },
   })
   return readApiJson(res, { message: "Failed to load the Claude artifacts" })
 }

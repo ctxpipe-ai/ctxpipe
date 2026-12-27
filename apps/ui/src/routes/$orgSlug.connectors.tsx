@@ -615,6 +615,10 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         key={claude?.connectionId ?? "claude-setup"}
         orgSlug={orgSlug}
         connectionId={claude?.connectionId}
+        revoked={items.some(
+          ({ id, status }) =>
+            id === claude?.connectionId && status !== "connected",
+        )}
         reconnect={Boolean(claude?.reconnect)}
         isOpen={claude?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}

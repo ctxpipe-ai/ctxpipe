@@ -96,7 +96,7 @@ describe("listClaudeArtifacts", () => {
       }),
     )
     const list = await listClaudeArtifacts({ apiKey, organizations: [ORG] })
-    expect(list.complete).toBe(true)
+    expect(list.next).toBeNull()
     expect([...list.organizations]).toEqual([ORG])
     expect(list.pages.map(({ cursor }) => cursor)).toEqual([
       null,
@@ -138,11 +138,28 @@ describe("listClaudeArtifacts", () => {
     )
   })
 
+  it("fails when the list goes on but gives no cursor", async () => {
+    for (const next of [null, ""]) {
+      server.use(
+        http.get(LIST, () =>
+          HttpResponse.json({
+            data: [artifact()],
+            has_more: true,
+            next_page: next,
+          }),
+        ),
+      )
+      await expect(listClaudeArtifacts({ apiKey })).rejects.toThrow(
+        "cannot read",
+      )
+    }
+  })
+
   it("stops an interactive read early and says so", async () => {
     let count = 0
     server.use(http.get(LIST, () => page([], `page-${(count += 1)}`)))
     const list = await listClaudeArtifacts({ apiKey, interactivePages: 3 })
-    expect(list.complete).toBe(false)
+    expect(list.next).toBe("page-3")
     expect(count).toBe(3)
   })
 
@@ -162,7 +179,7 @@ describe("listClaudeArtifacts", () => {
     )
     const list = await listClaudeArtifacts({ apiKey })
     expect(cursors).toEqual([null, "two", "two"])
-    expect(list.complete).toBe(true)
+    expect(list.next).toBeNull()
   })
 
   it("does not let a person wait for a long rate limit", async () => {

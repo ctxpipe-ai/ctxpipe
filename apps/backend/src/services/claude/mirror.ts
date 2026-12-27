@@ -15,34 +15,36 @@ import {
 } from "./client.js"
 import {
   claudeArtifactFile,
+  claudeArtifactPath,
   claudeArtifactRoot,
   claudeArtifactVersion,
 } from "./converter.js"
 
-/**
- * The most artifacts of a source with no list. Each changed artifact is one
- * request, and all tools of the customer share 600 requests each minute.
- */
-export const CLAUDE_SOURCE_MAX_SHARED = 1_000
-
-/** The reads that can fail before the sync stops to read. */
+/** The reads in a row that can fail before the sync stops to read. */
 const MAX_FAILED_READS = 5
 
-/** An artifact in the mirror: its new file, or none when its files stay. */
+/**
+ * The time for the content reads of one sync. An organization can share any
+ * number of artifacts, and all tools of the customer share the rate limit. The
+ * sync writes what it read in this time, and the next sync goes on from there.
+ */
+const READ_TIME_MS = 20 * 60 * 1000
+
+/** The most text of one sync, because it is one commit. The rest follows. */
+const MAX_SYNC_BYTES = 64 * 1024 * 1024
+
+/** An artifact in the mirror: its new file, or the path that stays. */
 type MirroredArtifact = {
   id: string
   organization: string
   file: GitFileChange | null
+  keep: string
 }
 
 export type ClaudeMirror = {
-  /** Each organization for which the key gives an artifact, shared or not. */
-  organizations: ReadonlySet<string>
-  /** The organizations that share too many artifacts for a full source. */
-  tooMany: ReadonlySet<string>
   artifacts: MirroredArtifact[]
-  /** The next value of `config.artifacts`. */
-  state: NonNullable<ClaudeConnection["artifacts"]>
+  /** The next values of the stored config. */
+  state: Required<Pick<ClaudeConnection, "artifacts" | "organizations">>
 }
 
 /**
@@ -56,20 +58,15 @@ export async function mirrorClaudeArtifacts(input: {
   scopes: readonly ClaudeSourceScope[]
   existing: ReadonlyArray<{ path: string; sha: string | null }>
 }): Promise<ClaudeMirror> {
-  const { connection, scopes, existing } = input
+  const { connection, scopes } = input
   const { apiKey } = connection
   const organizations = [...new Set(scopes.map((scope) => scope.organization))]
   const list = await listClaudeArtifacts({ apiKey, organizations })
 
-  const shared = new Map<string, number>()
-  for (const { artifacts } of list.pages)
-    for (const { organization } of artifacts)
-      shared.set(organization, (shared.get(organization) ?? 0) + 1)
-  const full = scopes
-    .filter((scope) => !scope.artifacts)
-    .map((scope) => scope.organization)
-  const tooMany = new Set(
-    full.filter((id) => (shared.get(id) ?? 0) > CLAUDE_SOURCE_MAX_SHARED),
+  const full = new Set(
+    scopes
+      .filter((scope) => !scope.artifacts)
+      .map((scope) => scope.organization),
   )
   const roots = new Set(
     scopes.flatMap((scope) =>
@@ -78,42 +75,65 @@ export async function mirrorClaudeArtifacts(input: {
       ),
     ),
   )
-  const isSelected = ({ organization, id }: ClaudeArtifact) =>
-    (full.includes(organization) && !tooMany.has(organization)) ||
-    roots.has(claudeArtifactRoot(organization, id))
-
-  const shas = new Set(existing.flatMap(({ sha }) => sha ?? []))
+  const existing = new Map(input.existing.map(({ path, sha }) => [path, sha]))
   const before = connection.artifacts ?? {}
-  const state: ClaudeMirror["state"] = {}
+  const written: ClaudeMirror["state"]["artifacts"] = {}
   const mirrored = new Map<string, MirroredArtifact>()
+  const stopAt = Date.now() + READ_TIME_MS
+  let bytes = 0
   let failed = 0
+  let waiting = 0
   for (const { cursor, artifacts } of list.pages) {
     const changed: ClaudeArtifact[] = []
     for (const artifact of artifacts) {
       const { id, organization } = artifact
-      if (!isSelected(artifact) || mirrored.has(id)) continue
-      mirrored.set(id, { id, organization, file: null })
+      const root = claudeArtifactRoot(organization, id)
+      if (!full.has(organization) && !roots.has(root)) continue
+      if (mirrored.has(id)) continue
       const last = before[id]
-      if (last) state[id] = last
+      if (last) written[id] = last
+      const path = claudeArtifactPath(artifact)
       const same =
-        last?.version === claudeArtifactVersion(artifact) && shas.has(last.sha)
+        last?.version === claudeArtifactVersion(artifact) &&
+        existing.get(path) === last.sha
+      mirrored.set(id, {
+        id,
+        organization,
+        file: null,
+        // Until its next read, a changed artifact keeps its old file, which
+        // can have another name.
+        keep: same ? path : root,
+      })
       if (!same) changed.push(artifact)
     }
-    while (changed.length && failed < MAX_FAILED_READS) {
+    while (changed.length) {
+      if (
+        failed >= MAX_FAILED_READS ||
+        bytes > MAX_SYNC_BYTES ||
+        Date.now() > stopAt
+      ) {
+        waiting += changed.length
+        break
+      }
       // At most ten reads between two checks of the sharing state.
       const group = changed.splice(0, 10)
       try {
         // No endpoint gives one artifact, so the same list page tells if the
         // organization can still read each one, and its version now.
-        const now = new Map(
-          (await relistClaudeArtifacts({ apiKey, organizations, cursor })).map(
-            (artifact) => [artifact.id, artifact],
-          ),
-        )
+        const now = await relistClaudeArtifacts({
+          apiKey,
+          organizations,
+          cursor,
+          ids: group.map(({ id }) => id),
+        })
+        for (const id of now.withdrawn) {
+          mirrored.delete(id)
+          delete written[id]
+        }
         for (const { id, organization } of group) {
-          const artifact = now.get(id)
-          // It is not shared any more, or it moved to the next page. It is
-          // not read, and the next full list decides about its files.
+          const artifact = now.shared.get(id)
+          // It is not on this page any more. It is not read, and the next
+          // full list decides about its files.
           if (artifact?.organization !== organization) continue
           const file = await readArtifact(apiKey, artifact).catch((error) => {
             if (
@@ -127,10 +147,13 @@ export async function mirrorClaudeArtifacts(input: {
           })
           if (failed >= MAX_FAILED_READS) break
           if (!file) continue
-          mirrored.set(id, { id, organization, file })
-          state[id] = {
+          failed = 0
+          const content = Buffer.from(file.content, "utf8")
+          bytes += content.length
+          mirrored.set(id, { id, organization, file, keep: file.path })
+          written[id] = {
             version: claudeArtifactVersion(artifact),
-            sha: gitBlobSha(Buffer.from(file.content, "utf8")),
+            sha: gitBlobSha(content),
           }
         }
       } catch (error) {
@@ -141,11 +164,23 @@ export async function mirrorClaudeArtifacts(input: {
       }
     }
   }
+  if (waiting)
+    getLogger().warn("Claude artifacts wait for the next sync", {
+      step: "claude.sources.read",
+      connectionId: connection.connectionId,
+      waiting,
+    })
   return {
-    organizations: list.organizations,
-    tooMany,
     artifacts: [...mirrored.values()],
-    state,
+    state: {
+      artifacts: written,
+      organizations: [
+        ...new Set([
+          ...(connection.organizations ?? []),
+          ...list.organizations,
+        ]),
+      ],
+    },
   }
 }
 

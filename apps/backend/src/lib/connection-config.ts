@@ -879,6 +879,12 @@ export const claudeConnectionConfigStoredSchema = z.object({
   artifacts: z
     .record(z.string(), z.object({ version: z.string(), sha: z.string() }))
     .optional(),
+  /**
+   * The Claude organizations that gave an artifact to the current key. The
+   * organizations of a key cannot change, so an empty list of one of these
+   * means that its artifacts are deleted, not that the key is wrong.
+   */
+  organizations: z.array(z.string()).optional(),
 })
 
 export type ClaudeConnectionConfigStored = z.infer<

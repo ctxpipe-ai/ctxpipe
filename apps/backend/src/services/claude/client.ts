@@ -7,6 +7,7 @@ import {
   claudeArtifactIdSchema,
   claudeOrganizationIdSchema,
 } from "../../domain/workspace-sources/providers/claude.js"
+import { readBoundedBytes } from "../connectors/bounded-json.js"
 
 /**
  * The client of the Compliance API of Anthropic (ADR-093). The key can read
@@ -20,8 +21,8 @@ const ARTIFACTS_URL =
   "https://api.anthropic.com/v1/compliance/apps/code/artifacts"
 
 /**
- * The list pages of an interactive read, for the scope picker and the access
- * check: 2,000 artifacts, shared or not. A person waits for this read.
+ * The list pages of one interactive read: 2,000 artifacts, shared or not. A
+ * person waits for this read, and the scope picker can ask for the next one.
  */
 export const CLAUDE_CATALOG_PAGES = 20
 
@@ -108,26 +109,6 @@ async function claudeGet(
   }
 }
 
-/** The body, at most `maxBytes`. The API sends no `Content-Length`. */
-async function boundedBytes(
-  response: Response,
-  maxBytes: number,
-): Promise<Buffer | null> {
-  const chunks: Uint8Array[] = []
-  let size = 0
-  const reader = response.body?.getReader()
-  for (;;) {
-    const next = await reader?.read()
-    if (!next || next.done) return Buffer.concat(chunks)
-    size += next.value.byteLength
-    if (size > maxBytes) {
-      reader?.cancel().catch(() => {})
-      return null
-    }
-    chunks.push(next.value)
-  }
-}
-
 const time = z.iso.datetime({ offset: true }).nullish()
 
 const artifactSchema = z.object({
@@ -147,6 +128,7 @@ const artifactSchema = z.object({
 
 const pageSchema = z.object({
   data: z.array(artifactSchema),
+  has_more: z.boolean(),
   next_page: z.string().nullish(),
 })
 
@@ -184,16 +166,18 @@ function sharedArtifact(
 
 type ArtifactPage = {
   artifacts: ClaudeArtifact[]
+  /** The ids that the organization cannot read. Only `relist` uses them. */
+  notShared: string[]
   /** Each organization with an artifact on the page, shared or not. */
   organizations: string[]
   next: string | null
 }
 
 /**
- * One list page. Only an artifact with `read_mode` `org` leaves this
- * function: a private artifact, an artifact for named people, and a public
- * link give no name, no id, and no count. The email address of the owner is
- * not read.
+ * One list page. An artifact without `read_mode` `org` (a private artifact,
+ * an artifact for named people, a public link) gives only its id, and the id
+ * does not leave this module for an artifact that ctxpipe does not know. The
+ * email address of the owner is not read.
  */
 async function listPage(input: {
   apiKey: string
@@ -218,11 +202,16 @@ async function listPage(input: {
     if (response.status === 400 && !input.page) throw new ClaudeApiOffError()
     throw new Error(`Claude answers with status ${response.status}`)
   }
-  const body = await boundedBytes(response, MAX_DOWNLOAD_BYTES)
+  const body = await readBoundedBytes(response, MAX_DOWNLOAD_BYTES)
   // A parse error can quote the answer, so it does not leave this function.
   try {
     const page = pageSchema.parse(JSON.parse(body?.toString("utf8") ?? ""))
+    // A list that says it goes on, but not where, did not come to its end.
+    if (page.has_more && !page.next_page) throw new Error("no cursor")
     return {
+      notShared: page.data
+        .filter((item) => item.read_mode !== "org")
+        .map((item) => item.id),
       organizations: [
         ...new Set(page.data.map((item) => item.organization_uuid)),
       ],
@@ -241,8 +230,8 @@ export type ClaudeArtifactList = {
   pages: ListedPage[]
   /** Each organization that has an artifact, shared or not. */
   organizations: Set<string>
-  /** False when the read stopped at `interactivePages`. */
-  complete: boolean
+  /** The next page when the read stopped at `interactivePages`, else null. */
+  next: string | null
 }
 
 /**
@@ -254,19 +243,21 @@ export type ClaudeArtifactList = {
 export async function listClaudeArtifacts(input: {
   apiKey: string
   organizations?: readonly string[]
-  /** An interactive read stops after these pages, and is not `complete`. */
+  /** An interactive read stops after these pages, and gives `next`. */
   interactivePages?: number
+  /** Start at this page, the `next` of an earlier read. */
+  from?: string
 }): Promise<ClaudeArtifactList> {
   const { interactivePages } = input
   const list: ClaudeArtifactList = {
     pages: [],
     organizations: new Set(),
-    complete: false,
+    next: null,
   }
   const cursors = new Set<string>()
-  let cursor: string | null = null
+  let cursor = input.from ?? null
   for (let count = 0; ; count += 1) {
-    if (count === interactivePages) return list
+    if (count === interactivePages) return { ...list, next: cursor }
     // 100,000 artifacts, shared or not.
     if (count === 1_000)
       throw new Error("The Claude artifact list has too many pages")
@@ -278,7 +269,7 @@ export async function listClaudeArtifacts(input: {
     })
     list.pages.push({ cursor, artifacts: page.artifacts })
     for (const id of page.organizations) list.organizations.add(id)
-    if (!page.next) return { ...list, complete: true }
+    if (!page.next) return list
     if (cursors.has(page.next))
       throw new Error("Claude gave the same page cursor two times")
     cursors.add(page.next)
@@ -286,13 +277,55 @@ export async function listClaudeArtifacts(input: {
   }
 }
 
-/** Read one list page again, for the sharing state of its artifacts now. */
+/**
+ * Read one list page again, for the sharing state of the artifacts `ids` now.
+ * An id in neither result is not on the page any more: it is deleted, or it
+ * moved to another page.
+ */
 export async function relistClaudeArtifacts(input: {
   apiKey: string
   organizations: readonly string[]
   cursor: string | null
-}): Promise<ClaudeArtifact[]> {
-  return (await listPage({ ...input, page: input.cursor })).artifacts
+  ids: readonly string[]
+}): Promise<{ shared: Map<string, ClaudeArtifact>; withdrawn: string[] }> {
+  const page = await listPage({ ...input, page: input.cursor })
+  return {
+    shared: new Map(page.artifacts.map((artifact) => [artifact.id, artifact])),
+    withdrawn: input.ids.filter((id) => page.notShared.includes(id)),
+  }
+}
+
+/**
+ * Check a key for an admin, and give the organizations that it covers. With
+ * `organizations`, it looks for an artifact of each one, shared or not, and
+ * gives those that have one. Without them, it reads one page.
+ */
+export async function claudeKeyOrganizations(
+  apiKey: string,
+  organizations: readonly string[],
+): Promise<string[]> {
+  if (!organizations.length)
+    return (await listPage({ apiKey, page: null, interactive: true }))
+      .organizations
+  const covered: string[] = []
+  for (const organization of organizations) {
+    let page: string | null = null
+    for (let count = 0; count < CLAUDE_CATALOG_PAGES; count += 1) {
+      const answer: ArtifactPage = await listPage({
+        apiKey,
+        organizations: [organization],
+        page,
+        interactive: true,
+      })
+      if (answer.organizations.includes(organization)) {
+        covered.push(organization)
+        break
+      }
+      page = answer.next
+      if (!page) break
+    }
+  }
+  return covered
 }
 
 /** The content of an artifact as the API sends it. */
@@ -327,7 +360,7 @@ export async function downloadClaudeArtifact(
     if (response.status === 422) throw new ClaudeContentUnavailableError()
     throw new Error(`Claude answers with status ${response.status}`)
   }
-  const bytes = await boundedBytes(response, MAX_DOWNLOAD_BYTES)
+  const bytes = await readBoundedBytes(response, MAX_DOWNLOAD_BYTES)
   if (!bytes) throw new ClaudeContentUnavailableError()
   const md5 = response.headers.get("content-md5")
   if (md5 && md5 !== createHash("md5").update(bytes).digest("base64"))
