@@ -3,7 +3,6 @@ import type {
   PagerdutyOAuthAppCreds,
   PagerdutyRegion,
 } from "../../lib/connection-config.js"
-import { TOKEN_REQUEST_MAX_MS } from "../connectors/oauth/token-request.js"
 import type {
   PagerdutyAlertForMirror,
   PagerdutyIncidentForMirror,
@@ -110,7 +109,7 @@ async function exchangePagerdutyToken(
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
-    signal: AbortSignal.timeout(TOKEN_REQUEST_MAX_MS),
+    signal: AbortSignal.timeout(30_000),
   })
   if (!response.ok) {
     const text = await response.text().catch(() => "")

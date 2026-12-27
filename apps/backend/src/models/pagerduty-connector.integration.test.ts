@@ -39,7 +39,6 @@ import {
   serialisePagerdutyConnectionConfigForDb,
 } from "../lib/connection-config.js"
 import { generateObjectId } from "../lib/id.js"
-import { TOKEN_REQUEST_MAX_MS } from "../services/connectors/oauth/token-request.js"
 import { getConnectionDirectoryByConnectionId } from "./connection-directory.js"
 import {
   claimPagerdutyBindingInitialSync,
@@ -971,7 +970,7 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
         return call
       }
     }
-    const expires = "2026-09-15T00:00:00.000Z"
+    const expires = new Date(Date.now() + 3_600_000).toISOString()
 
     it("keep the first tokens when the provider accepts both", async () => {
       const arrive = bothArrive()
@@ -1063,6 +1062,52 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
       expect(config?.sourceSync).toEqual({ failures })
     })
 
+    it("renews the mark of a refresh that runs long", async () => {
+      const connectionId = generateObjectId("con")
+      await insertConnection(
+        connectionId,
+        storedConfig({
+          accountId: "acme",
+          status: "installed",
+          accessToken: "access-old",
+          refreshToken: "refresh-old",
+        }),
+      )
+      const marks = async () =>
+        Object.values(
+          ((await storedConfigOf(connectionId))?.tokenRefreshes ??
+            {}) as Record<string, number>,
+        )
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] })
+      try {
+        await refreshPagerdutyConnectionTokensWithLock({
+          orgId: storageOrgId,
+          connectionId,
+          env: storageEnv,
+          expectedRefreshToken: "refresh-old",
+          expectedAccessToken: "access-old",
+          refresh: async () => {
+            const [start = 0] = await marks()
+            vi.advanceTimersByTime(300_000)
+            for (;;) {
+              const [renewed = 0] = await marks()
+              if (renewed >= start + 300_000) break
+              await new Promise((resolve) => setTimeout(resolve, 20))
+            }
+            return {
+              accessToken: "access-fresh",
+              refreshToken: "refresh-rotated",
+              accessTokenExpiresAt: expires,
+            }
+          },
+        })
+        expect(vi.getTimerCount()).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+      expect(await marks()).toEqual([])
+    })
+
     it("does not wait for a refresh of a worker that stopped", async () => {
       const connectionId = generateObjectId("con")
       await insertConnection(connectionId, {
@@ -1072,7 +1117,7 @@ describeWithDatabase("PagerDuty connection storage (Postgres)", () => {
           accessToken: "access-old",
           refreshToken: "refresh-old",
         }),
-        tokenRefreshes: { stopped: Date.now() - 2 * TOKEN_REQUEST_MAX_MS },
+        tokenRefreshes: { stopped: Date.now() - 120_000 },
       })
       await expect(
         refreshPagerdutyConnectionTokensWithLock({

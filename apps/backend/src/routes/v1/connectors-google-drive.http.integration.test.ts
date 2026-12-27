@@ -367,6 +367,36 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
     expect(await rows(otherSeed)).toEqual([])
   })
 
+  it("saves the connection only in the organization that started the flow", async () => {
+    // One person is the admin of both organizations.
+    await getSystemDb()
+      .insert(members)
+      .values({
+        id: `member_two_${Date.now()}`,
+        organizationId: otherSeed.orgId,
+        userId: seed.userId,
+        role: "admin",
+        createdAt: new Date(),
+      })
+    try {
+      const flow = await start(undefined, { ...otherSeed, cookie: seed.cookie })
+
+      expect((await callback(flow)).status).toBe(200)
+
+      expect(await rows()).toEqual([])
+      expect(await rows(otherSeed)).toHaveLength(1)
+    } finally {
+      await getSystemDb()
+        .delete(members)
+        .where(
+          and(
+            eq(members.organizationId, otherSeed.orgId),
+            eq(members.userId, seed.userId),
+          ),
+        )
+    }
+  })
+
   it("refuses the callback of a person who is no admin any more", async () => {
     const flow = await start()
     const setRole = (role: string) =>
