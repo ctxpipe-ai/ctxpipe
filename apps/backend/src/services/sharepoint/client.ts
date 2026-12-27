@@ -9,8 +9,8 @@ import {
 import type { MicrosoftConnection } from "../../models/microsoft-connector.js"
 import { withMicrosoftToken } from "../microsoft-entra/access.js"
 import type { MicrosoftProvider } from "../microsoft-entra/oauth.js"
+import { downloadGraphFile } from "../microsoft-graph/download.js"
 import {
-  downloadGraphFile,
   GraphListTooLongError,
   graphPages,
   graphUrl,

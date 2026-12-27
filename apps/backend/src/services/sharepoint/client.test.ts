@@ -1,4 +1,4 @@
-import { HttpResponse, http } from "msw"
+import { delay, HttpResponse, http } from "msw"
 import { setupServer } from "msw/node"
 import {
   afterAll,
@@ -8,6 +8,7 @@ import {
   describe,
   expect,
   it,
+  vi,
 } from "vitest"
 
 import {
@@ -51,7 +52,10 @@ describe("SharePoint client", () => {
     fake = fakeSharePoint()
     server.resetHandlers(...fake.handlers)
   })
-  afterEach(() => server.resetHandlers())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    server.resetHandlers()
+  })
   afterAll(() => server.close())
 
   it.each([
@@ -226,4 +230,41 @@ describe("SharePoint client", () => {
     await messageOf(listSharePointLibraries(graph(), HANDBOOK))
     expect(fake.state.requests).toHaveLength(1)
   })
+
+  it.each([
+    ["waits on Retry-After", 200_000],
+    ["does not answer", 300],
+  ])(
+    "ends a list at its deadline when the last read %s",
+    async (name, left) => {
+      let skipped = 0
+      const now = Date.now
+      vi.spyOn(Date, "now").mockImplementation(() => now() + skipped)
+      let requests = 0
+      server.use(
+        http.get(DELTA, async ({ request }) => {
+          requests += 1
+          if (!request.url.includes("skip")) {
+            skipped = 30 * 60 * 1000 - left
+            return HttpResponse.json({
+              value: [{ id: "01PLAN000001" }],
+              "@odata.nextLink": `${DELTA}?skip=1`,
+            })
+          }
+          if (name === "does not answer") await delay("infinite")
+          return HttpResponse.json(
+            {},
+            { status: 429, headers: { "retry-after": "250" } },
+          )
+        }),
+      )
+      const start = now()
+      const list = await readSharePointDelta(graph(), LIBRARY)
+      expect(now() - start).toBeLessThan(3_000)
+      expect(requests).toBe(2)
+      // The start of the list, with no link: the caller deletes nothing.
+      expect([...(list?.items.keys() ?? [])]).toEqual(["01PLAN000001"])
+      expect(list?.deltaLink).toBeNull()
+    },
+  )
 })

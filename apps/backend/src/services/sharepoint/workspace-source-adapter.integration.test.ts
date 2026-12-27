@@ -670,6 +670,30 @@ describe("SharePoint source adapter (Postgres + msw)", () => {
     expect(workspace.text(docPath(1))).toContain("Changed")
   })
 
+  it("deletes nothing when the last read of a list waits past the deadline", async () => {
+    fake.state.pageSize = 2
+    for (const n of [1, 2, 3, 4, 5]) addPage(n)
+    const workspace = await setUp("sp-list-wait", onlyPages)
+    await workspace.sync()
+    const before = workspace.paths()
+
+    const list = /pages\/microsoft\.graph\.sitePage$/
+    vi.useFakeTimers({ toFake: ["Date"] })
+    server.use(
+      http.get(list, ({ request }) => {
+        if (!/[?&]skip=/.test(request.url))
+          vi.setSystemTime(Date.now() + 29 * 60 * 1000)
+      }),
+    )
+    fake.state.pages.delete(pageId(1))
+    fake.state.failures = [
+      { match: list, status: 429, retryAfter: "200", after: 1 },
+    ]
+    await workspace.sync()
+    expect(requests(list)).toHaveLength(2)
+    expect(workspace.paths()).toEqual([...before, `${PAGES}index.md`].sort())
+  })
+
   it("keeps what it read before a rate limit, and continues in the next sync", async () => {
     for (let n = 1; n <= 30; n += 1) addFile(n)
     fake.state.failures = [
