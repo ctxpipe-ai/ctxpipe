@@ -27,6 +27,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopeListBox } from "./ScopeListBox"
 import { ScopeListSkeleton } from "./ScopeListSkeleton"
 
 type SelectedFile = GoogleDriveSourceScope["files"][number]
@@ -122,7 +123,7 @@ export function GoogleDriveScopeEditor(props: SourceScopeEditorProps) {
           <ScopeListSkeleton label="Loading the picked files" />
         </div>
       ) : options.length ? (
-        <div className="max-h-[min(320px,calc(var(--visual-viewport-height)*0.45))] min-h-0 overflow-auto rounded-md border border-border p-3">
+        <ScopeListBox isTall>
           <CheckboxGroup
             aria-label={heading}
             value={selected.map((file) => file.id)}
@@ -134,7 +135,7 @@ export function GoogleDriveScopeEditor(props: SourceScopeEditorProps) {
               </Checkbox>
             ))}
           </CheckboxGroup>
-        </div>
+        </ScopeListBox>
       ) : (
         <EmptyState
           align="start"

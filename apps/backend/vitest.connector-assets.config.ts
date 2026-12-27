@@ -3,13 +3,16 @@ import { defineConfig } from "vitest/config"
 export default defineConfig({
   test: {
     environment: "node",
+    // As in vitest.config.ts: a kept connection has a timer of its own, which
+    // a test with fake timers then counts.
+    setupFiles: ["../../shared/test-fetch-new-connections.ts"],
     // Native OpenWorkflow/Postgres proof and real-Postgres integration tests
     // need DATABASE_URL. They are not
     // part of the unit-level connector-asset gate.
     exclude: ["**/*.contract.test.ts", "**/*.integration.test.ts"],
     include: [
       "src/services/*/{assets,client,converter,incremental,markdown-images,page-tree,signature,sync}.test.ts",
-      "src/config/env-{google-drive,pagerduty}.test.ts",
+      "src/config/env-{google-drive,microsoft-entra,pagerduty}.test.ts",
       "src/services/confluence/forge-confluence-webhook.test.ts",
       "src/services/github/installation-write-client.test.ts",
       "src/lib/forge-app-manifest.test.ts",

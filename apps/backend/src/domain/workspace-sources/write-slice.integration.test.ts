@@ -317,6 +317,80 @@ it(
 )
 
 it(
+  "removes the wiki of an Azure DevOps project with its source, but not the work items that another source selects",
+  { timeout: 90_000 },
+  async () => {
+    const project = {
+      id: "5c1f0a52-3a0e-4d0b-9f0c-6a1f2b3c4d5e",
+      name: "Storefront",
+    }
+    const root = `azure-devops/acme/storefront--${project.id}/`
+    const scopeOf = (include: string[]) => ({
+      organization: "acme",
+      projects: [{ ...project, include }],
+    })
+    await withNativeHydrationFixture(
+      {
+        github: true,
+        githubWriteView: "writable",
+        writeStatus: "writable",
+        files: [
+          { path: `${root}work-items/1.md`, body: "# Checkout\n" },
+          { path: `${root}wiki/index.md`, body: "# Not all pages\n" },
+        ],
+      },
+      async (f) => {
+        await f.publish()
+        const revision = f.git("rev-parse", "HEAD")
+        const connectionId = "con_azure"
+        await replaceWorkspaceSourceRows({
+          orgId: f.org.id,
+          workspaceId: f.workspaceId,
+          revision,
+          rows: [
+            {
+              sourceKey: "boards",
+              provider: "azure-devops",
+              connectionId,
+              scope: scopeOf(["work-items"]),
+              status: "ok",
+              statusDetail: null,
+            },
+          ],
+        })
+        const env = parseEnv(process.env)
+        await cleanupRemovedSources({
+          orgId: f.org.id,
+          workspaceId: f.workspaceId,
+          revision,
+          removed: [
+            {
+              provider: "azure-devops",
+              connectionId,
+              scope: scopeOf(["work-items", "wiki"]),
+            },
+          ],
+          adapters: SOURCE_ADAPTERS,
+          write: async (write) => {
+            await writeWorkspaceSlice(write, env)
+          },
+        })
+        const [job] = await connectorMirrorJobs(f)
+        if (!job) throw new Error("Expected a queued cleanup")
+        await runConnectorMirror(f, job.id)
+
+        expect(
+          f
+            .git("--git-dir", f.remote, "ls-tree", "-r", "--name-only", "main")
+            .split("\n")
+            .filter((path) => path.startsWith("azure-devops/")),
+        ).toEqual([`${root}work-items/1.md`])
+      },
+    )
+  },
+)
+
+it(
   "drops the write when a file under sources/ changed after the rows' revision",
   { timeout: 60_000 },
   async () => {

@@ -115,6 +115,14 @@ const envSchema = z
     GOOGLE_DRIVE_CLIENT_ID: z.string().min(1).optional(),
     GOOGLE_DRIVE_CLIENT_SECRET: z.string().min(1).optional(),
     GOOGLE_DRIVE_PICKER_API_KEY: z.string().min(1).optional(),
+    /**
+     * The Microsoft Entra app of the connectors that read Microsoft products
+     * (ADR-089). The tenant id is optional: with it, only accounts of that
+     * tenant can connect. Without it, accounts of each tenant can.
+     */
+    MICROSOFT_ENTRA_CLIENT_ID: z.string().min(1).optional(),
+    MICROSOFT_ENTRA_CLIENT_SECRET: z.string().min(1).optional(),
+    MICROSOFT_ENTRA_TENANT_ID: z.guid().toLowerCase().optional(),
     /** HMAC signing secret for the deployment's single Notion webhook subscription (Notion "verification token"). Set from the Notion developer UI after the first delivery. */
     NOTION_WEBHOOK_SECRET: z.string().min(1).optional(),
     /** Optional fallback when a forge `connections.config` row has no `confluenceForgeInstallUrl` (capabilities / Install step). */

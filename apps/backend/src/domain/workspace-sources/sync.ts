@@ -73,6 +73,8 @@ function underAny(path: string, prefixes: readonly string[]): boolean {
 export type ExistingBlob = {
   path: string
   sha: string
+  /** The size of the text of `sha`, for a Markdown file that was read. */
+  bytes?: number
   restamped?: string
 }
 
@@ -403,11 +405,12 @@ async function readExistingManaged(
     owners: readonly StampOwner[],
   ) => Promise<ReadonlyArray<ExistingBlob>>,
 ): Promise<{
-  files: Array<{ path: string; sha: string | null }>
+  files: Array<{ path: string; sha: string | null; bytes?: number }>
   restamps: Map<string, GitFileChange[]>
 }> {
   const restamps = new Map<string, GitFileChange[]>()
   const shas = new Map<string, string | null>()
+  const sizes = new Map<string, number>()
   const seen = new Map<string, number>()
   const trees: string[][] = []
   for (const [workspaceId, entry] of byWorkspace) {
@@ -422,6 +425,7 @@ async function readExistingManaged(
         blob.path,
         before === undefined || before === blob.sha ? blob.sha : null,
       )
+      if (blob.bytes !== undefined) sizes.set(blob.path, blob.bytes)
       if (blob.restamped !== undefined)
         restamped.push({ path: blob.path, content: blob.restamped })
     }
@@ -434,6 +438,7 @@ async function readExistingManaged(
       trees.filter((prefixes) => underAny(path, prefixes)).length
         ? sha
         : null,
+    ...(sizes.has(path) ? { bytes: sizes.get(path) } : {}),
   }))
   return { files, restamps }
 }

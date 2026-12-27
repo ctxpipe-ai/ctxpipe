@@ -1,4 +1,5 @@
 import {
+  IconBrandAzure,
   IconBrandFigma,
   IconBrandGithub,
   IconBrandGoogleDrive,
@@ -191,6 +192,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
       const draft = await createLinearDraft(orgSlug)
       return { connectionId: draft.connectionId }
     },
+  },
+  {
+    id: "azure-devops",
+    name: "Azure DevOps",
+    description: "Sync work items and wiki pages from selected projects.",
+    group: "work",
+    Mark: IconBrandAzure,
+    availability: "available",
+    start: openSetup,
   },
   {
     id: "slack",

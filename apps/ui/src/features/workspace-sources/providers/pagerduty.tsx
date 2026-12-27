@@ -24,6 +24,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopeListBox } from "./ScopeListBox"
 import { ScopeListSkeleton } from "./ScopeListSkeleton"
 
 /** The selected service ids of a source scope. A bad scope starts empty. */
@@ -107,7 +108,7 @@ export function PagerdutyScopeEditor(props: SourceScopeEditorProps) {
         value={search}
         onChange={setSearch}
       />
-      <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
+      <ScopeListBox>
         {loading ? (
           <ScopeListSkeleton label="Searching PagerDuty" />
         ) : servicesQuery.isError ? (
@@ -149,7 +150,7 @@ export function PagerdutyScopeEditor(props: SourceScopeEditorProps) {
             ) : null}
           </div>
         )}
-      </div>
+      </ScopeListBox>
       {selected.length ? (
         <TagGroup
           label="Selected"

@@ -64,14 +64,20 @@ function readStamp(
   const text = body.toString("utf8")
   const stamp = readSourcesStamp(text)
   // No front matter: the sync does not stamp the file.
-  if (!stamp) return blob
+  if (!stamp) return { ...blob, bytes: body.byteLength }
   const sha = stamp.sources ? gitBlobSha(stamp.stripped) : blob.sha
+  const bytes = Buffer.byteLength(stamp.stripped)
   const right =
     !sourcePath ||
     (stamp.sources?.length === 1 && stamp.sources[0] === sourcePath)
   return right
-    ? { path: blob.path, sha }
-    : { path: blob.path, sha, restamped: stampSources(text, [sourcePath]) }
+    ? { path: blob.path, sha, bytes }
+    : {
+        path: blob.path,
+        sha,
+        bytes,
+        restamped: stampSources(text, [sourcePath]),
+      }
 }
 
 /**

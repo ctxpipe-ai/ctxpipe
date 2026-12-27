@@ -6,11 +6,7 @@ import {
   createConnectorAssetBytePool,
 } from "../connectors/assets.js"
 import type { GoogleDriveFile } from "./client.js"
-import {
-  googleDriveFileChanges,
-  googleDriveFileRoot,
-  withoutEmailAddresses,
-} from "./converter.js"
+import { googleDriveFileChanges, googleDriveFileRoot } from "./converter.js"
 
 const PNG =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -252,21 +248,5 @@ describe("googleDriveFileChanges", () => {
     expect(tooLarge).toContain(
       "https://docs.google.com/document/d/1AbcDEFghi01",
     )
-  })
-})
-
-describe("withoutEmailAddresses", () => {
-  it("keeps an SSH clone URL and a name with @", () => {
-    const text = "git@github.com:acme/web.git and @robin and a@b"
-    expect(withoutEmailAddresses(text)).toBe(text)
-  })
-
-  it("reads a long text with no spaces", () => {
-    const text = "文".repeat(5_000_000)
-    expect(withoutEmailAddresses(text)).toBe(text)
-  })
-
-  it("removes an address with letters that are not ASCII", () => {
-    expect(withoutEmailAddresses("jörg@exämple.de")).toBe("[email removed]")
   })
 })

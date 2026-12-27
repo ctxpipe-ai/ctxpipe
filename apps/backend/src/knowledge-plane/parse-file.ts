@@ -74,6 +74,8 @@ export function parseKnowledgeFile(input: {
   content: string
   /** Path of each GitHub source file → its repository URL. */
   sourceRepositories: ReadonlyMap<string, string>
+  /** See `fileReferences`. */
+  hasSharedWorkItemIds?: boolean
 }): ParsedFile {
   const parsed = hydrateKnowledgeTree({
     workspaceId: input.workspaceId,
@@ -103,6 +105,7 @@ export function parseKnowledgeFile(input: {
       links: unit.links,
       attributes,
       sourceRepositories: input.sourceRepositories,
+      hasSharedWorkItemIds: input.hasSharedWorkItemIds,
     }),
   }
 }

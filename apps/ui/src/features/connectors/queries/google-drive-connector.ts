@@ -6,7 +6,6 @@ export type GoogleDrivePickedFiles = Awaited<
 >
 
 export const googleDriveConnectorKeys = {
-  setup: (orgSlug: string) => ["google-drive-setup", orgSlug] as const,
   files: (orgSlug: string, connectionId: string) =>
     ["google-drive-picked-files", orgSlug, connectionId] as const,
 }

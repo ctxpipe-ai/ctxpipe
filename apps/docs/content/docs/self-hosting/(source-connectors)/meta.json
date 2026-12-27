@@ -2,6 +2,7 @@
   "title": "Set up connectors",
   "pages": [
     "github",
+    "azure-devops",
     "buildkite",
     "confluence-atlassian",
     "google-drive",

@@ -16,6 +16,8 @@
  * - `/callback/:id` is the provider name. OAuth client ids are public.
  * - `/drive/v3/files/:id` — the outgoing calls to Google Drive. The id opens a
  *   file that its owner shares by link.
+ * - `dev.azure.com/:organization/:project/_apis` — the outgoing calls to Azure
+ *   DevOps. The names are those of a customer.
  * - GitHub and Buildkite webhook `/:connectionId` is an id, not the HMAC
  *   secret.
  * - Forge, Slack, Linear, Notion, and PagerDuty webhook URLs have no secret
@@ -38,6 +40,14 @@ const SECRET_PATH_RULES: { pattern: RegExp; replacement: string }[] = [
   {
     pattern: /\/drive\/v3\/files\/[^/?#]+/g,
     replacement: "/drive/v3/files/{file}",
+  },
+  {
+    pattern: /^(https?:\/\/[^/?#]+)?\/[^/?#]+(?:\/[^/?#]+)?(?=\/_apis\/)/g,
+    replacement: "$1/{organization}",
+  },
+  {
+    pattern: /\/_apis\/projects\/[^/?#]+/g,
+    replacement: "/_apis/projects/{project}",
   },
   // The port bridge of a nitro session: a 48-hex token picks a sandbox port.
   {

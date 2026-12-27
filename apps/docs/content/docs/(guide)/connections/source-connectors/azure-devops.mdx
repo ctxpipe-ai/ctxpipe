@@ -1,0 +1,150 @@
+---
+title: Azure DevOps connector
+description: Connect a Microsoft account, select Azure DevOps projects, and sync their work items and wiki pages into a Workspace.
+---
+
+The **Azure DevOps connector** copies the work items and the wiki pages of the
+projects that you select into a [Workspace's](/docs/workspaces) GitHub
+repository. ctxpipe then indexes them like other knowledge files. A source file
+in the Workspace holds the list of projects. A pull request adds it, so a person
+reviews the list before content syncs.
+
+ctxpipe only reads. It changes nothing in Azure DevOps.
+
+On a self-hosted deployment, the operator makes an app registration in Microsoft
+Entra ID first. See [Self-host Azure DevOps](/docs/self-hosting/azure-devops).
+
+<Callout type="warn" title="Everyone in the Workspace can read the selected projects">
+  ctxpipe copies the text into the Workspace repository. Everyone who can read
+  the Workspace or its repository can read the text, even people who cannot
+  open the project in Azure DevOps. Git keeps every version of a file.
+</Callout>
+
+## What is mirrored
+
+| Content | What ctxpipe writes |
+| --- | --- |
+| Work items | Title, type, state, area, iteration, tags, assignee, description, repro steps, acceptance criteria, links, comments, and attached files |
+| Wiki | The pages of the project wiki and of each wiki that is published from a repository |
+
+- ctxpipe does not copy test cases, boards, queries, pipelines, or pull
+  requests. For code in Azure Repos, link the repository to the Workspace.
+- ctxpipe replaces email addresses in the text with `[email removed]`. Other
+  personal data in the text can remain.
+- Files of a wiki page are not copied, because Azure DevOps has no request that
+  reads them. The page then says “Image not copied”.
+- ctxpipe leaves out a link that holds a password or an access key. The text then
+  says `[private link omitted]`.
+- ctxpipe cuts a text after 500,000 characters. It copies at most 64 MiB of
+  work item text and 64 MiB of wiki text of one project. When a project has
+  more, ctxpipe copies the newest work items (the highest numbers), and `index.md` in the
+  folder says that some content is missing.
+
+## Connect Azure DevOps
+
+You need a work or school account that is a member of the Azure DevOps
+organization. The organization must be connected to the Microsoft Entra tenant
+of that account. Azure DevOps does not let ctxpipe use a personal Microsoft
+account.
+
+<Callout title="Use an account for ctxpipe">
+  ctxpipe can read each project that the connected account can open. A person
+  who can merge a source file into a Workspace can add any of these projects.
+  To limit this, connect an account that has read access only to the projects
+  that you want to share.
+</Callout>
+
+Follow [Add a tool to a Workspace](/docs/connections#add-a-tool-to-a-workspace).
+For Azure DevOps:
+
+1. On **Connectors**, select **Add connection**, then select **Connect** on the
+   **Azure DevOps** row. Select **Connect Microsoft account**. Microsoft opens
+   in a new window and asks for access to work items, wikis, and your Azure
+   DevOps profile. Accept it. When Microsoft asks for an admin approval, see
+   [Troubleshooting](#troubleshooting).
+2. In **Add to Workspaces**, select the Workspaces. For each one, select the
+   organization and its projects. For each project, select **Work items**,
+   **Wiki**, or both.
+3. Merge the pull request that adds `sources/azure-devops/<name>.md`.
+
+One source has the projects of one organization. For another organization, add
+another source.
+
+## Source file
+
+```markdown
+---
+provider: azure-devops
+connection: con_example
+organization: acme
+projects:
+  - id: 5c1f0a52-3a0e-4d0b-9f0c-6a1f2b3c4d5e
+    name: Storefront
+    include:
+      - work-items
+      - wiki
+---
+
+Work of the storefront team.
+```
+
+Write the organization in lower case.
+
+## Files in the repository
+
+```text
+azure-devops/<organization>/<project>--<project-id>/work-items/<id>.md
+azure-devops/<organization>/<project>--<project-id>/work-items/assets/<id>/<file>
+azure-devops/<organization>/<project>--<project-id>/wiki/<wiki>--<wiki-id>/<page>--<page-id>/index.md
+```
+
+The `name` in the source file names the folder of the project. When the project
+gets a new name in Azure DevOps, the folder stays. A wiki page that gets a new
+name or a new parent moves with its subpages.
+
+In the knowledge graph, a work item is an issue. ctxpipe links it to its parent
+work item, and to the GitHub issues and pull requests that name it with
+`AB#<id>`. `AB#<id>` does not name an organization, so ctxpipe does not link it
+when a Workspace has sources of two Azure DevOps organizations.
+
+## Check the setup
+
+1. The Microsoft account shows on **Connectors**.
+2. After the merge, the Workspace repository has files under `azure-devops/`.
+3. Change a work item in Azure DevOps, then choose **Sync now** on the connector
+   card. The file in the repository changes. Azure DevOps sends ctxpipe no
+   change alert, so without **Sync now** the change comes with the daily sync.
+
+The first sync of a large project can take a long time, because Azure DevOps
+gives the comments of only one work item in each request. Later syncs read only
+the work items that changed.
+
+## Troubleshooting
+
+- **“Azure DevOps is not set up on this ctxpipe deployment”.** The operator must
+  add the Microsoft Entra settings. See
+  [Self-host Azure DevOps](/docs/self-hosting/azure-devops).
+- **Microsoft shows “Need admin approval”.** Your company lets only an admin
+  approve an app. Ask a Microsoft Entra admin to approve ctxpipe for the
+  company, then connect again.
+- **No organization shows in the list.** The account is not a member of an
+  organization, or the organization uses another Microsoft Entra tenant. Ask an
+  administrator of the Azure DevOps organization to add the account.
+- **The card shows “Needs reconnect”.** Microsoft does not accept the access any
+  more. For example, the person or an admin removed ctxpipe, or the password
+  changed. ctxpipe keeps the files and stops the sync. Select **Reconnect Azure
+  DevOps** on the card, and use an account of the same company. ctxpipe refuses
+  an account of another Microsoft Entra tenant.
+- **The source shows “Out of access”.** The account cannot open a selected
+  project any more, or the project is deleted. ctxpipe keeps its files, and the
+  other projects of the source still sync. Give the account access again, or
+  remove the project from the source. A project also shows this when
+  you permanently delete its last work items, or delete its last wiki page,
+  because ctxpipe then cannot see the difference from a lost permission. When
+  the work items are in the Recycle Bin or in another project that the account
+  can read, ctxpipe deletes their files.
+- **You removed the connector.** ctxpipe deletes the saved access, but it does
+  not end the access at Microsoft. To end it, remove ctxpipe in
+  [My Apps](https://myapps.microsoft.com).
+
+For other problems, see [Troubleshooting](/docs/connections#troubleshooting).

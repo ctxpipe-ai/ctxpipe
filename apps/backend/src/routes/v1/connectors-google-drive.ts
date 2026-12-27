@@ -16,6 +16,7 @@ import {
   saveGoogleDriveConnection,
 } from "../../models/google-drive-connector.js"
 import { getLogger } from "../../observability/logger.js"
+import { withoutEmailAddresses } from "../../services/connectors/customer-text.js"
 import { pkcePair } from "../../services/connectors/oauth/pkce.js"
 import {
   oauthInvalidStateResponse,
@@ -27,7 +28,6 @@ import {
   getGoogleDriveAccount,
   getGoogleDriveFile,
 } from "../../services/google-drive/client.js"
-import { withoutEmailAddresses } from "../../services/google-drive/converter.js"
 import {
   exchangeGoogleDriveCode,
   GoogleDriveMissingAccessError,

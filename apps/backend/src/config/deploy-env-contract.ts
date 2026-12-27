@@ -155,6 +155,8 @@ export function sampleValue(name: string): string {
   if (name === "EMAIL_FROM_ADDRESS") return "noreply@example.com"
   if (name === "MODEL_PROVIDER_ALLOWLIST") return `azure,${JEV_PROVIDER}`
   if (/_(URL|URI)$/.test(name)) return "https://set.example.com/"
+  if (name === "MICROSOFT_ENTRA_TENANT_ID")
+    return "11111111-1111-1111-1111-111111111111"
   // 64 hex characters: valid for AUTH_SECRET (32 or more characters) and
   // CONNECTION_SECRETS_ENCRYPTION_KEY (a 32-byte hex key).
   return "0123456789abcdef".repeat(4)

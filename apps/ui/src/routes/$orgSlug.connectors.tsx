@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
+  AzureDevOpsConnectionCard,
+  AzureDevOpsSetupDialog,
   BuildkiteConnectionCard,
   BuildkiteSetupDialog,
   ConfluenceConnectionCard,
@@ -202,6 +204,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const buildkite = setupOf("buildkite")
   const plain = setupOf("plain")
   const googleDrive = setupOf("google-drive")
+  const azureDevOps = setupOf("azure-devops")
 
   // The catalog Fix marks a card for a moment.
   useEffect(() => {
@@ -427,6 +430,19 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 />
               )
             }
+            if (row.type === "azure-devops") {
+              return (
+                <AzureDevOpsConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connection={row}
+                  marked={marked}
+                  onOpenSetup={() =>
+                    openSetup({ type: "azure-devops", connectionId: row.id })
+                  }
+                />
+              )
+            }
             return (
               <GithubConnectionCard
                 key={row.id}
@@ -612,6 +628,17 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         orgSlug={orgSlug}
         connectionId={googleDrive?.connectionId}
         isOpen={googleDrive?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+
+      <AzureDevOpsSetupDialog
+        key={azureDevOps?.connectionId ?? "azure-devops-setup"}
+        orgSlug={orgSlug}
+        connectionId={azureDevOps?.connectionId}
+        isOpen={azureDevOps?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()

@@ -10,6 +10,7 @@ import {
 import { SOURCES_FILE_PATH } from "../domain/workspace-sources/sources-file.js"
 import { caseDuplicateCount } from "../domain/workspaces/case-duplicates.js"
 import { servingIdForKnowledgePath } from "../domain/workspaces/hydrate.js"
+import { parseSimpleFrontMatter } from "../domain/workspaces/layout.js"
 import { withGitTimes } from "../domain/workspaces/source-time.js"
 import {
   type DocumentRows,
@@ -418,10 +419,13 @@ const fileVersion = (blobSha: string, variant: string) =>
  *   resolves to a Workspace path (`workspaceBlobPath`);
  * - the source repositories of the tree, because the `CHANGED` keys of a
  *   package file come from them;
- * - the Google Drive source, if the tree has one. A file that an earlier code
- *   version stored has no key for a link to a Google file. Only a Workspace
- *   with this source can use the key, so only its files are written again
- *   (ADR-086), and `KNOWLEDGE_PROJECTION_CODE_VERSION` stays.
+ * - `google-drive` and `azure-devops`, each if the tree has a source of it. A
+ *   file that an earlier code version stored has no key for a link to such
+ *   content. Only a Workspace with this source can use the key, so only its
+ *   files are written again (ADR-086, ADR-089), and
+ *   `KNOWLEDGE_PROJECTION_CODE_VERSION` stays;
+ * - that the sources name two or more Azure DevOps organizations, because a
+ *   work item then has no key for `AB#123`.
  *
  * A full rebuild after lost rows also adds its `rebuildId` (ADR-067 decision
  * 8), so that it writes each file version again. Without it, the variant is
@@ -432,7 +436,8 @@ const fileVariant = (
   knowledge: {
     remoteUrl: string
     sourceRepositories: ReadonlyMap<string, string>
-    hasGoogleDriveSource: boolean
+    linkedProviders: readonly string[]
+    hasSharedWorkItemIds: boolean
   } | null,
   rebuildId: string | null,
 ) =>
@@ -443,7 +448,8 @@ const fileVariant = (
         knowledge && [
           knowledge.remoteUrl,
           [...knowledge.sourceRepositories].sort(),
-          ...(knowledge.hasGoogleDriveSource ? ["google-drive"] : []),
+          ...knowledge.linkedProviders,
+          ...(knowledge.hasSharedWorkItemIds ? ["shared-work-item-ids"] : []),
         ],
         ...(rebuildId ? [rebuildId] : []),
       ]),
@@ -506,7 +512,7 @@ async function applyChangeSet(input: {
     isKnowledgePath(path) || fileType(path) !== null
   const tree = await regularFiles(directory, input.tip, root)
   const blobPath = workspaceBlobPath(input.remote.url, root)
-  const sourceRepositories = await sourceRepositoriesAt(
+  const { sourceRepositories, hasSharedWorkItemIds } = await sourceFactsAt(
     directory,
     tree,
     input.remote.url,
@@ -517,9 +523,12 @@ async function applyChangeSet(input: {
       {
         remoteUrl: input.remote.url,
         sourceRepositories,
-        hasGoogleDriveSource: [...tree.keys()].some((path) =>
-          path.startsWith(`${SOURCES_FOLDER_PREFIX}google-drive/`),
+        linkedProviders: ["google-drive", "azure-devops"].filter((provider) =>
+          [...tree.keys()].some((path) =>
+            path.startsWith(`${SOURCES_FOLDER_PREFIX}${provider}/`),
+          ),
         ),
+        hasSharedWorkItemIds,
       },
       input.rebuildId,
     ),
@@ -575,6 +584,7 @@ async function applyChangeSet(input: {
         workspaceId,
         blobPath,
         sourceRepositories,
+        hasSharedWorkItemIds,
         observedAt,
         paths: batch,
         blobs: batch.map((path) => tree.get(path) ?? ""),
@@ -873,6 +883,7 @@ async function projectFiles(input: {
   workspaceId: string
   blobPath: ReturnType<typeof workspaceBlobPath>
   sourceRepositories: Map<string, string>
+  hasSharedWorkItemIds: boolean
   observedAt: Date
   paths: string[]
   /** The blob id of each path. */
@@ -988,6 +999,7 @@ async function projectFiles(input: {
         path,
         content,
         sourceRepositories: input.sourceRepositories,
+        hasSharedWorkItemIds: input.hasSharedWorkItemIds,
       })
       if (parsed.kind === "failed") fail(path, parsed.error)
       if (parsed.kind === "unit")
@@ -1099,17 +1111,23 @@ async function projectFiles(input: {
 }
 
 /**
- * The repository URL of each GitHub source file of the tree, for the
- * `CHANGED` keys of a package file. A change of the sources starts a full
- * rebuild (ADR-067 decision 4), so each package file gets the new URLs.
+ * What the keys of a file need from the sources of the tree: the repository
+ * URL of each GitHub source file, for the `CHANGED` keys of a package file,
+ * and whether there are two or more Azure DevOps organizations. A change of
+ * the sources starts a full rebuild (ADR-067 decision 4), so each file gets
+ * the new facts.
  */
-async function sourceRepositoriesAt(
+async function sourceFactsAt(
   directory: string,
   tree: ReadonlyMap<string, string>,
   workspaceUrl: string,
-): Promise<Map<string, string>> {
+): Promise<{
+  sourceRepositories: Map<string, string>
+  hasSharedWorkItemIds: boolean
+}> {
   const paths = [...tree.keys()].filter(isSourcesTreePath)
-  if (paths.length === 0) return new Map()
+  if (paths.length === 0)
+    return { sourceRepositories: new Map(), hasSharedWorkItemIds: false }
   const blobs = await readGitBlobs(
     directory,
     paths.map((path) => tree.get(path) ?? ""),
@@ -1117,7 +1135,18 @@ async function sourceRepositoriesAt(
   const text = new Map(
     paths.map((path, index) => [path, blobs[index]?.toString("utf8") ?? ""]),
   )
-  return new Map(
+  const azureOrganizations = new Set(
+    paths
+      .filter((path) =>
+        path.startsWith(`${SOURCES_FOLDER_PREFIX}azure-devops/`),
+      )
+      .map(
+        (path) =>
+          parseSimpleFrontMatter(text.get(path) ?? "").attributes.organization,
+      )
+      .filter((organization) => typeof organization === "string"),
+  )
+  const sourceRepositories = new Map(
     githubSourceRepositories(
       text.get(SOURCES_FILE_PATH) ?? null,
       null,
@@ -1129,6 +1158,10 @@ async function sourceRepositoriesAt(
       .filter((source) => source.path.startsWith(SOURCES_FOLDER_PREFIX))
       .map((source) => [source.path, source.gitUrl]),
   )
+  return {
+    sourceRepositories,
+    hasSharedWorkItemIds: azureOrganizations.size > 1,
+  }
 }
 
 /** Call `call` for each batch of at most `size` items, in order. */

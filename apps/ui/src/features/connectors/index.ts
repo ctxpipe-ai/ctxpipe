@@ -1,3 +1,5 @@
+export { AzureDevOpsConnectionCard } from "./components/AzureDevOpsConnectionCard"
+export { AzureDevOpsSetupDialog } from "./components/AzureDevOpsSetupDialog"
 export { BuildkiteConnectionCard } from "./components/BuildkiteConnectionCard"
 export { BuildkiteSetupDialog } from "./components/BuildkiteSetupDialog"
 export { ConfluenceConnectionCard } from "./components/ConfluenceConnectionCard"

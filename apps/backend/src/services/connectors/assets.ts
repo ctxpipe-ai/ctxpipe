@@ -128,7 +128,9 @@ export function consumeConnectorAssetTransferBytes(
   return true
 }
 
-function consumeConnectorAssetCandidate(budget: ConnectorAssetBudget): boolean {
+export function consumeConnectorAssetCandidate(
+  budget: ConnectorAssetBudget,
+): boolean {
   if (budget.remainingAssets <= 0 || budget.deadlineAt <= Date.now()) {
     return false
   }

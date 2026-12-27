@@ -40,7 +40,11 @@ export function staleSourcePaths(
   paths: readonly string[],
   read: SourceItemFiles,
 ): string[] {
-  const desired = new Set(read.files.map((file) => file.path))
+  // A large item can keep thousands of paths, so an exact path needs no scan.
+  const desired = new Set([
+    ...read.files.map((file) => file.path),
+    ...(read.preserve ?? []),
+  ])
   return paths.filter(
     (path) =>
       !desired.has(path) &&

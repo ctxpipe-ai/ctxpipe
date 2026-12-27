@@ -460,6 +460,34 @@ describe("SecretsConstruct connector secrets", () => {
       })
     }
   })
+
+  it("injects the Microsoft Entra settings into service tasks", () => {
+    const template = synthCtxPipe({
+      microsoftEntraClientId: cdk.SecretValue.unsafePlainText("client-id"),
+      microsoftEntraClientSecret:
+        cdk.SecretValue.unsafePlainText("client-secret"),
+      microsoftEntraTenantId: cdk.SecretValue.unsafePlainText("tenant-id"),
+    })
+
+    for (const name of [
+      "MICROSOFT_ENTRA_CLIENT_ID",
+      "MICROSOFT_ENTRA_CLIENT_SECRET",
+      "MICROSOFT_ENTRA_TENANT_ID",
+    ]) {
+      template.hasResourceProperties("AWS::ECS::TaskDefinition", {
+        ContainerDefinitions: Match.arrayWith([
+          Match.objectLike({
+            Secrets: Match.arrayWith([
+              Match.objectLike({
+                Name: name,
+                ValueFrom: Match.anyValue(),
+              }),
+            ]),
+          }),
+        ]),
+      })
+    }
+  })
 })
 
 describe("the GitHub App slug of the backend", () => {

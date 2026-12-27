@@ -1,3 +1,10 @@
+export class ProviderAnswerTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`The provider answer is larger than ${maxBytes} bytes`)
+    this.name = "ProviderAnswerTooLargeError"
+  }
+}
+
 /** {@link readBoundedText} of a JSON body. */
 export async function readBoundedJson(
   response: Response,
@@ -6,17 +13,24 @@ export async function readBoundedJson(
   return JSON.parse(await readBoundedText(response, maxBytes))
 }
 
-/**
- * Read the text body of a provider answer, at most `maxBytes`. The read stops
- * when the body passes the limit, so one provider answer cannot fill the
- * memory of the backend or the worker.
- */
+/** {@link readBoundedBytes} of a text body. */
 export async function readBoundedText(
   response: Response,
   maxBytes: number,
 ): Promise<string> {
-  const tooLarge = () =>
-    new Error(`The provider answer is larger than ${maxBytes} bytes`)
+  return (await readBoundedBytes(response, maxBytes)).toString("utf8")
+}
+
+/**
+ * Read the body of a provider answer, at most `maxBytes`. The read stops
+ * when the body passes the limit, so one provider answer cannot fill the
+ * memory of the backend or the worker.
+ */
+export async function readBoundedBytes(
+  response: Response,
+  maxBytes: number,
+): Promise<Buffer> {
+  const tooLarge = () => new ProviderAnswerTooLargeError(maxBytes)
   // The cancel is not awaited: a stream can wait for its source to stop,
   // and the error must not wait for that.
   if (Number(response.headers.get("content-length")) > maxBytes) {
@@ -36,5 +50,5 @@ export async function readBoundedText(
     }
     chunks.push(next.value)
   }
-  return Buffer.concat(chunks).toString("utf8")
+  return Buffer.concat(chunks)
 }

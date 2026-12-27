@@ -8,6 +8,7 @@ import {
   atlassianCapabilitiesHandler,
   atlassianOauthHandler,
 } from "@/mocks/atlassian-handlers"
+import { azureDevOpsSetupHandler } from "@/mocks/azure-devops-handlers"
 import {
   buildkiteStatusHandler,
   buildkiteStoryStatus,
@@ -967,6 +968,65 @@ export const GoogleDriveNotConfigured = meta.story({
     )
     await expect(
       body.queryByRole("button", { name: "Connect Google Drive" }),
+    ).toBeNull()
+  },
+})
+
+/**
+ * Connectors page of a self-hosted ctxpipe without a Microsoft Entra app: the
+ * admin chose Azure DevOps in the catalog, and the setup says that the operator
+ * must add the settings first.
+ */
+export const AzureDevOpsNotConfigured = meta.story({
+  render: pageRender,
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.get(
+        ({ request }) =>
+          new URL(request.url).pathname === `/${orgSlug}/api/v1/connectors`,
+        () =>
+          HttpResponse.json({
+            items: [
+              {
+                id: "conn_azure_1",
+                type: "azure-devops",
+                displayName: "Robin Lee",
+                status: "connected",
+                createdAt: "2025-01-01T00:00:00.000Z",
+                updatedAt: "2025-01-02T00:00:00.000Z",
+              },
+            ],
+          }),
+      ),
+      azureDevOpsSetupHandler(false),
+      // The org shell lists the Workspaces.
+      workspaceListHandler([]),
+    )
+  },
+  parameters: {
+    storyRoute: connectorsRoute,
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    // The saved connection keeps its card, so the admin can remove it.
+    await body.findByRole("button", { name: "Azure DevOps connector actions" })
+    await userEvent.click(body.getByRole("button", { name: "Add connection" }))
+    await userEvent.click(
+      await body.findByRole("button", {
+        name: "Add another Azure DevOps connection",
+      }),
+    )
+    await body.findByText(
+      "Azure DevOps is not set up on this ctxpipe deployment",
+    )
+    await animationsEnded(canvasElement.ownerDocument)
+    await waitFor(() =>
+      expect(
+        body.getByRole("link", { name: /how to set up Azure DevOps/ }),
+      ).toBeVisible(),
+    )
+    await expect(
+      body.queryByRole("button", { name: "Connect Microsoft account" }),
     ).toBeNull()
   },
 })

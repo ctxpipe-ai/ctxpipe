@@ -20,6 +20,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopeListBox } from "./ScopeListBox"
 import { ScopeListSkeleton } from "./ScopeListSkeleton"
 
 type Option = { id: string; name: string }
@@ -124,7 +125,7 @@ export function PlainScopeEditor(props: SourceScopeEditorProps) {
         value={filter}
         onChange={setFilter}
       />
-      <div className="max-h-[min(320px,calc(var(--visual-viewport-height)*0.45))] min-h-0 overflow-auto rounded-md border border-border p-3">
+      <ScopeListBox isTall>
         {loading ? (
           <ScopeListSkeleton label="Loading Plain Help Centers and labels" />
         ) : catalogQuery.isError ? (
@@ -155,7 +156,7 @@ export function PlainScopeEditor(props: SourceScopeEditorProps) {
             ))}
           </div>
         )}
-      </div>
+      </ScopeListBox>
       {/* A failed load shows its error alone: the user cannot select now. */}
       {helpCenters.length + labels.length === 0 && !catalogQuery.isError ? (
         <p className="type-body text-muted-foreground">

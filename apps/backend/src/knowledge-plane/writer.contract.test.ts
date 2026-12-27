@@ -1758,32 +1758,60 @@ describe("reference keys (CTX-1400)", () => {
     }
   })
 
-  it("the first Google Drive source writes the stored files again, so that a link of an old file gets its key (ADR-086)", async () => {
-    const remote = await Remote.create()
-    try {
-      const workspaceId = await newWorkspace()
-      await run(
-        remote,
-        workspaceId,
-        await remote.commit({
-          "docs/plan.md":
-            "See https://docs.google.com/document/d/1PlanDoc000001/edit\n",
-        }),
-      )
-      const source = (provider: string) => ({
-        [`sources/${provider}/a.md`]: `---\nprovider: ${provider}\nconnection: con_a\n---\n`,
-      })
-      // The source of another provider writes only itself.
-      expect(
-        await run(remote, workspaceId, await remote.commit(source("linear"))),
-      ).toMatchObject({ mode: "full", documentsChanged: 1 })
-      expect(
+  it.each([
+    ["google-drive", "ADR-086"],
+    ["azure-devops", "ADR-089"],
+  ])(
+    "the first %s source writes the stored files again, so that a link of an old file gets its key (%s)",
+    async (linked) => {
+      const remote = await Remote.create()
+      try {
+        const workspaceId = await newWorkspace()
         await run(
           remote,
           workspaceId,
-          await remote.commit(source("google-drive")),
-        ),
-      ).toMatchObject({ mode: "full", documentsChanged: 3 })
+          await remote.commit({
+            "docs/plan.md":
+              "See https://docs.google.com/document/d/1PlanDoc000001/edit\n",
+          }),
+        )
+        const source = (provider: string) => ({
+          [`sources/${provider}/a.md`]: `---\nprovider: ${provider}\nconnection: con_a\n---\n`,
+        })
+        // The source of another provider writes only itself.
+        expect(
+          await run(remote, workspaceId, await remote.commit(source("linear"))),
+        ).toMatchObject({ mode: "full", documentsChanged: 1 })
+        expect(
+          await run(remote, workspaceId, await remote.commit(source(linked))),
+        ).toMatchObject({ mode: "full", documentsChanged: 3 })
+      } finally {
+        await remote.remove()
+      }
+    },
+  )
+
+  it("a source of a second Azure DevOps organization takes the AB# keys away (ADR-089)", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      const item = (organization: string) => ({
+        [`azure-devops/${organization}/shop--1/work-items/12.md`]: `---\nurl: https://dev.azure.com/${organization}/_workitems/edit/12\n---\n# Item\n`,
+        [`sources/azure-devops/${organization}.md`]: `---\nprovider: azure-devops\nconnection: con_a\norganization: ${organization}\n---\n`,
+      })
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({ "docs/plan.md": "See AB#12\n", ...item("acme") }),
+      )
+      const plan = "docs/plan.md"
+      expect(JSON.stringify(await frontierOf(workspaceId, plan))).toContain(
+        "azure-devops/acme/shop--1/work-items/12.md",
+      )
+      await run(remote, workspaceId, await remote.commit(item("acme-labs")))
+      expect(JSON.stringify(await frontierOf(workspaceId, plan))).not.toContain(
+        "azure-devops/",
+      )
     } finally {
       await remote.remove()
     }

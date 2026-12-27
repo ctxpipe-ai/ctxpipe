@@ -486,6 +486,24 @@ export class SecretsConstruct extends Construct {
                     props.connectorSecrets.googleDrivePickerApiKey,
                 }
               : {}),
+            ...(props.connectorSecrets.microsoftEntraClientId
+              ? {
+                  MICROSOFT_ENTRA_CLIENT_ID:
+                    props.connectorSecrets.microsoftEntraClientId,
+                }
+              : {}),
+            ...(props.connectorSecrets.microsoftEntraClientSecret
+              ? {
+                  MICROSOFT_ENTRA_CLIENT_SECRET:
+                    props.connectorSecrets.microsoftEntraClientSecret,
+                }
+              : {}),
+            ...(props.connectorSecrets.microsoftEntraTenantId
+              ? {
+                  MICROSOFT_ENTRA_TENANT_ID:
+                    props.connectorSecrets.microsoftEntraTenantId,
+                }
+              : {}),
           },
         })
       : undefined
@@ -630,6 +648,25 @@ export class SecretsConstruct extends Construct {
             connectorSecret,
             "GOOGLE_DRIVE_PICKER_API_KEY",
           )
+      }
+      if (props.connectorSecrets?.microsoftEntraClientId) {
+        connectorEnv.MICROSOFT_ENTRA_CLIENT_ID = ecs.Secret.fromSecretsManager(
+          connectorSecret,
+          "MICROSOFT_ENTRA_CLIENT_ID",
+        )
+      }
+      if (props.connectorSecrets?.microsoftEntraClientSecret) {
+        connectorEnv.MICROSOFT_ENTRA_CLIENT_SECRET =
+          ecs.Secret.fromSecretsManager(
+            connectorSecret,
+            "MICROSOFT_ENTRA_CLIENT_SECRET",
+          )
+      }
+      if (props.connectorSecrets?.microsoftEntraTenantId) {
+        connectorEnv.MICROSOFT_ENTRA_TENANT_ID = ecs.Secret.fromSecretsManager(
+          connectorSecret,
+          "MICROSOFT_ENTRA_TENANT_ID",
+        )
       }
     }
 

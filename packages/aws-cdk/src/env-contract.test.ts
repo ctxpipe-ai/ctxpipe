@@ -82,6 +82,9 @@ function taskEnvironments(
       googleDriveClientId: secret("google-drive-client-id"),
       googleDriveClientSecret: secret("google-drive-client-secret"),
       googleDrivePickerApiKey: secret("google-drive-picker-api-key"),
+      microsoftEntraClientId: secret("microsoft-entra-client-id"),
+      microsoftEntraClientSecret: secret("microsoft-entra-client-secret"),
+      microsoftEntraTenantId: secret("microsoft-entra-tenant-id"),
     },
     otel: {
       endpoint: "https://otel.example.com",

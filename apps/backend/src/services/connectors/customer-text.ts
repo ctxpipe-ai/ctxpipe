@@ -180,7 +180,7 @@ function withoutPhones(text: string, mark: Marker): string {
  * of non-Latin letters in an unbounded Unicode class fills the V8 backtrack
  * stack, so the bounds also keep a long article from a crash.
  */
-export function withoutEmails(text: string, mark: Marker): string {
+function withoutEmails(text: string, mark: Marker): string {
   let out = ""
   let copied = 0
   for (const match of text.matchAll(
@@ -544,6 +544,18 @@ function* nodesOf(tree: MarkdownNode): Generator<MarkdownNode> {
   }
 }
 
+/**
+ * The URLs of the images that a Markdown text shows. An image in code is text.
+ * A text that the parser cannot read in a bounded time gives none.
+ */
+export function markdownImageUrls(markdown: string): string[] {
+  const tree = isParseable(markdown) ? parsed(markdown) : null
+  if (!tree) return []
+  return [...nodesOf(tree)].flatMap(({ type, url }) =>
+    type === "image" && url ? [url] : [],
+  )
+}
+
 /** The start and end offsets of each code span and code block of the tree. */
 function codeRangesOf(tree: MarkdownNode): [number, number][] {
   const ranges: [number, number][] = []
@@ -795,6 +807,19 @@ export function customerPlainLine(
 function redactedLine(text: string, maxChars: number) {
   const head = cutAt(stripped(text).replace(/\s+/g, " ").trim(), maxChars)
   return { safe: redacted(head.text, "full", plainText), cut: head.cut }
+}
+
+/**
+ * A text without the email addresses in it. An SSH clone URL
+ * (`git@github.com:acme/web.git`) is not an address, and stays.
+ */
+export function withoutEmailAddresses(text: string): string {
+  return text
+    .split(/((?<![\w.+%-])git@[\w.-]{1,253}:[\w./~-]+)/)
+    .map((part, index) =>
+      index % 2 ? part : withoutEmails(part, (label) => `[${label}]`),
+    )
+    .join("")
 }
 
 /**

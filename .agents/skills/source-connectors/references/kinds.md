@@ -26,6 +26,8 @@ Plain (ADR-059) uses Workspace sources (ADR-050): scope in `sources/plain/<name>
 
 Google Drive (ADR-086) uses Workspace sources and the shared OAuth parts (`services/connectors/oauth/`): scope in `sources/google-drive/<name>.md`, only files that a person picked in the Google Picker (`drive.file`), no webhook. It is the anchor for a new OAuth connector.
 
+Azure DevOps (ADR-089) uses Workspace sources and the Microsoft Entra sign-in (`services/microsoft-entra/`), which each connector for a Microsoft product uses: scope in `sources/azure-devops/<name>.md`, the work items and wikis of selected projects, no webhook. Its sync reads only the changed work items, because Azure DevOps gives the comments only for one item in each request.
+
 Live updates: signed provider webhook → `*-sync-entity` OpenWorkflow → `commitFiles` to the target branch → ingest. Events during `initial_sync` / non-live are skipped.
 
 ## Intent capture — Slack (PR #267 / ADR-025)
