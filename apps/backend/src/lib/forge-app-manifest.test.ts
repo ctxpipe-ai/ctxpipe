@@ -7,6 +7,7 @@ const exampleOrigin = "https://app.example.com"
 describe("buildForgeAppManifestYml", () => {
   it("includes app id ARI when redeploying", () => {
     const y = buildForgeAppManifestYml({
+      product: "confluence",
       appIdAri: "ari:cloud:ecosystem::app/abc-123",
       remoteBaseUrl: exampleOrigin,
     })
@@ -16,6 +17,7 @@ describe("buildForgeAppManifestYml", () => {
 
   it("omits app id for first register", () => {
     const y = buildForgeAppManifestYml({
+      product: "confluence",
       appIdAri: null,
       remoteBaseUrl: exampleOrigin,
     })
@@ -25,12 +27,17 @@ describe("buildForgeAppManifestYml", () => {
 
   it("rejects empty remoteBaseUrl", () => {
     expect(() =>
-      buildForgeAppManifestYml({ appIdAri: null, remoteBaseUrl: "  " }),
+      buildForgeAppManifestYml({
+        product: "confluence",
+        appIdAri: null,
+        remoteBaseUrl: "  ",
+      }),
     ).toThrow(/remoteBaseUrl/)
   })
 
   it("requests Confluence attachment read scope", () => {
     const y = buildForgeAppManifestYml({
+      product: "confluence",
       appIdAri: null,
       remoteBaseUrl: exampleOrigin,
     })
@@ -39,6 +46,7 @@ describe("buildForgeAppManifestYml", () => {
 
   it("subscribes to attachment lifecycle and page-move events", () => {
     const y = buildForgeAppManifestYml({
+      product: "confluence",
       appIdAri: null,
       remoteBaseUrl: exampleOrigin,
     })

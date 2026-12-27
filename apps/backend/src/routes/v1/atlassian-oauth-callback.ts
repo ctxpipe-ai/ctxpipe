@@ -7,7 +7,7 @@ import { parseEnv } from "../../config/env.js"
 import { getSystemDb } from "../../db/client.js"
 import { accounts, members, organizations } from "../../db/schema/auth.js"
 import { generateObjectId } from "../../lib/id.js"
-import { getAtlassianOauthCredsForForgeConnection } from "../../models/atlassian-oauth-creds.js"
+import { getAtlassianOauthCredsForConnection } from "../../models/atlassian-oauth-creds.js"
 import { getLogger } from "../../observability/logger.js"
 
 const ATLASSIAN_TOKEN = "https://auth.atlassian.com/oauth/token"
@@ -125,7 +125,7 @@ export const atlassianOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
       return c.json({ error: "Not a member of this organization" }, 403)
     }
 
-    const creds = await getAtlassianOauthCredsForForgeConnection(
+    const creds = await getAtlassianOauthCredsForConnection(
       payload.org,
       payload.connectionId,
     )

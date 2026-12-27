@@ -18,6 +18,7 @@ describe("saveRegisteredForgeAppId", () => {
     writeFileSync(join(workdir, "manifest.yml"), "app:\n  id: ''\n")
     await expect(
       saveRegisteredForgeAppId({
+        product: "confluence",
         orgId: "org_test",
         connectionId: "con_test",
         workdir,

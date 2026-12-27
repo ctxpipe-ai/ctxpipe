@@ -1,25 +1,19 @@
 import { createHash, randomBytes } from "node:crypto"
 
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
-import { and, eq } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
 import { SignJWT } from "jose"
 
 import type { AppEnv } from "../../app/env.js"
 import { requireOrgAdminOrOwner } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { getOrgDb, withOrgDbContext } from "../../db/client.js"
+import { connections } from "../../db/schema/connections.js"
 import {
-  CONNECTION_TYPE_FORGE,
-  connections,
-} from "../../db/schema/connections.js"
-import {
-  type ForgeConnectionConfig,
-  tryParseForgeConnectionConfig,
-} from "../../lib/connection-config.js"
-import { patchForgeConnectionTypedConfig } from "../../models/atlassian-connector.js"
-import {
-  forgeConnectionHasAtlassianOauthCredsInConfig,
-  getAtlassianOauthCredsForForgeConnection,
+  ATLASSIAN_CONNECTION_TYPES,
+  getAtlassianOauthCredsForConnection,
+  readAtlassianOauthApp,
+  saveAtlassianOauthApp,
 } from "../../models/atlassian-oauth-creds.js"
 
 const ATLASSIAN_OAUTH_SCOPES = [
@@ -173,7 +167,7 @@ export const orgAtlassianOauthReadRoutes = new OpenAPIHono<AppEnv>().openapi(
           and(
             eq(connections.id, connectionId),
             eq(connections.orgId, orgId),
-            eq(connections.type, CONNECTION_TYPE_FORGE),
+            inArray(connections.type, ATLASSIAN_CONNECTION_TYPES),
           ),
         )
         .limit(1),
@@ -181,12 +175,9 @@ export const orgAtlassianOauthReadRoutes = new OpenAPIHono<AppEnv>().openapi(
     if (!row) {
       return c.json({ error: "Forge connection not found" }, 404)
     }
-    const rawConfig = row.config as Record<string, unknown>
-    const oauthAppSaved =
-      forgeConnectionHasAtlassianOauthCredsInConfig(rawConfig)
-    const parsed = tryParseForgeConnectionConfig(rawConfig)
-    const atlassianOAuthClientId =
-      parsed?.atlassianOAuthClientId?.trim() || null
+    const saved = readAtlassianOauthApp(row)
+    const oauthAppSaved = Boolean(saved.clientId && saved.hasSecret)
+    const atlassianOAuthClientId = saved.clientId?.trim() || null
     return c.json(
       {
         oauthAppSaved,
@@ -218,7 +209,7 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
           and(
             eq(connections.id, connectionId),
             eq(connections.orgId, orgId),
-            eq(connections.type, CONNECTION_TYPE_FORGE),
+            inArray(connections.type, ATLASSIAN_CONNECTION_TYPES),
           ),
         )
         .limit(1),
@@ -226,9 +217,8 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
     if (!row) {
       return c.json({ error: "Forge connection not found" }, 404)
     }
-    const hasSavedOauth = forgeConnectionHasAtlassianOauthCredsInConfig(
-      row.config as Record<string, unknown>,
-    )
+    const saved = readAtlassianOauthApp(row)
+    const hasSavedOauth = Boolean(saved.clientId && saved.hasSecret)
     const newSecret = body.clientSecret?.trim() ?? ""
     if (!hasSavedOauth && !newSecret) {
       return c.json(
@@ -236,17 +226,12 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
         400,
       )
     }
-    const patch: Partial<ForgeConnectionConfig> = {
-      atlassianOAuthClientId: body.clientId,
-    }
-    if (newSecret) {
-      patch.atlassianOAuthClientSecret = newSecret
-    }
-    const out = await patchForgeConnectionTypedConfig(
+    const out = await saveAtlassianOauthApp({
       orgId,
-      connectionId,
-      patch,
-    )
+      connection: row,
+      clientId: body.clientId,
+      clientSecret: newSecret || undefined,
+    })
     if (!out) {
       return c.json({ error: "Forge connection not found" }, 404)
     }
@@ -265,10 +250,7 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
       return c.json({ error: "connectionId is required" }, 400)
     }
 
-    const creds = await getAtlassianOauthCredsForForgeConnection(
-      orgId,
-      connectionId,
-    )
+    const creds = await getAtlassianOauthCredsForConnection(orgId, connectionId)
     if (!creds) {
       return c.json(
         {

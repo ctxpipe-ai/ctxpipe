@@ -1,9 +1,24 @@
-import { and, eq } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
 
 import { parseEnv } from "../config/env.js"
 import { getOrgDb, withOrgDbContext } from "../db/client.js"
-import { CONNECTION_TYPE_FORGE, connections } from "../db/schema/connections.js"
-import { tryParseForgeConnectionConfig } from "../lib/connection-config.js"
+import {
+  CONNECTION_TYPE_FORGE,
+  CONNECTION_TYPE_JIRA,
+  type ConnectionType,
+  connections,
+} from "../db/schema/connections.js"
+import {
+  jiraConnectionConfigStoredSchema,
+  tryParseForgeConnectionConfig,
+} from "../lib/connection-config.js"
+import {
+  decryptConnectionSecret,
+  encryptConnectionSecret,
+} from "../lib/connection-secrets.js"
+import { patchForgeConnectionTypedConfig } from "./atlassian-connector.js"
+import type { ConnectionRow } from "./connection-rows.js"
+import { patchJiraConnection } from "./jira-connector.js"
 
 type AtlassianOauthCreds = {
   clientId: string
@@ -33,10 +48,68 @@ function getAtlassianGlobalEnvOauthCredsIfAllowed():
   return undefined
 }
 
-/**
- * 3LO client credentials for OAuth authorize + token: read from the Forge `connections.config` row.
- */
-export async function getAtlassianOauthCredsForForgeConnection(
+/** The connection types that can hold an Atlassian OAuth app. */
+export const ATLASSIAN_CONNECTION_TYPES: ConnectionType[] = [
+  CONNECTION_TYPE_FORGE,
+  CONNECTION_TYPE_JIRA,
+]
+
+type AtlassianRow = Pick<ConnectionRow, "id" | "type" | "config">
+
+const jiraConfigOf = (row: AtlassianRow) =>
+  jiraConnectionConfigStoredSchema.safeParse(row.config).data
+
+/** The OAuth app of a connection, without its secret. */
+export function readAtlassianOauthApp(row: AtlassianRow): {
+  clientId: string | null
+  hasSecret: boolean
+} {
+  if (row.type === CONNECTION_TYPE_JIRA) {
+    const config = jiraConfigOf(row)
+    return {
+      clientId: config?.atlassianOAuthClientId ?? null,
+      hasSecret: Boolean(config?.atlassianOAuthClientSecretEnc),
+    }
+  }
+  const config = tryParseForgeConnectionConfig(row.config)
+  return {
+    clientId: config?.atlassianOAuthClientId ?? null,
+    hasSecret: Boolean(config?.atlassianOAuthClientSecret),
+  }
+}
+
+/** Save the OAuth app. Without a secret, the saved secret stays. */
+export async function saveAtlassianOauthApp(input: {
+  orgId: string
+  connection: AtlassianRow
+  clientId: string
+  clientSecret: string | undefined
+}): Promise<boolean> {
+  const { orgId, connection, clientId, clientSecret } = input
+  if (connection.type === CONNECTION_TYPE_JIRA)
+    return Boolean(
+      await patchJiraConnection(orgId, connection.id, {
+        atlassianOAuthClientId: clientId,
+        ...(clientSecret
+          ? {
+              atlassianOAuthClientSecretEnc: encryptConnectionSecret(
+                clientSecret,
+                parseEnv(process.env),
+              ),
+            }
+          : {}),
+      }),
+    )
+  return Boolean(
+    await patchForgeConnectionTypedConfig(orgId, connection.id, {
+      atlassianOAuthClientId: clientId,
+      ...(clientSecret ? { atlassianOAuthClientSecret: clientSecret } : {}),
+    }),
+  )
+}
+
+/** 3LO client credentials for the OAuth authorize and token calls. */
+export async function getAtlassianOauthCredsForConnection(
   orgId: string,
   connectionId: string,
 ): Promise<AtlassianOauthCreds | undefined> {
@@ -48,11 +121,26 @@ export async function getAtlassianOauthCredsForForgeConnection(
         and(
           eq(connections.id, connectionId),
           eq(connections.orgId, orgId),
-          eq(connections.type, CONNECTION_TYPE_FORGE),
+          inArray(connections.type, ATLASSIAN_CONNECTION_TYPES),
         ),
       )
       .limit(1)
     if (!row) return undefined
+    if (row.type === CONNECTION_TYPE_JIRA) {
+      const config = jiraConfigOf(row)
+      if (
+        config?.atlassianOAuthClientId &&
+        config.atlassianOAuthClientSecretEnc
+      )
+        return {
+          clientId: config.atlassianOAuthClientId,
+          clientSecret: decryptConnectionSecret(
+            config.atlassianOAuthClientSecretEnc,
+            parseEnv(process.env),
+          ),
+        }
+      return getAtlassianGlobalEnvOauthCredsIfAllowed()
+    }
     const config = tryParseForgeConnectionConfig(row.config)
     if (config?.atlassianOAuthClientId && config?.atlassianOAuthClientSecret) {
       return {
@@ -62,12 +150,4 @@ export async function getAtlassianOauthCredsForForgeConnection(
     }
     return getAtlassianGlobalEnvOauthCredsIfAllowed()
   })
-}
-
-export function forgeConnectionHasAtlassianOauthCredsInConfig(
-  config: Record<string, unknown>,
-): boolean {
-  const c = tryParseForgeConnectionConfig(config)
-  if (!c) return false
-  return Boolean(c.atlassianOAuthClientId && c.atlassianOAuthClientSecret)
 }

@@ -9,6 +9,7 @@ import {
   githubRowHasAppCredentials,
 } from "../../models/connection-rows.js"
 import { getGithubConnectionRow } from "../../models/github-installation.js"
+import { getJiraConnection } from "../../models/jira-connector.js"
 import { getLinearConnectionByConnectionId } from "../../models/linear-connector.js"
 import { getLinearOauthAppCreds } from "../../models/linear-oauth-app.js"
 import {
@@ -28,6 +29,7 @@ const ErrorResponseSchema = z
 const CapabilitiesResponseSchema = z
   .object({
     confluenceForgeInstallUrl: z.string().nullable().optional(),
+    jiraForgeInstallUrl: z.string().nullable().optional(),
     githubWebhookUrl: z.string().optional(),
     githubAppInstallSelectUrl: z.string().nullable().optional(),
     githubInstallationLinked: z.boolean().optional(),
@@ -107,6 +109,12 @@ export const orgCapabilitiesRoutes = new OpenAPIHono<AppEnv>().openapi(
         null
       return c.json({ confluenceForgeInstallUrl: url }, 200)
     }
+
+    if (await getJiraConnection(orgId, connectionId))
+      return c.json(
+        { jiraForgeInstallUrl: c.var.env.JIRA_FORGE_INSTALL_URL ?? null },
+        200,
+      )
 
     const ghRow = await getGithubConnectionRow(orgId, connectionId)
     if (ghRow) {

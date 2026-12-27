@@ -6,8 +6,14 @@ import { z } from "zod"
 import type { AppEnv } from "../../../app/env.js"
 import type { Env } from "../../../config/env.js"
 import { enqueueConnectionSourcesSync } from "../../../domain/workspace-sources/enqueue.js"
-import { parseAtlassianApiBaseUrlFromFitPayload } from "../../../lib/atlassian-api-base-url.js"
-import { forgeAppIdToAri } from "../../../lib/forge-app-manifest.js"
+import {
+  jiraSiteFromFitPayload,
+  parseAtlassianApiBaseUrlFromFitPayload,
+} from "../../../lib/atlassian-api-base-url.js"
+import {
+  forgeAppAriFromInstallUrl,
+  forgeAppIdToAri,
+} from "../../../lib/forge-app-manifest.js"
 import {
   getForgeInstallationByForgeInstallationId,
   getPendingForgeInstallationByInstallerAccountId,
@@ -20,6 +26,7 @@ import { CONFLUENCE_DELETED_PAGE_EVENT } from "../../../services/confluence/sync
 import type { ConfluenceSourceEvent } from "../../../services/confluence/workspace-source-adapter.js"
 import { noteResolvedWebhookConnections } from "../attribution.js"
 import type { InstallationEvent } from "./atlassian-events.js"
+import { handleJiraForgeEvent, handleJiraTokenRefresh } from "./jira.js"
 
 const FORGE_ECOSYSTEM_INSTALLATION_ARI_PREFIX =
   "ari:cloud:ecosystem::installation/"
@@ -120,14 +127,6 @@ async function verifyForgeInvocationToken(
     throw new Error("Forge invocation token has no app claim")
   }
   return fit
-}
-
-/** App ARI from a Forge install URL (`/console/install/<app id>`). */
-function forgeAppAriFromInstallUrl(
-  url: string | null | undefined,
-): string | null {
-  const id = url?.match(/\/console\/install\/([0-9a-f-]{36})/i)?.[1]
-  return forgeAppIdToAri(id)
 }
 
 /**
@@ -290,6 +289,21 @@ export function registerAtlassianWebhookRoute(app: OpenAPIHono<AppEnv>) {
       return c.json({ error: "Missing eventType" }, 400)
     }
     const { eventType } = envelope.data
+
+    // The signed token names the product, so a Jira install can never reach
+    // a Confluence connection.
+    const jiraSite = jiraSiteFromFitPayload(fitPayload)
+    if (jiraSite)
+      return handleJiraForgeEvent(
+        c,
+        {
+          ...jiraSite,
+          appId: fitPayload.app.id,
+          installationId: parseInstallationIdFromFitPayload(fitPayload),
+          appSystemToken: getSystemTokenFromHeaders(c),
+        },
+        envelope.data,
+      )
 
     if (isForgeLifecycleEventType(eventType)) {
       return handleForgeLifecyclePost(c, fitPayload, body as InstallationEvent)
@@ -513,6 +527,15 @@ export function registerAtlassianWebhookRoute(app: OpenAPIHono<AppEnv>) {
         400,
       )
     }
+
+    const jiraSite = jiraSiteFromFitPayload(fitPayload)
+    if (jiraSite)
+      return handleJiraTokenRefresh(c, {
+        ...jiraSite,
+        appId: fitPayload.app.id,
+        installationId: installationRecordId,
+        appSystemToken,
+      })
 
     const installation =
       await getForgeInstallationByForgeInstallationId(installationRecordId)

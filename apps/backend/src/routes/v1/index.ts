@@ -14,6 +14,7 @@ import { atlassianOauthCallbackRoutes } from "./atlassian-oauth-callback.js"
 import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
+import { jiraConnectorRoutes } from "./connectors-jira.js"
 import {
   linearConnectorRoutes,
   linearOauthCallbackRoutes,
@@ -108,6 +109,10 @@ const buildkiteConnectorScoped = buildkiteConnectorScopedGate.route(
   buildkiteConnectorRoutes,
 )
 
+const jiraConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", jiraConnectorRoutes)
+
 const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
@@ -139,6 +144,7 @@ function createOrgScopedV1<BasePath extends string>(
     .route("/github/installation", githubInstallationReadRoutes)
     .route("/github/installation", githubInstallationAdminScoped)
     .route("/connectors/atlassian", atlassianConnectorScoped)
+    .route("/connectors/jira", jiraConnectorScoped)
     .route("/connectors/linear", linearConnectorScoped)
     .route("/connectors/notion", notionOauthAppReadRoutes)
     .route("/connectors/notion", notionConnectorScoped)

@@ -112,6 +112,14 @@ const envSchema = z
     NOTION_WEBHOOK_SECRET: z.string().min(1).optional(),
     /** Optional fallback when a forge `connections.config` row has no `confluenceForgeInstallUrl` (capabilities / Install step). */
     CONFLUENCE_FORGE_INSTALL_URL: z.string().url().optional(),
+    /**
+     * Install URL of the Jira Forge app of this deployment. The app in this URL
+     * is the only app that a Jira connection trusts before its own app is saved.
+     */
+    JIRA_FORGE_INSTALL_URL: z.preprocess(
+      (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+      z.string().url().optional(),
+    ),
 
     /** Slack app OAuth (deployment-owned; multi-workspace installs). */
     SLACK_CLIENT_ID: z.preprocess(

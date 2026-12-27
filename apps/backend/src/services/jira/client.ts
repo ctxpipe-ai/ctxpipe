@@ -222,6 +222,17 @@ export async function readJiraFields(api: JiraApi): Promise<JiraFields> {
   }
 }
 
+/** The custom fields that a source can select, for the scope picker. */
+export async function listJiraCustomFields(
+  api: JiraApi,
+): Promise<Array<{ id: string; name: string }>> {
+  const { sprintId, names } = await readJiraFields(api)
+  return [...names]
+    .filter(([id]) => id !== sprintId)
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
 /** The address of the site for links, for example `https://acme.atlassian.net`. */
 export async function readJiraSiteUrl(api: JiraApi): Promise<string> {
   const { baseUrl } = await readJson(
