@@ -300,6 +300,45 @@ function githubLinkKeys(path: string, content: string) {
     .map((link) => link.key)
 }
 
+describe("GitLab cross-references (ADR-085)", () => {
+  const gitlabKeys = (path: string, body: string) =>
+    referencesOf(path, `---\nsource: gitlab\n---\n# Change\n\n${body}\n`)
+      .links.filter((link) => link.key.startsWith("gl:"))
+      .map((link) => link.key)
+      .sort()
+
+  it("!N is a merge request and #N an issue of the project of the file, also with a full path or a URL", () => {
+    expect(
+      gitlabKeys(
+        "gitlab/merge-requests/acme/platform/web/12.md",
+        [
+          "Closes #7, after !11.",
+          "Other: Acme/Api#3 and acme/platform/api!4.",
+          "See https://gitlab.com/acme/platform/web/-/issues/8 and",
+          "https://gitlab.com/acme/platform/web/-/work_items/9#note_1 and",
+          "https://gitlab.com/groups/acme/platform/-/epics/2.",
+          "Not `#99`, not &#8364; and not #fff000.",
+        ].join("\n"),
+      ),
+    ).toEqual(
+      [
+        "gl:acme/api#3",
+        "gl:acme/platform&2",
+        "gl:acme/platform/api!4",
+        "gl:acme/platform/web!11",
+        "gl:acme/platform/web#7",
+        "gl:acme/platform/web#8",
+        "gl:acme/platform/web#9",
+      ].sort(),
+    )
+  })
+
+  it("#N and !N in a file that is not of GitLab name nothing on GitLab", () => {
+    expect(gitlabKeys("docs/plan.md", "See #7 and !11.")).toEqual([])
+    expect(gitlabKeys("gitlab/epics/acme/-/2.md", "See #7.")).toEqual([])
+  })
+})
+
 describe("GitHub cross-references in the text (CTX-1900)", () => {
   it("#N and GH-N name an issue or a pull request of the repository of the file, and owner/repo#N one of any repository", () => {
     const { path, content } = issue({

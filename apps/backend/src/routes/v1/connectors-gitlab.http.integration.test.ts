@@ -34,7 +34,7 @@ vi.hoisted(() => {
 
 const GOOD_TOKEN = "glpat-good-fixture"
 const API = "https://gitlab.com/api/v4"
-useMswServer(
+const mswServer = useMswServer(
   http.get(`${API}/personal_access_tokens/self`, ({ request }) =>
     request.headers.get("authorization") === `Bearer ${GOOD_TOKEN}`
       ? HttpResponse.json({
@@ -235,6 +235,42 @@ describe("GitLab connector routes (Postgres + msw)", () => {
     expect(started).toEqual([failed?.id])
     expect(started).not.toContain(ready?.id)
     expect(started).not.toContain(elsewhere?.id)
+  })
+
+  it("lists the projects and groups of the token, page by page, and marks a refused token", async () => {
+    const connectionId = await connect()
+    const page = (request: Request) =>
+      Number(new URL(request.url).searchParams.get("page") ?? "1")
+    mswServer.use(
+      http.get(`${API}/projects`, ({ request }) =>
+        HttpResponse.json(
+          Array.from({ length: page(request) === 1 ? 100 : 1 }, (_, index) => ({
+            path_with_namespace: `acme/platform/p${page(request)}-${index}`,
+          })),
+        ),
+      ),
+      http.get(`${API}/groups`, () =>
+        HttpResponse.json([{ full_path: "acme/platform" }]),
+      ),
+    )
+    const catalog = (who = seed) =>
+      requestAs(who, `/gitlab/catalog?connectionId=${connectionId}`)
+    const body = (await (await catalog()).json()) as {
+      projects: string[]
+      groups: string[]
+    }
+    expect(body.projects).toHaveLength(101)
+    expect(body.projects.at(-1)).toBe("acme/platform/p2-0")
+    expect(body.groups).toEqual(["acme/platform"])
+    expect((await catalog(otherSeed)).status).toBe(404)
+
+    mswServer.use(
+      http.get(`${API}/projects`, () => HttpResponse.json({}, { status: 401 })),
+    )
+    expect((await catalog()).status).toBe(400)
+    expect(await (await status(connectionId)).json()).toMatchObject({
+      status: "revoked",
+    })
   })
 
   it("keeps the connection of one organization out of the reach of another one", async () => {
