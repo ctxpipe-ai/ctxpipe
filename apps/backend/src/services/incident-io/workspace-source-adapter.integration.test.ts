@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 
+import { initLogger } from "evlog"
 import { HttpResponse, http } from "msw"
 import { setupServer } from "msw/node"
 import {
@@ -155,7 +156,8 @@ const blobSha = (content: string) =>
 async function sync(connectionId: string, files = new Map<string, string>()) {
   io.requests.length = 0
   const writes = new Map<string, WorkspaceSliceWrite>()
-  await withLogger(createLogger({ test: "incident-io-sources" }), () =>
+  const logger = createLogger({ test: "incident-io-sources" })
+  await withLogger(logger, () =>
     syncConnectionSources({
       orgId: seed.orgId,
       connectionId,
@@ -168,6 +170,7 @@ async function sync(connectionId: string, files = new Map<string, string>()) {
       },
     }),
   )
+  logger.emit()
   return writes
 }
 
@@ -259,8 +262,14 @@ describe("incident.io source adapter (Postgres + msw)", () => {
   })
 
   it("gives a private incident no file, no log line, and no error", async () => {
-    const logged = vi.spyOn(process.stdout, "write")
-    const errors = vi.spyOn(process.stderr, "write")
+    const logged: unknown[] = []
+    initLogger({
+      env: { service: "ctxpipe-backend", environment: "test" },
+      pretty: false,
+      drain: (ctx) => {
+        logged.push(ctx.event)
+      },
+    })
     const connection = await addConnection()
     const one = await addSource(connection, "io-private", ["01SEV1"])
     io.incidents.push(
@@ -282,18 +291,14 @@ describe("incident.io source adapter (Postgres + msw)", () => {
         title: "Quiet breach",
       }),
     )
+    // The post-mortem of the public incident fails, so the sync writes a log.
+    io.status.set("/v1/postmortem_documents/", 500)
 
     const write = (await sync(connection)).get(one)
 
-    expect(paths(write)).toHaveLength(2)
-    const output = [
-      JSON.stringify(write),
-      JSON.stringify(io.requests),
-      ...logged.mock.calls.map(String),
-      ...errors.mock.calls.map(String),
-    ].join("\n")
-    logged.mockRestore()
-    errors.mockRestore()
+    expect(paths(write)).toEqual([`${SEV1}INC-1.md`])
+    expect(JSON.stringify(logged)).toContain("incident.io post-mortem read")
+    const output = JSON.stringify([write, io.requests, logged])
     expect(output).not.toMatch(/HIDDEN|INC-666|Quiet breach|Tell legal/)
   })
 

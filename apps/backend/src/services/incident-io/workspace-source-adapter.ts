@@ -33,9 +33,6 @@ import {
   incidentIoSeverityRoot,
 } from "./converter.js"
 
-const RECONNECT_DETAIL =
-  "incident.io does not accept the API key of this connection any more. Reconnect incident.io on the Connectors page."
-
 /** The text of a sync problem that does not stop the connection. */
 export const INCIDENT_IO_PROBLEMS: Record<IncidentIoSyncProblem, string> = {
   permission:
@@ -282,7 +279,7 @@ export const incidentIoSourceAdapter: SourceAdapter<IncidentIoSourceScope> = {
     const health = await getIncidentIoConnectionHealth(orgId, connectionId)
     const detail =
       health?.status === "revoked"
-        ? RECONNECT_DETAIL
+        ? "incident.io does not accept the API key of this connection any more. Reconnect incident.io on the Connectors page."
         : health?.syncProblem && INCIDENT_IO_PROBLEMS[health.syncProblem]
     return detail ? { status: "out_of_access" as const, detail } : null
   },

@@ -182,6 +182,7 @@ The payment API gave errors.
           summary:
             "Ask robin@example.com. See https://x.example/a?token=abc\n# Not a heading\n<img src=x>",
           leads: ["robin@example.com"],
+          // oxlint-disable-next-line no-script-url -- the case is a hostile link
           ticket: { name: "T-1", url: "javascript:alert(1)" },
         },
         {

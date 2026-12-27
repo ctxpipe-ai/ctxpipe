@@ -26,14 +26,14 @@ import {
 import {
   type IncidentIoConnectorStatus,
   incidentIoConnectorKeys,
-  connectincident.io,
+  connectIncidentIo,
   fetchIncidentIoConnectorStatus,
   saveIncidentIoWebhookSecret,
 } from "../queries/incident-io-connector"
 import { orgConnectionsKeys } from "../queries/org-connections"
-import { IncidentIoMark } from "./IncidentIoMark"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
+import { IncidentIoMark } from "./IncidentIoMark"
 import { SetupInstructions } from "./SetupInstructions"
 
 type IncidentIoSetupDialogProps = {
