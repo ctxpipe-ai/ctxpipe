@@ -12,8 +12,6 @@ import { connectorOAuthState } from "../connectors/oauth/state.js"
  */
 const GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 
-const TOKEN_URL = "https://oauth2.googleapis.com/token"
-
 export type GoogleDriveApp = {
   clientId: string
   clientSecret: string
@@ -42,7 +40,7 @@ export function googleDriveApp(env: Env): GoogleDriveApp | null {
     : null
 }
 
-export function googleDriveRedirectUri(env: Env): string {
+function googleDriveRedirectUri(env: Env): string {
   return `${env.AUTH_BASE_URL.replace(/\/$/, "")}/api/v1/integrations/google-drive/callback`
 }
 
@@ -110,7 +108,7 @@ async function requestTokens(
   body: Record<string, string>,
 ) {
   assertNotInOrgDbContext()
-  const response = await fetch(TOKEN_URL, {
+  const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     // A redirect must not take the client secret to another host.
     redirect: "error",

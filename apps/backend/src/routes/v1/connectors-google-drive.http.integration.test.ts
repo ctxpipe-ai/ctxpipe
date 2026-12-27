@@ -269,9 +269,9 @@ describe("Google Drive connector routes (Postgres + msw)", () => {
       status: "installed",
       pickedFiles: [],
     })
-    const status = await request(
-      `/google-drive/status?connectionId=${row?.id}`,
-    ).then((answer) => answer.text())
+    const status = await (
+      await request(`/google-drive/status?connectionId=${row?.id}`)
+    ).text()
     expect(JSON.parse(status)).toEqual({
       status: "installed",
       accountName: "Robin Lee [email removed]",

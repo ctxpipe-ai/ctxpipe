@@ -25,12 +25,6 @@ import {
   refreshConnectionTokens,
 } from "./connection-token-refresh.js"
 
-/**
- * The most picked files of one connection. The list is in the config of the
- * connection row.
- */
-const MAX_PICKED_FILES = 1000
-
 /** A connection with its tokens decrypted. Never return it from a route. */
 export type GoogleDriveConnection = Omit<
   GoogleDriveConnectionConfigStored,
@@ -267,7 +261,8 @@ export async function addGoogleDrivePickedFiles(input: {
         ]),
       ).values(),
     ]
-    if (files.length > MAX_PICKED_FILES) return null
+    // The list is in the config of the row, so it has a limit.
+    if (files.length > 1000) return null
     await db
       .update(connections)
       .set({

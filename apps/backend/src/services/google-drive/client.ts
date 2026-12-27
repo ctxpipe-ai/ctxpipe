@@ -4,8 +4,6 @@ import { assertNotInOrgDbContext } from "../../db/client.js"
 import { GOOGLE_DRIVE_MIME_TYPES } from "../../domain/workspace-sources/providers/google-drive.js"
 import { readBoundedJson, readBoundedText } from "../connectors/bounded-json.js"
 
-const API_URL = "https://www.googleapis.com/drive/v3"
-
 /**
  * Google exports at most 10 MB. The limit here is higher, so that Google
  * decides, and it still bounds the memory of the worker.
@@ -80,7 +78,7 @@ async function driveGet(
   const maxRetries = options.interactive ? 1 : 5
   for (let attempt = 0; ; attempt += 1) {
     const response = await fetch(
-      `${API_URL}${path}?${new URLSearchParams(query)}`,
+      `https://www.googleapis.com/drive/v3${path}?${new URLSearchParams(query)}`,
       {
         headers: { authorization: `Bearer ${accessToken}` },
         // A redirect must not take the token to another host.

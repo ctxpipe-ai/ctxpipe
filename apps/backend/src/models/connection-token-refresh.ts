@@ -15,9 +15,6 @@ export type ConnectionTokens = {
   accessTokenExpiresAt: string | null
 }
 
-/** How long a refused caller waits for the caller that used the token first. */
-const WINNER_WAIT_MS = 2_000
-
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /**
@@ -85,7 +82,8 @@ export async function refreshConnectionTokens(input: {
   try {
     refreshed = await input.refresh(expected.refreshToken)
   } catch (error) {
-    const deadline = Date.now() + WINNER_WAIT_MS
+    // The caller that used the token first saves it within this time.
+    const deadline = Date.now() + 2_000
     for (;;) {
       const stored = await withOrgDbContext(orgId, read).catch(() => null)
       if (stored && !stored.isExpected) return stored.tokens
@@ -100,9 +98,13 @@ export async function refreshConnectionTokens(input: {
   }
 
   const result = await withOrgDbContext(orgId, async (tx) => {
-    // The other writers of the config take the same lock.
+    // Some writers of the config take the first lock, and others the row lock.
+    // A save without both can undo their change.
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${connectionId}, 0))`,
+    )
+    await tx.execute(
+      sql`select 1 from ${connections} where ${where} for update`,
     )
     const current = await read(tx)
     if (!current.isExpected) return { tokens: current.tokens, saved: null }

@@ -42,7 +42,8 @@ Facts from the documentation of Google (read 2026-12-27):
 11. **No email address** in a mirrored file, a title, an owner name, or the account name. The rule is the shared one of `services/connectors/customer-text.ts`.
 12. **Daily sync and Sync now, no watch.** A watch needs a renewal job for each file and each day. The daily sync finds the same changes.
 13. **Failures:** a file that is deleted, in the trash, not shared, or closed for downloads keeps its copy and goes out of access after three sync cycles. When Google refuses the refresh token, the connection becomes revoked and all files stay. A rate limit that stays after five more tries ends the reads of that sync, and the files that were not read stay.
-14. **Removal deletes the row and its tokens. It does not revoke at Google**, because a revoke ends the access of that person for each organization on the deployment. The dialog tells the person how to end the access at Google.
+14. **No raise of `KNOWLEDGE_PROJECTION_CODE_VERSION` for the new link key.** A raise rebuilds each Workspace of each organization. In its place, the variant of a stored file ([ADR-071](ADR-071-knowledge-plane-branches.md), decision 2) holds whether the Workspace has a Google Drive source. The commit that adds the first one starts a full rebuild of that Workspace in any case ([ADR-067](ADR-067-knowledge-projection-applies-git-diff.md), decision 4), and that rebuild now writes the keys of the old files too.
+15. **Removal deletes the row and its tokens. It does not revoke at Google**, because a revoke ends the access of that person for each organization on the deployment. The dialog tells the person how to end the access at Google.
 
 ## Alternatives not taken
 
