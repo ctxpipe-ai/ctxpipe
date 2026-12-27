@@ -2,11 +2,7 @@ import { createHash } from "node:crypto"
 
 import { metrics, type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 
-import {
-  githubSourceRepositories,
-  plainGitSources,
-  sourceFileRepositories,
-} from "../domain/workspace-sources/github-sources.js"
+import { sourceFileRepositories } from "../domain/workspace-sources/github-sources.js"
 import {
   isSourcesTreePath,
   SOURCES_FOLDER_PREFIX,
@@ -1124,12 +1120,9 @@ async function sourceRepositoriesAt(
   const files = paths
     .filter((path) => path.startsWith(SOURCES_FOLDER_PREFIX))
     .map((path) => ({ path, text: text.get(path) ?? "" }))
-  return sourceFileRepositories(
-    githubSourceRepositories(text.get(SOURCES_FILE_PATH) ?? null, null, files, {
-      workspaceUrl,
-    }),
-    plainGitSources(files, { workspaceUrl }),
-  )
+  return sourceFileRepositories(text.get(SOURCES_FILE_PATH) ?? null, files, {
+    workspaceUrl,
+  }).byFile
 }
 
 /** Call `call` for each batch of at most `size` items, in order. */

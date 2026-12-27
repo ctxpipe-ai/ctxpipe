@@ -26,16 +26,22 @@ import { GitlabUnauthorizedError, gitlabTokenReadsCode } from "./client.js"
 export async function gitlabReadToken(input: {
   orgId: string
   url: string
+  /** The answer of `plainGitPins` for this read, when the caller has it. */
+  approved?: boolean | undefined
 }): Promise<string | undefined> {
   const url = new URL(input.url)
   if (url.origin !== GITLAB_ORIGIN) return undefined
   const connections = await listInstalledGitlabConnections(input.orgId)
   if (!connections.length) return undefined
-  const approved = await approvedPlainGitScopes({
-    orgId: input.orgId,
-    gitUrl: input.url,
-  })
-  if (!approved.length) return undefined
+  const approved =
+    input.approved ??
+    (
+      await approvedPlainGitScopes({
+        orgId: input.orgId,
+        gitUrl: input.url,
+      })
+    ).length > 0
+  if (!approved) return undefined
   const projectPath = url.pathname.slice(1).replace(/\.git$/i, "")
   const env = parseEnv(process.env as Record<string, string | undefined>)
   let outage: unknown

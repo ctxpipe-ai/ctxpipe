@@ -66,7 +66,12 @@ export function plainGitRefusalReason(
 }
 
 /** A plain git repository, and the organization that reads it. */
-type PlainGitSource = { orgId: string; url: string }
+type PlainGitSource = {
+  orgId: string
+  url: string
+  /** For `gitlabReadToken`: the answer of `plainGitPins` for this read. */
+  approved?: boolean | undefined
+}
 
 /** A DNS lookup of all addresses of a host name. */
 type PlainGitLookup = (
@@ -175,7 +180,7 @@ async function readableRemote(
   source: PlainGitSource,
 ): Promise<{ url: string; token?: string }> {
   const { url } = await resolvePlainGitRemote(source.url)
-  const token = await gitlabReadToken({ orgId: source.orgId, url })
+  const token = await gitlabReadToken({ ...source, url })
   return { url, ...(token ? { token } : {}) }
 }
 

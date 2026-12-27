@@ -3,11 +3,7 @@ import { createHash } from "node:crypto"
 import { base32nopad } from "@scure/base"
 
 import { connectorMirrorRoot } from "../codeIngestion/connectorMirrorPaths.js"
-import {
-  githubSourceRepositories,
-  plainGitSources,
-  sourceFileRepositories,
-} from "../workspace-sources/github-sources.js"
+import { sourceFileRepositories } from "../workspace-sources/github-sources.js"
 import type {
   PreviousSourceRow,
   SourceFileBlob,
@@ -359,9 +355,8 @@ export function hydrateKnowledgeTree(input: {
     input.files
       .filter((file) => file.path.startsWith(SOURCES_FOLDER_PREFIX))
       .map((file) => ({ path: file.path, text: file.content }))
-  const repositories = githubSourceRepositories(
+  const { github: repositories, byFile } = sourceFileRepositories(
     input.sourcesFile ?? null,
-    null,
     sourceFiles,
     {
       previousRows: input.previousSourceRows,
@@ -374,13 +369,7 @@ export function hydrateKnowledgeTree(input: {
       ...unit,
       attributes: attributes.get(unit.path) ?? {},
     })),
-    sourceFileRepositories(
-      repositories,
-      plainGitSources(sourceFiles, {
-        previousRows: input.previousSourceRows,
-        workspaceUrl: input.workspaceUrl,
-      }),
-    ),
+    byFile,
   )
   for (const unit of units) unit.claims.push(...(changes.get(unit.path) ?? []))
   const sourcePaths = new Set(

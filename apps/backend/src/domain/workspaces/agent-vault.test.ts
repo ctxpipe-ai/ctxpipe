@@ -202,14 +202,14 @@ function hostedAccess(
 const plainGitRules = (host: string) =>
   ingestCredentialRules(
     {
-      repositories: [],
+      repositories: [{ kind: "git", url: `https://${host}/team/repo.git` }],
       modelProxyUrl:
         "https://api.ctxpipe.test/acme/api/v1/workspace-chat/openai/v1",
       capability: "ingest-capability",
       bridge: { url: "https://api.ctxpipe.test/ingest/tools", token: "bridge" },
     },
     [],
-    { url: `https://${host}/team/repo.git` },
+    {},
   )
 
 describe("run vault rules on hosted (CTX-1287)", () => {

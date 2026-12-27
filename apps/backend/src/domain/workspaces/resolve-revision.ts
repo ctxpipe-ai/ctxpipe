@@ -169,12 +169,12 @@ export async function resolvePlainGitReadTip(input: {
   url: string
   githubConnectionId?: null
 }): Promise<{ sha: string } | null> {
-  const { pin } = await plainGitPins({
+  const { pin, approved } = await plainGitPins({
     orgId: input.orgId,
     gitUrl: input.url,
     githubConnectionId: input.githubConnectionId,
   })
-  return pin ? { sha: pin } : resolvePlainGitTip(input)
+  return pin ? { sha: pin } : resolvePlainGitTip({ ...input, approved })
 }
 
 /** Linked reads use the same transient credential policy and fence their captured binding. */

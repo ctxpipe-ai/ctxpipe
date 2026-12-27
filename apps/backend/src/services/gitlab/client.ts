@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import { assertNotInOrgDbContext } from "../../db/client.js"
+import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
 import { readBoundedJson } from "../connectors/bounded-json.js"
 
 /** The token scopes of the connector (ADR-085): each one only reads. */
@@ -29,7 +30,7 @@ export async function gitlabRequest(
   let waitedMs = 0
   for (let attempt = 0; ; attempt += 1) {
     // Follow no redirect: the token stays on the GitLab API host.
-    const response = await fetch(new URL(path, "https://gitlab.com"), {
+    const response = await fetch(new URL(path, GITLAB_ORIGIN), {
       headers: {
         accept: "application/json",
         authorization: `Bearer ${accessToken}`,

@@ -80,7 +80,7 @@ async function stepHeading(canvasElement: HTMLElement, name: string) {
 export const ConnectWithToken = meta.story({
   parameters: {
     visual: {
-      skip: "Behavior test: it ends in the same state as SaveSigningToken.",
+      skip: "Behavior test: it ends in the same state as AddRepositories.",
     },
   },
   beforeEach: ({ msw }) => {
@@ -140,11 +140,73 @@ export const TokenRefused = meta.story({
 })
 
 /**
- * GitLab setup dialog after the webhook step: the user saves the signing
- * token, reads how to add repositories, and can add the webhook of one more
+ * GitLab setup dialog at the webhook step: the user gives the path of the
+ * group and its signing token, and can now save them.
+ */
+export const AddWebhook = meta.story({
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    msw.use(gitlabStatusHandler(() => gitlabStoryStatus()))
+  },
+  play: async ({ canvasElement }) => {
+    const body = await stepHeading(canvasElement, "Add the GitLab webhook")
+    const save = body.getByRole("button", { name: "Save signing token" })
+    await userEvent.type(body.getByLabelText("Signing token"), "whsec_fixture")
+    await expect(save).toBeDisabled()
+    await userEvent.type(
+      body.getByLabelText("Project or group path"),
+      "acme/platform",
+    )
+    await expect(save).toBeEnabled()
+  },
+})
+
+/**
+ * GitLab setup dialog of a connection with no webhook: the user skips the
+ * webhook step and gets to the projects and groups.
+ */
+export const SkipWebhook = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the first state of AddToWorkspaces.",
+    },
+  },
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      gitlabStatusHandler(() => gitlabStoryStatus()),
+      gitlabCatalogHandler,
+      workspaceListHandler([docsWorkspace]),
+      connectionUsageHandler([]),
+      pendingWorkspaceUpgradesHandler({}),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const body = await stepHeading(canvasElement, "Add the GitLab webhook")
+    await userEvent.click(body.getByRole("button", { name: "Skip" }))
+    await stepHeading(canvasElement, "Add repositories")
+    await expect(
+      body.getByText(/looks for a push one time each hour/),
+    ).toBeVisible()
+    await userEvent.click(
+      body.getByRole("button", { name: "Add merge requests and issues" }),
+    )
+    await stepHeading(canvasElement, "Add GitLab to Workspaces")
+    await userEvent.click(
+      await body.findByRole("checkbox", { name: docsWorkspace.displayName }),
+    )
+    await expect(
+      await body.findByRole("checkbox", { name: "acme/web" }),
+    ).toBeVisible()
+  },
+})
+
+/**
+ * GitLab setup dialog at the Add repositories step, after the webhook: the
+ * user reads how to add repositories, and can add the webhook of one more
  * project.
  */
-export const SaveSigningToken = meta.story({
+export const AddRepositories = meta.story({
   args: { connectionId },
   beforeEach: ({ msw }) => {
     let webhookConfigured = false
@@ -305,7 +367,7 @@ export const Reconnect = meta.story({
 export const ReconnectWithToken = meta.story({
   parameters: {
     visual: {
-      skip: "Behavior test: it ends in the same state as SaveSigningToken.",
+      skip: "Behavior test: it ends in the same state as AddRepositories.",
     },
   },
   args: { connectionId },

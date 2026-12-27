@@ -347,6 +347,30 @@ describe("GitLab source adapter (Postgres + msw)", () => {
     expect(row?.statusDetail).toContain("acme/gone")
   })
 
+  it("keeps the count of an unreadable project while events of another project sync", async () => {
+    serve()
+    gl.mergeRequests.set("acme/web", ["12"])
+    gl.issues.set("acme/web", [])
+    const connection = await addConnection()
+    await addSource(connection, "gl-counted-web", { projects: ["acme/web"] })
+    const gone = await addSource(connection, "gl-counted-gone", {
+      projects: ["acme/gone"],
+    })
+    vi.useFakeTimers({ toFake: ["Date"] })
+    for (let cycle = 1; cycle <= SOURCE_ITEM_MAX_TRIES; cycle += 1) {
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 3, cycle * 2)))
+      await sync(connection)
+      await sync(connection, [], {
+        changes: [{ project: "acme/web", kind: "mergeRequest", iid: "12" }],
+      })
+    }
+    const [row] = await listWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId: gone,
+    })
+    expect(row?.status).toBe("out_of_access")
+  })
+
   it("keeps every file and asks for a reconnect when GitLab refuses the token", async () => {
     serve()
     const connection = await addConnection()

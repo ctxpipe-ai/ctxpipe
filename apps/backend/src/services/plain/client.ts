@@ -5,8 +5,8 @@ import {
   PLAIN_REQUIRED_PERMISSIONS,
   plainIdSchema,
 } from "../../domain/workspace-sources/providers/plain.js"
-import { log } from "../../observability/logger.js"
 import { readBoundedJson } from "../connectors/bounded-json.js"
+import { type Page, readPages } from "../read-pages.js"
 import type {
   PlainArticleForMirror,
   PlainThreadForMirror,
@@ -136,11 +136,6 @@ const iso = z
   })
   .transform((value) => value.iso8601)
 
-type Page<T> = {
-  nodes: T[]
-  pageInfo: { hasNextPage: boolean; endCursor: string | null }
-}
-
 /** A Relay connection, as its nodes and its page info. */
 const connection = <T extends z.ZodTypeAny>(node: T) =>
   z
@@ -159,41 +154,6 @@ const connection = <T extends z.ZodTypeAny>(node: T) =>
 const LAST_PAGE = {
   nodes: [],
   pageInfo: { hasNextPage: false, endCursor: null },
-}
-
-/**
- * The nodes of a connection, page by page from a null cursor, up to
- * `limit` nodes or 50 pages. A cursor that comes back again is an error,
- * not a loop. At the page cap, the read logs and fails: a partial list
- * must not look like a complete one (a missing item is a delete).
- */
-async function readPages<T>(
-  readPage: (after: string | null) => Promise<Page<T>>,
-  limit = Number.POSITIVE_INFINITY,
-): Promise<T[]> {
-  const maxPages = 50
-  const nodes: T[] = []
-  const seen = new Set<string>()
-  let after: string | null = null
-  let pages = 0
-  do {
-    if (pages === maxPages) {
-      log.warn({
-        step: "plain.read.page_cap",
-        message: "Plain read hit the page cap",
-        maxPages,
-      })
-      throw new Error(`Plain has more than ${maxPages} pages in one read`)
-    }
-    pages += 1
-    const page: Page<T> = await readPage(after)
-    nodes.push(...page.nodes)
-    after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null
-    if (after !== null && seen.has(after))
-      throw new Error("Plain gave the same page cursor two times")
-    if (after !== null) seen.add(after)
-  } while (after !== null && nodes.length < limit)
-  return nodes.slice(0, limit)
 }
 
 /**
@@ -252,6 +212,7 @@ export async function listPlainHelpCenters(
     isDeleted: z.boolean(),
   })
   const centers = await readPages(
+    "Plain",
     async (after) =>
       (
         await plainRequest(
@@ -281,6 +242,7 @@ export async function listPlainLabelTypes(
   apiKey: string,
 ): Promise<Array<{ id: string; name: string }>> {
   return readPages(
+    "Plain",
     async (after) =>
       (
         await plainRequest(
@@ -324,7 +286,7 @@ export async function listPlainHelpCenterArticles(input: {
   helpCenterId: string
 }): Promise<PlainArticleForMirror[] | "not_found"> {
   let missing = false
-  const articles = await readPages(async (after) => {
+  const articles = await readPages("Plain", async (after) => {
     const data = await plainRequest(
       input.apiKey,
       {
@@ -415,12 +377,14 @@ export async function listPlainLabelThreads(input: {
   labelTypeId: string
 }): Promise<PlainThreadForMirror[] | "not_found"> {
   let missing = false
-  const threads = await readPages(async (after) => {
-    const data = await plainRequest(
-      input.apiKey,
-      {
-        name: "PlainLabelThreads",
-        query: `query PlainLabelThreads($labelTypeId: ID!, $after: String) {
+  const threads = await readPages(
+    "Plain",
+    async (after) => {
+      const data = await plainRequest(
+        input.apiKey,
+        {
+          name: "PlainLabelThreads",
+          query: `query PlainLabelThreads($labelTypeId: ID!, $after: String) {
           labelType(labelTypeId: $labelTypeId) { isArchived }
           threads(
             filters: { labelTypeIds: [$labelTypeId], isMarkedAsSpam: false }
@@ -450,19 +414,21 @@ export async function listPlainLabelThreads(input: {
             pageInfo { hasNextPage endCursor }
           }
         }`,
-        variables: { labelTypeId: input.labelTypeId, after },
-      },
-      z.object({
-        labelType: z.object({ isArchived: z.boolean() }).nullable(),
-        threads: connection(threadNode),
-      }),
-    )
-    if (!data.labelType || data.labelType.isArchived) {
-      missing = true
-      return LAST_PAGE
-    }
-    return data.threads
-  }, 100)
+          variables: { labelTypeId: input.labelTypeId, after },
+        },
+        z.object({
+          labelType: z.object({ isArchived: z.boolean() }).nullable(),
+          threads: connection(threadNode),
+        }),
+      )
+      if (!data.labelType || data.labelType.isArchived) {
+        missing = true
+        return LAST_PAGE
+      }
+      return data.threads
+    },
+    100,
+  )
   if (missing) return "not_found"
   return threads.map((thread) => ({
     id: thread.id,

@@ -16,6 +16,7 @@ import {
   verifyGitlabToken,
 } from "../../services/gitlab/client.js"
 import { retryFailedGitlabRepositories } from "../../services/gitlab/repositories.js"
+import { resumeGitlabSources } from "../../services/gitlab/resume-sources.js"
 import { GITLAB_SIGNING_TOKEN } from "../../services/gitlab/signature.js"
 
 const ConnectionIdQuerySchema = z.object({ connectionId: z.string().min(1) })
@@ -202,13 +203,17 @@ export const gitlabConnectorRoutes = new OpenAPIHono<AppEnv>({
     if (!savedId) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     // The connection is saved: a failed start must not fail the request. The
     // user can index the repository again.
-    await retryFailedGitlabRepositories(orgId, getLogger()).catch(
-      (error: unknown) =>
+    for (const start of [
+      () => retryFailedGitlabRepositories(orgId, getLogger()),
+      () =>
+        resumeGitlabSources({ orgId, connectionId: savedId, env: c.var.env }),
+    ])
+      await start().catch((error: unknown) =>
         getLogger().error(
           error instanceof Error ? error : new Error(String(error)),
           { step: "gitlab_connect.retry", connectionId: savedId },
         ),
-    )
+      )
     return c.json({ connectionId: savedId }, 200)
   })
   .openapi(statusRoute, async (c) => {

@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { assertNotInOrgDbContext } from "../../db/client.js"
+import { readPages } from "../read-pages.js"
 import { gitlabRequest, readGitlabJson } from "./client.js"
 import type { GitlabIssue, GitlabMergeRequest } from "./converter.js"
 
@@ -76,7 +76,6 @@ const connection = <T extends z.ZodTypeAny>(node: T) =>
 const mergeRequestNode = z
   .object({
     ...itemFields,
-    state: z.string(),
     mergedAt: time.nullable(),
     mergeUser: person,
     sourceBranch: z.string(),
@@ -143,7 +142,6 @@ async function gitlabQuery<T>(
   variables: Record<string, unknown>,
   schema: z.ZodType<T>,
 ): Promise<T> {
-  assertNotInOrgDbContext()
   const response = await gitlabRequest(accessToken, "/api/graphql", {
     query,
     variables,
@@ -168,26 +166,6 @@ async function gitlabQuery<T>(
   return schema.parse(body.data)
 }
 
-type Page<T> = {
-  nodes: T[]
-  pageInfo: { hasNextPage: boolean; endCursor: string | null }
-}
-
-/** The newest items, page by page, or the reason why there is no first page. */
-async function readPages<T, R extends string>(
-  readPage: (after: string | null) => Promise<Page<T> | R>,
-): Promise<T[] | R> {
-  const items: T[] = []
-  let after: string | null = null
-  do {
-    const page: Page<T> | R = await readPage(after)
-    if (typeof page === "string") return page
-    items.push(...page.nodes)
-    after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null
-  } while (after !== null && items.length < GITLAB_MIRROR_MAX_ITEMS)
-  return items.slice(0, GITLAB_MIRROR_MAX_ITEMS)
-}
-
 const EMPTY = {
   nodes: [],
   pageInfo: { hasNextPage: false, endCursor: null },
@@ -207,16 +185,18 @@ type ReadInput = {
 export function listGitlabMergeRequests(
   input: ReadInput & { project: string },
 ): Promise<GitlabMergeRequest[] | "not_found"> {
-  return readPages(async (after) => {
-    const { project } = await gitlabQuery(
-      input.accessToken,
-      `query($path: ID!, $iids: [String!], $after: String) {
+  return readPages(
+    "GitLab",
+    async (after) => {
+      const { project } = await gitlabQuery(
+        input.accessToken,
+        `query($path: ID!, $iids: [String!], $after: String) {
         project(fullPath: $path) {
           mergeRequestsEnabled
           userPermissions { readMergeRequest }
           mergeRequests(state: merged, sort: UPDATED_DESC, iids: $iids, first: 25, after: $after) {
             nodes {
-              ${ITEM_FIELDS} state mergedAt mergeUser { name } sourceBranch targetBranch
+              ${ITEM_FIELDS} mergedAt mergeUser { name } sourceBranch targetBranch
               labels(first: 50) { nodes { title } }
               approvedBy(first: 50) { nodes { name } }
               diffStats { path }
@@ -226,22 +206,24 @@ export function listGitlabMergeRequests(
           }
         }
       }`,
-      { path: input.project, iids: input.iids ?? null, after },
-      z.object({
-        project: z
-          .object({
-            mergeRequestsEnabled: z.boolean().nullable(),
-            userPermissions: z.object({ readMergeRequest: z.boolean() }),
-            mergeRequests: connection(mergeRequestNode),
-          })
-          .nullable(),
-      }),
-    )
-    if (project?.mergeRequestsEnabled === false) return EMPTY
-    if (!project?.mergeRequests || !project.userPermissions.readMergeRequest)
-      return "not_found"
-    return project.mergeRequests
-  })
+        { path: input.project, iids: input.iids ?? null, after },
+        z.object({
+          project: z
+            .object({
+              mergeRequestsEnabled: z.boolean().nullable(),
+              userPermissions: z.object({ readMergeRequest: z.boolean() }),
+              mergeRequests: connection(mergeRequestNode),
+            })
+            .nullable(),
+        }),
+      )
+      if (project?.mergeRequestsEnabled === false) return EMPTY
+      if (!project?.mergeRequests || !project.userPermissions.readMergeRequest)
+        return "not_found"
+      return project.mergeRequests
+    },
+    GITLAB_MIRROR_MAX_ITEMS,
+  )
 }
 
 /**
@@ -251,10 +233,12 @@ export function listGitlabMergeRequests(
 export async function listGitlabIssues(
   input: ReadInput & { project: string },
 ): Promise<GitlabIssue[] | "not_found"> {
-  const issues = await readPages(async (after) => {
-    const { project } = await gitlabQuery(
-      input.accessToken,
-      `query($path: ID!, $iids: [String!], $after: String) {
+  const issues = await readPages(
+    "GitLab",
+    async (after) => {
+      const { project } = await gitlabQuery(
+        input.accessToken,
+        `query($path: ID!, $iids: [String!], $after: String) {
         project(fullPath: $path) {
           issuesEnabled
           issues(confidential: false, sort: UPDATED_DESC, iids: $iids, first: 50, after: $after) {
@@ -267,19 +251,21 @@ export async function listGitlabIssues(
           }
         }
       }`,
-      { path: input.project, iids: input.iids ?? null, after },
-      z.object({
-        project: z
-          .object({
-            issuesEnabled: z.boolean().nullable(),
-            issues: connection(issueNode),
-          })
-          .nullable(),
-      }),
-    )
-    if (project?.issuesEnabled === false) return EMPTY
-    return project?.issues ?? "not_found"
-  })
+        { path: input.project, iids: input.iids ?? null, after },
+        z.object({
+          project: z
+            .object({
+              issuesEnabled: z.boolean().nullable(),
+              issues: connection(issueNode),
+            })
+            .nullable(),
+        }),
+      )
+      if (project?.issuesEnabled === false) return EMPTY
+      return project?.issues ?? "not_found"
+    },
+    GITLAB_MIRROR_MAX_ITEMS,
+  )
   return withoutConfidential(issues)
 }
 
@@ -292,10 +278,12 @@ export async function listGitlabEpics(input: {
   accessToken: string
   group: string
 }): Promise<GitlabIssue[] | "not_found"> {
-  const epics = await readPages(async (after) => {
-    const { group } = await gitlabQuery(
-      input.accessToken,
-      `query($path: ID!, $after: String) {
+  const epics = await readPages(
+    "GitLab",
+    async (after) => {
+      const { group } = await gitlabQuery(
+        input.accessToken,
+        `query($path: ID!, $after: String) {
         group(fullPath: $path) {
           workItems(types: [EPIC], confidential: false, includeDescendants: false, sort: UPDATED_DESC, first: 20, after: $after) {
             nodes {
@@ -309,13 +297,15 @@ export async function listGitlabEpics(input: {
           }
         }
       }`,
-      { path: input.group, after },
-      z.object({
-        group: z.object({ workItems: connection(epicNode) }).nullable(),
-      }),
-    )
-    return group?.workItems ?? "not_found"
-  })
+        { path: input.group, after },
+        z.object({
+          group: z.object({ workItems: connection(epicNode) }).nullable(),
+        }),
+      )
+      return group?.workItems ?? "not_found"
+    },
+    GITLAB_MIRROR_MAX_ITEMS,
+  )
   return withoutConfidential(epics)
 }
 

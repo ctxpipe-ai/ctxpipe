@@ -439,7 +439,7 @@ ${fetchStatus("http://example.com/")}
             bridge: { url: `${callback}/echo/bridge`, token: "bridge-token" },
           },
           [],
-          { url: `https://${upstream}/public/repo.git` },
+          {},
         )
         const vault = await openRunVault({
           access,
@@ -589,7 +589,7 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
                 },
               },
               [],
-              { url: `https://${upstream}/public/repo.git` },
+              {},
             ),
             unmatchedHosts: "deny",
           })

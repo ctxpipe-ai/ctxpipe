@@ -57,7 +57,7 @@ export async function resolveRepositoryRef(input: {
   // A plain git repository that its sources pin reads the pinned commit,
   // never the tip of a branch (CTX-1661). Thus a follow-up or a reindex
   // stays at the pin.
-  const { pin } = await plainGitPins({
+  const { pin, approved } = await plainGitPins({
     orgId: input.orgId,
     gitUrl: repository.gitUrl,
     githubConnectionId: repository.githubConnectionId,
@@ -70,6 +70,7 @@ export async function resolveRepositoryRef(input: {
     : await checkedPlainGitRemote({
         orgId: input.orgId,
         url: repository.gitUrl,
+        approved,
       })
   const refused = (text: string) =>
     plainGit &&

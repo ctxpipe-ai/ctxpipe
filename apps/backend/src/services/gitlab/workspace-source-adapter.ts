@@ -155,6 +155,7 @@ export const gitlabSourceAdapter: SourceAdapter<GitlabSourceScope> = {
       orgId,
       connectionId,
       items: all,
+      partial: changes !== undefined,
       skip: (item) => changedIids(item)?.length === 0,
       sourceSync: connection.sourceSync,
       countFailures,

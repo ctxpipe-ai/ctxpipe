@@ -137,12 +137,19 @@ export async function approvedPlainGitScopes(input: {
  * only when each `ok` plain git source of the org that names the
  * repository pins the same commit. When they do not agree, the repository
  * follows its branch, and the disagreement is logged.
+ *
+ * `approved` tells if {@link approvedPlainGitScopes} found a source. Give it to
+ * the read that follows at once, which then does not ask GitHub again.
  */
 export async function plainGitPins(input: {
   orgId: string
   gitUrl: string
   githubConnectionId?: string | null
-}): Promise<{ pin: string | null; pinned: ReadonlySet<string> }> {
+}): Promise<{
+  pin: string | null
+  pinned: ReadonlySet<string>
+  approved?: boolean
+}> {
   const url = normalizeWorkspaceRepositoryUrl(input.gitUrl)
   const bound =
     input.githubConnectionId !== undefined
@@ -169,8 +176,8 @@ export async function plainGitPins(input: {
     url.startsWith(`${GITLAB_ORIGIN}/`) &&
     (await listInstalledGitlabConnections(input.orgId)).length
       ? await approvedPlainGitScopes(input)
-      : []
-  const scopes = approved.length
+      : undefined
+  const scopes = approved?.length
     ? approved
     : await plainGitSourceScopes(input.orgId, input.gitUrl)
   const commits = new Set(scopes.map(gitSourceScopeCommit))
@@ -186,5 +193,6 @@ export async function plainGitPins(input: {
   return {
     pin: commits.size === 1 ? commit : null,
     pinned: new Set([...commits].filter((item) => item !== null)),
+    ...(approved ? { approved: approved.length > 0 } : {}),
   }
 }

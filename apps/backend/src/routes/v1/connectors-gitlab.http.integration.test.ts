@@ -15,11 +15,16 @@ import {
   connections,
 } from "../../db/schema/connections.js"
 import { repositories } from "../../db/schema/repositories.js"
+import { workspaces } from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
 import {
   getGitlabWebhookTarget,
   markGitlabConnectionRevoked,
 } from "../../models/gitlab-connector.js"
+import {
+  listWorkspaceSourceRows,
+  replaceWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
 import {
   contextStorage,
   withTestRequestLogger,
@@ -110,6 +115,7 @@ describe("GitLab connector routes (Postgres + msw)", () => {
         await db
           .delete(repositories)
           .where(eq(repositories.orgId, cleaned.orgId))
+        await db.delete(workspaces).where(eq(workspaces.orgId, cleaned.orgId))
         await db.delete(connections).where(eq(connections.orgId, cleaned.orgId))
       })
       await getSystemDb()
@@ -161,6 +167,70 @@ describe("GitLab connector routes (Postgres + msw)", () => {
     const text = await res.text()
     expect(text).toContain("as GitLab shows it")
     expect(text).not.toContain("glpat")
+  })
+
+  it("syncs a mirror source again after a reconnect, when the old token could not read it", async () => {
+    const connectionId = await connect()
+    const workspaceId = generateObjectId("ws")
+    await withOrgDbContext(seed.orgId, (db) =>
+      db.insert(workspaces).values({
+        id: workspaceId,
+        orgId: seed.orgId,
+        slug: "gl-resume",
+        displayName: "Resume",
+        workspaceRepositoryUrl: "https://github.com/acme/gl-resume",
+        desiredDefaultBranch: "main",
+      }),
+    )
+    const row = (project: string) => ({
+      sourceKey: `sources/gitlab/${project.replace("/", "-")}.md`,
+      provider: "gitlab" as const,
+      connectionId,
+      scope: { projects: [project] },
+      status: "out_of_access" as const,
+      statusDetail: "Reconnect GitLab",
+    })
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "a".repeat(40),
+      rows: [row("acme/web"), row("acme/gone")],
+    })
+    mswServer.use(
+      http.post("https://gitlab.com/api/graphql", () =>
+        HttpResponse.json({
+          data: {
+            projects: {
+              nodes: [
+                {
+                  fullPath: "acme/web",
+                  mergeRequestsEnabled: true,
+                  userPermissions: { readMergeRequest: true },
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    )
+
+    const res = await post("/gitlab", { accessToken: GOOD_TOKEN, connectionId })
+
+    expect(res.status).toBe(200)
+    const sources = await listWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+    })
+    expect(sources.map(({ sourceKey, status }) => [sourceKey, status])).toEqual(
+      [
+        ["sources/gitlab/acme-gone.md", "out_of_access"],
+        ["sources/gitlab/acme-web.md", "ok"],
+      ],
+    )
+    const { rows: runs } = await getSystemDb().execute(
+      sql`select 1 from openworkflow.workflow_runs where workflow_name = 'workspace-sources-sync' and input->>'connectionId' = ${connectionId}`,
+    )
+    expect(runs).toHaveLength(1)
   })
 
   it("keeps the signing token of each webhook, also after a reconnect", async () => {

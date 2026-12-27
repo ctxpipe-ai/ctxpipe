@@ -20,9 +20,7 @@ describe("ingestCredentialRules", () => {
       bridge: { url: `https://${backendHost}/bridge`, token: "bridge-token" },
     }
     const access = [{ token: "git-1", repositories: ["acme/context"] }]
-    const rules = ingestCredentialRules(egress, access, {
-      url: "https://git.example.org/team/app.git",
-    })
+    const rules = ingestCredentialRules(egress, access, {})
     const plain = rules.filter((rule) =>
       rule.host.startsWith("git.example.org"),
     )

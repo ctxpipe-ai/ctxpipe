@@ -62,7 +62,7 @@ export type GitlabIssue = GitlabItem & {
  */
 function withoutEmails(text: string): string {
   return text.replace(
-    /(?<![\w.+%-])(?!git@)[\w.+%-]+@(?:[a-z\d-]+\.)+[a-z]{2,}\b/gi,
+    /(?<![\w.+%-])(?!git@[\w.-]+:[\w./~-])[\w.+%-]+@(?:[a-z\d-]+\.)+[a-z]{2,}\b/gi,
     "[email address]",
   )
 }
@@ -88,7 +88,7 @@ function itemFile(input: {
     url: item.url,
     title,
     author: person(item.author),
-    labels: item.labels,
+    labels: item.labels.map(line),
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     ...input.metadata,
@@ -128,10 +128,10 @@ export function gitlabMergeRequestFile(
       merged: true,
       mergedAt: item.mergedAt,
       mergedBy: person(item.mergedBy),
-      sourceBranch: item.sourceBranch,
-      targetBranch: item.targetBranch,
+      sourceBranch: line(item.sourceBranch),
+      targetBranch: line(item.targetBranch),
       approvedBy: item.approvedBy.map(person),
-      files: item.files,
+      files: item.files.map(withoutEmails),
     },
   })
 }

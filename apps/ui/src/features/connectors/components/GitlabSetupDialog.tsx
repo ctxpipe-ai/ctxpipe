@@ -57,7 +57,7 @@ export function GitlabSetupDialog({
   const queryClient = useQueryClient()
   // The step that the user opens again on a connection that works.
   const [reopened, setReopened] = useState<
-    "connect" | "webhook" | "workspaces"
+    "connect" | "webhook" | "repositories" | "workspaces"
   >()
   const [pullRequests, setPullRequests] = useState<OpenedPullRequest[]>([])
   const done = pullRequests.length > 0
@@ -123,6 +123,7 @@ export function GitlabSetupDialog({
           connectionId={connectionId}
           webhookUrl={status.webhookUrl}
           onSaved={() => setReopened(undefined)}
+          onSkip={() => setReopened("repositories")}
           onReplaceToken={() => setReopened("connect")}
         />
       )
@@ -147,7 +148,11 @@ export function GitlabSetupDialog({
         <TitleBlock
           size="step"
           title="Add repositories"
-          description="ctxpipe can now read the private repositories that the token can read. A push to the default branch starts the indexing."
+          description={
+            status.webhookConfigured
+              ? "ctxpipe can now read the private repositories that the token can read. A push to the default branch starts the indexing."
+              : "ctxpipe can now read the private repositories that the token can read. Without the webhook, it looks for a push one time each hour."
+          }
         />
         <SetupInstructions>
           <li>In a Workspace, open the Settings tab.</li>
@@ -297,6 +302,8 @@ function WebhookStep(props: {
   connectionId: string
   webhookUrl: string
   onSaved: () => void
+  /** Go on without a new webhook. */
+  onSkip: () => void
   onReplaceToken: () => void
 }) {
   const queryClient = useQueryClient()
@@ -323,7 +330,7 @@ function WebhookStep(props: {
       <TitleBlock
         size="step"
         title="Add the GitLab webhook"
-        description="With the webhook, ctxpipe indexes a repository after each push, and updates a merge request or issue after each change. To add it later, close this dialog: the connector card shows Add the webhook."
+        description="With the webhook, ctxpipe indexes a repository after each push, and updates a merge request or issue after each change. You can skip this step: the connector card then shows Add the webhook."
       />
       <SetupInstructions>
         <li>
@@ -380,6 +387,13 @@ function WebhookStep(props: {
           onPress={() => save.mutate()}
         >
           Save signing token
+        </Button>
+        <Button
+          variant="secondary"
+          className="rounded-md"
+          onPress={props.onSkip}
+        >
+          Skip
         </Button>
         <Button
           variant="secondary"

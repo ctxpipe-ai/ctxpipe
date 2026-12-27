@@ -36,7 +36,7 @@ describe("Agent Vault's pre-auth gate, as ctxpipe deploys it", () => {
               },
             },
             [],
-            { url: `https://${upstream}/public/repo.git` },
+            {},
           ),
           unmatchedHosts: "deny",
         })

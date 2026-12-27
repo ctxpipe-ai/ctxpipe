@@ -109,60 +109,64 @@ export function CatalogScopeEditor<Key extends string>(
         value={filter}
         onChange={setFilter}
       />
-      <div className="max-h-[min(320px,calc(var(--visual-viewport-height)*0.45))] min-h-0 overflow-auto rounded-md border border-border p-3">
-        {loading ? (
-          <div className="flex flex-col gap-2" aria-busy>
-            <span className="sr-only">Loading {heading}</span>
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex h-5 items-center gap-2">
-                <Skeleton className="size-4.5 shrink-0" />
-                <SkeletonText
-                  className="min-w-0 flex-1 text-sm"
-                  boneClassName="h-3.5 w-48"
-                />
-              </div>
-            ))}
-          </div>
-        ) : catalogQuery.isError || !data ? (
-          <InlineAlert variant="error">
-            {catalogQuery.error instanceof Error
-              ? catalogQuery.error.message
-              : `Could not load ${heading}. Try again.`}
-          </InlineAlert>
-        ) : (
-          <div className="flex flex-col gap-4">
-            {groups.map((group) => {
-              const value = selected[group.key] ?? []
-              const options = listed(
-                data[group.key],
-                value,
-                needle,
-                group.fallback,
-              )
-              return (
-                <CheckboxGroup
-                  key={group.key}
-                  label={group.name}
-                  value={value}
-                  onChange={(picked) => select(group.key, picked)}
-                >
-                  {options.length ? (
-                    options.map((option) => (
-                      <Checkbox key={option.id} value={option.id}>
-                        <span className="min-w-0 truncate">{option.name}</span>
-                      </Checkbox>
-                    ))
-                  ) : (
-                    <p className="type-body text-muted-foreground">
-                      None found.
-                    </p>
-                  )}
-                </CheckboxGroup>
-              )
-            })}
-          </div>
-        )}
-      </div>
+      {!loading && (catalogQuery.isError || !data) ? (
+        <InlineAlert variant="error">
+          {catalogQuery.error instanceof Error
+            ? catalogQuery.error.message
+            : `Could not load ${heading}. Try again.`}
+        </InlineAlert>
+      ) : (
+        <div className="max-h-[min(320px,calc(var(--visual-viewport-height)*0.45))] min-h-0 overflow-auto rounded-md border border-border p-3">
+          {loading || !data ? (
+            <div className="flex flex-col gap-2" aria-busy>
+              <span className="sr-only">Loading {heading}</span>
+              {[0, 1, 2].map((row) => (
+                <div key={row} className="flex h-5 items-center gap-2">
+                  <Skeleton className="size-4.5 shrink-0" />
+                  <SkeletonText
+                    className="min-w-0 flex-1 text-sm"
+                    boneClassName="h-3.5 w-48"
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {groups.map((group) => {
+                const value = selected[group.key] ?? []
+                const options = listed(
+                  data[group.key],
+                  value,
+                  needle,
+                  group.fallback,
+                )
+                return (
+                  <CheckboxGroup
+                    key={group.key}
+                    label={group.name}
+                    value={value}
+                    onChange={(picked) => select(group.key, picked)}
+                  >
+                    {options.length ? (
+                      options.map((option) => (
+                        <Checkbox key={option.id} value={option.id}>
+                          <span className="min-w-0 truncate">
+                            {option.name}
+                          </span>
+                        </Checkbox>
+                      ))
+                    ) : (
+                      <p className="type-body text-muted-foreground">
+                        None found.
+                      </p>
+                    )}
+                  </CheckboxGroup>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
       {/* A failed load shows its error alone: the user cannot select now. */}
       {groups.every((group) => !selected[group.key]?.length) &&
       !catalogQuery.isError ? (

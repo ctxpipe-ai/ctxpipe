@@ -43,7 +43,7 @@ const open = ({ access, upstream }: Fixture) =>
         bridge: { url: `http://${upstream}:8080/echo/bridge`, token: "t" },
       },
       [],
-      { url: `https://${upstream}/public/repo.git` },
+      {},
     ),
     unmatchedHosts: "deny",
   })

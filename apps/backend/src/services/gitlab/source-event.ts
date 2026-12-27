@@ -1,8 +1,5 @@
 import { z } from "zod"
 
-/** The most changed items of one joined event. More give a full sync. */
-const MAX_EVENT_ITEMS = 200
-
 const changeSchema = z.object({
   /** The full project path, in lowercase. */
   project: z.string(),
@@ -24,7 +21,7 @@ export function gitlabEventChanges(
 /**
  * Join the events of the webhooks of one window (CTX-1595). The sync reads
  * each changed item one time, as it is now. An event that cannot be read, or
- * too many items, give `undefined`: a full sync.
+ * more than 200 items, give `undefined`: a full sync.
  */
 export function mergeGitlabSourceEvents(
   events: readonly unknown[],
@@ -36,9 +33,7 @@ export function mergeGitlabSourceEvents(
     for (const change of read)
       changes.set(`${change.project}:${change.kind}:${change.iid}`, change)
   }
-  return changes.size <= MAX_EVENT_ITEMS
-    ? { changes: [...changes.values()] }
-    : undefined
+  return changes.size <= 200 ? { changes: [...changes.values()] } : undefined
 }
 
 const iid = z.number().int().positive()

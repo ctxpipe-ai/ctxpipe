@@ -102,6 +102,21 @@ See !11, or mail [email address].
     ])
   })
 
+  it("writes no email address from a label, a branch, a path or a text that looks like a clone URL", () => {
+    const { content } = gitlabMergeRequestFile("acme/web", {
+      ...mergeRequest,
+      description:
+        "Ask git@example.com: it knows. Clone git@gitlab.com:acme/web.git.",
+      labels: ["owner sam@example.com"],
+      sourceBranch: "fix/sam@example.com",
+      targetBranch: "release/sam@example.com",
+      files: ["people/sam@example.com/cart.ts"],
+    })
+    expect(content).not.toContain("@example.com")
+    expect(content).toContain("Clone git@gitlab.com:acme/web.git.")
+    expect(content).toContain("fix/[email address]")
+  })
+
   it("says that older comments are missing, and names a deleted account", () => {
     const { content } = gitlabIssueFile("acme/web", {
       ...issue,

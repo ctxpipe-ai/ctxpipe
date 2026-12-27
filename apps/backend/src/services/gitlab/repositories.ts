@@ -33,14 +33,13 @@ export async function ingestGitlabProject(
   log: IngestionLog,
 ): Promise<void> {
   const url = `${GITLAB_ORIGIN}/${projectPath}`.toLowerCase()
-  const repository = (await gitlabRepositories(orgId)).find(
-    ({ gitUrl }) => gitUrl.toLowerCase().replace(/\.git$/, "") === url,
-  )
-  if (repository)
-    await enqueueRepositoryIngestionWorkflow(
-      { orgId, repositoryId: repository.id },
-      log,
-    )
+  // Two Workspaces can write the path with another case: each has its own row.
+  for (const repository of await gitlabRepositories(orgId))
+    if (repository.gitUrl.toLowerCase().replace(/\.git$/, "") === url)
+      await enqueueRepositoryIngestionWorkflow(
+        { orgId, repositoryId: repository.id },
+        log,
+      )
 }
 
 /**
