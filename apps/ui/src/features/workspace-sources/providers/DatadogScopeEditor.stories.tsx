@@ -75,7 +75,7 @@ export const SelectTeamServiceAndNotebook = meta.story({
  * The user filters for ledger, and the selected team stays in the list.
  */
 export const FilterALargeAccount = meta.story({
-  args: { label: "Support", initialScope: { teams: ["payments"] } },
+  args: { label: "Payments", initialScope: { teams: ["payments"] } },
   beforeEach: ({ msw }) => {
     msw.use(datadogCatalogHandler({ ...datadogStoryCatalog, truncated: true }))
   },
@@ -84,7 +84,7 @@ export const FilterALargeAccount = meta.story({
     await canvas.findByRole("checkbox", { name: "web-store" })
     await userEvent.type(
       canvas.getByRole("searchbox", {
-        name: "Filter Datadog teams, services, and notebooks for Support",
+        name: "Filter Datadog teams, services, and notebooks for Payments",
       }),
       "ledger",
     )

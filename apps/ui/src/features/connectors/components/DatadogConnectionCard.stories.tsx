@@ -88,6 +88,9 @@ export const Connected = meta.story({
  */
 export const ReplaceAccessToken = meta.story({
   name: "Token can be replaced before it expires",
+  parameters: {
+    visual: { skip: "Behavior test: it ends in the same state as Connected." },
+  },
   render: card,
   beforeEach: ({ msw }) => {
     msw.use(datadogStatusHandler(datadogStoryStatus()))

@@ -165,6 +165,9 @@ export function DatadogSetupDialog({
   )
 }
 
+const siteLabel = (site: DatadogSite) =>
+  `${DATADOG_SITES[site].label} (${site})`
+
 function ConnectStep(props: {
   orgSlug: string
   connectionId?: string
@@ -202,19 +205,27 @@ function ConnectStep(props: {
           Datadog does not accept the saved token. Paste a new one.
         </InlineAlert>
       ) : null}
-      <Select
-        label="Datadog site"
-        description="The site that you sign in to. The address of your Datadog page shows it."
-        selectedKey={site}
-        isDisabled={Boolean(props.savedSite)}
-        onSelectionChange={(key) => setSite(key as DatadogSite)}
-      >
-        {(Object.keys(DATADOG_SITES) as DatadogSite[]).map((id) => (
-          <SelectItem key={id} id={id}>
-            {`${DATADOG_SITES[id].label} (${id})`}
-          </SelectItem>
-        ))}
-      </Select>
+      {props.savedSite ? (
+        <TextField
+          label="Datadog site"
+          description="The site of this connection. For another site, add a new connection."
+          value={siteLabel(site)}
+          isReadOnly
+        />
+      ) : (
+        <Select
+          label="Datadog site"
+          description="The site that you sign in to. The address of your Datadog page shows it."
+          selectedKey={site}
+          onSelectionChange={(key) => setSite(key as DatadogSite)}
+        >
+          {(Object.keys(DATADOG_SITES) as DatadogSite[]).map((id) => (
+            <SelectItem key={id} id={id}>
+              {siteLabel(id)}
+            </SelectItem>
+          ))}
+        </Select>
+      )}
       <SetupInstructions>
         <li>
           In Datadog, open{" "}

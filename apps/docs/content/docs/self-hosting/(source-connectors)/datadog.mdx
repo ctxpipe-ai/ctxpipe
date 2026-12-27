@@ -1,0 +1,49 @@
+---
+title: Datadog
+description: Use the Datadog connector on a self-hosted ctxpipe. It needs no environment variables.
+---
+
+## Overview
+
+Self-hosted ctxpipe uses the same Datadog connector flow as hosted ctxpipe. An
+organization admin pastes a Datadog access token in the setup. ctxpipe encrypts
+the token on the connection with the connection secret key of the deployment.
+
+There is no `DATADOG_*` environment variable. You do not need to change Compose
+or CDK settings.
+
+## What you need
+
+- A ctxpipe GitHub App connection with write access to each Workspace repository
+  that syncs Datadog content.
+- Network access over HTTPS from the backend and the worker to the API host of
+  your Datadog site:
+
+| Site | Host |
+| --- | --- |
+| US1 | `api.datadoghq.com` |
+| US3 | `api.us3.datadoghq.com` |
+| US5 | `api.us5.datadoghq.com` |
+| EU1 | `api.datadoghq.eu` |
+| AP1 | `api.ap1.datadoghq.com` |
+| AP2 | `api.ap2.datadoghq.com` |
+| UK1 | `api.uk1.datadoghq.com` |
+
+ctxpipe sends the token only to a host in this table. The connector has no
+webhook, so Datadog does not need to reach your deployment.
+
+## Verify the connector
+
+1. Open **Connectors**, select **Add connection**, then select **Connect** on the
+   **Datadog** row.
+2. Select the site, and paste a token with the four scopes that the setup lists.
+3. In the **Add to Workspaces** step, select a Workspace and one team. Merge the
+   pull request that adds the source file under `sources/datadog/`.
+4. Confirm that the source shows **Connected** in the Workspace settings, and
+   that files appear under `datadog/`.
+
+If the setup or a sync fails with a network error, confirm that the backend and
+the worker can reach the host of your site.
+
+See [Datadog connector](/docs/connections/source-connectors/datadog) for the
+files, the sync, and product troubleshooting.

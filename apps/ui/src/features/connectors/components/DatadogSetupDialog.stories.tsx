@@ -240,9 +240,9 @@ export const Reconnect = meta.story({
     await visible(
       await body.findByText(/Datadog does not accept the saved token/),
     )
-    await expect(
-      body.getByRole("button", { name: /Datadog site/ }),
-    ).toBeDisabled()
+    const site = body.getByLabelText("Datadog site")
+    await expect(site).toHaveValue("EU1 (datadoghq.eu)")
+    await expect(site).toHaveAttribute("readonly")
     await userEvent.type(body.getByLabelText("Access token"), "ddsat_new")
     await userEvent.click(body.getByRole("button", { name: "Connect Datadog" }))
     await waitFor(() =>
