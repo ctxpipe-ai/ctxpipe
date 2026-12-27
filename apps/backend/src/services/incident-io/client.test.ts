@@ -61,8 +61,8 @@ const failure = (status: number, headers?: Record<string, string>) => () =>
 
 const incidents = (rows: unknown[], after?: string) =>
   json({ incidents: rows, pagination_meta: { page_size: 250, after } })
-const list = (limit = 500) =>
-  listIncidentIoIncidents({ apiKey, severityId: "01SEV1", since, limit })
+const list = () =>
+  listIncidentIoIncidents({ apiKey, severityId: "01SEV1", since })
 
 describe("verifyIncidentIoApiKey", () => {
   const identity = (overrides: object = {}) =>
@@ -126,6 +126,14 @@ describe("verifyIncidentIoApiKey", () => {
 })
 
 describe("listIncidentIoIncidents", () => {
+  const fullPage = (page: number) =>
+    Array.from({ length: 250 }, (_, index) =>
+      incidentIoApiIncident({
+        id: `01P${page}N${index}`,
+        reference: `INC-${page * 1000 + index}`,
+      }),
+    )
+
   it("reads a severity with one request for each page of 250", async () => {
     serve(
       "/v2/incidents",
@@ -166,16 +174,46 @@ describe("listIncidentIoIncidents", () => {
     ])
   })
 
-  it("stops at the limit, the newest incidents first", async () => {
+  it("stops at the newest 500 incidents", async () => {
+    let page = 0
+    serve("/v2/incidents", () => {
+      page += 1
+      return incidents(fullPage(page), `01PAGE${page}`)()
+    })
+    const newest = await list()
+    expect(newest).toHaveLength(500)
+    expect(newest[0]?.reference).toBe("INC-1000")
+    expect(requests).toHaveLength(2)
+  })
+
+  it("fails when a full page comes back before the limit", async () => {
+    serve("/v2/incidents", incidents(fullPage(1), "01PAGE1"))
+    await expect(list()).rejects.toThrow("same page cursor")
+  })
+
+  it("leaves out an incident of the first day that is older than the limit", async () => {
     serve(
       "/v2/incidents",
-      incidents(
-        [1, 2, 3].map((n) => incidentIoApiIncident({ reference: `INC-${n}` })),
-        "01NEXT",
-      ),
+      incidents([
+        incidentIoApiIncident({ created_at: "2026-09-28T12:00:00Z" }),
+        incidentIoApiIncident({
+          reference: "INC-0",
+          created_at: "2026-09-28T11:59:59Z",
+        }),
+      ]),
     )
-    expect(await list(2)).toHaveLength(2)
-    expect(requests).toHaveLength(1)
+    expect((await list()).map((incident) => incident.reference)).toEqual([
+      "INC-1",
+    ])
+  })
+
+  it("gives no part of an answer that is not JSON", async () => {
+    serve("/v2/incidents", () => new HttpResponse("Quiet breach {"))
+    const error = await list().catch((caught: unknown) => caught as Error)
+    expect(String(error)).toBe(
+      "Error: incident.io /v2/incidents gave no valid JSON",
+    )
+    expect((error as Error).cause).toBeUndefined()
   })
 
   it("waits for Retry-After on a rate limit in the middle, and goes on", async () => {

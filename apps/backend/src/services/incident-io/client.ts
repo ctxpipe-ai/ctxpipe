@@ -93,7 +93,15 @@ async function incidentIoGet<T extends z.ZodTypeAny>(
       return parseAnswer(
         name,
         schema,
-        await readBoundedJson(response, 32 * 1024 * 1024),
+        await readBoundedJson(response, 32 * 1024 * 1024).catch(
+          (error: unknown) => {
+            // The message of a parser error quotes the answer, which can hold
+            // the text of a private incident.
+            if (error instanceof SyntaxError)
+              throw new Error(`incident.io ${name} gave no valid JSON`)
+            throw error
+          },
+        ),
       )
     await response.body?.cancel()
     if (response.status === 401) throw new IncidentIoUnauthorizedError(name)
@@ -161,13 +169,14 @@ async function readPages<T extends z.ZodTypeAny>(
     )
     if (!answer.paging && answer.rows.length >= PAGE_SIZE)
       throw new Error(`incident.io ${request.path} gave no paging data`)
-    if (!onPage(answer.rows)) return
     after = answer.paging?.after ?? null
-    if (!after) return
-    if (seen.has(after))
+    // Before `onPage` can stop the read: a page that came two times must not
+    // fill the limit of the caller.
+    if (after && seen.has(after))
       throw new Error(
         `incident.io ${request.path} gave the same page cursor two times`,
       )
+    if (!onPage(answer.rows) || !after) return
     seen.add(after)
   }
   throw new Error(
@@ -210,13 +219,14 @@ export async function verifyIncidentIoApiKey(
       return { ok: false, error: "incident.io does not accept this API key" }
     throw error
   }
+  const nextStep = `Create a key with only ${INCIDENT_IO_REQUIRED_ROLES.map(({ name }) => name).join(" and ")}, and paste it here.`
   const missing = INCIDENT_IO_REQUIRED_ROLES.filter(
     ({ role }) => !identity.roles.includes(role),
   )
   if (missing.length)
     return {
       ok: false,
-      error: `The incident.io API key does not have these permissions: ${missing.map(({ name }) => name).join(", ")}`,
+      error: `The incident.io API key does not have these permissions: ${missing.map(({ name }) => name).join(", ")}. ${nextStep}`,
     }
   const allowed: string[] = [
     ...INCIDENT_IO_REQUIRED_ROLES.map(({ role }) => role),
@@ -229,7 +239,7 @@ export async function verifyIncidentIoApiKey(
   if (extra.length)
     return {
       ok: false,
-      error: `The incident.io API key has permissions that ctxpipe does not need: ${[...new Set(extra)].join(", ")}. Create a key with only ${INCIDENT_IO_REQUIRED_ROLES.map(({ name }) => name).join(" and ")}.`,
+      error: `The incident.io API key has permissions that ctxpipe does not need: ${[...new Set(extra)].join(", ")}. ${nextStep}`,
     }
   const organizationSlug =
     /^https:\/\/app\.incident\.io\/([A-Za-z0-9_-]{1,100})\/?$/.exec(
@@ -349,7 +359,7 @@ const publicIncident = z
   }))
 
 /**
- * The newest public incidents of a severity since `since`, at most `limit`.
+ * The newest 500 public incidents of a severity since `since`.
  * The API has no visibility filter. An incident that is not `public` becomes
  * null before its other fields are read, so it cannot reach a file, an error,
  * or a count. Test incidents are out by default, and triage, declined,
@@ -359,8 +369,8 @@ export async function listIncidentIoIncidents(input: {
   apiKey: string
   severityId: string
   since: Date
-  limit: number
 }): Promise<IncidentIoIncident[]> {
+  const limit = 500
   const incidents: IncidentIoIncident[] = []
   await readPages(
     input.apiKey,
@@ -385,11 +395,14 @@ export async function listIncidentIoIncidents(input: {
       publicIncident.nullable(),
     ),
     (rows) => {
-      for (const row of rows) if (row) incidents.push(row)
-      return incidents.length < input.limit
+      // The filter of the API takes only a date, so it gives up to a day more.
+      for (const row of rows)
+        if (row && Date.parse(row.createdAt) >= input.since.getTime())
+          incidents.push(row)
+      return incidents.length < limit
     },
   )
-  return incidents.slice(0, input.limit)
+  return incidents.slice(0, limit)
 }
 
 /**
@@ -512,7 +525,6 @@ export async function listIncidentIoCatalog(
       catalog_types: z.array(
         z.object({
           id: incidentIoIdSchema,
-          name: z.string(),
           categories: z.array(z.string()),
           is_team_type: z.boolean().nullish(),
           schema: z.object({

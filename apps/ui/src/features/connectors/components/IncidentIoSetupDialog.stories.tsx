@@ -73,7 +73,7 @@ async function visible(element: HTMLElement) {
 }
 
 /**
- * incident.io setup dialog, which connects an incident.io organizationanization to
+ * incident.io setup dialog, which connects an incident.io organization to
  * ctxpipe: the user pastes an API key and moves on to the webhook step.
  */
 export const ConnectWithKey = meta.story({
@@ -126,7 +126,7 @@ export const KeyRefused = meta.story({
         HttpResponse.json(
           {
             error:
-              "The incident.io API key does not have these permissions: View catalog",
+              "The incident.io API key does not have these permissions: View catalog. Create a key with only View data and View catalog, and paste it here.",
           },
           { status: 400 },
         ),
@@ -145,7 +145,7 @@ export const KeyRefused = meta.story({
     await waitFor(() =>
       expect(
         body.getByText(
-          "The incident.io API key does not have these permissions: View catalog",
+          "The incident.io API key does not have these permissions: View catalog. Create a key with only View data and View catalog, and paste it here.",
         ),
       ).toBeVisible(),
     )

@@ -22,7 +22,7 @@ import {
 } from "../../domain/workspace-sources/sync.js"
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
 import {
-  getIncidentIoConnectionHealth,
+  getIncidentIoConnectionConfig,
   markIncidentIoConnectionRevoked,
 } from "../../models/incident-io-connector.js"
 import {
@@ -64,6 +64,8 @@ const io = {
   /** An HTTP status for a path that starts with this text. */
   status: new Map<string, number>(),
   requests: [] as string[],
+  /** Runs when a post-mortem is read. */
+  onContent: () => {},
 }
 
 const server = setupServer(
@@ -77,10 +79,12 @@ const server = setupServer(
         return HttpResponse.json({ type: "error" }, { status })
     const page = (rows: string, list: unknown[]) =>
       HttpResponse.json({ [rows]: list, pagination_meta: { page_size: 250 } })
-    if (url.pathname.endsWith("/content"))
+    if (url.pathname.endsWith("/content")) {
+      io.onContent()
       return HttpResponse.json({
         markdown: "## Cause\n\nThe pool was too small.",
       })
+    }
     switch (url.pathname) {
       case "/v1/severities":
         return HttpResponse.json({
@@ -190,7 +194,7 @@ const paths = (write: WorkspaceSliceWrite | undefined) =>
 const contentReads = () =>
   io.requests.filter((path) => path.endsWith("/content")).length
 const health = (connectionId: string) =>
-  getIncidentIoConnectionHealth(seed.orgId, connectionId)
+  getIncidentIoConnectionConfig(seed.orgId, connectionId)
 const sourceStatus = (connectionId: string) =>
   incidentIoSourceAdapter.syncStatus?.({
     orgId: seed.orgId,
@@ -214,6 +218,7 @@ describe("incident.io source adapter (Postgres + msw)", () => {
     io.followUps = [incidentIoApiFollowUp()]
     io.postmortems = [incidentIoApiPostmortem()]
     io.status.clear()
+    io.onContent = () => {}
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -234,6 +239,8 @@ describe("incident.io source adapter (Postgres + msw)", () => {
       "/v1/postmortem_documents",
       "/v1/postmortem_documents/01DOC1/content",
       "/v1/severities",
+      // The second read checks that the incident is still public.
+      "/v2/incidents:01SEV1",
       "/v2/incidents:01SEV1",
       "/v2/incidents:01SEV2",
       "/v3/catalog_entries",
@@ -302,6 +309,30 @@ describe("incident.io source adapter (Postgres + msw)", () => {
     expect(output).not.toMatch(/HIDDEN|INC-666|Quiet breach|Tell legal/)
   })
 
+  it("drops an incident that becomes private during the read of its post-mortem", async () => {
+    const connection = await addConnection()
+    const one = await addSource(connection, "io-race", ["01SEV1"])
+    const files = applied(new Map(), (await sync(connection)).get(one))
+    io.incidents.push(
+      incidentIoApiIncident({ id: "01INC3", reference: "INC-3" }),
+    )
+    io.postmortems = [
+      incidentIoApiPostmortem({ updated_at: "2026-10-20T10:00:00Z" }),
+    ]
+    io.onContent = () => {
+      io.incidents = io.incidents.map((incident) =>
+        incident.id === "01INC1"
+          ? { ...incident, visibility: "private" }
+          : incident,
+      )
+    }
+
+    const write = (await sync(connection, files)).get(one)
+
+    expect(contentReads()).toBe(1)
+    expect([...applied(files, write).keys()]).toEqual([`${SEV1}INC-3.md`])
+  })
+
   it("deletes the files of an incident that became private, moved, or left", async () => {
     const connection = await addConnection()
     const both = await addSource(connection, "io-left", ["01SEV1", "01SEV2"])
@@ -345,6 +376,54 @@ describe("incident.io source adapter (Postgres + msw)", () => {
     expect(contentReads()).toBe(1)
   })
 
+  it("does not read a post-mortem again when only the joined data changed", async () => {
+    const connection = await addConnection()
+    const one = await addSource(connection, "io-joined", ["01SEV1"])
+    const files = applied(new Map(), (await sync(connection)).get(one))
+    io.followUps = [incidentIoApiFollowUp({ title: "Another title" })]
+    expect(paths((await sync(connection, files)).get(one))).toEqual([
+      `${SEV1}INC-1.md`,
+    ])
+    expect(contentReads()).toBe(0)
+  })
+
+  it("reads a post-mortem again when the copy in git is gone", async () => {
+    const connection = await addConnection()
+    const one = await addSource(connection, "io-copy-gone", ["01SEV1"])
+    const files = applied(new Map(), (await sync(connection)).get(one))
+    files.delete(`${SEV1}INC-1.post-mortem.md`)
+    expect(paths((await sync(connection, files)).get(one))).toEqual([
+      `${SEV1}INC-1.post-mortem.md`,
+    ])
+  })
+
+  it("keeps the last post-mortem when the severity changes during a 402", async () => {
+    const connection = await addConnection()
+    const both = await addSource(connection, "io-moved-402", [
+      "01SEV1",
+      "01SEV2",
+    ])
+    const files = applied(new Map(), (await sync(connection)).get(both))
+    io.incidents = [
+      incidentIoApiIncident({
+        severity: { id: "01SEV2", name: "Minor", rank: 1 },
+      }),
+    ]
+    io.status.set("/v1/postmortem_documents/", 402)
+    const during = applied(files, (await sync(connection, files)).get(both))
+    expect([...during.keys()].sort()).toEqual([
+      `${SEV1}INC-1.post-mortem.md`,
+      `${SEV2}INC-1.md`,
+    ])
+
+    io.status.clear()
+    const after = applied(during, (await sync(connection, during)).get(both))
+    expect([...after.keys()].sort()).toEqual([
+      `${SEV2}INC-1.md`,
+      `${SEV2}INC-1.post-mortem.md`,
+    ])
+  })
+
   it.each([
     [402, "postmortem_credits", "no credits left"],
     [403, "postmortem_permission", "cannot read post-mortem content"],
@@ -358,7 +437,10 @@ describe("incident.io source adapter (Postgres + msw)", () => {
 
       io.status.set("/v1/postmortem_documents/", status)
       io.incidents = [
-        incidentIoApiIncident({ name: "New name" }),
+        incidentIoApiIncident({
+          name: "New name",
+          updated_at: "2026-10-20T10:00:00Z",
+        }),
         incidentIoApiIncident({ id: "01INC3", reference: "INC-3" }),
       ]
       io.postmortems.push(
@@ -409,35 +491,27 @@ describe("incident.io source adapter (Postgres + msw)", () => {
     expect(after.size).toBe(640)
   })
 
-  it.each([
-    ["a list that all severities share", "/v3/follow_ups", [SEV1, SEV2]],
-    ["the incidents of one severity", "/v2/incidents:01SEV1", [SEV1]],
-  ])("keeps the files when %s fails", async (_name, path, kept) => {
-    const connection = await addConnection()
-    const both = await addSource(connection, `io-outage-${kept.length}`, [
-      "01SEV1",
-      "01SEV2",
-    ])
-    const files = applied(new Map(), (await sync(connection)).get(both))
-    io.status.set(path, 500)
-    // Without the failure, this sync would delete the files of the other
-    // incidents. One incident stays in each severity, so the sync needs the
-    // lists that all severities share.
-    io.incidents = [
-      incidentIoApiIncident({ id: "01INC9", reference: "INC-9" }),
-      minor({ id: "01INC8", reference: "INC-8" }),
-    ]
-
-    const after = applied(files, (await sync(connection, files)).get(both))
-
-    const below = (tree: ReadonlyMap<string, string>, root: string) =>
-      [...tree.keys()].filter((file) => file.startsWith(root)).sort()
-    for (const root of [SEV1, SEV2])
-      expect(below(after, root)).toEqual(
-        kept.includes(root) ? below(files, root) : [`${SEV2}INC-8.md`],
-      )
-    expect((await health(connection))?.syncProblem ?? null).toBeNull()
-  })
+  it.each(["/v3/follow_ups", "/v2/incidents:01SEV1", "/v2/incidents:01SEV2"])(
+    "fails the full sync and deletes nothing when %s fails",
+    async (path) => {
+      const connection = await addConnection()
+      const slug = path.replaceAll(/[^a-z0-9]+/gi, "-").toLowerCase()
+      const both = await addSource(connection, `io-outage${slug}`, [
+        "01SEV1",
+        "01SEV2",
+      ])
+      const files = applied(new Map(), (await sync(connection)).get(both))
+      io.status.set(path, 500)
+      // An incident that changes its severity would else lose its only copy.
+      io.incidents = [
+        incidentIoApiIncident({
+          severity: { id: "01SEV2", name: "Minor", rank: 1 },
+        }),
+      ]
+      await expect(sync(connection, files)).rejects.toThrow("failed (500)")
+      expect((await health(connection))?.syncProblem ?? null).toBeNull()
+    },
+  )
 
   it("shows a permission that the key lost, and keeps the files", async () => {
     const connection = await addConnection()
@@ -459,7 +533,7 @@ describe("incident.io source adapter (Postgres + msw)", () => {
     const one = await addSource(connection, "io-empty", ["01SEV1"])
     io.incidents = []
     expect((await sync(connection)).has(one)).toBe(false)
-    expect(io.requests).toEqual(["/v1/severities", "/v2/incidents:01SEV1"])
+    expect(contentReads()).toBe(0)
     expect(await sourceStatus(connection)).toBeNull()
   })
 

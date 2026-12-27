@@ -4,12 +4,7 @@ import { useState } from "react"
 
 import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
-import { InlineAlert } from "@/components/ui/InlineAlert"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { IncidentIoMark } from "@/features/connectors/components/IncidentIoMark"
 import {
@@ -23,6 +18,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopePickerList } from "./ScopePickerList"
 
 /**
  * Select the incident.io severities of a source. ctxpipe syncs the public
@@ -65,50 +61,40 @@ export function IncidentIoScopeEditor(props: SourceScopeEditorProps) {
         title={heading}
         description="ctxpipe syncs the newest 500 public incidents of each severity from the last 90 days, with their follow-ups and post-mortems. Private incidents never sync."
       />
-      <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
-        {loading ? (
-          <div className="flex flex-col gap-2" aria-busy>
-            <span className="sr-only">Loading incident.io severities</span>
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex h-5 items-center gap-2">
-                <Skeleton className="size-4.5 shrink-0" />
-                <SkeletonText
-                  className="min-w-0 flex-1 text-sm"
-                  boneClassName="h-3.5 w-24"
-                />
-              </div>
-            ))}
-          </div>
-        ) : severitiesQuery.isError ? (
-          <InlineAlert variant="error">
-            {severitiesQuery.error instanceof Error
+      <ScopePickerList
+        loading={loading}
+        loadingLabel="Loading incident.io severities"
+        error={
+          severitiesQuery.isError
+            ? severitiesQuery.error instanceof Error
               ? severitiesQuery.error.message
-              : "Could not load incident.io severities. Try again."}
-          </InlineAlert>
-        ) : listed.length === 0 ? (
-          <p className="type-body text-muted-foreground">
-            The incident.io organization has no severities.
-          </p>
-        ) : (
-          <CheckboxGroup
-            aria-label="incident.io severities"
-            value={selected}
-            onChange={(ids) =>
-              // Keep the order of the selection, then add new picks at the end.
-              update([
-                ...selected.filter((id) => ids.includes(id)),
-                ...ids.filter((id) => !selected.includes(id)),
-              ])
-            }
-          >
-            {listed.map((severity) => (
-              <Checkbox key={severity.id} value={severity.id}>
-                <span className="min-w-0 truncate">{severity.name}</span>
-              </Checkbox>
-            ))}
-          </CheckboxGroup>
-        )}
-      </div>
+              : "Could not load incident.io severities. Try again."
+            : null
+        }
+        empty={
+          listed.length === 0
+            ? "The incident.io organization has no severities."
+            : null
+        }
+      >
+        <CheckboxGroup
+          aria-label="incident.io severities"
+          value={selected}
+          onChange={(ids) =>
+            // Keep the order of the selection, then add new picks at the end.
+            update([
+              ...selected.filter((id) => ids.includes(id)),
+              ...ids.filter((id) => !selected.includes(id)),
+            ])
+          }
+        >
+          {listed.map((severity) => (
+            <Checkbox key={severity.id} value={severity.id}>
+              <span className="min-w-0 truncate">{severity.name}</span>
+            </Checkbox>
+          ))}
+        </CheckboxGroup>
+      </ScopePickerList>
       {/* A failed load shows its error alone: the user cannot select now. */}
       {selected.length === 0 && !severitiesQuery.isError ? (
         <p className="type-body text-muted-foreground">

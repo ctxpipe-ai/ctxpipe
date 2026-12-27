@@ -232,4 +232,25 @@ describe("incidentIoPostmortemFile", () => {
     expect(content).toContain("\\[Image: graph\\] bad")
     expect(content).not.toMatch(/sig=abc|token=abc|robin@example\.com/)
   })
+
+  it("keeps no link whose address holds an email address", () => {
+    const { content } = write(
+      "[a](https://x.example/u/robin@example.com) [b](https://x.example/u/robin%2540example.com) [c](https://x.example/@robin)",
+    )
+    expect(content).not.toMatch(/robin(@|%2540|%40)example/)
+    expect(content).toContain("[c](https://x.example/@robin)")
+  })
+
+  it("reads a long text with open brackets in a short time", () => {
+    const started = performance.now()
+    for (const part of ["![", "![](", "[a](", '[a](b "', "[a]( "])
+      write(part.repeat(400_000 / part.length))
+    expect(performance.now() - started).toBeLessThan(10_000)
+  })
+
+  it("cuts a very long text at a line end, and says so", () => {
+    const { content } = write("One line of text.\n".repeat(20_000))
+    expect(content.length).toBeLessThan(201_000)
+    expect(content).toContain("The rest of this post-mortem is in incident.io")
+  })
 })

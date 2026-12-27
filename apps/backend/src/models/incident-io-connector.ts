@@ -8,7 +8,6 @@ import {
 } from "../db/schema/connections.js"
 import {
   type IncidentIoConnectionConfigStored,
-  type IncidentIoSyncProblem,
   incidentIoConnectionConfigStoredSchema,
 } from "../lib/connection-config.js"
 import {
@@ -22,36 +21,6 @@ import {
   loadConnectionViaDirectory,
   upsertConnectionDirectory,
 } from "./connection-directory.js"
-import type { ConnectionRow } from "./connection-rows.js"
-
-/** An incident.io connection with its API key decrypted. */
-export type IncidentIoConnection = {
-  id: string
-  orgId: string
-  organizationSlug: string
-  apiKey: string
-  /** The ciphertext, to compare and set when the key stops working. */
-  apiKeyEnc: string
-  hasWebhookSecret: boolean
-  status: IncidentIoConnectionConfigStored["status"]
-  sourceSync: IncidentIoConnectionConfigStored["sourceSync"]
-  syncProblem: IncidentIoSyncProblem | null
-}
-
-function toConnection(row: ConnectionRow, env: Env): IncidentIoConnection {
-  const config = incidentIoConnectionConfigStoredSchema.parse(row.config)
-  return {
-    id: row.id,
-    orgId: row.orgId,
-    organizationSlug: config.organizationSlug,
-    apiKey: decryptConnectionSecret(config.apiKeyEnc, env),
-    apiKeyEnc: config.apiKeyEnc,
-    hasWebhookSecret: Boolean(config.webhookSecretEnc),
-    status: config.status,
-    sourceSync: config.sourceSync,
-    syncProblem: config.syncProblem ?? null,
-  }
-}
 
 const incidentIoRowWhere = (orgId: string, connectionId: string) =>
   and(
@@ -60,28 +29,11 @@ const incidentIoRowWhere = (orgId: string, connectionId: string) =>
     eq(connections.type, CONNECTION_TYPE_INCIDENT_IO),
   )
 
-export async function getIncidentIoConnection(
+/** The stored config of a connection. The secrets in it stay encrypted. */
+export async function getIncidentIoConnectionConfig(
   orgId: string,
   connectionId: string,
-  env: Env,
-): Promise<IncidentIoConnection | undefined> {
-  const [row] = await withOrgDbContext(orgId, (db) =>
-    db
-      .select()
-      .from(connections)
-      .where(incidentIoRowWhere(orgId, connectionId))
-      .limit(1),
-  )
-  return row ? toConnection(row, env) : undefined
-}
-
-/** The health of a connection, without a decrypt of its secrets. */
-export async function getIncidentIoConnectionHealth(
-  orgId: string,
-  connectionId: string,
-): Promise<
-  Pick<IncidentIoConnectionConfigStored, "status" | "syncProblem"> | undefined
-> {
+): Promise<IncidentIoConnectionConfigStored | undefined> {
   const [row] = await withOrgDbContext(orgId, (db) =>
     db
       .select({ config: connections.config })
@@ -92,6 +44,23 @@ export async function getIncidentIoConnectionHealth(
   return row
     ? incidentIoConnectionConfigStoredSchema.parse(row.config)
     : undefined
+}
+
+/** A connection with its API key decrypted, for a request to incident.io. */
+export async function getIncidentIoConnection(
+  orgId: string,
+  connectionId: string,
+  env: Env,
+): Promise<
+  (IncidentIoConnectionConfigStored & { apiKey: string }) | undefined
+> {
+  const config = await getIncidentIoConnectionConfig(orgId, connectionId)
+  return (
+    config && {
+      ...config,
+      apiKey: decryptConnectionSecret(config.apiKeyEnc, env),
+    }
+  )
 }
 
 /**
@@ -108,7 +77,7 @@ export async function saveIncidentIoConnection(input: {
 }): Promise<
   { ok: true; connectionId: string } | { ok: false; status: 404 | 409 }
 > {
-  const apiKeyEnc = encryptConnectionSecret(input.apiKey.trim(), input.env)
+  const apiKeyEnc = encryptConnectionSecret(input.apiKey, input.env)
   const row = await withOrgDbContext(input.orgId, async (db) => {
     if (!input.connectionId) {
       const [inserted] = await db
@@ -162,7 +131,7 @@ export async function saveIncidentIoWebhookSecret(input: {
   webhookSecret: string
 }): Promise<boolean> {
   const webhookSecretEnc = encryptConnectionSecret(
-    input.webhookSecret.trim(),
+    input.webhookSecret,
     input.env,
   )
   const updated = await withOrgDbContext(input.orgId, (db) =>
@@ -205,20 +174,21 @@ export async function markIncidentIoConnectionRevoked(input: {
 }
 
 /**
- * Save the data problem of the last full sync, or null when it had none. As
- * for a revoke, a reconnect that saved a new key wins.
+ * Save the result of the last full sync: its data problem, or null, and the
+ * post-mortems that it copied. As for a revoke, a reconnect that saved a new
+ * key wins.
  */
-export async function saveIncidentIoSyncProblem(input: {
+export async function saveIncidentIoSyncResult(input: {
   orgId: string
   connectionId: string
   apiKeyEnc: string
-  problem: IncidentIoSyncProblem | null
+  result: Pick<IncidentIoConnectionConfigStored, "syncProblem" | "postmortems">
 }): Promise<void> {
   await withOrgDbContext(input.orgId, (db) =>
     db
       .update(connections)
       .set({
-        config: sql`${connections.config} || ${JSON.stringify({ syncProblem: input.problem })}::jsonb`,
+        config: sql`${connections.config} || ${JSON.stringify(input.result)}::jsonb`,
       })
       .where(
         and(

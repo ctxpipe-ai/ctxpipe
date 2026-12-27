@@ -20,10 +20,6 @@ import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWor
 import { retryQuery } from "@/lib/api-result"
 
 import {
-  INCIDENT_IO_SETUP_STEPS,
-  getIncidentIoSetupStep,
-} from "../incident-io-setup-model"
-import {
   type IncidentIoConnectorStatus,
   incidentIoConnectorKeys,
   connectIncidentIo,
@@ -31,6 +27,7 @@ import {
   saveIncidentIoWebhookSecret,
 } from "../queries/incident-io-connector"
 import { orgConnectionsKeys } from "../queries/org-connections"
+import { getWebhookSetupStep, webhookSetupSteps } from "../webhook-setup-model"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 import { IncidentIoMark } from "./IncidentIoMark"
@@ -71,14 +68,15 @@ export function IncidentIoSetupDialog({
     retry: retryQuery,
   })
   const status = statusQuery.data
-  const step = getIncidentIoSetupStep(status, {
+  const steps = webhookSetupSteps("incident.io")
+  const step = getWebhookSetupStep(status, {
     workspacesDone,
     replaceWebhook: replacing,
   })
   const stepIndex =
     step === "done"
-      ? INCIDENT_IO_SETUP_STEPS.length
-      : INCIDENT_IO_SETUP_STEPS.findIndex((candidate) => candidate.id === step)
+      ? steps.length
+      : steps.findIndex((candidate) => candidate.id === step)
 
   const body = (() => {
     if (connectionId && statusQuery.isPending) {
@@ -165,7 +163,7 @@ export function IncidentIoSetupDialog({
         onClose={() => onOpenChange(false)}
       >
         <ConnectorSetupStepper
-          steps={INCIDENT_IO_SETUP_STEPS}
+          steps={steps}
           currentIndex={stepIndex}
           mergeStep={workspacesDone ? { orgSlug, pullRequests } : undefined}
         />
@@ -336,17 +334,15 @@ function WebhookStep(props: {
       {save.isError ? (
         <InlineAlert variant="error">{save.error.message}</InlineAlert>
       ) : null}
-      <div className="flex flex-wrap gap-3">
-        <Button
-          variant="primary"
-          className="rounded-md"
-          isDisabled={!webhookSecret.trim()}
-          isPending={save.isPending}
-          onPress={() => save.mutate()}
-        >
-          Save signing secret
-        </Button>
-      </div>
+      <Button
+        variant="primary"
+        className="rounded-md"
+        isDisabled={!webhookSecret.trim()}
+        isPending={save.isPending}
+        onPress={() => save.mutate()}
+      >
+        Save signing secret
+      </Button>
     </div>
   )
 }

@@ -10,10 +10,10 @@ const rawBody = Buffer.from(
 )
 const now = 1_790_000_000
 
-const sign = (id: string, timestamp: string, body: Buffer = rawBody) =>
+const sign = (timestamp: string) =>
   `v1,${createHmac("sha256", Buffer.from("incident-io-test-key"))
-    .update(`${id}.${timestamp}.`)
-    .update(body)
+    .update(`msg_1.${timestamp}.`)
+    .update(rawBody)
     .digest("base64")}`
 
 const verify = (
@@ -25,7 +25,7 @@ const verify = (
     rawBody,
     id: "msg_1",
     timestamp: String(now),
-    signature: sign("msg_1", String(now)),
+    signature: sign(String(now)),
     secret,
     ...overrides,
   })
@@ -53,9 +53,9 @@ describe("verifyIncidentIoWebhookSignature", () => {
   })
 
   it("accepts one good signature in a list", () => {
-    expect(
-      verify({ signature: `v2,abc v1,AAAA ${sign("msg_1", String(now))}` }),
-    ).toBe(true)
+    expect(verify({ signature: `v2,abc v1,AAAA ${sign(String(now))}` })).toBe(
+      true,
+    )
   })
 
   it.each([
@@ -76,8 +76,8 @@ describe("verifyIncidentIoWebhookSignature", () => {
     ["future", now + 301, false],
     ["recent", now - 299, true],
   ])("checks an %s timestamp", (_name, at, valid) => {
-    expect(
-      verify({ timestamp: String(at), signature: sign("msg_1", String(at)) }),
-    ).toBe(valid)
+    expect(verify({ timestamp: String(at), signature: sign(String(at)) })).toBe(
+      valid,
+    )
   })
 })

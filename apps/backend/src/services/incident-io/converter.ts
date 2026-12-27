@@ -90,15 +90,29 @@ function frontMatter(fields: Array<[string, string | null]>): string[] {
   ]
 }
 
+/**
+ * The https address of a link, without a credential, or null. An address that
+ * holds an email address, encoded or not, is also null.
+ */
+function linkHref(url: string): string | null {
+  const href = safeHref(url, "full")
+  let decoded = href ?? ""
+  for (let pass = 0; pass < 3; pass += 1)
+    decoded = decoded.replace(/%([0-7][\da-f])/gi, (_match, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    )
+  return /[^\s/@]@[^\s/@]+\.[^\s/@]/.test(decoded) ? null : href
+}
+
 /** A link, or only its text when the address is not a safe https address. */
 function link(text: string, url: string): string {
-  const href = safeHref(url, "full")
+  const href = linkHref(url)
   return href ? `[${line(text)}](${href})` : line(text)
 }
 
 /** The page of the incident or document in incident.io, else null. */
 function incidentIoUrl(url: string | null): string | null {
-  const href = url && safeHref(url, "full")
+  const href = url && linkHref(url)
   return href && new URL(href).hostname === "app.incident.io" ? href : null
 }
 
@@ -154,16 +168,14 @@ function catalogLines(
 
 /**
  * The Markdown file of an incident. `postmortem` tells the state of the
- * post-mortem file beside it. It is also the change check of the sync: when
- * the file in git is equal to the `copied` text, the incident and its
- * post-mortem did not change, and ctxpipe does not read the content again. A
- * read that failed gives `waiting`, so the next sync tries again.
+ * post-mortem file beside it: `waiting` means that ctxpipe did not read the
+ * current version yet.
  */
 export function incidentIoIncidentFile(
   input: IncidentIoIncidentForMirror,
   postmortem: {
     state: "copied" | "waiting"
-    /** The post-mortem file is in git: this sync writes or keeps it. */
+    /** Each Workspace has the file: this sync writes or keeps it. */
     hasFile: boolean
   },
 ): GitFileChange {
@@ -256,24 +268,34 @@ export function incidentIoIncidentFile(
 /**
  * Post-mortem Markdown that is safe in git. An image becomes its text, a link
  * keeps only a safe https address, and the shared redaction removes email
- * addresses, phone numbers, and credentials.
+ * addresses, phone numbers, and credentials. Longer text is cut at a line end.
+ * The patterns have bounds, so that a text with many open brackets cannot
+ * block the worker.
  */
 function postmortemBody(markdown: string): string {
-  return articleText(
-    markdown
+  const limit = 200_000
+  const cut = markdown.length > limit
+  const head = cut
+    ? markdown.slice(0, Math.max(markdown.lastIndexOf("\n", limit), 0))
+    : markdown
+  const body = articleText(
+    head
       .replace(
-        /!\[([^\]\n]*)\]\([^)\n]*\)/g,
+        /!\[([^\]\n]{0,500})\]\([^)\n]{0,2000}\)/g,
         (_image, alt: string) => `\\[Image: ${line(alt) || "image"}\\]`,
       )
       .replace(
-        /(?<!\\)\[([^\]\n]*)\]\(\s*<?([^\s)>]+)>?(?:\s+"[^"\n]*")?\s*\)/g,
+        /(?<!\\)\[([^\]\n]{0,500})\]\(\s{0,5}<?([^\s)>]{1,2000})>?(?:\s{1,5}"[^"\n]{0,500}")?\s{0,5}\)/g,
         (_link, text: string, url: string) => {
-          const href = safeHref(url, "full")
+          const href = linkHref(url)
           return href ? `[${text}](${href})` : text
         },
       ),
     "full",
   ).trim()
+  return cut
+    ? `${body}\n\n\\[The rest of this post-mortem is in incident.io.\\]`
+    : body
 }
 
 /** The Markdown file of the post-mortem documents of one incident. */

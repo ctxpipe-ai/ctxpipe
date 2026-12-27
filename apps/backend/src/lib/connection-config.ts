@@ -878,6 +878,11 @@ export const incidentIoConnectionConfigStoredSchema = z.object({
   syncProblem: z
     .enum(["permission", "postmortem_permission", "postmortem_credits"])
     .nullish(),
+  /**
+   * The copied post-mortems, by incident id: a hash of the version in
+   * incident.io and of the blob in git. An equal hash needs no new read.
+   */
+  postmortems: z.record(z.string(), z.string()).optional(),
 })
 
 export type IncidentIoConnectionConfigStored = z.infer<

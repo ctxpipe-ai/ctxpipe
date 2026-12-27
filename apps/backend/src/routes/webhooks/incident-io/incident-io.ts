@@ -7,7 +7,10 @@ import { INCIDENT_IO_WEBHOOK_EVENTS } from "../../../domain/workspace-sources/pr
 import { SOURCE_SYNC_WINDOW_MS } from "../../../domain/workspace-sources/sync-events.js"
 import { getIncidentIoWebhookTarget } from "../../../models/incident-io-connector.js"
 import { getLogger } from "../../../observability/logger.js"
-import { verifyIncidentIoWebhookSignature } from "../../../services/incident-io/signature.js"
+import {
+  isRecentIncidentIoDelivery,
+  verifyIncidentIoWebhookSignature,
+} from "../../../services/incident-io/signature.js"
 import { noteResolvedWebhookConnections } from "../attribution.js"
 
 /**
@@ -18,15 +21,20 @@ import { noteResolvedWebhookConnections } from "../attribution.js"
  */
 async function handleIncidentIoWebhook(c: Context<AppEnv>) {
   const connectionId = c.req.param("connectionId") ?? ""
+  const headers = {
+    id: c.req.header("webhook-id"),
+    timestamp: c.req.header("webhook-timestamp"),
+    signature: c.req.header("webhook-signature"),
+  }
+  if (!isRecentIncidentIoDelivery(headers))
+    return c.json({ error: "Unauthorized" }, 401)
   const rawBody = Buffer.from(await c.req.arrayBuffer())
   const target = await getIncidentIoWebhookTarget(connectionId, c.var.env)
   if (
     !target?.webhookSecret ||
     !verifyIncidentIoWebhookSignature({
+      ...headers,
       rawBody,
-      id: c.req.header("webhook-id"),
-      timestamp: c.req.header("webhook-timestamp"),
-      signature: c.req.header("webhook-signature"),
       secret: target.webhookSecret,
     })
   )

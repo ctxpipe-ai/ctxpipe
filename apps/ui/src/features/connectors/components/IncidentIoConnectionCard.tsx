@@ -9,13 +9,13 @@ import { ConnectorUsedIn } from "@/features/workspace-sources/ConnectorUsedIn"
 import { useConnectorSync } from "@/features/workspace-sources/useConnectorSync"
 
 import { resolveConnectorHealth } from "../connectorHealth"
-import { getIncidentIoCardCtaLabel } from "../incident-io-setup-model"
 import {
   incidentIoConnectorKeys,
   deleteIncidentIoConnector,
   fetchIncidentIoConnectorStatus,
 } from "../queries/incident-io-connector"
 import { orgConnectionsKeys } from "../queries/org-connections"
+import { getWebhookCardCtaLabel } from "../webhook-setup-model"
 import { ConnectorListItem, connectorDash } from "./ConnectorListItem"
 import { IncidentIoMark } from "./IncidentIoMark"
 
@@ -72,7 +72,9 @@ export function IncidentIoConnectionCard({
     connected: status?.status === "installed",
     draft: false,
   })
-  const actionLabel = status ? getIncidentIoCardCtaLabel(status) : null
+  const actionLabel = status
+    ? getWebhookCardCtaLabel("incident.io", status)
+    : null
 
   return (
     <ConnectorListItem

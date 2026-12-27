@@ -6,6 +6,7 @@ import { enqueueConnectionSourcesSync } from "../../domain/workspace-sources/enq
 import {
   deleteIncidentIoConnection,
   getIncidentIoConnection,
+  getIncidentIoConnectionConfig,
   markIncidentIoConnectionRevoked,
   saveIncidentIoConnection,
   saveIncidentIoWebhookSecret,
@@ -197,18 +198,14 @@ export const incidentIoConnectorRoutes = new OpenAPIHono<AppEnv>()
     const orgId = c.get("orgId")
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
     const { connectionId } = c.req.valid("query")
-    const connection = await getIncidentIoConnection(
-      orgId,
-      connectionId,
-      c.var.env,
-    )
+    const connection = await getIncidentIoConnectionConfig(orgId, connectionId)
     if (!connection) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     return c.json(
       {
         status: connection.status,
         organizationSlug: connection.organizationSlug,
-        webhookUrl: `${c.var.env.AUTH_BASE_URL.replace(/\/$/, "")}/api/v1/webhook/incident-io/${connection.id}`,
-        webhookConfigured: connection.hasWebhookSecret,
+        webhookUrl: `${c.var.env.AUTH_BASE_URL.replace(/\/$/, "")}/api/v1/webhook/incident-io/${connectionId}`,
+        webhookConfigured: Boolean(connection.webhookSecretEnc),
         problem: connection.syncProblem
           ? INCIDENT_IO_PROBLEMS[connection.syncProblem]
           : null,

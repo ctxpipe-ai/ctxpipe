@@ -1,16 +1,18 @@
+import { createHash } from "node:crypto"
+
 import { formatUnknownError } from "../../db/transientDbRetry.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { IncidentIoSourceScope } from "../../domain/workspace-sources/providers/incident-io.js"
+import { gitBlobSha } from "../../domain/workspace-sources/stamp-sources.js"
 import { syncSourceItems } from "../../domain/workspace-sources/sync-items.js"
 import type { IncidentIoSyncProblem } from "../../lib/connection-config.js"
 import {
   getIncidentIoConnection,
-  getIncidentIoConnectionHealth,
+  getIncidentIoConnectionConfig,
   markIncidentIoConnectionRevoked,
-  saveIncidentIoSyncProblem,
+  saveIncidentIoSyncResult,
 } from "../../models/incident-io-connector.js"
 import { getLogger } from "../../observability/logger.js"
-import { withoutUnchanged } from "../connectors/assets.js"
 import type { GitFileChange } from "../git/file-change.js"
 import {
   getIncidentIoPostmortemContent,
@@ -52,38 +54,78 @@ function once<T>(read: () => Promise<T>): () => Promise<T> {
   return () => (result ??= read())
 }
 
+/** A hash of the version of a post-mortem and of the git blob of its copy. */
+function copyHash(
+  { incident, postmortems }: IncidentIoIncidentForMirror,
+  blobSha: string,
+): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        blobSha,
+        incident.updatedAt,
+        ...postmortems.map((document) => [document.id, document.updatedAt]),
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 16)
+}
+
 /**
- * The reads of one sync. Each list that all severities share is one read for
- * the sync, and an incident adds no request, except for a post-mortem that
- * changed.
+ * The reader of one severity in one sync. The first call reads the lists of
+ * all severities, so a list that fails stops the sync before a slow
+ * post-mortem read. An incident adds no request, except for a new or changed
+ * post-mortem.
  */
-function syncReads(input: {
+function severityReader(input: {
   apiKey: string
+  severityIds: readonly string[]
   existing: ReadonlyArray<{ path: string; sha: string | null }>
-  onProblem: (problem: IncidentIoSyncProblem) => void
+  /** The hash of each post-mortem that the last sync had, by incident id. */
+  before: Readonly<Record<string, string>>
 }) {
   const { apiKey, existing } = input
   const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
-  const existingPaths = new Set(existing.map((file) => file.path))
-  const severities = once(() => listIncidentIoSeverities(apiKey))
-  const followUps = once(() => listIncidentIoFollowUps({ apiKey, since }))
-  const postmortems = once(() => listIncidentIoPostmortems({ apiKey, since }))
+  // Null for a path that is not the same in each Workspace that owns it.
+  const shaOf = new Map(existing.map((file) => [file.path, file.sha]))
   const catalog = once(() => listIncidentIoCatalog(apiKey))
   const teams = once(() => listIncidentIoTeams(apiKey))
+  const lists = once(async () => {
+    const known = new Set(
+      (await listIncidentIoSeverities(apiKey)).map(({ id }) => id),
+    )
+    const followUps = await listIncidentIoFollowUps({ apiKey, since })
+    const postmortems = await listIncidentIoPostmortems({ apiKey, since })
+    // The incidents come last: an incident that is public here was public
+    // when incident.io gave its follow-ups.
+    const incidents = new Map<string, IncidentIoIncident[]>()
+    for (const severityId of input.severityIds)
+      if (known.has(severityId))
+        incidents.set(
+          severityId,
+          await listIncidentIoIncidents({ apiKey, severityId, since }),
+        )
+    return { followUps, postmortems, incidents }
+  })
   // incident.io allows 60 content reads a minute, so one sync reads at most
   // 300 (about 5 minutes). The other post-mortems wait for the next sync.
   let contentReads = 300
-  let contentFailures = 0
+  let failuresInARow = 0
+  const result = {
+    problem: null as IncidentIoSyncProblem | null,
+    postmortems: {} as Record<string, string>,
+    /** The references of the incidents whose post-mortem waits. */
+    waiting: new Set<string>(),
+  }
 
   async function catalogOf(
     incident: IncidentIoIncident,
   ): Promise<IncidentIoCatalogEntry[]> {
     const ids = new Set(incident.catalogEntryIds)
-    if (incident.teamIds.length)
-      for (const teamId of incident.teamIds) {
-        const entryId = (await teams()).get(teamId)
-        if (entryId) ids.add(entryId)
-      }
+    for (const teamId of incident.teamIds) {
+      const entryId = (await teams()).get(teamId)
+      if (entryId) ids.add(entryId)
+    }
     if (!ids.size) return []
     const entries = await catalog()
     return [...ids].flatMap((id) => entries.get(id) ?? [])
@@ -96,7 +138,7 @@ function syncReads(input: {
     const documents = []
     for (const document of mirror.postmortems) {
       if (!document.inApp) continue
-      if (contentReads <= 0 || contentFailures >= 5) return null
+      if (contentReads <= 0 || failuresInARow >= 5) return null
       contentReads -= 1
       try {
         documents.push({
@@ -106,6 +148,7 @@ function syncReads(input: {
             documentId: document.id,
           }),
         })
+        failuresInARow = 0
       } catch (error) {
         if (error instanceof IncidentIoUnauthorizedError) throw error
         const status =
@@ -113,11 +156,10 @@ function syncReads(input: {
         if (status === 402 || status === 403) {
           // Each other document gives the same answer: do not ask again.
           contentReads = 0
-          input.onProblem(
-            status === 402 ? "postmortem_credits" : "postmortem_permission",
-          )
+          result.problem =
+            status === 402 ? "postmortem_credits" : "postmortem_permission"
         } else {
-          contentFailures += 1
+          failuresInARow += 1
           getLogger().warn("incident.io post-mortem read failed", {
             step: "incident-io.sources.postmortem",
             error: formatUnknownError(error),
@@ -129,52 +171,66 @@ function syncReads(input: {
     return incidentIoPostmortemFile({ incident: mirror.incident, documents })
   }
 
-  return {
-    async severity(severityId: string) {
-      if (!(await severities()).some((severity) => severity.id === severityId))
-        return { missing: missingDetail(severityId) }
-      const files: GitFileChange[] = []
-      const preserve: string[] = []
-      const incidents = await listIncidentIoIncidents({
-        apiKey,
-        severityId,
-        since,
-        limit: 500,
-      })
-      for (const incident of incidents) {
-        const mirror: IncidentIoIncidentForMirror = {
-          incident,
-          followUps: (await followUps()).get(incident.id) ?? [],
-          postmortems: (await postmortems()).get(incident.id) ?? [],
-          catalog: await catalogOf(incident),
-        }
-        const copied = incidentIoIncidentFile(mirror, {
-          state: "copied",
-          hasFile: true,
-        })
-        const path = incidentIoPostmortemPath(incident)
-        if (!mirror.postmortems.some((document) => document.inApp)) {
-          files.push(copied)
-          continue
-        }
-        const hasFile = existingPaths.has(path)
-        if (hasFile && !withoutUnchanged([copied], existing).length) {
-          files.push(copied)
-          preserve.push(path)
-          continue
-        }
-        const postmortem = await postmortemOf(mirror)
-        if (postmortem) files.push(copied, postmortem)
-        else {
-          files.push(
-            incidentIoIncidentFile(mirror, { state: "waiting", hasFile }),
-          )
-          preserve.push(path)
-        }
+  async function read(severityId: string) {
+    const { followUps, postmortems, incidents } = await lists()
+    const listed = incidents.get(severityId)
+    if (!listed) return { missing: missingDetail(severityId) }
+    const mirrors: Array<{
+      mirror: IncidentIoIncidentForMirror
+      postmortem: GitFileChange | "none" | "unchanged" | "waiting"
+    }> = []
+    for (const incident of listed) {
+      const mirror: IncidentIoIncidentForMirror = {
+        incident,
+        followUps: followUps.get(incident.id) ?? [],
+        postmortems: postmortems.get(incident.id) ?? [],
+        catalog: await catalogOf(incident),
       }
-      return { files, preserve }
-    },
+      const sha = shaOf.get(incidentIoPostmortemPath(incident))
+      mirrors.push({
+        mirror,
+        postmortem: !mirror.postmortems.some((document) => document.inApp)
+          ? "none"
+          : sha && input.before[incident.id] === copyHash(mirror, sha)
+            ? "unchanged"
+            : ((await postmortemOf(mirror)) ?? "waiting"),
+      })
+    }
+    // An incident can become private before the read of its post-mortem. The
+    // text is safe only when the incident is still public after the read.
+    const isPublic = mirrors.some(
+      ({ postmortem }) => typeof postmortem === "object",
+    )
+      ? new Set(
+          (await listIncidentIoIncidents({ apiKey, severityId, since })).map(
+            ({ id }) => id,
+          ),
+        )
+      : null
+    const files: GitFileChange[] = []
+    const preserve: string[] = []
+    for (const { mirror, postmortem } of mirrors) {
+      const { incident } = mirror
+      if (isPublic && !isPublic.has(incident.id)) continue
+      const path = incidentIoPostmortemPath(incident)
+      const written = typeof postmortem === "object"
+      if (written) files.push(postmortem)
+      else if (postmortem !== "none") preserve.push(path)
+      if (postmortem === "waiting") result.waiting.add(incident.reference)
+      const sha = written
+        ? gitBlobSha(postmortem.content)
+        : postmortem === "unchanged" && shaOf.get(path)
+      if (sha) result.postmortems[incident.id] = copyHash(mirror, sha)
+      files.push(
+        incidentIoIncidentFile(mirror, {
+          state: postmortem === "waiting" ? "waiting" : "copied",
+          hasFile: written || Boolean(shaOf.get(path)),
+        }),
+      )
+    }
+    return { files, preserve }
   }
+  return { read, result }
 }
 
 /**
@@ -203,15 +259,23 @@ export const incidentIoSourceAdapter: SourceAdapter<IncidentIoSourceScope> = {
     // A revoked connection keeps every file until a reconnect.
     if (connection.status === "revoked")
       return { files: [], keepPaths: severityIds.map(incidentIoSeverityRoot) }
-    const found: { problem: IncidentIoSyncProblem | null } = { problem: null }
-    const reads = syncReads({
+    const reader = severityReader({
       apiKey: connection.apiKey,
+      severityIds,
       existing,
-      onProblem: (problem) => {
-        found.problem ??= problem
-      },
+      before: connection.postmortems ?? {},
     })
-    const result = await syncSourceItems({
+    const save = (
+      result: Parameters<typeof saveIncidentIoSyncResult>[0]["result"],
+    ) =>
+      saveIncidentIoSyncResult({
+        orgId,
+        connectionId,
+        apiKeyEnc: connection.apiKeyEnc,
+        result,
+      })
+    let failure: unknown
+    const patch = await syncSourceItems({
       provider: "incident-io",
       orgId,
       connectionId,
@@ -220,15 +284,15 @@ export const incidentIoSourceAdapter: SourceAdapter<IncidentIoSourceScope> = {
         key: `severity:${severityId}`,
         root: incidentIoSeverityRoot(severityId),
       })),
+      skip: () => failure !== undefined,
       sourceSync: connection.sourceSync,
       countFailures,
       existing,
       read: async ({ severityId }) => {
         try {
-          return await reads.severity(severityId)
+          return await reader.read(severityId)
         } catch (error) {
-          if (error instanceof IncidentIoStatusError && error.status === 403)
-            found.problem = "permission"
+          failure = error
           throw error
         }
       },
@@ -240,14 +304,29 @@ export const incidentIoSourceAdapter: SourceAdapter<IncidentIoSourceScope> = {
           apiKeyEnc: connection.apiKeyEnc,
         }),
     })
-    if (found.problem !== connection.syncProblem)
-      await saveIncidentIoSyncProblem({
-        orgId,
-        connectionId,
-        apiKeyEnc: connection.apiKeyEnc,
-        problem: found.problem,
-      })
-    return result
+    // A read that failed fails the full sync. An incident can move between
+    // severities, so the patch of the others could delete its only copy. A
+    // refused key or permission has its own status, and a retry does not help.
+    if (failure !== undefined) {
+      const status =
+        failure instanceof IncidentIoStatusError ? failure.status : null
+      if (status !== 401 && status !== 403) throw failure
+      if (status === 403) await save({ syncProblem: "permission" })
+      return { files: [], keepPaths: severityIds.map(incidentIoSeverityRoot) }
+    }
+    const { problem, postmortems, waiting } = reader.result
+    await save({ syncProblem: problem, postmortems })
+    return {
+      ...patch,
+      // The last copy stays in the folder of the earlier severity until
+      // ctxpipe can read the post-mortem again.
+      deletePaths: patch.deletePaths?.filter(
+        (path) =>
+          ![...waiting].some((reference) =>
+            path.endsWith(`/${reference}.post-mortem.md`),
+          ),
+      ),
+    }
   },
   /**
    * A refused key gives null here, and `syncStatus` shows it. A stored
@@ -276,7 +355,7 @@ export const incidentIoSourceAdapter: SourceAdapter<IncidentIoSourceScope> = {
     }
   },
   async syncStatus({ orgId, connectionId }) {
-    const health = await getIncidentIoConnectionHealth(orgId, connectionId)
+    const health = await getIncidentIoConnectionConfig(orgId, connectionId)
     const detail =
       health?.status === "revoked"
         ? "incident.io does not accept the API key of this connection any more. Reconnect incident.io on the Connectors page."
