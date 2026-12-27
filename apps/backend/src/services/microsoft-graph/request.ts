@@ -63,7 +63,7 @@ class GraphDeadlineError extends Error {
  * One GET. A rate limit and a server error get the same request again, after
  * the time that Microsoft asks for
  * (https://learn.microsoft.com/en-us/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online).
- * The answer is good, or a redirect that the caller must check.
+ * The answer is good. A redirect is an error.
  */
 export async function requestGraph(
   graph: MicrosoftGraph,
@@ -106,7 +106,7 @@ export async function requestGraph(
           ? new MicrosoftGraphError(401)
           : error
       })
-    if (response.ok || response.status === 302) return response
+    if (response.ok) return response
     void response.body?.cancel().catch(() => {})
     const wait = (Number(response.headers.get("retry-after")) || 0) * 1000
     const canRetry = response.status === 429 || response.status >= 500
@@ -145,7 +145,6 @@ export async function readGraph<T>(
   deadlineAt?: number,
 ): Promise<T> {
   const response = await requestGraph(graph, url, deadlineAt)
-  if (!response.ok) throw new MicrosoftGraphError(response.status)
   return schema.parse(await readBoundedJson(response, JSON_MAX_BYTES))
 }
 

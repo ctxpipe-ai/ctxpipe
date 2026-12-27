@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
 
+import { http, HttpResponse } from "msw"
 import {
   afterAll,
   afterEach,
@@ -341,6 +342,31 @@ describe("Teams thread capture (Postgres, msw, git)", () => {
     expect(text).toContain("messageCount: 3")
     expect(text).toContain("_Image not copied: page_")
     expect(await files(shop)).toEqual([`${THREAD_DIR}/thread.md`])
+  })
+
+  it("refuses a redirect of an image, and saves no file from it", async () => {
+    const src = `https://graph.microsoft.com/v1.0/teams/t/channels/c/messages/m/hostedContents/bW92ZWQ=/$value`
+    const asked: string[] = []
+    const followed: string[] = []
+    server.use(
+      http.get("*/hostedContents/:hosted/:value", ({ request }) => {
+        asked.push(request.url)
+        return HttpResponse.arrayBuffer(new Uint8Array(PNG).buffer, {
+          status: 302,
+          headers: { location: "https://files.example.com/a.png" },
+        })
+      }),
+      http.get("https://files.example.com/a.png", ({ request }) => {
+        followed.push(request.url)
+        return HttpResponse.arrayBuffer(new Uint8Array(PNG).buffer)
+      }),
+    )
+    fake.state.replies.push(teamsMessage("1796119530000", `<img src="${src}">`))
+    expect((await capture()).kind).toBe("captured")
+    expect(await threadText()).toContain("_Image not copied_")
+    expect(await files(shop)).toEqual([`${THREAD_DIR}/thread.md`])
+    expect(asked).toHaveLength(1)
+    expect(followed).toEqual([])
   })
 
   it("leaves out an image that is too large", async () => {

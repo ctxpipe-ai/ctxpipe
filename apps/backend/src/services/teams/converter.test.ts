@@ -211,6 +211,32 @@ describe("teamsThreadFile", () => {
     expect(body).toContain("a < b")
   })
 
+  it("has the same rules in the cell of a table", () => {
+    const src = "https://evil.example/a.png"
+    const message = reply(
+      `<table><tr><td><img src="${src}" alt="[x](y)"></td><td><a href="https://files.example.com/a?sig=secret-1">file</a> <at id="0">Kim Doe</at> <emoji alt="👍"></emoji></td></tr></table>`,
+    )
+    expect(teamsImageSources(message)).toEqual([src])
+    const { content } = render([message])
+    expect(content).toContain("_Image not copied: \\[x\\](y)_")
+    expect(content).toContain("file @Kim Doe 👍")
+    expect(content).not.toMatch(/evil\.example|secret-1/)
+    expect(
+      render([message], { imageOf: () => "assets/x.png" }).content,
+    ).toContain("](assets/x.png)")
+  })
+
+  it("keeps the text of a pre element in a code block that it cannot end", () => {
+    const { content } = render([
+      reply("<pre>&lt;img src='https://evil.example/a.png'&gt;</pre>"),
+      reply("<pre><code>one\n```\n&lt;b&gt;two</code></pre>"),
+    ])
+    expect(content).toContain(
+      "```\n<img src='https://evil.example/a.png'>\n```",
+    )
+    expect(content).toContain("````\none\n```\n<b>two\n````")
+  })
+
   it("shows the sign of a message only as text", () => {
     const { content } = render([
       reply('<p><emoji alt="![x](https://evil.example/a.png)"></emoji></p>'),

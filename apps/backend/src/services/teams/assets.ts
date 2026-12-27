@@ -57,8 +57,6 @@ async function readImage(input: {
       graphUrl([...input.segments, "hostedContents", hosted, "$value"]),
       budget.deadlineAt,
     )
-    // Graph sends the image itself, so a redirect is not followed.
-    if (!response.ok) return null
     const bytes = await readBoundedBytes(
       response,
       connectorAssetDownloadLimit(budget).maxBytes,

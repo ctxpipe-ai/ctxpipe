@@ -1,4 +1,7 @@
-import { NodeHtmlMarkdown } from "node-html-markdown"
+import {
+  NodeHtmlMarkdown,
+  type TranslatorConfigObject,
+} from "node-html-markdown"
 
 import {
   type TeamsSourceScope,
@@ -131,41 +134,48 @@ function messageMarkdown(
   imageOf: (src: string) => string | null,
 ): string {
   const content = message.body?.content ?? ""
-  const markdown = NodeHtmlMarkdown.translate(
-    message.body?.contentType === "html" ? content : escapedHtml(content),
+  /** `<pre>` or a code block of Teams. Its text cannot end the block. */
+  const block = ({ node }: { node: object }) => ({
+    content: codeBlock(
+      // The parser of the library keeps each line break here.
+      "structuredText" in node ? String(node.structuredText) : "",
+    ),
+    recurse: false,
+  })
+  const inline: TranslatorConfigObject = {
+    img: ({ node }) => {
+      const path = imageOf(node.getAttribute("src") ?? "")
+      const alt = label(node.getAttribute("alt") ?? "")
+      return {
+        content: path ? `![${alt}](${path})` : imageNotCopied(alt),
+        recurse: false,
+      }
+    },
+    a: ({ node }) => {
+      const href = linkTarget(node.getAttribute("href") ?? "")
+      return href ? { prefix: "[", postfix: `](${href})` } : {}
+    },
+    // The elements of Teams: a mention, a sign, and a file or a card.
+    at: { prefix: "@" },
+    emoji: ({ node }) => ({
+      content: label(node.getAttribute("alt") ?? ""),
+      recurse: false,
+    }),
+    attachment: { ignore: true },
+  }
+  const translator = new NodeHtmlMarkdown(
     {
       bulletMarker: "-",
       codeBlockStyle: "fenced",
       textReplace: [...HTML_SIGNS],
     },
-    {
-      img: ({ node }) => {
-        const path = imageOf(node.getAttribute("src") ?? "")
-        const alt = label(node.getAttribute("alt") ?? "")
-        return {
-          content: path ? `![${alt}](${path})` : imageNotCopied(alt),
-          recurse: false,
-        }
-      },
-      a: ({ node }) => {
-        const href = linkTarget(node.getAttribute("href") ?? "")
-        return href ? { prefix: "[", postfix: `](${href})` } : {}
-      },
-      // The elements of Teams: a mention, a sign, a file or a card, and code.
-      at: { prefix: "@" },
-      emoji: ({ node }) => ({
-        content: label(node.getAttribute("alt") ?? ""),
-        recurse: false,
-      }),
-      attachment: { ignore: true },
-      codeblock: ({ node }) => ({
-        content: codeBlock(
-          // The parser of the library keeps each line break here.
-          "structuredText" in node ? node.structuredText : "",
-        ),
-        recurse: false,
-      }),
-    },
+    { ...inline, codeblock: block, pre: block },
+  )
+  // The library has its own rules for a table cell.
+  for (const [element, config] of Object.entries(inline))
+    translator.tableCellTranslators.set(element, config)
+  const markdown = translator.translate(
+    message.body?.contentType === "html" ? content : escapedHtml(content),
   )
   return withoutSecrets(markdown).trim()
 }
