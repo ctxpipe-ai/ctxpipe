@@ -809,7 +809,7 @@ describe("backstage skill: hostile files", () => {
       ),
       "b/catalog-info.yaml": "key: [unclosed\n",
       "c/catalog-info.yaml": `apiVersion: backstage.io/v1alpha1\n${"x".repeat(1024 * 1024)}`,
-      "d/catalog-info.yaml": entity("Component", `${"{{ values.name }}"}`, {
+      "d/catalog-info.yaml": entity("Component", `\${{ values.name }}`, {
         type: "service",
       }),
       "e/catalog-info.yaml": "- 1\n---\ntext\n---\nnull\n",

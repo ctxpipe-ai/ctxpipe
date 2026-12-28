@@ -293,7 +293,7 @@ function RowStateAndActions({
       return (
         <>
           <StatusColumn>
-            <span className="type-meta text-muted-foreground">
+            <span className="font-mono text-xs text-muted-foreground">
               No setup needed
             </span>
           </StatusColumn>
