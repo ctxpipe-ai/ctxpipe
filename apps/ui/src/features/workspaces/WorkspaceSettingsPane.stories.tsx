@@ -50,6 +50,25 @@ import {
 } from "./workspace-fixtures"
 import { WorkspaceSettingsPane } from "./WorkspaceSettingsPane"
 
+/**
+ * Scrolls the pane to an element for the screenshot. The cards above the
+ * element and the fonts set where it is, so this waits until the cards have
+ * loaded and the fonts are ready.
+ */
+async function centerAfterLoad(
+  canvasElement: HTMLElement,
+  element: HTMLElement,
+) {
+  await within(canvasElement).findByRole("button", {
+    name: /add repositories/i,
+  })
+  await waitFor(() =>
+    expect(canvasElement.querySelector("[aria-busy=true]")).toBeNull(),
+  )
+  await canvasElement.ownerDocument.fonts.ready
+  element.scrollIntoView({ block: "center" })
+}
+
 const meta = preview.meta({
   title: "Components/Workspaces/SettingsPane",
   component: WorkspaceSettingsPane,
@@ -288,7 +307,7 @@ export const ReadOnly = meta.story({
     })
     await waitFor(() => expect(give).not.toHaveAttribute("data-pending"))
     // The Repository card is below the fold of the pane.
-    give.scrollIntoView({ block: "center" })
+    await centerAfterLoad(canvasElement, give)
   },
 })
 
@@ -319,7 +338,7 @@ export const InvalidFormatFile = meta.story({
         ),
       ),
     )
-    link.scrollIntoView({ block: "center" })
+    await centerAfterLoad(canvasElement, link)
   },
 })
 
@@ -545,14 +564,7 @@ export const HydrateFailedWithReadyGraph = meta.story({
     const retry = canvas.getByRole("button", { name: "Try again" })
     await expect(retry).toBeVisible()
     // The card sits below the fold of the pane: show it in the screenshot.
-    // The cards above it and the fonts set where it is, so wait until the
-    // cards have loaded and the fonts are ready before the scroll.
-    await canvas.findByRole("button", { name: /add repositories/i })
-    await waitFor(() =>
-      expect(canvasElement.querySelector("[aria-busy=true]")).toBeNull(),
-    )
-    await canvasElement.ownerDocument.fonts.ready
-    retry.scrollIntoView({ block: "center" })
+    await centerAfterLoad(canvasElement, retry)
   },
 })
 
