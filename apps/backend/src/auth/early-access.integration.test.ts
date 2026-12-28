@@ -207,15 +207,20 @@ async function signUpOAuth(
   )
 }
 
-/** The invite page's check. */
-function checkInvite(token: string) {
+/** The public auth routes on the stubbed deployment. */
+function authRoutes() {
   const app = new Hono<AppEnv>()
   app.use("*", async (c, next) => {
     c.set("env", parseEnv(process.env))
     await next()
   })
   registerAuthRoutes(app)
-  return app.request("/.auth/api/v1/public/early-access-invite", {
+  return app
+}
+
+/** The invite page's check. */
+function checkInvite(token: string) {
+  return authRoutes().request("/.auth/api/v1/public/early-access-invite", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ token }),
@@ -838,6 +843,15 @@ describe("the early-access gate (Postgres)", () => {
         (await createOrganization(cookie, `gate-${suffix}-open-2`)).status,
       ).toBe(200)
     })
+  })
+
+  it.each([
+    ["on, so that the sign-up links to our policies", publicKey, true],
+    ["off, so that a self-hosted sign-up does not", undefined, false],
+  ])("the public auth config says that the gate is %s", async (_, keys, on) => {
+    stubDeployment(keys)
+    const response = await authRoutes().request("/.auth/api/config")
+    expect(await response.json()).toMatchObject({ earlyAccess: on })
   })
 
   describe("the invite page's check", () => {

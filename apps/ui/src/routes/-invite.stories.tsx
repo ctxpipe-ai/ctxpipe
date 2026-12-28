@@ -5,6 +5,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { Button } from "@/components/ui/Button"
 import {
+  hostedAuthConfigHandler,
   organizationListEmptyHandler,
   sessionSignedOutHandler,
   signedInHandlers,
@@ -32,13 +33,11 @@ const meta = preview.meta({
   beforeEach: ({ msw }) => {
     msw.use(...signedInHandlers)
     // These come after the handlers of the signed-in user, so they win: the
-    // person is signed out, and hosted ctxpipe offers GitHub and Google.
+    // person is signed out, and hosted ctxpipe offers GitHub.
     msw.use(
       sessionSignedOutHandler,
       organizationListEmptyHandler,
-      http.get("*/.auth/api/config", () =>
-        HttpResponse.json({ providers: ["github", "google"] }),
-      ),
+      hostedAuthConfigHandler,
     )
   },
   parameters: {
@@ -56,7 +55,7 @@ const meta = preview.meta({
 /**
  * Invite page of hosted ctxpipe, which a person opens from the invite email
  * of the early access: the invite is valid, so the page says "You're invited"
- * and offers the sign-up with email, GitHub or Google.
+ * and offers the sign-up with email or GitHub.
  */
 export const Valid = meta.story({
   beforeEach: ({ msw }) => {
@@ -68,9 +67,11 @@ export const Valid = meta.story({
       expect(canvas.getByRole("button", { name: /GitHub/ })).toBeVisible(),
     )
     await expect(canvas.getByText("You're invited")).toBeVisible()
-    await expect(canvas.getByRole("button", { name: /Google/ })).toBeVisible()
     await expect(canvas.getByLabelText("Email")).toBeVisible()
     await expect(canvas.getByLabelText("Email")).toHaveValue("")
+    await expect(
+      canvas.getByRole("link", { name: /^Acceptable Use Policy/ }),
+    ).toBeVisible()
   },
 })
 
