@@ -297,3 +297,17 @@ export function workspaceNeeds(input: {
     needs.push({ kind: "read_failed", part })
   return needs
 }
+
+/**
+ * The keys of the upgrades that are no item of their own: they wait for the fix
+ * of another item, or for a check that runs.
+ */
+export function waitingUpgrades(
+  needs: readonly WorkspaceNeed[],
+  upgrades: readonly WorkspaceUpgradeItem[],
+): ReadonlySet<string> {
+  const own = new Set(
+    needs.flatMap((need) => (need.kind === "upgrade" ? [need.item.key] : [])),
+  )
+  return new Set(upgrades.flatMap(({ key }) => (own.has(key) ? [] : [key])))
+}

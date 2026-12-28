@@ -112,6 +112,7 @@ export function WorkspaceSettingsPane(props: {
             workspaceSlug={workspace.slug}
             upgrades={needs.upgrades}
             accessBack={needs.accessBack}
+            waiting={needs.waiting}
             {...(onFixWithAgent ? { onFixWithAgent } : {})}
           />
           <SourcesRow

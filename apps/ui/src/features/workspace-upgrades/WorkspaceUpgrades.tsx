@@ -47,6 +47,7 @@ import {
   legacyKnowledgeCopy,
   UPGRADE_WAITS_LABEL,
   upgradeBlockedCopy,
+  upgradeCanStart,
   upgradeDescription,
   upgradeFailedTitle,
   upgradeHistoryLine,
@@ -78,6 +79,7 @@ type UpgradeGroup = "needs_you" | "working" | "done"
  */
 function upgradesRowState(
   upgrades: ReturnType<typeof useUpgradeGroups>,
+  waiting: ReadonlySet<string>,
 ): SettingsState | null {
   const { query, state, asks, lists } = upgrades
   const has = (group: UpgradeGroup, status: WorkspaceUpgradeItem["status"]) =>
@@ -89,7 +91,9 @@ function upgradesRowState(
     case "needs_you":
       if (asks.some((item) => item.status === "failed"))
         return { label: "Failed", tone: "error" }
-      if (asks.length) return { label: "Needs you", tone: "attention" }
+      if (asks.some((item) => !waiting.has(item.key)))
+        return { label: "Needs you", tone: "attention" }
+      if (asks.length) return { label: "Waiting", tone: "neutral" }
       // No step of the user helps a blocked or a canceled item here.
       if (has("needs_you", "blocked"))
         return { label: "Blocked", tone: "neutral" }
@@ -115,11 +119,18 @@ function upgradesRowState(
  * at the top of the page says that an item needs the user, so that dot is
  * neutral. Only a failed row (red) and a running row (teal pulse) color it.
  */
-function upgradeDot(item: WorkspaceUpgradeItem, group: UpgradeGroup) {
+function upgradeDot(
+  item: WorkspaceUpgradeItem,
+  group: UpgradeGroup,
+  waits: boolean,
+) {
   if (item.status === "failed")
     return { className: "bg-red-400", label: "Failed" }
   if (group === "needs_you")
-    return { className: "bg-zinc-400", label: "Needs you" }
+    return {
+      className: "bg-zinc-400",
+      label: waits ? "Waiting" : "Needs you",
+    }
   return { className: "ctx-status-pulse bg-teal-400", label: "Working" }
 }
 
@@ -360,6 +371,8 @@ function UpgradeItemRow(props: {
   checkingExpired: boolean
   /** The access that stopped the item is there again. */
   accessBack: boolean
+  /** The item waits for the fix of another item of the list, or for a check. */
+  waits: boolean
   /** The org of the item: the failure links to its connectors. */
   orgSlug: string
   workspaceSlug: string
@@ -384,7 +397,9 @@ function UpgradeItemRow(props: {
     ? UPGRADE_WAITS_LABEL
     : upgradeStatusLabel(item, formatVersion)
   const spend = upgradeSpendLine(item)
-  const dot = upgradeDot(item, props.group)
+  const dot = upgradeDot(item, props.group, props.waits)
+  // The server refuses to start it, or the new run fails again.
+  const cannotStart = props.waits && upgradeCanStart(item)
   const showBlocked = !checkingFormat && !blockedWaits
   // The fix of a block sits next to the block, not on the title row.
   const actionAtProblem = showBlocked && item.status === "blocked"
@@ -402,6 +417,9 @@ function UpgradeItemRow(props: {
       ? null
       : item.note,
     waiting,
+    cannotStart
+      ? "You can start it after the check or the fix at the top of this page."
+      : null,
     merged
       ? upgradeCheckTime(item)
       : upgradeCheckResult(item, props.formatVersion),
@@ -444,7 +462,9 @@ function UpgradeItemRow(props: {
             ) : null}
           </div>
         </div>
-        {actionAtProblem ? null : <div className="shrink-0">{action}</div>}
+        {actionAtProblem || cannotStart ? null : (
+          <div className="shrink-0">{action}</div>
+        )}
       </div>
       <div className="pl-7">
         <UpgradeDetail
@@ -715,6 +735,8 @@ type WorkspaceUpgradesProps = {
   upgrades: ReturnType<typeof useUpgradeGroups>
   /** The keys of the items whose lost access is there again. */
   accessBack: ReadonlySet<string>
+  /** The keys of the items that wait for another item of the list, or for a check. */
+  waiting: ReadonlySet<string>
   /** Opens the chat with a prompt: the "Fix using agent" action of a failed item. */
   onFixWithAgent?: (prompt: string) => void
 }
@@ -730,7 +752,7 @@ export function WorkspaceUpgrades(props: WorkspaceUpgradesProps) {
     <SettingsRow
       part="upgrades"
       description="The format of the repository, and the re-ingestion of the sources."
-      state={upgradesRowState(props.upgrades)}
+      state={upgradesRowState(props.upgrades, props.waiting)}
       flush
     >
       <OpenUpgrades {...props} />
@@ -755,6 +777,7 @@ function OpenUpgrades(props: WorkspaceUpgradesProps) {
       group={groupOf.get(item.key) ?? "needs_you"}
       checkingExpired={expired.has(item.key)}
       accessBack={props.accessBack.has(item.key)}
+      waits={props.waiting.has(item.key)}
       orgSlug={orgSlug}
       workspaceSlug={workspaceSlug}
       onFixWithAgent={props.onFixWithAgent}

@@ -13,7 +13,11 @@ import {
   docsWorkspaceDetail,
   legacyOverlaySkippedFile,
 } from "../workspace-fixtures"
-import { sourceFilesFixPrompt, workspaceNeeds } from "./workspace-needs"
+import {
+  sourceFilesFixPrompt,
+  waitingUpgrades,
+  workspaceNeeds,
+} from "./workspace-needs"
 
 const lostAccess: WorkspaceDetail = {
   ...docsWorkspaceDetail,
@@ -310,11 +314,14 @@ describe("workspaceNeeds", () => {
   it("puts a re-ingestion under the pause of the plan, because it cannot start", () => {
     const plan = { name: "Blue", sourceLimit: null, ingestionPaused: true }
     const format = upgradeItemFixture()
-    const reingest = upgradeItemFixture({ kind: "reingest" })
-    expect(needs({ plan, upgrades: [format, reingest] })).toEqual([
+    const reingest = upgradeItemFixture({ key: "reingest", kind: "reingest" })
+    const upgrades = [format, reingest]
+    const found = needs({ plan, upgrades })
+    expect(found).toEqual([
       { kind: "ingestion_paused", stops: ["the re-ingestion"] },
       { kind: "upgrade", item: format, accessBack: false },
     ])
+    expect(waitingUpgrades(found, upgrades)).toEqual(new Set(["reingest"]))
   })
 
   it("shows the sources over the limit of the plan as one item", () => {

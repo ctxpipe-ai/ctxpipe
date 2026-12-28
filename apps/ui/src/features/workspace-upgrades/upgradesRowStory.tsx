@@ -19,6 +19,7 @@ export function OpenUpgradesRow(props: {
         {...props}
         upgrades={upgrades}
         accessBack={new Set()}
+        waiting={new Set()}
       />
     </SettingsRows>
   )

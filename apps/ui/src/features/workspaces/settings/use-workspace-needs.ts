@@ -5,7 +5,7 @@ import { useUpgradeGroups } from "@/features/workspace-upgrades/use-upgrade-grou
 
 import type { WorkspaceDetail } from "../types"
 import { useWriteAccess } from "./use-write-access"
-import { workspaceNeeds } from "./workspace-needs"
+import { waitingUpgrades, workspaceNeeds } from "./workspace-needs"
 
 /**
  * What the user must do in this Workspace, from the reads of the settings
@@ -41,6 +41,8 @@ export function useWorkspaceNeeds(orgSlug: string, workspace: WorkspaceDetail) {
         need.kind === "upgrade" && need.accessBack ? [need.item.key] : [],
       ),
     ),
+    /** The upgrades that wait for the fix of another item, or for a check. */
+    waiting: waitingUpgrades(needs, upgrades.asks),
     // An empty list from an earlier visit is no answer yet: the first read of
     // this visit can still find a problem.
     loading: parts.some(
