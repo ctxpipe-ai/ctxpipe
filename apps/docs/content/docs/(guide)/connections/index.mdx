@@ -135,9 +135,14 @@ without that review.
   that has the channel. The mention in the thread is the approval, and git
   history records it.
 
-Each person who can read the Workspace repository can read its mirrored
-content. Use separate Workspaces when different sources need different
-audiences.
+Two groups can read the mirrored content of a Workspace:
+
+- **In ctxpipe:** each member of the organization, because each member can open
+  each Workspace. A separate Workspace does not limit this. The
+  [organization](/docs/managing-organization) is the access boundary.
+- **In git:** each person who can read the Workspace repository.
+
+Add only sources that both groups may read.
 
 ## Scope limits
 

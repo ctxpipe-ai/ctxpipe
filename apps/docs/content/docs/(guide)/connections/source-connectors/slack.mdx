@@ -33,8 +33,9 @@ For Slack:
 1. On **Connectors**, select **Add connection**, then select **Connect** on the
    **Slack** row. Authorize the Slack workspace.
 2. In **Add to Workspaces**, select the Workspaces, then the channels for each
-   one. When captures can include private channels, use a separate Workspace
-   with a private repository.
+   one. Select only channels whose threads each member of your ctxpipe
+   organization may read, because each member can open each Workspace. A
+   separate Workspace or a private repository does not change this.
 3. Merge the pull request that adds `sources/slack/<name>.md`. Captures start
    after the merge.
 
