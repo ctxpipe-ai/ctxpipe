@@ -1,5 +1,7 @@
+import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 
+import { organizationBillingOptions } from "@/features/organization/organizationBilling"
 import { organizationViewClassNames } from "@/features/organization/organizationViewTheme"
 import { useOrgMemberRole } from "@/lib/org-member-role"
 import { isAdminRole } from "@/lib/session-user"
@@ -19,16 +21,21 @@ const itemClassName = cn(
 
 /**
  * The side navigation of the settings pages of one organization. It marks the
- * `current` view. An owner or an admin also gets the Billing link, when the
- * deployment has a billing service. For the settings of the account, use `AccountSettingsNav`.
+ * `current` view. An owner or an admin also gets the Billing link, when
+ * billing applies to the organization. For the settings of the account, use `AccountSettingsNav`.
  */
 export function OrganizationSettingsNav(props: {
   orgSlug: string
   current: string
 }) {
   const { orgSlug, current } = props
-  const billing = useGetAuthConfig().data?.billing === true
-  const role = useOrgMemberRole(orgSlug, { enabled: billing })
+  const hasBillingService = useGetAuthConfig().data?.billing === true
+  const role = useOrgMemberRole(orgSlug, { enabled: hasBillingService })
+  const canOpenBilling = hasBillingService && isAdminRole(role.data?.role)
+  const billing = useQuery({
+    ...organizationBillingOptions(orgSlug),
+    enabled: canOpenBilling,
+  })
 
   return (
     <nav
@@ -58,7 +65,7 @@ export function OrganizationSettingsNav(props: {
           </Link>
         )
       })}
-      {billing && isAdminRole(role.data?.role) ? (
+      {canOpenBilling && billing.data?.enabled ? (
         // A plain anchor: `Link` navigates in the client router, and this
         // path is a backend route that redirects to the billing service. That
         // service checks the Referer, so keep `noreferrer` off this link.

@@ -19,7 +19,7 @@ import { getWorkspaceById } from "../../models/workspaces.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { workspaceTipCheck } from "../../openworkflow/workflows/workspace-tip-check.js"
-import { setBillingPlan, stubBillingEnv } from "../../test/billing-plan.js"
+import { setBillingPlan, turnBillingOn } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { listWorkspaceSources } from "./service.js"
 
@@ -294,7 +294,7 @@ it(
         },
         async (f) => {
           await f.publish()
-          stubBillingEnv()
+          await turnBillingOn(f.org.id)
           const setLimit = (sourceLimit: number) =>
             setBillingPlan(f.org.id, { sourceLimit })
           const gitConfig = process.env.GIT_CONFIG_GLOBAL

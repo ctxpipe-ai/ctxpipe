@@ -240,8 +240,7 @@ export const adminRevokeInvite = defineAdminWorkflow(
  * The fast path to `off` of an org feature (ADR-069 decision 9, CTX-1646).
  * The value holds against the hosted config until the config names `off`
  * too. The job sets only `off`: a value that enables a feature goes through
- * the reviewed config. The input refuses a feature that is not known: no
- * feature is known now (CTX-1712).
+ * the reviewed config. The input refuses a feature that is not known.
  */
 export const adminSetOrgFeature = defineAdminWorkflow(
   "admin.set-org-feature",

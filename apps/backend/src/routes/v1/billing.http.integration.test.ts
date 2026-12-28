@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
 import { getSystemDb } from "../../db/client.js"
 import { members } from "../../db/schema/auth.js"
+import { setOrgFeature } from "../../models/org-features.js"
 import { storeOrganizationPlan } from "../../models/organization-plan.js"
 import { withTestLogger } from "../../test/with-test-logger.js"
 
@@ -58,6 +59,7 @@ describe("the Billing link (Postgres)", () => {
     if (!process.env.DATABASE_URL)
       throw new Error("DATABASE_URL is required for this integration test")
     seed = await seedOrg()
+    await setOrgFeature(seed.orgId, "billing", "on")
   })
 
   afterAll(async () => {
@@ -73,8 +75,25 @@ describe("the Billing link (Postgres)", () => {
     expect(await config.json()).toMatchObject({ billing })
   })
 
+  const status = async (billing: boolean) =>
+    (
+      await request(`/${seed.orgSlug}/api/v1/billing/status`, { billing })
+    ).json()
+
   it("answers 404 when billing is off", async () => {
     expect((await link({ billing: false })).status).toBe(404)
+    expect(await status(false)).toEqual({ enabled: false })
+  })
+
+  it("answers 404 when the flag of the organization is off", async () => {
+    expect(await status(true)).toEqual({ enabled: true })
+    await setOrgFeature(seed.orgId, "billing", "off")
+    try {
+      expect((await link({ billing: true })).status).toBe(404)
+      expect(await status(true)).toEqual({ enabled: false })
+    } finally {
+      await setOrgFeature(seed.orgId, "billing", "on")
+    }
   })
 
   it.each(["owner", "admin"])("sends an %s to billing", async (role) => {

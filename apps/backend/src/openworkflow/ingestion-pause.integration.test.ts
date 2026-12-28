@@ -7,7 +7,7 @@ import { withOrgDbContext } from "../db/client.js"
 import { repositories } from "../db/schema/repositories.js"
 import { reingestUpgradeKey } from "../domain/upgrades/keys.js"
 import { replaceWorkspaceSourceRows } from "../models/workspace-sources.js"
-import { setBillingPlan, stubBillingEnv } from "../test/billing-plan.js"
+import { setBillingPlan, turnBillingOn } from "../test/billing-plan.js"
 import { seedSourcesOrg } from "../test/workspace-sources-fixture.js"
 import { connectOpenWorkflowBackend } from "./storable-backend.js"
 
@@ -15,7 +15,7 @@ let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 
 beforeAll(async () => {
   seed = await seedSourcesOrg("ingestion_pause")
-  stubBillingEnv()
+  await turnBillingOn(seed.orgId)
 })
 
 afterAll(async () => {

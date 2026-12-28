@@ -12,7 +12,7 @@ import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { slackMentionAgent } from "../../openworkflow/workflows/slack-mention-agent.js"
 import { workspaceConnectorMirror } from "../../openworkflow/workflows/workspace-connector-mirror.js"
-import { stubBillingEnv } from "../../test/billing-plan.js"
+import { turnBillingOn } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { cancelWorkflowRunIfOpen } from "../../test/open-workflow-runs.js"
 import { ensureOrgRepositoryForGitUrl } from "./ensure-org-repository.js"
@@ -130,7 +130,7 @@ it.each([
             ],
           })
         if (mode === "paused") {
-          stubBillingEnv()
+          await turnBillingOn(f.org.id)
           await storeOrganizationPlan(f.org.id, {
             ref: null,
             plan: {
