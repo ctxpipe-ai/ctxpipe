@@ -272,11 +272,54 @@ export const LandsOnUpgrades = meta.story({
 
 /**
  * Settings pane of a Workspace, where an owner manages its repository, sources,
- * and upgrades: the Workspace repository is read-only.
+ * and upgrades: the Workspace repository is read-only. The line has the cause
+ * and the button that gives the access on GitHub.
  */
 export const ReadOnly = meta.story({
   args: {
     workspace: readOnlyWorkspaceDetail,
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(githubInstallationLinkedHandler)
+  },
+  play: async ({ canvasElement }) => {
+    const give = await within(canvasElement).findByRole("button", {
+      name: "Give access on GitHub",
+    })
+    await waitFor(() => expect(give).not.toHaveAttribute("data-pending"))
+    // The Repository card is below the fold of the pane.
+    give.scrollIntoView({ block: "center" })
+  },
+})
+
+/**
+ * Settings pane of a Workspace whose format file is not valid. The line has the
+ * cause and a link that opens the file on GitHub, at the root folder of the
+ * Workspace.
+ */
+export const InvalidFormatFile = meta.story({
+  args: {
+    workspace: {
+      ...rootFolderWorkspaceDetail,
+      writeStatus: "read_only",
+      readOnlyReason:
+        "The file .ctxpipe/workspace.yaml is not valid. ctxpipe can read this Workspace, but it cannot write to it until the file is repaired.",
+      writeAccessFix: "format_file",
+    },
+  },
+  play: async ({ canvasElement, args }) => {
+    const link = await within(canvasElement).findByRole("link", {
+      name: "Open the file on GitHub",
+    })
+    await expect(link).toHaveAttribute(
+      "href",
+      expect.stringMatching(
+        new RegExp(
+          `/blob/main/${args.workspace.rootPath}/\\.ctxpipe/workspace\\.yaml$`,
+        ),
+      ),
+    )
+    link.scrollIntoView({ block: "center" })
   },
 })
 
@@ -294,6 +337,7 @@ export const ProtectedDefaultBranch = meta.story({
     workspace: {
       ...readOnlyWorkspaceDetail,
       conversationWritable: true,
+      writeAccessFix: null,
       readOnlyReason:
         "The default branch is protected. Jobs cannot push it; conversation chat can still push a session branch and open a pull request.",
     },
@@ -320,6 +364,7 @@ export const ReadOnlyWithoutConnection = meta.story({
     workspace: {
       ...readOnlyWorkspaceDetail,
       githubConnectionId: null,
+      writeAccessFix: "select_repository",
       readOnlyReason:
         "GitHub is not connected for this organization. An owner or admin must install the GitHub App and add this repository to the installation.",
     },

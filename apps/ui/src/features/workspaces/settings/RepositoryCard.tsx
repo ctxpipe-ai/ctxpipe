@@ -5,7 +5,7 @@ import {
   IconGitPullRequest,
 } from "@tabler/icons-react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
@@ -21,11 +21,7 @@ import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
 
 import { writeCheckInFlight } from "../projection"
-import {
-  checkWorkspaceWriteAccess,
-  updateWorkspace,
-  workspaceKeys,
-} from "../queries"
+import { updateWorkspace, workspaceKeys } from "../queries"
 import { normalizeRootFolder, rootFolderError } from "../rootFolder"
 import type { WorkspaceDetail } from "../types"
 import {
@@ -33,6 +29,7 @@ import {
   WorkspaceRepositoryPicker,
 } from "../WorkspaceRepositoryPicker"
 import { WorkspaceRootFolderField } from "../WorkspaceRootFolderField"
+import { WriteAccessFix, WriteAccessReason } from "../WriteAccessFix"
 import { useWriteCheckStall } from "../writeCheckStall"
 import { writeStatusLabel } from "../writeStatusLabel"
 import { SettingsCard } from "./SettingsCard"
@@ -116,14 +113,6 @@ export function RepositoryCard(props: {
     },
   })
 
-  const checkWriteMutation = useMutation({
-    mutationFn: () => checkWorkspaceWriteAccess(orgSlug, workspace.slug),
-    onSuccess: invalidate,
-    onError: (error: Error) => {
-      toast.error(error.message)
-    },
-  })
-
   const openRelink = () => {
     setRelinkError(null)
     setRelinkOpen(true)
@@ -195,18 +184,18 @@ export function RepositoryCard(props: {
 
         <WriteAccessLine
           access={access}
-          writeStatus={workspace.writeStatus}
-          needsRelink={
-            access.tone === "read_only" &&
-            Boolean(workspace.readOnlyReason) &&
-            !workspace.githubConnectionId
+          reason={<WriteAccessReason workspace={workspace} />}
+          fix={
+            access.needsYou || access.stalled ? (
+              <WriteAccessFix
+                orgSlug={orgSlug}
+                workspace={workspace}
+                stalled={access.stalled}
+                onCheck={access.restartStall}
+                onSelectRepository={openRelink}
+              />
+            ) : null
           }
-          checking={checkWriteMutation.isPending}
-          onCheckAgain={() => {
-            access.restartStall()
-            checkWriteMutation.mutate()
-          }}
-          onRelink={openRelink}
         />
 
         <form
@@ -263,20 +252,15 @@ export function RepositoryCard(props: {
 
 /**
  * Write access in one line, with its fix next to it. A problem has the title
- * and the facts of the alert that it replaces, and it is announced. "Check
- * again" shows only where a new check can help: a check that failed or
- * stalls. A read-only Workspace is checked again by itself.
+ * and the facts of the alert that it replaces, and it is announced.
  */
 function WriteAccessLine(props: {
   access: ReturnType<typeof useWriteAccess>
-  writeStatus: string
-  /** No GitHub connection reads the repository: select it again. */
-  needsRelink: boolean
-  checking: boolean
-  onCheckAgain: () => void
-  onRelink: () => void
+  /** The cause of a problem. */
+  reason: ReactNode
+  fix: ReactNode
 }) {
-  const { access } = props
+  const { access, fix } = props
   const problem = access.needsYou
   const title = access.stalled
     ? "Still checking write access"
@@ -294,25 +278,6 @@ function WriteAccessLine(props: {
       : access.tone === "pending"
         ? "ctxpipe checks write access now."
         : access.description
-  const fix = props.needsRelink ? (
-    <Button variant="secondary" size="sm" onPress={props.onRelink}>
-      Select the repository again
-    </Button>
-  ) : props.writeStatus === "unknown" &&
-    (access.tone === "check_failed" || access.stalled) ? (
-    <Button
-      variant="secondary"
-      size="sm"
-      isPending={props.checking}
-      onPress={props.onCheckAgain}
-    >
-      Check again
-    </Button>
-  ) : null
-  const readOnlyNote =
-    access.tone === "read_only" && props.writeStatus === "read_only"
-      ? " After you fix it, reload this page. ctxpipe checks again at most once a minute."
-      : null
   if (problem) {
     // The amber edge of the card is the one warning signal of the block, so
     // the problem has no second frame: the icon, the text and the fix.
@@ -325,8 +290,7 @@ function WriteAccessLine(props: {
         actionsPlacement="end"
       >
         <span className="sr-only">Write access: </span>
-        {text}
-        {readOnlyNote}
+        {props.reason}
       </InlineAlert>
     )
   }

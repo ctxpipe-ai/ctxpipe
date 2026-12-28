@@ -11,7 +11,9 @@ vi.mock("../../auth/config.js", () => ({
   }),
 }))
 
-const runWorkflowMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const runWorkflowMock = vi.hoisted(() =>
+  vi.fn().mockResolvedValue({ workflowRun: { status: "pending" } }),
+)
 
 vi.mock("../../openworkflow/client.js", () => ({
   ow: { runWorkflow: runWorkflowMock },
@@ -195,7 +197,7 @@ describe("POST /github/installation", () => {
   })
 
   // GitHub access rules: github-installation.integration.test.ts
-  it("does not enqueue sync on registration", async () => {
+  it("on registration queues the check of the access, and no sync", async () => {
     getGithubUserAccessTokenMock.mockResolvedValueOnce("ghu_token")
     userCanAccessInstallationMock.mockResolvedValueOnce(true)
 
@@ -207,7 +209,11 @@ describe("POST /github/installation", () => {
     })
 
     expect(res.status).toBe(200)
-    expect(runWorkflowMock).not.toHaveBeenCalled()
+    expect(
+      runWorkflowMock.mock.calls.map(
+        ([spec]) => (spec as { name: string }).name,
+      ),
+    ).toEqual(["workspace-tip-check"])
   })
 })
 

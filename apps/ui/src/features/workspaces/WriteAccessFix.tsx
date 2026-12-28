@@ -1,0 +1,141 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useNavigate } from "@tanstack/react-router"
+import { toast } from "sonner"
+
+import { Button } from "@/components/ui/Button"
+import { githubWebUrl } from "@/features/repositories/github-web-url"
+
+import { GiveAccessOnGithub } from "./GiveAccessOnGithub"
+import { checkWorkspaceWriteAccess, workspaceKeys } from "./queries"
+import type { Workspace } from "./types"
+import { writeStatusLabel } from "./writeStatusLabel"
+
+/**
+ * The button that ends the state that blocks writes: each cause that a user
+ * can fix has its own. It shows nothing when no step of a user helps.
+ */
+export function WriteAccessFix(props: {
+  orgSlug: string
+  workspace: Workspace
+  /** The write-access check runs for too long, so offer a new one. */
+  stalled?: boolean
+  /** Runs when the user starts a new check. */
+  onCheck: () => void
+  /** Opens the repository picker. Without it, the button opens the settings. */
+  onSelectRepository?: () => void
+}) {
+  const { orgSlug, workspace } = props
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const check = useMutation({
+    mutationFn: () => checkWorkspaceWriteAccess(orgSlug, workspace.slug),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.list(orgSlug),
+      })
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.detail(orgSlug, workspace.slug),
+      })
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+  const checkAgain = () => {
+    props.onCheck()
+    check.mutate()
+  }
+
+  switch (props.stalled ? "check_again" : workspace.writeAccessFix) {
+    case "github_access":
+      return (
+        <GiveAccessOnGithub
+          orgSlug={orgSlug}
+          workspace={workspace}
+          checking={check.isPending}
+          onReturn={checkAgain}
+        />
+      )
+    case "check_again":
+      return (
+        <Button
+          variant="secondary"
+          size="sm"
+          isPending={check.isPending}
+          onPress={checkAgain}
+        >
+          Check again
+        </Button>
+      )
+    case "select_repository":
+      return (
+        <Button
+          variant="secondary"
+          size="sm"
+          onPress={
+            props.onSelectRepository ??
+            (() =>
+              void navigate({
+                to: "/$orgSlug/ws/$workspaceSlug",
+                params: { orgSlug, workspaceSlug: workspace.slug },
+                search: { pane: "settings" },
+              }))
+          }
+        >
+          Select the repository again
+        </Button>
+      )
+    case "format_file": {
+      const href = formatFileUrl(workspace)
+      return href ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Open the file on GitHub
+        </Button>
+      ) : null
+    }
+    default:
+      return null
+  }
+}
+
+/** The cause that blocks writes, with what the user must know for its fix. */
+export function WriteAccessReason(props: { workspace: Workspace }) {
+  const { writeStatus, readOnlyReason, conversationWritable, writeAccessFix } =
+    props.workspace
+  return (
+    <span className="block max-w-prose">
+      {
+        writeStatusLabel(writeStatus, readOnlyReason, conversationWritable)
+          .description
+      }
+      {writeAccessFix === "github_access"
+        ? " Keep the repositories that are already selected on GitHub."
+        : null}
+      {writeAccessFix === "github_access" || writeAccessFix === "format_file"
+        ? " This page updates after the fix."
+        : null}
+    </span>
+  )
+}
+
+/** The page of `.ctxpipe/workspace.yaml` on GitHub. */
+export function formatFileUrl(
+  workspace: Pick<
+    Workspace,
+    "workspaceRepositoryUrl" | "defaultBranch" | "rootPath"
+  >,
+): string | null {
+  const repository = githubWebUrl(workspace.workspaceRepositoryUrl)
+  if (!repository) return null
+  const path = [
+    ...(workspace.defaultBranch ?? "HEAD").split("/"),
+    ...workspace.rootPath.split("/").filter(Boolean),
+    ".ctxpipe",
+    "workspace.yaml",
+  ]
+  return `${repository}/blob/${path.map(encodeURIComponent).join("/")}`
+}

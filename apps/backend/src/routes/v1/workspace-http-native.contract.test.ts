@@ -569,9 +569,9 @@ it(
           writeStatus: "unknown",
           readOnlyReason: null,
         })
-        expect((await tipCheckKeys(f.org.id)).slice(before.length)).toEqual([
-          expect.stringMatching(/^tip-check-on-demand:/),
-        ])
+        expect(
+          (await tipCheckKeys(f.org.id)).slice(before.length),
+        ).toContainEqual(expect.stringMatching(/^tip-check-requested:/))
 
         await runTipCheck()
         expect(await writeState()).toEqual({
@@ -584,7 +584,7 @@ it(
 )
 
 it(
-  "does not re-check on a read of a failed check, and a retry in the same minute starts no second run",
+  "a read of a failed check queues a new one, and Check again in the same minute queues its own",
   { timeout: 45_000 },
   async () => {
     await withNativeHydrationFixture({ github: true }, async (f) => {
@@ -600,46 +600,181 @@ it(
             })
             .where(eq(workspaces.id, f.workspaceId)),
         )
+      const endRuns = () =>
+        getSystemDb().execute(sql`
+          update openworkflow.workflow_runs
+          set status = 'completed'
+          where input->>'orgId' = ${f.org.id}
+            and workflow_name = 'workspace-tip-check'
+        `)
+      const checkAgain = async () =>
+        (
+          await app.request("/workspaces/knowledge/check-write-access", {
+            method: "POST",
+          })
+        ).json()
       await failed()
       const before = await tipCheckKeys(f.org.id)
+      const newKeys = async () =>
+        (await tipCheckKeys(f.org.id)).slice(before.length)
       const now = vi.spyOn(Date, "now").mockReturnValue(Date.now())
+      const minute = Math.floor(Date.now() / 60_000)
+      const onRead = `tip-check-on-demand:${f.org.id}:${minute}`
+      const onRequest = (at: number, turn: number) =>
+        `tip-check-requested:${f.org.id}:${at}:${turn}`
       try {
         for (let i = 0; i < 2; i++) {
           const detail = await app.request("/workspaces/knowledge")
           expect(await detail.json()).toMatchObject({
             readOnlyReason: WRITE_STATUS_REASONS.checkFailed,
+            writeAccessFix: "check_again",
           })
         }
-        expect((await tipCheckKeys(f.org.id)).slice(before.length)).toEqual([])
+        await expect.poll(newKeys).toEqual([onRead])
 
-        const first = await app.request(
-          "/workspaces/knowledge/check-write-access",
-          { method: "POST" },
+        // The run of the page load ended, and its result did not help.
+        await endRuns()
+        expect(await checkAgain()).toMatchObject({
+          readOnlyReason: null,
+          writeAccessFix: null,
+        })
+        // A check that did not start yet also serves the next click.
+        await checkAgain()
+        expect(await newKeys()).toEqual([onRead, onRequest(minute, 0)])
+
+        // A check that ended before a click did not see a change on GitHub
+        // after it. So a new one starts at once, up to 3 in a minute, and the
+        // next minute gets one more.
+        for (let click = 0; click < 3; click++) {
+          await endRuns()
+          await failed()
+          expect(await checkAgain()).toMatchObject({
+            readOnlyReason: null,
+            writeAccessFix: null,
+          })
+        }
+        expect(await newKeys()).toEqual([
+          onRead,
+          onRequest(minute, 0),
+          onRequest(minute, 1),
+          onRequest(minute, 2),
+          onRequest(minute + 1, 0),
+        ])
+      } finally {
+        now.mockRestore()
+      }
+    })
+  },
+)
+
+it(
+  "Check again during a GitHub outage shows the check, then the known cause again",
+  { timeout: 60_000 },
+  async () => {
+    await withNativeHydrationFixture(
+      { github: true, githubWriteView: "writable" },
+      async (f) => {
+        await f.publish()
+        const app = workspaceHttpApp(f.org, workspaceRoutes)
+        await withOrgDbContext(f.org.id, (db) =>
+          db
+            .update(workspaces)
+            .set({
+              writeStatus: "read_only",
+              readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+            })
+            .where(eq(workspaces.id, f.workspaceId)),
         )
-        expect(await first.json()).toMatchObject({ readOnlyReason: null })
+        const detail = async () =>
+          (await app.request("/workspaces/knowledge")).json()
+        const known = {
+          writeStatus: "read_only",
+          readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+          writeAccessFix: "github_access",
+        }
+        const checking = {
+          writeStatus: "unknown",
+          readOnlyReason: null,
+          writeAccessFix: null,
+        }
+        expect(await detail()).toMatchObject(known)
 
-        // The run ends. A second failure and retry in the same minute starts
-        // no run, so the row keeps its reason.
+        // Two clicks in one minute start one run, and both show the check.
+        for (let i = 0; i < 2; i++) {
+          const checked = await app.request(
+            "/workspaces/knowledge/check-write-access",
+            { method: "POST" },
+          )
+          expect(await checked.json()).toMatchObject(checking)
+        }
+        expect(await detail()).toMatchObject(checking)
+
+        f.server.use(
+          http.get("https://api.github.com/repos/fixture/:repo", () =>
+            HttpResponse.json({ message: "Server Error" }, { status: 502 }),
+          ),
+        )
+        const handle = await f.runner.runWorkflow(workspaceTipCheck.spec, {
+          orgId: f.org.id,
+        })
+        await handle.result({ timeoutMs: 30_000 })
+        // The fixture worker does not run the queued check, so end it here.
         await getSystemDb().execute(sql`
           update openworkflow.workflow_runs
           set status = 'completed'
           where input->>'orgId' = ${f.org.id}
             and workflow_name = 'workspace-tip-check'
         `)
-        await failed()
-        const second = await app.request(
+        expect(await detail()).toMatchObject(known)
+      },
+    )
+  },
+)
+
+it(
+  "Check again after an access change on GitHub shows the check, and leaves other read-only causes",
+  { timeout: 45_000 },
+  async () => {
+    await withNativeHydrationFixture({ github: true }, async (f) => {
+      await f.handle.cancel()
+      const app = workspaceHttpApp(f.org, workspaceRoutes)
+      const checkAgain = async (readOnlyReason: string) => {
+        // No worker serves this queue, so remove the check of the last cause.
+        await getSystemDb().execute(sql`
+          delete from openworkflow.workflow_runs
+          where input->>'orgId' = ${f.org.id}
+            and workflow_name = 'workspace-tip-check'
+        `)
+        await withOrgDbContext(f.org.id, (db) =>
+          db
+            .update(workspaces)
+            .set({ writeStatus: "read_only", readOnlyReason })
+            .where(eq(workspaces.id, f.workspaceId)),
+        )
+        const detail = await app.request("/workspaces/knowledge")
+        const { writeAccessFix } = (await detail.json()) as {
+          writeAccessFix: string | null
+        }
+        const checked = await app.request(
           "/workspaces/knowledge/check-write-access",
           { method: "POST" },
         )
-        expect(await second.json()).toMatchObject({
-          readOnlyReason: WRITE_STATUS_REASONS.checkFailed,
-        })
-      } finally {
-        now.mockRestore()
+        const { writeStatus } = (await checked.json()) as {
+          writeStatus: string
+        }
+        return { writeAccessFix, writeStatus }
       }
-      expect((await tipCheckKeys(f.org.id)).slice(before.length)).toHaveLength(
-        1,
-      )
+      expect(await checkAgain(WRITE_STATUS_REASONS.notInInstallation)).toEqual({
+        writeAccessFix: "github_access",
+        writeStatus: "unknown",
+      })
+      expect(
+        await checkAgain(WRITE_STATUS_REASONS.contentsWriteDenied),
+      ).toEqual({ writeAccessFix: "github_access", writeStatus: "unknown" })
+      expect(await checkAgain(WRITE_STATUS_REASONS.nonGithubHost)).toEqual({
+        writeAccessFix: "select_repository",
+        writeStatus: "read_only",
+      })
     })
   },
 )
