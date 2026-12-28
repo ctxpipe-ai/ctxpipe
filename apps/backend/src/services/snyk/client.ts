@@ -604,10 +604,6 @@ export async function listSnykIgnorePolicies(
   )
 }
 
-/** The permissions that the reads need, with the names of the Snyk UI. */
-const PERMISSIONS =
-  "View Organization, View Project, View Project History, and View Ignores"
-
 /**
  * Check that the token works in its region, can list an organization, and
  * can read the projects, the issues, and the ignores of the first one. Gives
@@ -658,7 +654,7 @@ export async function verifySnykAccess(
     if (error instanceof SnykForbiddenError)
       return {
         ok: false,
-        error: `Snyk refused the read of the ${error.what}. The API needs the Snyk Enterprise plan, and the token needs the permissions ${PERMISSIONS}.`,
+        error: `Snyk refused the read of the ${error.what}. The API needs the Snyk Enterprise plan, and the token needs the permissions View Organization, View Project, View Project History, and View Ignores.`,
       }
     if (error instanceof SnykRateLimitedError)
       return { ok: false, error: SNYK_BUSY }
