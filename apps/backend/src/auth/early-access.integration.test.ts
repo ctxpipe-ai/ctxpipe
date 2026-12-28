@@ -699,7 +699,7 @@ describe("the early-access gate (Postgres)", () => {
       expect(second.status).toBe(403)
       expect(await second.json()).toMatchObject({
         message:
-          "While we're in early access, each account can create one organization. Contact us if you need another.",
+          "While we're in public beta, each account can create one organization. Contact us if you need another.",
       })
     })
 
@@ -764,7 +764,7 @@ describe("the early-access gate (Postgres)", () => {
         expect(response.status).toBe(403)
         expect(await response.json()).toMatchObject({
           message:
-            "While we're in early access, your account can join organizations but not create one. Contact us if you need your own.",
+            "While we're in public beta, your account can join organizations but not create one. Contact us if you need your own.",
         })
         expect(await canCreateOrganization(cookie)).toBe(false)
       },
