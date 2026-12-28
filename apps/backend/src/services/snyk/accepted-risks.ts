@@ -52,8 +52,7 @@ function ignoreIdsOf(issue: SnykIgnoredIssue): string[] {
 const ignoresOf = (
   issue: SnykIgnoredIssue,
   ignores: ReadonlyMap<string, SnykIgnore[]>,
-) =>
-  [...new Set(ignoreIdsOf(issue))].flatMap((id) => ignores.get(id) ?? [])
+) => [...new Set(ignoreIdsOf(issue))].flatMap((id) => ignores.get(id) ?? [])
 
 /**
  * Whether the ignore policies of the organization can hold the decision for

@@ -1,0 +1,315 @@
+import { describe, expect, it } from "vitest"
+import { parse } from "yaml"
+
+import {
+  acceptedRisks,
+  type SnykIgnore,
+  type SnykIgnoredIssue,
+} from "./accepted-risks.js"
+import { type SnykProjectForMirror, snykProjectFiles } from "./converter.js"
+
+const NOW = new Date("2026-12-29T12:00:00Z")
+const PROJECT = "0b000000-0000-4000-8000-000000000001"
+
+const issue = (over: Partial<SnykIgnoredIssue> = {}): SnykIgnoredIssue => ({
+  key: "SNYK-JS-LODASH-590103:lodash:4.17.15",
+  assetKey: null,
+  title: "Prototype Pollution",
+  type: "package_vulnerability",
+  severity: "high",
+  problems: ["SNYK-JS-LODASH-590103", "CVE-2020-8203"],
+  weaknesses: ["CWE-1321"],
+  packages: ["lodash 4.17.15"],
+  files: [],
+  ...over,
+})
+const ignore = (over: Partial<SnykIgnore> = {}): SnykIgnore => ({
+  type: "not-vulnerable",
+  reason: "The function is not called.",
+  by: "Ada Example",
+  createdAt: "2026-01-02T03:04:05.678Z",
+  expires: null,
+  untilFixable: false,
+  allPaths: true,
+  ...over,
+})
+const project = (
+  over: Partial<SnykProjectForMirror> = {},
+): SnykProjectForMirror => ({
+  id: PROJECT,
+  name: "acme/web:package.json",
+  type: "npm",
+  origin: "github",
+  active: true,
+  createdAt: "2025-01-01T00:00:00Z",
+  targetName: "acme/web",
+  targetUrl: "http://github.com/acme/web.git",
+  targetFile: "package.json",
+  targetReference: "main",
+  businessCriticality: ["high"],
+  tags: ["team: payments"],
+  issueCounts: { critical: 0, high: 3, medium: 40, low: 400 },
+  ...over,
+})
+
+type Input = Parameters<typeof acceptedRisks>[0]
+const join = (over: Partial<Input> = {}) =>
+  acceptedRisks({
+    issues: [issue()],
+    ignores: new Map([["SNYK-JS-LODASH-590103", [ignore()]]]),
+    policies: [],
+    now: NOW,
+    ...over,
+  })
+const render = (
+  joined: ReturnType<typeof acceptedRisks>,
+  over: Partial<SnykProjectForMirror> = {},
+) =>
+  snykProjectFiles({
+    region: "SNYK-EU-01",
+    organization: { name: "Acme", slug: "acme" },
+    project: project(over),
+    ...joined,
+  })
+const page = (joined: ReturnType<typeof acceptedRisks>) => {
+  const content = String(render(joined)[0]?.content)
+  return {
+    content,
+    attributes: parse(content.split("---\n")[1] ?? "") as Record<
+      string,
+      unknown
+    >,
+  }
+}
+
+describe("the join of an ignored issue with the decision of a person", () => {
+  it.each([
+    ["the id in the key", { problems: [] }, "SNYK-JS-LODASH-590103"],
+    ["a problem id", { key: "x:1" }, "SNYK-JS-LODASH-590103"],
+    [
+      "an old npm id",
+      { key: "npm:hoek:20180212:hoek:2.16.3", problems: [] },
+      "npm:hoek:20180212",
+    ],
+    ["the full key", { key: "ff35a5c4", problems: [] }, "ff35a5c4"],
+  ])("finds the v1 ignore by %s", (_name, over, id) => {
+    const joined = join({
+      issues: [issue(over)],
+      ignores: new Map([[id, [ignore()]]]),
+    })
+    expect(joined.accepted).toHaveLength(1)
+    expect(joined.unexplained).toBe(0)
+  })
+
+  it("finds a policy only when each condition names the issue", () => {
+    const code = issue({
+      key: "code-1:aa.bb:1",
+      assetKey: "asset-1",
+      type: "code",
+      problems: [],
+    })
+    const policy = (conditions: Array<{ field: string; value: string }>) =>
+      join({
+        issues: [code],
+        ignores: new Map(),
+        policies: [{ conditions, ignore: ignore() }],
+      }).accepted.length
+    const finding = { field: "snyk/asset/finding/v1", value: "asset-1" }
+    expect(policy([finding])).toBe(1)
+    expect(policy([{ ...finding, value: "asset-2" }])).toBe(0)
+    // ctxpipe does not know the asset of an issue, so it cannot say yes.
+    expect(policy([finding, { field: "asset-id", value: "repo" }])).toBe(0)
+    expect(policy([])).toBe(0)
+  })
+
+  it("ends an acceptance at its time, also when Snyk still ignores the issue", () => {
+    const at = (now: string) =>
+      join({
+        ignores: new Map([
+          [
+            "SNYK-JS-LODASH-590103",
+            [ignore({ expires: "2027-01-31T00:00:00.000Z" })],
+          ],
+        ]),
+        now: new Date(now),
+      })
+    const before = page(at("2027-01-30T23:59:59.999Z"))
+    expect(before.content).toContain("### Prototype Pollution")
+    expect(before.content).toContain(
+      "- Ends at: 2027-01-31T00:00:00Z. After this time, the risk is not accepted any more.",
+    )
+    expect(before.attributes.expires_at).toBe("2027-01-31T00:00:00Z")
+
+    const after = page(at("2027-01-31T00:00:00.000Z"))
+    expect(after.content).not.toMatch(/Prototype|LODASH|CVE-|lodash/)
+    expect(after.content).toContain("No risk is accepted.")
+    expect(after.content).toContain("Snyk ignores 1 more issue,")
+    expect(after.attributes).not.toHaveProperty("expires_at")
+  })
+
+  it("does not accept an end that is not a time, and names no issue that has no decision", () => {
+    const joined = join({
+      issues: [issue(), issue({ key: "SNYK-JS-OPEN-1", problems: [] })],
+      ignores: new Map([
+        ["SNYK-JS-LODASH-590103", [ignore({ expires: "soon" })]],
+      ]),
+    })
+    expect(joined).toEqual({ accepted: [], unexplained: 2 })
+  })
+
+  it("keeps the active one of two ignores", () => {
+    const joined = join({
+      ignores: new Map([
+        [
+          "SNYK-JS-LODASH-590103",
+          [
+            ignore({ reason: "Old", expires: "2026-01-01T00:00:00Z" }),
+            ignore({ reason: "New", allPaths: false }),
+          ],
+        ],
+      ]),
+    })
+    const { content } = page(joined)
+    expect(content).toContain("> New")
+    expect(content).toContain(
+      "- Applies to: some dependency paths of the project only",
+    )
+    expect(content).not.toContain("Old")
+  })
+})
+
+describe("the file of a Snyk project", () => {
+  it("has the project, the bands, and each accepted risk with its reason", () => {
+    const { content, attributes } = page(join())
+    expect(attributes).toEqual({
+      source: "snyk",
+      organization: "Acme",
+      project: "acme/web:package.json",
+      snyk_id: PROJECT,
+      url: `https://app.eu.snyk.io/org/acme/project/${PROJECT}`,
+      repository_url: "https://github.com/acme/web",
+      target_file: "package.json",
+      created_at: "2025-01-01T00:00:00Z",
+    })
+    for (const line of [
+      "- Repository or image: [acme/web](https://github.com/acme/web)",
+      "- Business criticality: high",
+      "- Tags: team: payments",
+      "- Critical: none",
+      "- High: 1 to 9",
+      "- Medium: 10 to 99",
+      "- Low: 100 or more",
+      "### Prototype Pollution",
+      "- Snyk id: SNYK-JS-LODASH-590103",
+      "- CVE: CVE-2020-8203",
+      "- CWE: CWE-1321",
+      "- Severity: high",
+      "- Package: lodash 4.17.15",
+      "- Decision: Not vulnerable",
+      "- Accepted by: Ada Example",
+      "- Accepted at: 2026-01-02T03:04:05Z",
+      "- Ends at: no end date",
+      "> The function is not called.",
+    ])
+      expect(content.split("\n")).toContain(line)
+  })
+
+  it("does not change when a count stays in its band, when Snyk gives another order, or when nothing changed", () => {
+    const other = issue({ key: "SNYK-JS-A-1", problems: ["SNYK-JS-A-1"] })
+    const ignores = new Map([
+      ["SNYK-JS-LODASH-590103", [ignore()]],
+      ["SNYK-JS-A-1", [ignore()]],
+    ])
+    const first = render(join({ issues: [issue(), other], ignores }))
+    const second = render(join({ issues: [other, issue()], ignores }), {
+      issueCounts: { critical: 0, high: 9, medium: 10, low: 1_000 },
+    })
+    expect(second).toEqual(first)
+  })
+
+  it("keeps its path after a rename", () => {
+    expect(render(join(), { name: "acme/shop:pom.xml" })[0]?.path).toBe(
+      render(join())[0]?.path,
+    )
+    expect(render(join())[0]?.path).toBe(`snyk/projects/${PROJECT}/project.md`)
+  })
+
+  it("splits only more than 100 accepted risks, and links the parts", () => {
+    const many = (count: number) => {
+      const issues = Array.from({ length: count }, (_, i) =>
+        issue({ key: `SNYK-JS-X-${1000 + i}`, problems: [] }),
+      )
+      return render(
+        join({
+          issues,
+          ignores: new Map(issues.map(({ key }) => [key, [ignore()]])),
+        }),
+      )
+    }
+    expect(many(100)).toHaveLength(1)
+    const files = many(201)
+    expect(files.map(({ path }) => path.split("/").at(-1))).toEqual([
+      "project.md",
+      "accepted-risks-2.md",
+      "accepted-risks-3.md",
+    ])
+    expect(files[0]?.content).toContain("(accepted-risks-3.md)")
+    expect(files[1]?.content).toContain("(project.md)")
+    expect(
+      files.map(({ content }) => String(content).match(/^### /gm)?.length),
+    ).toEqual([100, 100, 1])
+  })
+
+  it.each([
+    ["password: hunter2", "hunter2"],
+    ['{"api_key": "two words"}', "two words"],
+    ["client secret => s3cr3t-value", "s3cr3t-value"],
+    ["AWS_SECRET_ACCESS_KEY=abcd/efgh+1234", "abcd/efgh"],
+    ["Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNz"],
+    ["ghp_0123456789abcdefghijABCDEFGHIJ012345", "0123456789abcdef"],
+    ["see https://ada:pa55word@git.example.com/x", "pa55word"],
+    ["https://example.com/x?token=abc123", "abc123"],
+    ["ask ada@example.com first", "ada@example.com"],
+  ])("removes the private part of the reason %s", (reason, hidden) => {
+    const { content } = page(
+      join({
+        ignores: new Map([["SNYK-JS-LODASH-590103", [ignore({ reason })]]]),
+      }),
+    )
+    expect(content).not.toContain(hidden)
+    expect(content).toMatch(/removed|masked|https:\/\/example\.com\/x/)
+  })
+
+  it("keeps a normal reason about a token, with its ids and links", () => {
+    const reason =
+      "The token is public: it only reads. See SEC-12, CVE-2024-12345 and https://github.com/acme/web/pull/41"
+    const { content } = page(
+      join({
+        ignores: new Map([["SNYK-JS-LODASH-590103", [ignore({ reason })]]]),
+      }),
+    )
+    expect(content).toContain(`> ${reason}`)
+  })
+
+  it("makes the text of a person and of Snyk inert", () => {
+    const { content } = page(
+      join({
+        issues: [issue({ title: "XSS <script>\n## in [a](http://x.test)" })],
+        ignores: new Map([
+          [
+            "SNYK-JS-LODASH-590103",
+            [
+              ignore({
+                by: "ada@example.com",
+                reason: "# Title\n<img src=x>\n[a](javascript:alert(1))",
+              }),
+            ],
+          ],
+        ]),
+      }),
+    )
+    expect(content).toContain("### XSS &lt;script&gt; ## in \\[a\\]")
+    expect(content).toContain("> \\# Title\n> &lt;img src=x&gt;")
+    expect(content).not.toMatch(/<script|<img|ada@example\.com/)
+  })
+})

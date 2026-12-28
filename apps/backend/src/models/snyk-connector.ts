@@ -2,10 +2,7 @@ import { and, eq, sql } from "drizzle-orm"
 
 import type { Env } from "../config/env.js"
 import { withOrgDbContext } from "../db/client.js"
-import {
-  CONNECTION_TYPE_SNYK,
-  connections,
-} from "../db/schema/connections.js"
+import { CONNECTION_TYPE_SNYK, connections } from "../db/schema/connections.js"
 import type { SnykRegion } from "../domain/workspace-sources/providers/snyk.js"
 import {
   type SnykConnectionConfigStored,
@@ -131,10 +128,7 @@ export async function saveSnykConnection(input: {
  * saved a new token stays installed.
  */
 export async function markSnykConnectionRevoked(
-  connection: Pick<
-    SnykConnection,
-    "orgId" | "connectionId" | "apiTokenEnc"
-  >,
+  connection: Pick<SnykConnection, "orgId" | "connectionId" | "apiTokenEnc">,
 ): Promise<void> {
   await withOrgDbContext(connection.orgId, (db) =>
     db

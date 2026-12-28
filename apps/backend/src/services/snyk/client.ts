@@ -148,7 +148,9 @@ async function read<T>(
     if (check.ok || check.status === 403)
       throw new SnykForbiddenError(input.what)
   }
-  throw new Error(`The Snyk read of the ${input.what} failed (${response.status})`)
+  throw new Error(
+    `The Snyk read of the ${input.what} failed (${response.status})`,
+  )
 }
 
 const linkSchema = z.union([z.string(), z.object({ href: z.string() })])
@@ -271,26 +273,28 @@ const projectSchema = z
       })
       .nullish(),
   })
-  .transform(({ id, attributes, meta, relationships }): SnykProjectForMirror => {
-    const target = relationships?.target?.data?.attributes
-    return {
-      id: id.toLowerCase(),
-      name: attributes.name,
-      type: attributes.type,
-      origin: attributes.origin,
-      active: attributes.status !== "inactive",
-      createdAt: attributes.created,
-      targetName: target?.display_name ?? null,
-      targetUrl: target?.url ?? null,
-      targetFile: attributes.target_file || null,
-      targetReference: attributes.target_reference || null,
-      businessCriticality: attributes.business_criticality,
-      tags: attributes.tags.flatMap(({ key, value }) =>
-        key ? [value ? `${key}: ${value}` : key] : [],
-      ),
-      issueCounts: meta?.latest_issue_counts ?? null,
-    }
-  })
+  .transform(
+    ({ id, attributes, meta, relationships }): SnykProjectForMirror => {
+      const target = relationships?.target?.data?.attributes
+      return {
+        id: id.toLowerCase(),
+        name: attributes.name,
+        type: attributes.type,
+        origin: attributes.origin,
+        active: attributes.status !== "inactive",
+        createdAt: attributes.created,
+        targetName: target?.display_name ?? null,
+        targetUrl: target?.url ?? null,
+        targetFile: attributes.target_file || null,
+        targetReference: attributes.target_reference || null,
+        businessCriticality: attributes.business_criticality,
+        tags: attributes.tags.flatMap(({ key, value }) =>
+          key ? [value ? `${key}: ${value}` : key] : [],
+        ),
+        issueCounts: meta?.latest_issue_counts ?? null,
+      }
+    },
+  )
 
 const issueSchema = z.object({
   attributes: z.object({
@@ -344,17 +348,15 @@ const ignoreSchema = z
     expires: text,
     created: text,
   })
-  .transform(
-    (ignore): SnykIgnore => ({
-      type: ignore.reasonType,
-      reason: ignore.reason,
-      by: ignore.ignoredBy?.name ?? null,
-      createdAt: ignore.created,
-      expires: ignore.expires,
-      untilFixable: ignore.disregardIfFixable ?? false,
-      allPaths: true,
-    }),
-  )
+  .transform((ignore): SnykIgnore => ({
+    type: ignore.reasonType,
+    reason: ignore.reason,
+    by: ignore.ignoredBy?.name ?? null,
+    createdAt: ignore.created,
+    expires: ignore.expires,
+    untilFixable: ignore.disregardIfFixable ?? false,
+    allPaths: true,
+  }))
 
 const policySchema = z.object({
   attributes: z.object({
@@ -549,10 +551,7 @@ export async function getSnykProjectIgnores(
     ...options,
     path: `/v1/org/${encodeURIComponent(organizationId)}/project/${encodeURIComponent(projectId)}/ignores`,
     what: "ignores",
-    schema: z.record(
-      z.string(),
-      z.array(z.record(z.string(), ignoreSchema)),
-    ),
+    schema: z.record(z.string(), z.array(z.record(z.string(), ignoreSchema))),
   })
   if (answer === "not_found") throw new SnykForbiddenError("ignores")
   return new Map(

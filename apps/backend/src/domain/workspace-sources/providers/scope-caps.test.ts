@@ -18,6 +18,7 @@ import {
 import { PAGERDUTY_SOURCE_MAX_SERVICES } from "./pagerduty.js"
 import { PLAIN_SOURCE_MAX_ITEMS } from "./plain.js"
 import { SLACK_SOURCE_MAX_CHANNELS } from "./slack.js"
+import { SNYK_SOURCE_MAX_PROJECTS } from "./snyk.js"
 
 const ids = (count: number, make: (i: number) => string) =>
   Array.from({ length: count }, (_, i) => make(i))
@@ -53,6 +54,18 @@ const lists = [
     max: PLAIN_SOURCE_MAX_ITEMS,
     scope: (n: number) => ({ labels: ids(n, (i) => `lt_${i}`) }),
     message: `labels: Select at most ${PLAIN_SOURCE_MAX_ITEMS} labels`,
+  },
+  {
+    provider: "snyk",
+    max: SNYK_SOURCE_MAX_PROJECTS,
+    scope: (n: number) => ({
+      projects: ids(n, notionId).map((id) => ({
+        id,
+        organization: notionId(0),
+        name: id,
+      })),
+    }),
+    message: `projects: Select at most ${SNYK_SOURCE_MAX_PROJECTS} Snyk projects`,
   },
   {
     provider: "slack",

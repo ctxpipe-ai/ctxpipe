@@ -30,11 +30,11 @@ import {
   pagerdutyOauthCallbackRoutes,
 } from "./connectors-pagerduty.js"
 import { plainConnectorRoutes } from "./connectors-plain.js"
-import { snykConnectorRoutes } from "./connectors-snyk.js"
 import {
   slackConnectorRoutes,
   slackOAuthCallbackRoutes,
 } from "./connectors-slack.js"
+import { snykConnectorRoutes } from "./connectors-snyk.js"
 import { conversationRoutes } from "./conversations.js"
 import {
   githubInstallationReadRoutes,

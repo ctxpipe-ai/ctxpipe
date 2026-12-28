@@ -104,8 +104,7 @@ export const snykSourceAdapter: SourceAdapter<SnykSourceScope> = {
       read: async ({ id, organization: organizationId }) => {
         try {
           const project = (await projectsOf(organizationId)).get(id)
-          const organization =
-            project && (await organizationOf(organizationId))
+          const organization = project && (await organizationOf(organizationId))
           if (!project || !organization || organization === "not_found")
             return {
               missing:
