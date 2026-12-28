@@ -85,7 +85,7 @@ export function ProductLinks() {
         Book a demo
       </Link>
       <Link
-        href="https://www.ctxpipe.ai/early-access"
+        href="https://www.ctxpipe.ai/request-hosted-access"
         className="docs-cta-access"
       >
         Request hosted access
