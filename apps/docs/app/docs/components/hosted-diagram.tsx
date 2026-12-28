@@ -493,7 +493,7 @@ export function HostedDiagram({ children }: { children: ReactNode }) {
     <figure className="hosted-diagram not-prose">
       <div className="hosted-plate">
         <h3>What can reach your data, and what cannot</h3>
-        <div className="hosted-views" role="group" aria-label="Paths">
+        <fieldset className="hosted-views" aria-label="Paths">
           {views.map(({ name }, i) => (
             <button
               type="button"
@@ -504,7 +504,7 @@ export function HostedDiagram({ children }: { children: ReactNode }) {
               {name}
             </button>
           ))}
-        </div>
+        </fieldset>
         <div className="hosted-plot">
           <Wide view={view} />
           <Tall view={view} />
