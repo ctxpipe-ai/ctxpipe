@@ -186,6 +186,10 @@ export class TaskDefinitionsConstruct extends Construct {
         ...(props.githubAppSlug?.trim() && {
           GITHUB_APP_SLUG: props.githubAppSlug.trim(),
         }),
+        // Only the backend offers the install and checks the Forge app.
+        ...(props.jiraForgeInstallUrl?.trim() && {
+          JIRA_FORGE_INSTALL_URL: props.jiraForgeInstallUrl.trim(),
+        }),
         ...modelContainerConfig.environment,
         ...otelExportEnvironment(
           otelEndpoint,

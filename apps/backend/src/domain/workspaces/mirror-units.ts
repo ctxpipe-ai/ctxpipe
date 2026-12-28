@@ -5,14 +5,17 @@ import {
   findLinearIdentifiers,
   githubIssueOrPullDedupKey,
   issueDedupKey,
+  jiraIssueDedupKey,
   linearIdDedupKey,
   linearWorkspaceOfUrl,
   normalizeLinearIdentifier,
   parseConfluencePageUrl,
+  parseJiraIssueUrl,
   parseLinearEntityUrl,
   parseLinearIssueUrl,
   parseSlackPermalink,
   threadDedupKey,
+  withoutIssueLinks,
 } from "../codeIngestion/referenceResolver.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
 
@@ -43,7 +46,8 @@ const LINEAR_KINDS: Record<string, string> = {
  * `pagerduty/incidents/…`, `github/pulls/<owner>/<repo>/<file>.md`,
  * `github/issues/<owner>/<repo>/<number>.md`,
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
- * `plain/threads/labels/<id>/…`.
+ * `plain/threads/labels/<id>/…`, `jira/projects/<KEY>/project.md`,
+ * `jira/projects/<KEY>/issues/<ISSUE-KEY>.md`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -76,6 +80,10 @@ export function mirrorUnitKind(path: string): string | null {
       if (parts[1] !== "pipelines" || parts.length < 4) return null
       if (parts.length === 4 && file === "pipeline.md") return "Pipeline"
       return parts.length === 5 && parts[3] === "builds" ? "Build" : null
+    case "jira":
+      if (parts[1] !== "projects") return null
+      if (parts.length === 4 && file === "project.md") return "Project"
+      return parts.length === 5 && parts[3] === "issues" ? "Issue" : null
     case "plain":
       if (parts[1] === "help-centers" && parts.length === 4) return "Article"
       return parts[1] === "threads" &&
@@ -148,10 +156,14 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
   const linearWorkspace = linearWorkspaceOfUrl(url)
   if (linearWorkspace && sites.linearWorkspaces.has(linearWorkspace)) {
     const issue = parseLinearIssueUrl(url)
-    if (issue) keys.push(issueDedupKey(issue))
+    // The URL names Linear, so its key is not the key of a bare identifier,
+    // which a Jira issue can have too.
+    if (issue) keys.push(`${issueDedupKey(issue)}@${linearWorkspace}`)
     const entity = parseLinearEntityUrl(url)
     if (entity) keys.push(entity)
   }
+  const jira = parseJiraIssueUrl(url)
+  if (jira) keys.push(jiraIssueDedupKey(jira))
   const page = parseConfluencePageUrl(url)
   if (page && sites.confluenceHosts.has(page.host)) {
     keys.push(confluencePageDedupKey(page.pageId))
@@ -171,19 +183,29 @@ export function confluencePageIdOfPath(path: string): string | null {
   return /(?:^|\/)[^/]+--(\d+)(?:\.md|\/index\.md)$/.exec(path)?.[1] ?? null
 }
 
-/** The Linear issue identifier in a mirror file's front matter, or null. */
-function linearIdentifierOf(
+/**
+ * The identifier (`ENG-12`) of a Linear issue or a Jira issue in the front
+ * matter of its mirror file, or null. A text that names `ENG-12` does not
+ * tell the tracker, so both have the same key. A Jira key that does not have
+ * the form of a Linear identifier (`MY_TEAM-1`) links only by its URL.
+ */
+function issueIdentifierOf(
+  path: string,
   attributes: Record<string, unknown>,
 ): string | null {
-  return typeof attributes.identifier === "string"
-    ? normalizeLinearIdentifier(attributes.identifier)
+  const identifier =
+    mirrorUnitKind(path) === "Issue" && path.startsWith("jira/")
+      ? attributes.key
+      : attributes.identifier
+  return typeof identifier === "string"
+    ? normalizeLinearIdentifier(identifier)
     : null
 }
 
 /**
  * The keys under which other files can name one mirror unit: from its
  * `notion_id`, its `url` (the keys that `keysOfUrl` gives), its Linear
- * `identifier`, the `id` of a Linear file (CTX-1716), and the path of a
+ * `identifier` or its Jira issue `key`, the `id` of a Linear file (CTX-1716), and the path of a
  * Confluence page or a Slack thread. The knowledge plane gives its own
  * `keysOfUrl` (CTX-1400).
  */
@@ -206,7 +228,7 @@ export function mirrorUnitKeys(
   if (typeof attributes.url === "string") {
     keys.push(...keysOfUrl(attributes.url))
   }
-  const identifier = linearIdentifierOf(attributes)
+  const identifier = issueIdentifierOf(path, attributes)
   if (identifier) keys.push(issueDedupKey(identifier))
   const linearId = path.startsWith("linear/")
     ? linearIdDedupKey(attributes.id)
@@ -326,7 +348,7 @@ export function referenceLinks(input: {
       if (!list.includes(unit.path)) list.push(unit.path)
       byKey.set(key, list)
     }
-    const identifier = linearIdentifierOf(unit.attributes)
+    const identifier = issueIdentifierOf(unit.path, unit.attributes)
     if (identifier) teamKeys.add(identifier.split("-")[0] ?? "")
   }
   if (byKey.size === 0 && !input.workspaceUrl) return new Map()
@@ -362,14 +384,11 @@ export function referenceLinks(input: {
         if (blob) targets.add(blob)
       })
     }
-    // An identifier inside a Linear link (its text or its URL) is the
+    // An identifier inside a Linear or Jira link (its text or its URL) is the
     // link's, so the URL check decides it.
     const text = urls.reduce(
       (body, url) => body.replaceAll(url, " "),
-      unit.body.replace(
-        /\[[^\]]*\]\((https?:\/\/linear\.app\/[^)\s]*)\)/gi,
-        " ",
-      ),
+      withoutIssueLinks(unit.body),
     )
     guarded("Linear identifier", () => {
       for (const identifier of findLinearIdentifiers(text, [...teamKeys])) {

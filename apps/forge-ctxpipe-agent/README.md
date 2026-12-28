@@ -8,6 +8,10 @@ Atlassian Forge lets ctxpipe integrate with Confluence via [Forge Remote](https:
 
 **Manual / advanced:** edit the reference `manifest.yml` here (keep it aligned with the backend generator) and run `forge deploy` / `forge install` if you are not using the product flow.
 
+## Jira
+
+[`jira/`](jira) holds the reference `manifest.yml` of the **Jira** app. It is a separate Forge app with its own registration, because a person installs each product by itself and gives it only its own permissions (ADR-083). A test compares this file with the backend generator. CI does not deploy it: the hosted app is not registered yet. To deploy your own app, see the docs, **Self hosting → Jira**.
+
 ## Manifest
 
 - Triggers and scheduled work as defined in `manifest.yml`

@@ -227,6 +227,13 @@ export interface CtxPipeConnectorSecretsProps {
   readonly githubAppSlug?: string
   readonly atlassianClientId?: cdk.SecretValue
   readonly atlassianClientSecret?: cdk.SecretValue
+  /**
+   * The install URL of your own Jira Forge app (`JIRA_FORGE_INSTALL_URL`). The
+   * Jira setup opens it, and ctxpipe trusts the app in this URL. Not a secret:
+   * the backend gets it as a plain variable. Without it, the Jira setup
+   * registers and installs a Forge app for each connection.
+   */
+  readonly jiraForgeInstallUrl?: string
   readonly slackClientId?: cdk.SecretValue
   readonly slackClientSecret?: cdk.SecretValue
   readonly slackSigningSecret?: cdk.SecretValue

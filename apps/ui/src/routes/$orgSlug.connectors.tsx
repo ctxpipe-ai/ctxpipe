@@ -18,6 +18,8 @@ import {
   ConnectorSetupDialog,
   ConnectorsEmptyState,
   GithubConnectionCard,
+  JiraConnectionCard,
+  JiraSetupDialog,
   LinearConnectionCard,
   LinearSetupWizard,
   NotionConnectionCard,
@@ -81,6 +83,9 @@ export const Route = createFileRoute("/$orgSlug/connectors")({
     // account-link return path sets it.
     ...(typeof search.atlassianConnectionId === "string" && {
       atlassianConnectionId: search.atlassianConnectionId,
+    }),
+    ...(typeof search.jiraConnectionId === "string" && {
+      jiraConnectionId: search.jiraConnectionId,
     }),
   }),
   component: ConnectorsPage,
@@ -194,6 +199,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const github = setupOf("github")
   const slack = setupOf("slack")
   const forge = setupOf("forge")
+  const jira = setupOf("jira")
   const linear = setupOf("linear")
   const notion = setupOf("notion")
   const pagerduty = setupOf("pagerduty")
@@ -230,10 +236,11 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   // The Atlassian account link leaves the page; its return path names the
   // connection, so the wizard opens again on the next step.
   useEffect(() => {
-    if (!search.atlassianConnectionId) return
+    const connectionId = search.atlassianConnectionId ?? search.jiraConnectionId
+    if (!connectionId) return
     setSetup({
-      type: "forge",
-      connectionId: search.atlassianConnectionId,
+      type: search.atlassianConnectionId ? "forge" : "jira",
+      connectionId,
       isOpen: true,
     })
     void navigate({
@@ -245,10 +252,11 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         pendingAccountClaim: prev.pendingAccountClaim,
         notionConnectionId: prev.notionConnectionId,
         atlassianConnectionId: undefined,
+        jiraConnectionId: undefined,
       }),
       replace: true,
     })
-  }, [search.atlassianConnectionId, navigate, orgSlug])
+  }, [search.atlassianConnectionId, search.jiraConnectionId, navigate, orgSlug])
 
   useEffect(() => {
     if (search.error == null) return
@@ -335,6 +343,19 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                   orgSlug={orgSlug}
                   connectionId={row.id}
                   marked={marked}
+                />
+              )
+            }
+            if (row.type === "jira") {
+              return (
+                <JiraConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connection={row}
+                  marked={marked}
+                  onOpenSetup={() =>
+                    openSetup({ type: "jira", connectionId: row.id })
+                  }
                 />
               )
             }
@@ -458,6 +479,18 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         onOpenChange={(open) => {
           if (open) return
           closeSetup()
+          invalidateConnections()
+        }}
+      />
+
+      <JiraSetupDialog
+        key={jira?.connectionId ?? "jira-setup"}
+        orgSlug={orgSlug}
+        connectionId={jira?.connectionId}
+        isOpen={jira?.isOpen ?? false}
+        onOpenChange={(open) => {
+          if (open) return
+          clearSetup()
           invalidateConnections()
         }}
       />

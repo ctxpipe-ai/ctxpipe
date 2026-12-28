@@ -12,7 +12,9 @@ if (dry) {
 }
 
 const token = process.env.FORGE_API_TOKEN
-const site = process.env.CONFLUENCE_SITE
+const site = process.env.FORGE_SITE
+// The product name that `forge install -p` takes: Confluence or Jira.
+const product = process.env.FORGE_PRODUCT
 const email = process.env.FORGE_EMAIL?.trim()
 const name = process.env.FORGE_APP_NAME ?? "ctxpipe-forge"
 const existing = process.env.EXISTING_APP_ID?.trim()
@@ -26,9 +28,9 @@ if (phase !== "deploy" && phase !== "install") {
   process.stderr.write('Pass the phase "deploy" or "install"\n')
   process.exit(1)
 }
-if (!token || !site || !email) {
+if (!token || !site || !product || !email) {
   process.stderr.write(
-    "Missing FORGE_API_TOKEN, CONFLUENCE_SITE, or FORGE_EMAIL (Atlassian account email for the token)\n",
+    "Missing FORGE_API_TOKEN, FORGE_SITE, FORGE_PRODUCT, or FORGE_EMAIL (Atlassian account email for the token)\n",
   )
   process.exit(1)
 }
@@ -72,7 +74,7 @@ try {
       "-s",
       site,
       "-p",
-      "Confluence",
+      product,
       "--non-interactive",
       "--verbose",
     ]

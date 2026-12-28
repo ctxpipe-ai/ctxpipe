@@ -108,3 +108,22 @@ export const EmbeddedOauthConfigured = meta.story({
     )
   },
 })
+
+/**
+ * Register step of the Jira setup wizard: a Jira connection only links the
+ * account of the person, so the app needs one scope.
+ */
+export const EmbeddedForJira = meta.story({
+  name: "Embedded for Jira",
+  render: () => (
+    <OrgAtlassianOauthPanel
+      embedded
+      product="Jira"
+      orgSlug={orgSlug}
+      connectionId={connectionId}
+    />
+  ),
+  beforeEach: ({ msw }) => {
+    msw.use(...baseHandlers)
+  },
+})

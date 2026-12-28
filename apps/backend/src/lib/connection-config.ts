@@ -845,6 +845,43 @@ export type BuildkiteConnectionConfigStored = z.infer<
 >
 
 /**
+ * Stored in `connections.config` for `type === "jira"` (ADR-083). The row is
+ * `pending` until the install event of the Jira Forge app binds a site. Each
+ * secret is encrypted.
+ */
+export const jiraConnectionConfigStoredSchema = z.object({
+  status: z.enum(["pending", "installed", "revoked"]).default("pending"),
+  installedByUserId: z.string().nullish(),
+  /** When the user opened the install: Atlassian can still bind the row. */
+  installOpenedAt: z.string().nullish(),
+  cloudId: z.string().nullish(),
+  /** The API base URL of the site, from the signed invocation token. */
+  apiBaseUrl: z.string().nullish(),
+  installationId: z.string().nullish(),
+  /**
+   * When a new installation of the site bound another connection. The
+   * installation of this row is over, so no late call can bring it back.
+   */
+  replacedAt: z.string().nullish(),
+  /** The Forge app of this connection, as a full ARI. */
+  appId: z.string().nullish(),
+  appSystemTokenEnc: z.string().nullish(),
+  /** The Forge app that the worker registers for a self-hosted ctxpipe. */
+  siteHost: z.string().nullish(),
+  forgeApiTokenEnc: z.string().nullish(),
+  forgeOperatorEmail: z.string().nullish(),
+  provisionStatus: provisionStatusSchema.default("idle"),
+  provisionErrorCode: z.string().nullish(),
+  /** The Atlassian OAuth app that links the account of the installer. */
+  atlassianOAuthClientId: z.string().nullish(),
+  atlassianOAuthClientSecretEnc: z.string().nullish(),
+  sourceSync: sourceSyncStateSchema.optional(),
+})
+export type JiraConnectionConfigStored = z.infer<
+  typeof jiraConnectionConfigStoredSchema
+>
+
+/**
  * Stored in `connections.config` for `type === "plain"` (ADR-059). The
  * machine-user API key and the token of the webhook target that ctxpipe
  * created are encrypted.

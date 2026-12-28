@@ -47,3 +47,33 @@ export function resolveAtlassianConfluenceApiBaseUrl(installation: {
   }
   return `https://api.atlassian.com/ex/confluence/${installation.cloudId}`
 }
+
+/**
+ * The Jira site of a signed Forge token, or undefined for another product.
+ * `tenantApiBaseUrl` comes first: Atlassian replaces the value of `apiBaseUrl`
+ * with it on June 15, 2027.
+ * https://developer.atlassian.com/platform/forge/remote/essentials/
+ */
+export function jiraSiteFromFitPayload(
+  payload: JWTPayload,
+): { apiBaseUrl: string; cloudId: string } | undefined {
+  const app = payload.app
+  if (!app || typeof app !== "object" || Array.isArray(app)) return undefined
+  const { tenantApiBaseUrl, apiBaseUrl } = app as Record<string, unknown>
+  for (const raw of [tenantApiBaseUrl, apiBaseUrl]) {
+    if (typeof raw !== "string" || !URL.canParse(raw)) continue
+    const url = new URL(raw)
+    if (url.protocol !== "https:" || url.port || url.username || url.password)
+      continue
+    const path = url.pathname.replace(/\/+$/, "")
+    const match =
+      url.hostname === ATLASSIAN_PRODUCT_API_HOST
+        ? /^\/ex\/jira\/([\w-]+)$/.exec(path)
+        : /^[a-z0-9-]+\.atlassian\.net$/.test(url.hostname)
+          ? /^\/gateway\/api\/ex\/jira\/([\w-]+)$/.exec(path)
+          : null
+    if (match?.[1])
+      return { apiBaseUrl: `${url.origin}${path}`, cloudId: match[1] }
+  }
+  return undefined
+}

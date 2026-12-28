@@ -7,6 +7,7 @@ import {
   githubLegacyScopeSchema,
   githubSourceScope,
 } from "./providers/github.js"
+import { jiraSourceScope } from "./providers/jira.js"
 import { linearSourceScope } from "./providers/linear.js"
 import { notionSourceScope } from "./providers/notion.js"
 import { pagerdutySourceScope } from "./providers/pagerduty.js"
@@ -30,6 +31,7 @@ export const SOURCES_FILE_PATH = ".ctxpipe/sources.yaml"
 const PROVIDER_SCOPES = {
   github: githubSourceScope,
   confluence: confluenceSourceScope,
+  jira: jiraSourceScope,
   linear: linearSourceScope,
   notion: notionSourceScope,
   slack: slackSourceScope,

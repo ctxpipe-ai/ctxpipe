@@ -18,32 +18,42 @@ import {
 } from "../../../queries/atlassian-connector"
 import { AtlassianOauthAppSavedSection } from "../../AtlassianOauthAppSavedSection"
 
+/** The Atlassian product that the step sets up. */
+export type AtlassianProduct = "Confluence" | "Jira"
+
 /**
  * The account link leaves the page. The connectors page reads
- * `atlassianConnectionId` and opens the wizard again for this connection.
+ * `atlassianConnectionId` or `jiraConnectionId` and opens the wizard again for
+ * this connection.
  */
 function atlassianLinkReturnPath(
   href: string,
   atlassianConnectionId: string,
+  product: AtlassianProduct,
 ): string {
   const back = new URL(href)
-  back.searchParams.set("atlassianConnectionId", atlassianConnectionId)
+  back.searchParams.set(
+    product === "Jira" ? "jiraConnectionId" : "atlassianConnectionId",
+    atlassianConnectionId,
+  )
   return `${back.pathname}${back.search}`
 }
 
 type LinkAtlassianStepProps = {
   orgSlug: string
   atlassianConnectionId: string
+  product?: AtlassianProduct
 }
 
 /**
- * The Confluence setup step where the person signs in with the Atlassian
+ * The Confluence or Jira setup step where the person signs in with the Atlassian
  * account that installs the Forge app. The sign-in leaves the page; the
  * connectors page opens the wizard again after it.
  */
 export function LinkAtlassianStep({
   orgSlug,
   atlassianConnectionId,
+  product = "Confluence",
 }: LinkAtlassianStepProps) {
   const meta = useQuery({
     queryKey: atlassianConnectorKeys.orgAtlassianOauth(
@@ -56,7 +66,21 @@ export function LinkAtlassianStep({
   const useGlobalOauth = meta.data?.globalAtlassianOAuthConfigured === true
 
   const returnPath = () =>
-    atlassianLinkReturnPath(window.location.href, atlassianConnectionId)
+    atlassianLinkReturnPath(
+      window.location.href,
+      atlassianConnectionId,
+      product,
+    )
+
+  const openAuthorize = () => {
+    const u = new URL(
+      `/${orgSlug}/api/v1/org/atlassian-oauth/authorize`,
+      window.location.origin,
+    )
+    u.searchParams.set("connectionId", atlassianConnectionId)
+    u.searchParams.set("returnTo", returnPath())
+    window.location.assign(u.toString())
+  }
 
   return (
     <div className="space-y-related">
@@ -65,9 +89,9 @@ export function LinkAtlassianStep({
         title="Link Atlassian account"
         description={
           useGlobalOauth ? (
-            "Sign in with the Atlassian account that you will use to install the Forge app in Confluence."
+            `Sign in with the Atlassian account that you will use to install the Forge app in ${product}.`
           ) : meta.data?.oauthAppSaved ? (
-            "The 3LO app is configured for this connection. Change credentials if needed, then connect the Atlassian account you will use for Confluence/Forge."
+            `The 3LO app is configured for this connection. Change credentials if needed, then connect the Atlassian account you will use for ${product}/Forge.`
           ) : (
             <span className="text-amber-500/90">
               If you haven&apos;t saved your OAuth credentials yet, go back to{" "}
@@ -92,6 +116,9 @@ export function LinkAtlassianStep({
             className="rounded-md"
             isPending={meta.isPending}
             onPress={async () => {
+              // Better Auth asks for the scopes of Confluence. The route of
+              // ctxpipe asks for the identity only.
+              if (product === "Jira") return openAuthorize()
               await authClient.linkSocial({
                 provider: "atlassian",
                 callbackURL: returnPath(),
@@ -121,16 +148,7 @@ export function LinkAtlassianStep({
           <Button
             variant="primary"
             className="rounded-md"
-            onPress={() => {
-              const returnTo = returnPath()
-              const u = new URL(
-                `/${orgSlug}/api/v1/org/atlassian-oauth/authorize`,
-                window.location.origin,
-              )
-              u.searchParams.set("connectionId", atlassianConnectionId)
-              u.searchParams.set("returnTo", returnTo)
-              window.location.assign(u.toString())
-            }}
+            onPress={openAuthorize}
           >
             Link Atlassian account
           </Button>

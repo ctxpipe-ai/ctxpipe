@@ -94,4 +94,43 @@ describe("LinkAtlassianStep", () => {
         "/acme/connectors?pendingAccountClaim=x&atlassianConnectionId=con_forge1",
     })
   })
+
+  it("does not start the link of Better Auth for Jira, which asks for more scopes", async () => {
+    let linked = false
+    server.use(
+      http.get("*/acme/api/v1/org/atlassian-oauth", () =>
+        HttpResponse.json({
+          globalAtlassianOAuthConfigured: true,
+          oauthAppSaved: false,
+          atlassianOAuthClientId: null,
+        }),
+      ),
+      http.post("*/.auth/api/v1/auth/link-social", () => {
+        linked = true
+        return HttpResponse.json({ url: "", redirect: false })
+      }),
+    )
+    container = document.createElement("div")
+    document.body.append(container)
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <LinkAtlassianStep
+            orgSlug="acme"
+            atlassianConnectionId="con_jira1"
+            product="Jira"
+          />
+        </QueryClientProvider>,
+      ),
+    )
+    const button = await waitFor(() =>
+      [...(container?.querySelectorAll("button") ?? [])].find(
+        (element) => element.textContent === "Link Atlassian account",
+      ),
+    )
+    act(() => button.click())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+    expect(linked).toBe(false)
+  })
 })

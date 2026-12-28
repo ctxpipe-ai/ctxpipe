@@ -45,7 +45,7 @@ OpenAPI, MCP, contract tests, and package scripts, see
 | `apps/docs` | Fumadocs documentation site. |
 | `apps/codesearch` | Zoekt-backed clone and code search service. |
 | `apps/otel-collector` | OpenTelemetry Collector for local development (Compose `infra` profile only). A self-hosted deployment can export with `OTEL_EXPORTER_OTLP_*`. |
-| `apps/forge-ctxpipe-agent` | Reference Atlassian Forge app manifest for the Confluence connector. |
+| `apps/forge-ctxpipe-agent` | Reference Atlassian Forge app manifests for the Confluence and Jira connectors. |
 | `packages/aws-cdk` | AWS CDK construct for self-hosting ctxpipe on AWS. |
 | `packages/orgbench` | OrgBench, the benchmark of the context that coding agents get. |
 | `packages/cli` | The `ctxpipe` CLI: MCP setup (`npx ctxpipe init`) and local memory. |

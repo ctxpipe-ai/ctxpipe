@@ -26,9 +26,10 @@ import { isKnowledgePath } from "./parse-file.js"
  * links of the GitHub cross-references `#N`, `GH-N` and `owner/repo#N`
  * (CTX-1900). 18: the changed files of each pull request (`file_changes`),
  * for `file_history`. 19: the `LINKS_TO` links of the GitHub
- * cross-references in the label of a link.
+ * cross-references in the label of a link. 20: the keys and the `PART_OF`
+ * relation of a Jira issue (CTX-70).
  */
-export const KNOWLEDGE_PROJECTION_CODE_VERSION = 19
+export const KNOWLEDGE_PROJECTION_CODE_VERSION = 20
 
 /**
  * The projection version of the knowledge plane (ADR-067 decision 4): the

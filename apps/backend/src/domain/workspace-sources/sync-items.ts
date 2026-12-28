@@ -27,6 +27,8 @@ export type SourceItem = {
   key: string
   /** The path prefix of its files. */
   root: string
+  /** What the log says in place of a key that names a thing of the customer. */
+  logKey?: string
 }
 
 type SourceItemFiles = {
@@ -125,7 +127,7 @@ export async function syncSourceItems<I extends SourceItem>(input: {
       getLogger().warn("Source item capture failed", {
         step: `${provider}.sources.capture`,
         connectionId,
-        item: item.key,
+        item: item.logKey ?? item.key,
         error: formatUnknownError(error),
       })
     }

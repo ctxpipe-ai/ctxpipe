@@ -95,6 +95,7 @@ Each provider needs its own test account. They are `ready-for-human` placeholder
 | `NOTION_TEST` | Notion workspace with one page or database shared with the ctxpipe integration |
 | `SLACK_TEST` | Slack workspace, one channel, the ctxpipe app installable |
 | `CONFLUENCE_TEST` | Confluence site with one space and the Forge app installable |
+| `JIRA_TEST` | Jira Cloud site with one software project, a few issues, and the Jira Forge app installable by its admin |
 | `PAGERDUTY_TEST` | PagerDuty account with one service and one incident |
 
 ### Run state
@@ -123,7 +124,7 @@ Status of a flow:
 
 ### Human checkpoints
 
-OAuth installs and consent screens (GitHub App install, provider OAuth for Linear, Notion, Slack, Confluence, PagerDuty, and MCP OAuth client consent) are **human checkpoints**; the run does not automate them. At one, print the exact action and URL, then wait for the human to reply "done". A completed checkpoint counts toward `PASS` with the note `human`. With no human present the flow is `SKIP(needs-human)`; do not guess credentials.
+OAuth installs and consent screens (GitHub App install, provider OAuth for Linear, Notion, Slack, Confluence, Jira, PagerDuty, and MCP OAuth client consent) are **human checkpoints**; the run does not automate them. At one, print the exact action and URL, then wait for the human to reply "done". A completed checkpoint counts toward `PASS` with the note `human`. With no human present the flow is `SKIP(needs-human)`; do not guess credentials.
 
 ## Timing
 

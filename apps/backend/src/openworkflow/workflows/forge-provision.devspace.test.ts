@@ -91,6 +91,23 @@ describe("ensureCtxpipeForgeDeveloperSpaceId", () => {
     ).resolves.toBe("created-new")
   })
 
+  it.each([
+    ["an HTTP error", 403],
+    ["a GraphQL error", 200],
+  ])("gives %s without the login of the operator", async (_name, status) => {
+    const message = "operator@example.com cannot use forge-token-1"
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ errors: [{ message }] }, { status })),
+    )
+    await expect(
+      ensureCtxpipeForgeDeveloperSpaceId({
+        operatorEmail: "operator@example.com",
+        apiToken: "forge-token-1",
+      }),
+    ).rejects.toThrow("[email removed] cannot use [token removed]")
+  })
+
   it("returns existing id when listed space matches by name", async () => {
     vi.stubGlobal(
       "fetch",

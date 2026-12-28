@@ -184,7 +184,7 @@ endpoint, logs go to stdout.
 | Component | Useful signals |
 |---|---|
 | `backend` | auth failures, REST errors, MCP requests, knowledge store read failures, connector callbacks, `secret-scrubber.start-failed`, `secret-scrubber.stopped` |
-| `worker` | ingestion jobs, Confluence, Linear, PagerDuty, Buildkite, and Plain sync, Forge provisioning, background workflow failures, `knowledge_plane.model_settings`, `knowledge-projection.step.project-knowledge-plane.attempt_failed`, `secret-scrubber.stopped` |
+| `worker` | ingestion jobs, Confluence, Jira, Linear, PagerDuty, Buildkite, and Plain sync, Forge provisioning, background workflow failures, `knowledge_plane.model_settings`, `knowledge-projection.step.project-knowledge-plane.attempt_failed`, `secret-scrubber.stopped` |
 | `migrate` | `[migrate] done`, `knowledge_plane.backfill`, `knowledge_plane.backfill_failed` |
 | `codesearch` | clone failures, indexing failures, Zoekt errors |
 | `postgres` | connection limits, slow queries, disk pressure |
@@ -408,6 +408,14 @@ gives the cause of each.
 - Confirm Forge install URL or provisioning token.
 - Confirm the worker can run Forge provisioning and Confluence sync jobs.
 - See [Confluence & Atlassian](/docs/self-hosting/confluence-atlassian).
+
+### Jira setup stalls or content becomes stale
+
+- Confirm that Atlassian can reach the public origin of the deployment.
+- Confirm that the person who installed the app is the person whose Atlassian
+  account is linked, and is an admin of the Jira site.
+- When the card shows **Needs reconnect**, install the app again.
+- See [Jira](/docs/self-hosting/jira).
 
 ### Linear setup stalls or content becomes stale
 

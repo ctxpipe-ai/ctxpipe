@@ -29,7 +29,7 @@ export type DocumentTimes<T = string> = {
  * ctxpipe rewrites no file.
  *
  * `createdAt`:
- * - a connector mirror file: its `createdAt` (GitHub, Linear, Plain,
+ * - a connector mirror file: its `createdAt` (GitHub, Linear, Jira, Plain,
  *   PagerDuty, Buildkite, Confluence) or `createdTime` (Notion), or the `threadTs` of a
  *   Slack thread;
  * - a design record (front matter kind `Decision`, or an `ADR-<n>` file
@@ -38,7 +38,7 @@ export type DocumentTimes<T = string> = {
  *   the RFC, the PEP or the ADR.
  *
  * `updatedAt`, of a connector mirror file only: its `updatedAt` (GitHub,
- * Linear, Plain, PagerDuty, Confluence), `lastEditedTime` (Notion) or `finishedAt`
+ * Linear, Jira, Plain, PagerDuty, Confluence), `lastEditedTime` (Notion) or `finishedAt`
  * (Buildkite), or the `latest` ts of a Slack thread (its last reply). The
  * source of an authored file is the Workspace Git, so the last commit gives
  * its time (`withGitTimes`).

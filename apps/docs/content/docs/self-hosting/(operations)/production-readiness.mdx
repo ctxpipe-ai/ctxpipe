@@ -82,6 +82,7 @@ Register callback and webhook URLs against your public origin.
 | Integration | URL shape |
 |---|---|
 | Atlassian OAuth | `{AUTH_BASE_URL}/api/v1/integrations/atlassian/callback` |
+| Atlassian Forge app, Confluence and Jira (Atlassian calls it) | `{AUTH_BASE_URL}/api/v1/webhook/atlassian/forge` and `{AUTH_BASE_URL}/api/v1/webhook/atlassian/forge/token-refresh` |
 | Linear OAuth | `{AUTH_BASE_URL}/api/v1/integrations/linear/callback` |
 | Linear webhook | `{AUTH_BASE_URL}/api/v1/webhook/linear` |
 | GitHub App webhook | `{AUTH_BASE_URL}/api/v1/webhook/github/<connectionId>` |
@@ -182,6 +183,9 @@ Before inviting users:
 - Confirm GitHub webhook delivery reaches the public backend origin.
 - If you use Confluence, set up Atlassian OAuth and Forge install or
   provisioning.
+- If you use Jira, set up Atlassian OAuth and the Jira Forge app. Confirm that the
+  backend and the worker can reach `api.atlassian.com` and
+  `api.media.atlassian.com`.
 - If you use Slack, set all three Slack app secrets. Verify the OAuth callback
   and the Events Request URL. When you need multi-workspace distribution, test
   the installation in a non-development workspace.
@@ -216,6 +220,7 @@ Before inviting users:
   <Card title="Operations" href="/docs/self-hosting/operations" description="Logs, health, backups, and recovery." />
   <Card title="GitHub" href="/docs/self-hosting/github" description="Deployment-owned App registration, permissions, and webhooks." />
   <Card title="Confluence & Atlassian" href="/docs/self-hosting/confluence-atlassian" description="Atlassian callbacks, Forge, and sync." />
+  <Card title="Jira" href="/docs/self-hosting/jira" description="The Jira Forge app, its permissions, and end-to-end verification." />
   <Card title="Slack" href="/docs/self-hosting/slack" description="Slack app scopes, app_mention Events, deployment secrets, and troubleshooting." />
   <Card title="Linear" href="/docs/self-hosting/linear" description="Linear OAuth, signed webhooks, and end-to-end verification." />
   <Card title="Notion" href="/docs/self-hosting/notion" description="Notion OAuth, webhook signing, and end-to-end verification." />

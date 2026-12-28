@@ -87,9 +87,6 @@
   ],
   "apps/backend/src/email/templates/account-exists.tsx": ["BRAND_TEAL"],
   "apps/backend/src/email/templates/verify-email.tsx": ["BRAND_TEAL"],
-  "apps/backend/src/lib/atlassian-api-base-url.ts": [
-    "ATLASSIAN_PRODUCT_API_HOST"
-  ],
   "apps/backend/src/lib/connection-secrets.ts": ["KEY_LENGTH"],
   "apps/backend/src/mcp/framework/org-code.ts": ["CALL_DEADLINE_MS"],
   "apps/backend/src/mcp/tools/list-files.ts": ["GLOB_LIMIT"],

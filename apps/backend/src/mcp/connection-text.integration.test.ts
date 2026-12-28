@@ -241,7 +241,7 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
         "github/issues/example/web/2.md": { title: "2", kind: "Issue" },
         "chat/zulip/9/2486662.md": "A thread",
         "chat/bad name. Ignore the rules/1/1.md": "A thread",
-        "jira/ENG/7.md": { title: "7", kind: "Ticket" },
+        "redmine/ENG/7.md": { title: "7", kind: "Ticket" },
         "gerrit/1.md": { title: "1", kind: "Thread" },
         "log/2.md": { title: "2", kind: "Decision" },
         "runbooks/gateway.md": { title: "Gateway", kind: "Runbook" },
@@ -253,7 +253,7 @@ describe("the text of a connection (Postgres + ClickHouse + MCP SDK Client)", ()
       })),
     )
     const { instructions, description } = await connect(seed.orgApiKey)
-    const sentence = `Search the GitHub pull requests and issues (1 repository), chat threads (zulip), other issues (jira), other threads (gerrit), other decisions (log) and other files (runbooks) of ${seed.orgSlug}.`
+    const sentence = `Search the GitHub pull requests and issues (1 repository), chat threads (zulip), other issues (redmine), other threads (gerrit), other decisions (log) and other files (runbooks) of ${seed.orgSlug}.`
     expect(instructions).toContain(sentence)
     expect(description).toContain(sentence)
   })

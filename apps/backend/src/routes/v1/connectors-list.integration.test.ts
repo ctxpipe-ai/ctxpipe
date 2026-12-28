@@ -270,6 +270,33 @@ const seeds: {
     status: "needs_reconnect",
   },
   {
+    name: "jira_installed",
+    type: "jira",
+    config: {
+      status: "installed",
+      cloudId: "cloud-3",
+      siteHost: "example.atlassian.net",
+      appSystemTokenEnc: SECRET,
+    },
+    status: "connected",
+  },
+  {
+    name: "jira_pending",
+    type: "jira",
+    config: { status: "pending", installOpenedAt: "2026-10-01T00:00:00Z" },
+    status: "setup_pending",
+  },
+  {
+    name: "jira_revoked",
+    type: "jira",
+    config: {
+      status: "revoked",
+      cloudId: "cloud-4",
+      appSystemTokenEnc: SECRET,
+    },
+    status: "needs_reconnect",
+  },
+  {
     name: "buildkite_installed",
     type: "buildkite",
     config: {

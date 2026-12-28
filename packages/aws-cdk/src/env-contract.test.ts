@@ -66,6 +66,8 @@ function taskEnvironments(
       githubAppSlug: "example-ctxpipe",
       atlassianClientId: secret("atlassian-client-id"),
       atlassianClientSecret: secret("atlassian-client-secret"),
+      jiraForgeInstallUrl:
+        "https://developer.atlassian.com/console/install/6e1f0b52-0000-4000-8000-00000000000a",
       slackClientId: secret("slack-client-id"),
       slackClientSecret: secret("slack-client-secret"),
       slackSigningSecret: secret("slack-signing-secret"),

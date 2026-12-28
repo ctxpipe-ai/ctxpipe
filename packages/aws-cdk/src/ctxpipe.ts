@@ -240,6 +240,7 @@ export class CtxPipe extends Construct {
         sizeProfile,
         otel: props.otel,
         githubAppSlug: props.connectorSecrets?.githubAppSlug,
+        jiraForgeInstallUrl: props.connectorSecrets?.jiraForgeInstallUrl,
         knowledgeStore: knowledgeStore.resources,
       },
     )

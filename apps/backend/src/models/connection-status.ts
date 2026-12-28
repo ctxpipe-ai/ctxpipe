@@ -3,6 +3,7 @@ import {
   buildkiteConnectionConfigStoredSchema,
   forgeConnectionConfigSchema,
   githubConnectionConfigStoredSchema,
+  jiraConnectionConfigStoredSchema,
   linearConnectionConfigStoredSchema,
   notionConnectionConfigSchema,
   pagerdutyConnectionConfigStoredSchema,
@@ -167,6 +168,11 @@ export function storedConnectionStatus(
     case "buildkite": {
       // A row exists only after the token is saved.
       const parsed = buildkiteConnectionConfigStoredSchema.safeParse(config)
+      if (!parsed.success) return "setup_pending"
+      return statusFrom(parsed.data.status, parsed.data.status === "installed")
+    }
+    case "jira": {
+      const parsed = jiraConnectionConfigStoredSchema.safeParse(config)
       if (!parsed.success) return "setup_pending"
       return statusFrom(parsed.data.status, parsed.data.status === "installed")
     }

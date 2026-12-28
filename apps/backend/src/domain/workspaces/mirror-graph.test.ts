@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest"
 import { buildkitePipelineFiles } from "../../services/buildkite/converter.js"
 import { toConfluenceMarkdownFile } from "../../services/confluence/converter.js"
 import {
+  jiraIssueFile,
+  jiraProjectFile,
+} from "../../services/jira/converter.js"
+import {
   type LinearIssueForMirror,
   renderLinearEntity,
   renderLinearIssue,
@@ -17,6 +21,8 @@ import {
   toSlackChannelIndexFile,
   toSlackThreadMarkdownFile,
 } from "../../services/slack/converter.js"
+import { shopIssue } from "../../test/github-issue.js"
+import { jiraIssue } from "../../test/jira-issue.js"
 import { claimsUpgradeRemainder } from "./hydrate-write-jobs.js"
 import {
   hydrateKnowledgeTree,
@@ -483,6 +489,93 @@ describe("Buildkite mirror units", () => {
     expect(unit(pipeline.path).kind).toBe("Pipeline")
     expect(unit(build.path).kind).toBe("Build")
     expect(edges).toContainEqual({ from: build.path, to: pipeline.path })
+  })
+})
+
+describe("Jira mirror units", () => {
+  const render = (key: string, fields: Record<string, unknown> = {}) =>
+    jiraIssueFile({
+      siteUrl: "https://acme.atlassian.net",
+      issue: jiraIssue({ parent: null, issuelinks: [], ...fields }, { key }),
+      fields: { sprintId: null, names: new Map() },
+      customFields: [],
+      copied: new Set(),
+    })
+  const project = jiraProjectFile("https://acme.atlassian.net", {
+    id: "10000",
+    key: "ENG",
+    name: "Engineering",
+  })
+  const epic = render("ENG-1")
+  const issue = render("ENG-12", { parent: { key: "ENG-1" } })
+  const pull = (body: string) => shopIssue({ title: "A change", body })
+
+  it("gives the project and its issues kinds, and links an issue to its epic", () => {
+    const { unit, edges } = hydrate([project, epic, issue])
+    expect(unit(project.path).kind).toBe("Project")
+    expect(unit(issue.path).kind).toBe("Issue")
+    expect(edges).toContainEqual({ from: issue.path, to: epic.path })
+  })
+
+  it.each([
+    ["its key", "Fixes ENG-12"],
+    ["its URL", "Fixes https://acme.atlassian.net/browse/ENG-12"],
+    [
+      "a board URL",
+      "See https://acme.atlassian.net/jira/software/projects/ENG/boards/1?selectedIssue=ENG-12",
+    ],
+  ])("links a GitHub text that names an issue by %s", (_name, body) => {
+    const from = pull(body)
+    expect(hydrate([from, issue]).edges).toContainEqual({
+      from: from.path,
+      to: issue.path,
+    })
+  })
+
+  it.each([
+    ["a project that the Workspace does not mirror", "Fixes OPS-12"],
+    ["a standard, not an issue", "Uses UTF-8 and SHA-256"],
+    [
+      "the issue of another site",
+      "See [ENG-12](https://other.atlassian.net/browse/ENG-12)",
+    ],
+  ])("makes no link for %s", (_name, body) => {
+    const from = pull(body)
+    expect(
+      hydrate([from, issue]).edges.filter((edge) => edge.from === from.path),
+    ).toEqual([])
+  })
+})
+
+describe("Linear and Jira issues with one key", () => {
+  const linear = (identifier: string) => ({
+    path: `linear/issues/a--${identifier.toLowerCase()}.md`,
+    content: `---\nidentifier: ${identifier}\ntitle: A\nurl: https://linear.app/acme/issue/${identifier}/a\n---\n\nText\n`,
+  })
+  const jira = jiraIssueFile({
+    siteUrl: "https://acme.atlassian.net",
+    issue: jiraIssue({ parent: null, issuelinks: [] }, { key: "ENG-12" }),
+    fields: { sprintId: null, names: new Map() },
+    customFields: [],
+    copied: new Set(),
+  })
+  const targets = (body: string, ...files: (typeof jira)[]) => {
+    const from = shopIssue({ title: "A change", body })
+    return hydrate([from, ...files])
+      .edges.filter((edge) => edge.from === from.path)
+      .map((edge) => edge.to)
+      .sort()
+  }
+
+  it("a URL links to its own tracker only, and a key alone to both", () => {
+    const own = linear("ENG-12")
+    const url = "https://linear.app/acme/issue/ENG-12/a"
+    expect(targets(`See ${url}`, own, jira)).toEqual([own.path])
+    expect(targets("See ENG-12", own, jira)).toEqual(
+      [jira.path, own.path].sort(),
+    )
+    // The Workspace mirrors the Linear workspace, but not this issue.
+    expect(targets(`See ${url}`, linear("OPS-1"), jira)).toEqual([])
   })
 })
 

@@ -6,9 +6,9 @@ disable-model-invocation: true
 
 # preview-env connectors
 
-`/{orgSlug}/connectors`. Types: GitHub, Buildkite, Confluence, Notion, Linear, Slack, Plain, PagerDuty. **Add connection** opens the connector catalog: one row for each connector, with its state for the org and one action (**Connect**, **Add another**, or **Ask for it**). The cards on the page show each connection. Content connectors fetch provider content and hand it to a typed mirror job that commits it into a Workspace repository (`linear/`, `notion/`, `slack/`, `confluence/`, `pagerduty/`, `github/`); scope is a `<connector>/config.yaml` reviewed in a pull request. [Harness](../harness.md) is `PASS`. Flow format: [run-setup](../run-setup.md#flow-format).
+`/{orgSlug}/connectors`. Types: GitHub, Buildkite, Confluence, Jira, Notion, Linear, Slack, Plain, PagerDuty. **Add connection** opens the connector catalog: one row for each connector, with its state for the org and one action (**Connect**, **Add another**, or **Ask for it**). The cards on the page show each connection. Content connectors fetch provider content and hand it to a typed mirror job that commits it into a Workspace repository (`linear/`, `notion/`, `slack/`, `confluence/`, `pagerduty/`, `github/`); scope is a `<connector>/config.yaml` reviewed in a pull request. [Harness](../harness.md) is `PASS`. Flow format: [run-setup](../run-setup.md#flow-format).
 
-Provider flows (CON-3 to CON-7) depend on the `ready-for-human` test workspaces in [run-setup](../run-setup.md#connector-test-workspaces): each is `SKIP(needs-human)` until the user supplies them and a human is at the OAuth consent screen. A flow that completes OAuth also needs flag `live-oauth` and this origin's OAuth and webhook URLs registered with that provider (hosted previews: *uncertain*; ask before assuming).
+Provider flows (CON-3 to CON-7, and CON-9) depend on the `ready-for-human` test workspaces in [run-setup](../run-setup.md#connector-test-workspaces): each is `SKIP(needs-human)` until the user supplies them and a human is at the OAuth consent screen. A flow that completes OAuth also needs flag `live-oauth` and this origin's OAuth and webhook URLs registered with that provider (hosted previews: *uncertain*; ask before assuming).
 
 Health chips on a closed card: **Connected** · **Not yet connected** · **Couldn't load** · **Sync failed** · **Config PR failed** · **Checking**. **Connected** means Postgres plus UI health and a finished initial mirror, not Slack capture or a merged config PR by itself.
 
@@ -19,7 +19,7 @@ Health chips on a closed card: **Connected** · **Not yet connected** · **Could
 2. Select each view in the left pane: **All**, **Connected**, each group, and **Coming soon**. Type a connector name in the search field. Do not select **Connect**.
 3. Close the catalog. Expand each card on the page once; do not click Remove.
 
-**Expect (UI)** the catalog fits the screen. **All** lists 12 rows: 8 connectors with **Connect** or **Add another**, and 4 planned connectors with **Coming soon** and **Ask for it**. GitHub is the first row, with **Connected** and **Add another**. Each view shows its count. A search finds a connector in any group. The catalog shows no connection cards and no Workspace detail. On the page, each expanded card shows its Workspaces, scope, and sync destination (or a connect or setup action). With no connector, the empty state shows.
+**Expect (UI)** the catalog fits the screen. **All** lists 13 rows: 9 connectors with **Connect** or **Add another**, and 4 planned connectors with **Coming soon** and **Ask for it**. GitHub is the first row, with **Connected** and **Add another**. Each view shows its count. A search finds a connector in any group. The catalog shows no connection cards and no Workspace detail. On the page, each expanded card shows its Workspaces, scope, and sync destination (or a connect or setup action). With no connector, the empty state shows.
 **Expect (backend)** `GET` of the org connections returns the GitHub `connections` row (`con_*`).
 **Budget** 3 s / 10 s, navigation to cards visible.
 **Evidence** `CON-1-1.png`; trace of the connections request.
@@ -27,7 +27,7 @@ Health chips on a closed card: **Connected** · **Not yet connected** · **Could
 ### CON-2 First screen of each wizard
 **Requires** CON-1.
 **Steps**
-1. For Slack, Linear, Notion, Confluence, and PagerDuty, select **Add connection**, then **Connect** on the provider row. Go to the **first** screen of the setup only; close the dialog.
+1. For Slack, Linear, Notion, Confluence, Jira, and PagerDuty, select **Add connection**, then **Connect** on the provider row. Go to the **first** screen of the setup only; close the dialog.
 
 **Expect (UI)** the catalog closes before the setup opens, so the setup is the only dialog; each first screen renders (hosted: no self-host credential steps; `local` self-host: the register-OAuth-app step); closing leaves no half-created card.
 **Expect (backend)** no `connections` row is created.
@@ -87,6 +87,18 @@ Same shape as CON-3. **Requires** `PAGERDUTY_TEST` with a service and an inciden
 **Expect (backend)** link triggers the backfill (up to 200 most recently updated merged PRs); each merged PR produces **one** mirror job per linking Workspace (idempotency key includes the Workspace id), so both repos get the file for step 3; after unlink only Workspace 1 gets step 4's file; files already mirrored into Workspace 2 stay in git; no `ctxpipe-context` repository is read or written.
 **Budget** 2 min / 5 min, merge (or link) to the commit in each workspace repository.
 **Evidence** `CON-8-1.png`; `gh api` commits for both repos; run ids and traces for each job.
+
+### CON-9 Jira: connect through Forge install, source PR, sync (`needs-human`, `gated-live-oauth`)
+**Requires** `JIRA_TEST`; ONB-3; ONB-4.
+**Steps**
+1. Select **Add connection**, then **Connect** on the **Jira** row; link the Atlassian account (OAuth), install the Jira app in the site (human, a Jira admin with the linked account), select Workspace 1 and one project.
+2. Wait for the pull request that adds `sources/jira/<name>.md`; human (or `gh`, with `merge-pr`) merges it.
+3. Human checkpoint: the human adds a comment to an issue of the project in Jira. The run writes nothing in Jira.
+
+**Expect (UI)** the dialog continues by itself after the install; the card is **Connected** and shows the host of the site.
+**Expect (backend)** `connections` row type `jira`; a `workspace-sources-sync` run; files under `jira/projects/<KEY>/`; the comment is in the issue file after the event.
+**Budget** 5 min / 15 min, merge to files in git.
+**Evidence** `CON-9-1.png`; PR URL; commit; run ids.
 
 ## Status
 

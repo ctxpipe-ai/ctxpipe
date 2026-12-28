@@ -353,6 +353,8 @@ export interface TaskDefinitionsConstructProps {
   readonly otel?: CtxPipeOtelProps
   /** `GITHUB_APP_SLUG` of the backend: the operator's GitHub App. */
   readonly githubAppSlug?: string
+  /** `JIRA_FORGE_INSTALL_URL` of the backend: the operator's Jira Forge app. */
+  readonly jiraForgeInstallUrl?: string
   readonly knowledgeStore: KnowledgeStoreResources
 }
 

@@ -2,6 +2,7 @@ import {
   IconBrandFigma,
   IconBrandGithub,
   IconBrandGoogleDrive,
+  IconBrandJira,
   IconBrandNotion,
   IconBrandSlack,
   IconComponents,
@@ -15,6 +16,7 @@ import { PagerdutyMark } from "../components/PagerdutyMark"
 import { PlainMark } from "../components/PlainMark"
 import { ZendeskMark } from "../components/ZendeskMark"
 import { registerAtlassianInstallIntent } from "../queries/atlassian-connector"
+import { openJiraSetup } from "../queries/jira-connector"
 import {
   createLinearDraft,
   fetchLinearOauthApp,
@@ -189,6 +191,18 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
       if (oauth.globalLinearOauthConfigured) return {}
       const draft = await createLinearDraft(orgSlug)
       return { connectionId: draft.connectionId }
+    },
+  },
+  {
+    id: "jira",
+    name: "Jira",
+    description: "Sync issues and comments from selected Jira projects.",
+    group: "work",
+    Mark: IconBrandJira,
+    availability: "available",
+    start: async ({ orgSlug }) => {
+      const setup = await openJiraSetup(orgSlug)
+      return { connectionId: setup.id }
     },
   },
   {

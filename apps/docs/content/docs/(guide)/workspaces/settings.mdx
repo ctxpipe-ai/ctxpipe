@@ -205,6 +205,7 @@ source also has `connection`. An unknown key makes the file **Not valid**.
 | Linear | `sources/linear/<name>.md` | `teams` (team keys), `projects` (project ids), optional `customerRequests` (`exclude` or `limited`). At least one team or project. |
 | Notion | `sources/notion/<name>.md` | `pages` and `databases`, each a list of `id` and `title`. At least one of them. |
 | Confluence | `sources/confluence/<name>.md` | `spaces`: a list of `key` and `pages` (`all` or a list of page ids) |
+| Jira | `sources/jira/<name>.md` | `projects`: a list of project keys, and optional `customFields`: a list of custom field ids, for example `customfield_10031` |
 | Slack | `sources/slack/<name>.md` | `channels`: a list of channel ids |
 | PagerDuty | `sources/pagerduty/<name>.md` | `services`: a list of service ids |
 | Buildkite | `sources/buildkite/<name>.md` | `pipelines`: a list of pipeline slugs |

@@ -4,12 +4,32 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
-import { saveRegisteredForgeAppId } from "./forge-provision.js"
+import {
+  saveRegisteredForgeAppId,
+  withoutForgeSecrets,
+} from "./forge-provision.js"
 
 let workdir: string | undefined
 
 afterEach(() => {
   if (workdir) rmSync(workdir, { recursive: true, force: true })
+})
+
+describe("withoutForgeSecrets", () => {
+  it("removes the site, the email address and the token of a failed command", () => {
+    expect(
+      withoutForgeSecrets(
+        "Command failed: forge install -s example.atlassian.net -p Jira\nkim@example.com cannot use token-1 on https://example.atlassian.net",
+        {
+          operatorEmail: "kim@example.com",
+          apiToken: "token-1",
+          site: "example.atlassian.net",
+        },
+      ),
+    ).toBe(
+      "Command failed: forge install -s [site removed] -p Jira\n[email removed] cannot use [token removed] on https://[site removed]",
+    )
+  })
 })
 
 describe("saveRegisteredForgeAppId", () => {
@@ -18,6 +38,7 @@ describe("saveRegisteredForgeAppId", () => {
     writeFileSync(join(workdir, "manifest.yml"), "app:\n  id: ''\n")
     await expect(
       saveRegisteredForgeAppId({
+        product: "confluence",
         orgId: "org_test",
         connectionId: "con_test",
         workdir,

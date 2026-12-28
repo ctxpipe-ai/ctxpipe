@@ -447,3 +447,17 @@ describe("the GitHub App slug of the backend", () => {
     )
   })
 })
+
+describe("the Jira Forge install URL of the backend", () => {
+  it("is a plain variable from connectorSecrets.jiraForgeInstallUrl, and is absent without it", () => {
+    const jiraForgeInstallUrl =
+      "https://developer.atlassian.com/console/install/6e1f0b52-0000-4000-8000-00000000000a"
+    expect(
+      backendEnvironment(synthCtxPipe({ jiraForgeInstallUrl }))
+        .JIRA_FORGE_INSTALL_URL,
+    ).toBe(jiraForgeInstallUrl)
+    expect(backendEnvironment(synthCtxPipe())).not.toHaveProperty(
+      "JIRA_FORGE_INSTALL_URL",
+    )
+  })
+})

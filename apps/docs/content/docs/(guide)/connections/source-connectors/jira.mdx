@@ -1,0 +1,250 @@
+---
+title: Jira connector
+description: Mirror the issues of selected Jira Cloud projects into a Workspace, through the ctxpipe Forge app.
+---
+
+The **Jira connector** writes the issues of the Jira projects that you select
+into a [Workspace](/docs/workspaces) repository, as Markdown files. Agents can
+then read why a change was made, and what the team decided in the comments.
+When a pull request or a commit names an issue key, for example `ENG-42`, the
+knowledge graph links it to the issue.
+
+ctxpipe only reads from Jira. The Forge app has no permission to change
+anything. The connector works with Jira Cloud. Jira Data Center is not
+supported.
+
+## What is mirrored
+
+| ctxpipe reads | ctxpipe leaves out |
+| --- | --- |
+| Project: key, name, and the name of the lead | Projects that you do not select, and service projects of Jira Service Management |
+| Issue: summary, description, type, status, resolution, priority, labels, components, fix versions, sprints, parent, linked issues (by key), and dates | Each issue with a security level, and each issue that is restricted to a role in a team-managed project |
+| The names of the reporter and the assignee | Email addresses, watchers, votes, and worklogs |
+| Comments that each person with access to the issue can see, in order | Comments that are limited to a role or a group, and internal notes |
+| Attachments | Attachments over the [size limits](#limits), and images from other sites. The issue file names them. |
+| The custom fields that you select | Each other custom field |
+
+ctxpipe replaces an email address in an issue or a comment with
+`[email removed]`. Other personal data in the text can remain.
+
+<Callout type="warn" title="Each reader of the repository can read the issues">
+  The app reads each project that it can access, not only the projects that you
+  can see in Jira. Git also keeps every version of a file. Select only projects
+  that each reader of the Workspace repository may read. When an issue gets a
+  security level or a restriction later, ctxpipe deletes its file, but the git history keeps the
+  earlier versions.
+  See [who can read mirrored content](/docs/connections#who-can-read-mirrored-content).
+</Callout>
+
+## Before you start
+
+You need:
+
+- the owner or admin role in your ctxpipe organization;
+- an Atlassian account that is an admin of the Jira site. The same person links
+  the account and installs the app, and must still have the owner or admin role
+  in ctxpipe at that time;
+- a [Workspace](/docs/workspaces) whose repository the ctxpipe GitHub App can
+  write to, with format 2 or higher. See
+  [Upgrades](/docs/workspaces/settings#upgrades).
+
+On your own deployment, the operator reads
+[Self-host Jira](/docs/self-hosting/jira) first.
+
+## Connect Jira
+
+<Steps>
+  <Step>
+    ### Start from Connectors
+
+    Open **Connectors**, choose **Add connection**, then **Connect** on the
+    **Jira** row.
+  </Step>
+
+  <Step>
+    ### Link your Atlassian account
+
+    Link the Atlassian account that will install the app. ctxpipe uses the link
+    to find your setup when Atlassian confirms the install. If your account is
+    already linked, for example for Confluence, ctxpipe skips this step.
+  </Step>
+
+  <Step>
+    ### Install the Jira app
+
+    Choose **Install Jira app**. In the Atlassian window, sign in with the
+    linked account and select your Jira site. The dialog continues when
+    Atlassian confirms the install.
+
+    When another person installs the app, ctxpipe cannot match the install to
+    your setup, and the dialog keeps waiting.
+  </Step>
+
+  <Step>
+    ### Add to Workspaces
+
+    Select the Workspaces, then select the projects. To add custom fields to the
+    issue files, open **Custom fields (optional)**. Choose **Add to
+    Workspaces**, then merge the pull request that adds
+    `sources/jira/<name>.md`. See
+    [Add a tool to a Workspace](/docs/connections#add-a-tool-to-a-workspace).
+  </Step>
+</Steps>
+
+Jira and Confluence use two different apps and two connections, also on the same
+Atlassian site.
+
+## Source file
+
+`projects` holds project keys. `customFields` is optional and holds the ids of
+custom fields:
+
+```markdown
+---
+provider: jira
+connection: con_example
+projects: [ENG, OPS]
+customFields: [customfield_10031]
+---
+```
+
+## Files in the repository
+
+```text
+jira/projects/<KEY>/project.md
+jira/projects/<KEY>/issues/<ISSUE-KEY>.md
+jira/projects/<KEY>/issues/<ISSUE-KEY>/assets/<attachment-id>--<file-name>
+```
+
+The source owns these folders. Do not edit the files. When someone moves an
+issue to another project, ctxpipe deletes the old file. When the new project is
+also in the source, ctxpipe writes the new file.
+
+## Links from pull requests
+
+The graph links a pull request, a commit, or a document to an issue when its
+text has one of these:
+
+- the URL of the issue, for example `https://example.atlassian.net/browse/ENG-42`;
+- the issue key alone, when the Workspace mirrors the project. A key must have
+  at most 10 characters before the hyphen, and no underscore. For a longer key,
+  use the URL.
+
+When a Linear team and a Jira project in one Workspace have the same key, a key
+alone links to both issues.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| Projects in one source | 50 |
+| Custom fields in one source | 20 |
+| Issues in one project | 64 MiB of issue text, the newest issues first. `project.md` names the oldest issue that ctxpipe keeps. |
+| One attachment | 25 MiB |
+| The attachments of one issue | 100 files, and 100 MiB in total |
+| New attachments in one sync | 250 files, and 64 MiB in total. A later sync copies more. |
+
+Atlassian limits how much one app can read in an hour. The first sync of large
+projects can wait for the next hour, and then continues.
+
+## One Jira site, one connection
+
+A Jira site belongs to one ctxpipe connection. If you install the app again for
+a new setup, for example in a second ctxpipe organization, the new connection
+gets the events and the access of the site. The earlier connection then shows
+**Needs reconnect** and gets no more updates. Its files stay in git.
+
+To use a site in more than one Workspace, add a source to each Workspace with the
+same connection.
+
+## Check the setup
+
+1. Confirm that the Jira card on **Connectors** shows **Connected** and the host
+   of your site.
+2. Merge the pull request that adds `sources/jira/<name>.md`. Confirm that the
+   Workspace repository has files under `jira/projects/`.
+3. Add a comment to an issue of a selected project. Confirm that the issue file
+   has the comment some minutes later.
+
+For the sync model, see
+[How content stays current](/docs/connections#how-content-stays-current). For a
+Jira event, ctxpipe reads only the changed issues.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### The dialog keeps waiting for the installation
+
+</summary>
+
+Make sure that the person who installed the app is the person whose Atlassian
+account is linked, and that this person is an admin of the Jira site. Then
+uninstall the app in the Jira admin settings, and install it again from the
+dialog.
+
+</details>
+
+<details>
+<summary>
+
+### The card shows “Needs reconnect”
+
+</summary>
+
+Jira refused the app, or a new setup took over the site. Someone can also have
+uninstalled the app. Atlassian does not tell ctxpipe about an uninstall, so the
+card can show it up to one day later. ctxpipe keeps the files and stops the
+sync. Select **Reconnect Jira** and install the app again on the same site. If
+the app is still installed there, uninstall it first.
+
+</details>
+
+<details>
+<summary>
+
+### A project does not sync
+
+</summary>
+
+Open the **Settings** of the Workspace and read the reason of the source:
+
+- **ctxpipe cannot read the Jira project:** the project was deleted, or the app
+  has no access to it. Check the permission scheme of the project.
+- **The Jira project now has the key …:** someone renamed the key. Change the
+  key in the source. The files of the old key stay until you do.
+- **… is a service project:** ctxpipe does not read service requests. Remove the
+  project from the source.
+
+</details>
+
+<details>
+<summary>
+
+### An issue is missing
+
+</summary>
+
+The issue can have a security level or a restriction, or its project has more text than the
+[limit](#limits). Then `jira/projects/<KEY>/project.md` names the oldest issue
+that ctxpipe keeps.
+
+</details>
+
+<details>
+<summary>
+
+### Removing the connector
+
+</summary>
+
+Choose **Remove connector** in the menu of the connector card. See
+[How content stays current](/docs/connections#how-content-stays-current) for
+what stays in git. ctxpipe cannot uninstall its app from Jira. A Jira admin
+uninstalls it in the Jira admin settings.
+
+</details>
+
+For other problems, see
+[Troubleshooting](/docs/connections#troubleshooting).

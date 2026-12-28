@@ -37,7 +37,7 @@ describe("sources file schema", () => {
   it("keeps the usable fields of an invalid entry for its status row", () => {
     const parsed = parseSourceEntry({
       id: "eng-issues",
-      provider: "jira",
+      provider: "redmine",
       connection: "con_abc123",
     })
     expect(parsed).toMatchObject({

@@ -42,7 +42,8 @@ function runInstall(env: Record<string, string>): string[] {
     env: {
       PATH: process.env.PATH,
       FORGE_API_TOKEN: "test-value",
-      CONFLUENCE_SITE: "example.atlassian.net",
+      FORGE_SITE: "example.atlassian.net",
+      FORGE_PRODUCT: "Confluence",
       FORGE_EMAIL: "operator@example.com",
       ...env,
     },
@@ -62,6 +63,11 @@ describe("forge-provision-cli install", () => {
     expect(install).toBeDefined()
     expect(install).not.toContain("--upgrade")
     expect(install).not.toContain("--confirm-scopes")
+  })
+
+  it("installs on the product of the connection", () => {
+    expect(runInstall({})[0]).toContain("-p Confluence")
+    expect(runInstall({ FORGE_PRODUCT: "Jira" })[0]).toContain("-p Jira")
   })
 
   it("upgrades the install when the connection has an installation ID", () => {

@@ -2,6 +2,10 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../../app/env.js"
 import { pagerdutyOauthConfigured } from "../../lib/connection-config.js"
+import {
+  forgeAppAriFromInstallUrl,
+  forgeAppIdToAri,
+} from "../../lib/forge-app-manifest.js"
 import { getForgeInstallationByConnectionId } from "../../models/atlassian-connector.js"
 import {
   type ConnectionRow,
@@ -9,6 +13,7 @@ import {
   githubRowHasAppCredentials,
 } from "../../models/connection-rows.js"
 import { getGithubConnectionRow } from "../../models/github-installation.js"
+import { getJiraConnection } from "../../models/jira-connector.js"
 import { getLinearConnectionByConnectionId } from "../../models/linear-connector.js"
 import { getLinearOauthAppCreds } from "../../models/linear-oauth-app.js"
 import {
@@ -28,6 +33,7 @@ const ErrorResponseSchema = z
 const CapabilitiesResponseSchema = z
   .object({
     confluenceForgeInstallUrl: z.string().nullable().optional(),
+    jiraForgeInstallUrl: z.string().nullable().optional(),
     githubWebhookUrl: z.string().optional(),
     githubAppInstallSelectUrl: z.string().nullable().optional(),
     githubInstallationLinked: z.boolean().optional(),
@@ -106,6 +112,17 @@ export const orgCapabilitiesRoutes = new OpenAPIHono<AppEnv>().openapi(
         env.CONFLUENCE_FORGE_INSTALL_URL?.trim() ??
         null
       return c.json({ confluenceForgeInstallUrl: url }, 200)
+    }
+
+    const jira = await getJiraConnection(orgId, connectionId)
+    if (jira) {
+      const url = c.var.env.JIRA_FORGE_INSTALL_URL ?? null
+      // A connection with an app of its own does not trust an install of the
+      // deployment's app, so its install starts from the setup form.
+      const hasOwnApp =
+        jira.appId &&
+        forgeAppIdToAri(jira.appId) !== forgeAppAriFromInstallUrl(url)
+      return c.json({ jiraForgeInstallUrl: hasOwnApp ? null : url }, 200)
     }
 
     const ghRow = await getGithubConnectionRow(orgId, connectionId)

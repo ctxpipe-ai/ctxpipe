@@ -73,7 +73,7 @@ sources:
     connection: ${slack}
     channels: [C0SUP0001, C0SUP0002]
   - id: broken
-    provider: jira
+    provider: redmine
     connection: ${slack}
 `,
     })

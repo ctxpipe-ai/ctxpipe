@@ -223,11 +223,13 @@ describe("Forge install event (Postgres)", () => {
       writeFileSync(
         join(workdir, "manifest.yml"),
         buildForgeAppManifestYml({
+          product: "confluence",
           appIdAri: registered,
           remoteBaseUrl: "https://ctxpipe.example.com",
         }),
       )
       await provision.saveRegisteredForgeAppId({
+        product: "confluence",
         orgId: seed.orgId,
         connectionId,
         workdir,

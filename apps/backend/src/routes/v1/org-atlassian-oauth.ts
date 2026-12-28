@@ -1,26 +1,22 @@
 import { createHash, randomBytes } from "node:crypto"
 
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
-import { and, eq } from "drizzle-orm"
+import { and, eq, inArray } from "drizzle-orm"
 import { SignJWT } from "jose"
 
 import type { AppEnv } from "../../app/env.js"
+import { getAuth } from "../../auth/config.js"
 import { requireOrgAdminOrOwner } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { getOrgDb, withOrgDbContext } from "../../db/client.js"
+import { connections } from "../../db/schema/connections.js"
 import {
-  CONNECTION_TYPE_FORGE,
-  connections,
-} from "../../db/schema/connections.js"
-import {
-  type ForgeConnectionConfig,
-  tryParseForgeConnectionConfig,
-} from "../../lib/connection-config.js"
-import { patchForgeConnectionTypedConfig } from "../../models/atlassian-connector.js"
-import {
-  forgeConnectionHasAtlassianOauthCredsInConfig,
-  getAtlassianOauthCredsForForgeConnection,
+  ATLASSIAN_CONNECTION_TYPES,
+  getAtlassianOauthCredsForConnection,
+  readAtlassianOauthApp,
+  saveAtlassianOauthApp,
 } from "../../models/atlassian-oauth-creds.js"
+import { getJiraConnection } from "../../models/jira-connector.js"
 
 const ATLASSIAN_OAUTH_SCOPES = [
   "read:jira-user",
@@ -29,6 +25,9 @@ const ATLASSIAN_OAUTH_SCOPES = [
   "read:me",
   "read:account",
 ] as const
+
+/** A Jira connection needs only the account id of the person who installs. */
+const JIRA_OAUTH_SCOPES = ["read:me"] as const
 
 const ATLASSIAN_AUTH = "https://auth.atlassian.com/authorize"
 
@@ -92,6 +91,31 @@ function globalAtlassianOAuthConfiguredFromEnv(): boolean {
   return Boolean(
     env.ATLASSIAN_CLIENT_ID?.trim() && env.ATLASSIAN_CLIENT_SECRET?.trim(),
   )
+}
+
+/**
+ * The account link of Better Auth with the Atlassian app of the deployment,
+ * for a Jira connection. The shared provider always asks for the scopes of
+ * Confluence, and a caller can only add scopes. So this function starts the
+ * link, and then asks Atlassian for the identity only.
+ */
+async function linkForJiraWithGlobalApp(
+  requestHeaders: Headers,
+  callbackURL: string,
+): Promise<Response> {
+  const { headers, response } = await getAuth().api.linkSocialAccount({
+    body: { provider: "atlassian", callbackURL, disableRedirect: true },
+    headers: requestHeaders,
+    returnHeaders: true,
+  })
+  if (!response.url) throw new Error("Better Auth gave no Atlassian URL")
+  const target = new URL(response.url)
+  target.searchParams.set("scope", JIRA_OAUTH_SCOPES.join(" "))
+  const redirect = new Headers({ location: target.toString() })
+  // The state cookie, which the callback of Better Auth checks.
+  for (const cookie of headers.getSetCookie())
+    redirect.append("set-cookie", cookie)
+  return new Response(null, { status: 302, headers: redirect })
 }
 
 const OrgAtlassianOauthGetResponse = z
@@ -173,7 +197,7 @@ export const orgAtlassianOauthReadRoutes = new OpenAPIHono<AppEnv>().openapi(
           and(
             eq(connections.id, connectionId),
             eq(connections.orgId, orgId),
-            eq(connections.type, CONNECTION_TYPE_FORGE),
+            inArray(connections.type, ATLASSIAN_CONNECTION_TYPES),
           ),
         )
         .limit(1),
@@ -181,12 +205,9 @@ export const orgAtlassianOauthReadRoutes = new OpenAPIHono<AppEnv>().openapi(
     if (!row) {
       return c.json({ error: "Forge connection not found" }, 404)
     }
-    const rawConfig = row.config as Record<string, unknown>
-    const oauthAppSaved =
-      forgeConnectionHasAtlassianOauthCredsInConfig(rawConfig)
-    const parsed = tryParseForgeConnectionConfig(rawConfig)
-    const atlassianOAuthClientId =
-      parsed?.atlassianOAuthClientId?.trim() || null
+    const saved = readAtlassianOauthApp(row)
+    const oauthAppSaved = Boolean(saved.clientId && saved.hasSecret)
+    const atlassianOAuthClientId = saved.clientId?.trim() || null
     return c.json(
       {
         oauthAppSaved,
@@ -218,7 +239,7 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
           and(
             eq(connections.id, connectionId),
             eq(connections.orgId, orgId),
-            eq(connections.type, CONNECTION_TYPE_FORGE),
+            inArray(connections.type, ATLASSIAN_CONNECTION_TYPES),
           ),
         )
         .limit(1),
@@ -226,9 +247,8 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
     if (!row) {
       return c.json({ error: "Forge connection not found" }, 404)
     }
-    const hasSavedOauth = forgeConnectionHasAtlassianOauthCredsInConfig(
-      row.config as Record<string, unknown>,
-    )
+    const saved = readAtlassianOauthApp(row)
+    const hasSavedOauth = Boolean(saved.clientId && saved.hasSecret)
     const newSecret = body.clientSecret?.trim() ?? ""
     if (!hasSavedOauth && !newSecret) {
       return c.json(
@@ -236,17 +256,12 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
         400,
       )
     }
-    const patch: Partial<ForgeConnectionConfig> = {
-      atlassianOAuthClientId: body.clientId,
-    }
-    if (newSecret) {
-      patch.atlassianOAuthClientSecret = newSecret
-    }
-    const out = await patchForgeConnectionTypedConfig(
+    const out = await saveAtlassianOauthApp({
       orgId,
-      connectionId,
-      patch,
-    )
+      connection: row,
+      clientId: body.clientId,
+      clientSecret: newSecret || undefined,
+    })
     if (!out) {
       return c.json({ error: "Forge connection not found" }, 404)
     }
@@ -265,10 +280,14 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
       return c.json({ error: "connectionId is required" }, 400)
     }
 
-    const creds = await getAtlassianOauthCredsForForgeConnection(
-      orgId,
-      connectionId,
-    )
+    const isJira = Boolean(await getJiraConnection(orgId, connectionId))
+    if (isJira && globalAtlassianOAuthConfiguredFromEnv())
+      return linkForJiraWithGlobalApp(
+        c.req.raw.headers,
+        safeReturnPath(c.req.query("returnTo"), orgSlug),
+      )
+
+    const creds = await getAtlassianOauthCredsForConnection(orgId, connectionId)
     if (!creds) {
       return c.json(
         {
@@ -297,7 +316,8 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
     const u = new URL(ATLASSIAN_AUTH)
     u.searchParams.set("audience", "api.atlassian.com")
     u.searchParams.set("client_id", creds.clientId)
-    u.searchParams.set("scope", [...ATLASSIAN_OAUTH_SCOPES].join(" "))
+    const scopes = isJira ? JIRA_OAUTH_SCOPES : ATLASSIAN_OAUTH_SCOPES
+    u.searchParams.set("scope", scopes.join(" "))
     u.searchParams.set("redirect_uri", oauthCallbackUrlValue())
     u.searchParams.set("response_type", "code")
     u.searchParams.set("state", state)

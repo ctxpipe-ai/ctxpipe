@@ -8,9 +8,10 @@ import { parse as parseYaml } from "yaml"
 import { z } from "zod"
 
 import { parseEnv } from "../../config/env.js"
-import { withOrgDbContext } from "../../db/client.js"
 import {
   buildForgeAppManifestYml,
+  FORGE_PRODUCT_NAMES,
+  type ForgeProduct,
   forgeAppIdToAri,
 } from "../../lib/forge-app-manifest.js"
 import {
@@ -18,9 +19,9 @@ import {
   userMessageForProvisionError,
 } from "../../lib/forge-provision-error-map.js"
 import {
-  getForgeInstallationByConnectionId,
-  patchForgeConnectionTypedConfig,
-} from "../../models/atlassian-connector.js"
+  loadForgeProvisionTarget,
+  patchForgeProvisionTarget,
+} from "../../models/forge-provision-target.js"
 import { log } from "../../observability/logger.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 
@@ -137,6 +138,20 @@ function forgeEcosystemBasicAuthorization(
   return `Basic ${b64}`
 }
 
+/**
+ * Text of Atlassian or of its CLI for a log or a connection, without the
+ * values that name the customer or let someone log in.
+ */
+export function withoutForgeSecrets(
+  text: string,
+  values: { operatorEmail: string; apiToken: string; site?: string },
+): string {
+  const clean = text
+    .replaceAll(values.apiToken, "[token removed]")
+    .replaceAll(values.operatorEmail, "[email removed]")
+  return values.site ? clean.replaceAll(values.site, "[site removed]") : clean
+}
+
 async function forgeDevSpaceGraphql<D>(
   operatorEmail: string,
   apiToken: string,
@@ -168,10 +183,17 @@ async function forgeDevSpaceGraphql<D>(
     throw new Error(`Forge GraphQL returned non-JSON (HTTP ${res.status})`)
   }
   if (!res.ok) {
-    throw new Error(`Forge GraphQL HTTP ${res.status}: ${text.slice(0, 800)}`)
+    throw new Error(
+      `Forge GraphQL HTTP ${res.status}: ${withoutForgeSecrets(text, { operatorEmail, apiToken }).slice(0, 800)}`,
+    )
   }
   if (body.errors?.length) {
-    throw new Error(body.errors.map((e) => e.message).join("; "))
+    throw new Error(
+      withoutForgeSecrets(body.errors.map((e) => e.message).join("; "), {
+        operatorEmail,
+        apiToken,
+      }),
+    )
   }
   if (body.data === undefined || body.data === null) {
     throw new Error("Forge GraphQL: missing data in response")
@@ -269,7 +291,8 @@ async function createForgeDeveloperSpace(
       .filter(Boolean)
       .join("; ") ?? ""
   throw new Error(
-    gqlErr || "Forge createDeveloperSpace: success=false or missing devSpace",
+    withoutForgeSecrets(gqlErr, { operatorEmail, apiToken }) ||
+      "Forge createDeveloperSpace: success=false or missing devSpace",
   )
 }
 
@@ -311,6 +334,7 @@ export async function saveRegisteredForgeAppId(input: {
   orgId: string
   connectionId: string
   workdir: string
+  product: ForgeProduct
 }): Promise<string> {
   const manifest = parseYaml(
     readFileSync(join(input.workdir, "manifest.yml"), "utf8"),
@@ -319,12 +343,10 @@ export async function saveRegisteredForgeAppId(input: {
   const appId = forgeAppIdToAri(typeof id === "string" ? id : null)
   if (!appId) {
     throw new Error(
-      `forge register wrote no app ID to manifest.yml (found ${JSON.stringify(id ?? null)}). Run the Forge setup again. If it fails again, delete the Confluence connection and add it again.`,
+      `forge register wrote no app ID to manifest.yml (found ${JSON.stringify(id ?? null)}). Run the Forge setup again. If it fails again, delete the ${FORGE_PRODUCT_NAMES[input.product]} connection and add it again.`,
     )
   }
-  await patchForgeConnectionTypedConfig(input.orgId, input.connectionId, {
-    appId,
-  })
+  await patchForgeProvisionTarget(input, { appId })
   return appId
 }
 
@@ -348,6 +370,8 @@ function runProvisionCli(
         FORGE_PROVISION_LOG: join(workdir, "out.log"),
       },
       maxBuffer: 8 * 1024 * 1024,
+      // Without this, Node also writes the error output to the worker's own.
+      stdio: "pipe",
     })
     return { exit: 0, out: "ok" }
   } catch (e: unknown) {
@@ -378,63 +402,62 @@ export const forgeProvision = defineWorkflow(
       dryRun,
     })
 
-    const loaded = await step.run({ name: "load-connection" }, async () => {
-      return withOrgDbContext(input.orgId, async (db) => {
-        const row = await getForgeInstallationByConnectionId(
-          input.orgId,
-          input.connectionId,
-          db,
-        )
-        if (!row) {
-          log.error({
-            step: "forge-provision.load-connection",
-            message:
-              "Unknown forge connection row — provisioning cannot continue for this connectionId",
-            orgId: input.orgId,
-            connectionId: input.connectionId,
-            runLabel,
-          })
-          throw new Error("Unknown forge connection for org")
-        }
-        const remote = publicApiOrigin()
-        log.info({
+    // The result of a step is stored, so the token stays outside of it.
+    const target = await loadForgeProvisionTarget(input)
+    const loaded = await step.run({ name: "load-forge-app" }, async () => {
+      if (!target) {
+        log.error({
           step: "forge-provision.load-connection",
           message:
-            "Loaded forge connection row; resolved manifest Remote base URL",
+            "Unknown forge connection row — provisioning cannot continue for this connectionId",
           orgId: input.orgId,
-          orgSlug: input.orgSlug,
           connectionId: input.connectionId,
-          forgeAppId: row.appId,
-          manifestRemoteOrigin: remote,
-          confluenceSiteHostStored: row.confluenceSiteHost,
           runLabel,
         })
-        return { row, remote }
+        throw new Error("Unknown forge connection for org")
+      }
+      const remote = publicApiOrigin()
+      log.info({
+        step: "forge-provision.load-connection",
+        message:
+          "Loaded forge connection row; resolved manifest Remote base URL",
+        orgId: input.orgId,
+        orgSlug: input.orgSlug,
+        connectionId: input.connectionId,
+        product: target.product,
+        forgeAppId: target.appId,
+        manifestRemoteOrigin: remote,
+        runLabel,
       })
+      const { token: _token, ...row } = target
+      return { row, remote }
     })
 
     const { row, remote } = loaded
-    const site = (row.confluenceSiteHost ?? "")
+    const { product } = row
+    const patch = (
+      values: Parameters<typeof patchForgeProvisionTarget>[1],
+    ): Promise<void> => patchForgeProvisionTarget({ ...input, product }, values)
+    const site = (row.siteHost ?? "")
       .replace(/^https?:\/\//, "")
       .replace(/\/$/, "")
-    const token = row.forgeScopedApiToken
-    const operatorEmail = (row.forgeOperatorEmail ?? "").trim()
+    const token = target?.token
+    const operatorEmail = (row.operatorEmail ?? "").trim()
     if (!site || !token) {
       log.error({
         step: "forge-provision.validate-config",
         message:
-          "Missing Confluence hostname or Forge API token on connection after patch — refusing provision",
+          "Missing site hostname or Forge API token on connection after patch — refusing provision",
         orgId: input.orgId,
         connectionId: input.connectionId,
-        hasConfluenceSiteHost: Boolean(site),
+        hasSiteHost: Boolean(site),
         hasForgeScopedToken: Boolean(token),
         runLabel,
       })
-      await patchForgeConnectionTypedConfig(input.orgId, input.connectionId, {
+      await patch({
         provisionStatus: "failed",
         provisionErrorCode: "confluence_install_site",
-        provisionStderr:
-          "Missing confluence site or forge API token in connection config",
+        provisionStderr: "Missing site or forge API token in connection config",
         lastProvisionAt: new Date().toISOString(),
       })
       return { ok: false as const, code: "confluence_install_site" as const }
@@ -448,7 +471,7 @@ export const forgeProvision = defineWorkflow(
         connectionId: input.connectionId,
         runLabel,
       })
-      await patchForgeConnectionTypedConfig(input.orgId, input.connectionId, {
+      await patch({
         provisionStatus: "failed",
         provisionErrorCode: "forge_missing_operator_email",
         provisionStderr:
@@ -462,7 +485,7 @@ export const forgeProvision = defineWorkflow(
     }
 
     await step.run({ name: "mark-running" }, async () => {
-      await patchForgeConnectionTypedConfig(input.orgId, input.connectionId, {
+      await patch({
         provisionStatus: "running",
         provisionErrorCode: null,
         provisionStderr: null,
@@ -521,23 +544,22 @@ export const forgeProvision = defineWorkflow(
             errPreview: stderr.slice(0, 800),
             dryRun,
           })
-          await patchForgeConnectionTypedConfig(
-            input.orgId,
-            input.connectionId,
-            {
-              provisionStatus: "failed",
-              provisionErrorCode: code,
-              provisionStderr: stderr.slice(0, 8_000),
-              lastProvisionAt: new Date().toISOString(),
-            },
-          )
+          await patch({
+            provisionStatus: "failed",
+            provisionErrorCode: code,
+            provisionStderr: stderr.slice(0, 8_000),
+            lastProvisionAt: new Date().toISOString(),
+          })
           return { status: "failed", code, stderr }
         }
       },
     )
 
     if (ensureDevSpaceResult.status === "failed") {
-      const message = userMessageForProvisionError(ensureDevSpaceResult.code)
+      const message = userMessageForProvisionError(
+        ensureDevSpaceResult.code,
+        product,
+      )
       log.error({
         step: "forge-provision.failed",
         message:
@@ -569,7 +591,11 @@ export const forgeProvision = defineWorkflow(
         "ctxpipe-forge"
       writeFileSync(
         join(d, "manifest.yml"),
-        buildForgeAppManifestYml({ appIdAri: appAri, remoteBaseUrl: remote }),
+        buildForgeAppManifestYml({
+          product,
+          appIdAri: appAri,
+          remoteBaseUrl: remote,
+        }),
         "utf8",
       )
       writeFileSync(
@@ -598,9 +624,9 @@ export const forgeProvision = defineWorkflow(
       log.info({
         step: "forge-provision.cli-start",
         message:
-          "Invoking Forge provision CLI subprocess (Forge register → deploy production → install on Confluence; stdio inherits worker process)",
+          "Invoking Forge provision CLI subprocess (Forge register → deploy production → install on the product)",
         connectionId: input.connectionId,
-        confluenceSiteHost: site,
+        product,
         forgeAppSlug: appSlug,
         willRunRegisterStep: existingAppId.length === 0,
         existingForgeAppId: existingAppId || undefined,
@@ -610,7 +636,8 @@ export const forgeProvision = defineWorkflow(
       const cliStartedAt = Date.now()
       const cliEnv = {
         FORGE_API_TOKEN: token,
-        CONFLUENCE_SITE: site,
+        FORGE_SITE: site,
+        FORGE_PRODUCT: FORGE_PRODUCT_NAMES[product],
         FORGE_APP_NAME: appSlug,
         EXISTING_APP_ID: row.appId ?? "",
         EXISTING_INSTALLATION_ID: row.installationId ?? "",
@@ -630,6 +657,7 @@ export const forgeProvision = defineWorkflow(
             orgId: input.orgId,
             connectionId: input.connectionId,
             workdir,
+            product,
           })
           r = runProvisionCli(workdir, "install", cliEnv)
         } catch (e: unknown) {
@@ -653,12 +681,18 @@ export const forgeProvision = defineWorkflow(
           dryRun,
         })
       }
-      return { exit: r.exit, out: r.out, elapsedMs }
+      // The output goes to the log and to the connection.
+      const out = withoutForgeSecrets(r.out, {
+        operatorEmail,
+        apiToken: token,
+        site,
+      })
+      return { exit: r.exit, out, elapsedMs }
     })
 
     if (result.exit === 0) {
       await step.run({ name: "mark-success" }, async () => {
-        await patchForgeConnectionTypedConfig(input.orgId, input.connectionId, {
+        await patch({
           provisionStatus: "succeeded",
           provisionErrorCode: null,
           provisionStderr: null,
@@ -676,9 +710,9 @@ export const forgeProvision = defineWorkflow(
     }
 
     const code = mapForgeCliOutputToErrorCode(result.exit, result.out)
-    const message = userMessageForProvisionError(code)
+    const message = userMessageForProvisionError(code, product)
     await step.run({ name: "mark-failed" }, async () => {
-      await patchForgeConnectionTypedConfig(input.orgId, input.connectionId, {
+      await patch({
         provisionStatus: "failed",
         provisionErrorCode: code,
         provisionStderr: result.out.slice(0, 8_000),
@@ -692,7 +726,6 @@ export const forgeProvision = defineWorkflow(
       runLabel,
       provisionErrorCode: code,
       userMessage: message,
-      forgeOperatorEmail: operatorEmail,
       forgeScopedApiTokenLengthChars:
         typeof token === "string" ? token.length : 0,
       cliExitCode: result.exit,

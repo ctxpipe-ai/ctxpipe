@@ -1,6 +1,12 @@
 import type { OrgAtlassianOauthGet } from "./queries/atlassian-connector"
 import type { AtlassianConnectorStatus } from "./types"
 
+/** The state that decides the step. The Jira setup has the same steps. */
+type AtlassianSetupState = Pick<
+  AtlassianConnectorStatus,
+  "isInstalled" | "isLinked"
+>
+
 type ConfluenceWizardStepId = "oauth_register" | "link" | "forge" | "workspaces"
 
 type ConfluenceWizardStepDef = {
@@ -56,7 +62,7 @@ function stepIndex(
  * is optional.
  */
 export function getConfluenceCardCurrentIndex(
-  status: AtlassianConnectorStatus,
+  status: AtlassianSetupState,
   oauthMeta: OrgAtlassianOauthGet | undefined,
 ): number {
   const defs = getConfluenceCardStepDefs(oauthMeta)
@@ -77,7 +83,7 @@ type ConfluenceWizardBodyId =
   | "complete"
 
 export function getConfluenceWizardBodyId(
-  status: AtlassianConnectorStatus,
+  status: AtlassianSetupState,
   options: { waitForInstall: boolean; workspacesDone?: boolean },
   oauthMeta: OrgAtlassianOauthGet | undefined,
 ): ConfluenceWizardBodyId {
@@ -98,7 +104,7 @@ export function getConfluenceWizardBodyId(
 /** Wizard panel for a specific card step index (used when revisiting a previous step). */
 export function getConfluenceWizardBodyIdForStepIndex(
   stepIndex: number,
-  status: AtlassianConnectorStatus,
+  status: AtlassianSetupState,
   options: { waitForInstall: boolean },
   oauthMeta: OrgAtlassianOauthGet | undefined,
 ): ConfluenceWizardBodyId {
