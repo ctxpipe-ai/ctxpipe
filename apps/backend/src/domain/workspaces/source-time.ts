@@ -30,8 +30,8 @@ export type DocumentTimes<T = string> = {
  *
  * `createdAt`:
  * - a connector mirror file: its `createdAt` (GitHub, Linear, Plain,
- *   PagerDuty, Buildkite, Confluence) or `createdTime` (Notion), or the `threadTs` of a
- *   Slack thread;
+ *   PagerDuty, Buildkite, Confluence, Snyk) or `createdTime` (Notion), or the
+ *   `threadTs` of a Slack thread;
  * - a design record (front matter kind `Decision`, or an `ADR-<n>` file
  *   name): its front matter `date`, else its `**Date:**` (or `Date:`) line.
  *   The `decisions` ingest skill writes this line from the date of the KEP,

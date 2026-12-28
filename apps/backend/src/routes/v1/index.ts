@@ -30,6 +30,7 @@ import {
   pagerdutyOauthCallbackRoutes,
 } from "./connectors-pagerduty.js"
 import { plainConnectorRoutes } from "./connectors-plain.js"
+import { snykConnectorRoutes } from "./connectors-snyk.js"
 import {
   slackConnectorRoutes,
   slackOAuthCallbackRoutes,
@@ -117,6 +118,10 @@ const billingScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", billingRoutes)
 
+const snykConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", snykConnectorRoutes)
+
 // Only the sync path: this app mounts on "/connectors" beside other routes.
 const connectionSyncScopedGate = new OpenAPIHono<AppEnv>()
 connectionSyncScopedGate.use("/:connectionId/sync", requireOrgAdminOrOwner)
@@ -150,6 +155,7 @@ function createOrgScopedV1<BasePath extends string>(
     .route("/connectors/pagerduty", pagerdutyConnectorScoped)
     .route("/connectors/buildkite", buildkiteConnectorScoped)
     .route("/connectors/plain", plainConnectorScoped)
+    .route("/connectors/snyk", snykConnectorScoped)
     .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
     .route("/connectors/slack", slackConnectorScoped)
     .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
