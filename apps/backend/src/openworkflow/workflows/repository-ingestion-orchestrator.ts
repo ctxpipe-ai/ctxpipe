@@ -52,7 +52,7 @@ export const repositoryIngestionOrchestrator = defineWorkflow(
       (await step.run({ name: "check-source-limit" }, async () => {
         if (!(await isRepositoryOverSourceLimit(input))) return false
         await withOrgDbContext(input.orgId, () =>
-          retireRepositoryIndexing(input.repositoryId),
+          retireRepositoryIndexing(input),
         )
         return true
       }))

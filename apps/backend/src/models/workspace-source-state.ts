@@ -460,7 +460,9 @@ export function planSourceStates(input: {
         ),
       )
       const repositories = [
-        ...(current?.pins ?? []),
+        // The product serves the pins of an `over_limit` row, so it keeps no
+        // pin of a repository that its scope does not name any more.
+        ...(planned.status === "over_limit" ? [] : (current?.pins ?? [])),
         ...[...pool.entries()].flatMap(([key, pin]) =>
           named.has(key) ? [pin] : [],
         ),

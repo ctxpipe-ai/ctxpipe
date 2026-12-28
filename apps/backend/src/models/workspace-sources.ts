@@ -166,6 +166,7 @@ export async function enforceSourceLimit(
         .set({ ...OVER_LIMIT, updatedAt: new Date() })
         .where(
           and(
+            eq(workspaceSources.orgId, orgId),
             inArray(workspaceSources.id, [...over]),
             eq(workspaceSources.status, "ok"),
           ),

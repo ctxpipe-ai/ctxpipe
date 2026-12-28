@@ -79,13 +79,10 @@ export async function captureGithubMirrorTarget(input: {
     })
     // The source can lose its place while the run waits.
     const gitUrl = normalizeWorkspaceRepositoryUrl(input.gitUrl)
-    if (
-      sources.some(
-        (row) =>
-          row.status === "over_limit" &&
-          sourceRepositoryUrls(row).includes(gitUrl),
-      )
+    const statuses = sources.flatMap((row) =>
+      sourceRepositoryUrls(row).includes(gitUrl) ? [row.status] : [],
     )
+    if (statuses.includes("over_limit") && !statuses.includes("ok"))
       return { skipped: "over_limit" as const }
     const sourcePath = githubSourcePathOf(sources, input.gitUrl)
     return {

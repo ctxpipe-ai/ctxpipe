@@ -156,7 +156,12 @@ describe("planSourceStates", () => {
   const github = (
     sourceKey: string,
     repositories: string[],
-    status: "ok" | "out_of_access" | "invalid" | "connection_missing" = "ok",
+    status:
+      | "ok"
+      | "out_of_access"
+      | "invalid"
+      | "connection_missing"
+      | "over_limit" = "ok",
   ) => ({
     sourceKey,
     provider: "github" as const,
@@ -177,6 +182,19 @@ describe("planSourceStates", () => {
     id: "wlr_api",
     gitUrl: "https://github.com/acme/api",
   }
+
+  it("keeps, over the limit of the plan, only the pins that the scope names", () => {
+    // The product serves these pins, so a removed repository must go.
+    const states = planSourceStates({
+      existing: [row("code", [pin, api])],
+      planned: [github("code", ["acme/api"], "over_limit")],
+      workspaceUrl: null,
+    })
+    expect(states.get("code")).toEqual({
+      provider: "github",
+      repositories: [api],
+    })
+  })
 
   it("keeps the pins of a row whose connection is missing, and gives them back on recovery", () => {
     const broken = planSourceStates({

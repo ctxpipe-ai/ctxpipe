@@ -676,7 +676,10 @@ export async function markRepositoryIndexingFailed(input: {
  * End a queued indexing that must not run, because the plan has no room for
  * the source. A repository that an ingestion published stays ready.
  */
-export async function retireRepositoryIndexing(repositoryId: string) {
+export async function retireRepositoryIndexing(input: {
+  orgId: string
+  repositoryId: string
+}) {
   return orgSql(async () => {
     const published = sql`${repositories.lastIngestedHash} is not null`
     await getOrgDb()
@@ -692,7 +695,8 @@ export async function retireRepositoryIndexing(repositoryId: string) {
       })
       .where(
         and(
-          eq(repositories.id, repositoryId),
+          eq(repositories.id, input.repositoryId),
+          eq(repositories.orgId, input.orgId),
           repositoryNotUnindexingCondition(),
         ),
       )
