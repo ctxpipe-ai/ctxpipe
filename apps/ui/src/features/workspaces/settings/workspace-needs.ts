@@ -9,11 +9,13 @@ import type {
   WorkspaceSourceListResponse,
 } from "@/features/workspace-sources/queries"
 import type { WorkspaceUpgradeItem } from "@/features/workspace-upgrades/queries"
+import type { upgradesState } from "@/features/workspace-upgrades/upgrade-copy"
 
 import {
   isNoAccessError,
   repositoriesWithoutAccess,
   workspaceHydrateView,
+  workspacePrepareNeedsPoll,
 } from "../projection"
 import { skippedFileFixable } from "../skipped-files"
 import type { WorkspaceDetail, WorkspaceSkippedFile } from "../types"
@@ -310,4 +312,29 @@ export function waitingUpgrades(
     needs.flatMap((need) => (need.kind === "upgrade" ? [need.item.key] : [])),
   )
   return new Set(upgrades.flatMap(({ key }) => (own.has(key) ? [] : [key])))
+}
+
+/**
+ * The work that can still find a problem while the list is empty, or null when
+ * none runs. Work that the page reads every few seconds has its own line, so
+ * the line does not change with each read.
+ */
+export function runningCheck(input: {
+  workspace: WorkspaceDetail
+  writeAccess: "ok" | "checking" | "blocked"
+  upgrades: {
+    checking: boolean
+    state: ReturnType<typeof upgradesState> | null
+  }
+  /** A read of the Workspace, its upgrades or its sources is in flight. */
+  reading: boolean
+}): string | null {
+  const { upgrades } = input
+  if (input.writeAccess === "checking") return "Checking write access…"
+  if (upgrades.checking || upgrades.state === "checking_format")
+    return "Checking the format…"
+  if (upgrades.state === "working") return "An upgrade is running…"
+  if (workspacePrepareNeedsPoll(input.workspace))
+    return "Loading the knowledge graph…"
+  return input.reading ? "Checking for problems…" : null
 }

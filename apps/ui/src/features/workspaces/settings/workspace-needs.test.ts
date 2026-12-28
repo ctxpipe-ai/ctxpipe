@@ -11,9 +11,11 @@ import { upgradeItemFixture } from "@/mocks/workspace-upgrades-handlers"
 import type { WorkspaceDetail } from "../types"
 import {
   docsWorkspaceDetail,
+  hydratingWorkspaceDetail,
   legacyOverlaySkippedFile,
 } from "../workspace-fixtures"
 import {
+  runningCheck,
   sourceFilesFixPrompt,
   waitingUpgrades,
   workspaceNeeds,
@@ -478,6 +480,46 @@ describe("workspaceNeeds", () => {
     expect(needs({ failedReads: ["sources"] })).toEqual([
       { kind: "read_failed", part: "sources" },
     ])
+  })
+})
+
+describe("runningCheck", () => {
+  const idle: Parameters<typeof runningCheck>[0] = {
+    workspace: docsWorkspaceDetail,
+    writeAccess: "ok",
+    upgrades: { checking: false, state: "up_to_date" },
+    reading: false,
+  }
+
+  it("is null only when nothing can still find a problem", () => {
+    expect(runningCheck(idle)).toBeNull()
+    expect(runningCheck({ ...idle, reading: true })).toBe(
+      "Checking for problems…",
+    )
+  })
+
+  it("keeps one line while the page reads the same work every few seconds", () => {
+    const working = {
+      ...idle,
+      upgrades: { checking: false, state: "working" as const },
+    }
+    const loads = { ...idle, workspace: hydratingWorkspaceDetail }
+    // The files are ready, and the page waits for a newer commit of them.
+    const newCommit = {
+      ...idle,
+      workspace: { ...docsWorkspaceDetail, desiredSha: "0".repeat(40) },
+    }
+    for (const reading of [true, false]) {
+      expect(runningCheck({ ...working, reading })).toBe(
+        "An upgrade is running…",
+      )
+      expect(runningCheck({ ...loads, reading })).toBe(
+        "Loading the knowledge graph…",
+      )
+      expect(runningCheck({ ...newCommit, reading })).toBe(
+        "Loading the knowledge graph…",
+      )
+    }
   })
 })
 
