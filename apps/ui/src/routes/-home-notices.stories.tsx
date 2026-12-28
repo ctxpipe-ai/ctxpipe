@@ -769,7 +769,7 @@ export const ProblemOnly = meta.story({
     const region = await findNotices(canvasElement, 1)
     await waitFor(() =>
       expect(
-        within(region).getByText("Handbook: hydrate skipped 1 file"),
+        within(region).getByText("Handbook: ctxpipe skipped 1 file"),
       ).toBeVisible(),
     )
     await waitFor(() =>
@@ -796,7 +796,7 @@ export const ProblemOnly = meta.story({
       ).toHaveTextContent("Handbook"),
     )
     // The problem stays until hydrate reads the file.
-    expect(canvas.getByText("Handbook: hydrate skipped 1 file")).toBeVisible()
+    expect(canvas.getByText("Handbook: ctxpipe skipped 1 file")).toBeVisible()
   },
 })
 
@@ -821,7 +821,7 @@ export const ProblemLegacyOverlayAndFile = meta.story({
     const region = await findNotices(canvasElement, 1)
     await waitFor(() =>
       expect(
-        within(region).getByText("Handbook: hydrate skipped 2 files"),
+        within(region).getByText("Handbook: ctxpipe skipped 2 files"),
       ).toBeVisible(),
     )
     await waitFor(() =>
@@ -870,7 +870,7 @@ export const ProblemLegacyOverlayOnly = meta.story({
   },
   play: async ({ canvasElement }) => {
     const region = await findNotices(canvasElement, 1)
-    await within(region).findByText("Handbook: hydrate skipped 1 file")
+    await within(region).findByText("Handbook: ctxpipe skipped 1 file")
     expect(
       within(region).queryByRole("button", { name: /Fix using agent/ }),
     ).toBeNull()
@@ -909,7 +909,7 @@ export const MixedStack = meta.story({
     if (!front) throw new Error("No toast")
     await waitFor(() =>
       expect(
-        within(front).getByText("Handbook: hydrate skipped 2 files"),
+        within(front).getByText("Handbook: ctxpipe skipped 2 files"),
       ).toBeVisible(),
     )
     await waitFor(() =>
@@ -918,7 +918,7 @@ export const MixedStack = meta.story({
     await waitFor(() =>
       expect(canvas.getByText("Docs upgrade available")).not.toBeVisible(),
     )
-    await userEvent.hover(canvas.getByText("Handbook: hydrate skipped 2 files"))
+    await userEvent.hover(canvas.getByText("Handbook: ctxpipe skipped 2 files"))
     await waitFor(() =>
       expect(canvas.getByText("Docs upgrade available")).toBeVisible(),
     )

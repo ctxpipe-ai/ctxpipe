@@ -50,6 +50,8 @@ import {
 } from "./workspace-fixtures"
 import { WorkspaceSettingsPane } from "./WorkspaceSettingsPane"
 
+type Canvas = ReturnType<typeof within>
+
 const meta = preview.meta({
   title: "Components/Workspaces/SettingsPane",
   component: WorkspaceSettingsPane,
@@ -93,62 +95,73 @@ const meta = preview.meta({
   },
 })
 
-/**
- * Settings pane of a Workspace, where an owner manages its upgrades, sources,
- * graph and repository: everything is up to date, and one GitHub repository is
- * a source.
- */
-export const Settings = meta.story()
+/** Opens a row of the settings. The state word is a part of the row name. */
+async function openRow(canvas: Canvas, title: string) {
+  const row = await canvas.findByRole("region", { name: title })
+  const [trigger] = within(row).getAllByRole("button")
+  if (!trigger) throw new Error(`The row ${title} has no button`)
+  await userEvent.click(trigger)
+  await expect(trigger).toHaveAttribute("aria-expanded", "true")
+  return within(row)
+}
+
+/** The list of what the user must do, when it has loaded. */
+const needsList = async (canvas: Canvas) =>
+  within(await canvas.findByRole("region", { name: /needs? you$/ }))
 
 /**
- * Settings pane of a Workspace, where an owner manages its repository, sources,
- * and upgrades. Every card is filled, in this order: Upgrades, Sources,
- * Knowledge graph, Repository, Workspace, and Danger zone. Each card gives its
- * state in its body, and the Sources card has three providers.
+ * Settings pane of a Workspace, where an owner sees that nothing needs them.
+ * Each part of the Workspace is a closed row with its state in a word, in this
+ * order: Upgrades, Sources, Knowledge graph, Repository, Workspace, Danger zone.
+ */
+export const Settings = meta.story({
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(await canvas.findByText("Nothing needs you.")).toBeVisible()
+    await expect(
+      canvas.queryByRole("region", { name: /needs? you$/ }),
+    ).toBeNull()
+    const rows = ["Upgrades", "Sources", "Knowledge graph", "Repository"]
+    const states = ["Up to date", "Connected", "Loaded", "Writable"]
+    for (const [index, title] of rows.entries())
+      await expect(
+        await within(canvas.getByRole("region", { name: title })).findByText(
+          states[index] ?? "",
+        ),
+      ).toBeVisible()
+    await expect(
+      canvas
+        .getAllByRole("region")
+        .map((region) => region.getAttribute("aria-labelledby")),
+    ).toEqual(
+      ["upgrades", "sources", "graph", "repository", "general", "danger"].map(
+        (part) => `workspace-settings-${part}-title`,
+      ),
+    )
+  },
+})
+
+/**
+ * Settings pane of a Workspace with three providers. The owner opened the
+ * Sources row and the Workspace row: each open row shows its details and its
+ * settings under its title, and the other rows stay closed.
  */
 export const Populated = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await canvas.findByText("acme/api")
-    const cards = canvas
-      .getAllByRole("heading", { level: 2 })
-      .map((heading) => heading.textContent)
-    await expect(cards).toEqual([
-      "Upgrades",
-      "Sources",
-      "Knowledge graph",
-      "Repository",
-      "Workspace",
-      "Danger zone",
-    ])
-    await expect(
-      canvas.getByText("ctxpipe can push to this repository."),
-    ).toBeVisible()
-    await expect(
-      canvas.getByText("The knowledge graph is loaded."),
-    ).toBeVisible()
-    await expect(canvas.getByText("Everything is up to date.")).toBeVisible()
-    await expect(canvas.getByRole("textbox", { name: "Name" })).toHaveValue(
+    const general = await openRow(canvas, "Workspace")
+    await expect(general.getByRole("textbox", { name: "Name" })).toHaveValue(
       docsWorkspaceDetail.displayName,
     )
     await expect(
-      canvas.getByText("Shown in the sidebar and to your team."),
-    ).toBeVisible()
-    await expect(canvas.getByRole("textbox", { name: "URL name" })).toHaveValue(
-      docsWorkspaceDetail.slug,
-    )
+      general.getByRole("textbox", { name: "URL name" }),
+    ).toHaveValue(docsWorkspaceDetail.slug)
+    const sources = await openRow(canvas, "Sources")
+    await sources.findByText("acme/api")
     await expect(
-      canvas.getByRole("region", { name: "Repository" }),
-    ).toBeVisible()
-    await expect(
-      canvas.getByRole("region", { name: "Sources" }),
-    ).toBeInTheDocument()
-    await expect(
-      canvas.getByRole("link", { name: "Add connection" }),
+      sources.getByRole("link", { name: "Add connection" }),
     ).toHaveAttribute("href", "/acme/connectors")
-    await expect(
-      canvas.getByRole("heading", { level: 3, name: "Delete this Workspace" }),
-    ).toBeVisible()
+    await expect(canvas.queryByText("Delete Workspace")).toBeNull()
   },
   beforeEach: ({ msw }) => {
     msw.use(
@@ -191,10 +204,9 @@ export const Populated = meta.story({
 })
 
 /**
- * Settings pane of a Workspace, where an owner checks the knowledge graph. The
- * load skipped 3 files, so the Knowledge graph card and the summary have a
- * mark, and the card lists each file with its cause. A legacy overlay file has
- * no fix button, because no edit of the Workspace repository changes it.
+ * Settings pane of a Workspace that skipped 3 files. The list names the 2 files
+ * that are in Git, with one button that asks the agent to fix them. The owner
+ * pressed Show details: the Knowledge graph row is open and lists each file.
  */
 export const SkippedFiles = meta.story({
   args: {
@@ -203,15 +215,21 @@ export const SkippedFiles = meta.story({
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement)
-    await canvas.findByText("ctxpipe skipped 3 files")
-    // The summary names the card that needs the user.
-    await waitFor(() =>
-      expect(
-        canvas.getByRole("link", { name: "Knowledge graph" }),
-      ).toBeVisible(),
+    const needs = await needsList(canvas)
+    await expect(needs.getByText("1 thing needs you")).toBeVisible()
+    await expect(needs.getByText("ctxpipe skipped 2 files")).toBeVisible()
+    await userEvent.click(
+      needs.getByRole("button", { name: "Fix using agent" }),
     )
-    await canvas.findByText("Front matter is not valid")
-    await canvas.findByText(
+    const prompt =
+      "Hydrate skipped knowledge/billing/tax.md: Front matter is not valid. Fix the front matter of this file so that it is valid, then open the change."
+    await expect(args.onFixWithAgent).toHaveBeenLastCalledWith(prompt)
+    await userEvent.click(needs.getByRole("link", { name: /^Show details/ }))
+    const row = canvas.getByRole("region", { name: "Knowledge graph" })
+    await expect(row).toHaveFocus()
+    await within(row).findByText("ctxpipe skipped 3 files")
+    await within(row).findByText("Front matter is not valid")
+    await within(row).findByText(
       "Repeats a linked repository or the Workspace's own repository",
     )
     expect(
@@ -242,16 +260,15 @@ export const SkippedFiles = meta.story({
         name: "Fix knowledge/billing/tax.md using agent",
       }),
     )
-    await expect(args.onFixWithAgent).toHaveBeenCalledWith(
-      "Hydrate skipped knowledge/billing/tax.md: Front matter is not valid. Fix the front matter of this file so that it is valid, then open the change.",
-    )
+    await expect(args.onFixWithAgent).toHaveBeenCalledTimes(2)
+    await expect(args.onFixWithAgent).toHaveBeenLastCalledWith(prompt)
   },
 })
 
 /**
- * Settings pane of a Workspace, where an owner manages its repository, sources,
- * and upgrades. A link with the upgrades hash landed on the Upgrades card and
- * put the focus on it.
+ * Settings pane of a Workspace, where an owner arrived with a link to the
+ * upgrades ("Review upgrade" on Home). The Upgrades row is open, and the other
+ * rows stay closed.
  */
 export const LandsOnUpgrades = meta.story({
   parameters: {
@@ -262,18 +279,18 @@ export const LandsOnUpgrades = meta.story({
     } satisfies StoryRouteParams,
   },
   play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
     await waitFor(() =>
-      expect(
-        within(canvasElement).getByRole("region", { name: "Upgrades" }),
-      ).toHaveFocus(),
+      expect(canvas.getAllByRole("button", { expanded: true })).toHaveLength(1),
     )
+    await expect(await canvas.findByText("Format 3, the latest")).toBeVisible()
   },
 })
 
 /**
- * Settings pane of a Workspace, where an owner manages its repository, sources,
- * and upgrades: the Workspace repository is read-only. The line has the cause
- * and the button that gives the access on GitHub.
+ * Settings pane of a Workspace that lost the access on GitHub. The list at the
+ * top has the one thing to do: the cause, and the button that gives the access
+ * on GitHub. The rows under it stay closed.
  */
 export const ReadOnly = meta.story({
   args: {
@@ -283,18 +300,19 @@ export const ReadOnly = meta.story({
     msw.use(githubInstallationLinkedHandler)
   },
   play: async ({ canvasElement }) => {
-    const give = await within(canvasElement).findByRole("button", {
-      name: "Give access on GitHub",
-    })
+    const needs = await needsList(within(canvasElement))
+    await expect(needs.getByText("1 thing needs you")).toBeVisible()
+    await expect(
+      needs.getByRole("heading", { level: 3, name: /^Read-only: / }),
+    ).toBeVisible()
+    const give = needs.getByRole("button", { name: "Give access on GitHub" })
     await waitFor(() => expect(give).not.toHaveAttribute("data-pending"))
-    // The Repository card is below the fold of the pane.
-    give.scrollIntoView({ block: "center" })
   },
 })
 
 /**
- * Settings pane of a Workspace whose format file is not valid. The line has the
- * cause and a link that opens the file on GitHub, at the root folder of the
+ * Settings pane of a Workspace whose format file is not valid. The list has the
+ * cause and a button that opens the file on GitHub, at the root folder of the
  * Workspace.
  */
 export const InvalidFormatFile = meta.story({
@@ -319,20 +337,15 @@ export const InvalidFormatFile = meta.story({
         ),
       ),
     )
-    link.scrollIntoView({ block: "center" })
   },
 })
 
 /**
- * Settings pane of a Workspace. The default branch is protected, so a neutral
- * note says that changes go by pull request. No warning and no "fix it" show.
+ * Settings pane of a Workspace whose default branch is protected. This is a
+ * normal state: nothing needs the owner, and the open Repository row says that
+ * changes go by pull request.
  */
 export const ProtectedDefaultBranch = meta.story({
-  parameters: {
-    visual: {
-      skip: "Behavior test: it ends in the same state as EmptyLinkedRepos.",
-    },
-  },
   args: {
     workspace: {
       ...readOnlyWorkspaceDetail,
@@ -344,13 +357,15 @@ export const ProtectedDefaultBranch = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await canvas.findByText("Changes by pull request")
-    await canvas.findByText(
-      "The default branch is protected. A conversation pushes its own branch and opens a pull request.",
-    )
-    await waitFor(() => expect(canvas.queryByRole("alert")).toBeNull())
-    await waitFor(() => expect(canvas.queryByText(/fix it/)).toBeNull())
-    await waitFor(() => expect(canvas.queryByText("Read-only")).toBeNull())
+    await expect(await canvas.findByText("Nothing needs you.")).toBeVisible()
+    const repository = await openRow(canvas, "Repository")
+    await expect(
+      repository.getByText(
+        "The default branch is protected. A conversation pushes its own branch and opens a pull request.",
+      ),
+    ).toBeVisible()
+    await expect(canvas.queryByRole("alert")).toBeNull()
+    await expect(canvas.queryByText("Read-only")).toBeNull()
   },
 })
 
@@ -400,27 +415,32 @@ export const ProjectionLag = meta.story({
     workspace: projectionLagWorkspaceDetail,
   },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await canvas.findByText(/Answers still come from/)
+    const graph = await openRow(within(canvasElement), "Knowledge graph")
+    await graph.findByText(/Answers still come from/)
     await expect(
-      canvas.getByText(/until the new repository finishes loading/),
+      graph.getByText(/until the new repository finishes loading/),
     ).toBeVisible()
   },
 })
 
 /**
- * Settings pane of a Workspace, where an owner manages its repository, sources,
- * and upgrades: the Workspace has no linked repositories.
+ * Settings pane of a Workspace that has no linked repositories yet. The owner
+ * opened the Sources row, which offers the first repositories.
  */
 export const EmptyLinkedRepos = meta.story({
   args: {
     workspace: emptyLinkedWorkspaceDetail,
   },
+  play: async ({ canvasElement }) => {
+    const sources = await openRow(within(canvasElement), "Sources")
+    await sources.findByRole("button", { name: /add repositories/i })
+  },
 })
 
 /**
- * Settings pane of a Workspace: a linked repository was indexed with issues,
- * because one of six projects could not be indexed.
+ * Settings pane of a Workspace with a repository whose index has gaps, because
+ * one of six projects could not be indexed. The index works, so nothing needs
+ * the owner. The open Sources row has the cause as a detail.
  */
 export const LinkedRepositoryWithIssues = meta.story({
   args: {
@@ -442,8 +462,18 @@ export const LinkedRepositoryWithIssues = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await canvas.findByText("Indexed with issues")
-    await canvas.findByText(/1 of 6 projects could not be indexed/)
+    await expect(await canvas.findByText("Nothing needs you.")).toBeVisible()
+    const sources = await openRow(canvas, "Sources")
+    // No source needs the owner, so the group starts closed.
+    await userEvent.click(
+      await sources.findByRole("button", { name: /^GitHub/ }),
+    )
+    await waitFor(() =>
+      expect(sources.getByText("Indexed with issues")).toBeVisible(),
+    )
+    await expect(
+      sources.getByText(/1 of 6 projects could not be indexed/),
+    ).toBeVisible()
   },
 })
 
@@ -459,8 +489,10 @@ export const AddRepositories = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     const body = within(canvasElement.ownerDocument.body)
+    await openRow(canvas, "Sources")
+    const repository = await openRow(canvas, "Repository")
     await userEvent.click(
-      await canvas.findByRole("button", {
+      repository.getByRole("button", {
         name: "Change the context repository",
       }),
     )
@@ -497,8 +529,8 @@ export const AddRepositories = meta.story({
 })
 
 /**
- * Settings pane of a Workspace, where an owner manages its repository, sources,
- * and upgrades: the knowledge graph still loads.
+ * Settings pane of a Workspace whose knowledge graph still loads. ctxpipe works
+ * on it, so nothing needs the owner, and the Knowledge graph row says Loading.
  */
 export const Hydrating = meta.story({
   args: {
@@ -507,52 +539,19 @@ export const Hydrating = meta.story({
 })
 
 /**
- * Settings pane of a Workspace, where an owner checks the knowledge graph. The
- * graph did not load, so the Knowledge graph card gives the next step and the
- * raw reason, and the summary links to the card.
+ * Settings pane of a Workspace whose knowledge graph did not load. The list has
+ * the raw reason, what to do when it fails again, and Try again.
  */
 export const HydrateFailed = meta.story({
   args: {
     workspace: failedHydrateWorkspaceDetail,
   },
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await canvas.findByText("The knowledge graph did not load")
-    // The summary names the card that needs the user.
-    await waitFor(() =>
-      expect(
-        canvas.getByRole("link", { name: "Knowledge graph" }),
-      ).toBeVisible(),
-    )
-  },
-})
-
-/**
- * Settings pane of a Workspace, where an owner checks the knowledge graph. The
- * load of a new commit failed while the older graph still answers. No Prepare
- * failed page shows, so the card has its own Try again.
- */
-export const HydrateFailedWithReadyGraph = meta.story({
-  args: {
-    workspace: {
-      ...failedHydrateWorkspaceDetail,
-      activeProjectionSha: "4f2a9c1d7e3b",
-    },
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await canvas.findByText("The knowledge graph did not load")
-    const retry = canvas.getByRole("button", { name: "Try again" })
-    await expect(retry).toBeVisible()
-    // The card sits below the fold of the pane: show it in the screenshot.
-    // The cards above it and the fonts set where it is, so wait until the
-    // cards have loaded and the fonts are ready before the scroll.
-    await canvas.findByRole("button", { name: /add repositories/i })
-    await waitFor(() =>
-      expect(canvasElement.querySelector("[aria-busy=true]")).toBeNull(),
-    )
-    await canvasElement.ownerDocument.fonts.ready
-    retry.scrollIntoView({ block: "center" })
+    const needs = await needsList(within(canvasElement))
+    await expect(
+      needs.getByText("The knowledge graph did not load"),
+    ).toBeVisible()
+    await expect(needs.getByRole("button", { name: "Try again" })).toBeVisible()
   },
 })
 
@@ -654,15 +653,19 @@ function stopClockOfBusyIngestion() {
  * Settings pane of a Workspace. Each source shows its live work in its own row:
  * the word of the run that is the furthest, and its time. The "3 runs" list of
  * one source is open, with the stage, the count, and the wait reason of each
- * run. The Knowledge graph card shows the hydrate, and the summary names the
- * parts at work. A press on a part of the summary moves the focus to its card.
+ * run. ctxpipe does the work, so nothing needs the owner, and each row at work
+ * says so in its state.
  */
 export const LiveWorkInSources = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const sources = within(
-      await canvas.findByRole("region", { name: "Sources" }),
-    )
+    await expect(await canvas.findByText("Nothing needs you.")).toBeVisible()
+    const graph = await openRow(canvas, "Knowledge graph")
+    await expect(
+      await graph.findByText("Indexing the newest commit…"),
+    ).toBeVisible()
+    const sources = await openRow(canvas, "Sources")
+    await expect(await sources.findByText("Working now")).toBeVisible()
     await sources.findByText("Publishing")
     await sources.findByText("Syncing")
     await userEvent.click(
@@ -677,12 +680,6 @@ export const LiveWorkInSources = meta.story({
     await expect(
       sources.getByText("You can leave this page. The work continues."),
     ).toBeVisible()
-    await expect(canvas.getByText("Indexing the newest commit…")).toBeVisible()
-    await expect(canvas.getByText(/Nothing needs you\. Running:/)).toBeVisible()
-    await userEvent.click(canvas.getByRole("link", { name: "Knowledge graph" }))
-    await expect(
-      canvas.getByRole("region", { name: "Knowledge graph" }),
-    ).toHaveFocus()
   },
   beforeEach: ({ msw }) => {
     msw.use(
@@ -698,16 +695,27 @@ export const LiveWorkInSources = meta.story({
 })
 
 /**
- * Settings pane of a Workspace. A source has a problem while its sync runs, and
- * the problem still shows. The summary counts the sources that need the owner:
- * the source with the problem and the source that waits for its merge.
+ * Settings pane of a Workspace with a source that lost its access and a source
+ * change that waits for its merge: two things, each with its own button. The
+ * owner opened the details of the first one in the Sources row.
  */
 export const SourceProblemsNeedYou = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const sources = within(
-      await canvas.findByRole("region", { name: "Sources" }),
+    const needs = await needsList(canvas)
+    await expect(needs.getByText("2 things need you")).toBeVisible()
+    await expect(
+      needs.getByRole("link", { name: "Open Connectors" }),
+    ).toHaveAttribute("href", "/acme/connectors")
+    await expect(
+      needs.getByRole("link", { name: "Open pull request" }),
+    ).toHaveAttribute("href", "https://github.com/acme/docs/pull/31")
+    await userEvent.click(
+      needs.getByRole("link", {
+        name: "Show details: ctxpipe lost access to Linear",
+      }),
     )
+    const sources = within(canvas.getByRole("region", { name: "Sources" }))
     await sources.findByText("Out of access")
     // The live work loads after the org read: it shows under the problem.
     await waitFor(() => expect(sources.getByText("Syncing now")).toBeVisible())
@@ -718,10 +726,6 @@ export const SourceProblemsNeedYou = meta.story({
         name: "Open the pull request. It opens on GitHub in a new tab.",
       }),
     ).toHaveAttribute("href", "https://github.com/acme/docs/pull/31")
-    await waitFor(() =>
-      expect(canvas.getByText(/1 part needs you:/)).toBeVisible(),
-    )
-    await expect(canvas.getByRole("link", { name: "Sources" })).toBeVisible()
   },
   beforeEach: ({ msw }) => {
     msw.use(
@@ -733,6 +737,303 @@ export const SourceProblemsNeedYou = meta.story({
       ]),
     )
     return stopClockOfBusyIngestion()
+  },
+})
+
+/** GitHub sources that the App of one connection cannot read. */
+const lostRepository = (repository: string, connectionId: string) =>
+  workspaceSourceFixture({
+    path: `sources/github/${repository}.md`,
+    provider: "github",
+    connectionId,
+    connectionName: "acme",
+    scope: { repository },
+    scopeSummary: repository,
+    status: "out_of_access",
+    statusDetail: `ctxpipe has no access to these repositories: ${repository}. Add them to the GitHub App installation of this connection.`,
+  })
+
+/**
+ * Settings pane of a Workspace that lost the access on GitHub, which stops five
+ * parts: the files, the graph, two source repositories, the format upgrade and
+ * the re-ingestion. The list has one item, because one step fixes all of them.
+ */
+export const OneCauseStopsManyParts = meta.story({
+  args: {
+    workspace: {
+      ...readOnlyWorkspaceDetail,
+      writeAccessFix: "github_access",
+      hydrateStatus: "failed",
+      hydrateError: "ctxpipe has no access to this repository.",
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const needs = await needsList(within(canvasElement))
+    await expect(needs.getByText("1 thing needs you")).toBeVisible()
+    await expect(
+      needs.getByText(
+        "Select these source repositories too: acme/app and acme/web.",
+      ),
+    ).toBeVisible()
+    await expect(
+      needs.getByText(
+        "Waiting for this: the knowledge graph, the format upgrade, and the re-ingestion.",
+      ),
+    ).toBeVisible()
+    await expect(needs.getAllByRole("button")).toHaveLength(1)
+    await waitFor(() =>
+      expect(needs.getByRole("button")).not.toHaveAttribute("data-pending"),
+    )
+  },
+  beforeEach: ({ args, msw }) => {
+    const connectionId = args.workspace.githubConnectionId ?? "con_gh"
+    msw.use(
+      workspaceSourcesHandler(
+        workspaceSourceList({
+          items: [
+            lostRepository("acme/app", connectionId),
+            lostRepository("acme/web", connectionId),
+          ],
+        }),
+      ),
+      workspaceUpgradesHandler(
+        upgradesFixture([
+          upgradeItemFixture({
+            status: "blocked",
+            blockedReason: "write_access",
+          }),
+          upgradeItemFixture({
+            key: "reingest-3",
+            kind: "reingest",
+            title: "Fresh re-ingestion of the source repositories",
+            status: "blocked",
+            blockedReason: "write_access",
+          }),
+        ]),
+      ),
+    )
+  },
+})
+
+/**
+ * Settings pane of a Workspace with five causes that have nothing to do with
+ * each other. The first item unblocks the most and has the white button. Each
+ * other item has one quiet button, and a long file list is cut to three.
+ */
+export const SeveralThingsNeedYou = meta.story({
+  args: { onFixWithAgent: fn() },
+  play: async ({ args, canvasElement }) => {
+    const needs = await needsList(within(canvasElement))
+    await expect(needs.getByText("5 things need you")).toBeVisible()
+    await expect(
+      needs
+        .getAllByRole("heading", { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual([
+      "ctxpipe cannot read partner/app",
+      "The re-ingestion failed",
+      "Linear is not connected",
+      "4 source files are not valid",
+      "Merge 2 source changes",
+    ])
+    await expect(needs.getByText("And 1 more.")).toBeVisible()
+    await userEvent.click(
+      needs.getByRole("button", { name: "Fix using agent" }),
+    )
+    await expect(args.onFixWithAgent).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "sources/slack/a.md (Unknown key: channel), sources/slack/b.md",
+      ),
+    )
+    await waitFor(() =>
+      expect(
+        needs.getByRole("button", { name: "Give access on GitHub" }),
+      ).not.toHaveAttribute("data-pending"),
+    )
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      workspaceUpgradesHandler(
+        upgradesFixture(
+          [
+            upgradeItemFixture({
+              key: "reingest-3",
+              kind: "reingest",
+              title: "Fresh re-ingestion of the source repositories",
+              status: "failed",
+              failure: {
+                code: "timeout",
+                step: "ingest",
+                repository: "acme/app",
+                summary: "The run took longer than 6 hours",
+              },
+            }),
+          ],
+          { formatVersion: 3 },
+        ),
+      ),
+      workspaceSourcesHandler(
+        workspaceSourceList({
+          items: [
+            lostRepository("partner/app", "con_partner"),
+            workspaceSourceFixture({
+              path: "sources/linear/eng.md",
+              provider: "linear",
+              status: "connection_missing",
+              statusDetail: "The connection was removed",
+            }),
+            ...["a", "b", "c", "d"].map((name) =>
+              workspaceSourceFixture({
+                path: `sources/slack/${name}.md`,
+                provider: "slack",
+                status: "invalid",
+                statusDetail: "Unknown key: channel",
+              }),
+            ),
+          ],
+          pendingChanges: [31, 32].map((number) => ({
+            path: `sources/linear/team-${number}.md`,
+            provider: "linear" as const,
+            action: "add" as const,
+            pullRequestUrl: `https://github.com/acme/docs/pull/${number}`,
+            createdAt: "2026-10-27T09:10:00.000Z",
+          })),
+        }),
+      ),
+    )
+  },
+})
+
+/**
+ * Settings pane of a Workspace that has an upgrade to start, for a member. Only
+ * an owner or admin can start it, so the item has "Ask an admin" in place of a
+ * button. The text says what the upgrade does.
+ */
+export const MemberCannotStart = meta.story({
+  play: async ({ canvasElement }) => {
+    const needs = await needsList(within(canvasElement))
+    await expect(await needs.findByText("Ask an admin")).toBeVisible()
+    await expect(needs.queryByRole("button")).toBeNull()
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      activeMemberRoleHandler("member"),
+      workspaceUpgradesHandler(upgradesFixture([upgradeItemFixture()])),
+    )
+  },
+})
+
+/**
+ * Settings pane of a Workspace whose upgrade pull request is open. The list
+ * asks the owner to merge it, with the link to GitHub as the one button.
+ */
+export const UpgradeToMerge = meta.story({
+  play: async ({ canvasElement }) => {
+    const needs = await needsList(within(canvasElement))
+    await expect(
+      needs.getByRole("link", { name: "Open pull request" }),
+    ).toHaveAttribute("href", "https://github.com/acme/docs/pull/7")
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      workspaceUpgradesHandler(
+        upgradesFixture([
+          upgradeItemFixture({
+            status: "pr_open",
+            pullRequest: {
+              url: "https://github.com/acme/docs/pull/7",
+              number: 7,
+            },
+          }),
+        ]),
+      ),
+    )
+  },
+})
+
+/**
+ * Settings pane of a Workspace that has its write access again, while the
+ * upgrade still has the old block. The list offers Check again, so the owner is
+ * not stuck behind a cause that is gone.
+ */
+export const AccessIsBack = meta.story({
+  play: async ({ canvasElement }) => {
+    const needs = await needsList(within(canvasElement))
+    await expect(
+      needs.getByText("ctxpipe has write access now. Check again to continue."),
+    ).toBeVisible()
+    await expect(
+      await needs.findByRole("button", { name: /^Check again/ }),
+    ).toBeVisible()
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      workspaceUpgradesHandler(
+        upgradesFixture([
+          upgradeItemFixture({
+            status: "blocked",
+            blockedReason: "write_access",
+          }),
+        ]),
+      ),
+    )
+  },
+})
+
+/**
+ * Settings pane of a Workspace while ctxpipe checks the write access, for
+ * example after Check again. The check can still find a problem, so the pane
+ * names the check and does not say that nothing needs the owner.
+ */
+export const CheckingWriteAccess = meta.story({
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(
+      await canvas.findByText("Checking write access…"),
+    ).toBeVisible()
+    await expect(canvas.queryByText("Nothing needs you.")).toBeNull()
+    await expect(
+      canvas.queryByRole("region", { name: /needs? you$/ }),
+    ).toBeNull()
+  },
+  args: {
+    workspace: {
+      ...docsWorkspaceDetail,
+      writeStatus: "unknown",
+      readOnlyReason: null,
+      writeAccessFix: null,
+    },
+  },
+})
+
+/**
+ * Settings pane of a Workspace while its reads run. A skeleton holds the line
+ * under the title, and the pane does not say yet that nothing needs the owner.
+ */
+export const NeedsLoading = meta.story({
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await canvas.findByRole("region", { name: "Upgrades" })
+    await expect(canvas.queryByText("Nothing needs you.")).toBeNull()
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(workspaceUpgradesHandler("loading"))
+  },
+})
+
+/**
+ * Settings pane of a Workspace whose upgrades did not load. The list says that
+ * it can miss something and offers Try again, so the owner does not read an
+ * empty list as good news.
+ */
+export const UpgradesReadFailed = meta.story({
+  play: async ({ canvasElement }) => {
+    const needs = await needsList(within(canvasElement))
+    await expect(needs.getByText("Could not load the upgrades")).toBeVisible()
+    await expect(needs.getByRole("button", { name: "Try again" })).toBeVisible()
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(workspaceUpgradesHandler("error"))
   },
 })
 
@@ -753,13 +1054,14 @@ const longHistory = Array.from({ length: 12 }, (_, index) =>
 )
 
 /**
- * Settings pane of a Workspace, with a long Upgrades history. The card stays
+ * Settings pane of a Workspace, with a long Upgrades history. The list stays
  * short with five rows. The member clicked "Show all" to show all 12 rows, and
  * opened the newest row, which gives what it showed when the upgrade ran.
  */
 export const LongUpgradeHistory = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await openRow(canvas, "Upgrades")
     await userEvent.click(
       await canvas.findByRole("button", {
         name: "History · 12 applied, last on Oct 21",
@@ -815,6 +1117,7 @@ export const RootFolder = meta.story({
   play: async ({ canvasElement }) => {
     rootFolderPatches.length = 0
     const canvas = within(canvasElement)
+    await openRow(canvas, "Repository")
     const field = await canvas.findByRole("textbox", { name: /root folder/i })
     await expect(field).toHaveValue("docs/context")
     await expect(
@@ -875,6 +1178,7 @@ export const RootFolder = meta.story({
 export const RelinkError = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await openRow(canvas, "Repository")
     await userEvent.click(
       await canvas.findByRole("button", {
         name: "Change the context repository",
@@ -927,6 +1231,7 @@ export const RenameRefused = meta.story({
   ],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await openRow(canvas, "Workspace")
     const name = canvas.getByRole("textbox", { name: /^name$/i })
     await userEvent.clear(name)
     await userEvent.type(name, "Renamed Workspace")
@@ -983,6 +1288,7 @@ export const DeleteConfirmOpen = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await openRow(canvas, "Danger zone")
     await userEvent.click(
       canvas.getByRole("button", { name: "Delete Workspace" }),
     )
@@ -1017,6 +1323,7 @@ export const DeleteConfirmOpen = meta.story({
 export const DeleteConfirmPending = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await openRow(canvas, "Danger zone")
     await userEvent.click(
       canvas.getByRole("button", { name: "Delete Workspace" }),
     )
@@ -1115,6 +1422,7 @@ export const DeleteLastWorkspaceEmptiesHome = meta.story({
         ),
       ).toBeEnabled(),
     )
+    await openRow(canvas, "Danger zone")
     await userEvent.click(
       canvas.getByRole("button", { name: "Delete Workspace" }),
     )

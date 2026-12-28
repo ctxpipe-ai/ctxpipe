@@ -39,6 +39,13 @@ export function upgradeToastLine(
     : `ctxpipe opens a pull request for format ${item.targetFormat}. Nothing changes until you merge it.`
 }
 
+/** A format item says what it changes, and that a merge applies it. */
+export function upgradeDescription(item: WorkspaceUpgradeItem): string {
+  return item.kind === "reingest"
+    ? item.description
+    : `${item.description} Format ${item.fromFormat} to format ${item.targetFormat}. ctxpipe opens one pull request. Nothing changes until you merge it.`
+}
+
 /** The owner or admin can press Start on these. */
 export function upgradeCanStart(item: WorkspaceUpgradeItem): boolean {
   return (
@@ -177,9 +184,9 @@ export function upgradeBlockedCopy(
 export function upgradeCanCheck(item: WorkspaceUpgradeItem): boolean {
   return (
     item.status === "pr_open" ||
-    (item.kind === "reingest" &&
-      item.status === "blocked" &&
-      item.blockedReason === "needs_format")
+    (item.status === "blocked" &&
+      (item.blockedReason === "needs_format" ||
+        item.blockedReason === "write_access"))
   )
 }
 
@@ -317,7 +324,9 @@ export function upgradeGroup(
  * state in `expired` is older than a minute: it is blocked again. A
  * re-ingestion that waits for the format, while a format item is open, goes
  * in the group of that format item and does not count: the format item is
- * the one thing to do. `count` gives the items that `upgradesState` counts.
+ * the one thing to do. `count` gives the items that `upgradesState` counts,
+ * and `asks` the items that wait for the user, for the list of Workspace
+ * settings. A person canceled a canceled item, so it asks for nothing.
  */
 export function upgradeGroups(
   items: WorkspaceUpgradeItem[],
@@ -336,6 +345,7 @@ export function upgradeGroups(
   }
   const groupOf = new Map<string, UpgradeGroup>()
   const count = { needs_you: 0, working: 0 }
+  const asks: WorkspaceUpgradeItem[] = []
   for (const item of items) {
     const follows =
       format !== undefined &&
@@ -347,8 +357,10 @@ export function upgradeGroups(
     lists[group].push(item)
     groupOf.set(item.key, group)
     if (!follows && group !== "done") count[group]++
+    if (!follows && group === "needs_you" && item.status !== "canceled")
+      asks.push(item)
   }
-  return { lists, groupOf, count }
+  return { lists, groupOf, count, asks }
 }
 
 /**

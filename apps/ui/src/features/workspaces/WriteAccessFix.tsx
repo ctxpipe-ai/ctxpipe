@@ -11,6 +11,26 @@ import type { Workspace } from "./types"
 import { writeStatusLabel } from "./writeStatusLabel"
 
 /**
+ * Asks ctxpipe to check the access of the org on GitHub now: the write access
+ * and the source repositories that it could not read.
+ */
+export function useCheckAccess(orgSlug: string, workspaceSlug: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: () => checkWorkspaceWriteAccess(orgSlug, workspaceSlug),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.list(orgSlug),
+      })
+      void queryClient.invalidateQueries({
+        queryKey: workspaceKeys.detail(orgSlug, workspaceSlug),
+      })
+    },
+    onError: (error: Error) => toast.error(error.message),
+  })
+}
+
+/**
  * The button that ends the state that blocks writes: each cause that a user
  * can fix has its own. It shows nothing when no step of a user helps.
  */
@@ -23,22 +43,12 @@ export function WriteAccessFix(props: {
   onCheck: () => void
   /** Opens the repository picker. Without it, the button opens the settings. */
   onSelectRepository?: () => void
+  /** @default "secondary" */
+  variant?: "primary" | "secondary"
 }) {
-  const { orgSlug, workspace } = props
+  const { orgSlug, workspace, variant = "secondary" } = props
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const check = useMutation({
-    mutationFn: () => checkWorkspaceWriteAccess(orgSlug, workspace.slug),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: workspaceKeys.list(orgSlug),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: workspaceKeys.detail(orgSlug, workspace.slug),
-      })
-    },
-    onError: (error: Error) => toast.error(error.message),
-  })
+  const check = useCheckAccess(orgSlug, workspace.slug)
   const checkAgain = () => {
     props.onCheck()
     check.mutate()
@@ -49,15 +59,17 @@ export function WriteAccessFix(props: {
       return (
         <GiveAccessOnGithub
           orgSlug={orgSlug}
-          workspace={workspace}
+          workspaceSlug={workspace.slug}
+          connectionId={workspace.githubConnectionId}
           checking={check.isPending}
+          variant={variant}
           onReturn={checkAgain}
         />
       )
     case "check_again":
       return (
         <Button
-          variant="secondary"
+          variant={variant}
           size="sm"
           isPending={check.isPending}
           onPress={checkAgain}
@@ -68,7 +80,7 @@ export function WriteAccessFix(props: {
     case "select_repository":
       return (
         <Button
-          variant="secondary"
+          variant={variant}
           size="sm"
           onPress={
             props.onSelectRepository ??
@@ -87,7 +99,7 @@ export function WriteAccessFix(props: {
       const href = formatFileUrl(workspace)
       return href ? (
         <Button
-          variant="secondary"
+          variant={variant}
           size="sm"
           href={href}
           target="_blank"

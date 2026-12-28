@@ -33,6 +33,19 @@ const filesFailed = {
   hydrateError: "No access.",
 }
 
+const lostRepository = {
+  id: "lnk_1",
+  workspaceId: "ws_1",
+  gitUrl: "https://github.com/acme/app",
+  desiredRef: null,
+  desiredSha: "aaa",
+  indexedSha: null,
+  createdAt: "2026-10-01T10:00:00.000Z",
+  indexingStatus: "failed" as const,
+  indexingError:
+    "ctxpipe has no access to this repository. Connect GitHub to this Workspace, then retry.",
+}
+
 describe("workspacePollMs", () => {
   it.each([
     ["stops when the files are loaded and writes work", {}, false],
@@ -54,6 +67,20 @@ describe("workspacePollMs", () => {
       2000,
     ],
     ["is slow while access is back but the files failed", filesFailed, 30_000],
+    [
+      "is slow while a linked repository has no access",
+      { linkedRepositories: [lostRepository] },
+      30_000,
+    ],
+    [
+      "stops when a linked repository failed for another cause",
+      {
+        linkedRepositories: [
+          { ...lostRepository, indexingError: "The parser stopped." },
+        ],
+      },
+      false,
+    ],
     [
       "is fast while the files load",
       { ...blocked, hydrateStatus: "pending", desiredSha: "bbb" },

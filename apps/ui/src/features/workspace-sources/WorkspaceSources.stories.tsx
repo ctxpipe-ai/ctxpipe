@@ -2005,7 +2005,7 @@ export const GithubRepositoryLostAccess = meta.story({
 
 const manyLinkedRepositories = Array.from({ length: 312 }, (_, index) => {
   const name = `acme/service-${String(index + 1).padStart(3, "0")}`
-  const withIssues = (index + 1) % 75 === 0
+  const failed = (index + 1) % 75 === 0
   return {
     id: `lnk_many_${index + 1}`,
     workspaceId: "ws_story1",
@@ -2014,10 +2014,10 @@ const manyLinkedRepositories = Array.from({ length: 312 }, (_, index) => {
     desiredSha: "abc",
     indexedSha: "abc",
     createdAt: "2026-10-01T10:00:00.000Z",
-    ...(withIssues
+    ...(failed
       ? {
-          indexingStatus: "complete_with_issues" as const,
-          indexingError: "Code intelligence is incomplete for 1 project",
+          indexingStatus: "failed" as const,
+          indexingError: "The Git host did not answer",
         }
       : {}),
   }
@@ -2039,7 +2039,7 @@ export const GithubManyRepositories = meta.story({
     })
     const list = within(listElement)
     await expect(list.getAllByRole("listitem")).toHaveLength(5)
-    await expect(list.getAllByText("Indexed with issues")).toHaveLength(4)
+    await expect(list.getAllByText("Not indexed")).toHaveLength(4)
 
     await expect(list.queryByText("Linked by a repositories file")).toBeNull()
     const toggle = canvas.getByRole("button", { name: "Show all 312" })

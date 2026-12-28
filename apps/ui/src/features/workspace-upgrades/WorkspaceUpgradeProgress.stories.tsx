@@ -1,7 +1,7 @@
 import type { StoryContext } from "@storybook/react-vite"
 import { HttpResponse, http } from "msw"
 import { Toaster } from "sonner"
-import { expect, userEvent, waitFor, within } from "storybook/test"
+import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
 import { signedInHandlers } from "@/mocks/handlers"
 import { activeMemberRoleHandler } from "@/mocks/workspace-sources-handlers"
@@ -85,7 +85,11 @@ const meta = preview.meta({
       orgSlug: "acme",
     } satisfies StoryRouteParams,
   },
-  args: { orgSlug: "acme", workspaceSlug: "docs" },
+  args: {
+    orgSlug: "acme",
+    workspaceSlug: "docs",
+    row: { isOpen: true, onOpenChange: fn() },
+  },
 })
 
 function withUpgrades(

@@ -120,7 +120,11 @@ const meta = preview.meta({
       orgSlug: "acme",
     } satisfies StoryRouteParams,
   },
-  args: { orgSlug: "acme", workspaceSlug: "docs" },
+  args: {
+    orgSlug: "acme",
+    workspaceSlug: "docs",
+    row: { isOpen: true, onOpenChange: fn() },
+  },
 })
 
 /**
@@ -202,7 +206,9 @@ export const PurposeLine = meta.story({
     const needsYou = await expectGroup(canvas, "Needs you", 1)
     await waitFor(() =>
       expect(
-        needsYou.getByRole("button", { name: "Start: Upgrade to format 3" }),
+        needsYou.getByRole("button", {
+          name: "Start the upgrade: Upgrade to format 3",
+        }),
       ).toBeVisible(),
     )
     expect(canvas.queryByText("Ready to start")).toBeNull()
@@ -223,7 +229,7 @@ export const AdminStartsUpgrade = meta.story({
     expect(canvas.queryByText("Ask an admin")).toBeNull()
     await userEvent.click(
       await canvas.findByRole("button", {
-        name: "Start: Upgrade to format 3",
+        name: "Start the upgrade: Upgrade to format 3",
       }),
     )
     await waitFor(() => expect(startRequests).toHaveLength(1))
@@ -1528,7 +1534,7 @@ export const StartRefused = meta.story({
     const canvas = within(canvasElement)
     await userEvent.click(
       await canvas.findByRole("button", {
-        name: "Start: Upgrade to format 3",
+        name: "Start the upgrade: Upgrade to format 3",
       }),
     )
     await waitFor(() => expect(startRequests).toHaveLength(1))
@@ -1538,7 +1544,9 @@ export const StartRefused = meta.story({
     // The card keeps its Start button: nothing was queued.
     await waitFor(() =>
       expect(
-        canvas.getByRole("button", { name: "Start: Upgrade to format 3" }),
+        canvas.getByRole("button", {
+          name: "Start the upgrade: Upgrade to format 3",
+        }),
       ).toBeEnabled(),
     )
   },
@@ -1665,13 +1673,10 @@ export const InvalidFormatFile = meta.story({
         canvas.getByText(/The format file in the repository is not valid\./),
       ).toBeVisible(),
     )
-    // No row shows, and the header does not say "Up to date". The amber edge
-    // of the card says that it needs a person.
+    // No item shows, and the state of the row names the problem.
     expect(canvas.queryByText("Up to date")).toBeNull()
     expect(canvas.queryByRole("list", { name: "Needs you" })).toBeNull()
-    expect(canvas.getByRole("region", { name: "Upgrades" })).toHaveClass(
-      "border-l-amber-400/70",
-    )
+    expect(canvas.getByText("Format not supported")).toBeVisible()
     // ctxpipe cannot read the setting from a file that is not valid: the
     // line names the cause and the fix, and offers no button.
     await waitFor(() =>
@@ -1848,10 +1853,10 @@ export const MemberSeesAutomaticUpgrades = meta.story({
  * date state (DESIGN.md Loading, Match).
  */
 export const SkeletonMatchesLoaded = meta.story({
-  render: () => (
+  render: (args) => (
     <SkeletonMatchFrame
-      skeleton={<WorkspaceUpgrades orgSlug="acme" workspaceSlug="loading" />}
-      loaded={<WorkspaceUpgrades orgSlug="acme" workspaceSlug="docs" />}
+      skeleton={<WorkspaceUpgrades {...args} workspaceSlug="loading" />}
+      loaded={<WorkspaceUpgrades {...args} />}
     />
   ),
   play: async ({ canvasElement }) => {

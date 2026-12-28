@@ -315,7 +315,7 @@ function HydrateProblemToast(props: {
     <NoticeToast
       icon={IconAlertTriangle}
       iconClassName="text-amber-300"
-      title={`${workspace.displayName}: hydrate skipped ${count} ${count === 1 ? "file" : "files"}`}
+      title={`${workspace.displayName}: ctxpipe skipped ${count} ${count === 1 ? "file" : "files"}`}
       description={
         <>
           {first ? (

@@ -1,10 +1,16 @@
-import { type ReactNode, type RefObject, useEffect, useRef } from "react"
+import { IconChevronRight } from "@tabler/icons-react"
+import type { ReactNode } from "react"
+import {
+  Button as AriaButton,
+  Disclosure as AriaDisclosure,
+  DisclosurePanel as AriaDisclosurePanel,
+} from "react-aria-components"
 
-import { TitleBlock } from "@/components/ui/TitleBlock"
+import { focusVisibleClassName } from "@/lib/focus-styles"
 import { scrollToPaneTop } from "@/lib/scroll-pane"
 import { cn } from "@/lib/utils"
 
-/** The parts of Workspace settings, each one a card. */
+/** The parts of Workspace settings, each one a row that opens. */
 export type SettingsPart =
   | "upgrades"
   | "sources"
@@ -13,8 +19,7 @@ export type SettingsPart =
   | "general"
   | "danger"
 
-/** The title of each card. The summary links to a card by its title. */
-export const settingsPartTitle: Record<SettingsPart, string> = {
+const settingsPartTitle: Record<SettingsPart, string> = {
   upgrades: "Upgrades",
   sources: "Sources",
   graph: "Knowledge graph",
@@ -25,7 +30,7 @@ export const settingsPartTitle: Record<SettingsPart, string> = {
 
 const settingsCardId = (part: SettingsPart) => `workspace-settings-${part}`
 
-/** Moves the view and the focus to a card. */
+/** Moves the view and the focus to a row. */
 export function jumpToSettingsCard(part: SettingsPart) {
   const card = document.getElementById(settingsCardId(part))
   if (!card) return
@@ -34,83 +39,105 @@ export function jumpToSettingsCard(part: SettingsPart) {
   card.focus({ preventScroll: true })
 }
 
-/**
- * A link can land on a card (#upgrades from a Home notice): the card gets the
- * focus and stays at the top while the cards above it load, until the user
- * scrolls, or for a few seconds.
- */
-function useLanding(ref: RefObject<HTMLElement | null>, landing: boolean) {
-  useEffect(() => {
-    const card = ref.current
-    if (!landing || !card) return
-    const toStart = () => scrollToPaneTop(card)
-    card.focus({ preventScroll: true })
-    toStart()
-    const keep = new ResizeObserver(toStart)
-    if (card.parentElement) keep.observe(card.parentElement)
-    const stop = () => keep.disconnect()
-    const timer = setTimeout(stop, 3000)
-    const events = ["wheel", "touchstart", "keydown"] as const
-    for (const event of events) window.addEventListener(event, stop)
-    return () => {
-      stop()
-      clearTimeout(timer)
-      for (const event of events) window.removeEventListener(event, stop)
-    }
-  }, [ref, landing])
+/** The state of a part in one or two words. */
+export type SettingsState = {
+  label: string
+  tone: "ok" | "neutral" | "working" | "attention" | "error"
+}
+
+/** Is a row open: Workspace settings holds it for all the rows. */
+export type SettingsRow = {
+  isOpen: boolean
+  onOpenChange: (isOpen: boolean) => void
+}
+
+const stateDot: Record<SettingsState["tone"], string> = {
+  ok: "bg-teal-400",
+  neutral: "bg-zinc-500",
+  working: "ctx-status-pulse bg-teal-400",
+  attention: "bg-amber-400",
+  error: "bg-red-400",
 }
 
 /**
- * One part of the Workspace: its state, its settings, and its actions. The
- * body states the state one time. The header shows only what the body does
- * not, for example "Up to date". An amber edge marks a card that needs the
- * user.
+ * One part of the Workspace as a row: its title, what it holds, and its state
+ * in a word. The user opens the row for its settings and its details. The
+ * list at the top of the page holds what the user must do, so a row has no
+ * warning of its own.
  */
 export function SettingsCard(props: {
   part: SettingsPart
-  description?: ReactNode
-  /** A short muted word on the right of the title. */
-  status?: ReactNode
-  needsYou?: boolean
-  danger?: boolean
-  /** A link landed on this card. */
-  landing?: boolean
+  /** What the row holds. */
+  description: ReactNode
+  state?: SettingsState | null
+  row: SettingsRow
   children: ReactNode
   footer?: ReactNode
 }) {
-  const ref = useRef<HTMLElement>(null)
-  useLanding(ref, props.landing ?? false)
   const id = settingsCardId(props.part)
+  const { isOpen, onOpenChange } = props.row
   return (
     <section
-      ref={ref}
       id={id}
       tabIndex={-1}
       aria-labelledby={`${id}-title`}
-      className={cn(
-        "scroll-mt-4 rounded-md border border-white/[0.07] bg-zinc-900/30 outline-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-teal-400/60",
-        props.needsYou && "border-l-2 border-l-amber-400/70",
-        props.danger && "border-red-400/15",
-      )}
+      className="scroll-mt-4 outline-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-teal-400/60"
     >
-      <TitleBlock
-        size="section"
-        titleId={`${id}-title`}
-        title={settingsPartTitle[props.part]}
-        description={props.description}
-        actions={
-          props.status ? (
-            <p className="type-meta text-muted-foreground">{props.status}</p>
-          ) : null
-        }
-        className="px-5 pt-5"
-      />
-      <div className="trim-cap px-5 pt-related pb-5">{props.children}</div>
-      {props.footer ? (
-        <div className="flex items-center justify-end gap-2 border-t border-white/[0.06] p-5">
-          {props.footer}
-        </div>
-      ) : null}
+      <AriaDisclosure isExpanded={isOpen} onExpandedChange={onOpenChange}>
+        <h2>
+          <AriaButton
+            slot="trigger"
+            className={cn(
+              "flex w-full items-center gap-3 px-5 py-4 text-left hover:bg-foreground/[0.03]",
+              focusVisibleClassName,
+              // The frame of the rows clips a ring that is outside a row.
+              "focus-visible:-outline-offset-2",
+            )}
+          >
+            <IconChevronRight
+              aria-hidden
+              className={cn(
+                "size-4 shrink-0 text-muted-foreground transition-transform",
+                isOpen && "rotate-90",
+              )}
+            />
+            <span className="flex min-w-0 flex-1 flex-col gap-pair">
+              <span id={`${id}-title`} className="type-label text-foreground">
+                {settingsPartTitle[props.part]}
+              </span>
+              <span className="type-meta text-muted-foreground">
+                {props.description}
+              </span>
+            </span>
+            {props.state ? (
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    stateDot[props.state.tone],
+                  )}
+                />
+                {props.state.label}
+              </span>
+            ) : null}
+          </AriaButton>
+        </h2>
+        {/* A closed row renders no content: it starts no read, and a link to
+            a source finds its group when the row opens. */}
+        <AriaDisclosurePanel>
+          {isOpen ? (
+            <>
+              <div className="trim-cap px-5 pt-3 pb-5">{props.children}</div>
+              {props.footer ? (
+                <div className="flex items-center justify-end gap-2 border-t border-white/[0.06] p-5">
+                  {props.footer}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </AriaDisclosurePanel>
+      </AriaDisclosure>
     </section>
   )
 }

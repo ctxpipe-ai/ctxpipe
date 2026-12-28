@@ -80,6 +80,9 @@ export function workspaceSourcesOptions(
   orgSlug: string,
   workspaceSlug: string,
 ) {
+  const afterMerge = refreshAfterMerge<WorkspaceSourceListResponse>((data) =>
+    data.pendingChanges.map((change) => change.pullRequestUrl),
+  )
   return queryOptions({
     queryKey: workspaceSourceKeys.list(orgSlug, workspaceSlug),
     queryFn: async (): Promise<WorkspaceSourceListResponse> => {
@@ -91,9 +94,13 @@ export function workspaceSourcesOptions(
         message: "Failed to load Workspace sources",
       })
     },
-    ...refreshAfterMerge<WorkspaceSourceListResponse>((data) =>
-      data.pendingChanges.map((change) => change.pullRequestUrl),
-    ),
+    ...afterMerge,
+    // A source without access comes back after a step on another site, so
+    // the page reads again until ctxpipe finds the access.
+    refetchInterval: (query) =>
+      query.state.data?.items.some((item) => item.status === "out_of_access")
+        ? pollWhileOk(15_000)(query)
+        : afterMerge.refetchInterval(query),
   })
 }
 

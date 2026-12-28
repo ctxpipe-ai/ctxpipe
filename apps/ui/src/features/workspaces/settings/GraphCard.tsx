@@ -1,12 +1,11 @@
 import { Button } from "@/components/ui/Button"
-import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link as TextLink } from "@/components/ui/Link"
 import { formatElapsed } from "@/features/workspace-upgrades/upgrade-progress"
 import { useNow } from "@/lib/useNow"
 import { cn } from "@/lib/utils"
 
 import type { IngestionItem } from "../ingestion"
-import { workspaceProjectionReady } from "../projection"
+import { workspaceHydrateView } from "../projection"
 import {
   skippedFileCopy,
   skippedFileFixable,
@@ -14,22 +13,36 @@ import {
 } from "../skipped-files"
 import type { WorkspaceDetail } from "../types"
 import {
-  HydrateFailureReason,
-  useRetryPrepare,
-} from "../WorkspaceHydrateProgress"
-import { SettingsCard } from "./SettingsCard"
+  SettingsCard,
+  type SettingsRow,
+  type SettingsState,
+} from "./SettingsCard"
 
-/** Does the knowledge graph need the user, and does ctxpipe work on it now. */
-export function graphStatus(
-  workspace: WorkspaceDetail,
-  hydrate: IngestionItem | null,
-) {
-  return {
-    needsYou:
-      workspace.hydrateStatus === "failed" ||
-      (workspace.skippedFiles?.length ?? 0) > 0,
-    working: hydrate !== null || workspace.hydrateStatus === "running",
-  }
+// Only a running hydrate pulses: a static state has a still dot.
+const graphState: Record<
+  WorkspaceDetail["hydrateStatus"],
+  { dot: string; label: string; row: SettingsState }
+> = {
+  ready: {
+    dot: "bg-teal-400",
+    label: "The knowledge graph is loaded.",
+    row: { label: "Loaded", tone: "ok" },
+  },
+  running: {
+    dot: "ctx-status-pulse bg-zinc-400",
+    label: "ctxpipe loads the knowledge graph now.",
+    row: { label: "Loading", tone: "working" },
+  },
+  pending: {
+    dot: "bg-zinc-400",
+    label: "The knowledge graph waits to load.",
+    row: { label: "Waiting to load", tone: "neutral" },
+  },
+  failed: {
+    dot: "bg-red-400",
+    label: "The knowledge graph did not load.",
+    row: { label: "Did not load", tone: "error" },
+  },
 }
 
 /**
@@ -38,8 +51,8 @@ export function graphStatus(
  * and which files it skipped.
  */
 export function GraphCard(props: {
-  orgSlug: string
   workspace: WorkspaceDetail
+  row: SettingsRow
   /** The hydrate of the newest commit that runs now. */
   hydrate: IngestionItem | null
   /** Opens a Workspace file in the Files pane. */
@@ -47,75 +60,52 @@ export function GraphCard(props: {
   /** Opens the Workspace chat with this prompt in the composer. */
   onFixWithAgent?: ((prompt: string) => void) | undefined
 }) {
-  const { orgSlug, workspace, hydrate, onFixWithAgent } = props
-  const retry = useRetryPrepare(orgSlug, workspace.slug)
-  const projectionReady = workspaceProjectionReady(workspace)
+  const { workspace, hydrate, onFixWithAgent } = props
   const skipped = workspace.skippedFiles ?? []
-  const failed = workspace.hydrateStatus === "failed"
   const now = useNow(hydrate !== null)
   const projectionLag =
     workspace.activeProjectionUrl &&
     workspace.activeProjectionUrl !== workspace.workspaceRepositoryUrl
       ? workspace.activeProjectionUrl
       : null
-  // Only a running hydrate pulses: a static state has a still dot.
-  const state =
-    workspace.hydrateStatus === "ready"
-      ? { dot: "bg-teal-400", label: "The knowledge graph is loaded." }
-      : workspace.hydrateStatus === "running"
-        ? {
-            dot: "ctx-status-pulse bg-zinc-400",
-            label: "ctxpipe loads the knowledge graph now.",
-          }
-        : { dot: "bg-zinc-400", label: "The knowledge graph waits to load." }
+  // A load that waits for a new try after an error did not load either.
+  const status =
+    workspaceHydrateView(workspace) === "failed"
+      ? "failed"
+      : workspace.hydrateStatus
+  const state = graphState[status]
+  // A file from before Workspaces is not for the user to fix.
+  const inGit = skipped.filter((file) => file.source !== "legacy-overlay")
+  const count = inGit.length || skipped.length
+  const rowState: SettingsState =
+    status !== "ready"
+      ? state.row
+      : hydrate
+        ? { label: "Indexing", tone: "working" }
+        : skipped.length
+          ? {
+              label: `${count} ${count === 1 ? "file" : "files"} skipped`,
+              tone: inGit.length ? "attention" : "neutral",
+            }
+          : state.row
   return (
     <SettingsCard
       part="graph"
-      needsYou={graphStatus(workspace, hydrate).needsYou}
+      description="What ctxpipe knows from the files of this Workspace, and the files that it skipped."
+      state={rowState}
+      row={props.row}
     >
       <div className="flex flex-col gap-related">
-        {failed ? (
-          // The amber edge of the card marks the block: no second frame.
-          <InlineAlert
-            variant="error"
-            framed={false}
-            title="The knowledge graph did not load"
-            actions={
-              // Without a ready graph, the Prepare failed page has Try again.
-              projectionReady ? (
-                <Button
-                  variant="outline"
-                  isPending={retry.isPending}
-                  onPress={() => retry.mutate()}
-                >
-                  Try again
-                </Button>
-              ) : null
-            }
-          >
-            <HydrateFailureReason
-              orgSlug={orgSlug}
-              hydrateError={workspace.hydrateError}
-              sentence={
-                projectionReady
-                  ? "Try again. If it fails again, change the Workspace repository below."
-                  : "Select Try again on the Workspace page. If it fails again, change the Workspace repository below."
-              }
-              tone="muted"
-            />
-          </InlineAlert>
-        ) : (
-          <p className="type-body text-muted-foreground">
-            <span
-              aria-hidden
-              className={cn(
-                "mr-2 inline-block size-1.5 rounded-full align-middle",
-                state.dot,
-              )}
-            />
-            {state.label}
-          </p>
-        )}
+        <p className="type-body text-muted-foreground">
+          <span
+            aria-hidden
+            className={cn(
+              "mr-2 inline-block size-1.5 rounded-full align-middle",
+              state.dot,
+            )}
+          />
+          {state.label}
+        </p>
         {hydrate ? (
           <p className="type-body text-muted-foreground">
             <span

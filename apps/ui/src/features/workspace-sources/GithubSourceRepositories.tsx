@@ -97,7 +97,7 @@ function scopeItems(source: WorkspaceSource): ScopeItem[] {
     : []
 }
 
-function scopeRepositories(source: WorkspaceSource): string[] {
+export function scopeRepositories(source: WorkspaceSource): string[] {
   return scopeItems(source).map(itemName)
 }
 
@@ -149,9 +149,10 @@ function linkedStatus(item: WorkspaceLinkedRepository): StatusTag {
   if (indexed && item.indexingStatus === "complete_with_issues") {
     return {
       label: "Indexed with issues",
-      hint: "ctxpipe indexed the latest commit that it knows, but some parts of the index are incomplete.",
-      tone: "attention",
-      ...attentionTagStyle,
+      hint: "ctxpipe indexed the latest commit that it knows, but some parts of the index are incomplete. You do not have to do anything.",
+      tone: "neutral",
+      className: pendingTag.className,
+      dotClassName: pendingTag.dotClassName,
     }
   }
   if (indexed) {
@@ -196,11 +197,19 @@ function indexNote(linked: WorkspaceLinkedRepository | null): string | null {
     : null
 }
 
-/** A row needs attention when its index failed or has issues, or its source is not ok. */
+/** Only a failed index is a warning: an index with gaps works. */
+const indexNoteClassName = (linked: WorkspaceLinkedRepository | null) =>
+  linked?.indexingStatus === "failed"
+    ? "text-amber-200/80"
+    : "text-muted-foreground"
+
+/**
+ * A row needs attention when its index failed, or its source is not ok. An
+ * index with gaps works, and no step of the user closes the gaps.
+ */
 export function repositoryNeedsAttention(row: RepositoryRow): boolean {
   return (
     row.linked?.indexingStatus === "failed" ||
-    row.linked?.indexingStatus === "complete_with_issues" ||
     (row.source != null && row.source.status !== "ok")
   )
 }
@@ -382,7 +391,10 @@ export function GithubSourceRepositories(props: {
                       </p>
                     ) : null,
                     indexNote(row.linked) ? (
-                      <p key="issues" className="text-amber-200/80">
+                      <p
+                        key="issues"
+                        className={indexNoteClassName(row.linked)}
+                      >
                         {indexNote(row.linked)}
                       </p>
                     ) : null,
@@ -533,7 +545,7 @@ export function GithubSourceRepositories(props: {
                       <p
                         className={cn(
                           sourceRowNoteClassName,
-                          "text-amber-200/80",
+                          indexNoteClassName(row.linked),
                         )}
                       >
                         {indexNote(row.linked)}

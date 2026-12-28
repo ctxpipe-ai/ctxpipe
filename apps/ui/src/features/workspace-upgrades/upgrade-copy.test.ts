@@ -184,6 +184,13 @@ describe("upgrade copy", () => {
       blockedReason: "needs_format",
     } as WorkspaceUpgradeItem
     expect(upgradeCanCheck(blocked)).toBe(true)
+    // The block on the write access can be stale after the access came back.
+    expect(upgradeCanCheck({ ...blocked, blockedReason: "write_access" })).toBe(
+      true,
+    )
+    expect(
+      upgradeCanCheck({ ...blocked, blockedReason: "sandbox_unavailable" }),
+    ).toBe(false)
     expect(upgradeCanCheck(item("pr_open"))).toBe(true)
     expect(upgradeCanCheck(item("awaiting_operator"))).toBe(false)
   })
@@ -377,11 +384,22 @@ describe("the Status group says if the user must act (CTX-980)", () => {
     )
     expect(open.lists.needs_you).toHaveLength(2)
     expect(open.count).toEqual({ needs_you: 1, working: 0 })
+    expect(open.asks.map((item) => item.key)).toEqual(["format-3"])
     // With no open format item, the re-ingestion counts for itself.
     expect(upgradeGroups([needsFormat], 2, new Set()).count).toEqual({
       needs_you: 1,
       working: 0,
     })
+  })
+
+  it("does not ask for an item that a person canceled", () => {
+    const groups = upgradeGroups(
+      [fixture({ kind: "reingest", status: "canceled" })],
+      3,
+      new Set(),
+    )
+    expect(groups.lists.needs_you).toHaveLength(1)
+    expect(groups.asks).toEqual([])
   })
 
   it("moves a checking state older than a minute back to Needs you", () => {

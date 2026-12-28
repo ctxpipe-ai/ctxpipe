@@ -30,7 +30,10 @@ import {
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
 import { orgConnectionsOptions } from "@/features/connectors/queries/org-connections"
-import { workspaceNeedsFormatUpgrade } from "@/features/workspace-upgrades/format-gate"
+import {
+  formatUpgradeCopy,
+  workspaceNeedsFormatUpgrade,
+} from "@/features/workspace-upgrades/format-gate"
 import { FormatUpgradeNotice } from "@/features/workspace-upgrades/FormatUpgradeNotice"
 import { workspaceUpgradesOptions } from "@/features/workspace-upgrades/queries"
 import type { WorkspaceLinkedRepository } from "@/features/workspaces/types"
@@ -626,6 +629,24 @@ export function WorkspaceSources(props: {
       !data?.fileError
     : groups.length === 0 && unknownProvider.length === 0 && !data?.fileError
 
+  const upgradeNotice = (
+    <div className="mt-related">
+      {liveStatus ? (
+        // The list at the top of Workspace settings has the upgrade.
+        <p className="max-w-prose type-body text-muted-foreground">
+          {formatUpgradeCopy("sources").body}
+        </p>
+      ) : (
+        <FormatUpgradeNotice
+          orgSlug={orgSlug}
+          workspaceSlug={workspaceSlug}
+          context="sources"
+          items={upgradesQuery.data?.items ?? []}
+        />
+      )}
+    </div>
+  )
+
   return (
     // The section is the container of the table columns (`source-table.ts`).
     <section
@@ -726,14 +747,7 @@ export function WorkspaceSources(props: {
           </InlineAlert>
         </div>
       ) : needsUpgrade && isEmpty ? (
-        <div className="mt-related">
-          <FormatUpgradeNotice
-            orgSlug={orgSlug}
-            workspaceSlug={workspaceSlug}
-            context="sources"
-            items={upgradesQuery.data?.items ?? []}
-          />
-        </div>
+        upgradeNotice
       ) : isEmpty ? (
         <EmptyState
           align="start"
@@ -748,16 +762,7 @@ export function WorkspaceSources(props: {
         />
       ) : (
         <>
-          {needsUpgrade ? (
-            <div className="mt-related">
-              <FormatUpgradeNotice
-                orgSlug={orgSlug}
-                workspaceSlug={workspaceSlug}
-                context="sources"
-                items={upgradesQuery.data?.items ?? []}
-              />
-            </div>
-          ) : null}
+          {needsUpgrade ? upgradeNotice : null}
           {data?.fileError ? (
             <div className="mt-related">
               <InlineAlert

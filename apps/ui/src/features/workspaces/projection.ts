@@ -1,4 +1,4 @@
-import type { Workspace, WorkspaceStorePhase } from "./types"
+import type { Workspace, WorkspaceDetail, WorkspaceStorePhase } from "./types"
 
 export type WorkspaceHydrateView =
   | "waiting_for_tip"
@@ -78,6 +78,25 @@ export function writeCheckInFlight(input: {
   return input.writeStatus === "unknown" && !input.readOnlyReason
 }
 
+/** The error text of ctxpipe for a repository that GitHub does not give it. */
+export function isNoAccessError(error: string | null | undefined): boolean {
+  return error?.startsWith("ctxpipe has no access to this repository.") ?? false
+}
+
+/**
+ * The linked repositories that ctxpipe could not index because it has no
+ * access. ctxpipe tries them again when GitHub gives the access back.
+ */
+export function repositoriesWithoutAccess(input: {
+  linkedRepositories?: WorkspaceDetail["linkedRepositories"]
+}) {
+  return (input.linkedRepositories ?? []).filter(
+    (repository) =>
+      repository.indexingStatus === "failed" &&
+      isNoAccessError(repository.indexingError),
+  )
+}
+
 /** The fast poll for a running write-access check stops after this time. */
 export const WRITE_CHECK_POLL_CAP_MS = 3 * 60_000
 
@@ -110,12 +129,14 @@ export function writeAccessPollMs(
 
 /**
  * How often the Workspace page reads the Workspace again. A write check comes
- * first: it also runs when the files failed to load. Files that failed can
- * load again after access returns, so the page keeps a slow poll for them.
+ * first: it also runs when the files failed to load. Files that failed, and
+ * repositories without access, can load again after access returns, so the
+ * page keeps a slow poll for them.
  */
 export function workspacePollMs(
   workspace: Parameters<typeof writeAccessPollMs>[0] &
-    Parameters<typeof workspacePrepareNeedsPoll>[0],
+    Parameters<typeof workspacePrepareNeedsPoll>[0] &
+    Parameters<typeof repositoriesWithoutAccess>[0],
   options: { stalled: boolean },
 ): number | false {
   const access = writeAccessPollMs(workspace, options)
@@ -123,6 +144,9 @@ export function workspacePollMs(
   if (workspacePrepareNeedsPoll(workspace)) return FAST_POLL_MS
   return (
     access ||
-    (workspaceHydrateView(workspace) === "failed" ? SLOW_POLL_MS : false)
+    (workspaceHydrateView(workspace) === "failed" ||
+    repositoriesWithoutAccess(workspace).length
+      ? SLOW_POLL_MS
+      : false)
   )
 }

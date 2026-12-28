@@ -5,16 +5,14 @@ import {
   IconGitPullRequest,
   IconInfoCircle,
 } from "@tabler/icons-react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
 import { Fragment, type ReactNode, useState } from "react"
 import {
   Button as AriaButton,
   Disclosure as AriaDisclosure,
   DisclosurePanel as AriaDisclosurePanel,
 } from "react-aria-components"
-import { toast } from "sonner"
 
-import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
 import {
   Disclosure,
@@ -23,7 +21,6 @@ import {
 } from "@/components/ui/Disclosure"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link as TextLink } from "@/components/ui/Link"
-import { Modal } from "@/components/ui/Modal"
 import { SkeletonText, useSkeletonHold } from "@/components/ui/Skeleton"
 import {
   Tooltip,
@@ -31,7 +28,11 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/Tooltip"
-import { SettingsCard } from "@/features/workspaces/settings/SettingsCard"
+import {
+  SettingsCard,
+  type SettingsRow,
+  type SettingsState,
+} from "@/features/workspaces/settings/SettingsCard"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { useIsOrgAdmin } from "@/lib/org-member-role"
 import { cn } from "@/lib/utils"
@@ -39,11 +40,7 @@ import { cn } from "@/lib/utils"
 import { AutomaticUpgradesSwitch } from "./AutomaticUpgradesSwitch"
 import { useExpiredCheckingKeys } from "./checking-format-clock"
 import {
-  cancelWorkspaceUpgrade,
-  checkWorkspaceUpgradesAndWait,
   type WorkspaceUpgradeItem,
-  type WorkspaceUpgrades as WorkspaceUpgradesData,
-  workspaceUpgradeKeys,
   workspaceUpgradeModeOptions,
   workspaceUpgradesOptions,
 } from "./queries"
@@ -51,26 +48,21 @@ import {
   CHECKING_FORMAT_COPY,
   formatHealthLine,
   legacyKnowledgeCopy,
-  MEMBER_ASK_ADMIN,
   UPGRADE_WAITS_LABEL,
   upgradeBlockedCopy,
+  upgradeDescription,
   upgradeFailedTitle,
-  upgradeCanCancel,
-  upgradeCanCheck,
-  upgradeCanStart,
   upgradeGroups,
   upgradeHistoryLine,
   upgradeIsCheckingFormat,
   upgradeNotices,
   upgradeSpendLine,
-  upgradeStartsAgain,
   upgradeStatusLabel,
   upgradeWaitingCopy,
   upgradesState,
 } from "./upgrade-copy"
 import {
   type UpgradeFailure,
-  upgradeFailureAllowsStartAgain,
   upgradeFailureCopy,
   upgradeFailurePrompt,
 } from "./upgrade-failure"
@@ -79,14 +71,14 @@ import {
   upgradeCheckTime,
   upgradeProgress,
 } from "./upgrade-progress"
+import { UpgradeAction } from "./UpgradeAction"
 import { UpgradeRunProgress } from "./UpgradeRunProgress"
-import { useStartWorkspaceUpgrade } from "./use-start-upgrade"
 
 type UpgradeGroup = "needs_you" | "working" | "done"
 
 /**
- * The upgrades of one Workspace, in the groups of the card. The card and the
- * summary of Workspace settings both read it: the one query and the one
+ * The upgrades of one Workspace, in the groups of the row. The Upgrades row and
+ * the list of Workspace settings both read it: the one query and the one
  * checking clock, so they always agree.
  */
 function useUpgradeGroups(orgSlug: string, workspaceSlug: string) {
@@ -115,24 +107,54 @@ function useUpgradeGroups(orgSlug: string, workspaceSlug: string) {
     formatVersion,
     expired,
     state,
-    needsYou: query.isError || state === "needs_you",
-    working: state === "working" || state === "checking_format",
     ...groups,
   }
 }
 
 /**
- * The state of the upgrades for the summary of Workspace settings: do they
- * need the user, and does ctxpipe work on them now.
+ * The upgrades that wait for the user, for the list at the top of Workspace
+ * settings. The same read as the Upgrades row, so the two always agree.
  */
-export function useUpgradesStatus(orgSlug: string, workspaceSlug: string) {
-  const { query, needsYou, working } = useUpgradeGroups(orgSlug, workspaceSlug)
-  return { loading: query.isPending, needsYou, working }
+export function useUpgradesThatWait(orgSlug: string, workspaceSlug: string) {
+  const { query, asks, formatVersion } = useUpgradeGroups(
+    orgSlug,
+    workspaceSlug,
+  )
+  return { query, asks, formatVersion }
 }
 
 /**
- * The dot of an upgrade row: the kind of attention that it wants. The amber
- * edge of the card already says that a row needs the user, so that dot is
+ * The state of all the upgrades in a word, for the row. Each item has its own
+ * status in the open row, so the word here does not repeat it.
+ */
+function upgradesRowState(
+  upgrades: ReturnType<typeof useUpgradeGroups>,
+): SettingsState | null {
+  const { query, state, asks, lists } = upgrades
+  if (query.isError) return { label: "Could not load", tone: "error" }
+  switch (state) {
+    case null:
+      return null
+    case "needs_you":
+      if (asks.some((item) => item.status === "failed"))
+        return { label: "Failed", tone: "error" }
+      if (asks.length) return { label: "Needs you", tone: "attention" }
+      // Without an item, the format file itself needs the user.
+      return lists.needs_you.length
+        ? { label: "Canceled", tone: "neutral" }
+        : { label: "Format not supported", tone: "attention" }
+    case "working":
+      return { label: "Working now", tone: "working" }
+    case "checking_format":
+      return { label: "Checking the format", tone: "working" }
+    case "up_to_date":
+      return { label: "Up to date", tone: "ok" }
+  }
+}
+
+/**
+ * The dot of an upgrade row: the kind of attention that it wants. The list
+ * at the top of the page says that an item needs the user, so that dot is
  * neutral. Only a failed row (red) and a running row (teal pulse) color it.
  */
 function upgradeDot(item: WorkspaceUpgradeItem, group: UpgradeGroup) {
@@ -141,13 +163,6 @@ function upgradeDot(item: WorkspaceUpgradeItem, group: UpgradeGroup) {
   if (group === "needs_you")
     return { className: "bg-zinc-400", label: "Needs you" }
   return { className: "ctx-status-pulse bg-teal-400", label: "Working" }
-}
-
-/** A format item says what it changes, and that a merge applies it. */
-function upgradeDescription(item: WorkspaceUpgradeItem): string {
-  return item.kind === "reingest"
-    ? item.description
-    : `${item.description} Format ${item.fromFormat} to format ${item.targetFormat}. ctxpipe opens one pull request. Nothing changes until you merge it.`
 }
 
 /**
@@ -188,10 +203,10 @@ function PullRequestLink(props: {
 
 /**
  * The problem of one upgrade row (blocked or failed) as quiet text, with its
- * fix next to it. It is not an `InlineAlert`: the amber edge of the card is
- * the one warning signal of the block, and the dot of the row is the one
- * marker of the item (owner review, rule R3). A frame or an icon here would
- * be a third signal.
+ * fix next to it. It is not an `InlineAlert`: the list at the top of the page
+ * is the one warning signal, and the dot of the row is the one marker of the
+ * item (owner review, rule R3). A frame or an icon here would be a third
+ * signal.
  */
 function ItemProblem(props: {
   /** A status word in front of the title, for example "Blocked". */
@@ -370,73 +385,25 @@ function UpgradeDetail(props: {
 }
 
 /**
- * The Cancel action of a queued or running re-ingestion, with a confirm
- * step: a cancel stops the run, and a new start runs the repositories that
- * did not finish again.
- */
-function CancelUpgradeButton(props: {
-  item: WorkspaceUpgradeItem
-  isCanceling: boolean
-  onCancel: () => void
-}) {
-  const [isOpen, setOpen] = useState(false)
-  return (
-    <>
-      <Button
-        variant="secondary"
-        size="sm"
-        isPending={props.isCanceling}
-        onPress={() => setOpen(true)}
-        aria-label={`Cancel: ${props.item.title}`}
-      >
-        Cancel
-      </Button>
-      <Modal isOpen={isOpen} onOpenChange={setOpen} isDismissable>
-        <AlertDialog
-          title="Cancel the re-ingestion?"
-          variant="destructive"
-          actionLabel="Cancel re-ingestion"
-          cancelLabel="Keep running"
-          onAction={props.onCancel}
-        >
-          ctxpipe stops the run now. It makes no more model calls and publishes
-          nothing more from this run. A repository that already finished keeps
-          its new knowledge. You can start the re-ingestion again later.
-        </AlertDialog>
-      </Modal>
-    </>
-  )
-}
-
-/**
  * One upgrade that needs the user or runs now: a row with a dot, its facts
- * in one muted line, and its action on the right of the title. `isAdmin` is
- * `null` while the role loads: no action shows. The row shows no cost or
- * time estimate: the p50 to p90 range was too wide to help (CTX-894). The
- * description says that a re-ingestion costs money.
+ * in one muted line, and its action on the right of the title. The row shows
+ * no cost or time estimate: the p50 to p90 range was too wide to help
+ * (CTX-894). The description says that a re-ingestion costs money.
  */
-function UpgradeItemCard(props: {
+function UpgradeItemRow(props: {
   item: WorkspaceUpgradeItem
   /** The format that ctxpipe read last: a re-ingestion that needs it can be stale. */
   formatVersion: number | null
   group: UpgradeGroup
   /** The checking state of this item is older than a minute: it is blocked again. */
   checkingExpired: boolean
-  isAdmin: boolean | null
-  onStart: () => void
-  onCheck?: () => void
-  /** Stops a queued or running re-ingestion. */
-  onCancel: () => void
-  isStarting?: boolean
-  isChecking?: boolean
-  isCanceling: boolean
-  /** The org of the item: the failure alert links to its connectors. */
-  orgSlug?: string
+  /** The org of the item: the failure links to its connectors. */
+  orgSlug: string
+  workspaceSlug: string
   /** Opens the chat with this prompt ("Fix using agent"). */
-  onFixWithAgent?: ((prompt: string) => void) | undefined
+  onFixWithAgent: ((prompt: string) => void) | undefined
 }) {
-  const { item, isAdmin, onStart, onCheck, onCancel, isStarting, isChecking } =
-    props
+  const { item } = props
   // After a minute, the checking state ends and the blocked line comes back.
   const formatVersion = props.checkingExpired ? null : props.formatVersion
   const checkingFormat = upgradeIsCheckingFormat(item, formatVersion)
@@ -477,40 +444,16 @@ function UpgradeItemCard(props: {
       : upgradeCheckResult(item, props.formatVersion),
     spend,
   ].filter((line): line is string => Boolean(line))
-  const action =
-    upgradeCanCancel(item) && isAdmin === true ? (
-      <CancelUpgradeButton
-        item={item}
-        isCanceling={props.isCanceling}
-        onCancel={onCancel}
-      />
-    ) : upgradeCanCheck(item) && isAdmin === true && onCheck ? (
-      <Button
-        variant="secondary"
-        size="sm"
-        isPending={isChecking}
-        onPress={onCheck}
-        aria-label={`Check again: ${item.title}`}
-      >
-        Check again
-      </Button>
-    ) : upgradeCanStart(item) &&
-      isAdmin === true &&
-      upgradeFailureAllowsStartAgain(item) ? (
-      <Button
-        variant="primary"
-        size="sm"
-        isPending={isStarting}
-        onPress={onStart}
-        aria-label={`${upgradeStartsAgain(item) ? "Start again" : "Start"}: ${item.title}`}
-      >
-        {upgradeStartsAgain(item) ? "Start again" : "Start"}
-      </Button>
-    ) : (upgradeCanStart(item) ||
-        (item.status === "blocked" && upgradeCanCheck(item))) &&
-      isAdmin === false ? (
-      <p className="pt-1 text-xs text-muted-foreground">{MEMBER_ASK_ADMIN}</p>
-    ) : null
+  const action = (
+    <UpgradeAction
+      orgSlug={props.orgSlug}
+      workspaceSlug={props.workspaceSlug}
+      item={item}
+      formatVersion={props.formatVersion}
+      // The list at the top of the page has the primary button.
+      variant="secondary"
+    />
+  )
   return (
     <li className="px-5 py-4" aria-label={item.title}>
       <div className="flex items-start justify-between gap-4">
@@ -539,9 +482,7 @@ function UpgradeItemCard(props: {
             ) : null}
           </div>
         </div>
-        {action && !actionAtProblem ? (
-          <div className="shrink-0">{action}</div>
-        ) : null}
+        {actionAtProblem ? null : <div className="shrink-0">{action}</div>}
       </div>
       <div className="pl-3.5">
         <UpgradeDetail
@@ -602,92 +543,6 @@ function UpgradeFailureDetail(props: {
         <p>ctxpipe already started this upgrade again once by itself.</p>
       ) : null}
     </ItemProblem>
-  )
-}
-
-function UpgradeItemRow(props: {
-  item: WorkspaceUpgradeItem
-  formatVersion: number | null
-  group: UpgradeGroup
-  checkingExpired: boolean
-  orgSlug: string
-  workspaceSlug: string
-  isAdmin: boolean | null
-  onFixWithAgent: ((prompt: string) => void) | undefined
-}) {
-  const { item, orgSlug, workspaceSlug, isAdmin } = props
-  const queryClient = useQueryClient()
-  // One mutation for each row: the pending state of one row stays apart.
-  const startMutation = useStartWorkspaceUpgrade(orgSlug, workspaceSlug, item)
-  const invalidate = () =>
-    Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: workspaceUpgradeKeys.list(orgSlug, workspaceSlug),
-      }),
-      queryClient.invalidateQueries({
-        queryKey: workspaceUpgradeKeys.pending(orgSlug),
-      }),
-    ])
-  const cancelMutation = useMutation({
-    mutationFn: () => cancelWorkspaceUpgrade(orgSlug, workspaceSlug, item.key),
-    onSuccess: () => {
-      toast.success(
-        "The re-ingestion is canceled. ctxpipe makes no more model calls for it.",
-      )
-    },
-    onError: (error: Error) => {
-      toast.error(error.message)
-    },
-    onSettled: invalidate,
-  })
-  const checkMutation = useMutation({
-    mutationFn: () =>
-      checkWorkspaceUpgradesAndWait(
-        queryClient,
-        orgSlug,
-        workspaceSlug,
-        item.key,
-      ),
-    onSuccess: (result) => {
-      if (result === "pending") {
-        toast.message(
-          "ctxpipe has not finished the check yet. This page shows the result when it does.",
-        )
-        return
-      }
-      const found = queryClient
-        .getQueryData<WorkspaceUpgradesData>(
-          workspaceUpgradeKeys.list(orgSlug, workspaceSlug),
-        )
-        ?.items.find(({ key }) => key === item.key)
-      toast.success(
-        (found && upgradeCheckResult(found, props.formatVersion)) ??
-          "ctxpipe checked the Workspace. The upgrade is not pending any more.",
-      )
-    },
-    onError: (error: Error) => {
-      toast.error(
-        `${error.message.replace(/\.$/, "")}. Press Check again to try again.`,
-      )
-    },
-    onSettled: invalidate,
-  })
-  return (
-    <UpgradeItemCard
-      item={item}
-      formatVersion={props.formatVersion}
-      group={props.group}
-      checkingExpired={props.checkingExpired}
-      isAdmin={isAdmin}
-      isStarting={startMutation.isPending}
-      isChecking={checkMutation.isPending}
-      isCanceling={cancelMutation.isPending}
-      onStart={() => startMutation.mutate()}
-      onCheck={() => checkMutation.mutate()}
-      onCancel={() => cancelMutation.mutate()}
-      orgSlug={orgSlug}
-      onFixWithAgent={props.onFixWithAgent}
-    />
   )
 }
 
@@ -889,16 +744,15 @@ function UpgradeHistory(props: {
 }
 
 /**
- * The Upgrades card of Workspace settings (CTX-980). Each upgrade that needs
- * the user or runs now is a row with a dot and its action. Under them: the
- * automatic-upgrades switch, the format, and the history. The header says
- * "Up to date" only when no row shows and the format is the latest.
+ * The Upgrades row of Workspace settings (CTX-980). Each upgrade that needs
+ * the user or runs now is an item with a dot and its action. Under them: the
+ * automatic-upgrades switch, the format, and the history. The closed row says
+ * the state of the upgrade that is the most urgent.
  */
 export function WorkspaceUpgrades(props: {
   orgSlug: string
   workspaceSlug: string
-  /** A link landed on the card (#upgrades). */
-  landing?: boolean
+  row: SettingsRow
   /** Opens the chat with a prompt: the "Fix using agent" action of a failed item. */
   onFixWithAgent?: (prompt: string) => void
 }) {
@@ -906,20 +760,13 @@ export function WorkspaceUpgrades(props: {
   const upgrades = useUpgradeGroups(orgSlug, workspaceSlug)
   const { query, data, formatVersion, expired, lists, groupOf } = upgrades
   // The switch row reads its own setting. The skeleton waits for it too, so
-  // the card does not grow a second time (CTX-1466).
-  const setting = useQuery(workspaceUpgradeModeOptions(orgSlug, workspaceSlug))
+  // the row does not grow a second time (CTX-1466).
+  const setting = useQuery({
+    ...workspaceUpgradeModeOptions(orgSlug, workspaceSlug),
+    enabled: props.row.isOpen,
+  })
   const loading = useSkeletonHold(query.isPending || setting.isPending)
   const isAdmin = useIsOrgAdmin(orgSlug)
-  const needsYou = !loading && upgrades.needsYou
-  // The rows say "needs you" and "working". The header says what they do not.
-  const status =
-    loading || upgrades.state === null
-      ? null
-      : upgrades.state === "checking_format"
-        ? "Checking the format"
-        : upgrades.state === "up_to_date"
-          ? "Up to date"
-          : null
   const row = (item: WorkspaceUpgradeItem) => (
     <UpgradeItemRow
       key={item.key}
@@ -929,7 +776,6 @@ export function WorkspaceUpgrades(props: {
       checkingExpired={expired.has(item.key)}
       orgSlug={orgSlug}
       workspaceSlug={workspaceSlug}
-      isAdmin={isAdmin}
       onFixWithAgent={props.onFixWithAgent}
     />
   )
@@ -937,13 +783,12 @@ export function WorkspaceUpgrades(props: {
   return (
     <SettingsCard
       part="upgrades"
-      description="ctxpipe keeps this Workspace current."
-      status={status}
-      needsYou={needsYou}
-      landing={props.landing ?? false}
+      description="The format of the repository, and the re-ingestion of the sources."
+      state={upgradesRowState(upgrades)}
+      row={props.row}
     >
       {loading ? (
-        // The box of the loaded "Up to date" card: the switch with its help
+        // The box of the loaded "Up to date" row: the switch with its help
         // line, and the format line, which wraps under them on a narrow card
         // (DESIGN.md Loading, Match).
         <div
@@ -960,7 +805,7 @@ export function WorkspaceUpgrades(props: {
           </div>
         </div>
       ) : query.isError ? (
-        // The amber edge of the card marks the block: no second frame.
+        // The row is the frame, so the alert has none.
         <InlineAlert
           variant="error"
           framed={false}
