@@ -12,7 +12,10 @@ import {
 import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import { CONNECTOR_MIRROR_ROOTS } from "../domain/codeIngestion/connectorMirrorPaths.js"
-import { LINEAR_ID_KEY_PREFIX } from "../domain/codeIngestion/referenceResolver.js"
+import {
+  ENTITY_ID_KEY_PREFIX,
+  REPOSITORY_KEY_PREFIX,
+} from "../domain/codeIngestion/referenceResolver.js"
 import { mapPool } from "../lib/mapPool.js"
 import { log } from "../observability/logger.js"
 
@@ -3178,11 +3181,12 @@ const keyId = (workspaceId: string, target: string) =>
 
 /**
  * True for the relation `alias` when a key target of it that names no
- * document is no relation and no broken link: a `MENTIONS` key (CTX-1502)
- * or a Linear id key (CTX-1716).
+ * document is no relation and no broken link: a `MENTIONS` key (CTX-1502),
+ * a provider id key (CTX-1716), or a link to a repository that no source of
+ * the Workspace names (ADR-087).
  */
 const optionalTarget = (alias: string) =>
-  `(${alias}.predicate = 'MENTIONS' OR startsWith(${alias}.dst_doc, '${REFERENCE_TARGET_PREFIX}${LINEAR_ID_KEY_PREFIX}'))`
+  `(${alias}.predicate = 'MENTIONS' OR startsWith(${alias}.dst_doc, '${REFERENCE_TARGET_PREFIX}${ENTITY_ID_KEY_PREFIX}') OR (${alias}.predicate = 'LINKS_TO' AND startsWith(${alias}.dst_doc, '${REFERENCE_TARGET_PREFIX}${REPOSITORY_KEY_PREFIX}')))`
 
 /**
  * The target that the relation `alias` states, when the reader needs it: the

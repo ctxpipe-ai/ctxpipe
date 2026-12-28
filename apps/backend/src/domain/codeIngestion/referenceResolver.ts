@@ -1,3 +1,4 @@
+import { asStringArray } from "./connectorFrontmatter.js"
 import { isConnectorMirrorPath } from "./connectorMirrorPaths.js"
 
 /**
@@ -79,10 +80,11 @@ export function issueDedupKey(identifier: string): string {
 }
 
 /**
- * The start of the key of a Linear entity by its id (CTX-1716). The store
- * reads a key target with this start that names no document as no relation.
+ * The start of the key of a provider entity by its id (CTX-1716), for
+ * example `ent:linear:…` and `ent:datadog:…`. The store reads a key target
+ * with this start that names no document as no relation.
  */
-export const LINEAR_ID_KEY_PREFIX = "ent:linear:"
+export const ENTITY_ID_KEY_PREFIX = "ent:"
 
 /**
  * The key of a Linear entity by its id, for example a label, a project, a
@@ -92,8 +94,58 @@ export const LINEAR_ID_KEY_PREFIX = "ent:linear:"
  */
 export function linearIdDedupKey(id: unknown): string | null {
   return typeof id === "string" && id.trim()
-    ? `${LINEAR_ID_KEY_PREFIX}${id.trim().toLowerCase()}`
+    ? `${ENTITY_ID_KEY_PREFIX}linear:${id.trim().toLowerCase()}`
     : null
+}
+
+/** The start of the key of a repository or of a package root of it. */
+export const REPOSITORY_KEY_PREFIX = "changed:"
+
+/** The front matter of a Datadog mirror file that makes its keys (ADR-087). */
+type DatadogKind = "service" | "team" | "monitor"
+
+/**
+ * The key of a Datadog service or team by its name, or of a monitor by its
+ * id, in one Datadog organization. Null for a file with no organization.
+ */
+function datadogDedupKey(
+  attributes: Record<string, unknown>,
+  kind: DatadogKind,
+  id: string,
+): string | null {
+  const org = attributes.datadog_org
+  return typeof org === "string" && org && id
+    ? `${ENTITY_ID_KEY_PREFIX}datadog:${org}:${kind}:${id.toLowerCase()}`
+    : null
+}
+
+/** The keys that name a Datadog mirror file: its service, team, or monitor. */
+export function datadogOwnKeys(attributes: Record<string, unknown>): string[] {
+  const { type } = attributes
+  if (type !== "service" && type !== "team" && type !== "monitor") return []
+  const id = attributes[type === "monitor" ? "monitor_id" : type]
+  const key =
+    typeof id === "string" ? datadogDedupKey(attributes, type, id) : null
+  return key ? [key] : []
+}
+
+/**
+ * The keys that a Datadog mirror file names in its front matter: the owner
+ * teams of a service, the services and teams of a monitor or an SLO, and the
+ * monitors of an SLO.
+ */
+export function datadogLinkedKeys(
+  attributes: Record<string, unknown>,
+): string[] {
+  const keysOf = (kind: DatadogKind, ids: unknown) =>
+    asStringArray(ids).flatMap(
+      (id) => datadogDedupKey(attributes, kind, id) ?? [],
+    )
+  return [
+    ...keysOf("team", attributes.teams),
+    ...keysOf("service", attributes.services),
+    ...keysOf("monitor", attributes.monitors),
+  ]
 }
 
 export function parseLinearIssueUrl(rawUrl: string): string | null {

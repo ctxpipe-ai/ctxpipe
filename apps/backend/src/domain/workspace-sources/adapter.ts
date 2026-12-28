@@ -1,6 +1,7 @@
 import type { Env } from "../../config/env.js"
 import { buildkiteSourceAdapter } from "../../services/buildkite/workspace-source-adapter.js"
 import { confluenceSourceAdapter } from "../../services/confluence/workspace-source-adapter.js"
+import { datadogSourceAdapter } from "../../services/datadog/workspace-source-adapter.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
 import { linearSourceAdapter } from "../../services/linear/source-adapter.js"
 import { notionSourceAdapter } from "../../services/notion/workspace-source-adapter.js"
@@ -130,6 +131,12 @@ export type SourceFetchResult = (
    * `files`.
    */
   deletePaths?: string[]
+  /**
+   * The items that the provider did not give in full (an outage, a rate
+   * limit, an incomplete list). Their files stay and the other items are
+   * written; then the workflow run fails, so that it does not report success.
+   */
+  failed?: string[]
 }
 
 /**
@@ -144,4 +151,5 @@ export const SOURCE_ADAPTERS: Partial<Record<SourceProvider, SourceAdapter>> = {
   plain: plainSourceAdapter as SourceAdapter,
   slack: slackSourceAdapter,
   buildkite: buildkiteSourceAdapter as SourceAdapter,
+  datadog: datadogSourceAdapter as SourceAdapter,
 }

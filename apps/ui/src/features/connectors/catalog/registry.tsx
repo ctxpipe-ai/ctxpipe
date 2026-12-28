@@ -10,6 +10,7 @@ import type { ComponentType } from "react"
 
 import { BuildkiteMark } from "../components/BuildkiteMark"
 import { ConfluenceMark } from "../components/ConfluenceMark"
+import { DatadogMark } from "../components/DatadogMark"
 import { LinearMark } from "../components/LinearMark"
 import { PagerdutyMark } from "../components/PagerdutyMark"
 import { PlainMark } from "../components/PlainMark"
@@ -229,5 +230,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
       const setup = await startPagerdutySetup(orgSlug)
       return { connectionId: setup.connectionId ?? undefined }
     },
+  },
+  {
+    id: "datadog",
+    name: "Datadog",
+    description:
+      "Sync services, monitors, SLOs, and notebooks of selected teams.",
+    group: "operations",
+    Mark: DatadogMark,
+    availability: "available",
+    start: openSetup,
   },
 ]

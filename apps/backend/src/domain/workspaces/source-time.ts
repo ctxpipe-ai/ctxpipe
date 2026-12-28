@@ -30,16 +30,16 @@ export type DocumentTimes<T = string> = {
  *
  * `createdAt`:
  * - a connector mirror file: its `createdAt` (GitHub, Linear, Plain,
- *   PagerDuty, Buildkite, Confluence) or `createdTime` (Notion), or the `threadTs` of a
- *   Slack thread;
+ *   PagerDuty, Buildkite, Confluence, Datadog) or `createdTime` (Notion), or
+ *   the `threadTs` of a Slack thread;
  * - a design record (front matter kind `Decision`, or an `ADR-<n>` file
  *   name): its front matter `date`, else its `**Date:**` (or `Date:`) line.
  *   The `decisions` ingest skill writes this line from the date of the KEP,
  *   the RFC, the PEP or the ADR.
  *
  * `updatedAt`, of a connector mirror file only: its `updatedAt` (GitHub,
- * Linear, Plain, PagerDuty, Confluence), `lastEditedTime` (Notion) or `finishedAt`
- * (Buildkite), or the `latest` ts of a Slack thread (its last reply). The
+ * Linear, Plain, PagerDuty, Confluence, Datadog), `lastEditedTime` (Notion) or
+ * `finishedAt` (Buildkite), or the `latest` ts of a Slack thread (its last reply). The
  * source of an authored file is the Workspace Git, so the last commit gives
  * its time (`withGitTimes`).
  *

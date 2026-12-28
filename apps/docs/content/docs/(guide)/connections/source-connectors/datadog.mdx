@@ -1,0 +1,203 @@
+---
+title: Datadog connector
+description: Connect Datadog with an access token, and sync the service definitions, monitors, SLOs, and notebooks of selected teams into a Workspace.
+---
+
+The **Datadog connector** writes definitions from Datadog into a
+[Workspace's](/docs/workspaces) GitHub repository: who owns a service, what its
+monitors watch, its SLO targets, and your runbook notebooks. ctxpipe then
+indexes them like other knowledge files.
+
+ctxpipe only reads from Datadog. For the shared setup, the sync model, and the
+general troubleshooting, see [Connections](/docs/connections).
+
+## What is mirrored
+
+You select teams, services, and notebooks for each Workspace.
+
+- **Team:** each service that the team owns in the Software Catalog, and each
+  monitor and SLO with the tag `team:<name>`.
+- **Service:** the service definition, and each monitor and SLO with the tag
+  `service:<name>`.
+- **Notebook:** the text cells, and the title of each graph.
+
+A service file has its owner teams, tier, code locations, links, and contacts.
+A monitor file has its query, thresholds, message, and runbooks. An SLO file has
+its targets, its queries, and its monitors.
+
+ctxpipe does not read metrics, logs, traces, or dashboards. It also does not
+write a state, such as an alert status or an error budget: a file changes only
+when its definition changes.
+
+The knowledge graph links a service to its owner team, and to a linked GitHub
+repository that its code location names. It links a monitor to its service, and
+an SLO to its monitors.
+
+<Callout type="warn" title="People write monitor messages and notebooks">
+  ctxpipe removes email addresses, and links that carry a credential. It does
+  not write who created or changed an item. Other personal data in the text can
+  remain, for example a phone number or a name. Git keeps every version of a
+  file. Select content that each reader of the repository can see.
+</Callout>
+
+## Connect Datadog
+
+On your own deployment, [check the operator requirements](/docs/self-hosting/datadog) first.
+
+<Steps>
+  <Step>
+    ### Create an access token
+
+    In Datadog, open **Organization Settings → Service Accounts**, and select or
+    create a service account. Its role must be able to read the content of your
+    teams. Under **Access Tokens**, add a token with only these scopes:
+
+    - `apm_service_catalog_read`
+    - `monitors_read`
+    - `slos_read`
+    - `notebooks_read`
+
+    ctxpipe finds a missing scope, but it cannot see if the token has more
+    scopes. Check the list in Datadog before you continue.
+
+    Copy the token. It starts with `ddsat_`. A
+    [personal access token](https://docs.datadoghq.com/account_management/personal-access-tokens/)
+    (`ddpat_`) also works, but it stops when that person leaves.
+  </Step>
+
+  <Step>
+    ### Connect
+
+    In ctxpipe, open **Connectors**, select **Add connection**, then select
+    **Connect** on the **Datadog** row. Select your
+    [Datadog site](https://docs.datadoghq.com/getting_started/site/), paste the
+    token, and select **Connect Datadog**. ctxpipe checks the token and each
+    scope, and keeps the token encrypted.
+
+    Then [add Datadog to Workspaces](/docs/connections#add-a-tool-to-a-workspace).
+  </Step>
+</Steps>
+
+ctxpipe supports the sites US1, US3, US5, EU1, AP1, AP2, and UK1. It does not
+support the US government sites.
+
+## Source file
+
+The scope is in a source file in each Workspace, at `sources/datadog/<name>.md`.
+
+```markdown
+---
+provider: datadog
+connection: con_example
+teams: [payments]
+services: [checkout-api]
+notebooks: [123456]
+---
+
+Services and runbooks of the payments team.
+```
+
+Use the name of a team or a service as it is in a Datadog tag. A notebook id is
+the number in the address of the notebook. One source holds at most 20 teams, 50
+services, and 50 notebooks.
+
+## Files in the repository
+
+```text
+datadog/teams/<team>/team.md
+datadog/teams/<team>/services/<service>.md
+datadog/teams/<team>/monitors/<monitor-id>.md
+datadog/teams/<team>/slos/<slo-id>.md
+datadog/services/<service>/service.md
+datadog/services/<service>/monitors/<monitor-id>.md
+datadog/services/<service>/slos/<slo-id>.md
+datadog/notebooks/<notebook-id>/notebook.md
+```
+
+Do not edit these files. ctxpipe writes them again on each sync. A monitor that
+two selected items share has a file in each folder.
+
+There is no webhook. ctxpipe syncs once a day, and when an owner or admin
+selects **Sync now** in the menu of the connector card.
+
+## Check the setup
+
+1. On **Connectors**, expand the Datadog card. **Account** shows the name of your
+   Datadog organization.
+2. After you merge the pull request of the source, confirm that the Workspace
+   repository has files under `datadog/`.
+3. Change the message of a monitor in Datadog, then select **Sync now**. Confirm
+   that only the file of that monitor changes.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### Datadog does not accept the access token on this site
+
+</summary>
+
+The token is wrong, or it belongs to another site. The address that you use to
+open Datadog shows the site. ctxpipe does not accept an API key or an
+application key.
+
+</details>
+
+<details>
+<summary>
+
+### The setup names missing permissions
+
+</summary>
+
+A token can read only what its scopes and the role of its owner permit. Add the
+named scopes to the token. If the token has them, give the role of the service
+account the same permissions.
+
+</details>
+
+<details>
+<summary>
+
+### The card shows “Needs reconnect”
+
+</summary>
+
+Someone revoked the token, or it expired. ctxpipe keeps the files and stops the
+sync. Select **Reconnect Datadog** and paste a new token of the same Datadog
+organization. A sync starts at once. To change a token before it expires, select
+**Replace the access token** on the card.
+
+</details>
+
+<details>
+<summary>
+
+### A source shows “Out of access”
+
+</summary>
+
+Read the reason of the row in the **Settings** of the Workspace. ctxpipe tries
+three syncs and keeps the files. The usual causes are:
+
+- a notebook that someone deleted. Remove it from the source;
+- a scope that the token lost. Give the token the scope, then select
+  **Replace the access token** and paste it again;
+- a team or a service whose services, monitors, or SLOs have more than 32 MB of
+  definitions. Select single services instead of the team.
+
+</details>
+
+<details>
+<summary>
+
+### A service or a monitor of a team is missing
+
+</summary>
+
+A service must have the team as its owner in the Software Catalog. A monitor or
+an SLO must have the tag `team:<name>`. ctxpipe also cannot see an item that
+Datadog restricts to other roles.
+
+</details>

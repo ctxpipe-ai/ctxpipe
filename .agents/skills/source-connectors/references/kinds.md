@@ -24,6 +24,8 @@ Buildkite (ADR-057) is the first connector that starts on Workspace sources (ADR
 
 Plain (ADR-059) uses Workspace sources (ADR-050): scope in `sources/plain/<name>.md`, with no `<slug>/config.yaml` or sync repository on the connection. This scoped mirror uses a pasted GraphQL API key. ctxpipe checks its permissions at connect and creates a webhook target with a write-only token header. Plain signs with one secret for the whole workspace.
 
+Datadog (ADR-087) uses Workspace sources (ADR-050): scope in `sources/datadog/<name>.md`. This scoped mirror uses a pasted access token and a fixed list of sites. It writes definitions only, with no state and no telemetry, so a file changes only when its definition changes. It has no webhook. A list that cannot be read to its end throws, so the sync deletes no file.
+
 Live updates: signed provider webhook → `*-sync-entity` OpenWorkflow → `commitFiles` to the target branch → ingest. Events during `initial_sync` / non-live are skipped.
 
 ## Intent capture — Slack (PR #267 / ADR-025)

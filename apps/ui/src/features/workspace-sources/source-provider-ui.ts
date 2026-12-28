@@ -8,6 +8,7 @@ import { scrollToPaneTop } from "@/lib/scroll-pane"
 
 import { buildkiteSourceUi } from "./providers/buildkite"
 import { confluenceSourceUi } from "./providers/confluence"
+import { datadogSourceUi } from "./providers/datadog"
 import { gitSourceUi } from "./providers/git"
 import { githubSourceUi } from "./providers/github"
 import { linearSourceUi } from "./providers/linear"
@@ -58,6 +59,7 @@ export const SOURCE_PROVIDER_UI: Record<SourceProvider, SourceProviderUi> = {
   pagerduty: pagerdutySourceUi,
   buildkite: buildkiteSourceUi,
   plain: plainSourceUi,
+  datadog: datadogSourceUi,
   git: gitSourceUi,
 }
 

@@ -1939,6 +1939,63 @@ describe("Linear issue links by id (CTX-1716)", () => {
   })
 })
 
+describe("Datadog links (ADR-087)", () => {
+  it("a service links to its team and to the repository unit, and a target with no file is no broken link", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      const file = (fields: Record<string, unknown>) =>
+        `---\n${stringify({ source: "datadog", datadog_org: "org-1", ...fields })}---\n# Item\n`
+      const team = "datadog/teams/payments/team.md"
+      const service = "datadog/teams/payments/services/checkout.md"
+      const monitor = "datadog/teams/payments/monitors/7.md"
+      const repository = "knowledge/repositories/shop.md"
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          [SHOP_SOURCE.path]: SHOP_SOURCE.content,
+          [repository]: `---\n${stringify({ kind: "Repository", name: "shop", generated_by: "ctxpipe-extract", sources: [SHOP_SOURCE.path] })}---\n# shop\n`,
+          [team]: file({ type: "team", team: "payments" }),
+          [service]: file({
+            type: "service",
+            service: "checkout",
+            teams: ["payments", "team-with-no-file"],
+            code_locations: [
+              {
+                repository: "https://github.com/acme/shop",
+                paths: ["none/**"],
+              },
+              { repository: "https://github.com/acme/not-mirrored", paths: [] },
+            ],
+          }),
+          [monitor]: file({
+            type: "monitor",
+            monitor_id: "7",
+            services: ["checkout", "service-with-no-file"],
+          }),
+        }),
+      )
+      const neighbors = (await frontierOf(workspaceId, service)).map(
+        ({ direction, neighbor }) => [direction, neighbor],
+      )
+      expect(neighbors).toHaveLength(3)
+      expect(neighbors).toEqual(
+        expect.arrayContaining([
+          ["out", team],
+          ["out", repository],
+          ["in", monitor],
+        ]),
+      )
+      expect(
+        await store.listUnresolvedReferences(await viewOf(workspaceId)),
+      ).toEqual([])
+    } finally {
+      await remote.remove()
+    }
+  })
+})
+
 describe("issue mentions (CTX-1502)", () => {
   /** A unit that the extract wrote for acme/shop, with its name. */
   const named = (kind: string, name: string, root?: string) =>

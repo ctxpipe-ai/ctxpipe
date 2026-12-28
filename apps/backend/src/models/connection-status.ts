@@ -1,6 +1,7 @@
 import type { ConnectionType } from "../db/schema/connections.js"
 import {
   buildkiteConnectionConfigStoredSchema,
+  datadogConnectionConfigStoredSchema,
   forgeConnectionConfigSchema,
   githubConnectionConfigStoredSchema,
   linearConnectionConfigStoredSchema,
@@ -173,6 +174,12 @@ export function storedConnectionStatus(
     case "plain": {
       // A row exists only after the key is saved.
       const parsed = plainConnectionConfigStoredSchema.safeParse(config)
+      if (!parsed.success) return "setup_pending"
+      return statusFrom(parsed.data.status, parsed.data.status === "installed")
+    }
+    case "datadog": {
+      // A row exists only after the access token is saved.
+      const parsed = datadogConnectionConfigStoredSchema.safeParse(config)
       if (!parsed.success) return "setup_pending"
       return statusFrom(parsed.data.status, parsed.data.status === "installed")
     }

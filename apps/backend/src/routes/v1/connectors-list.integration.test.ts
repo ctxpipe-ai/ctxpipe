@@ -311,6 +311,30 @@ const seeds: {
     },
     status: "needs_reconnect",
   },
+  {
+    name: "datadog_installed",
+    type: "datadog",
+    config: {
+      site: "datadoghq.eu",
+      datadogOrgId: "dd-org-1",
+      datadogOrgName: "Example Observability",
+      accessTokenEnc: SECRET,
+      status: "installed",
+    },
+    status: "connected",
+  },
+  {
+    name: "datadog_revoked",
+    type: "datadog",
+    config: {
+      site: "datadoghq.eu",
+      datadogOrgId: "dd-org-2",
+      datadogOrgName: "Example Metrics",
+      accessTokenEnc: SECRET,
+      status: "revoked",
+    },
+    status: "needs_reconnect",
+  },
 ]
 
 /** Empty drafts that only a setup first screen made: the list hides them. */

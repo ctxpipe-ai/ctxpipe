@@ -1,13 +1,15 @@
 import { fromMarkdown } from "mdast-util-from-markdown"
+import { z } from "zod"
 
 import { asStringArray } from "../domain/codeIngestion/connectorFrontmatter.js"
 import { connectorMirrorRoot } from "../domain/codeIngestion/connectorMirrorPaths.js"
 import {
   confluencePageDedupKey,
+  datadogLinkedKeys,
+  ENTITY_ID_KEY_PREFIX,
   extractUrls,
   githubIssueOrPullDedupKey,
   issueDedupKey,
-  LINEAR_ID_KEY_PREFIX,
   linearIdDedupKey,
   linearWorkspaceOfUrl,
   normalizeLinearIdentifier,
@@ -15,6 +17,7 @@ import {
   parseLinearEntityUrl,
   parseLinearIssueUrl,
   parseSlackPermalink,
+  REPOSITORY_KEY_PREFIX,
   threadDedupKey,
   withoutUrls,
 } from "../domain/codeIngestion/referenceResolver.js"
@@ -30,6 +33,7 @@ import {
   mergedPullRequest,
   sourceRepositoriesOf,
 } from "../domain/workspaces/pull-request-changes.js"
+import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
 import { closingPullRequests } from "../domain/workspaces/source-time.js"
 
 /**
@@ -127,13 +131,45 @@ function linearIssueIdLinks(
 }
 
 /**
+ * The keys that the front matter of a Datadog mirror file names (ADR-087):
+ * the Datadog items, the repository of each code location of a service, and
+ * the package root that a code path names (`services/checkout/**`).
+ */
+function datadogKeys(
+  path: string,
+  attributes: Record<string, unknown>,
+): string[] {
+  if (!path.startsWith("datadog/")) return []
+  const locations = z
+    .array(z.object({ repository: z.string(), paths: z.array(z.string()) }))
+    .safeParse(attributes.code_locations)
+  return [
+    ...datadogLinkedKeys(attributes),
+    ...(locations.data ?? []).flatMap(({ repository, paths }) => {
+      const url = normalizeWorkspaceRepositoryUrl(repository)
+      const roots = paths.flatMap((glob) => {
+        const root = glob
+          .replace(/[*?[{].*$/s, "")
+          .replace(/^(?:\.?\/)+/, "")
+          .replace(/\/+$/, "")
+        return root ? [root] : []
+      })
+      return [
+        changedKey(url, null),
+        ...roots.map((root) => changedKey(url, root)),
+      ]
+    }),
+  ]
+}
+
+/**
  * The key by which a `CHANGED` claim names a repository (`root` null) or a
  * package root of it (`""` is the repository top).
  */
 function changedKey(repositoryUrl: string, root: string | null): string {
   return root === null
-    ? `changed:${repositoryUrl}`
-    : `changed:${repositoryUrl}#${root}`
+    ? `${REPOSITORY_KEY_PREFIX}${repositoryUrl}`
+    : `${REPOSITORY_KEY_PREFIX}${repositoryUrl}#${root}`
 }
 
 /**
@@ -387,7 +423,10 @@ export function textReferences(prose: string, path: string): TextReference[] {
  * too. The keys that only the front matter names have none.
  */
 export function textsOfKey(key: string, path: string): string[] {
-  if (key.startsWith("changed:") || key.startsWith(LINEAR_ID_KEY_PREFIX))
+  if (
+    key.startsWith(REPOSITORY_KEY_PREFIX) ||
+    key.startsWith(ENTITY_ID_KEY_PREFIX)
+  )
     return []
   const [, repository, number] = /^ghn:(.*)#(\d+)$/.exec(key) ?? []
   if (repository && number)
@@ -586,7 +625,8 @@ function mentionLinks(input: {
  *   unit (`name:`, `op:`, `oppath:`).
  * - `links`: the provider URLs and the Linear identifiers of the body, the
  *   `PART_OF` and `HAS_LABEL` links of a Linear issue to the Linear ids of
- *   its parent, project, team and labels (CTX-1716), the page id of a
+ *   its parent, project, team and labels (CTX-1716), the links of a Datadog
+ *   file to its items and its repositories (ADR-087), the page id of a
  *   relative Confluence link, the `CHANGED` claims of a merged pull
  *   request, and the `MENTIONS` links of an issue (`mentionLinks`).
  *
@@ -685,6 +725,7 @@ export function fileReferences(input: {
   ))
     linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
+  for (const key of datadogKeys(path, attributes)) linkTo(key, "")
   // A relative link to a Confluence page also names the page id, so that it
   // finds the page after the page moved.
   const dir = path.split("/").slice(0, -1).join("/")

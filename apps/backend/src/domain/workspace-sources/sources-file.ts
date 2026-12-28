@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import { buildkiteSourceScope } from "./providers/buildkite.js"
 import { confluenceSourceScope } from "./providers/confluence.js"
+import { datadogSourceScope } from "./providers/datadog.js"
 import { gitSourceScope } from "./providers/git.js"
 import {
   githubLegacyScopeSchema,
@@ -36,6 +37,7 @@ const PROVIDER_SCOPES = {
   pagerduty: pagerdutySourceScope,
   buildkite: buildkiteSourceScope,
   plain: plainSourceScope,
+  datadog: datadogSourceScope,
   git: gitSourceScope,
 }
 

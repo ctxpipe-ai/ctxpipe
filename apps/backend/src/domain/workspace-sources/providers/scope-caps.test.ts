@@ -6,6 +6,11 @@ import {
   CONFLUENCE_SOURCE_MAX_PAGES_PER_SPACE,
   CONFLUENCE_SOURCE_MAX_SPACES,
 } from "./confluence.js"
+import {
+  DATADOG_SOURCE_MAX_NOTEBOOKS,
+  DATADOG_SOURCE_MAX_SERVICES,
+  DATADOG_SOURCE_MAX_TEAMS,
+} from "./datadog.js"
 import { GITHUB_SOURCE_MAX_REPOSITORIES } from "./github.js"
 import {
   LINEAR_SOURCE_MAX_PROJECTS,
@@ -41,6 +46,26 @@ const lists = [
     max: BUILDKITE_SOURCE_MAX_PIPELINES,
     scope: (n: number) => ({ pipelines: ids(n, (i) => `pipeline-${i}`) }),
     message: `pipelines: Select at most ${BUILDKITE_SOURCE_MAX_PIPELINES} Buildkite pipelines`,
+  },
+  {
+    provider: "datadog",
+    max: DATADOG_SOURCE_MAX_TEAMS,
+    scope: (n: number) => ({ teams: ids(n, (i) => `team-${i}`) }),
+    message: `teams: Select at most ${DATADOG_SOURCE_MAX_TEAMS} Datadog teams`,
+  },
+  {
+    provider: "datadog",
+    max: DATADOG_SOURCE_MAX_SERVICES,
+    scope: (n: number) => ({ services: ids(n, (i) => `service-${i}`) }),
+    message: `services: Select at most ${DATADOG_SOURCE_MAX_SERVICES} Datadog services`,
+  },
+  {
+    provider: "datadog",
+    max: DATADOG_SOURCE_MAX_NOTEBOOKS,
+    scope: (n: number) => ({
+      notebooks: Array.from({ length: n }, (_, i) => i + 1),
+    }),
+    message: `notebooks: Select at most ${DATADOG_SOURCE_MAX_NOTEBOOKS} Datadog notebooks`,
   },
   {
     provider: "plain",

@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import type { Env } from "../config/env.js"
+import { datadogSiteSchema } from "../domain/workspace-sources/providers/datadog.js"
 import {
   decryptConnectionSecret,
   encryptConnectionSecret,
@@ -861,4 +862,22 @@ export const plainConnectionConfigStoredSchema = z.object({
 
 export type PlainConnectionConfigStored = z.infer<
   typeof plainConnectionConfigStoredSchema
+>
+
+/**
+ * Stored in `connections.config` for `type === "datadog"` (ADR-087). An
+ * organization owner or admin pastes an access token of one Datadog
+ * organization. The token is encrypted.
+ */
+export const datadogConnectionConfigStoredSchema = z.object({
+  site: datadogSiteSchema,
+  datadogOrgId: z.string().min(1),
+  datadogOrgName: z.string(),
+  accessTokenEnc: z.string().min(1),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+})
+
+export type DatadogConnectionConfigStored = z.infer<
+  typeof datadogConnectionConfigStoredSchema
 >
