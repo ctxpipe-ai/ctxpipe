@@ -68,9 +68,6 @@
   max-width: 25rem;
   margin-inline: auto;
 }
-.hosted-plot g {
-  transition: opacity 0.25s;
-}
 .hosted-plot text {
   font-size: 13px;
   font-weight: 500;
@@ -89,6 +86,16 @@
   text-transform: uppercase;
   color: #a1a1aa;
   fill: #a1a1aa;
+}
+/* A phone scales the tall drawing down, so its labels are larger. */
+.hosted-tall text {
+  font-size: 14px;
+}
+.hosted-tall tspan {
+  font-size: 12.5px;
+}
+.hosted-tall .hosted-mono {
+  font-size: 11px;
 }
 .hosted-plot .hosted-host {
   letter-spacing: 0;
@@ -124,7 +131,7 @@
   align-content: start;
   color: #d4d4d8;
 }
-@container (width < 38rem) {
+@container (width < 42rem) {
   .hosted-plot > .hosted-wide {
     display: none;
   }

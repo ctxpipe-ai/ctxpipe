@@ -24,7 +24,7 @@ decide what to connect. To run ctxpipe on your own infrastructure, see
 ## How the service connects
 
 <HostedDiagram>
-  Requests enter through Cloudflare and a tunnel that AWS opens. The app checks each caller before it reads a data store. Sandboxes have no internet route: a code index run connects only to Amazon S3, and chat and extraction go through Agent Vault. DNS lookups still work.
+  Requests enter through Cloudflare and a tunnel that AWS opens. The app checks each caller before it reads a data store. Sandboxes have no internet route: a code index run connects only to Amazon S3. Chat and extraction use Amazon S3 for setup, and Agent Vault for the rest. Their model calls go back through the app. DNS lookups still work.
 </HostedDiagram>
 
 **Inbound.** Cloudflare terminates HTTPS and applies firewall rules. The app has
@@ -76,8 +76,9 @@ through IAM Identity Center.
   stay encrypted with a key that the environment does not have. The sign-in
   sessions and OAuth tokens of users are also in the copy, without this
   protection. Code in review could use them to act as the user, in ctxpipe or at
-  the OAuth provider. Only our own devices can open these environments. We delete
-  each one when its pull request closes, or three days after its last deployment.
+  the OAuth provider. Only our own devices can open these environments,
+  but signed webhooks also reach them. We delete each environment when its pull
+  request closes, or three days after its last deployment.
 
 The permissions that you grant to a connector set the most that ctxpipe can
 fetch. The source that you add to a Workspace selects what ctxpipe copies.

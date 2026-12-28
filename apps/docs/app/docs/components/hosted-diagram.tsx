@@ -8,26 +8,32 @@ import "./hosted-diagram.css"
 
 const views = [
   {
+    id: "all",
     name: "All paths",
     ref: "How to read this",
     text: "A green line is a connection that we allow. An orange line ends at a cross, because that route does not exist. One limit stays: a sandbox can still look up DNS names.",
   },
   {
+    id: "request",
     name: "A request",
     ref: "Your team → Cloudflare → app → data stores",
     text: "AWS opens the tunnel to Cloudflare, so the app needs no public address. The app checks who you are and which organization you ask for. Each store then returns only the Workspace data of that organization.",
   },
   {
+    id: "chat",
     name: "Chat and extraction",
     ref: "Virtual machine → Agent Vault → listed hosts",
-    text: "Each session gets a virtual machine of its own. Agent Vault compares each destination with the list of that session, and adds the credential on the way out. The credential never enters the sandbox.",
+    text: "Agent Vault allows only the destinations of that session, and adds each credential outside the sandbox. Model calls go back to the app, which removes the secrets that it finds before it calls a model. Amazon S3 holds the files that set up the session.",
   },
   {
+    id: "index",
     name: "Code index",
     ref: "Virtual machine → its own files in Amazon S3",
     text: "Each run gets a virtual machine and signed URLs for its own input and result. It cannot reach the internet, so it cannot download a dependency.",
   },
-]
+] as const
+
+type View = (typeof views)[number]["id"]
 
 type Point = [x: number, y: number]
 
@@ -53,13 +59,13 @@ function Cross({ p }: { p: Point }) {
 function Label({
   p: [x, y],
   title,
-  lines = [],
+  lines,
   anchor = "middle",
 }: {
   p: Point
   title: string
-  lines?: string[]
-  anchor?: "start" | "middle" | "end"
+  lines: string[]
+  anchor?: "start" | "middle"
 }) {
   return (
     <text x={x} y={y} textAnchor={anchor}>
@@ -109,11 +115,17 @@ function Team({ p }: { p: Point }) {
   )
 }
 
-function Gate({ p }: { p: Point }) {
+function Gate({ p, beside }: { p: Point; beside?: boolean }) {
   return (
     <g transform={at(p)} className="hosted-ink">
       <path d="M0-17 17 0 0 17-17 0Z" fill="#0e2f2c" />
       <path d="M-6 0l4 4 8-8" />
+      <Label
+        p={beside ? [30, -27] : [0, 38]}
+        title="Cloudflare"
+        lines={["TLS, firewall"]}
+        anchor={beside ? "start" : "middle"}
+      />
     </g>
   )
 }
@@ -130,6 +142,11 @@ function App({ p }: { p: Point }) {
       ))}
       <path d="M-31-1-4-14M-23 4l37-17M-14 8 6-1" strokeWidth="2" />
       <path d="M3 10 17 3l9 4-14 7Z" fill="var(--ink)" />
+      <Label
+        p={[0, 66]}
+        title="ctxpipe app"
+        lines={["Checks identity", "and organization"]}
+      />
     </g>
   )
 }
@@ -168,6 +185,11 @@ function Stores({ p }: { p: Point }) {
           />
         </g>
       ))}
+      <Label
+        p={[0, 74]}
+        title="Data stores"
+        lines={["Only your organization"]}
+      />
     </g>
   )
 }
@@ -194,6 +216,11 @@ function Sandbox({ p, chat }: { p: Point; chat?: boolean }) {
           <path d="M13 11 7 18l6 7M21 11l6 7-6 7" />
         )}
       </g>
+      <Label
+        p={[0, 64]}
+        title={chat ? "Chat, extraction" : "Code index"}
+        lines={[chat ? "One VM per session" : "One VM per run"]}
+      />
     </g>
   )
 }
@@ -218,6 +245,7 @@ function Vault({ p }: { p: Point }) {
         *
       </text>
       <path className="hosted-warm" d="M29 24l7 7M36 24l-7 7" />
+      <Label p={[0, 54]} title="Agent Vault" lines={["Adds credentials"]} />
     </g>
   )
 }
@@ -235,12 +263,30 @@ function Files({ p }: { p: Point }) {
       <path d="M-20-15H-5M-20-5H8M-20 5H2" strokeWidth="2.4" />
       <circle cx="14" cy="28" r="9" fill="#0e2f2c" />
       <path d="M10 28l3 3 5-6" />
+      <Label p={[0, 53]} title="Amazon S3" lines={["Files of this run"]} />
+    </g>
+  )
+}
+
+/** Fades the drawing when the selected view does not use it. */
+function Part({
+  view,
+  shownIn,
+  children,
+}: {
+  view: View
+  shownIn: View[]
+  children: ReactNode
+}) {
+  return (
+    <g opacity={view === "all" || shownIn.includes(view) ? 1 : 0.22}>
+      {children}
     </g>
   )
 }
 
 function Service({
-  p,
+  p: [x, y],
   icon,
   title,
   line,
@@ -250,7 +296,6 @@ function Service({
   title: string
   line: string
 }) {
-  const [x, y] = p
   return (
     <g>
       <DocsIcon
@@ -266,20 +311,45 @@ function Service({
   )
 }
 
-/** Fades the parts that the selected view does not use. */
-function Part({
+/** The exit, and what lies behind it. */
+function Outside({
   view,
-  views: of,
-  children,
+  exit,
+  git,
+  models,
+  connectors,
 }: {
-  view: number
-  views: number[]
-  children: ReactNode
+  view: View
+  exit: Point
+  git: Point
+  models: Point
+  connectors: Point
 }) {
-  return <g opacity={view === 0 || of.includes(view) ? 1 : 0.22}>{children}</g>
+  return (
+    <>
+      <Part view={view} shownIn={["request", "chat"]}>
+        <path
+          className="hosted-ink"
+          transform={at(exit)}
+          d="M-6-6H6V6H-6Z"
+          fill="#0e2f2c"
+        />
+        <Service p={git} icon="git" title="Git hosts" line="Your repos" />
+        <Service p={models} icon="cloud" title="Models" line="Zero retention" />
+      </Part>
+      <Part view={view} shownIn={["request"]}>
+        <Service
+          p={connectors}
+          icon="plug"
+          title="Connectors"
+          line="Your tools"
+        />
+      </Part>
+    </>
+  )
 }
 
-function Wide({ view }: { view: number }) {
+function Wide({ view }: { view: View }) {
   return (
     <svg className="hosted-wide" viewBox="0 0 720 516" aria-hidden key={view}>
       <path className="hosted-border" d="M168 0V112M168 154V516M552 0V516" />
@@ -287,7 +357,7 @@ function Wide({ view }: { view: number }) {
       <Mono p={[184, 10]}>AWS us-west-2 · private network</Mono>
       <Mono p={[568, 10]}>Outside</Mono>
 
-      <Part view={view} views={[1]}>
+      <Part view={view} shownIn={["request"]}>
         <Trace d="M108 92H151" />
         <Trace d="M184 88H238M184 96H238" />
         <Trace d="M352 92H400" />
@@ -296,52 +366,38 @@ function Wide({ view }: { view: number }) {
         <Mono p={[158, 207]} warm anchor="end">
           No public address
         </Mono>
+        <Trace d="M552 276C586 276 562 376 596 376" />
         <Team p={[54, 88]} />
         <Gate p={[168, 92]} />
-        <Label p={[168, 130]} title="Cloudflare" lines={["TLS, firewall"]} />
-        <App p={[295, 84]} />
         <Stores p={[450, 88]} />
-        <Label
-          p={[295, 150]}
-          title="ctxpipe app"
-          lines={["Checks identity", "and organization"]}
-        />
-        <Label
-          p={[450, 162]}
-          title="Data stores"
-          lines={["Only your organization"]}
-        />
-        <Trace d="M295 190V204H462C520 204 500 276 552 276" />
+      </Part>
+      <Part view={view} shownIn={["request", "chat"]}>
+        <Trace d="M319 190V202H462C520 202 500 276 552 276" />
+        <Trace d="M552 276C586 276 562 176 596 176M552 276H596" />
+        <App p={[295, 84]} />
       </Part>
 
-      <Part view={view} views={[2]}>
-        <Trace d="M295 190V204H206Q196 204 196 214V266Q196 276 206 276H244" />
+      <Part view={view} shownIn={["chat"]}>
+        <Trace d="M271 190V202H206Q196 202 196 212V266Q196 276 206 276H244" />
         <Trace d="M344 276H400" />
         <Trace d="M496 276H552" />
+        <Trace d="M474 239V225Q474 215 464 215H305Q295 215 295 205V191" />
+        <path className="hosted-ink" d="M291 195l4-5 4 5" />
+        <Mono p={[466, 231]} anchor="end">
+          Models, tools
+        </Mono>
         <Trace warm d="M336 300Q364 306 364 324V361" />
         <Sandbox p={[295, 276]} chat />
         <Vault p={[448, 276]} />
-        <Label
-          p={[295, 340]}
-          title="Chat, extraction"
-          lines={["One VM per session"]}
-        />
-        <Label
-          p={[448, 330]}
-          title="Agent Vault"
-          lines={["Adds credentials"]}
-        />
       </Part>
-      <Part view={view} views={[3]}>
-        <Trace d="M295 190V204H206Q196 204 196 214V412Q196 422 206 422H244" />
+      <Part view={view} shownIn={["index"]}>
+        <Trace d="M271 190V202H206Q196 202 196 212V412Q196 422 206 422H244" />
         <Trace d="M344 422H412" />
         <Trace warm d="M336 398Q364 392 364 378V361" />
         <Sandbox p={[295, 422]} />
         <Files p={[448, 422]} />
-        <Label p={[295, 486]} title="Code index" lines={["One VM per run"]} />
-        <Label p={[448, 474]} title="Amazon S3" lines={["Files of this run"]} />
       </Part>
-      <Part view={view} views={[2, 3]}>
+      <Part view={view} shownIn={["chat", "index"]}>
         <Trace warm d="M364 361Q364 371 374 371H542" />
         <Cross p={[552, 371]} />
         <Mono p={[540, 364]} warm anchor="end">
@@ -349,39 +405,19 @@ function Wide({ view }: { view: number }) {
         </Mono>
       </Part>
 
-      <Part view={view} views={[1, 2]}>
-        <Trace d="M552 276C586 276 562 176 596 176M552 276H596" />
-        <Service
-          p={[604, 176]}
-          icon="git"
-          title="Git hosts"
-          line="Your repos"
-        />
-        <Service
-          p={[604, 276]}
-          icon="cloud"
-          title="Models"
-          line="Zero retention"
-        />
-      </Part>
-      <Part view={view} views={[1]}>
-        <Trace d="M552 276C586 276 562 376 596 376" />
-        <Service
-          p={[604, 376]}
-          icon="plug"
-          title="Connectors"
-          line="Your tools"
-        />
-      </Part>
-      <Part view={view} views={[1, 2]}>
-        <path className="hosted-ink" d="M546 270H558V282H546Z" fill="#0e2f2c" />
-      </Part>
+      <Outside
+        view={view}
+        exit={[552, 276]}
+        git={[604, 176]}
+        models={[604, 276]}
+        connectors={[604, 376]}
+      />
     </svg>
   )
 }
 
 /** The same scene for a phone: the boundaries lie across the page. */
-function Tall({ view }: { view: number }) {
+function Tall({ view }: { view: View }) {
   return (
     <svg className="hosted-tall" viewBox="0 0 340 836" aria-hidden key={view}>
       <path className="hosted-border" d="M0 146H340M0 744H340" />
@@ -391,7 +427,7 @@ function Tall({ view }: { view: number }) {
       </Mono>
       <Mono p={[0, 762]}>Outside</Mono>
 
-      <Part view={view} views={[1]}>
+      <Part view={view} shownIn={["request"]}>
         <Trace d="M80 104V129" />
         <Trace d="M76 163V210M84 163V210" />
         <Trace d="M136 238H206" />
@@ -400,84 +436,52 @@ function Tall({ view }: { view: number }) {
         <Mono p={[280, 50]} warm anchor="end">
           No public address
         </Mono>
+        <Trace d="M252 774Q242 774 242 784V792" />
         <Team p={[80, 64]} />
-        <Gate p={[80, 146]} />
-        <Label
-          p={[108, 119]}
-          title="Cloudflare"
-          lines={["TLS, firewall"]}
-          anchor="start"
-        />
-        <App p={[80, 230]} />
+        <Gate p={[80, 146]} beside />
         <Stores p={[256, 238]} />
-        <Label
-          p={[80, 298]}
-          title="ctxpipe app"
-          lines={["Checks identity", "and organization"]}
-        />
-        <Label
-          p={[256, 312]}
-          title="Data stores"
-          lines={["Only your organization"]}
-        />
-        <Trace d="M80 338V352H318Q328 352 328 362V744" />
+      </Part>
+      <Part view={view} shownIn={["request", "chat"]}>
+        <Trace d="M104 338V350H318Q328 350 328 360V744" />
+        <Trace d="M328 744V764Q328 774 318 774H24Q14 774 14 784V792M132 774Q122 774 122 784V792" />
+        <App p={[80, 230]} />
       </Part>
 
-      <Part view={view} views={[2]}>
-        <Trace d="M80 338V352H20Q10 352 10 362V416Q10 426 20 426H30" />
+      <Part view={view} shownIn={["chat"]}>
+        <Trace d="M56 338V350H20Q10 350 10 360V416Q10 426 20 426H30" />
         <Trace d="M130 426H206" />
         <Trace d="M304 426H318Q328 426 328 436V744" />
+        <Trace d="M282 389V374Q282 364 272 364H90Q80 364 80 354V339" />
+        <path className="hosted-ink" d="M76 343l4-5 4 5" />
+        <Mono p={[274, 381]} anchor="end">
+          Models, tools
+        </Mono>
         <Trace warm d="M122 450Q152 456 152 474V522" />
         <Sandbox p={[80, 426]} chat />
         <Vault p={[256, 426]} />
-        <Label
-          p={[80, 490]}
-          title="Chat, extraction"
-          lines={["One VM per session"]}
-        />
-        <Label
-          p={[256, 480]}
-          title="Agent Vault"
-          lines={["Adds credentials"]}
-        />
       </Part>
-      <Part view={view} views={[3]}>
-        <Trace d="M80 338V352H20Q10 352 10 362V600Q10 610 20 610H30" />
+      <Part view={view} shownIn={["index"]}>
+        <Trace d="M56 338V350H20Q10 350 10 360V600Q10 610 20 610H30" />
         <Trace d="M130 610H220" />
         <Trace warm d="M122 586Q152 580 152 562V522" />
         <Sandbox p={[80, 610]} />
         <Files p={[256, 610]} />
-        <Label p={[80, 674]} title="Code index" lines={["One VM per run"]} />
-        <Label p={[256, 664]} title="Amazon S3" lines={["Files of this run"]} />
       </Part>
-      <Part view={view} views={[2, 3]}>
-        <Trace warm d="M152 522Q152 532 162 532H176" />
-        <Cross p={[186, 532]} />
-        <Mono p={[200, 536]} warm>
+      <Part view={view} shownIn={["chat", "index"]}>
+        <Trace warm d="M152 522Q152 532 162 532H168" />
+        <Cross p={[177, 532]} />
+        <Mono p={[190, 536]} warm>
           No internet route
         </Mono>
       </Part>
 
-      <Part view={view} views={[1, 2]}>
-        <Trace d="M328 744V764Q328 774 318 774H28Q18 774 18 784V792M142 774Q132 774 132 784V792" />
-        <Service p={[8, 814]} icon="git" title="Git hosts" line="Your repos" />
-        <Service
-          p={[122, 814]}
-          icon="cloud"
-          title="Models"
-          line="Zero retention"
-        />
-        <path className="hosted-ink" d="M322 738H334V750H322Z" fill="#0e2f2c" />
-      </Part>
-      <Part view={view} views={[1]}>
-        <Trace d="M260 774Q250 774 250 784V792" />
-        <Service
-          p={[240, 814]}
-          icon="plug"
-          title="Connectors"
-          line="Your tools"
-        />
-      </Part>
+      <Outside
+        view={view}
+        exit={[328, 744]}
+        git={[4, 814]}
+        models={[112, 814]}
+        connectors={[232, 814]}
+      />
     </svg>
   )
 }
@@ -487,31 +491,30 @@ function Tall({ view }: { view: number }) {
  * of the marketing site. The children are the caption and the Markdown form.
  */
 export function HostedDiagram({ children }: { children: ReactNode }) {
-  const [view, setView] = useState(0)
-  const { ref, text } = views[view] ?? views[0]
+  const [view, setView] = useState<(typeof views)[number]>(views[0])
   return (
     <figure className="hosted-diagram not-prose">
       <div className="hosted-plate">
         <h3>What can reach your data, and what cannot</h3>
         <fieldset className="hosted-views" aria-label="Paths">
-          {views.map(({ name }, i) => (
+          {views.map((option) => (
             <button
               type="button"
-              key={name}
-              aria-pressed={view === i}
-              onClick={() => setView(i)}
+              key={option.id}
+              aria-pressed={view === option}
+              onClick={() => setView(option)}
             >
-              {name}
+              {option.name}
             </button>
           ))}
         </fieldset>
         <div className="hosted-plot">
-          <Wide view={view} />
-          <Tall view={view} />
+          <Wide view={view.id} />
+          <Tall view={view.id} />
         </div>
         <div className="hosted-reading" aria-live="polite">
-          <p className="hosted-mono">{ref}</p>
-          <p>{text}</p>
+          <p className="hosted-mono">{view.ref}</p>
+          <p>{view.text}</p>
         </div>
       </div>
       <figcaption>{children}</figcaption>
