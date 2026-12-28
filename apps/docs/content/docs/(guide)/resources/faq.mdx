@@ -54,9 +54,9 @@ endpoints. See [Data and privacy](/docs/resources/data-processing).
 
 </summary>
 
-GitHub, Linear, Notion, Confluence, PagerDuty, Buildkite, Plain, and Slack, plus
-public repositories on any git host. Linear, Notion, Confluence, PagerDuty,
-Buildkite, and Plain mirror the scope that you approve. Slack captures one
+GitHub, Linear, Notion, Confluence, PagerDuty, Buildkite, Plain, GitLab, and Slack, plus
+public repositories on any git host and private repositories on gitlab.com. Linear, Notion, Confluence, PagerDuty,
+Buildkite, Plain, and GitLab mirror the scope that you approve. Slack captures one
 thread when someone mentions the bot. See [Connections](/docs/connections).
 
 </details>
@@ -70,8 +70,10 @@ thread when someone mentions the bot. See [Connections](/docs/connections).
 
 ctxpipe writes Workspace repositories through the GitHub App, and reads private
 code through it. Other git hosts work as read-only sources: ctxpipe reads a
-public repository on any host with no credential. A private repository on
-another host does not work yet. See
+public repository on any host with no credential. The
+[GitLab connector](/docs/connections/source-connectors/gitlab) reads private
+repositories on gitlab.com. A private repository on another host does not work
+yet. See
 [Plain git repositories](/docs/workspaces/linked-repositories#plain-git-repositories).
 
 </details>

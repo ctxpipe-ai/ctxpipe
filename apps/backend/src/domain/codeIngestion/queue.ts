@@ -8,6 +8,7 @@ import { withTransientHttpRetry } from "../../lib/withTransientHttpRetry.js"
 import { getRepositoryReadCloneToken } from "../../models/github-installation.js"
 import { getRepositoryReadBinding } from "../../models/repositories.js"
 import { getLogger } from "../../observability/logger.js"
+import { gitRemoteAccessErrorFromStderr } from "../../services/git/clone-tree.js"
 import { checkedPlainGitRemote } from "../../services/git/plain-git-remote.js"
 import { plainGitPins } from "../workspace-sources/plain-git-pin.js"
 import { readBackCodesearchRun } from "./codesearchIndexPhases.js"
@@ -16,6 +17,10 @@ const resolvedRefSchema = z.object({ branch: z.string(), hash: z.string() })
 
 type ResolveRefResponse = z.infer<typeof resolvedRefSchema>
 
+/**
+ * The tip that codesearch reads for a repository. A plain git repository that
+ * refuses the read throws the access error, so that the user sees what to do.
+ */
 export async function resolveRepositoryRef(input: {
   repositoryId: string
   orgId: string
@@ -52,7 +57,7 @@ export async function resolveRepositoryRef(input: {
   // A plain git repository that its sources pin reads the pinned commit,
   // never the tip of a branch (CTX-1661). Thus a follow-up or a reindex
   // stays at the pin.
-  const { pin } = await plainGitPins({
+  const { pin, approved } = await plainGitPins({
     orgId: input.orgId,
     gitUrl: repository.gitUrl,
     githubConnectionId: repository.githubConnectionId,
@@ -62,7 +67,18 @@ export async function resolveRepositoryRef(input: {
   // checked plain git remote (CTX-815); a refused URL throws its rule.
   const plainGit = githubToken
     ? undefined
-    : await checkedPlainGitRemote(repository.gitUrl)
+    : await checkedPlainGitRemote({
+        orgId: input.orgId,
+        url: repository.gitUrl,
+        approved,
+      })
+  const refused = (text: string) =>
+    plainGit &&
+    gitRemoteAccessErrorFromStderr({
+      hasCredential: false,
+      stderr: text,
+      plainGitUrl: repository.gitUrl,
+    })
   const url = `${codesearchBaseUrl()}/${input.repositoryId}/resolve-ref`
   let res: Response
   try {
@@ -107,14 +123,21 @@ export async function resolveRepositoryRef(input: {
         }),
       "codesearch resolve-ref",
       resolvedRefSchema,
-    )
+    ).catch((error: unknown) => {
+      throw refused(String(error)) ?? error
+    })
   }
   if (!res.ok) {
-    throw createError({
-      message: `resolve-ref failed with status ${res.status}`,
-      status: res.status,
-      why: await res.text(),
-    })
+    const why = await res.text()
+    throw (
+      // A 404 is the answer of codesearch about its own row, not of the host.
+      (res.status === 404 ? undefined : refused(why)) ??
+      createError({
+        message: `resolve-ref failed with status ${res.status}`,
+        status: res.status,
+        why,
+      })
+    )
   }
   return resolvedRefSchema.parse(await res.json())
 }

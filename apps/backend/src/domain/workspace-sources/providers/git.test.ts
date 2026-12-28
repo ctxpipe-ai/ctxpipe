@@ -30,7 +30,6 @@ describe("checkPlainGitUrl", () => {
       ok: true,
       url: "https://git.example.org/team/app.git",
       host: "git.example.org",
-      port: 443,
       path: "/team/app.git",
     })
     expect(checkPlainGitUrl("https://github.com/octocat/Hello-World")).toEqual(
@@ -122,7 +121,6 @@ describe("the plain git URL policy of each deployment mode", () => {
         ok: true,
         url: "https://gitea/team/app.git",
         host: "gitea",
-        port: 443,
         path: "/team/app.git",
       })
       expect(
@@ -134,18 +132,16 @@ describe("the plain git URL policy of each deployment mode", () => {
         ok: true,
         url: "http://git.internal/team/app.git",
         host: "git.internal",
-        port: 80,
         path: "/team/app.git",
       })
       expect(checkPlainGitUrl("http://10.0.0.5:3000/team/app.git")).toEqual({
         ok: true,
         url: "http://10.0.0.5:3000/team/app.git",
         host: "10.0.0.5",
-        port: 3000,
         path: "/team/app.git",
       })
       expect(checkPlainGitUrl("https://[fd00::1]:8443/team/app.git")).toEqual(
-        expect.objectContaining({ ok: true, host: "[fd00::1]", port: 8443 }),
+        expect.objectContaining({ ok: true, host: "[fd00::1]" }),
       )
     })
 

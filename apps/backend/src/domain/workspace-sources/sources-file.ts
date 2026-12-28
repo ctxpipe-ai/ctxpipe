@@ -7,6 +7,7 @@ import {
   githubLegacyScopeSchema,
   githubSourceScope,
 } from "./providers/github.js"
+import { gitlabSourceScope } from "./providers/gitlab.js"
 import { linearSourceScope } from "./providers/linear.js"
 import { notionSourceScope } from "./providers/notion.js"
 import { pagerdutySourceScope } from "./providers/pagerduty.js"
@@ -36,6 +37,7 @@ const PROVIDER_SCOPES = {
   pagerduty: pagerdutySourceScope,
   buildkite: buildkiteSourceScope,
   plain: plainSourceScope,
+  gitlab: gitlabSourceScope,
   git: gitSourceScope,
 }
 

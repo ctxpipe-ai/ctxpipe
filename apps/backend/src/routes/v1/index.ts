@@ -14,6 +14,7 @@ import { atlassianOauthCallbackRoutes } from "./atlassian-oauth-callback.js"
 import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
+import { gitlabConnectorRoutes } from "./connectors-gitlab.js"
 import {
   linearConnectorRoutes,
   linearOauthCallbackRoutes,
@@ -108,6 +109,10 @@ const buildkiteConnectorScoped = buildkiteConnectorScopedGate.route(
   buildkiteConnectorRoutes,
 )
 
+const gitlabConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", gitlabConnectorRoutes)
+
 const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
@@ -145,6 +150,7 @@ function createOrgScopedV1<BasePath extends string>(
     .route("/connectors/pagerduty", pagerdutyConnectorScoped)
     .route("/connectors/buildkite", buildkiteConnectorScoped)
     .route("/connectors/plain", plainConnectorScoped)
+    .route("/connectors/gitlab", gitlabConnectorScoped)
     .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
     .route("/connectors/slack", slackConnectorScoped)
     .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)

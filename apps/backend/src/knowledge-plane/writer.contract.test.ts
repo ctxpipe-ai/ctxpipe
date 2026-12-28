@@ -47,6 +47,10 @@ import { createLogger, withLogger } from "../observability/logger.js"
 import { textEmbeddingConfig } from "../retrieval/embeddings/textEmbeddings.js"
 import { renderGithubPullRequest } from "../services/github/pull-request-mirror/converter.js"
 import {
+  gitlabIssueFile,
+  gitlabMergeRequestFile,
+} from "../services/gitlab/converter.js"
+import {
   renderLinearEntity,
   renderLinearIssue,
 } from "../services/linear/converter.js"
@@ -1707,6 +1711,97 @@ describe("reference keys (CTX-1400)", () => {
           ({ predicate }) => predicate === "LINKS_TO",
         ),
       ).toEqual([])
+    } finally {
+      await remote.remove()
+    }
+  })
+
+  it("the first GitLab source gives the unchanged files of its Workspace their GitLab keys, and a merge request resolves to them (ADR-085)", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      const plan = {
+        path: "docs/plan.md",
+        content:
+          "# Plan\n\nSee https://gitlab.com/acme/web/-/merge_requests/12.\n",
+      }
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({ [plan.path]: plan.content }),
+      )
+      // The rebuild writes the unchanged file again: an earlier code version
+      // can have written it with no GitLab key.
+      expect(
+        await run(
+          remote,
+          workspaceId,
+          await remote.commit({
+            "sources/gitlab/web.md":
+              "---\nprovider: gitlab\nconnection: con_gitlab1\nprojects:\n  - acme/web\n---\n",
+          }),
+        ),
+      ).toMatchObject({
+        mode: "full",
+        fullReason: "sources_config",
+        // The source file, and the file that did not change.
+        documentsChanged: 2,
+      })
+      const mergeRequest = gitlabMergeRequestFile("acme/web", {
+        iid: "12",
+        title: "Change the checkout",
+        description: "Closes #7.",
+        url: "https://gitlab.com/acme/web/-/merge_requests/12",
+        author: "Dev",
+        labels: [],
+        createdAt: "2026-08-30T10:00:00Z",
+        updatedAt: MERGED_AT,
+        comments: [],
+        moreComments: false,
+        mergedAt: MERGED_AT,
+        mergedBy: "Dev",
+        sourceBranch: "change",
+        targetBranch: "main",
+        approvedBy: [],
+        files: ["src/checkout.ts"],
+      })
+      const issue = gitlabIssueFile("acme/web", {
+        iid: "7",
+        title: "Checkout totals",
+        description: null,
+        url: "https://gitlab.com/acme/web/-/work_items/7",
+        author: "Dev",
+        labels: [],
+        createdAt: "2026-08-30T10:00:00Z",
+        updatedAt: MERGED_AT,
+        comments: [],
+        moreComments: false,
+        state: "closed",
+        closedAt: MERGED_AT,
+      })
+      expect(
+        await run(
+          remote,
+          workspaceId,
+          await remote.commit({
+            [mergeRequest.path]: mergeRequest.content ?? "",
+            [issue.path]: issue.content ?? "",
+          }),
+        ),
+      ).toMatchObject({ mode: "delta" })
+      const link = {
+        direction: "out",
+        predicate: "LINKS_TO",
+        status: "active",
+      }
+      expect(await frontierOf(workspaceId, plan.path)).toContainEqual({
+        ...link,
+        neighbor: mergeRequest.path,
+      })
+      expect(await frontierOf(workspaceId, mergeRequest.path)).toContainEqual({
+        ...link,
+        neighbor: issue.path,
+      })
     } finally {
       await remote.remove()
     }

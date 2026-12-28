@@ -1,6 +1,7 @@
 import {
   IconBrandFigma,
   IconBrandGithub,
+  IconBrandGitlab,
   IconBrandGoogleDrive,
   IconBrandNotion,
   IconBrandSlack,
@@ -118,6 +119,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
     // wizard that registers the org's own App.
     start: async ({ githubApp }) => (githubApp.install() ? {} : null),
     isBusy: ({ githubApp }) => githubApp.isBusy,
+  },
+  {
+    id: "gitlab",
+    name: "GitLab",
+    description: "Sync private repositories, merge requests, and issues.",
+    group: "code",
+    Mark: IconBrandGitlab,
+    availability: "available",
+    start: openSetup,
   },
   {
     id: "buildkite",

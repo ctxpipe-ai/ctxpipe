@@ -862,3 +862,31 @@ export const plainConnectionConfigStoredSchema = z.object({
 export type PlainConnectionConfigStored = z.infer<
   typeof plainConnectionConfigStoredSchema
 >
+
+/**
+ * Stored in `connections.config` for `type === "gitlab"` (ADR-085). An
+ * organization owner or admin pastes the access token. Each webhook of GitLab
+ * has its own signing token, and a team without group webhooks adds one
+ * webhook for each project, so the connection keeps a list. A signing token
+ * counts only for its project or group.
+ */
+export const gitlabConnectionConfigStoredSchema = z.object({
+  /** The name of the token in GitLab. */
+  tokenName: z.string(),
+  /** The last day of the token (`YYYY-MM-DD`), or null. */
+  tokenExpiresAt: z.string().nullable(),
+  accessTokenEnc: z.string().min(1),
+  signingTokens: z.array(
+    z.object({
+      /** The full path of the project or group, in lowercase. */
+      path: z.string().min(1),
+      tokenEnc: z.string().min(1),
+    }),
+  ),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+})
+
+export type GitlabConnectionConfigStored = z.infer<
+  typeof gitlabConnectionConfigStoredSchema
+>

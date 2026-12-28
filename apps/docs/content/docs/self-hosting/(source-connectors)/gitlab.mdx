@@ -1,0 +1,70 @@
+---
+title: GitLab
+description: Use the GitLab connector on a self-hosted ctxpipe. It needs no environment variables.
+---
+
+## Overview
+
+A self-hosted ctxpipe uses the same GitLab connector flow as hosted ctxpipe. An
+organization owner or admin pastes a GitLab access token in the setup. The token
+and the signing tokens of the webhooks belong to one connection. ctxpipe encrypts
+them with the connection secret key of the deployment.
+
+There is no `GITLAB_*` environment variable. You do not need to change Compose or
+CDK settings.
+
+The connector reads `gitlab.com` only. Your deployment can read a repository on a
+self-managed GitLab server when it needs no credential. See
+[Plain git repositories](/docs/self-hosting/configuration#plain-git-repositories).
+
+## What you need
+
+- Network access to `gitlab.com` over HTTPS from the backend, the worker,
+  codesearch, and Agent Vault.
+- A public HTTPS `AUTH_BASE_URL` for the webhook. Without the webhook, ctxpipe
+  looks for a new commit one time each hour.
+- A ctxpipe GitHub App connection with write access to each Workspace repository.
+
+## Webhook URL
+
+Each connection has its own webhook URL:
+
+```text
+{AUTH_BASE_URL}/api/v1/webhook/gitlab/{connectionId}
+```
+
+The webhook step of the setup shows the full URL. ctxpipe verifies the
+`webhook-signature` header: an HMAC-SHA256 of the `webhook-id` header, the
+`webhook-timestamp` header, and the raw request body. It refuses a signature that
+is older than five minutes, and a webhook that sends only the plain
+`X-Gitlab-Token`.
+
+All traffic stays on your deployment. GitLab sends the webhook to your
+`AUTH_BASE_URL`, and your services call `gitlab.com`.
+
+## Verify the connector
+
+1. Connect GitLab, and add the webhook and its signing token. The
+   [GitLab connector](/docs/connections/source-connectors/gitlab) guide has the
+   steps.
+2. Add a private repository to a Workspace with **Paste URL**, and merge the pull
+   request.
+3. Confirm that the repository shows a finished indexing in **Settings →
+   Sources**.
+4. Push a commit to the default branch. Confirm that
+   `POST /api/v1/webhook/gitlab/{connectionId}` returns `200`, and that the
+   indexing starts.
+5. Select a project in **Add merge requests and issues**, and merge the pull
+   request. Confirm that files appear under `gitlab/` in the Workspace repository.
+6. Add a comment to a merged merge request. Confirm that its file has the comment
+   after about 10 minutes.
+
+## Troubleshooting
+
+- A `401` answer to the webhook has two causes: the signing token in the setup is
+  not the token of this webhook, or the clock of the backend is more than five
+  minutes off.
+- A `403` answer means that the signing token is saved for another project or
+  group. Save it again with the path of this one.
+- A `503` answer means that ctxpipe could not queue the indexing. Read the backend
+  logs, then send the event again from **Recent events** in GitLab.

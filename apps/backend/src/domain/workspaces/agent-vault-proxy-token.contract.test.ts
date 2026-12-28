@@ -36,14 +36,14 @@ const open = ({ access, upstream }: Fixture) =>
     rules: ingestCredentialRules(
       {
         repositories: [
-          { kind: "git", host: upstream, path: "/public/repo.git" },
+          { kind: "git", url: `https://${upstream}/public/repo.git` },
         ],
         modelProxyUrl: `http://${upstream}:8080/echo/model/v1`,
         capability: "model-capability",
         bridge: { url: `http://${upstream}:8080/echo/bridge`, token: "t" },
       },
       [],
-      { fetchSource: true },
+      {},
     ),
     unmatchedHosts: "deny",
   })

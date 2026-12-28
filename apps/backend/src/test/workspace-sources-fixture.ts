@@ -69,6 +69,36 @@ export async function seedSourcesOrg(name: string) {
       )
       return id
     },
+    /**
+     * What ctxpipe stores after a hydrate of `sha`, when GitHub confirms that
+     * a connection of the org covers the Workspace repository. The test
+     * answers for GitHub with `githubCoverage`.
+     */
+    async coverWorkspaceRepository(workspaceId: string, sha = "a".repeat(40)) {
+      const connectionId = await this.addConnection("github", {
+        installationId: 1,
+        ingestAllRepositories: false,
+        includeFutureRepos: false,
+      })
+      await withOrgDbContext(orgId, async (db) => {
+        const [workspace] = await db
+          .select({ url: workspaces.workspaceRepositoryUrl })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId))
+        if (!workspace) throw new Error(`No Workspace ${workspaceId}`)
+        await db.insert(repositoriesTable).values({
+          id: `repo_${workspaceId}`,
+          orgId,
+          name: workspaceId,
+          gitUrl: workspace.url,
+          githubConnectionId: connectionId,
+        })
+        await db
+          .update(workspaces)
+          .set({ activeProjectionUrl: workspace.url, activeProjectionSha: sha })
+          .where(eq(workspaces.id, workspaceId))
+      })
+    },
     async setRootPath(id: string, rootPath: string) {
       await withOrgDbContext(orgId, (db) =>
         db.update(workspaces).set({ rootPath }).where(eq(workspaces.id, id)),

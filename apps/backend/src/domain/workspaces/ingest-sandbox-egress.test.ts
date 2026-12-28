@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { ingestCredentialRules } from "./ingest-sandbox-egress.js"
+import { plainGitFetchRules } from "./sandbox-credential-rules.js"
 
 const backendHost = "app.example.test"
 
@@ -11,8 +12,7 @@ describe("ingestCredentialRules", () => {
         { fullName: "acme/context", githubConnectionId: "con_1" },
         {
           kind: "git" as const,
-          host: "git.example.org",
-          path: "/team/app.git",
+          url: "https://git.example.org/team/app.git",
         },
       ],
       modelProxyUrl: `https://${backendHost}/acme/api/v1/workspace-chat/openai/v1`,
@@ -20,7 +20,7 @@ describe("ingestCredentialRules", () => {
       bridge: { url: `https://${backendHost}/bridge`, token: "bridge-token" },
     }
     const access = [{ token: "git-1", repositories: ["acme/context"] }]
-    const rules = ingestCredentialRules(egress, access, { fetchSource: true })
+    const rules = ingestCredentialRules(egress, access, {})
     const plain = rules.filter((rule) =>
       rule.host.startsWith("git.example.org"),
     )
@@ -48,26 +48,15 @@ describe("ingestCredentialRules", () => {
   })
 
   it("matches the port of a self-host plain git source: 80 for http, or its own port", () => {
-    const rulesOf = (port: number) =>
-      ingestCredentialRules(
-        {
-          repositories: [
-            { kind: "git", host: "git.internal", path: "/team/app.git", port },
-          ],
-          modelProxyUrl: `https://${backendHost}/acme/api/v1/workspace-chat/openai/v1`,
-          capability: "ingest-capability",
-          bridge: { url: `https://${backendHost}/bridge`, token: "t" },
-        },
-        [],
-        { fetchSource: true },
+    const rulesOf = (origin: string) =>
+      plainGitFetchRules(`${origin}/team/app.git`).map(
+        ({ host, path, authorization }) => [host, path, authorization],
       )
-        .filter((rule) => rule.host.startsWith("git.internal"))
-        .map(({ host, path, authorization }) => [host, path, authorization])
-    expect(rulesOf(80)).toEqual([
+    expect(rulesOf("http://git.internal")).toEqual([
       ["git.internal:80", "/team/app.git/info/refs", null],
       ["git.internal:80", "/team/app.git/git-upload-pack", null],
     ])
-    expect(rulesOf(3000).map(([host]) => host)).toEqual([
+    expect(rulesOf("https://git.internal:3000").map(([host]) => host)).toEqual([
       "git.internal:3000",
       "git.internal:3000",
     ])

@@ -150,6 +150,15 @@ const routes: Array<{
     headers: { "x-ctxpipe-webhook-token": "00" },
   },
   {
+    path: "/api/v1/webhook/gitlab/con_limit_test",
+    limit: 1 * MiB,
+    headers: {
+      "webhook-id": "id",
+      "webhook-timestamp": "1",
+      "webhook-signature": "v1,00",
+    },
+  },
+  {
     path: "/api/v1/webhook/atlassian/forge",
     limit: 1 * MiB,
     headers: { authorization: "Bearer not-a-token" },

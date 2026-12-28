@@ -5,7 +5,7 @@ import { parseEnv } from "../../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import {
   githubSourceRepositories,
-  plainGitSourceUrls,
+  plainGitSources,
 } from "../../domain/workspace-sources/github-sources.js"
 import { projectWorkspaceSources } from "../../domain/workspace-sources/project.js"
 import type { SourceFileBlob } from "../../domain/workspace-sources/projection-plan.js"
@@ -589,8 +589,8 @@ export function defineWorkspaceHydrateWorkflow() {
                   return githubRepoFullNameFromWorkspaceUrl(url) ? [url] : []
                 }),
                 // The plain git sources (CTX-815).
-                ...plainGitSourceUrls(sourceFiles, options).map(
-                  normalizeWorkspaceRepositoryUrl,
+                ...plainGitSources(sourceFiles, options).map(({ url }) =>
+                  normalizeWorkspaceRepositoryUrl(url),
                 ),
               ].filter(
                 (url) => !done.has(sourceRepositoryName(url).toLowerCase()),

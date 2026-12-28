@@ -37,10 +37,12 @@ function plainGitUrlProblem(raw: string): string | null {
 export function AddRepositoryByUrlForm(props: {
   orgSlug: string
   workspaceSlug: string
+  /** The org has a GitLab connection, which reads private repositories. */
+  hasGitlab: boolean | undefined
   onAdded: (result: WorkspaceSourceChangeResult) => void
   onCancel: () => void
 }) {
-  const { orgSlug, workspaceSlug, onAdded, onCancel } = props
+  const { orgSlug, workspaceSlug, hasGitlab, onAdded, onCancel } = props
   const [url, setUrl] = useState("")
   // Check the URL after the user leaves the field or submits, not while they type.
   const [checked, setChecked] = useState(false)
@@ -81,7 +83,11 @@ export function AddRepositoryByUrlForm(props: {
         isInvalid={error !== null}
         errorMessage={error ?? undefined}
         isDisabled={addMutation.isPending}
-        description="Use a public repository. ctxpipe reads it over HTTPS with no credential."
+        description={
+          hasGitlab
+            ? "Use a public repository, or a private one on gitlab.com that your GitLab connection can read."
+            : "Use a public repository. ctxpipe reads it over HTTPS with no credential."
+        }
         autoComplete="off"
       />
       <div className="mt-3 flex justify-end gap-2">

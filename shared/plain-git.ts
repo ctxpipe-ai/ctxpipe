@@ -105,6 +105,11 @@ export function isMetadataAddress(address: string): boolean {
 export type CheckedPlainGitRemote = {
   url: string
   http: boolean
+  /**
+   * The GitLab access token that reads `url` (ADR-085). The backend gives it
+   * only for a repository on gitlab.com, and git uses it only over HTTPS.
+   */
+  token?: string | undefined
 }
 
 /** The address of an IP host (`10.0.0.5`, `[fd00::5]`), or null. */
@@ -131,6 +136,8 @@ export function plainGitRemoteFault(
     return "Plain git sources must use an https:// URL (http:// only on self-host). ssh, git:// and file:// are not supported."
   if (url.username || url.password || url.search || url.hash)
     return "A plain git URL must not have a user name, a password, a query, or a fragment"
+  if (remote.token && url.protocol !== "https:")
+    return "ctxpipe sends an access token only to an https:// URL"
   return null
 }
 
@@ -222,8 +229,10 @@ export function withGitConfig(
  * The full git environment of one read of a checked plain git remote. Do
  * not merge it over `process.env`: it is the whole environment.
  *
- * - No credential and no prompt. Git reads no system or global config,
- *   and `HOME` is an empty folder, so curl reads no `.netrc` file.
+ * - No prompt, and no credential but the `credential` of the caller. Git
+ *   reads no system or global config, and `HOME` is an empty folder, so curl
+ *   reads no `.netrc` file. The helper of `credential` answers only for the
+ *   scheme and host of its URL, and git asks it only after a 401.
  * - Only HTTPS, and also `http` when `allowHttp` is true (an `http://` URL
  *   on self-host). Never `ssh`, `git://`, or `file://`.
  * - No redirect.
@@ -235,11 +244,22 @@ export function withGitConfig(
  */
 export function plainGitRemoteEnvironment(options: {
   allowHttp: boolean
+  credential?: { url: string; token: string } | undefined
   extra?: ReadonlyArray<readonly [string, string]>
   parent?: Record<string, string | undefined>
 }): Record<string, string> {
+  const { credential } = options
   const config: Array<readonly [string, string]> = [
     ["credential.helper", ""],
+    ...(credential
+      ? [
+          [
+            `credential.${new URL(credential.url).origin}.helper`,
+            // GitLab accepts each user name that is not empty.
+            '!f() { test "$1" = get || return 0; echo username=oauth2; echo "password=$CTXPIPE_GIT_TOKEN"; }; f',
+          ] as const,
+        ]
+      : []),
     ["http.followRedirects", "false"],
     ["protocol.allow", "never"],
     ["protocol.https.allow", "always"],
@@ -248,5 +268,7 @@ export function plainGitRemoteEnvironment(options: {
     ["http.lowSpeedTime", "60"],
     ...(options.extra ?? []),
   ]
-  return withGitConfig(baseGitEnvironment(options.parent), config)
+  const env = baseGitEnvironment(options.parent)
+  if (credential) env["CTXPIPE_GIT_TOKEN"] = credential.token
+  return withGitConfig(env, config)
 }

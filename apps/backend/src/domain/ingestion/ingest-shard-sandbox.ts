@@ -189,8 +189,8 @@ async function shardRepositories(
   }
   if (spec.source.kind !== "git")
     return [github(spec.source), ...spec.destinations.map(github)]
-  const { host, path, port } = await resolvePlainGitRemote(spec.source.url)
-  const source: IngestRepository = { kind: "git", host, path, port }
+  const { url } = await resolvePlainGitRemote(spec.source.url)
+  const source: IngestRepository = { kind: "git", url }
   return [source, ...spec.destinations.map(github)]
 }
 

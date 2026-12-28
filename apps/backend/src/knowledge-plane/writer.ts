@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 
 import { metrics, type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 
-import { githubSourceRepositories } from "../domain/workspace-sources/github-sources.js"
+import { sourceFileRepositories } from "../domain/workspace-sources/github-sources.js"
 import {
   isSourcesTreePath,
   SOURCES_FOLDER_PREFIX,
@@ -417,7 +417,11 @@ const fileVersion = (blobSha: string, variant: string) =>
  * - the URL of the Workspace repository, because a blob URL of it in a link
  *   resolves to a Workspace path (`workspaceBlobPath`);
  * - the source repositories of the tree, because the `CHANGED` keys of a
- *   package file come from them.
+ *   package file come from them;
+ * - whether the tree has a GitLab source, because the keys of GitLab merge
+ *   requests, issues and epics came after version 19 (ADR-085). The commit
+ *   that adds the first one starts a full rebuild, and this value makes that
+ *   rebuild write the keys of the files that did not change.
  *
  * A full rebuild after lost rows also adds its `rebuildId` (ADR-067 decision
  * 8), so that it writes each file version again. Without it, the variant is
@@ -428,6 +432,7 @@ const fileVariant = (
   knowledge: {
     remoteUrl: string
     sourceRepositories: ReadonlyMap<string, string>
+    gitlabSource: boolean
   } | null,
   rebuildId: string | null,
 ) =>
@@ -438,6 +443,7 @@ const fileVariant = (
         knowledge && [
           knowledge.remoteUrl,
           [...knowledge.sourceRepositories].sort(),
+          ...(knowledge.gitlabSource ? ["gitlab"] : []),
         ],
         ...(rebuildId ? [rebuildId] : []),
       ]),
@@ -508,7 +514,13 @@ async function applyChangeSet(input: {
   const variants = {
     knowledge: fileVariant(
       input.projectionVersion,
-      { remoteUrl: input.remote.url, sourceRepositories },
+      {
+        remoteUrl: input.remote.url,
+        sourceRepositories,
+        gitlabSource: [...tree.keys()].some((path) =>
+          path.startsWith(`${SOURCES_FOLDER_PREFIX}gitlab/`),
+        ),
+      },
       input.rebuildId,
     ),
     other: fileVariant(input.projectionVersion, null, input.rebuildId),
@@ -1087,7 +1099,7 @@ async function projectFiles(input: {
 }
 
 /**
- * The repository URL of each GitHub source file of the tree, for the
+ * The repository URL of each GitHub or plain git source file of the tree, for the
  * `CHANGED` keys of a package file. A change of the sources starts a full
  * rebuild (ADR-067 decision 4), so each package file gets the new URLs.
  */
@@ -1105,18 +1117,12 @@ async function sourceRepositoriesAt(
   const text = new Map(
     paths.map((path, index) => [path, blobs[index]?.toString("utf8") ?? ""]),
   )
-  return new Map(
-    githubSourceRepositories(
-      text.get(SOURCES_FILE_PATH) ?? null,
-      null,
-      paths
-        .filter((path) => path.startsWith(SOURCES_FOLDER_PREFIX))
-        .map((path) => ({ path, text: text.get(path) ?? "" })),
-      { workspaceUrl },
-    )
-      .filter((source) => source.path.startsWith(SOURCES_FOLDER_PREFIX))
-      .map((source) => [source.path, source.gitUrl]),
-  )
+  const files = paths
+    .filter((path) => path.startsWith(SOURCES_FOLDER_PREFIX))
+    .map((path) => ({ path, text: text.get(path) ?? "" }))
+  return sourceFileRepositories(text.get(SOURCES_FILE_PATH) ?? null, files, {
+    workspaceUrl,
+  }).byFile
 }
 
 /** Call `call` for each batch of at most `size` items, in order. */

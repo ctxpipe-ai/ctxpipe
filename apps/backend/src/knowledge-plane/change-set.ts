@@ -27,6 +27,10 @@ import { isKnowledgePath } from "./parse-file.js"
  * (CTX-1900). 18: the changed files of each pull request (`file_changes`),
  * for `file_history`. 19: the `LINKS_TO` links of the GitHub
  * cross-references in the label of a link.
+ *
+ * Do not increase it for keys that only one connector uses: put them in the
+ * variant of the files of a Workspace that has a source of the connector
+ * (`fileVariant`), as for GitLab (ADR-085). Then no other Workspace pays.
  */
 export const KNOWLEDGE_PROJECTION_CODE_VERSION = 19
 

@@ -1022,6 +1022,36 @@ export const AddSeveralSendsOneBatch = meta.story({
 
 /**
  * Sources section of the Workspace settings: the Paste URL tab of the Add
+ * repositories dialog, for an organization with a GitLab connection. The field
+ * also takes a private repository on gitlab.com.
+ */
+export const AddByUrlWithGitlab = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      workspaceSourcesHandler(workspaceSourceList()),
+      orgConnectionsHandler([
+        { id: "con_gh1", type: "github", displayName: "acme-gh" },
+        { id: "con_gl1", type: "gitlab" },
+      ]),
+      githubInstallationReposHandler([]),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(
+      await within(canvasElement).findByRole("button", {
+        name: "Add repositories",
+      }),
+    )
+    const dialog = within(await within(document.body).findByRole("dialog"))
+    await userEvent.click(await dialog.findByRole("tab", { name: "Paste URL" }))
+    await waitFor(() =>
+      expect(dialog.getByText(/a private one on gitlab.com/)).toBeVisible(),
+    )
+  },
+})
+
+/**
+ * Sources section of the Workspace settings: the Paste URL tab of the Add
  * repositories dialog refuses an ssh URL, then adds an https URL. The form
  * checks the URL when the user leaves the field, and sends a `git` source with
  * no connection.

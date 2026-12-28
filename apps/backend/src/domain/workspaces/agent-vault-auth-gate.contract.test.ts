@@ -26,7 +26,7 @@ describe("Agent Vault's pre-auth gate, as ctxpipe deploys it", () => {
           rules: ingestCredentialRules(
             {
               repositories: [
-                { kind: "git", host: upstream, path: "/public/repo.git" },
+                { kind: "git", url: `https://${upstream}/public/repo.git` },
               ],
               modelProxyUrl: `http://${upstream}:8080/echo/model/v1`,
               capability: "model-capability",
@@ -36,7 +36,7 @@ describe("Agent Vault's pre-auth gate, as ctxpipe deploys it", () => {
               },
             },
             [],
-            { fetchSource: true },
+            {},
           ),
           unmatchedHosts: "deny",
         })

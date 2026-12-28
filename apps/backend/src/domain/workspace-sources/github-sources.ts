@@ -5,7 +5,11 @@ import {
   resolveSourceRows,
   type SourceFileBlob,
 } from "./projection-plan.js"
-import { gitSourceScopeUrl, sourceRepositoryUrls } from "./providers/git.js"
+import {
+  GITLAB_ORIGIN,
+  gitSourceScopeUrl,
+  sourceRepositoryUrls,
+} from "./providers/git.js"
 import { githubSourceScopeRepositories } from "./providers/github.js"
 import type { RepositoryRename } from "./repository-renames.js"
 import { checkSourcePath } from "./source-file.js"
@@ -54,6 +58,14 @@ export function githubSourceRepositories(
     workspaceUrl: options.workspaceUrl,
     renames: options.renames,
   })
+  return declaredGithubRepositories(rows)
+}
+
+type SourceRows = ReturnType<typeof resolveSourceRows>
+
+function declaredGithubRepositories(
+  rows: SourceRows,
+): DeclaredGithubRepository[] {
   const linked = new Set<string>()
   return linkingOrder(rows).flatMap((row) => {
     const connectionId = row.connectionId
@@ -80,29 +92,74 @@ export function githubSourceRepositories(
 }
 
 /**
- * The URL of each `ok` plain git source of a Workspace revision (CTX-815),
- * in the checked form, with the winners of the projection.
+ * Each `ok` plain git source of a Workspace revision (CTX-815): its file, and
+ * its URL in the checked form, with the winners of the projection.
  */
-export function plainGitSourceUrls(
+export function plainGitSources(
   sourceFiles: ReadonlyArray<SourceFileBlob>,
   options: {
     previousRows?: ReadonlyArray<PreviousSourceRow>
     workspaceUrl?: string | null
   } = {},
-): string[] {
-  return resolveSourceRows({
-    text: null,
-    files: sourceFiles,
-    connections: null,
-    previousRows: options.previousRows,
-    workspaceUrl: options.workspaceUrl,
-  }).flatMap((row) => {
+): Array<{ path: string; url: string }> {
+  return declaredPlainGit(
+    resolveSourceRows({
+      text: null,
+      files: sourceFiles,
+      connections: null,
+      previousRows: options.previousRows,
+      workspaceUrl: options.workspaceUrl,
+    }),
+  )
+}
+
+function declaredPlainGit(
+  rows: SourceRows,
+): Array<{ path: string; url: string }> {
+  return rows.flatMap((row) => {
     const url =
       row.provider === "git" && row.status === "ok"
         ? gitSourceScopeUrl(row.scope)
         : null
-    return url ? [url] : []
+    return url ? [{ path: row.sourceKey, url }] : []
   })
+}
+
+/**
+ * The repositories of a Workspace revision, from one resolve of its sources:
+ * the ones of {@link githubSourceRepositories}, and `byFile`, the repository
+ * URL of each source file that names a GitHub or a plain git repository. The
+ * `CHANGED` claims match `byFile`. GitLab ignores the case of a path, and its
+ * mirror writes the lowercase one.
+ */
+export function sourceFileRepositories(
+  text: string | null,
+  files: ReadonlyArray<SourceFileBlob>,
+  options: {
+    previousRows?: ReadonlyArray<PreviousSourceRow>
+    workspaceUrl?: string | null
+    renames?: readonly RepositoryRename[]
+  },
+): { github: DeclaredGithubRepository[]; byFile: Map<string, string> } {
+  const rows = resolveSourceRows({ text, files, connections: null, ...options })
+  const github = declaredGithubRepositories(rows)
+  const byFile = new Map([
+    ...github
+      .filter((source) => source.path.startsWith(SOURCES_FOLDER_PREFIX))
+      .map((source) => [source.path, source.gitUrl] as const),
+    ...declaredPlainGit(rows)
+      .filter((source) => source.path.startsWith(SOURCES_FOLDER_PREFIX))
+      .map(({ path, url }) => {
+        const gitUrl = normalizeWorkspaceRepositoryUrl(url)
+        return [
+          path,
+          gitUrl.startsWith(`${GITLAB_ORIGIN}/`)
+            ? gitUrl.toLowerCase()
+            : gitUrl,
+        ] as const
+      }),
+  ])
+  return { github, byFile }
 }
 
 /**

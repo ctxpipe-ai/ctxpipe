@@ -6,6 +6,7 @@ import { applyAttribution } from "../observability/attribution.js"
 import { registerAtlassianWebhookRoute } from "./webhooks/atlassian/atlassian.js"
 import { registerBuildkiteWebhookRoute } from "./webhooks/buildkite/buildkite.js"
 import { registerGithubWebhookRoute } from "./webhooks/github/github.js"
+import { registerGitlabWebhookRoute } from "./webhooks/gitlab/gitlab.js"
 import { registerLinearWebhookRoute } from "./webhooks/linear/linear.js"
 import { registerNotionWebhookRoute } from "./webhooks/notion/notion.js"
 import { registerPagerdutyWebhookRoute } from "./webhooks/pagerduty/pagerduty.js"
@@ -40,6 +41,10 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
     // A Plain timeline event can hold a long email, and the route reads none
     // of it.
     ["/api/v1/webhook/plain/*", 5 * MiB],
+    // A GitLab push event holds at most 20 commits, each with its changed
+    // paths. The route can hash the body one time for each of the 50 signing
+    // tokens of the connection, so the limit is low.
+    ["/api/v1/webhook/gitlab/*", 1 * MiB],
     // Forge reads only the event envelope; token refresh reads only headers.
     ["/api/v1/webhook/atlassian/*", 1 * MiB],
   ] as const)
@@ -58,4 +63,5 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
   registerPagerdutyWebhookRoute(app)
   registerBuildkiteWebhookRoute(app)
   registerPlainWebhookRoute(app)
+  registerGitlabWebhookRoute(app)
 }

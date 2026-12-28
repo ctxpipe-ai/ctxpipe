@@ -3,6 +3,7 @@ import { stringify } from "yaml"
 
 import { renderGithubIssue } from "../../services/github/issue-mirror/converter.js"
 import { renderGithubPullRequest } from "../../services/github/pull-request-mirror/converter.js"
+import { gitlabMergeRequestFile } from "../../services/gitlab/converter.js"
 import {
   applyEffectiveValidFromToUnits,
   displayNameFromAgentsMarkdown,
@@ -619,6 +620,55 @@ describe("hydrateKnowledgeTree pull request changes", () => {
         validFrom: claim.validFrom,
       }))
   }
+
+  it("connects a merged GitLab merge request to the packages of the plain git source with the same URL (ADR-085)", () => {
+    const source = "sources/git/gitlab.com/web.md"
+    const mirror = gitlabMergeRequestFile("Acme/platform/web", {
+      iid: "12",
+      title: "Change the checkout",
+      description: "",
+      url: "https://gitlab.com/acme/platform/web/-/merge_requests/12",
+      author: "Dev",
+      labels: [],
+      createdAt: "2026-08-30T10:00:00Z",
+      updatedAt: MERGED_AT,
+      comments: [],
+      moreComments: false,
+      mergedAt: MERGED_AT,
+      mergedBy: "Dev",
+      sourceBranch: "change",
+      targetBranch: "main",
+      approvedBy: [],
+      files: ["apps/api/src/main.ts"],
+    })
+    const { units } = hydrateKnowledgeTree({
+      workspaceId: "ws_1",
+      files: [
+        {
+          path: source,
+          content:
+            "---\nprovider: git\nurl: https://gitlab.com/Acme/platform/web.git\n---\n",
+        },
+        unitFile("knowledge/services/web-api.md", "Service", {
+          root: "apps/api",
+          sources: [source],
+        }),
+        ...PACKAGES,
+        { path: mirror.path, content: mirror.content ?? "" },
+      ],
+    })
+    const pathOf = new Map(units.map((unit) => [unit.servingId, unit.path]))
+    expect(
+      hydrateUnitsToProjectionClaims(
+        applyEffectiveValidFromToUnits(units, new Map()),
+      )
+        .filter((claim) => claim.predicate === "CHANGED")
+        .map((claim) => [
+          pathOf.get(claim.subjectId),
+          pathOf.get(claim.objectId),
+        ]),
+    ).toEqual([[mirror.path, "knowledge/services/web-api.md"]])
+  })
 
   it("ignores a root on a hand-written unit", () => {
     expect(

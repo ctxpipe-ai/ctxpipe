@@ -5,6 +5,7 @@ import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { githubRepositoriesWithoutAccess } from "../../domain/workspace-sources/github-access.js"
+import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
 import { shouldSkipCommitProjection } from "../../domain/workspaces/commit-activity.js"
 import {
   resolveLinkedReadRevision,
@@ -38,6 +39,7 @@ import {
   olderProjectionCode,
   otherVectorSpace,
 } from "../../knowledge-plane/change-set.js"
+import { listInstalledGitlabConnections } from "../../models/gitlab-connector.js"
 import { orgHasRecentIngestionRun } from "../../models/ingestion-runs.js"
 import { defaultCaseDuplicates } from "../../models/knowledge-state.js"
 import { getWorkspaceCommitProjection } from "../../models/workspace-commits.js"
@@ -63,6 +65,7 @@ import {
 } from "../../services/git/clone-tree.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { enqueueRepositoryIngestionWorkflow } from "../enqueue-repository-ingestion.js"
 import { enqueueWorkspaceCommitProjection } from "../enqueue-workspace-commit-projection.js"
 import { enqueueWorkspaceHydrate } from "../enqueue-workspace-hydrate.js"
 import { enqueueWorkspaceIndex } from "../enqueue-workspace-index.js"
@@ -453,6 +456,20 @@ export const workspaceTipCheck = defineWorkflow(
           linkId: row.id,
           env,
         }).catch((error: unknown) => {
+          // A rate limit or an outage of gitlab.com must not stop the check of
+          // the other repositories. The next check reads this one again.
+          if (
+            row.gitUrl.startsWith(`${GITLAB_ORIGIN}/`) &&
+            !(error instanceof GitRemoteAccessError)
+          ) {
+            log.warn({
+              event: "workspace_tip_check_gitlab_failed",
+              workspaceId: row.workspaceId,
+              linkId: row.id,
+              message: error instanceof Error ? error.message : String(error),
+            })
+            return null
+          }
           skipWithoutAccess(error, {
             workspaceId: row.workspaceId,
             linkId: row.id,
@@ -471,6 +488,20 @@ export const workspaceTipCheck = defineWorkflow(
           },
           quietLog,
         )
+        // The Workspace index ingests only a repository with no index. The
+        // GitLab webhook is optional, so a push that it did not report starts
+        // the ingestion here, for an org that connected GitLab.
+        if (
+          row.gitUrl.startsWith(`${GITLAB_ORIGIN}/`) &&
+          (await listInstalledGitlabConnections(input.orgId)).length > 0
+        )
+          await enqueueRepositoryIngestionWorkflow(
+            {
+              orgId: input.orgId,
+              repositoryId: resolved.revision.repositoryId,
+            },
+            quietLog,
+          )
       }
       // A no-access read is an expected state, not a span error.
       trace.getActiveSpan()?.setAttributes({

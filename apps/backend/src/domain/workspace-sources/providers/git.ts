@@ -32,8 +32,6 @@ export type PlainGitUrl = {
   url: string
   /** The host name, in lower case, with no port. */
   host: string
-  /** The port that git connects to: the URL's port, or 443 (80 for `http`). */
-  port: number
   /** The repository path, with no `/` at the end (`/team/app.git`). */
   path: string
 }
@@ -216,8 +214,34 @@ export function checkPlainGitUrl(
     ok: true,
     url: `${url.protocol}//${url.host}${path}`,
     host,
-    port: Number(url.port) || (url.protocol === "http:" ? 80 : 443),
     path,
+  }
+}
+
+/** The one GitLab server that the connector reads (ADR-085). */
+export const GITLAB_ORIGIN = "https://gitlab.com"
+
+/**
+ * {@link checkPlainGitUrl}, with the URL that git fetches. GitLab answers a
+ * repository path with no `.git` with a redirect to the path with `.git`.
+ * ctxpipe follows no redirect and stores each URL with no `.git`, so a
+ * gitlab.com URL gets it here.
+ */
+export function plainGitFetchTarget(
+  raw: string,
+  policy?: PlainGitUrlPolicy,
+): PlainGitUrlCheck {
+  const checked = checkPlainGitUrl(raw, policy)
+  if (
+    !checked.ok ||
+    new URL(checked.url).origin !== GITLAB_ORIGIN ||
+    /\.git$/i.test(checked.path)
+  )
+    return checked
+  return {
+    ...checked,
+    url: `${checked.url}.git`,
+    path: `${checked.path}.git`,
   }
 }
 

@@ -4,6 +4,7 @@ import {
   extractUrls,
   findLinearIdentifiers,
   githubIssueOrPullDedupKey,
+  gitlabItemDedupKey,
   issueDedupKey,
   linearIdDedupKey,
   linearWorkspaceOfUrl,
@@ -43,7 +44,9 @@ const LINEAR_KINDS: Record<string, string> = {
  * `pagerduty/incidents/…`, `github/pulls/<owner>/<repo>/<file>.md`,
  * `github/issues/<owner>/<repo>/<number>.md`,
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
- * `plain/threads/labels/<id>/…`.
+ * `plain/threads/labels/<id>/…`,
+ * `gitlab/{merge-requests,issues}/<project path>/<iid>.md`,
+ * `gitlab/epics/<group path>/-/<iid>.md`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -83,9 +86,20 @@ export function mirrorUnitKind(path: string): string | null {
         parts.length === 5
         ? "Ticket"
         : null
+    case "gitlab":
+      if (parts.length < 5) return null
+      if (parts[1] === "merge-requests") return "PullRequest"
+      return parts[1] === "issues" || parts[1] === "epics" ? "Issue" : null
     default:
       return null
   }
+}
+
+/** The full path of the GitLab project of a mirrored merge request or issue. */
+export function gitlabMirrorProject(path: string): string | null {
+  return (
+    /^gitlab\/(?:issues|merge-requests)\/(.+)\/\d+\.md$/.exec(path)?.[1] ?? null
+  )
 }
 
 /**
@@ -162,6 +176,8 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
   if (notionId) keys.push(notionId)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
+  const gitlab = gitlabItemDedupKey(url)
+  if (gitlab) keys.push(gitlab)
   return keys
 }
 

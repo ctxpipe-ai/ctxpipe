@@ -3,6 +3,7 @@ import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
 import { isMarkdownPath } from "../../domain/workspaces/layout.js"
 import { measuredGitFetch } from "./fetch-bytes.js"
 import { startGitProcess, stopGitProcessGroup } from "./git-process.js"
@@ -155,17 +156,38 @@ export const GIT_REMOTE_ACCESS_MESSAGES = {
     "ctxpipe has no access to this repository. Connect GitHub to this Workspace, then retry.",
   denied:
     "ctxpipe has no access to this repository. Add the repository to the GitHub App installation, or reconnect GitHub, then refresh.",
+  gitlab:
+    "ctxpipe has no access to this GitLab repository. Connect GitLab with an access token that can read its code, then retry.",
+  otherHost:
+    "ctxpipe has no access to this repository. ctxpipe reads a repository on this host with no credential, so the repository must be public.",
 } as const
+
+/** What to do when a read with no GitHub credential is refused. */
+function plainGitAccessMessage(url: string | undefined): string {
+  const origin = url && new URL(url).origin
+  if (!origin || origin === "https://github.com")
+    return GIT_REMOTE_ACCESS_MESSAGES.noCredential
+  return origin === GITLAB_ORIGIN
+    ? GIT_REMOTE_ACCESS_MESSAGES.gitlab
+    : GIT_REMOTE_ACCESS_MESSAGES.otherHost
+}
+
+type GitRefusal = {
+  hasCredential: boolean
+  stderr: string
+  /** The URL of a plain git repository (CTX-815). */
+  plainGitUrl?: string | undefined
+}
 
 /** The remote refused the read credential, or the read needs one and has none. */
 export class GitRemoteAccessError extends Error {
   /** 401 or 403 when Git reported it; a write uses it to pause. */
   readonly status: 401 | 403 | undefined
-  constructor(input: { hasCredential: boolean; stderr: string }) {
+  constructor(input: GitRefusal) {
     super(
       input.hasCredential
         ? GIT_REMOTE_ACCESS_MESSAGES.denied
-        : GIT_REMOTE_ACCESS_MESSAGES.noCredential,
+        : plainGitAccessMessage(input.plainGitUrl),
     )
     this.name = "GitRemoteAccessError"
     this.status = /returned error: 403/.test(input.stderr)
@@ -180,10 +202,9 @@ export class GitRemoteAccessError extends Error {
  * The access error that the git stderr `stderr` tells: the remote refused
  * the read credential, or the read needs one and has none. Else undefined.
  */
-export function gitRemoteAccessErrorFromStderr(input: {
-  hasCredential: boolean
-  stderr: string
-}): GitRemoteAccessError | undefined {
+export function gitRemoteAccessErrorFromStderr(
+  input: GitRefusal,
+): GitRemoteAccessError | undefined {
   return /could not read (?:Username|Password)|Authentication failed|Repository not found|returned error: 40[134]/i.test(
     input.stderr,
   )
@@ -246,6 +267,8 @@ async function lsRemote(
     throw (
       gitRemoteAccessErrorFromStderr({
         hasCredential: Boolean(input.token),
+        // Only a plain git remote gives its whole environment.
+        plainGitUrl: input.env && input.url,
         stderr: String((error as { stderr?: unknown }).stderr ?? ""),
       }) ?? error
     )

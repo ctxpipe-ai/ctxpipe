@@ -93,8 +93,9 @@ async function fetchTree(input: {
 
 /**
  * Fetch the commit `sha` and its trees into `dir`, with the blob `filter`.
- * A plain git source fetches with no credential and with the time and size
- * limits of the deployment mode (CTX-815).
+ * A plain git source fetches with the time and size limits of the deployment
+ * mode (CTX-815), and with no credential, except the GitLab token of the
+ * organization for its gitlab.com repository (ADR-085).
  */
 async function fetchCommit(input: {
   orgId: string
@@ -115,7 +116,10 @@ async function fetchCommit(input: {
     "--",
   ]
   if (input.source.kind === "git") {
-    const remote = await plainGitRemote(input.source.url)
+    const remote = await plainGitRemote({
+      orgId: input.orgId,
+      url: input.source.url,
+    })
     const limits = plainGitFetchLimits()
     await runGit(input.dir, [...args, remote.url, input.sha], {
       cleanEnv: remote.env,

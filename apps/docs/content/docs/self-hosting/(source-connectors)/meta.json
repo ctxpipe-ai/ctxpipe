@@ -2,6 +2,7 @@
   "title": "Set up connectors",
   "pages": [
     "github",
+    "gitlab",
     "buildkite",
     "confluence-atlassian",
     "linear",

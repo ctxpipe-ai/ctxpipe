@@ -15,7 +15,9 @@ import {
   resolveGitRemoteTip,
 } from "../../services/git/clone-tree.js"
 import type { GitRemoteRead } from "../../services/git/pack.js"
+import { resolvePlainGitTip } from "../../services/git/plain-git-remote.js"
 import { readUnbornRemoteBranch } from "../../services/git/unborn-tree.js"
+import { plainGitPins } from "../workspace-sources/plain-git-pin.js"
 import { linkedRevisionSchema, type WorkspaceRevision } from "./revision.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
 
@@ -157,6 +159,24 @@ export async function resolveWorkspaceReadRevision(input: {
   }
 }
 
+/**
+ * The commit that a plain git source pins, else the tip of its repository.
+ * Give the `githubConnectionId` of its repository row when you know it, as for
+ * `plainGitPins`.
+ */
+export async function resolvePlainGitReadTip(input: {
+  orgId: string
+  url: string
+  githubConnectionId?: null
+}): Promise<{ sha: string } | null> {
+  const { pin, approved } = await plainGitPins({
+    orgId: input.orgId,
+    gitUrl: input.url,
+    githubConnectionId: input.githubConnectionId,
+  })
+  return pin ? { sha: pin } : resolvePlainGitTip({ ...input, approved })
+}
+
 /** Linked reads use the same transient credential policy and fence their captured binding. */
 export async function resolveLinkedReadRevision(input: {
   orgId: string
@@ -166,12 +186,20 @@ export async function resolveLinkedReadRevision(input: {
   assertNotInOrgDbContext()
   const binding = await getLinkedReadBinding(input.linkId)
   if (!binding) return null
-  const tip = await resolveRepositoryReadTip({
-    orgId: input.orgId,
-    env: input.env,
-    remote: binding.remote,
-    branch: binding.ref,
-  })
+  const { url, connectionId } = binding.remote
+  const tip =
+    connectionId || githubRepoFullNameFromWorkspaceUrl(url)
+      ? await resolveRepositoryReadTip({
+          orgId: input.orgId,
+          env: input.env,
+          remote: binding.remote,
+          branch: binding.ref,
+        })
+      : await resolvePlainGitReadTip({
+          orgId: input.orgId,
+          url,
+          githubConnectionId: null,
+        })
   if (!tip) return null
   const revision = linkedRevisionSchema.parse({ ...binding, sha: tip.sha })
   if (!(await persistLinkedDesiredSha({ binding, resolvedTip: tip.sha })))

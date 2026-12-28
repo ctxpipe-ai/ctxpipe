@@ -7,6 +7,7 @@ import {
   getGithubInstallationByConnectionId,
   getWorkspaceGithubReadToken,
 } from "../../models/github-installation.js"
+import { gitlabReadToken } from "../../services/gitlab/read-token.js"
 import {
   type AgentVaultAccess,
   AgentVaultUnavailableError,
@@ -25,13 +26,13 @@ import {
   bearerUrlRule,
   githubFetchCredentialRules,
   modelProxyCredentialRules,
-  type PlainGitRepository,
   plainGitFetchRules,
 } from "./sandbox-credential-rules.js"
+
 /**
  * A repository that an ingest shard reads: a GitHub repository and its
- * connection, or a public plain git repository that the shard reads with no
- * credential (CTX-815).
+ * connection, or a plain git repository (CTX-815) that the shard reads with no
+ * credential, or with the GitLab token of the organization (ADR-085).
  */
 export type IngestRepository =
   | {
@@ -40,7 +41,11 @@ export type IngestRepository =
       fullName: string
       githubConnectionId: string
     }
-  | ({ kind: "git" } & PlainGitRepository)
+  | {
+      kind: "git"
+      /** The URL that the backend checked and the shard fetches. */
+      url: string
+    }
 
 type GithubIngestRepository = Exclude<IngestRepository, { kind: "git" }>
 
@@ -53,24 +58,6 @@ function githubIngestRepositories(
   )
 }
 
-/** The plain git repositories of a shard, each once. */
-function plainGitIngestRepositories(
-  repositories: readonly IngestRepository[],
-): PlainGitRepository[] {
-  const found = new Map<string, PlainGitRepository>()
-  for (const repository of repositories)
-    if (repository.kind === "git")
-      found.set(
-        `${repository.host}:${repository.port ?? 443}${repository.path}`,
-        {
-          host: repository.host,
-          path: repository.path,
-          ...(repository.port ? { port: repository.port } : {}),
-        },
-      )
-  return [...found.values()]
-}
-
 /**
  * What one ingest step may reach (ADR-052). Nothing else: an ingest sandbox
  * has no open internet, no GitHub push, and no GitHub REST API.
@@ -78,8 +65,7 @@ function plainGitIngestRepositories(
 export type IngestEgress = {
   /**
    * The run's source repository and each destination Workspace repository.
-   * The sandbox can only fetch them (the run's ingest refs too). A plain git
-   * source is fetched with no credential.
+   * The sandbox can only fetch them (the run's ingest refs too).
    */
   repositories: IngestRepository[]
   /** The model proxy base URL as the sandbox sees it (`…/openai/v1`). */
@@ -165,6 +151,30 @@ export async function ingestGitAccess(input: {
   return access
 }
 
+/**
+ * The fetch of the plain git source of a shard, with the GitLab token that
+ * reads it, if any.
+ */
+type IngestSourceFetch = { token?: string | undefined }
+
+const plainGitSourceUrl = ({ repositories }: IngestEgress) =>
+  repositories.flatMap((source) =>
+    source.kind === "git" ? [source.url] : [],
+  )[0]
+
+/**
+ * The GitLab token of the plain git source of a shard (ADR-085). ctxpipe did
+ * not mint it, so it is not recorded as a run token: the revoke of the shard
+ * would send it to GitHub.
+ */
+async function ingestSourceFetch(
+  orgId: string,
+  egress: IngestEgress,
+): Promise<IngestSourceFetch> {
+  const url = plainGitSourceUrl(egress)
+  return { token: url && (await gitlabReadToken({ orgId, url })) }
+}
+
 /** Revoke each recorded GitHub token of one shard; returns the count left. */
 export function revokeIngestGitTokens(input: {
   orgId: string
@@ -180,14 +190,11 @@ export function revokeIngestGitTokens(input: {
 /**
  * The credential rules of one ingest step; the only requests it can send.
  *
- * A plain git repository gets rules only with `fetchSource`, while
- * `prepareIngestShard` clones it. A step's agent never gets them: a Git
- * fetch POSTs a body that no rule checks, so a host that an attacker runs
- * could get Workspace content in it. The rules have no credential, and they
- * match only the source's port: Agent Vault matches the host, the port, and
- * the path, not the scheme. An `https://` source gets port 443 (or its own
- * port), and an `http://` source (self-host only) gets port 80 (or its own
- * port), so the rule follows the scheme of the source.
+ * `sourceFetch` adds the plain git source of the shard, only while
+ * `prepareIngestShard` clones it. A step's agent never gets it: a Git fetch
+ * POSTs a body that no rule checks, so a host that an attacker runs
+ * could get Workspace content in it. The rules have no credential but
+ * the GitLab token of the source, if any.
  *
  * The rule names the host, not the checked addresses: Agent Vault resolves
  * the host name again when it connects. The backend checks the host before it makes the rule (`shardRepositories`):
@@ -200,8 +207,9 @@ export function revokeIngestGitTokens(input: {
 export function ingestCredentialRules(
   egress: IngestEgress,
   git: IngestGitAccess[],
-  options: { fetchSource?: boolean } = {},
+  sourceFetch?: IngestSourceFetch,
 ): RunVaultRule[] {
+  const sourceUrl = sourceFetch && plainGitSourceUrl(egress)
   return [
     ...git.flatMap((entry) =>
       githubFetchCredentialRules(
@@ -210,16 +218,7 @@ export function ingestCredentialRules(
         egress.gitHost,
       ),
     ),
-    ...(options.fetchSource
-      ? plainGitIngestRepositories(egress.repositories)
-      : []
-    ).flatMap((repository) =>
-      plainGitFetchRules(repository).map((rule) => ({
-        ...rule,
-        host: `${rule.host}:${repository.port ?? 443}`,
-        authorization: null,
-      })),
-    ),
+    ...(sourceUrl ? plainGitFetchRules(sourceUrl, sourceFetch.token) : []),
     ...modelProxyCredentialRules(egress.modelProxyUrl, egress.capability),
     bearerUrlRule("tool-bridge", egress.bridge.url, egress.bridge.token),
   ]
@@ -345,7 +344,11 @@ export function dockerIngestSandboxProvider(
           access,
           runKey,
           // A new sandbox is prepared next: it fetches its source first.
-          rules: ingestCredentialRules(egress, git, { fetchSource: true }),
+          rules: ingestCredentialRules(
+            egress,
+            git,
+            await ingestSourceFetch(input.orgId, egress),
+          ),
           unmatchedHosts: "deny",
         })
         handle = await docker
@@ -461,7 +464,11 @@ export function nitroIngestSandboxProvider(
         await setRunVaultRules(
           access,
           handle.id,
-          ingestCredentialRules(egress, git, { fetchSource: true }),
+          ingestCredentialRules(
+            egress,
+            git,
+            await ingestSourceFetch(input.orgId, egress),
+          ),
           { replace: true },
         )
         await Promise.all([
@@ -516,9 +523,13 @@ export async function refreshIngestSandboxEgress(input: {
   await setRunVaultRules(
     requireAccess(input.access),
     input.runKey,
-    ingestCredentialRules(input.egress, git, {
-      fetchSource: input.fetchSource === true,
-    }),
+    ingestCredentialRules(
+      input.egress,
+      git,
+      input.fetchSource
+        ? await ingestSourceFetch(input.orgId, input.egress)
+        : undefined,
+    ),
     { replace: true },
   )
 }

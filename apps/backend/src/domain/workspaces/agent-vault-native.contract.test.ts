@@ -432,14 +432,14 @@ ${fetchStatus("http://example.com/")}
         const rules = ingestCredentialRules(
           {
             repositories: [
-              { kind: "git", host: upstream, path: "/public/repo.git" },
+              { kind: "git", url: `https://${upstream}/public/repo.git` },
             ],
             modelProxyUrl: `${callback}/echo/model/v1`,
             capability: "model-capability",
             bridge: { url: `${callback}/echo/bridge`, token: "bridge-token" },
           },
           [],
-          { fetchSource: true },
+          {},
         )
         const vault = await openRunVault({
           access,
@@ -579,7 +579,7 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
             rules: ingestCredentialRules(
               {
                 repositories: [
-                  { kind: "git", host: upstream, path: "/public/repo.git" },
+                  { kind: "git", url: `https://${upstream}/public/repo.git` },
                 ],
                 modelProxyUrl: `http://${upstream}:8080/echo/model/v1`,
                 capability: "model-capability",
@@ -589,7 +589,7 @@ curl -sS -o /dev/null -w "%{http_code}" http://${fixture.upstream}:8080/echo/x`,
                 },
               },
               [],
-              { fetchSource: true },
+              {},
             ),
             unmatchedHosts: "deny",
           })

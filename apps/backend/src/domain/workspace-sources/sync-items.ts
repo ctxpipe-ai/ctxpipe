@@ -62,6 +62,11 @@ export async function syncSourceItems<I extends SourceItem>(input: {
   connectionId: string
   /** Each item that the sources select. The counts of other items go away. */
   items: readonly I[]
+  /**
+   * `items` holds only the items of the sources that an event names. The
+   * counts of the other items stay.
+   */
+  partial?: boolean
   /** The items that this sync does not read. They keep files and counts. */
   skip?: (item: I) => boolean
   sourceSync: SourceSyncState | undefined
@@ -137,7 +142,9 @@ export async function syncSourceItems<I extends SourceItem>(input: {
     connectionId,
     sourceSync: {
       failures: Object.fromEntries(
-        Object.entries(failures).filter(([key]) => selected.has(key)),
+        Object.entries(failures).filter(
+          ([key]) => input.partial || selected.has(key),
+        ),
       ),
     },
   })
