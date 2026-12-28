@@ -1,0 +1,202 @@
+---
+title: Snyk connector
+description: Connect Snyk with a service account token, and sync the risks that people accepted in selected projects into a Workspace.
+---
+
+The **Snyk connector** writes the risks that your team accepted in Snyk into a
+[Workspace's](/docs/workspaces) GitHub repository: what the team accepted, why,
+who decided it, and until when. An agent can then see that an issue is a known
+decision, and does not fix it again.
+
+ctxpipe only reads from Snyk. For the shared setup, the sync model, and the
+general troubleshooting, see [Connections](/docs/connections).
+
+## What is mirrored
+
+You select Snyk projects for each Workspace. ctxpipe writes for each project:
+
+- the project: its name, repository or image, branch, file, type, business
+  criticality, and tags;
+- the number of issues in the latest scan for each severity, as a range, for
+  example "10 to 99";
+- each accepted risk: the issue, its Snyk, CVE, and CWE ids, the severity, the
+  package or the file, the reason, the name of the person, and the end date.
+
+**ctxpipe never writes a list of open issues.** It does not write the title, the
+package, or the id of an issue that nobody accepted. It also does not write
+code, a line number, or a data flow of a Snyk Code issue, and it does not read
+the secrets that Snyk found.
+
+The knowledge graph links a project to the linked GitHub repository that Snyk
+scans.
+
+<Callout type="warn" title="An accepted risk is sensitive">
+  A file says which known weakness your team did not fix, and why. See
+  [who can read the mirrored content](/docs/connections#who-can-read-mirrored-content)
+  before you add a project. ctxpipe removes email addresses and credentials that
+  it recognizes from a reason. Other personal data can remain, for example a
+  name. Git keeps every version of a file.
+</Callout>
+
+## When an acceptance ends
+
+An accepted risk with an end date shows that date, and says that the risk is not
+accepted after it. The first sync after the end removes the risk from the file,
+also when Snyk did not scan the project again. The daily sync runs once a day, so
+a risk can stay in the file for up to a day after its end. **Sync now** removes
+it at once.
+
+Some ignored issues have no decision that ctxpipe can read, for example an
+ignore from a policy of the Snyk group or from a `.snyk` file. The file gives
+only the number of these issues, and says not to read them as accepted.
+
+## Connect Snyk
+
+You need the Snyk Enterprise plan, because the Snyk API needs it. On your own
+deployment, [check the operator requirements](/docs/self-hosting/snyk) first.
+
+<Steps>
+  <Step>
+    ### Create a service account
+
+    In Snyk, select your Group, and open **Settings → Service accounts**. Create a
+    [service account](https://docs.snyk.io/platform-administration/service-accounts/service-accounts)
+    with the role **Group Viewer**. This role can only read. Copy the token. Snyk
+    shows it one time.
+
+    To give access to less, use a custom role with **View Organization**,
+    **View Project**, **View Project History**, and **View Ignores**.
+
+    A personal access token also works, but it ends after at most 90 days, and
+    it can do all that the person can do.
+  </Step>
+
+  <Step>
+    ### Connect
+
+    In ctxpipe, open **Connectors**, select **Add connection**, then select
+    **Connect** on the **Snyk** row. Select your
+    [Snyk region](https://docs.snyk.io/snyk-data-and-governance/regional-hosting-and-data-residency),
+    paste the token, and select **Connect Snyk**. ctxpipe checks the token and
+    keeps it encrypted.
+
+    Then [add Snyk to Workspaces](/docs/connections#add-a-tool-to-a-workspace).
+  </Step>
+</Steps>
+
+ctxpipe supports the regions `SNYK-US-01`, `SNYK-US-02`, `SNYK-EU-01`, and
+`SNYK-AU-01`. It does not support the region of the US government.
+
+## Source file
+
+The scope is in a source file in each Workspace, at `sources/snyk/<name>.md`.
+
+```markdown
+---
+provider: snyk
+connection: con_example
+projects:
+  - id: 11111111-1111-4111-8111-111111111111
+    organization: 22222222-2222-4222-8222-222222222222
+    name: acme/checkout-api:package.json
+---
+
+Accepted risks of the checkout service.
+```
+
+The `id` is the last part of the address of the project in Snyk. The
+`organization` is the **Organization ID** in the settings of the Snyk
+organization. The `name` is only for people who read the file. One source holds
+at most 100 projects.
+
+## Files in the repository
+
+```text
+snyk/projects/<project-id>/project.md
+snyk/projects/<project-id>/accepted-risks-2.md
+```
+
+The second file, and the ones after it, exist only when a project has more than
+100 accepted risks. Do not edit these files. ctxpipe writes them again on each
+sync. A new project name in Snyk does not change the path.
+
+There is no webhook. ctxpipe syncs once a day, and when an owner or admin
+selects **Sync now** in the menu of the connector card.
+
+## Check the setup
+
+1. After you merge the pull request of the source, confirm that the Workspace
+   repository has files under `snyk/projects/`.
+2. Ignore an issue in Snyk with a reason and an end date, then select **Sync
+   now**. Confirm that the file of the project shows the reason and the date.
+3. Remove the ignore in Snyk, then select **Sync now**. Confirm that the risk is
+   not in the file any more.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### Snyk does not accept the token
+
+</summary>
+
+The token is wrong, or it belongs to another region. The address that you use to
+open Snyk shows the region, for example `app.eu.snyk.io`.
+
+</details>
+
+<details>
+<summary>
+
+### Snyk refuses the access
+
+</summary>
+
+The organization has no Enterprise plan, or the role of the service account
+cannot read projects or ignores. Use the role **Group Viewer**.
+
+</details>
+
+<details>
+<summary>
+
+### The card shows “Needs reconnect”
+
+</summary>
+
+Someone revoked the token, or it ended. ctxpipe keeps the files and stops the
+sync. **It then also stops to remove risks whose acceptance ended**, so read the
+end date in the file. Select **Reconnect Snyk** and paste a new token of the same
+region. A sync starts at once. To change a token before it ends, select **Replace
+the token** on the card.
+
+</details>
+
+<details>
+<summary>
+
+### A source shows “Out of access”
+
+</summary>
+
+Read the reason of the row in the **Settings** of the Workspace. ctxpipe keeps
+the files of the project that it names, and continues to sync the other
+projects. The usual causes are:
+
+- a project that someone deleted in Snyk. Remove it from the source;
+- a permission that the token lost. Give the role the permission again.
+
+</details>
+
+<details>
+<summary>
+
+### The list of projects is not complete
+
+</summary>
+
+The list shows the first 2,000 projects of an organization. Add another project
+by its id in the source file.
+
+</details>

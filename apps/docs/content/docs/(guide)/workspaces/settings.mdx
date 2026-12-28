@@ -210,6 +210,7 @@ source also has `connection`. An unknown key makes the file **Not valid**.
 | PagerDuty | `sources/pagerduty/<name>.md` | `services`: a list of service ids |
 | Buildkite | `sources/buildkite/<name>.md` | `pipelines`: a list of pipeline slugs |
 | Plain | `sources/plain/<name>.md` | `helpCenters` (Help Center ids) and `labels` (label type ids). At least one of them. |
+| Snyk | `sources/snyk/<name>.md` | `projects`: a list of projects. Each one has `id` (the project id), `organization` (the id of its Snyk organization), and `name` (the name that ctxpipe shows). |
 | Plain git | `sources/git/<host>/<name>.md` | `url`, and optional `commit`: a full commit SHA that pins the repository |
 
 Each path segment after the provider folder matches

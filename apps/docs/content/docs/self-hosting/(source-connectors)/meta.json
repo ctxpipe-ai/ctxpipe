@@ -8,6 +8,7 @@
     "notion",
     "pagerduty",
     "plain",
-    "slack"
+    "slack",
+    "snyk"
   ]
 }

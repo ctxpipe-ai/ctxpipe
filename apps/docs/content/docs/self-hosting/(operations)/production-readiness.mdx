@@ -204,6 +204,8 @@ Before inviting users:
 - If you use Plain, confirm that the backend and the worker can reach
   `core-api.uk.plain.com`. Plain posts webhooks only to a public HTTPS URL.
   Without one, Plain sources use the daily sync and **Sync now**.
+- If you use Snyk, confirm that the backend and the worker can reach the
+  [API host of your Snyk region](/docs/self-hosting/snyk#what-you-need).
 - Confirm the worker can run connector jobs.
 - Confirm `codesearch` can clone the expected repositories.
 - Confirm model provider credentials work for chat, embedding, image, and
@@ -221,4 +223,5 @@ Before inviting users:
   <Card title="Notion" href="/docs/self-hosting/notion" description="Notion OAuth, webhook signing, and end-to-end verification." />
   <Card title="PagerDuty" href="/docs/self-hosting/pagerduty" description="PagerDuty OAuth, automatic webhooks, and end-to-end verification." />
   <Card title="Buildkite" href="/docs/self-hosting/buildkite" description="API access token, the webhook of each connection, and end-to-end verification." />
+  <Card title="Snyk" href="/docs/self-hosting/snyk" description="Service account token, the API host of each region, and end-to-end verification." />
 </Cards>
