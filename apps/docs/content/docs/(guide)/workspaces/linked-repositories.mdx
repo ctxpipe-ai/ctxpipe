@@ -177,6 +177,8 @@ ctxpipe leaves out:
   contact data;
 - AsyncAPI files in test, example, fixture, generated, and vendored folders;
 - an AsyncAPI file larger than 4 MiB;
+- a channel whose name is a URL, is longer than 200 characters, has a space or
+  a special character such as `*` or `#`, or names an AI agent or model;
 - GraphQL schemas and Protocol Buffers files. Code search still finds them.
 
 ctxpipe only reads a linked repository. It never writes to it. See
