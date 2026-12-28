@@ -915,7 +915,12 @@ export function WorkspaceSources(props: {
                           : {})}
                       />
                       <GithubSourceNotes
-                        sources={sources}
+                        // The plan notice and the tag of the row explain it.
+                        sources={sources.map((source) =>
+                          source.status === "over_limit"
+                            ? { ...source, statusDetail: null }
+                            : source,
+                        )}
                         pendingAdds={pendingAdds}
                         pendingOf={pendingOf}
                         compact={liveStatus !== undefined}

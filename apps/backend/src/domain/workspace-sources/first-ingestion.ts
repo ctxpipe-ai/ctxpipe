@@ -11,13 +11,18 @@ import { gitSourceScopeCommit, gitSourceScopeUrl } from "./providers/git.js"
  * repository, and no webhook ingests it until its next push (CTX-878). An
  * ingestion that runs already absorbs this request. A failed enqueue is
  * logged, and the next projection tries again.
+ *
+ * With `missedChanges` (the source was over the limit of the plan), an
+ * ingested repository starts too, and a failed enqueue throws, so that the
+ * caller keeps the need for it.
  */
 export async function startFirstOrgIngestion(input: {
   orgId: string
   repository: { id: string; ingested: boolean }
+  missedChanges?: boolean
   step: string
 }): Promise<void> {
-  if (input.repository.ingested) return
+  if (input.repository.ingested && !input.missedChanges) return
   await enqueueRepositoryIngestionWorkflow(
     { repositoryId: input.repository.id, orgId: input.orgId },
     { error: () => {} },
@@ -27,6 +32,7 @@ export async function startFirstOrgIngestion(input: {
       repositoryId: input.repository.id,
       message: error instanceof Error ? error.message : String(error),
     })
+    if (input.missedChanges) throw error
   })
 }
 
@@ -48,8 +54,8 @@ export async function linkPlainGitSource(input: {
   scope: unknown
   /** The scope of the same source file at the previous projection. */
   previousScope?: unknown
-  /** The source was over the limit of the plan, so it can miss commits. */
-  resumed?: boolean
+  /** The source was over the limit of the plan: see `startFirstOrgIngestion`. */
+  missedChanges?: boolean
 }): Promise<void> {
   const url = gitSourceScopeUrl(input.scope)
   if (!url) return
@@ -72,10 +78,9 @@ export async function linkPlainGitSource(input: {
     orgId: input.orgId,
     repository: {
       id: repository.id,
-      ingested:
-        !input.resumed &&
-        (pin ? last === pin : repository.ingested && !atOldPin),
+      ingested: pin ? last === pin : repository.ingested && !atOldPin,
     },
+    missedChanges: input.missedChanges,
     step: "workspace_sources.git.enqueue_first_ingestion",
   })
 }

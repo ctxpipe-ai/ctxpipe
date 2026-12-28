@@ -40,6 +40,21 @@ export async function getOrganizationPlan(
   return row ? planOf(row) : null
 }
 
+/** The source limit that applies to an organization. Null: no limit. */
+export async function getSourceLimit(
+  organizationId: string,
+): Promise<number | null> {
+  return (await getOrganizationPlan(organizationId))?.sourceLimit ?? null
+}
+
+export async function isIngestionPaused(
+  organizationId: string,
+): Promise<boolean> {
+  return (
+    (await getOrganizationPlan(organizationId))?.state === "ingestion_paused"
+  )
+}
+
 function planOf(row: OrganizationPlanRow): StoredOrganizationPlan["plan"] {
   return row.name !== null && row.state !== null
     ? { name: row.name, sourceLimit: row.sourceLimit, state: row.state }

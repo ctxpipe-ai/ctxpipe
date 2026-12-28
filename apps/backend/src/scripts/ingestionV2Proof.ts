@@ -171,6 +171,8 @@ async function seed(argv: string[]): Promise<void> {
       { error: (error) => note(error.message) },
     )
     if (!queued) throw new Error(`${label} is being deleted`)
+    if ("refused" in queued)
+      throw new Error(`${label} is over the source limit of the plan`)
     note(
       `Indexing ${label} at ${tip.sha.slice(0, 7)} (run ${queued.workflowRunId})`,
     )

@@ -42,6 +42,7 @@ import {
 } from "../../knowledge-plane/change-set.js"
 import { orgHasRecentIngestionRun } from "../../models/ingestion-runs.js"
 import { defaultCaseDuplicates } from "../../models/knowledge-state.js"
+import { isIngestionPaused } from "../../models/organization-plan.js"
 import { getWorkspaceCommitProjection } from "../../models/workspace-commits.js"
 import { listUnfinishedHydrateShas } from "../../models/workspace-hydrate-runs.js"
 import { failStoppedUpgradeRun } from "../../models/workspace-upgrades.js"
@@ -70,7 +71,6 @@ import {
   enqueueWorkspaceWriteCommit,
   enqueueWriteJob,
 } from "../enqueue-workspace-write-commit.js"
-import { isIngestionPaused } from "../ingestion-pause.js"
 import { scheduleSweepBackstop } from "./conversation-sandbox-sweep.js"
 import { knowledgeProjection } from "./knowledge-projection.js"
 import { workspaceCaseMerge } from "./workspace-case-merge.js"

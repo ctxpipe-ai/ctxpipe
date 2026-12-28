@@ -12,7 +12,7 @@ import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
-import { BILLING_TEST_ENV } from "../../test/billing-plan.js"
+import { stubBillingEnv } from "../../test/billing-plan.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
 import type { SourceProvider } from "./sources-file.js"
@@ -163,8 +163,7 @@ describe("Scheduled full sync of Workspace sources (Postgres)", () => {
         plan: { name: "Blue", sourceLimit: null, state },
         asOf: new Date(),
       })
-    for (const [name, value] of Object.entries(BILLING_TEST_ENV))
-      vi.stubEnv(name, value)
+    stubBillingEnv()
     try {
       await setState("ingestion_paused")
       await enqueue.enqueueDailySourcesSyncs(new Date())

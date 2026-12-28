@@ -39,9 +39,11 @@ export function SourcePlanNotice(props: {
           title="Ingestion is paused"
           actions={billingLink}
         >
-          ctxpipe reads no new changes for this organization now. Search, MCP
-          and chat still use what it read before. When ingestion is active
-          again, ctxpipe reads the changes that it missed.{memberNote}
+          <p className="max-w-prose">
+            ctxpipe reads no new changes for this organization now. Search, MCP
+            and chat still use what it read before. When ingestion is active
+            again, ctxpipe reads the changes that it missed.{memberNote}
+          </p>
         </InlineAlert>
       ) : null}
       {overLimit ? (
@@ -54,11 +56,13 @@ export function SourcePlanNotice(props: {
           }
           actions={billingLink}
         >
-          The plan {plan.name} includes {plan.sourceLimit}{" "}
-          {plan.sourceLimit === 1 ? "source" : "sources"}. The limit counts the
-          sources of all Workspaces together, so a repository in two Workspaces
-          counts twice. The oldest sources keep working. Remove a source to make
-          room, or change the plan.{memberNote}
+          <p className="max-w-prose">
+            The plan {plan.name} includes {plan.sourceLimit}{" "}
+            {plan.sourceLimit === 1 ? "source" : "sources"}. The limit counts
+            the sources of all Workspaces together, so a repository in two
+            Workspaces counts twice. The oldest sources keep working. Remove a
+            source to make room, or change the plan.{memberNote}
+          </p>
         </InlineAlert>
       ) : null}
     </div>

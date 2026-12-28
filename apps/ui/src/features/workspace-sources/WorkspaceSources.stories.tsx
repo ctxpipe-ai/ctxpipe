@@ -540,9 +540,11 @@ const overLimitSources = workspaceSourceList({
 export const PlanStopsSources = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      await canvas.findByText("1 source is over the limit of your plan"),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        canvas.getByText("1 source is over the limit of your plan"),
+      ).toBeVisible(),
+    )
     await expect(canvas.getByText(/counts twice/)).toBeVisible()
     await expect(canvas.getByText("Ingestion is paused")).toBeVisible()
     await expect(canvas.getByText("Over the limit")).toBeVisible()

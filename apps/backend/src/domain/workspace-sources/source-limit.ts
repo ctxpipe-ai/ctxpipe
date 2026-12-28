@@ -1,9 +1,6 @@
 import { createHash } from "node:crypto"
 
-import {
-  billingIsOn,
-  getOrganizationPlan,
-} from "../../models/organization-plan.js"
+import { billingIsOn } from "../../models/organization-plan.js"
 import { enforceSourceLimit } from "../../models/workspace-sources.js"
 import { log } from "../../observability/logger.js"
 import { enqueueWorkspaceHydrate } from "../../openworkflow/enqueue-workspace-hydrate.js"
@@ -18,17 +15,13 @@ import { enqueueWorkspaceHydrate } from "../../openworkflow/enqueue-workspace-hy
  */
 export async function applySourceLimit(orgId: string): Promise<void> {
   if (!billingIsOn()) return
-  const plan = await getOrganizationPlan(orgId)
-  const startable = await enforceSourceLimit({
-    orgId,
-    limit: plan?.sourceLimit ?? null,
-  })
+  const startable = await enforceSourceLimit(orgId)
   for (const workspaceId of new Set(startable.map((row) => row.workspaceId))) {
     const ids = startable
       .filter((row) => row.workspaceId === workspaceId)
       .map((row) => row.id)
     const sources = createHash("sha256")
-      .update(ids.join())
+      .update(ids.sort().join())
       .digest("hex")
       .slice(0, 16)
     const hour = new Date().toISOString().slice(0, 13)

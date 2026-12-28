@@ -21,7 +21,6 @@ import {
 import { log } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../../openworkflow/client.js"
 import { enqueueWriteJob } from "../../openworkflow/enqueue-workspace-write-commit.js"
-import { isIngestionPaused } from "../../openworkflow/ingestion-pause.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import {
   queueSourceSyncEvent,
@@ -105,8 +104,6 @@ export async function enqueueDailySourcesSyncs(now: Date): Promise<number> {
   for (const connection of await listConnectionsWithOkSources()) {
     const provider = fullSyncProvider(connection.provider)
     if (!provider) continue
-    // The sync of the first day after a pause covers all days of the pause.
-    if (await isIngestionPaused(connection.orgId)) continue
     const offset =
       createHash("sha256")
         .update(connection.connectionId)

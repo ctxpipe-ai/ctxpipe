@@ -19,7 +19,7 @@ import { createLogger, withLogger } from "../../observability/logger.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
-import { BILLING_TEST_ENV, putBillingPlan } from "../../test/billing-plan.js"
+import { setBillingPlan, stubBillingEnv } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { resolveRepositoryRef } from "../codeIngestion/queue.js"
 import { linkPlainGitSource } from "./first-ingestion.js"
@@ -319,17 +319,9 @@ it(
   async () => {
     await withPlainGitWorkspace(
       async (f) => {
-        for (const [name, value] of Object.entries(BILLING_TEST_ENV))
-          vi.stubEnv(name, value)
-        const setLimit = async (sourceLimit: number) =>
-          expect(
-            await putBillingPlan(f.org.id, {
-              v: 1,
-              asOf: new Date().toISOString(),
-              ref: null,
-              plan: { name: "Blue", sourceLimit, state: "active" },
-            }),
-          ).toMatchObject({ status: 200 })
+        stubBillingEnv()
+        const setLimit = (sourceLimit: number) =>
+          setBillingPlan(f.org.id, { sourceLimit })
         const statuses = async () =>
           (
             await listWorkspaceSourceRows({

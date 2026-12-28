@@ -11,7 +11,7 @@ import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { getWorkspaceById } from "../../models/workspaces.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
-import { BILLING_TEST_ENV } from "../../test/billing-plan.js"
+import { stubBillingEnv } from "../../test/billing-plan.js"
 import {
   type NativeHydrationFixture,
   withNativeHydrationFixture,
@@ -291,8 +291,7 @@ it(
       await withNativeHydrationFixture(
         { github: true, githubWriteView: "writable", writeStatus: "writable" },
         async (f) => {
-          for (const [name, value] of Object.entries(BILLING_TEST_ENV))
-            vi.stubEnv(name, value)
+          stubBillingEnv()
           f.server.use(
             http.get(
               "https://api.github.com/repos/fixture/hydration-contract/pulls",

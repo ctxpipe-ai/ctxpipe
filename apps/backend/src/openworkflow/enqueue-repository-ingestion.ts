@@ -43,15 +43,15 @@ export type RepositoryIngestionChildStep = Parameters<
 
 /**
  * Acknowledge one native owner before publishing queued state; retry a lost
- * acknowledgement by its key. `null`: no run starts, because the repository
- * is marked for deletion or gone, or its sources are over the limit of the
- * plan (ADR-083).
+ * acknowledgement by its key. No run starts when the repository is marked for
+ * deletion or gone (`null`), or when its sources are over the limit of the
+ * plan (`refused`, ADR-083).
  */
 export async function enqueueRepositoryIngestionWorkflow(
   input: RepositoryIngestionEnqueueInput,
   log: { error: (err: Error) => void },
-): Promise<{ workflowRunId: string } | null> {
-  if (await isRepositoryOverSourceLimit(input)) return null
+): Promise<{ workflowRunId: string } | { refused: "over_limit" } | null> {
+  if (await isRepositoryOverSourceLimit(input)) return { refused: "over_limit" }
   return admitRepositoryIngestion(input, log).catch((error: unknown) => {
     if (error instanceof RepositoryBeingDeletedError) return null
     throw error

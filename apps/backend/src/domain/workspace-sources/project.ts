@@ -4,19 +4,19 @@ import type { Env } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { listOrgConnections } from "../../models/org-connections.js"
-import { getOrganizationPlan } from "../../models/organization-plan.js"
 import {
+  clearMissedChanges,
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { listGithubRepositoryRenames } from "../../models/workspace-write-jobs.js"
 import { SOURCE_ADAPTERS, type SourceAdapter } from "./adapter.js"
 import { unconvertedEntryIds } from "./convert-to-files.js"
-import { linkPlainGitSource } from "./first-ingestion.js"
 import {
-  checkGithubSourceAccess,
-  startGithubSourceIngestions,
-} from "./github-access.js"
+  linkPlainGitSource,
+  startFirstOrgIngestion,
+} from "./first-ingestion.js"
+import { checkGithubSourceAccess } from "./github-access.js"
 import {
   planSourceRows,
   type SourceAccessCheck,
@@ -58,12 +58,10 @@ export async function projectWorkspaceSources(input: {
     orgId: input.orgId,
     workspaceId: input.workspaceId,
   })
-  const sourceLimit =
-    (await getOrganizationPlan(input.orgId))?.sourceLimit ?? null
-  // Under a limit, a repository is ingested only after its source has a
-  // place, so the access check does not start the ingestion.
-  const startAfterProjection =
-    sourceLimit !== null || previous.some((row) => row.status === "over_limit")
+  const readable = new Map<
+    string,
+    Awaited<ReturnType<typeof checkGithubSourceAccess>>["readable"]
+  >()
   const checkAccess: SourceAccessCheck = async (entry) => {
     if (!entry.connectionId) return null
     const source = {
@@ -72,11 +70,11 @@ export async function projectWorkspaceSources(input: {
       scope: entry.scope,
     }
     // GitHub mirrors no files, so it has no sync adapter, only this check.
-    if (entry.provider === "github")
-      return checkGithubSourceAccess({
-        ...source,
-        startIngestions: !startAfterProjection,
-      })
+    if (entry.provider === "github") {
+      const access = await checkGithubSourceAccess(source)
+      readable.set(entry.key, access.readable)
+      return access.issue
+    }
     return (
       adapters[entry.provider]?.checkAccess?.({ ...source, env: input.env }) ??
       null
@@ -89,7 +87,7 @@ export async function projectWorkspaceSources(input: {
       .where(eq(workspaces.id, input.workspaceId)),
   )
   const renames = await listGithubRepositoryRenames(input)
-  const planned = await planSourceRows({
+  const rows = await planSourceRows({
     text,
     files: input.files,
     connections,
@@ -101,27 +99,33 @@ export async function projectWorkspaceSources(input: {
     managedPaths: (entry) =>
       adapters[entry.provider]?.managedPaths(entry.scope) ?? [],
   })
-  const { rows, resumed, ...projected } = await replaceWorkspaceSourceRows({
+  const projected = await replaceWorkspaceSourceRows({
     orgId: input.orgId,
     workspaceId: input.workspaceId,
     revision: input.revision,
-    rows: planned,
+    rows,
     movedFrom: unconvertedEntryIds(input.files ?? []),
     renames,
-    sourceLimit,
   })
-  // A plain git source has no connection, so it has no access check. Link
-  // its repository after the rows name it, so that its first ingestion
-  // finds the source path.
-  for (const row of rows) {
-    if (row.status !== "ok") continue
-    if (row.provider === "github" && startAfterProjection)
-      await startGithubSourceIngestions({
-        orgId: input.orgId,
-        scope: row.scope,
-        resumed: resumed.includes(row.sourceKey),
-      })
-    if (row.provider === "git")
+  // Only the stored rows have the status after the source limit. A
+  // repository gets its first ingestion after the rows name it, so that the
+  // ingestion finds the source path.
+  const stored = await listWorkspaceSourceRows({
+    orgId: input.orgId,
+    workspaceId: input.workspaceId,
+  })
+  for (const row of stored) {
+    const missedChanges = row.status === "ok" && row.missedChanges
+    if (row.status === "ok" || row.status === "out_of_access")
+      for (const repository of readable.get(row.sourceKey) ?? [])
+        await startFirstOrgIngestion({
+          orgId: input.orgId,
+          repository,
+          missedChanges,
+          step: "workspace_sources.github.enqueue_first_ingestion",
+        })
+    // A plain git source has no connection, so it has no access check.
+    if (row.provider === "git" && row.status === "ok")
       await linkPlainGitSource({
         orgId: input.orgId,
         scope: row.scope,
@@ -129,17 +133,28 @@ export async function projectWorkspaceSources(input: {
           (before) =>
             before.sourceKey === row.sourceKey && before.provider === "git",
         )?.scope,
-        resumed: resumed.includes(row.sourceKey),
+        missedChanges,
       })
   }
-  const overLimit = rows
+  const resumed = stored.filter(
+    (row) => row.status === "ok" && row.missedChanges,
+  )
+  await clearMissedChanges(
+    input.orgId,
+    resumed.map((row) => row.id),
+  )
+  const overLimit = stored
     .filter((row) => row.status === "over_limit")
     .flatMap(sourceRepositoryUrls)
   return {
     ...projected,
     // The follow-ups read the same renames (CTX-1752).
     renames,
-    // Hydrate starts no backfill of these repositories.
+    // Hydrate starts no backfill of the repositories over the limit, and a
+    // new backfill of the repositories that come back from it.
     ...(overLimit.length ? { overLimit } : {}),
+    ...(resumed.length
+      ? { resumed: resumed.flatMap(sourceRepositoryUrls) }
+      : {}),
   }
 }

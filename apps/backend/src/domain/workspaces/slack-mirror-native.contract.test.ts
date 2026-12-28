@@ -1,5 +1,5 @@
 import { eq, sql } from "drizzle-orm"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
@@ -12,7 +12,7 @@ import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { slackMentionAgent } from "../../openworkflow/workflows/slack-mention-agent.js"
 import { workspaceConnectorMirror } from "../../openworkflow/workflows/workspace-connector-mirror.js"
-import { BILLING_TEST_ENV } from "../../test/billing-plan.js"
+import { stubBillingEnv } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { cancelWorkflowRunIfOpen } from "../../test/open-workflow-runs.js"
 import { ensureOrgRepositoryForGitUrl } from "./ensure-org-repository.js"
@@ -130,8 +130,7 @@ it.each([
             ],
           })
         if (mode === "paused") {
-          for (const [name, value] of Object.entries(BILLING_TEST_ENV))
-            vi.stubEnv(name, value)
+          stubBillingEnv()
           await storeOrganizationPlan(f.org.id, {
             ref: null,
             plan: {
@@ -241,7 +240,7 @@ it.each([
                 body: {
                   text: expect.stringContaining(
                     mode === "paused"
-                      ? "ingestion is paused for your organization"
+                      ? "capture is not available now"
                       : "no Workspace has this channel",
                   ),
                 },

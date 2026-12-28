@@ -17,7 +17,7 @@ import { listLinkedRepositoryPins } from "../../models/workspace-source-state.js
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { workspaceTipCheck } from "../../openworkflow/workflows/workspace-tip-check.js"
-import { BILLING_TEST_ENV, putBillingPlan } from "../../test/billing-plan.js"
+import { setBillingPlan, stubBillingEnv } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 
 beforeAll(() => {
@@ -253,17 +253,9 @@ it(
         },
         async (f) => {
           await f.publish()
-          for (const [name, value] of Object.entries(BILLING_TEST_ENV))
-            vi.stubEnv(name, value)
-          const setLimit = async (sourceLimit: number) =>
-            expect(
-              await putBillingPlan(f.org.id, {
-                v: 1,
-                asOf: new Date().toISOString(),
-                ref: null,
-                plan: { name: "Blue", sourceLimit, state: "active" },
-              }),
-            ).toMatchObject({ status: 200 })
+          stubBillingEnv()
+          const setLimit = (sourceLimit: number) =>
+            setBillingPlan(f.org.id, { sourceLimit })
           const gitConfig = process.env.GIT_CONFIG_GLOBAL
           if (!gitConfig) throw new Error("Missing fixture Git config")
           appendFileSync(

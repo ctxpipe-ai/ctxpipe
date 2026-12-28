@@ -13,11 +13,11 @@ import {
   listConnectionUsage,
   listWorkspaceSources,
 } from "../../domain/workspace-sources/service.js"
+import { isIngestionPaused } from "../../models/organization-plan.js"
 import {
   getWorkspaceBySlug,
   type WorkspaceRecord,
 } from "../../models/workspaces.js"
-import { isIngestionPaused } from "../../openworkflow/ingestion-pause.js"
 import {
   batchCreateWorkspaceSourcesRoute,
   createWorkspaceSourceRoute,

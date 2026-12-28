@@ -1,5 +1,10 @@
+import { trace } from "@opentelemetry/api"
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base"
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { eq } from "drizzle-orm"
-import pg from "pg"
 import {
   afterAll,
   afterEach,
@@ -20,8 +25,11 @@ import {
 } from "../../db/schema/repositories.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { storeOrganizationPlan } from "../../models/organization-plan.js"
-import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
-import { BILLING_TEST_ENV } from "../../test/billing-plan.js"
+import {
+  listWorkspaceSourceRows,
+  replaceWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
+import { stubBillingEnv } from "../../test/billing-plan.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
@@ -29,10 +37,24 @@ let project: typeof import("./project.js").projectWorkspaceSources
 let applySourceLimit: typeof import("./source-limit.js").applySourceLimit
 let enqueueIngestion: typeof import("../../openworkflow/enqueue-repository-ingestion.js").enqueueRepositoryIngestionWorkflow
 
-// Before the first connection: the pool keeps the function that it finds then.
-const query = vi.spyOn(pg.Client.prototype, "query")
+const exporter = new InMemorySpanExporter()
+const provider = new NodeTracerProvider({
+  spanProcessors: [new SimpleSpanProcessor(exporter)],
+})
+
+/** The text of each SQL statement of `run`, from the database spans. */
+async function statementsOf(run: () => Promise<unknown>): Promise<string[]> {
+  exporter.reset()
+  await trace
+    .getTracer("ctxpipe-backend")
+    .startActiveSpan("test", (span) => run().finally(() => span.end()))
+  return exporter
+    .getFinishedSpans()
+    .map((span) => String(span.attributes["db.query.text"] ?? ""))
+}
 
 beforeAll(async () => {
+  provider.register()
   seed = await seedSourcesOrg("wsrc_limit")
   // The OpenWorkflow client connects on import.
   ;({ projectWorkspaceSources: project } = await import("./project.js"))
@@ -42,8 +64,7 @@ beforeAll(async () => {
 })
 
 beforeEach(() => {
-  for (const [name, value] of Object.entries(BILLING_TEST_ENV))
-    vi.stubEnv(name, value)
+  stubBillingEnv()
 })
 
 afterEach(async () => {
@@ -59,6 +80,7 @@ afterAll(async () => {
     await import("../../openworkflow/client.js")
   await closeOpenWorkflowClient()
   await seed.cleanup()
+  await provider.shutdown()
 })
 
 const inOrg = <T>(run: () => Promise<T>) =>
@@ -158,7 +180,7 @@ describe("the source limit of a plan (Postgres)", () => {
         { orgId: seed.orgId, repositoryId: repository?.id ?? "" },
         { error: () => undefined },
       ),
-    ).toBeNull()
+    ).toEqual({ refused: "over_limit" })
   })
 
   it("keeps the oldest sources, also when a file moves", async () => {
@@ -222,40 +244,92 @@ describe("the source limit of a plan (Postgres)", () => {
     expect(requested).not.toContain(gitUrl("d3"))
   })
 
+  it("keeps the need for the missed commits until their ingestion is requested", async () => {
+    await setLimit(0)
+    const workspaceId = await seed.addWorkspace("limit-missed")
+    await commit(workspaceId, [gitFile("f1")])
+    const missed = async () =>
+      (await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId })).map(
+        (row) => row.missedChanges,
+      )
+    expect(await missed()).toEqual([true])
+    await setLimit(1)
+    await commit(workspaceId, [gitFile("f1")])
+    expect(await requestedUrls()).toContain(gitUrl("f1"))
+    expect(await missed()).toEqual([false])
+  })
+
+  it("gives the place of a source with a removed connection to the next source", async () => {
+    await setLimit(1)
+    const lost = await seed.addWorkspace("limit-lost")
+    const waiting = await seed.addWorkspace("limit-waiting")
+    const connectionId = await seed.addConnection("slack")
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId: lost,
+      revision: "0".repeat(40),
+      rows: [
+        {
+          sourceKey: "sources/slack/eng.md",
+          provider: "slack",
+          connectionId,
+          scope: { channels: ["C0ENG0001"] },
+          status: "ok",
+          statusDetail: null,
+        },
+      ],
+    })
+    await commit(waiting, [gitFile("g1")])
+    expect(await statuses(lost)).toEqual({ eng: "ok" })
+    expect(await statuses(waiting)).toEqual({ g1: "over_limit" })
+    await seed.removeConnection(connectionId)
+    await commit(waiting, [gitFile("g1")])
+    expect(await statuses(waiting)).toEqual({ g1: "ok" })
+  })
+
+  it("applies one limit to Workspaces that project at the same time", async () => {
+    await setLimit(2)
+    const ids = await Promise.all(
+      ["one", "two", "three", "four"].map((name) =>
+        seed.addWorkspace(`limit-race-${name}`),
+      ),
+    )
+    await Promise.all(ids.map((id, i) => commit(id, [gitFile(`h${i}`)])))
+    const all = (await Promise.all(ids.map(statuses))).flatMap(Object.values)
+    expect(all.sort()).toEqual(["ok", "ok", "over_limit", "over_limit"])
+  })
+
   it("changes no status with no plan, and reads no plan with billing off", async () => {
     const workspaceId = await seed.addWorkspace("limit-none")
     const files = [gitFile("e1"), gitFile("e2"), gitFile("e3")]
-    query.mockClear()
-    const planReads = () =>
-      query.mock.calls.filter(([statement]) =>
-        JSON.stringify(statement).match(/organization_plans|source_limit/),
-      )
-    await commit(workspaceId, files)
-    const rows = await listWorkspaceSourceRows({
-      orgId: seed.orgId,
-      workspaceId,
-    })
+    const planReads = (statements: string[]) =>
+      statements.filter((text) => /organization_plans|source_limit/.test(text))
+    const read = () =>
+      listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId })
+    const run = (given: typeof files) =>
+      statementsOf(async () => {
+        await commit(workspaceId, given)
+        await inOrg(() => applySourceLimit(seed.orgId))
+      })
+
+    expect(planReads(await run(files)).length).toBeGreaterThan(0)
+    const rows = await read()
     expect(rows.map((row) => row.status)).toEqual(["ok", "ok", "ok"])
     await inOrg(() => applySourceLimit(seed.orgId))
-    expect(
-      await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId }),
-    ).toEqual(rows)
-    expect(planReads().length).toBeGreaterThan(0)
+    expect(await read()).toEqual(rows)
 
     // A stored limit has no effect while billing is off.
     await setLimit(1)
     vi.stubEnv("BILLING_URL", undefined)
     vi.stubEnv("BILLING_SECRET", undefined)
-    query.mockClear()
-    await commit(workspaceId, [...files, gitFile("e4")])
-    await inOrg(() => applySourceLimit(seed.orgId))
+    const statements = await run([...files, gitFile("e4")])
     expect(await statuses(workspaceId)).toEqual({
       e1: "ok",
       e2: "ok",
       e3: "ok",
       e4: "ok",
     })
-    expect(query).toHaveBeenCalled()
-    expect(planReads()).toEqual([])
+    expect(statements.join()).toContain("workspace_sources")
+    expect(planReads(statements)).toEqual([])
   })
 })

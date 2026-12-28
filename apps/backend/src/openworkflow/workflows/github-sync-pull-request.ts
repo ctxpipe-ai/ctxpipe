@@ -168,11 +168,20 @@ export async function enqueueGithubPrBackfills(input: {
   orgId: string
   workspaceId: string
   gitUrls: readonly string[]
+  /** One more backfill of the links, also when one ran before. */
+  deliveryId?: string
 }): Promise<void> {
   for (const gitUrl of input.gitUrls)
     await enqueueWorkflow(
       githubSyncPullRequest.spec,
       { orgId: input.orgId, workspaceId: input.workspaceId, gitUrl },
-      { idempotencyKey: `github-pr-backfill:${input.workspaceId}:${gitUrl}` },
+      {
+        idempotencyKey: [
+          "github-pr-backfill",
+          input.workspaceId,
+          gitUrl,
+          ...(input.deliveryId ? [input.deliveryId] : []),
+        ].join(":"),
+      },
     )
 }

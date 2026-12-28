@@ -1,5 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
 import { contextStorage } from "hono/context-storage"
+import { expect, vi } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
 import { parseEnv } from "../config/env.js"
@@ -7,7 +8,7 @@ import { billingPlanSignature } from "../domain/billing.js"
 import { createTestLogger } from "./hono-test-logger.js"
 
 /** The two variables that turn billing on. */
-export const BILLING_TEST_ENV = {
+const BILLING_TEST_ENV = {
   BILLING_URL: "https://billing.example.test",
   BILLING_SECRET: "0123456789abcdef".repeat(4),
 }
@@ -55,4 +56,32 @@ export async function putBillingPlan(
     body: rawBody,
   })
   return { status: response.status, body: await response.json() }
+}
+
+/** Turn billing on. `vi.unstubAllEnvs` ends it. */
+export function stubBillingEnv() {
+  for (const [name, value] of Object.entries(BILLING_TEST_ENV))
+    vi.stubEnv(name, value)
+}
+
+/** Set a plan as the billing service does. */
+export async function setBillingPlan(
+  organizationId: string,
+  plan: {
+    sourceLimit?: number | null
+    state?: "active" | "ingestion_paused"
+  } | null,
+) {
+  const answer = await putBillingPlan(organizationId, {
+    v: 1,
+    asOf: new Date().toISOString(),
+    ref: null,
+    plan: plan && {
+      name: "Blue",
+      sourceLimit: null,
+      state: "active",
+      ...plan,
+    },
+  })
+  expect(answer).toMatchObject({ status: 200 })
 }

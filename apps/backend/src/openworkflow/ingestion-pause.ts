@@ -1,28 +1,12 @@
-import {
-  billingIsOn,
-  getOrganizationPlan,
-} from "../models/organization-plan.js"
+import { billingIsOn, isIngestionPaused } from "../models/organization-plan.js"
 import { ow } from "./client.js"
-
-/** The steps that the pause uses; openworkflow does not export its type. */
-type PauseStep = {
-  run<T>(config: { name: string }, fn: () => Promise<T>): Promise<T>
-  waitForSignal(options: {
-    name: string
-    signal: string
-    timeout: "1 day"
-  }): Promise<unknown>
-}
+import type { Step } from "./defineObservedWorkflow.js"
 
 const resumedSignal = (orgId: string) => `ingestion-resumed:${orgId}`
 
-export async function isIngestionPaused(orgId: string): Promise<boolean> {
-  return (await getOrganizationPlan(orgId))?.state === "ingestion_paused"
-}
-
 /** {@link isIngestionPaused} as a step. With billing off there is no step. */
 export async function ingestionPausedStep(
-  step: Pick<PauseStep, "run">,
+  step: Pick<Step, "run">,
   orgId: string,
 ): Promise<boolean> {
   return (
@@ -38,7 +22,7 @@ export async function ingestionPausedStep(
  * covers a signal that came between the read and the wait.
  */
 export async function waitWhileIngestionPaused(
-  step: PauseStep,
+  step: Pick<Step, "run" | "waitForSignal">,
   orgId: string,
 ): Promise<void> {
   while (await ingestionPausedStep(step, orgId))

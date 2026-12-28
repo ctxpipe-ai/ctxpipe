@@ -672,6 +672,33 @@ export async function markRepositoryIndexingFailed(input: {
   })
 }
 
+/**
+ * End a queued indexing that must not run, because the plan has no room for
+ * the source. A repository that an ingestion published stays ready.
+ */
+export async function retireRepositoryIndexing(repositoryId: string) {
+  return orgSql(async () => {
+    const published = sql`${repositories.lastIngestedHash} is not null`
+    await getOrgDb()
+      .update(repositories)
+      .set({
+        indexReady: published,
+        indexingStatus: sql`case when ${published} then 'ready' else 'failed' end::repository_indexing_status`,
+        indexingError: sql`case when ${published} then null else 'The plan of the organization has no room for the source of this repository.' end`,
+        indexingStep: null,
+        indexingStepTotal: null,
+        indexingStepKey: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(repositories.id, repositoryId),
+          repositoryNotUnindexingCondition(),
+        ),
+      )
+  })
+}
+
 /** Marks a repository as mid-unindex for UI before background cleanup runs. */
 export async function markRepositoryUnindexing(input: {
   repositoryId: string
