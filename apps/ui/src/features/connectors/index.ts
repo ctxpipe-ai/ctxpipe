@@ -6,6 +6,8 @@ export { ConnectorSetupDialog } from "./components/ConnectorSetupDialog"
 export { ConnectorsEmptyState } from "./components/ConnectorsEmptyState"
 
 export { GithubConnectionCard } from "./components/GithubConnectionCard"
+export { IncidentIoConnectionCard } from "./components/IncidentIoConnectionCard"
+export { IncidentIoSetupDialog } from "./components/IncidentIoSetupDialog"
 export { LinearConnectionCard } from "./components/LinearConnectionCard"
 export { LinearSetupWizard } from "./components/linear-setup/LinearSetupWizard"
 export { NotionConnectionCard } from "./components/NotionConnectionCard"

@@ -1,0 +1,58 @@
+---
+title: incident.io
+description: Use the incident.io connector on a self-hosted ctxpipe. It needs no environment variables.
+---
+
+## Overview
+
+Self-hosted incident.io uses the same connector flow as hosted ctxpipe. An
+organization admin pastes an incident.io API key and the signing secret of a
+webhook endpoint in the setup. ctxpipe encrypts both on the connection with the
+connection secret key of the deployment.
+
+There is no `INCIDENT_IO_*` environment variable. You do not need to change
+Compose or CDK settings.
+
+## What you need
+
+- A public HTTPS `AUTH_BASE_URL` for the webhook endpoint. Without it, the
+  connector syncs once a day and on **Sync now**.
+- A ctxpipe GitHub App connection with write access to each Workspace repository
+  that syncs incident.io content.
+- Network access from the backend and the worker to `api.incident.io` over HTTPS.
+
+## Webhook endpoint
+
+Each connection has its own URL. The setup shows it:
+
+```text
+{AUTH_BASE_URL}/api/v1/webhook/incident-io/{connectionId}
+```
+
+The admin adds the endpoint in incident.io, under **Settings → Webhooks**, with
+the events that the setup lists. ctxpipe verifies the signature of each request
+with the signing secret (`whsec_…`), and refuses a request that is older than
+5 minutes. Keep the clock of the backend correct. A failed enqueue returns `503`.
+incident.io then sends the event again.
+
+## Verify the connector
+
+1. Open **Connectors**, select **Add connection**, then select **Connect** on
+   the **incident.io** row.
+2. Paste an API key with only **View data** and **View catalog**.
+3. Add the webhook endpoint in incident.io, and paste its signing secret.
+4. In the **Add to Workspaces** step, select a Workspace and at least one
+   severity. Merge the pull request that adds the source file under
+   `sources/incident-io/`.
+5. Confirm that the source shows **Connected** in the Workspace settings and that
+   files appear under `incident-io/`.
+6. Change the summary of a public incident with a selected severity. Confirm that
+   `POST /api/v1/webhook/incident-io/{connectionId}` returns `200`, and that the
+   file changes after the 10-minute window.
+
+If an update is missing, check that incident.io can reach the public
+[webhook endpoint](#webhook-endpoint). Run **Sync now** to compare a manual sync
+with webhook delivery.
+
+See [incident.io connector](/docs/connections/source-connectors/incident-io) for
+the files, the sync, and product troubleshooting.

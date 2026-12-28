@@ -7,6 +7,7 @@ import {
   CONFLUENCE_SOURCE_MAX_SPACES,
 } from "./confluence.js"
 import { GITHUB_SOURCE_MAX_REPOSITORIES } from "./github.js"
+import { INCIDENT_IO_SOURCE_MAX_SEVERITIES } from "./incident-io.js"
 import {
   LINEAR_SOURCE_MAX_PROJECTS,
   LINEAR_SOURCE_MAX_TEAMS,
@@ -53,6 +54,12 @@ const lists = [
     max: PLAIN_SOURCE_MAX_ITEMS,
     scope: (n: number) => ({ labels: ids(n, (i) => `lt_${i}`) }),
     message: `labels: Select at most ${PLAIN_SOURCE_MAX_ITEMS} labels`,
+  },
+  {
+    provider: "incident-io",
+    max: INCIDENT_IO_SOURCE_MAX_SEVERITIES,
+    scope: (n: number) => ({ severities: ids(n, (i) => `01SEV${i}`) }),
+    message: `severities: Select at most ${INCIDENT_IO_SOURCE_MAX_SEVERITIES} incident.io severities`,
   },
   {
     provider: "slack",

@@ -12,6 +12,9 @@ const IV_LENGTH = 12
 const TAG_LENGTH = 16
 const KEY_LENGTH = 32
 
+/** The key of the last `AUTH_SECRET`: scrypt is slow on purpose. */
+let derived: { secret: string; key: Buffer } | undefined
+
 function decodeKeyMaterial(env: Env): Buffer {
   const raw = env.CONNECTION_SECRETS_ENCRYPTION_KEY?.trim()
   if (raw) {
@@ -22,7 +25,16 @@ function decodeKeyMaterial(env: Env): Buffer {
       "CONNECTION_SECRETS_ENCRYPTION_KEY must be 64 hex characters (32-byte AES key)",
     )
   }
-  return scryptSync(env.AUTH_SECRET, "ctxpipe-connection-secrets", KEY_LENGTH)
+  if (derived?.secret !== env.AUTH_SECRET)
+    derived = {
+      secret: env.AUTH_SECRET,
+      key: scryptSync(
+        env.AUTH_SECRET,
+        "ctxpipe-connection-secrets",
+        KEY_LENGTH,
+      ),
+    }
+  return derived.key
 }
 
 /** Whether `value` is a value of `encryptConnectionSecret`. */

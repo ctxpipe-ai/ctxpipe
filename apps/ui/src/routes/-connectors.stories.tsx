@@ -13,6 +13,10 @@ import {
   buildkiteStoryStatus,
 } from "@/mocks/buildkite-handlers"
 import { githubAppInstalledHandlers, signedInHandlers } from "@/mocks/handlers"
+import {
+  incidentIoStatusHandler,
+  incidentIoStoryStatus,
+} from "@/mocks/incident-io-handlers"
 import { linearOauthAppHandler } from "@/mocks/linear-handlers"
 import { plainStatusHandler, plainStoryStatus } from "@/mocks/plain-handlers"
 import {
@@ -843,6 +847,75 @@ export const BuildkiteFromCatalog = meta.story({
       ).toBeVisible(),
     )
     await expect(body.getByLabelText("Organization slug")).toHaveValue("")
+  },
+})
+
+/**
+ * Connectors page, where an admin adds and manages the sources of the org: one
+ * incident.io connection has its own card, and the catalog opens the setup of a
+ * second one with empty fields.
+ */
+export const IncidentIoFromCatalog = meta.story({
+  render: pageRender,
+  beforeEach: ({ msw, loaded }) => {
+    // The play reads it from the same story context.
+    loaded.firstCard = mockedResponses(msw, [
+      `/${orgSlug}/api/v1/connectors`,
+      "/api/v1/connectors/incident-io/status",
+    ])
+    msw.use(
+      http.get(
+        ({ request }) =>
+          new URL(request.url).pathname === `/${orgSlug}/api/v1/connectors`,
+        () =>
+          HttpResponse.json({
+            items: [
+              {
+                id: "conn_incident_io_1",
+                type: "incident-io",
+                displayName: "acme",
+                status: "connected",
+                createdAt: "2025-01-01T00:00:00.000Z",
+                updatedAt: "2025-01-02T00:00:00.000Z",
+              },
+            ],
+          }),
+      ),
+      incidentIoStatusHandler(
+        incidentIoStoryStatus({ webhookConfigured: true }),
+      ),
+      // The org shell lists the Workspaces.
+      workspaceListHandler([]),
+    )
+  },
+  parameters: {
+    storyRoute: connectorsRoute,
+  },
+  play: async ({ canvasElement, loaded }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    // The card comes after MSW answers the list and the status.
+    await loaded.firstCard
+    await waitFor(() =>
+      expect(
+        body.getByRole("button", { name: "incident.io connector actions" }),
+      ).toBeVisible(),
+    )
+    await expect(body.queryByText("GitHub")).toBeNull()
+    await userEvent.click(body.getByRole("button", { name: "Add connection" }))
+    await userEvent.click(
+      await body.findByRole("button", {
+        name: "Add another incident.io connection",
+      }),
+    )
+    await body.findByRole("heading", { name: "Set up incident.io connector" })
+    // The modal fades in; wait until the fade-in ends.
+    await animationsEnded(canvasElement.ownerDocument)
+    await waitFor(() =>
+      expect(
+        body.getByRole("heading", { name: "Set up incident.io connector" }),
+      ).toBeVisible(),
+    )
+    await expect(body.getByLabelText("API key")).toHaveValue("")
   },
 })
 

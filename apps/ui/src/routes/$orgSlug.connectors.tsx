@@ -18,6 +18,8 @@ import {
   ConnectorSetupDialog,
   ConnectorsEmptyState,
   GithubConnectionCard,
+  IncidentIoConnectionCard,
+  IncidentIoSetupDialog,
   LinearConnectionCard,
   LinearSetupWizard,
   NotionConnectionCard,
@@ -122,7 +124,7 @@ function ConnectorsPageGate() {
  */
 type PageSetup = SetupRequest & {
   isOpen: boolean
-  /** Buildkite: replace the webhook. */
+  /** Buildkite and incident.io: replace the webhook secret. */
   replaceWebhook?: boolean
   /** Plain: save a new key for a revoked connection. */
   reconnect?: boolean
@@ -198,6 +200,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const notion = setupOf("notion")
   const pagerduty = setupOf("pagerduty")
   const buildkite = setupOf("buildkite")
+  const incidentIo = setupOf("incident-io")
   const plain = setupOf("plain")
 
   // The catalog Fix marks a card for a moment.
@@ -374,6 +377,23 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                   onOpenSetup={(options) =>
                     openSetup({
                       type: "buildkite",
+                      connectionId: row.id,
+                      replaceWebhook: Boolean(options?.replaceWebhook),
+                    })
+                  }
+                />
+              )
+            }
+            if (row.type === "incident-io") {
+              return (
+                <IncidentIoConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connectionId={row.id}
+                  marked={marked}
+                  onOpenSetup={(options) =>
+                    openSetup({
+                      type: "incident-io",
                       connectionId: row.id,
                       replaceWebhook: Boolean(options?.replaceWebhook),
                     })
@@ -573,6 +593,18 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         connectionId={buildkite?.connectionId}
         replaceWebhook={Boolean(buildkite?.replaceWebhook)}
         isOpen={buildkite?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+
+      <IncidentIoSetupDialog
+        key={incidentIo?.connectionId ?? "incident-io-setup"}
+        orgSlug={orgSlug}
+        connectionId={incidentIo?.connectionId}
+        replaceWebhook={Boolean(incidentIo?.replaceWebhook)}
+        isOpen={incidentIo?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()

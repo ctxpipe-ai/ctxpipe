@@ -862,3 +862,32 @@ export const plainConnectionConfigStoredSchema = z.object({
 export type PlainConnectionConfigStored = z.infer<
   typeof plainConnectionConfigStoredSchema
 >
+
+/**
+ * Stored in `connections.config` for `type === "incident-io"` (ADR-088). The
+ * API key and the signing secret of the webhook endpoint are encrypted. An
+ * admin makes both in incident.io.
+ */
+export const incidentIoConnectionConfigStoredSchema = z.object({
+  organizationSlug: z.string().min(1),
+  apiKeyEnc: z.string().min(1),
+  webhookSecretEnc: z.string().min(1).optional(),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+  /** Data that the last full sync could not read. The connection still works. */
+  syncProblem: z
+    .enum(["permission", "postmortem_permission", "postmortem_credits"])
+    .nullish(),
+  /**
+   * The copied post-mortems, by incident id: a hash of the version in
+   * incident.io and of the blob in git. An equal hash needs no new read.
+   */
+  postmortems: z.record(z.string(), z.string()).optional(),
+})
+
+export type IncidentIoConnectionConfigStored = z.infer<
+  typeof incidentIoConnectionConfigStoredSchema
+>
+export type IncidentIoSyncProblem = NonNullable<
+  IncidentIoConnectionConfigStored["syncProblem"]
+>

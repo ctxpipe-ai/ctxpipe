@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest"
 import { buildkitePipelineFiles } from "../../services/buildkite/converter.js"
 import { toConfluenceMarkdownFile } from "../../services/confluence/converter.js"
 import {
+  incidentIoIncidentFile,
+  incidentIoPostmortemFile,
+} from "../../services/incident-io/converter.js"
+import {
   type LinearIssueForMirror,
   renderLinearEntity,
   renderLinearIssue,
@@ -520,5 +524,90 @@ describe("Plain mirror units", () => {
     const { unit } = hydrate([article, thread])
     expect(unit(article.path).kind).toBe("Article")
     expect(unit(thread.path).kind).toBe("Ticket")
+  })
+})
+
+describe("incident.io mirror units", () => {
+  const incident = {
+    id: "01INC1",
+    reference: "INC-1",
+    name: "Checkout is down",
+    summary: "Fixed by https://github.com/acme/checkout-api/pull/12.",
+    url: "https://app.incident.io/acme/incidents/1",
+    createdAt: "2026-10-14T08:00:00Z",
+    updatedAt: "2026-10-14T10:00:00Z",
+    severity: { id: "01SEV1", name: "Critical" },
+    status: "Closed",
+    statusCategory: "closed",
+    type: null,
+    times: [],
+    leads: [],
+    catalogEntryIds: [],
+    teamIds: [],
+    ticket: null,
+  }
+  const document = {
+    id: "01DOC1",
+    title: "Checkout is down",
+    status: "completed",
+    inApp: true,
+    url: "https://app.incident.io/acme/incidents/1/post-mortems/01DOC1",
+    updatedAt: "2026-10-15T10:00:00Z",
+  }
+  const file = incidentIoIncidentFile(
+    {
+      incident,
+      postmortems: [document],
+      catalog: [],
+      followUps: [
+        {
+          title: "Add a retry",
+          description: "",
+          status: "outstanding",
+          priority: null,
+          assignee: null,
+          ticket: {
+            name: "ENG-42",
+            url: "https://github.com/acme/checkout-api/issues/42",
+          },
+        },
+      ],
+    },
+    { state: "copied", hasFile: true },
+  )
+  const postmortem = incidentIoPostmortemFile({
+    incident,
+    documents: [
+      {
+        ...document,
+        markdown:
+          "The cause was [this change](https://github.com/acme/checkout-api/pull/11).",
+      },
+    ],
+  })
+  const mirrored = (path: string) => {
+    const number = path.split("/").at(-1)?.replace(".md", "")
+    const kind = path.startsWith("github/pulls/") ? "pull" : "issues"
+    return {
+      path,
+      content: `---\nurl: https://github.com/acme/checkout-api/${kind}/${number}\n---\n\n# ${number}\n`,
+    }
+  }
+  const pull11 = mirrored("github/pulls/acme/checkout-api/11.md")
+  const pull12 = mirrored("github/pulls/acme/checkout-api/12.md")
+  const issue42 = mirrored("github/issues/acme/checkout-api/42.md")
+
+  it("links an incident to its post-mortem, its pull requests, and its follow-up tickets", () => {
+    const { unit, edges } = hydrate([file, postmortem, pull11, pull12, issue42])
+    expect(unit(file.path).kind).toBe("Incident")
+    expect(unit(postmortem.path).kind).toBe("Document")
+    for (const [from, to] of [
+      [file.path, postmortem.path],
+      [postmortem.path, file.path],
+      [file.path, pull12.path],
+      [file.path, issue42.path],
+      [postmortem.path, pull11.path],
+    ])
+      expect(edges).toContainEqual({ from, to })
   })
 })

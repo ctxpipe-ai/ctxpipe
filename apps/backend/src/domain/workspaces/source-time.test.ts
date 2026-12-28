@@ -52,11 +52,12 @@ describe("the source time of a file (CTX-1516)", () => {
     ).toBe("2022-02-02T02:02:02.000Z")
   })
 
-  it("is the created_at of a Plain, PagerDuty or Buildkite mirror file", () => {
+  it("is the created_at of a Plain, PagerDuty, Buildkite or incident.io mirror file", () => {
     for (const path of [
       "plain/threads/th_1.md",
       "pagerduty/incidents/P1.md",
       "buildkite/builds/b1.md",
+      "incident-io/severities/01SEV1/incidents/INC-1.md",
     ])
       expect(
         sourceTimeOf(

@@ -10,6 +10,7 @@ import type { ComponentType } from "react"
 
 import { BuildkiteMark } from "../components/BuildkiteMark"
 import { ConfluenceMark } from "../components/ConfluenceMark"
+import { IncidentIoMark } from "../components/IncidentIoMark"
 import { LinearMark } from "../components/LinearMark"
 import { PagerdutyMark } from "../components/PagerdutyMark"
 import { PlainMark } from "../components/PlainMark"
@@ -229,5 +230,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
       const setup = await startPagerdutySetup(orgSlug)
       return { connectionId: setup.connectionId ?? undefined }
     },
+  },
+  {
+    id: "incident-io",
+    name: "incident.io",
+    description:
+      "Sync public incidents, follow-ups, and post-mortems by severity.",
+    group: "operations",
+    Mark: IncidentIoMark,
+    availability: "available",
+    start: openSetup,
   },
 ]

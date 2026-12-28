@@ -148,7 +148,7 @@ describe("the views of the catalog", () => {
     const names = (query: string) =>
       rowsInView(rows, "work", query).map((row) => row.entry.name)
     expect(names("  PAGER ")).toEqual(["PagerDuty"])
-    expect(names("incidents")).toEqual(["PagerDuty"])
+    expect(names("incidents")).toEqual(["PagerDuty", "incident.io"])
     expect(names("support")).toEqual(["Plain", "Zendesk"])
     expect(names("no such tool")).toEqual([])
   })
