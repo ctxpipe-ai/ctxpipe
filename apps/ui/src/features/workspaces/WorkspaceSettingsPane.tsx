@@ -1,6 +1,6 @@
 import { IconCircleCheck } from "@tabler/icons-react"
 import { useLocation } from "@tanstack/react-router"
-import { useEffect, useState } from "react"
+import { type ComponentProps, useEffect, useState } from "react"
 import { flushSync } from "react-dom"
 
 import { SkeletonCapLine, useSkeletonHold } from "@/components/ui/Skeleton"
@@ -13,14 +13,15 @@ import { ContextRepositoryDialog } from "./settings/ContextRepositoryDialog"
 import { DangerCard } from "./settings/DangerCard"
 import { GeneralCard } from "./settings/GeneralCard"
 import { GraphCard } from "./settings/GraphCard"
-import { NeedsYou, useWorkspaceNeeds } from "./settings/NeedsYou"
+import { NeedsYou } from "./settings/NeedsYou"
 import { RepositoryCard } from "./settings/RepositoryCard"
 import {
-  jumpToSettingsCard,
+  jumpToSettingsRow,
   type SettingsPart,
-  type SettingsRow,
-} from "./settings/SettingsCard"
+  SettingsRows,
+} from "./settings/SettingsRows"
 import { SourcesCard, useWorkspaceActivity } from "./settings/SourcesCard"
+import { useWorkspaceNeeds } from "./settings/use-workspace-needs"
 import type { WorkspaceDetail } from "./types"
 
 /**
@@ -43,20 +44,11 @@ export function WorkspaceSettingsPane(props: {
   const loading = useSkeletonHold(needs.loading)
   const activity = useWorkspaceActivity(orgSlug, workspace.slug)
   const [repositoryOpen, setRepositoryOpen] = useState(false)
-  const [openParts, setOpenParts] = useState<ReadonlySet<SettingsPart>>(
-    new Set(),
-  )
-  const setOpen = (part: SettingsPart, isOpen: boolean) =>
-    setOpenParts((parts) => {
-      const next = new Set(parts)
-      if (isOpen) next.add(part)
-      else next.delete(part)
-      return next
-    })
-  const row = (part: SettingsPart): SettingsRow => ({
-    isOpen: openParts.has(part),
-    onOpenChange: (isOpen) => setOpen(part, isOpen),
-  })
+  const [openParts, setOpenParts] = useState<
+    NonNullable<ComponentProps<typeof SettingsRows>["expandedKeys"]>
+  >([])
+  const open = (part: SettingsPart) =>
+    setOpenParts((parts) => new Set([...parts, part]))
   // A link to a part opens its row. The server does not get the hash, so this
   // reads it after the first render.
   useEffect(() => {
@@ -66,7 +58,7 @@ export function WorkspaceSettingsPane(props: {
         : hash.startsWith(SOURCE_ANCHOR_PREFIX)
           ? "sources"
           : null
-    if (part) setOpenParts((parts) => new Set([...parts, part]))
+    if (part) open(part)
   }, [hash])
 
   return (
@@ -83,10 +75,9 @@ export function WorkspaceSettingsPane(props: {
             description={
               loading ? (
                 <SkeletonCapLine className="type-body" boneClassName="w-40" />
-              ) : needs.needs.length ? null : needs.access.tone ===
-                "pending" ? (
-                // The check can still find a problem: no good news yet.
-                <p className="type-body">Checking write access…</p>
+              ) : needs.needs.length ? null : needs.checking ? (
+                // The work can still find a problem: no good news yet.
+                <p className="type-body">{needs.checking}</p>
               ) : (
                 <p className="flex items-start gap-2">
                   <IconCircleCheck
@@ -107,30 +98,29 @@ export function WorkspaceSettingsPane(props: {
             state={needs}
             onShowDetails={(part) => {
               // The row must be open before the page moves to it.
-              flushSync(() => setOpen(part, true))
-              jumpToSettingsCard(part)
+              flushSync(() => open(part))
+              jumpToSettingsRow(part)
             }}
             onSelectRepository={() => setRepositoryOpen(true)}
             onFixWithAgent={onFixWithAgent}
           />
         ) : null}
 
-        <div className="divide-y divide-white/[0.06] overflow-hidden rounded-md border border-white/[0.08] bg-card">
+        <SettingsRows expandedKeys={openParts} onExpandedChange={setOpenParts}>
           <WorkspaceUpgrades
             orgSlug={orgSlug}
             workspaceSlug={workspace.slug}
-            row={row("upgrades")}
+            upgrades={needs.upgrades}
+            accessBack={needs.accessBack}
             {...(onFixWithAgent ? { onFixWithAgent } : {})}
           />
           <SourcesCard
             orgSlug={orgSlug}
             workspace={workspace}
             activity={activity}
-            row={row("sources")}
           />
           <GraphCard
             workspace={workspace}
-            row={row("graph")}
             hydrate={activity.hydrate}
             onOpenFile={props.onOpenFile}
             onFixWithAgent={onFixWithAgent}
@@ -138,20 +128,11 @@ export function WorkspaceSettingsPane(props: {
           <RepositoryCard
             orgSlug={orgSlug}
             workspace={workspace}
-            row={row("repository")}
             onChangeRepository={() => setRepositoryOpen(true)}
           />
-          <GeneralCard
-            orgSlug={orgSlug}
-            workspace={workspace}
-            row={row("general")}
-          />
-          <DangerCard
-            orgSlug={orgSlug}
-            workspace={workspace}
-            row={row("danger")}
-          />
-        </div>
+          <GeneralCard orgSlug={orgSlug} workspace={workspace} />
+          <DangerCard orgSlug={orgSlug} workspace={workspace} />
+        </SettingsRows>
       </div>
       <ContextRepositoryDialog
         orgSlug={orgSlug}

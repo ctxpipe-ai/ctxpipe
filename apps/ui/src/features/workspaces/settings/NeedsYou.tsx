@@ -1,24 +1,9 @@
 import { IconAlertTriangle } from "@tabler/icons-react"
-import { useQuery } from "@tanstack/react-query"
-import type { ReactNode } from "react"
 
 import { Button } from "@/components/ui/Button"
-import { Link as TextLink } from "@/components/ui/Link"
+import { warningSurface } from "@/components/ui/InlineAlert"
 import { githubRepoFullNameFromGitUrl } from "@/features/repositories/github-web-url"
-import { workspaceSourcesOptions } from "@/features/workspace-sources/queries"
 import { sourceProviderLabel } from "@/features/workspace-sources/source-provider-ui"
-import type { WorkspaceUpgradeItem } from "@/features/workspace-upgrades/queries"
-import {
-  upgradeBlockedCopy,
-  upgradeDescription,
-  upgradeFailedTitle,
-} from "@/features/workspace-upgrades/upgrade-copy"
-import {
-  upgradeFailedItemPrompt,
-  upgradeFailureCopy,
-} from "@/features/workspace-upgrades/upgrade-failure"
-import { UpgradeAction } from "@/features/workspace-upgrades/UpgradeAction"
-import { useUpgradesThatWait } from "@/features/workspace-upgrades/WorkspaceUpgrades"
 
 import { GiveAccessOnGithub } from "../GiveAccessOnGithub"
 import {
@@ -36,39 +21,11 @@ import {
   WriteAccessFix,
   WriteAccessReason,
 } from "../WriteAccessFix"
-import type { SettingsPart } from "./SettingsCard"
-import { useWriteAccess } from "./use-write-access"
-import { type WorkspaceNeed, workspaceNeeds } from "./workspace-needs"
-
-/**
- * What the user must do in this Workspace, from the reads of the settings
- * rows, so the list and the rows always agree.
- */
-export function useWorkspaceNeeds(orgSlug: string, workspace: WorkspaceDetail) {
-  const access = useWriteAccess(workspace)
-  const upgrades = useUpgradesThatWait(orgSlug, workspace.slug)
-  const sources = useQuery(workspaceSourcesOptions(orgSlug, workspace.slug))
-  const reads = { upgrades: upgrades.query, sources }
-  const parts = ["upgrades", "sources"] as const
-  return {
-    loading: parts.some((part) => reads[part].isPending),
-    access,
-    formatVersion: upgrades.formatVersion,
-    retry: (part: (typeof parts)[number]) => void reads[part].refetch(),
-    needs: workspaceNeeds({
-      workspace,
-      writeAccess:
-        access.needsYou || access.stalled
-          ? "blocked"
-          : access.tone === "pending"
-            ? "checking"
-            : "ok",
-      upgrades: upgrades.asks,
-      sources: sources.data,
-      failedReads: parts.filter((part) => reads[part].isError),
-    }),
-  }
-}
+import { NeedFiles, NeedItem, shortList } from "./NeedItem"
+import type { SettingsPart } from "./SettingsRows"
+import { UpgradeNeed } from "./UpgradeNeed"
+import type { useWorkspaceNeeds } from "./use-workspace-needs"
+import type { WorkspaceNeed } from "./workspace-needs"
 
 type NeedsYouProps = {
   orgSlug: string
@@ -91,10 +48,12 @@ type NeedsYouProps = {
 export function NeedsYou(props: NeedsYouProps) {
   const { needs } = props.state
   return (
-    // The amber border and the icon are the one warning signal of the page.
+    // The one warning signal of the page. It has the surface of an
+    // `InlineAlert`, but it is a section: it holds a list with headings, and a
+    // `role="alert"` would read all of it aloud each time that it changes.
     <section
       aria-labelledby="workspace-needs-you"
-      className="rounded-md border border-amber-300 bg-zinc-900 px-5 pt-5"
+      className={`rounded-md border px-5 pt-5 ${warningSurface}`}
     >
       <div className="flex items-start gap-3">
         {/* The box of the row chevron, so the titles share one text edge. */}
@@ -139,73 +98,8 @@ function needKey(need: WorkspaceNeed): string {
   }
 }
 
-const list = new Intl.ListFormat("en-US", { type: "conjunction" })
-
-/** The first names of a long list, and how many more it has. */
-function shortList(names: string[]): string {
-  const rest = names.length - 3
-  return list.format(rest > 1 ? [...names.slice(0, 3), `${rest} more`] : names)
-}
-
 const count = (total: number, word: string) =>
   `${total} ${word}${total === 1 ? "" : "s"}`
-
-/** One item: the cause, the effect, and the one button that fixes it. */
-function NeedItem(props: {
-  title: string
-  children: ReactNode
-  /** The parts that wait for this fix. */
-  stops?: string[]
-  action?: ReactNode
-  onShowDetails?: (() => void) | undefined
-}) {
-  return (
-    <li
-      aria-label={props.title}
-      className="flex flex-wrap items-start justify-between gap-x-6 gap-y-related py-5 pl-7"
-    >
-      <div className="flex min-w-0 max-w-prose flex-1 basis-80 flex-col gap-pair wrap-anywhere">
-        <h3 className="type-label text-foreground">{props.title}</h3>
-        <div className="flex flex-col gap-pair text-pretty text-muted-foreground *:type-body">
-          {props.children}
-          {props.stops?.length ? (
-            <p>Waiting for this: {list.format(props.stops)}.</p>
-          ) : null}
-        </div>
-        {props.onShowDetails ? (
-          <p>
-            <TextLink
-              onPress={props.onShowDetails}
-              className="cursor-pointer type-meta"
-              aria-label={`Show details: ${props.title}`}
-            >
-              Show details
-            </TextLink>
-          </p>
-        ) : null}
-      </div>
-      {props.action ? <div className="shrink-0">{props.action}</div> : null}
-    </li>
-  )
-}
-
-/** The files of an item: the first three, each with its cause. */
-function NeedFiles(props: {
-  files: { path: string; detail: string | null }[]
-}) {
-  const more = props.files.length - 3
-  return (
-    <>
-      {props.files.slice(0, 3).map((file) => (
-        <p key={file.path}>
-          <code className="font-mono text-foreground">{file.path}</code>
-          {file.detail ? `: ${file.detail.replace(/\.$/, "")}.` : null}
-        </p>
-      ))}
-      {more > 0 ? <p>And {more} more.</p> : null}
-    </>
-  )
-}
 
 function Need(
   props: NeedsYouProps & {
@@ -327,8 +221,11 @@ function Need(
     case "upgrade":
       return (
         <UpgradeNeed
-          {...props}
-          item={need.item}
+          orgSlug={orgSlug}
+          workspaceSlug={workspace.slug}
+          need={need}
+          formatVersion={state.upgrades.formatVersion}
+          variant={variant}
           agentButton={agentButton}
           onShowDetails={details("upgrades")}
         />
@@ -466,106 +363,4 @@ function Need(
         </NeedItem>
       )
   }
-}
-
-/** An upgrade that waits for the user: start it, merge it, or run it again. */
-function UpgradeNeed(
-  props: NeedsYouProps & {
-    item: WorkspaceUpgradeItem
-    variant: "primary" | "secondary"
-    agentButton: (prompt: string) => ReactNode
-    onShowDetails: () => void
-  },
-) {
-  const { item, state, variant } = props
-  const action = (
-    <UpgradeAction
-      orgSlug={props.orgSlug}
-      workspaceSlug={props.workspace.slug}
-      item={item}
-      formatVersion={state.formatVersion}
-      variant={variant}
-    />
-  )
-  if (item.status === "pr_open")
-    return (
-      <NeedItem
-        title={`Merge the pull request: ${item.title}`}
-        action={
-          item.pullRequest ? (
-            <Button
-              variant={variant}
-              size="sm"
-              href={item.pullRequest.url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open pull request
-            </Button>
-          ) : (
-            action
-          )
-        }
-        onShowDetails={props.onShowDetails}
-      >
-        <p>
-          Nothing changes until you merge it on GitHub. ctxpipe does the rest
-          after the merge, and this page updates by itself.
-        </p>
-      </NeedItem>
-    )
-  if (item.status === "failed") {
-    const failure = item.failure ? upgradeFailureCopy(item.failure) : null
-    return (
-      <NeedItem
-        title={upgradeFailedTitle(item)}
-        action={
-          (failure?.agent
-            ? props.agentButton(upgradeFailedItemPrompt(item))
-            : null) ?? action
-        }
-        onShowDetails={props.onShowDetails}
-      >
-        {/* An access problem that is still there has its own item. */}
-        {failure?.link ? (
-          <p>
-            {failure.reason} ctxpipe finds no access problem now, so start it
-            again.
-          </p>
-        ) : failure ? (
-          <p>
-            {failure.reason} {failure.action}
-          </p>
-        ) : (
-          <p>{item.failureReason ?? "ctxpipe gives no reason."}</p>
-        )}
-      </NeedItem>
-    )
-  }
-  if (item.status === "blocked") {
-    const blocked = upgradeBlockedCopy(item, state.formatVersion)
-    const accessBack = item.blockedReason === "write_access"
-    return (
-      <NeedItem
-        title={accessBack ? item.title : blocked.title}
-        action={action}
-        onShowDetails={props.onShowDetails}
-      >
-        <p>
-          {accessBack
-            ? "ctxpipe has write access now. Check again to continue."
-            : blocked.body}
-        </p>
-      </NeedItem>
-    )
-  }
-  return (
-    <NeedItem
-      title={item.title}
-      action={action}
-      onShowDetails={props.onShowDetails}
-    >
-      <p>{upgradeDescription(item)}</p>
-    </NeedItem>
-  )
 }

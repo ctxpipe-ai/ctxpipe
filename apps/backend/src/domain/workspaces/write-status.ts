@@ -39,6 +39,8 @@ export const WRITE_ACCESS_FIXES = [
   /** Repair `.ctxpipe/workspace.yaml` in the repository. */
   "format_file",
   "check_again",
+  /** Install a newer ctxpipe version. */
+  "upgrade_ctxpipe",
 ] as const
 
 type WriteAccessFix = (typeof WRITE_ACCESS_FIXES)[number]
@@ -56,6 +58,8 @@ export function writeAccessFix(reason: string | null): WriteAccessFix | null {
       return "format_file"
     case WRITE_STATUS_REASONS.checkFailed:
       return "check_again"
+    case WRITE_STATUS_REASONS.formatAhead:
+      return "upgrade_ctxpipe"
     default:
       return null
   }

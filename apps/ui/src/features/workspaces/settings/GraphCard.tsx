@@ -2,46 +2,44 @@ import { Button } from "@/components/ui/Button"
 import { Link as TextLink } from "@/components/ui/Link"
 import { formatElapsed } from "@/features/workspace-upgrades/upgrade-progress"
 import { useNow } from "@/lib/useNow"
-import { cn } from "@/lib/utils"
 
 import type { IngestionItem } from "../ingestion"
 import { workspaceHydrateView } from "../projection"
 import {
   skippedFileCopy,
   skippedFileFixable,
+  skippedFileInGit,
   skippedFilesFixPrompt,
 } from "../skipped-files"
 import type { WorkspaceDetail } from "../types"
-import {
-  SettingsCard,
-  type SettingsRow,
-  type SettingsState,
-} from "./SettingsCard"
+import { SettingsRow, type SettingsState } from "./SettingsRows"
 
 // Only a running hydrate pulses: a static state has a still dot.
 const graphState: Record<
   WorkspaceDetail["hydrateStatus"],
-  { dot: string; label: string; row: SettingsState }
+  SettingsState & { sentence: string }
 > = {
   ready: {
-    dot: "bg-teal-400",
-    label: "The knowledge graph is loaded.",
-    row: { label: "Loaded", tone: "ok" },
+    label: "Loaded",
+    tone: "ok",
+    sentence:
+      "Chat, MCP, search, and the graph use the files of this Workspace.",
   },
   running: {
-    dot: "ctx-status-pulse bg-zinc-400",
-    label: "ctxpipe loads the knowledge graph now.",
-    row: { label: "Loading", tone: "working" },
+    label: "Loading",
+    tone: "working",
+    sentence:
+      "ctxpipe reads the files now. The graph shows them when it is done.",
   },
   pending: {
-    dot: "bg-zinc-400",
-    label: "The knowledge graph waits to load.",
-    row: { label: "Waiting to load", tone: "neutral" },
+    label: "Waiting to load",
+    tone: "neutral",
+    sentence: "ctxpipe has not started to read the files.",
   },
   failed: {
-    dot: "bg-red-400",
-    label: "The knowledge graph did not load.",
-    row: { label: "Did not load", tone: "error" },
+    label: "Did not load",
+    tone: "error",
+    sentence: "ctxpipe could not read the files.",
   },
 }
 
@@ -52,7 +50,6 @@ const graphState: Record<
  */
 export function GraphCard(props: {
   workspace: WorkspaceDetail
-  row: SettingsRow
   /** The hydrate of the newest commit that runs now. */
   hydrate: IngestionItem | null
   /** Opens a Workspace file in the Files pane. */
@@ -74,11 +71,11 @@ export function GraphCard(props: {
       ? "failed"
       : workspace.hydrateStatus
   const state = graphState[status]
-  // A file from before Workspaces is not for the user to fix.
-  const inGit = skipped.some((file) => file.source !== "legacy-overlay")
+  // A file that is not in Git is not for the user to fix.
+  const inGit = skipped.some(skippedFileInGit)
   const rowState: SettingsState =
     status !== "ready"
-      ? state.row
+      ? state
       : hydrate
         ? { label: "Indexing", tone: "working" }
         : skipped.length
@@ -86,25 +83,15 @@ export function GraphCard(props: {
               label: `${skipped.length} ${skipped.length === 1 ? "file" : "files"} skipped`,
               tone: inGit ? "attention" : "neutral",
             }
-          : state.row
+          : state
   return (
-    <SettingsCard
+    <SettingsRow
       part="graph"
       description="What ctxpipe knows from the files of this Workspace, and the files that it skipped."
       state={rowState}
-      row={props.row}
     >
       <div className="flex flex-col gap-related">
-        <p className="type-body text-muted-foreground">
-          <span
-            aria-hidden
-            className={cn(
-              "mr-2 inline-block size-1.5 rounded-full align-middle",
-              state.dot,
-            )}
-          />
-          {state.label}
-        </p>
+        <p className="type-body text-muted-foreground">{state.sentence}</p>
         {hydrate ? (
           <p className="type-body text-muted-foreground">
             <span
@@ -148,17 +135,17 @@ export function GraphCard(props: {
                 >
                   <div className="min-w-0">
                     {/* A legacy overlay path is not in Git, so the Files pane cannot open it. */}
-                    {file.source === "legacy-overlay" ? (
-                      <span className="block truncate font-mono type-meta trim-none text-foreground">
-                        {file.path}
-                      </span>
-                    ) : (
+                    {skippedFileInGit(file) ? (
                       <TextLink
                         onPress={() => props.onOpenFile(file.path)}
                         className="block cursor-pointer truncate font-mono type-meta trim-none"
                       >
                         {file.path}
                       </TextLink>
+                    ) : (
+                      <span className="block truncate font-mono type-meta trim-none text-foreground">
+                        {file.path}
+                      </span>
                     )}
                     <p className="type-meta trim-none text-muted-foreground">
                       {skippedFileCopy(file)}
@@ -184,6 +171,6 @@ export function GraphCard(props: {
           </div>
         ) : null}
       </div>
-    </SettingsCard>
+    </SettingsRow>
   )
 }

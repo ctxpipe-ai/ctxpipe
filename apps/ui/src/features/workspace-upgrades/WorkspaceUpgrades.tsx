@@ -29,20 +29,17 @@ import {
   TooltipTrigger,
 } from "@/components/ui/Tooltip"
 import {
-  SettingsCard,
-  type SettingsRow,
+  SettingsRow,
   type SettingsState,
-} from "@/features/workspaces/settings/SettingsCard"
+} from "@/features/workspaces/settings/SettingsRows"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { useIsOrgAdmin } from "@/lib/org-member-role"
 import { cn } from "@/lib/utils"
 
 import { AutomaticUpgradesSwitch } from "./AutomaticUpgradesSwitch"
-import { useExpiredCheckingKeys } from "./checking-format-clock"
 import {
   type WorkspaceUpgradeItem,
   workspaceUpgradeModeOptions,
-  workspaceUpgradesOptions,
 } from "./queries"
 import {
   CHECKING_FORMAT_COPY,
@@ -52,14 +49,12 @@ import {
   upgradeBlockedCopy,
   upgradeDescription,
   upgradeFailedTitle,
-  upgradeGroups,
   upgradeHistoryLine,
   upgradeIsCheckingFormat,
   upgradeNotices,
   upgradeSpendLine,
   upgradeStatusLabel,
   upgradeWaitingCopy,
-  upgradesState,
 } from "./upgrade-copy"
 import {
   type UpgradeFailure,
@@ -73,55 +68,9 @@ import {
 } from "./upgrade-progress"
 import { UpgradeAction } from "./UpgradeAction"
 import { UpgradeRunProgress } from "./UpgradeRunProgress"
+import type { useUpgradeGroups } from "./use-upgrade-groups"
 
 type UpgradeGroup = "needs_you" | "working" | "done"
-
-/**
- * The upgrades of one Workspace, in the groups of the row. The Upgrades row and
- * the list of Workspace settings both read it: the one query and the one
- * checking clock, so they always agree.
- */
-function useUpgradeGroups(orgSlug: string, workspaceSlug: string) {
-  const query = useQuery(workspaceUpgradesOptions(orgSlug, workspaceSlug))
-  const data = query.data
-  const formatVersion = data?.formatVersion ?? null
-  const items = data?.items ?? []
-  // One clock: a checking state older than a minute needs the user.
-  const expired = useExpiredCheckingKeys(
-    `${orgSlug}/${workspaceSlug}`,
-    items,
-    formatVersion,
-  )
-  const groups = upgradeGroups(items, formatVersion, expired)
-  // Sources show their own work, so the ingestion does not count here.
-  const state = data
-    ? upgradesState({
-        count: groups.count,
-        formatVersion,
-        codeFormat: data.codeFormat,
-      })
-    : null
-  return {
-    query,
-    data,
-    formatVersion,
-    expired,
-    state,
-    ...groups,
-  }
-}
-
-/**
- * The upgrades that wait for the user, for the list at the top of Workspace
- * settings. The same read as the Upgrades row, so the two always agree.
- */
-export function useUpgradesThatWait(orgSlug: string, workspaceSlug: string) {
-  const { query, asks, formatVersion } = useUpgradeGroups(
-    orgSlug,
-    workspaceSlug,
-  )
-  return { query, asks, formatVersion }
-}
 
 /**
  * The state of all the upgrades in a word, for the row. Each item has its own
@@ -131,6 +80,8 @@ function upgradesRowState(
   upgrades: ReturnType<typeof useUpgradeGroups>,
 ): SettingsState | null {
   const { query, state, asks, lists } = upgrades
+  const has = (group: UpgradeGroup, status: WorkspaceUpgradeItem["status"]) =>
+    lists[group].some((item) => item.status === status)
   if (query.isError) return { label: "Could not load", tone: "error" }
   switch (state) {
     case null:
@@ -139,12 +90,19 @@ function upgradesRowState(
       if (asks.some((item) => item.status === "failed"))
         return { label: "Failed", tone: "error" }
       if (asks.length) return { label: "Needs you", tone: "attention" }
+      // No step of the user helps a blocked or a canceled item here.
+      if (has("needs_you", "blocked"))
+        return { label: "Blocked", tone: "neutral" }
+      if (has("needs_you", "canceled"))
+        return { label: "Canceled", tone: "neutral" }
       // Without an item, the format file itself needs the user.
-      return lists.needs_you.length
-        ? { label: "Canceled", tone: "neutral" }
-        : { label: "Format not supported", tone: "attention" }
+      return { label: "Format not supported", tone: "attention" }
     case "working":
-      return { label: "Working now", tone: "working" }
+      if (has("working", "running"))
+        return { label: "Working now", tone: "working" }
+      return has("working", "queued")
+        ? { label: "Waiting to start", tone: "neutral" }
+        : { label: "Checking the format", tone: "working" }
     case "checking_format":
       return { label: "Checking the format", tone: "working" }
     case "up_to_date":
@@ -257,6 +215,8 @@ function UpgradeDetail(props: {
   blockedStatus?: string
   /** The format that ctxpipe read last: a block on it can be stale. */
   readFormat?: number | null
+  /** The access that stopped the item is there again. */
+  accessBack?: boolean
   orgSlug?: string | undefined
   onFixWithAgent?: ((prompt: string) => void) | undefined
 }) {
@@ -264,7 +224,7 @@ function UpgradeDetail(props: {
   const notices = upgradeNotices(item)
   const progress = upgradeProgress(item)
   const stepsWithReport = item.steps.filter((step) => step.report.length > 0)
-  const blocked = upgradeBlockedCopy(item, props.readFormat)
+  const blocked = upgradeBlockedCopy(item, props.readFormat, props.accessBack)
   return (
     <>
       {props.showBlocked && item.status === "blocked" ? (
@@ -371,6 +331,7 @@ function UpgradeDetail(props: {
           <UpgradeFailureDetail
             item={item}
             failure={item.failure}
+            accessBack={props.accessBack}
             orgSlug={props.orgSlug}
             onFixWithAgent={props.onFixWithAgent}
           />
@@ -397,6 +358,8 @@ function UpgradeItemRow(props: {
   group: UpgradeGroup
   /** The checking state of this item is older than a minute: it is blocked again. */
   checkingExpired: boolean
+  /** The access that stopped the item is there again. */
+  accessBack: boolean
   /** The org of the item: the failure links to its connectors. */
   orgSlug: string
   workspaceSlug: string
@@ -449,7 +412,6 @@ function UpgradeItemRow(props: {
       orgSlug={props.orgSlug}
       workspaceSlug={props.workspaceSlug}
       item={item}
-      formatVersion={props.formatVersion}
       // The list at the top of the page has the primary button.
       variant="secondary"
     />
@@ -458,15 +420,15 @@ function UpgradeItemRow(props: {
     <li className="px-5 py-4" aria-label={item.title}>
       <div className="flex items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-pair">
-          <h3 className="flex items-center gap-2 text-foreground">
-            <span
-              aria-hidden
-              className={cn("size-1.5 shrink-0 rounded-full", dot.className)}
-            />
+          <h3 className="flex items-center gap-3 text-foreground">
+            {/* The box of the row chevron, so the titles share one edge. */}
+            <span aria-hidden className="flex w-4 shrink-0 justify-center">
+              <span className={cn("size-1.5 rounded-full", dot.className)} />
+            </span>
             <span className="sr-only">{dot.label}: </span>
             <span className="type-label">{item.title}</span>
           </h3>
-          <div className="flex flex-col gap-pair pl-3.5">
+          <div className="flex flex-col gap-pair pl-7">
             <p className="max-w-prose type-meta text-muted-foreground">
               {upgradeDescription(item)}
             </p>
@@ -484,13 +446,14 @@ function UpgradeItemRow(props: {
         </div>
         {actionAtProblem ? null : <div className="shrink-0">{action}</div>}
       </div>
-      <div className="pl-3.5">
+      <div className="pl-7">
         <UpgradeDetail
           item={item}
           showBlocked={showBlocked}
           blockedAction={actionAtProblem ? action : undefined}
           blockedStatus={status}
           readFormat={props.formatVersion}
+          accessBack={props.accessBack}
           orgSlug={props.orgSlug}
           onFixWithAgent={props.onFixWithAgent}
         />
@@ -503,11 +466,12 @@ function UpgradeItemRow(props: {
 function UpgradeFailureDetail(props: {
   item: WorkspaceUpgradeItem
   failure: UpgradeFailure
+  accessBack: boolean | undefined
   orgSlug: string | undefined
   onFixWithAgent: ((prompt: string) => void) | undefined
 }) {
   const { item, failure, orgSlug, onFixWithAgent } = props
-  const copy = upgradeFailureCopy(failure)
+  const copy = upgradeFailureCopy(failure, props.accessBack)
   const link =
     copy.link === "connectors" && orgSlug ? (
       <TextLink href={`/${orgSlug}/connectors`} className="text-xs">
@@ -605,7 +569,8 @@ function LegacyKnowledgeNotice(props: {
   const copy = legacyKnowledgeCopy(props.files, props.formatVersion)
   if (!copy) return null
   return (
-    <div className="px-5 py-3">
+    // The icon sits under the row chevron, and the text under the row title.
+    <div className="py-3 pr-5 pl-6.5">
       <InlineAlert variant="warning" framed={false} title={copy.title}>
         {copy.body}
       </InlineAlert>
@@ -703,7 +668,7 @@ function UpgradeHistory(props: {
   )
   const shown = all ? sorted : sorted.slice(0, HISTORY_SHOWN)
   return (
-    <Disclosure className="px-3 py-1">
+    <Disclosure className="py-1 pr-3 pl-10">
       <DisclosureHeader>
         <span className="text-xs font-normal text-muted-foreground">
           {upgradeHistoryLine(sorted)}
@@ -743,28 +708,42 @@ function UpgradeHistory(props: {
   )
 }
 
+type WorkspaceUpgradesProps = {
+  orgSlug: string
+  workspaceSlug: string
+  upgrades: ReturnType<typeof useUpgradeGroups>
+  /** The keys of the items whose lost access is there again. */
+  accessBack: ReadonlySet<string>
+  /** Opens the chat with a prompt: the "Fix using agent" action of a failed item. */
+  onFixWithAgent?: (prompt: string) => void
+}
+
 /**
  * The Upgrades row of Workspace settings (CTX-980). Each upgrade that needs
  * the user or runs now is an item with a dot and its action. Under them: the
  * automatic-upgrades switch, the format, and the history. The closed row says
  * the state of the upgrade that is the most urgent.
  */
-export function WorkspaceUpgrades(props: {
-  orgSlug: string
-  workspaceSlug: string
-  row: SettingsRow
-  /** Opens the chat with a prompt: the "Fix using agent" action of a failed item. */
-  onFixWithAgent?: (prompt: string) => void
-}) {
+export function WorkspaceUpgrades(props: WorkspaceUpgradesProps) {
+  return (
+    <SettingsRow
+      part="upgrades"
+      description="The format of the repository, and the re-ingestion of the sources."
+      state={upgradesRowState(props.upgrades)}
+      flush
+    >
+      <OpenUpgrades {...props} />
+    </SettingsRow>
+  )
+}
+
+/** The open row. A closed row does not read the automatic-upgrades setting. */
+function OpenUpgrades(props: WorkspaceUpgradesProps) {
   const { orgSlug, workspaceSlug } = props
-  const upgrades = useUpgradeGroups(orgSlug, workspaceSlug)
-  const { query, data, formatVersion, expired, lists, groupOf } = upgrades
+  const { query, data, formatVersion, expired, lists, groupOf } = props.upgrades
   // The switch row reads its own setting. The skeleton waits for it too, so
   // the row does not grow a second time (CTX-1466).
-  const setting = useQuery({
-    ...workspaceUpgradeModeOptions(orgSlug, workspaceSlug),
-    enabled: props.row.isOpen,
-  })
+  const setting = useQuery(workspaceUpgradeModeOptions(orgSlug, workspaceSlug))
   const loading = useSkeletonHold(query.isPending || setting.isPending)
   const isAdmin = useIsOrgAdmin(orgSlug)
   const row = (item: WorkspaceUpgradeItem) => (
@@ -774,38 +753,37 @@ export function WorkspaceUpgrades(props: {
       formatVersion={formatVersion}
       group={groupOf.get(item.key) ?? "needs_you"}
       checkingExpired={expired.has(item.key)}
+      accessBack={props.accessBack.has(item.key)}
       orgSlug={orgSlug}
       workspaceSlug={workspaceSlug}
       onFixWithAgent={props.onFixWithAgent}
     />
   )
 
-  return (
-    <SettingsCard
-      part="upgrades"
-      description="The format of the repository, and the re-ingestion of the sources."
-      state={upgradesRowState(upgrades)}
-      row={props.row}
-    >
-      {loading ? (
-        // The box of the loaded "Up to date" row: the switch with its help
-        // line, and the format line, which wraps under them on a narrow card
-        // (DESIGN.md Loading, Match).
-        <div
-          className="-mx-5 -mb-5 flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-t border-white/[0.06] px-5 py-3"
-          aria-busy
-        >
-          <span className="sr-only">Loading upgrades</span>
-          <div className="flex min-w-0 basis-120 flex-col gap-1">
-            <SkeletonText className="text-sm" boneClassName="w-44" />
-            <SkeletonText className="text-xs" boneClassName="w-72" />
-          </div>
-          <div className="flex min-h-4.5 items-center">
-            <SkeletonText className="text-xs" boneClassName="w-36" />
-          </div>
+  if (loading)
+    // The box of the loaded "Up to date" row: the switch with its help line,
+    // and the format line, which wraps under them on a narrow row (DESIGN.md
+    // Loading, Match).
+    return (
+      <div
+        className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-t border-white/[0.06] py-3 pr-5 pl-12"
+        aria-busy
+      >
+        <span className="sr-only">Loading upgrades</span>
+        <div className="flex min-w-0 basis-120 flex-col gap-1">
+          <SkeletonText className="text-sm" boneClassName="w-44" />
+          <SkeletonText className="text-xs" boneClassName="w-72" />
         </div>
-      ) : query.isError ? (
-        // The row is the frame, so the alert has none.
+        <div className="flex min-h-4.5 items-center">
+          <SkeletonText className="text-xs" boneClassName="w-36" />
+        </div>
+      </div>
+    )
+  if (query.isError)
+    // The row is the frame, so the alert has none. The icon sits under the row
+    // chevron, and the text under the row title.
+    return (
+      <div className="pt-3 pr-5 pb-5 pl-6.5">
         <InlineAlert
           variant="error"
           framed={false}
@@ -818,42 +796,40 @@ export function WorkspaceUpgrades(props: {
         >
           Could not load the upgrades.
         </InlineAlert>
-      ) : data ? (
-        // Full-width hairlines between the parts, not boxes.
-        <div className="-mx-5 -mb-5 divide-y divide-white/[0.06] border-t border-white/[0.06]">
-          <LegacyKnowledgeNotice
-            files={data.legacyKnowledgeFiles}
-            formatVersion={data.formatVersion}
-          />
-          {lists.needs_you.length ? (
-            <ul className="divide-y divide-white/[0.06]" aria-label="Needs you">
-              {lists.needs_you.map(row)}
-            </ul>
-          ) : null}
-          {lists.working.length ? (
-            <ul
-              className="divide-y divide-white/[0.06]"
-              aria-label="Working now"
-            >
-              {lists.working.map(row)}
-            </ul>
-          ) : null}
-          <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 px-5 py-3">
-            <AutomaticUpgradesSwitch
-              orgSlug={orgSlug}
-              workspaceSlug={workspaceSlug}
-              isAdmin={isAdmin}
-            />
-            <FormatNote
-              formatVersion={data.formatVersion}
-              codeFormat={data.codeFormat}
-            />
-          </div>
-          {lists.done.length > 0 ? (
-            <UpgradeHistory items={lists.done} formatVersion={formatVersion} />
-          ) : null}
-        </div>
+      </div>
+    )
+  if (!data) return null
+  return (
+    // Full-width hairlines between the parts, not boxes.
+    <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+      <LegacyKnowledgeNotice
+        files={data.legacyKnowledgeFiles}
+        formatVersion={data.formatVersion}
+      />
+      {lists.needs_you.length ? (
+        <ul className="divide-y divide-white/[0.06]" aria-label="Needs you">
+          {lists.needs_you.map(row)}
+        </ul>
       ) : null}
-    </SettingsCard>
+      {lists.working.length ? (
+        <ul className="divide-y divide-white/[0.06]" aria-label="Working now">
+          {lists.working.map(row)}
+        </ul>
+      ) : null}
+      <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 py-3 pr-5 pl-12">
+        <AutomaticUpgradesSwitch
+          orgSlug={orgSlug}
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+        />
+        <FormatNote
+          formatVersion={data.formatVersion}
+          codeFormat={data.codeFormat}
+        />
+      </div>
+      {lists.done.length > 0 ? (
+        <UpgradeHistory items={lists.done} formatVersion={formatVersion} />
+      ) : null}
+    </div>
   )
 }

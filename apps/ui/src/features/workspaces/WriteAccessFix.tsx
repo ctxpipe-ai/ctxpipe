@@ -1,9 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
+import { Fragment } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { githubWebUrl } from "@/features/repositories/github-web-url"
+import { workspaceSourceKeys } from "@/features/workspace-sources/queries"
+import { workspaceUpgradeKeys } from "@/features/workspace-upgrades/queries"
+import { DOCS_URL } from "@/lib/docs-url"
 
 import { GiveAccessOnGithub } from "./GiveAccessOnGithub"
 import { checkWorkspaceWriteAccess, workspaceKeys } from "./queries"
@@ -12,19 +16,21 @@ import { writeStatusLabel } from "./writeStatusLabel"
 
 /**
  * Asks ctxpipe to check the access of the org on GitHub now: the write access
- * and the source repositories that it could not read.
+ * and the source repositories that it could not read. The upgrades that wait
+ * for that access can change too.
  */
 export function useCheckAccess(orgSlug: string, workspaceSlug: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () => checkWorkspaceWriteAccess(orgSlug, workspaceSlug),
     onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: workspaceKeys.list(orgSlug),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: workspaceKeys.detail(orgSlug, workspaceSlug),
-      })
+      for (const queryKey of [
+        workspaceKeys.list(orgSlug),
+        workspaceKeys.detail(orgSlug, workspaceSlug),
+        workspaceSourceKeys.list(orgSlug, workspaceSlug),
+        workspaceUpgradeKeys.list(orgSlug, workspaceSlug),
+      ])
+        void queryClient.invalidateQueries({ queryKey })
     },
     onError: (error: Error) => toast.error(error.message),
   })
@@ -109,6 +115,18 @@ export function WriteAccessFix(props: {
         </Button>
       ) : null
     }
+    case "upgrade_ctxpipe":
+      return (
+        <Button
+          variant={variant}
+          size="sm"
+          href={`${DOCS_URL}/docs/self-hosting/upgrades`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open the upgrade guide
+        </Button>
+      )
     default:
       return null
   }
@@ -118,12 +136,20 @@ export function WriteAccessFix(props: {
 export function WriteAccessReason(props: { workspace: Workspace }) {
   const { writeStatus, readOnlyReason, conversationWritable, writeAccessFix } =
     props.workspace
+  const { description } = writeStatusLabel(
+    writeStatus,
+    readOnlyReason,
+    conversationWritable,
+  )
+  const path = ".ctxpipe/workspace.yaml"
   return (
     <span className="block max-w-prose">
-      {
-        writeStatusLabel(writeStatus, readOnlyReason, conversationWritable)
-          .description
-      }
+      {description.split(path).map((text, index) => (
+        <Fragment key={text}>
+          {index > 0 ? <code className="font-mono">{path}</code> : null}
+          {text}
+        </Fragment>
+      ))}
       {writeAccessFix === "github_access"
         ? " Keep the repositories that are already selected on GitHub."
         : null}

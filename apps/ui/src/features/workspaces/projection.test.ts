@@ -73,6 +73,24 @@ describe("workspacePollMs", () => {
       30_000,
     ],
     [
+      "is slow while a skipped file waits for a fix in Git",
+      { skippedFiles: [{ path: "a.md", reason: "malformed" as const }] },
+      30_000,
+    ],
+    [
+      "stops when no one can fix the skipped files",
+      {
+        skippedFiles: [
+          {
+            path: "a.md",
+            reason: "malformed" as const,
+            source: "legacy-overlay" as const,
+          },
+        ],
+      },
+      false,
+    ],
+    [
       "stops when a linked repository failed for another cause",
       {
         linkedRepositories: [

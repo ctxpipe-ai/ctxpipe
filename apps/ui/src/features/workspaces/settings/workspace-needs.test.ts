@@ -72,14 +72,18 @@ const needs = (input: {
 
 describe("workspaceNeeds", () => {
   it("is empty when nothing needs the user", () => {
-    expect(needs({ sources: [githubSource("acme/app", { status: "ok" })] })) //
-      .toEqual([])
+    const healthy = githubSource("acme/app", { status: "ok" })
+    expect(needs({ sources: [healthy] })).toEqual([])
   })
 
   it("shows one item for one lost GitHub access that stops several parts", () => {
     expect(
       needs({
-        workspace: { ...lostAccess, hydrateStatus: "failed" },
+        workspace: {
+          ...lostAccess,
+          hydrateStatus: "failed",
+          hydrateError: "ctxpipe has no access to this repository. Add it.",
+        },
         writeAccess: "blocked",
         upgrades: [
           blockedUpgrade,
@@ -145,17 +149,76 @@ describe("workspaceNeeds", () => {
     ])
   })
 
-  it("puts a re-ingestion that failed on the access under the lost access", () => {
-    const failed = upgradeItemFixture({
+  it("names only the repositories of a source that GitHub does not give", () => {
+    const source = githubSource("acme/app", {
+      scope: { repositories: ["acme/app", "Acme/Web"] },
+      missingRepositories: ["Acme/Web"],
+    })
+    const [linked] = docsWorkspaceDetail.linkedRepositories
+    if (!linked) throw new Error("The fixture has no linked repository")
+    const web = {
+      ...linked,
+      gitUrl: "https://github.com/acme/web",
+      indexingStatus: "failed" as const,
+      indexingError: "ctxpipe has no access to this repository. Add it.",
+    }
+    expect(
+      needs({
+        workspace: { ...docsWorkspaceDetail, linkedRepositories: [web] },
+        sources: [source],
+      }),
+    ).toEqual([
+      {
+        kind: "source_access",
+        connectionId: "con_1",
+        repositories: ["Acme/Web"],
+        stops: [],
+      },
+    ])
+  })
+
+  const failedOn = (repository: string | null) =>
+    upgradeItemFixture({
       kind: "reingest",
       status: "failed",
       failure: {
         code: "source_access",
         step: "read_source",
-        repository: "acme/app",
+        repository,
         summary: "Not found",
       },
     })
+
+  it("puts a re-ingestion under the lost access of its own repository", () => {
+    const other = githubSource("other/app", { connectionId: "con_2" })
+    const input = {
+      workspace: lostAccess,
+      writeAccess: "blocked" as const,
+      sources: [
+        githubSource("acme/app", {
+          connectionId: lostAccess.githubConnectionId,
+        }),
+        other,
+      ],
+    }
+    expect(
+      needs({ ...input, upgrades: [failedOn("Other/App")] }).map((need) =>
+        "stops" in need ? [need.kind, need.stops] : [need.kind],
+      ),
+    ).toEqual([
+      ["write_access", []],
+      ["source_access", ["the re-ingestion"]],
+    ])
+    // No item lists this repository, so no fix of an item starts it again.
+    expect(
+      needs({ ...input, upgrades: [failedOn("acme/gone")] }).map(
+        (need) => need.kind,
+      ),
+    ).toEqual(["write_access", "source_access", "upgrade"])
+  })
+
+  it("puts a re-ingestion that failed on the access under the lost access", () => {
+    const failed = failedOn("acme/app")
     expect(
       needs({ sources: [githubSource("acme/app")], upgrades: [failed] }),
     ).toEqual([
@@ -168,14 +231,33 @@ describe("workspaceNeeds", () => {
     ])
     // The access is back: now a new start is the step.
     expect(needs({ upgrades: [failed] })).toEqual([
-      { kind: "upgrade", item: failed },
+      { kind: "upgrade", item: failed, accessBack: true },
+    ])
+    // ctxpipe does not know the repository, so it does not say that.
+    const unknown = failedOn(null)
+    expect(needs({ upgrades: [unknown] })).toEqual([
+      { kind: "upgrade", item: unknown, accessBack: false },
     ])
   })
 
   it("shows a block on the write access by itself when ctxpipe can write again", () => {
     expect(needs({ upgrades: [blockedUpgrade] })).toEqual([
-      { kind: "upgrade", item: blockedUpgrade },
+      { kind: "upgrade", item: blockedUpgrade, accessBack: true },
     ])
+  })
+
+  it("does not say that the access is back while the default branch is protected", () => {
+    expect(
+      needs({
+        workspace: {
+          ...docsWorkspaceDetail,
+          writeStatus: "read_only",
+          conversationWritable: true,
+          readOnlyReason: "The default branch is protected.",
+        },
+        upgrades: [blockedUpgrade],
+      }),
+    ).toEqual([{ kind: "upgrade", item: blockedUpgrade, accessBack: false }])
   })
 
   it("waits for the check that runs now before it shows a block on the write access", () => {
@@ -189,8 +271,8 @@ describe("workspaceNeeds", () => {
       needs({
         workspace: {
           ...lostAccess,
-          writeAccessFix: "format_file",
           hydrateStatus: "failed",
+          hydrateError: "The index did not start.",
         },
         writeAccess: "blocked",
       }).map((need) => need.kind),

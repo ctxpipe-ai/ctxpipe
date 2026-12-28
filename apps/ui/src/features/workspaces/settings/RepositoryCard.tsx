@@ -22,16 +22,8 @@ import { normalizeRootFolder, rootFolderError } from "../rootFolder"
 import type { WorkspaceDetail } from "../types"
 import { WorkspaceRootFolderField } from "../WorkspaceRootFolderField"
 import { WriteAccessReason } from "../WriteAccessFix"
-import { SettingsCard, type SettingsRow } from "./SettingsCard"
+import { SettingsRow } from "./SettingsRows"
 import { useWriteAccess } from "./use-write-access"
-
-const accessTone = {
-  writable: "ok",
-  pull_request: "ok",
-  pending: "working",
-  read_only: "attention",
-  check_failed: "attention",
-} as const
 
 /**
  * The repository of the Workspace: which one, can ctxpipe push to it, and
@@ -40,7 +32,6 @@ const accessTone = {
 export function RepositoryCard(props: {
   orgSlug: string
   workspace: WorkspaceDetail
-  row: SettingsRow
   /** Opens the context repository dialog. */
   onChangeRepository: () => void
 }) {
@@ -83,15 +74,21 @@ export function RepositoryCard(props: {
   const repoWebUrl = githubWebUrl(workspace.workspaceRepositoryUrl)
 
   return (
-    <SettingsCard
+    <SettingsRow
       part="repository"
       description="The GitHub repository of this Workspace, its root folder, and the write access."
       state={
         access.stalled
           ? { label: "Still checking write access", tone: "neutral" }
-          : { label: access.label, tone: accessTone[access.tone] }
+          : {
+              label: access.label,
+              tone: access.needsYou
+                ? "attention"
+                : access.tone === "pending"
+                  ? "working"
+                  : "ok",
+            }
       }
-      row={props.row}
       footer={
         <Button
           type="submit"
@@ -164,7 +161,7 @@ export function RepositoryCard(props: {
           />
         </form>
       </div>
-    </SettingsCard>
+    </SettingsRow>
   )
 }
 
@@ -177,11 +174,6 @@ function WriteAccessLine(props: {
   workspace: WorkspaceDetail
 }) {
   const { access } = props
-  const title = access.stalled
-    ? "Still checking write access"
-    : access.tone === "pull_request"
-      ? access.label
-      : null
   const text = access.stalled
     ? "The check takes longer than usual."
     : access.tone === "writable"
@@ -217,12 +209,10 @@ function WriteAccessLine(props: {
       ) : (
         <IconCircleCheck className="cap-icon text-teal-300" aria-hidden />
       )}
-      <p className="flex flex-col gap-pair text-muted-foreground">
+      {/* The state of the row is the title of this line. */}
+      <p className="type-body text-muted-foreground">
         <span className="sr-only">Write access: </span>
-        {title ? (
-          <span className="type-body text-foreground">{title}</span>
-        ) : null}
-        <span className="type-body">{text}</span>
+        {text}
       </p>
     </div>
   )

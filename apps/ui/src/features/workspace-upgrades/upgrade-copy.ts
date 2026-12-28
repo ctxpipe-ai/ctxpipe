@@ -142,6 +142,7 @@ export function upgradeFailedTitle(item: Pick<WorkspaceUpgradeItem, "kind">) {
  * The title and the short reason of a blocked item. `readFormat` is the
  * format that ctxpipe read last. When it is already the format that the item
  * needs, the block is stale: the check after the hydrate did not finish.
+ * `accessBack`: the write access that blocked the item is there again.
  */
 export function upgradeBlockedCopy(
   item: Pick<
@@ -149,7 +150,16 @@ export function upgradeBlockedCopy(
     "kind" | "blockedReason" | "note" | "targetFormat"
   >,
   readFormat?: number | null,
+  accessBack = false,
 ): BlockedCopy {
+  if (accessBack)
+    return {
+      title:
+        item.kind === "reingest"
+          ? "The re-ingestion can continue"
+          : "The upgrade can continue",
+      body: "ctxpipe has write access now. Press Check again to continue.",
+    }
   if (
     item.blockedReason === "needs_format" &&
     typeof readFormat === "number" &&
@@ -324,9 +334,11 @@ export function upgradeGroup(
  * state in `expired` is older than a minute: it is blocked again. A
  * re-ingestion that waits for the format, while a format item is open, goes
  * in the group of that format item and does not count: the format item is
- * the one thing to do. `count` gives the items that `upgradesState` counts,
- * and `asks` the items that wait for the user, for the list of Workspace
- * settings. A person canceled a canceled item, so it asks for nothing.
+ * the one thing to do. `count` gives the items that `upgradesState` counts.
+ * `asks` gives the items that wait for the user, for the list of Workspace
+ * settings: a canceled item, or an item that no step of the user unblocks,
+ * asks for nothing. `checking`: ctxpipe reads the format for an item, so that
+ * item can still ask for something.
  */
 export function upgradeGroups(
   items: WorkspaceUpgradeItem[],
@@ -346,6 +358,7 @@ export function upgradeGroups(
   const groupOf = new Map<string, UpgradeGroup>()
   const count = { needs_you: 0, working: 0 }
   const asks: WorkspaceUpgradeItem[] = []
+  let checking = false
   for (const item of items) {
     const follows =
       format !== undefined &&
@@ -356,11 +369,21 @@ export function upgradeGroups(
     const group = follows ? own(format) : own(item)
     lists[group].push(item)
     groupOf.set(item.key, group)
-    if (!follows && group !== "done") count[group]++
-    if (!follows && group === "needs_you" && item.status !== "canceled")
+    if (follows) continue
+    if (group !== "done") count[group]++
+    if (
+      group === "needs_you" &&
+      item.status !== "canceled" &&
+      (upgradeCanStart(item) || upgradeCanCheck(item))
+    )
       asks.push(item)
+    if (
+      group === "working" &&
+      (item.status === "blocked" || item.status === "pr_open")
+    )
+      checking = true
   }
-  return { lists, groupOf, count, asks }
+  return { lists, groupOf, count, asks, checking }
 }
 
 /**

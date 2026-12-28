@@ -1,12 +1,21 @@
 import { githubRepoFullNameFromGitUrl } from "@/features/repositories/github-web-url"
-import { scopeRepositories } from "@/features/workspace-sources/GithubSourceRepositories"
+import {
+  sameRepository,
+  scopeRepositories,
+  sourceOfRepository,
+} from "@/features/workspace-sources/GithubSourceRepositories"
 import type {
   WorkspaceSource,
   WorkspaceSourceListResponse,
 } from "@/features/workspace-sources/queries"
 import type { WorkspaceUpgradeItem } from "@/features/workspace-upgrades/queries"
 
-import { repositoriesWithoutAccess, workspaceHydrateView } from "../projection"
+import {
+  isNoAccessError,
+  repositoriesWithoutAccess,
+  workspaceHydrateView,
+} from "../projection"
+import { skippedFileInGit } from "../skipped-files"
 import type { WorkspaceDetail, WorkspaceSkippedFile } from "../types"
 
 /**
@@ -29,7 +38,12 @@ export type WorkspaceNeed =
       repositories: string[]
       stops: string[]
     }
-  | { kind: "upgrade"; item: WorkspaceUpgradeItem }
+  | {
+      kind: "upgrade"
+      item: WorkspaceUpgradeItem
+      /** The access that stopped the item is there again. */
+      accessBack: boolean
+    }
   | {
       kind: "source_connection"
       /** One provider and one status. */
@@ -40,8 +54,10 @@ export type WorkspaceNeed =
   | { kind: "skipped_files"; files: WorkspaceSkippedFile[] }
   | { kind: "read_failed"; part: "upgrades" | "sources" }
 
-const upgradeName = (item: WorkspaceUpgradeItem) =>
-  item.kind === "reingest" ? "the re-ingestion" : "the format upgrade"
+type AccessNeed = Extract<
+  WorkspaceNeed,
+  { kind: "write_access" | "source_access" }
+>
 
 /**
  * What the user must do in this Workspace, the step that unblocks the most
@@ -74,24 +90,29 @@ export function workspaceNeeds(input: {
   const lost = new Map<string | null, string[]>()
   const lose = (connectionId: string | null, name: string) => {
     const names = lost.get(connectionId) ?? []
-    if (!names.includes(name)) lost.set(connectionId, [...names, name])
+    if (!names.some((other) => sameRepository(other, name)))
+      lost.set(connectionId, [...names, name])
   }
   const github = items.filter((source) => source.provider === "github")
   for (const source of github)
     if (source.status === "out_of_access")
-      for (const name of scopeRepositories(source))
+      for (const name of source.missingRepositories ??
+        scopeRepositories(source))
         lose(source.connectionId, name)
   // The index can find the lost access before the check of the source does.
   for (const { gitUrl } of repositoriesWithoutAccess(workspace)) {
     const name = githubRepoFullNameFromGitUrl(gitUrl) ?? gitUrl
-    const source = github.find((item) => scopeRepositories(item).includes(name))
-    lose(source?.connectionId ?? workspace.githubConnectionId, name)
+    lose(
+      sourceOfRepository(github, name)?.connectionId ??
+        workspace.githubConnectionId,
+      name,
+    )
   }
   const own = workspace.githubConnectionId
   const sameStep = (fix === "github_access" && own && lost.get(own)) || []
   if (sameStep.length && own) lost.delete(own)
 
-  const write: Extract<WorkspaceNeed, { kind: "write_access" }> = {
+  const write: AccessNeed = {
     kind: "write_access",
     repositories: sameStep,
     stops: [],
@@ -99,36 +120,52 @@ export function workspaceNeeds(input: {
   if (writeBlocked) needs.push(write)
 
   if (workspaceHydrateView(workspace) === "failed") {
-    // Without the repository, ctxpipe cannot read the files either.
-    if (fix === "github_access" || fix === "select_repository")
+    // The same step gives ctxpipe the files only when it could not read them.
+    if (
+      (fix === "github_access" || fix === "select_repository") &&
+      isNoAccessError(workspace.hydrateError)
+    )
       write.stops.push("the knowledge graph")
     else needs.push({ kind: "graph_failed" })
   }
 
-  const access = [...lost].map(([connectionId, repositories]) => ({
-    kind: "source_access" as const,
+  const access = [...lost].map(([connectionId, repositories]): AccessNeed => ({
+    kind: "source_access",
     connectionId,
     repositories,
-    stops: [] as string[],
+    stops: [],
   }))
   needs.push(...access)
 
   for (const item of input.upgrades) {
+    const { failure } = item
     const onWrite =
       item.blockedReason === "write_access" ||
-      item.failure?.code === "workspace_write_access"
+      failure?.code === "workspace_write_access"
     // The check that runs now decides whether this item needs the user.
     if (onWrite && input.writeAccess === "checking") continue
-    const cause =
-      writeBlocked && onWrite
-        ? write
-        : item.failure?.code === "source_access"
-          ? sameStep.length
-            ? write
-            : access[0]
-          : undefined
-    if (cause) cause.stops.push(upgradeName(item))
-    else needs.push({ kind: "upgrade", item })
+    const repository =
+      failure?.code === "source_access" ? failure.repository : null
+    const cause = onWrite
+      ? writeBlocked && write
+      : repository &&
+        [write, ...access].find((need) =>
+          need.repositories.some((name) => sameRepository(name, repository)),
+        )
+    if (cause)
+      cause.stops.push(
+        item.kind === "reingest" ? "the re-ingestion" : "the format upgrade",
+      )
+    else
+      needs.push({
+        kind: "upgrade",
+        item,
+        // A protected default branch also blocks an upgrade, so only a
+        // Workspace that ctxpipe can write has the access again.
+        accessBack: onWrite
+          ? workspace.writeStatus === "writable"
+          : Boolean(repository && sources),
+      })
   }
 
   const byConnection = new Map<
@@ -167,10 +204,10 @@ export function workspaceNeeds(input: {
       urls: [...new Set(changes.map((change) => change.pullRequestUrl))],
     })
 
-  // A file from before Workspaces is not in Git: the re-ingestion replaces it.
-  // The item still counts it, so each place has the same number.
+  // The re-ingestion replaces a file that is not in Git, so that file alone is
+  // no item. The item still counts it, so each place has the same number.
   const skipped = workspace.skippedFiles ?? []
-  if (skipped.some((file) => file.source !== "legacy-overlay"))
+  if (skipped.some(skippedFileInGit))
     needs.push({ kind: "skipped_files", files: skipped })
 
   for (const part of input.failedReads)

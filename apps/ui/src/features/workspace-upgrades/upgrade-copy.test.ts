@@ -402,6 +402,28 @@ describe("the Status group says if the user must act (CTX-980)", () => {
     expect(groups.asks).toEqual([])
   })
 
+  it("does not ask for an item that no step of the user unblocks", () => {
+    const blocked = (blockedReason: string) =>
+      upgradeGroups(
+        [fixture({ kind: "reingest", status: "blocked", blockedReason })],
+        3,
+        new Set(),
+      ).asks
+    expect(blocked("sandbox_unavailable")).toEqual([])
+    expect(blocked("write_access")).toHaveLength(1)
+  })
+
+  it("says that a check of the format can still find something", () => {
+    const checking = (...items: WorkspaceUpgradeItem[]) =>
+      upgradeGroups(items, 3, new Set()).checking
+    expect(checking(needsFormat)).toBe(true)
+    expect(
+      checking(fixture({ status: "pr_open", mergedAt: "2026-10-16T10:00Z" })),
+    ).toBe(true)
+    expect(checking(fixture({ status: "running" }))).toBe(false)
+    expect(checking(fixture({ status: "awaiting_operator" }))).toBe(false)
+  })
+
   it("moves a checking state older than a minute back to Needs you", () => {
     const groups = upgradeGroups([needsFormat], 3, new Set(["reingest-bundle"]))
     expect(groups.groupOf.get("reingest-bundle")).toBe("needs_you")

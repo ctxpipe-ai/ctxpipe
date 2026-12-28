@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest"
 
-import { upgradeItemFixture } from "@/mocks/workspace-upgrades-handlers"
+import {
+  upgradeItemFixture,
+  upgradesFixture,
+} from "@/mocks/workspace-upgrades-handlers"
 
 import { checkingFormatExpired } from "./checking-format-clock"
-import { type UpgradeStatus, upgradePollInterval } from "./queries"
+import {
+  type UpgradeStatus,
+  upgradePollInterval,
+  upgradesRefetchInterval,
+} from "./queries"
 
 const poll = (...statuses: UpgradeStatus[]) =>
   upgradePollInterval(statuses.map((status) => upgradeItemFixture({ status })))
@@ -33,6 +40,32 @@ describe("upgrade polling", () => {
 
   it("prefers the fast interval when both kinds are present", () => {
     expect(poll("pr_open", "running")).toBe(3_000)
+  })
+
+  it("polls every 15 s while the write access blocks an item", () => {
+    expect(
+      upgradePollInterval([
+        upgradeItemFixture({
+          status: "blocked",
+          blockedReason: "write_access",
+        }),
+      ]),
+    ).toBe(15_000)
+  })
+
+  it("polls every 15 s while a scan must still read the format", () => {
+    const interval = (formatVersion: number | null) =>
+      upgradesRefetchInterval({
+        state: {
+          status: "success",
+          data: upgradesFixture([], { formatVersion }),
+        },
+      })
+    // The file is not valid, or the old format has no upgrade item yet.
+    expect(interval(-1)).toBe(15_000)
+    expect(interval(2)).toBe(15_000)
+    expect(interval(3)).toBe(false)
+    expect(interval(null)).toBe(false)
   })
 
   it("stops when no item is queued, running, open or waiting for a click", () => {

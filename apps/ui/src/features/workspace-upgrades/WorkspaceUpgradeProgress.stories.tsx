@@ -1,7 +1,7 @@
 import type { StoryContext } from "@storybook/react-vite"
 import { HttpResponse, http } from "msw"
 import { Toaster } from "sonner"
-import { expect, fn, userEvent, waitFor, within } from "storybook/test"
+import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { signedInHandlers } from "@/mocks/handlers"
 import { activeMemberRoleHandler } from "@/mocks/workspace-sources-handlers"
@@ -16,7 +16,7 @@ import {
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
 import preview from "../../../.storybook/preview"
 import { checkingFormatExpired } from "./checking-format-clock"
-import { WorkspaceUpgrades } from "./WorkspaceUpgrades"
+import { OpenUpgradesRow } from "./upgradesRowStory"
 
 const checkRequests: string[] = []
 const state = { checked: false, mergedAt: "" }
@@ -54,7 +54,7 @@ const pullRequest = {
 
 const meta = preview.meta({
   title: "Components/Workspaces/Upgrades/Progress",
-  component: WorkspaceUpgrades,
+  component: OpenUpgradesRow,
   decorators: [
     (Story) => (
       <div className="max-w-2xl bg-zinc-950 p-6">
@@ -88,7 +88,6 @@ const meta = preview.meta({
   args: {
     orgSlug: "acme",
     workspaceSlug: "docs",
-    row: { isOpen: true, onOpenChange: fn() },
   },
 })
 

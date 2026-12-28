@@ -17,13 +17,12 @@ import {
 } from "../queries"
 import type { WorkspaceDetail } from "../types"
 import { workspaceDeleteNameMatches } from "../workspaceDeleteNameMatches"
-import { SettingsCard, type SettingsRow } from "./SettingsCard"
+import { SettingsRow } from "./SettingsRows"
 
 /** Delete the Workspace: the user types its name to confirm. */
 export function DangerCard(props: {
   orgSlug: string
   workspace: WorkspaceDetail
-  row: SettingsRow
 }) {
   const { orgSlug, workspace } = props
   const navigate = useNavigate()
@@ -76,11 +75,7 @@ export function DangerCard(props: {
   })
 
   return (
-    <SettingsCard
-      part="danger"
-      description="Delete this Workspace."
-      row={props.row}
-    >
+    <SettingsRow part="danger" description="Delete this Workspace.">
       <section className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-pair">
           <h3 className="type-label text-foreground">Delete this Workspace</h3>
@@ -170,6 +165,6 @@ export function DangerCard(props: {
           )}
         </Dialog>
       </Modal>
-    </SettingsCard>
+    </SettingsRow>
   )
 }

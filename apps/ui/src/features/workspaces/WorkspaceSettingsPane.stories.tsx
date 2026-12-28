@@ -117,7 +117,9 @@ const needsList = async (canvas: Canvas) =>
 export const Settings = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(await canvas.findByText("Nothing needs you.")).toBeVisible()
+    await waitFor(() =>
+      expect(canvas.getByText("Nothing needs you.")).toBeVisible(),
+    )
     await expect(
       canvas.queryByRole("region", { name: /needs? you$/ }),
     ).toBeNull()
@@ -267,8 +269,8 @@ export const SkippedFiles = meta.story({
 
 /**
  * Settings pane of a Workspace, where an owner arrived with a link to the
- * upgrades ("Review upgrade" on Home). The Upgrades row is open, and the other
- * rows stay closed.
+ * upgrades ("Review upgrade" on a page that needs the upgrade first). The
+ * Upgrades row is open, and the other rows stay closed.
  */
 export const LandsOnUpgrades = meta.story({
   parameters: {
@@ -283,7 +285,9 @@ export const LandsOnUpgrades = meta.story({
     await waitFor(() =>
       expect(canvas.getAllByRole("button", { expanded: true })).toHaveLength(1),
     )
-    await expect(await canvas.findByText("Format 3, the latest")).toBeVisible()
+    await waitFor(() =>
+      expect(canvas.getByText("Format 3, the latest")).toBeVisible(),
+    )
   },
 })
 
@@ -357,7 +361,9 @@ export const ProtectedDefaultBranch = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(await canvas.findByText("Nothing needs you.")).toBeVisible()
+    await waitFor(() =>
+      expect(canvas.getByText("Nothing needs you.")).toBeVisible(),
+    )
     const repository = await openRow(canvas, "Repository")
     await expect(
       repository.getByText(
@@ -462,7 +468,9 @@ export const LinkedRepositoryWithIssues = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(await canvas.findByText("Nothing needs you.")).toBeVisible()
+    await waitFor(() =>
+      expect(canvas.getByText("Nothing needs you.")).toBeVisible(),
+    )
     const sources = await openRow(canvas, "Sources")
     // No source needs the owner, so the group starts closed.
     await userEvent.click(
@@ -529,12 +537,20 @@ export const AddRepositories = meta.story({
 })
 
 /**
- * Settings pane of a Workspace whose knowledge graph still loads. ctxpipe works
- * on it, so nothing needs the owner, and the Knowledge graph row says Loading.
+ * Settings pane of a Workspace whose knowledge graph still loads. ctxpipe can
+ * still find a file that it cannot read, so the pane names the work and does
+ * not say that nothing needs the owner.
  */
 export const Hydrating = meta.story({
   args: {
     workspace: hydratingWorkspaceDetail,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(canvas.getByText("Loading the knowledge graph…")).toBeVisible(),
+    )
+    await expect(canvas.queryByText("Nothing needs you.")).toBeNull()
   },
 })
 
@@ -659,13 +675,15 @@ function stopClockOfBusyIngestion() {
 export const LiveWorkInSources = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(await canvas.findByText("Nothing needs you.")).toBeVisible()
+    await waitFor(() =>
+      expect(canvas.getByText("Nothing needs you.")).toBeVisible(),
+    )
     const graph = await openRow(canvas, "Knowledge graph")
-    await expect(
-      await graph.findByText("Indexing the newest commit…"),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(graph.getByText("Indexing the newest commit…")).toBeVisible(),
+    )
     const sources = await openRow(canvas, "Sources")
-    await expect(await sources.findByText("Working now")).toBeVisible()
+    await waitFor(() => expect(sources.getByText("Working now")).toBeVisible())
     await sources.findByText("Publishing")
     await sources.findByText("Syncing")
     await userEvent.click(
@@ -842,7 +860,7 @@ export const SeveralThingsNeedYou = meta.story({
     )
     await expect(args.onFixWithAgent).toHaveBeenCalledWith(
       expect.stringContaining(
-        "sources/slack/a.md (Unknown key: channel), sources/slack/b.md",
+        "sources/slack/engineering.md (Unknown key: channel), sources/slack/incidents.md",
       ),
     )
     await waitFor(() =>
@@ -882,7 +900,7 @@ export const SeveralThingsNeedYou = meta.story({
               status: "connection_missing",
               statusDetail: "The connection was removed",
             }),
-            ...["a", "b", "c", "d"].map((name) =>
+            ...["engineering", "incidents", "releases", "support"].map((name) =>
               workspaceSourceFixture({
                 path: `sources/slack/${name}.md`,
                 provider: "slack",
@@ -912,7 +930,7 @@ export const SeveralThingsNeedYou = meta.story({
 export const MemberCannotStart = meta.story({
   play: async ({ canvasElement }) => {
     const needs = await needsList(within(canvasElement))
-    await expect(await needs.findByText("Ask an admin")).toBeVisible()
+    await waitFor(() => expect(needs.getByText("Ask an admin")).toBeVisible())
     await expect(needs.queryByRole("button")).toBeNull()
   },
   beforeEach: ({ msw }) => {
@@ -954,17 +972,28 @@ export const UpgradeToMerge = meta.story({
 /**
  * Settings pane of a Workspace that has its write access again, while the
  * upgrade still has the old block. The list offers Check again, so the owner is
- * not stuck behind a cause that is gone.
+ * not stuck behind a cause that is gone. The open Upgrades row says the same.
  */
 export const AccessIsBack = meta.story({
   play: async ({ canvasElement }) => {
-    const needs = await needsList(within(canvasElement))
-    await expect(
-      needs.getByText("ctxpipe has write access now. Check again to continue."),
-    ).toBeVisible()
-    await expect(
-      await needs.findByRole("button", { name: /^Check again/ }),
-    ).toBeVisible()
+    const canvas = within(canvasElement)
+    const needs = await needsList(canvas)
+    await waitFor(() =>
+      expect(needs.getByRole("button", { name: /^Check again/ })).toBeVisible(),
+    )
+    await userEvent.click(needs.getByRole("link", { name: /^Show details/ }))
+    const row = within(canvas.getByRole("region", { name: "Upgrades" }))
+    for (const part of [needs, row]) {
+      await waitFor(() =>
+        expect(part.getByText("The upgrade can continue")).toBeVisible(),
+      )
+      await expect(
+        part.getByText(
+          "ctxpipe has write access now. Press Check again to continue.",
+        ),
+      ).toBeVisible()
+    }
+    await expect(canvas.queryByText(/Connect the Workspace/)).toBeNull()
   },
   beforeEach: ({ msw }) => {
     msw.use(
@@ -981,6 +1010,68 @@ export const AccessIsBack = meta.story({
 })
 
 /**
+ * Settings pane of a Workspace whose repository has a newer format than this
+ * ctxpipe version reads, for example after a rollback. The button opens the
+ * guide that the operator needs to install a newer version.
+ */
+export const NeedsNewerVersion = meta.story({
+  args: {
+    workspace: {
+      ...readOnlyWorkspaceDetail,
+      writeAccessFix: "upgrade_ctxpipe",
+      readOnlyReason:
+        "This Workspace needs a newer ctxpipe version. ctxpipe can read it, but it cannot write to it until you upgrade ctxpipe.",
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const needs = await needsList(within(canvasElement))
+    await expect(
+      needs.getByRole("link", { name: "Open the upgrade guide" }),
+    ).toHaveAttribute(
+      "href",
+      "https://docs.ctxpipe.ai/docs/self-hosting/upgrades",
+    )
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(workspaceUpgradesHandler(upgradesFixture([], { formatVersion: 9 })))
+  },
+})
+
+/**
+ * Settings pane of a Workspace that got a newer format, while the re-ingestion
+ * still waits for the check of that format. The check can find that the owner
+ * must act, so the pane names it and does not say that nothing needs them.
+ */
+export const CheckingFormat = meta.story({
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitFor(() =>
+      expect(canvas.getByText("Checking the format…")).toBeVisible(),
+    )
+    await expect(canvas.queryByText("Nothing needs you.")).toBeNull()
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      workspaceUpgradesHandler(
+        upgradesFixture(
+          [
+            upgradeItemFixture({
+              key: "reingest-3",
+              kind: "reingest",
+              title: "Fresh re-ingestion of the source repositories",
+              status: "blocked",
+              blockedReason: "needs_format",
+              targetFormat: 3,
+            }),
+          ],
+          { formatVersion: 3 },
+        ),
+      ),
+    )
+  },
+})
+
+/**
  * Settings pane of a Workspace while ctxpipe checks the write access, for
  * example after Check again. The check can still find a problem, so the pane
  * names the check and does not say that nothing needs the owner.
@@ -988,9 +1079,9 @@ export const AccessIsBack = meta.story({
 export const CheckingWriteAccess = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(
-      await canvas.findByText("Checking write access…"),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(canvas.getByText("Checking write access…")).toBeVisible(),
+    )
     await expect(canvas.queryByText("Nothing needs you.")).toBeNull()
     await expect(
       canvas.queryByRole("region", { name: /needs? you$/ }),

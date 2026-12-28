@@ -80,9 +80,6 @@ export function workspaceSourcesOptions(
   orgSlug: string,
   workspaceSlug: string,
 ) {
-  const afterMerge = refreshAfterMerge<WorkspaceSourceListResponse>((data) =>
-    data.pendingChanges.map((change) => change.pullRequestUrl),
-  )
   return queryOptions({
     queryKey: workspaceSourceKeys.list(orgSlug, workspaceSlug),
     queryFn: async (): Promise<WorkspaceSourceListResponse> => {
@@ -94,13 +91,34 @@ export function workspaceSourcesOptions(
         message: "Failed to load Workspace sources",
       })
     },
-    ...afterMerge,
-    // A source without access comes back after a step on another site, so
-    // the page reads again until ctxpipe finds the access.
-    refetchInterval: (query) =>
-      query.state.data?.items.some((item) => item.status === "out_of_access")
-        ? pollWhileOk(15_000)(query)
-        : afterMerge.refetchInterval(query),
+    ...refreshAfterMerge<WorkspaceSourceListResponse>((data) =>
+      data.pendingChanges.map((change) => change.pullRequestUrl),
+    ),
+  })
+}
+
+/**
+ * The same read for the list of what needs the user in Workspace settings. A
+ * problem of a source goes away after a step on another page or by another
+ * person, so this read runs again while there is one. Each read asks GitHub
+ * for the open pull requests, so no other page polls.
+ */
+export function watchedWorkspaceSourcesOptions(
+  orgSlug: string,
+  workspaceSlug: string,
+) {
+  const options = workspaceSourcesOptions(orgSlug, workspaceSlug)
+  return queryOptions({
+    ...options,
+    refetchInterval: (query) => {
+      const { data } = query.state
+      return data &&
+        (data.fileError ||
+          data.pendingChanges.length ||
+          data.items.some((item) => item.status !== "ok"))
+        ? pollWhileOk(30_000)(query)
+        : false
+    },
   })
 }
 

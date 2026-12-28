@@ -1,3 +1,4 @@
+import { skippedFileInGit } from "./skipped-files"
 import type { Workspace, WorkspaceDetail, WorkspaceStorePhase } from "./types"
 
 export type WorkspaceHydrateView =
@@ -130,13 +131,14 @@ export function writeAccessPollMs(
 /**
  * How often the Workspace page reads the Workspace again. A write check comes
  * first: it also runs when the files failed to load. Files that failed, and
- * repositories without access, can load again after access returns, so the
- * page keeps a slow poll for them.
+ * repositories without access, can load again after access returns. Someone can
+ * fix a skipped file on GitHub. So the page keeps a slow poll for them.
  */
 export function workspacePollMs(
   workspace: Parameters<typeof writeAccessPollMs>[0] &
     Parameters<typeof workspacePrepareNeedsPoll>[0] &
-    Parameters<typeof repositoriesWithoutAccess>[0],
+    Parameters<typeof repositoriesWithoutAccess>[0] &
+    Pick<WorkspaceDetail, "skippedFiles">,
   options: { stalled: boolean },
 ): number | false {
   const access = writeAccessPollMs(workspace, options)
@@ -145,7 +147,8 @@ export function workspacePollMs(
   return (
     access ||
     (workspaceHydrateView(workspace) === "failed" ||
-    repositoriesWithoutAccess(workspace).length
+    repositoriesWithoutAccess(workspace).length ||
+    workspace.skippedFiles?.some(skippedFileInGit)
       ? SLOW_POLL_MS
       : false)
   )

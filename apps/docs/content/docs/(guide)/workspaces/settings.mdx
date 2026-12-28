@@ -15,8 +15,8 @@ for each part of the Workspace.
 
 When something waits for a person, the pane starts with **N things need you**
 (or **1 thing needs you**). When nothing waits, it shows **Nothing needs you.**
-While ctxpipe checks the write access, it shows **Checking write access…**: the
-check can still find a problem.
+While ctxpipe checks the write access or the format, or loads the knowledge
+graph, it names that work: the work can still find a problem.
 
 Each item is one cause. It gives:
 
@@ -27,7 +27,7 @@ Each item is one cause. It gives:
 - **Show details**, which opens the row that has the details.
 
 The item that unblocks the most is the first. An item goes away by itself after
-the fix.
+the fix, also when another person does it.
 
 | Item | Next step |
 | --- | --- |
@@ -62,15 +62,16 @@ upgrade or change a source.
 
 The **Upgrades** row holds each upgrade that needs you or runs now. The dot of
 an upgrade is teal for work that runs, and red for a failure. The row shows
-**Needs you**, **Failed**, or **Working now** when an upgrade is open, and the
-upgrade in the open row has its exact status. The row shows **Up to date** when
-no upgrade is open and the format is the latest. It shows **Checking the
-format** while ctxpipe reads the format file.
+**Needs you**, **Failed**, **Waiting to start**, or **Working now** when an
+upgrade is open, and the upgrade in the open row has its exact status. It shows
+**Blocked** when only the operator of ctxpipe can help. The row shows **Up to
+date** when no upgrade is open and the format is the latest. It shows
+**Checking the format** while ctxpipe reads the format file.
 
 A re-ingestion also shows its spend so far. You can leave the page. The work
 continues. Applied upgrades show under **History**. Home shows an alert for each
-Workspace that has an upgrade to finish. **Review upgrade** on the alert opens
-this row.
+Workspace that has an upgrade to finish. The title of the alert is the title of
+the item, and it opens this page.
 
 An owner or admin chooses **Start the upgrade** or **Start the re-ingestion**. A
 member sees **Ask an admin** in place of the button.
@@ -121,6 +122,7 @@ If someone closes the pull request without a merge, the upgrade goes back to
 | --- | --- |
 | ctxpipe cannot open the upgrade pull request | ctxpipe has no write access. See [Write access](#write-access). |
 | ctxpipe cannot publish the re-ingestion | ctxpipe has no write access. See [Write access](#write-access). |
+| The upgrade can continue, or The re-ingestion can continue | The write access is back. Choose **Check again**, or wait for the next check. |
 | Apply the format upgrade first | The repository is below format 3. Merge the format upgrade, then choose **Check again**. The item then shows **Waiting** until ctxpipe reads the new format. |
 | This deployment cannot run the re-ingestion | The deployment has no ingest sandbox. The operator must configure one. |
 
@@ -249,19 +251,18 @@ status:
 
 | The row shows | Meaning |
 | --- | --- |
-| **The knowledge graph is loaded.** | ctxpipe read the latest commit. |
-| **The knowledge graph waits to load.** | ctxpipe did not start yet. |
-| **ctxpipe loads the knowledge graph now.** | ctxpipe reads a commit now. The previous index serves until it is done. |
-| **The knowledge graph did not load.** | ctxpipe could not read the repository. The list at the top of the pane shows the error and **Try again**. |
-
-While ctxpipe indexes a new commit, the row also shows **Indexing the newest
-commit…** and the time since it started.
+| **Loaded** | ctxpipe read the latest commit. |
+| **Waiting to load** | ctxpipe did not start yet. |
+| **Loading** | ctxpipe reads a commit now. The previous index serves until it is done. |
+| **Did not load** | ctxpipe could not read the repository. The list at the top of the pane shows the error and **Try again**. |
+| **Indexing** | ctxpipe indexes a new commit. The open row shows the time since it started. |
+| **N files skipped** | ctxpipe read the latest commit, but it could not use some files. |
 
 Before the first hydrate ends, the Workspace page shows **Preparing** and the
 name of the Workspace. If the first read fails, it shows **Could not prepare
 the Workspace** with the reason and **Try again**.
 
-When ctxpipe skips files, the row shows **ctxpipe skipped N files**, with
+When ctxpipe skips files, the open row shows **ctxpipe skipped N files**, with
 the path and the reason for each file. Chat, MCP, search, and the graph do not
 use a skipped file. Select a path to open the file in **Files**. Fix the file
 and push the fix to the default branch. See
@@ -301,7 +302,7 @@ A **Read-only** Workspace shows the reason:
 | GitHub is not connected for this organization. | An owner or admin connects GitHub on **Connectors**. Then choose **Select the repository again**. |
 | The GitHub App has no access to this repository. | Choose **Give access on GitHub**. An owner of the GitHub account adds the repository to the installation. |
 | The GitHub App cannot write to this repository. | Choose **Give access on GitHub**. An owner of the GitHub account approves the permission **Contents: Read and write**. |
-| The Workspace needs a newer ctxpipe version. | The repository format is newer than this ctxpipe version. Upgrade ctxpipe. See [Repository format](#repository-format). |
+| The Workspace needs a newer ctxpipe version. | The repository format is newer than this ctxpipe version. Choose **Open the upgrade guide**. The operator of ctxpipe installs a newer version. See [Repository format](#repository-format). |
 | The file `.ctxpipe/workspace.yaml` is not valid. | Choose **Open the file on GitHub**, and repair the file. |
 
 After you fix the cause, the page updates by itself. You do not have to reload

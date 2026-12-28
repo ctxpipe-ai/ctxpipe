@@ -19,11 +19,7 @@ import {
   workspaceIngestionOptions,
 } from "../ingestion"
 import type { WorkspaceDetail } from "../types"
-import {
-  SettingsCard,
-  type SettingsRow,
-  type SettingsState,
-} from "./SettingsCard"
+import { SettingsRow, type SettingsState } from "./SettingsRows"
 
 /**
  * The ingestion work of the Workspace now: the runs of each source, and the
@@ -80,11 +76,11 @@ function useSourcesState(
     }
   if (pendingChanges.length)
     return { label: "Waiting for merge", tone: "attention" }
-  // No step of the user fixes a failed index, so it is not in the list.
+  // No step of the user fixes a failed index, so it asks for no attention.
   const failed = repositories.filter(
     (row) => row.linked?.indexingStatus === "failed",
   ).length
-  if (failed) return { label: `${failed} not indexed`, tone: "attention" }
+  if (failed) return { label: `${failed} not indexed`, tone: "neutral" }
   if (working) return { label: "Working now", tone: "working" }
   return repositories.length + others.length
     ? { label: "Connected", tone: "ok" }
@@ -120,7 +116,6 @@ export function SourcesCard(props: {
   orgSlug: string
   workspace: WorkspaceDetail
   activity: ReturnType<typeof useWorkspaceActivity>
-  row: SettingsRow
 }) {
   const { orgSlug, workspace, activity } = props
   const state = useSourcesState(orgSlug, workspace, activity.sources.length > 0)
@@ -150,11 +145,10 @@ export function SourcesCard(props: {
         : null,
   }
   return (
-    <SettingsCard
+    <SettingsRow
       part="sources"
       description="The repositories and the tools that ctxpipe reads."
       state={state}
-      row={props.row}
     >
       {activity.status === "loading" ? (
         <p
@@ -197,6 +191,6 @@ export function SourcesCard(props: {
           You can leave this page. The work continues.
         </p>
       ) : null}
-    </SettingsCard>
+    </SettingsRow>
   )
 }

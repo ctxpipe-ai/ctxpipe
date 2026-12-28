@@ -28,7 +28,7 @@ import {
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
 import preview from "../../../.storybook/preview"
 import type { WorkspaceUpgradeItem } from "./queries"
-import { WorkspaceUpgrades } from "./WorkspaceUpgrades"
+import { OpenUpgradesRow } from "./upgradesRowStory"
 
 /**
  * The card has no upgrade row, and its header says "Up to date" (CTX-980).
@@ -77,7 +77,7 @@ const realDateNow = Date.now
 
 const meta = preview.meta({
   title: "Components/Workspaces/Upgrades",
-  component: WorkspaceUpgrades,
+  component: OpenUpgradesRow,
   decorators: [
     (Story) => (
       <div className="max-w-2xl bg-zinc-950 p-6">
@@ -123,7 +123,6 @@ const meta = preview.meta({
   args: {
     orgSlug: "acme",
     workspaceSlug: "docs",
-    row: { isOpen: true, onOpenChange: fn() },
   },
 })
 
@@ -1328,6 +1327,8 @@ export const ReingestSandboxUnavailable = meta.story({
     await waitFor(() =>
       expect(canvas.getByText(/no ingest sandbox/)).toBeVisible(),
     )
+    // Only the operator can help, so the row does not say that it needs you.
+    expect(canvas.getByRole("button", { name: /Blocked$/ })).toBeVisible()
   },
   beforeEach: ({ msw }) => {
     msw.use(blockedReingest("sandbox_unavailable"))
@@ -1653,10 +1654,9 @@ export const CheckingEndsAfterAMinute = meta.story({
 })
 
 /**
- * Upgrades section of a Workspace: the format file is not valid, so the card
- * needs a person and names the fix, also with no upgrade item. The amber edge
- * of the card marks that it needs a person, and the automatic upgrades line
- * offers no button.
+ * Upgrades row of a Workspace whose format file is not valid. The row says
+ * "Format not supported" and names the fix, also with no upgrade item. The
+ * automatic upgrades line offers no button.
  */
 export const InvalidFormatFile = meta.story({
   beforeEach: ({ msw }) => {
@@ -1855,8 +1855,8 @@ export const MemberSeesAutomaticUpgrades = meta.story({
 export const SkeletonMatchesLoaded = meta.story({
   render: (args) => (
     <SkeletonMatchFrame
-      skeleton={<WorkspaceUpgrades {...args} workspaceSlug="loading" />}
-      loaded={<WorkspaceUpgrades {...args} />}
+      skeleton={<OpenUpgradesRow {...args} workspaceSlug="loading" />}
+      loaded={<OpenUpgradesRow {...args} />}
     />
   ),
   play: async ({ canvasElement }) => {

@@ -53,6 +53,7 @@ import {
   SourceChangeError,
   sourceAddPath,
 } from "./edit.js"
+import { missingRepositories } from "./github-access.js"
 import {
   FILE_ERROR_SOURCE_KEY,
   sourceNamesWorkspaceRepository,
@@ -298,6 +299,10 @@ export async function listWorkspaceSources(
         scopeSummary: scopeSummary(row),
         status: row.status,
         statusDetail: row.statusDetail,
+        missingRepositories:
+          (row.status === "out_of_access" &&
+            missingRepositories(row.statusDetail)) ||
+          undefined,
         ...(bodies.has(row.sourceKey)
           ? { description: bodies.get(row.sourceKey) }
           : {}),

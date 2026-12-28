@@ -8,13 +8,12 @@ import { TextField } from "@/components/ui/TextField"
 
 import { updateWorkspace, workspaceKeys } from "../queries"
 import type { WorkspaceDetail } from "../types"
-import { SettingsCard, type SettingsRow } from "./SettingsCard"
+import { SettingsRow } from "./SettingsRows"
 
 /** The name and the URL name of the Workspace, with one Save. */
 export function GeneralCard(props: {
   orgSlug: string
   workspace: WorkspaceDetail
-  row: SettingsRow
 }) {
   const { orgSlug, workspace } = props
   const navigate = useNavigate()
@@ -50,11 +49,10 @@ export function GeneralCard(props: {
   })
 
   return (
-    <SettingsCard
+    <SettingsRow
       part="general"
       description="The name, and the URL name in the web address."
       state={dirty ? { label: "Not saved", tone: "attention" } : null}
-      row={props.row}
       footer={
         <>
           {dirty ? (
@@ -102,6 +100,6 @@ export function GeneralCard(props: {
           description="Used in this Workspace's web address. If you change it, old links stop working."
         />
       </form>
-    </SettingsCard>
+    </SettingsRow>
   )
 }

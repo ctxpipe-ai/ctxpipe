@@ -7,6 +7,7 @@ import { HttpResponse, http } from "msw"
 import { BackendPostgres } from "openworkflow/postgres"
 import { beforeAll, expect, it } from "vitest"
 
+import { withOrgIdContext } from "../../auth/withAuth.js"
 import { withOrgDbContext } from "../../db/client.js"
 import {
   repositories,
@@ -14,10 +15,12 @@ import {
 } from "../../db/schema/repositories.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { listLinkedRepositoryPins } from "../../models/workspace-source-state.js"
+import { getWorkspaceById } from "../../models/workspaces.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { workspaceTipCheck } from "../../openworkflow/workflows/workspace-tip-check.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
+import { listWorkspaceSources } from "./service.js"
 
 beforeAll(() => {
   if (!process.env.DATABASE_URL)
@@ -58,6 +61,10 @@ it(
                   { status: 422 },
                 )
               },
+            ),
+            http.get(
+              "https://api.github.com/repos/fixture/hydration-contract/pulls",
+              () => HttpResponse.json([]),
             ),
           )
           // Both linked repositories resolve locally, never on github.com.
@@ -146,8 +153,21 @@ it(
             connectionId: f.connectionId,
             status: "out_of_access",
           })
-          expect(source?.statusDetail).toContain("fixture/hidden-service")
-          expect(source?.statusDetail).not.toContain("fixture/visible-service")
+          // The list names only the repositories that the user must add.
+          const list = await withOrgIdContext(f.org, async () => {
+            const workspace = await getWorkspaceById(f.workspaceId)
+            if (!workspace) throw new Error("Missing fixture Workspace")
+            return listWorkspaceSources(workspace)
+          })
+          expect(
+            list.items.map(({ path, missingRepositories }) => [
+              path,
+              missingRepositories,
+            ]),
+          ).toEqual([
+            ["elsewhere", undefined],
+            ["product-repos", ["fixture/hidden-service"]],
+          ])
 
           const linked = await withOrgDbContext(f.org.id, (db) =>
             listLinkedRepositoryPins(db, { workspaceId: f.workspaceId }),

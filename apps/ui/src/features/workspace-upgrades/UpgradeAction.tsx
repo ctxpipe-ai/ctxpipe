@@ -21,7 +21,6 @@ import {
   upgradeCanStart,
   upgradeStartsAgain,
 } from "./upgrade-copy"
-import { upgradeFailureAllowsStartAgain } from "./upgrade-failure"
 import { upgradeCheckResult } from "./upgrade-progress"
 import { useStartWorkspaceUpgrade } from "./use-start-upgrade"
 
@@ -35,11 +34,9 @@ export function UpgradeAction(props: {
   orgSlug: string
   workspaceSlug: string
   item: WorkspaceUpgradeItem
-  /** The format that ctxpipe read last. */
-  formatVersion: number | null
   variant: "primary" | "secondary"
 }) {
-  const { orgSlug, workspaceSlug, item, formatVersion, variant } = props
+  const { orgSlug, workspaceSlug, item, variant } = props
   const isAdmin = useIsOrgAdmin(orgSlug)
   const queryClient = useQueryClient()
   const start = useStartWorkspaceUpgrade(orgSlug, workspaceSlug, item)
@@ -79,13 +76,12 @@ export function UpgradeAction(props: {
         )
         return
       }
-      const found = queryClient
-        .getQueryData<WorkspaceUpgrades>(
-          workspaceUpgradeKeys.list(orgSlug, workspaceSlug),
-        )
-        ?.items.find(({ key }) => key === item.key)
+      const checked = queryClient.getQueryData<WorkspaceUpgrades>(
+        workspaceUpgradeKeys.list(orgSlug, workspaceSlug),
+      )
+      const found = checked?.items.find(({ key }) => key === item.key)
       toast.success(
-        (found && upgradeCheckResult(found, formatVersion)) ??
+        (found && upgradeCheckResult(found, checked?.formatVersion ?? null)) ??
           "ctxpipe checked the Workspace. The upgrade is not pending any more.",
       )
     },
@@ -99,11 +95,11 @@ export function UpgradeAction(props: {
 
   const cancels = upgradeCanCancel(item)
   const checks = upgradeCanCheck(item)
-  const starts = upgradeCanStart(item) && upgradeFailureAllowsStartAgain(item)
+  const starts = upgradeCanStart(item)
   // The role loads: no action shows.
   if (isAdmin === null) return null
   if (!isAdmin)
-    return upgradeCanStart(item) || (checks && item.status === "blocked") ? (
+    return starts || (checks && item.status === "blocked") ? (
       <p className="type-meta text-muted-foreground">{MEMBER_ASK_ADMIN}</p>
     ) : null
   if (cancels)

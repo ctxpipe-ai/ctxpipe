@@ -101,8 +101,21 @@ export function scopeRepositories(source: WorkspaceSource): string[] {
   return scopeItems(source).map(itemName)
 }
 
-function sameName(a: string, b: string): boolean {
+/** GitHub names have no case. */
+export function sameRepository(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase()
+}
+
+/** The GitHub source that has a repository in its scope. */
+export function sourceOfRepository(
+  sources: readonly WorkspaceSource[],
+  name: string,
+): WorkspaceSource | null {
+  return (
+    sources.find((source) =>
+      scopeRepositories(source).some((item) => sameRepository(item, name)),
+    ) ?? null
+  )
 }
 
 type StatusTag = {
@@ -219,12 +232,6 @@ export function repositoryRows(
   linked: WorkspaceLinkedRepository[],
   sources: WorkspaceSource[],
 ): RepositoryRow[] {
-  const sourceOf = (name: string | null) =>
-    name == null
-      ? null
-      : (sources.find((source) =>
-          scopeRepositories(source).some((item) => sameName(item, name)),
-        ) ?? null)
   const rows: RepositoryRow[] = linked.map((item) => {
     const name = githubRepoFullNameFromGitUrl(item.gitUrl)
     return {
@@ -232,12 +239,12 @@ export function repositoryRows(
       title: name ?? item.gitUrl,
       gitUrl: item.gitUrl,
       linked: item,
-      source: sourceOf(name),
+      source: name === null ? null : sourceOfRepository(sources, name),
     }
   })
   for (const source of sources) {
     for (const name of scopeRepositories(source)) {
-      if (rows.some((row) => sameName(row.title, name))) continue
+      if (rows.some((row) => sameRepository(row.title, name))) continue
       rows.push({
         key: `${source.path}:${name}`,
         title: name,

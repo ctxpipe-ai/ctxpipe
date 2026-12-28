@@ -14,6 +14,20 @@ function githubUrl(repositoryName: string): string {
   return normalizeWorkspaceRepositoryUrl(`https://github.com/${repositoryName}`)
 }
 
+const MISSING_START = "ctxpipe has no access to these repositories: "
+const MISSING_END =
+  ". Add them to the GitHub App installation of this connection."
+
+/**
+ * The repositories that the stored detail of the access check names, or null
+ * when another check wrote the detail.
+ */
+export function missingRepositories(detail: string | null): string[] | null {
+  return detail?.startsWith(MISSING_START) && detail.endsWith(MISSING_END)
+    ? detail.slice(MISSING_START.length, -MISSING_END.length).split(", ")
+    : null
+}
+
 /**
  * The access check of a GitHub source (ADR-050). GitHub mirrors no files:
  * hydrate links the repositories of each GitHub source, and the tip check
@@ -48,7 +62,7 @@ export async function checkGithubSourceAccess(input: {
       })
   }
   return missing.length
-    ? `ctxpipe has no access to these repositories: ${missing.join(", ")}. Add them to the GitHub App installation of this connection.`
+    ? `${MISSING_START}${missing.join(", ")}${MISSING_END}`
     : null
 }
 

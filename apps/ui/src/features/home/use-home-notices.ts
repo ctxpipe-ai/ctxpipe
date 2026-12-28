@@ -6,6 +6,7 @@ import {
 } from "@/features/workspace-upgrades/queries"
 import { upgradeCanStart } from "@/features/workspace-upgrades/upgrade-copy"
 import { workspaceDetailOptions } from "@/features/workspaces/queries"
+import { skippedFileInGit } from "@/features/workspaces/skipped-files"
 import type {
   Workspace,
   WorkspaceSkippedFile,
@@ -35,7 +36,9 @@ export function useHomeNotices(orgSlug: string, workspaces: Workspace[]) {
   const [preferences, updatePreferences] = useUserPreferences()
   const problems: HomeNotice[] = workspaces.flatMap((workspace, index) => {
     const skippedFiles = details[index]?.data?.skippedFiles ?? []
-    if (skippedFiles.length === 0) return []
+    // No step of the user fixes a file that is not in Git, so that file alone
+    // makes no notice, as in Workspace settings.
+    if (!skippedFiles.some(skippedFileInGit)) return []
     return [
       {
         kind: "problem",
