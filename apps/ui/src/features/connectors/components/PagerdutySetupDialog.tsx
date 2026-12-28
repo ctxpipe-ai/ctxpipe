@@ -1,7 +1,7 @@
 "use client"
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
@@ -9,11 +9,8 @@ import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
-import {
-  consumePagerdutySetupPopupResult,
-  PAGERDUTY_SETUP_RESULT_KEY,
-} from "@/lib/popup"
 
+import { useOAuthPopupResult } from "../hooks/useOAuthPopupResult"
 import {
   getPagerdutySetupCurrentIndex,
   getPagerdutySetupSteps,
@@ -55,65 +52,21 @@ export function PagerdutySetupDialog({
   const workspacesDone = pullRequests.length > 0
   if (!isOpen && workspacesDone) setPullRequests([])
 
-  useEffect(() => {
-    if (!isOpen) return
-    const acceptResult = (value: unknown) => {
-      if (!value || typeof value !== "object") return
-      const data = value as Record<string, unknown>
-      if (
-        data.type === "pagerduty-oauth-error" &&
-        data.orgSlug === orgSlug &&
-        typeof data.error === "string"
-      ) {
-        toast.error(data.error)
-        return
-      }
-      if (
-        data.type !== "pagerduty-oauth-complete" ||
-        data.orgSlug !== orgSlug ||
-        typeof data.connectionId !== "string"
-      ) {
-        return
-      }
-      onConnectionIdChange(data.connectionId)
+  useOAuthPopupResult({
+    provider: "pagerduty",
+    orgSlug,
+    isEnabled: isOpen,
+    onConnected: (nextConnectionId) => {
+      onConnectionIdChange(nextConnectionId)
       void queryClient.invalidateQueries({
         queryKey: pagerdutyConnectorKeys.allStatusForOrg(orgSlug),
       })
       void queryClient.invalidateQueries({
         queryKey: orgConnectionsKeys.list(orgSlug),
       })
-    }
-    const handleMessage = (event: MessageEvent<unknown>) => {
-      if (event.origin !== window.location.origin) return
-      acceptResult(event.data)
-    }
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key !== PAGERDUTY_SETUP_RESULT_KEY || !event.newValue) return
-      try {
-        acceptResult(JSON.parse(event.newValue) as unknown)
-      } catch {
-        // The signed OAuth callback is the only writer; ignore malformed values.
-      } finally {
-        consumePagerdutySetupPopupResult()
-      }
-    }
-    const storedResult = window.localStorage.getItem(PAGERDUTY_SETUP_RESULT_KEY)
-    if (storedResult) {
-      try {
-        acceptResult(JSON.parse(storedResult) as unknown)
-      } catch {
-        // The signed OAuth callback is the only writer; ignore malformed values.
-      } finally {
-        consumePagerdutySetupPopupResult()
-      }
-    }
-    window.addEventListener("message", handleMessage)
-    window.addEventListener("storage", handleStorage)
-    return () => {
-      window.removeEventListener("message", handleMessage)
-      window.removeEventListener("storage", handleStorage)
-    }
-  }, [isOpen, onConnectionIdChange, orgSlug, queryClient])
+    },
+    onError: (error) => toast.error(error),
+  })
 
   const statusQuery = useQuery({
     queryKey: pagerdutyConnectorKeys.status(orgSlug, connectionId),

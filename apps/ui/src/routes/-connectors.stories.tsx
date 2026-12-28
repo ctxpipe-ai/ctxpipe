@@ -12,6 +12,7 @@ import {
   buildkiteStatusHandler,
   buildkiteStoryStatus,
 } from "@/mocks/buildkite-handlers"
+import { googleDriveSetupHandler } from "@/mocks/google-drive-handlers"
 import { githubAppInstalledHandlers, signedInHandlers } from "@/mocks/handlers"
 import { linearOauthAppHandler } from "@/mocks/linear-handlers"
 import { plainStatusHandler, plainStoryStatus } from "@/mocks/plain-handlers"
@@ -908,6 +909,65 @@ export const PlainFromCatalog = meta.story({
       ).toBeVisible(),
     )
     await expect(body.getByLabelText("API key")).toHaveValue("")
+  },
+})
+
+/**
+ * Connectors page of a self-hosted ctxpipe without a Google Cloud project: the
+ * admin chose Google Drive in the catalog, and the setup says that the operator
+ * must add the settings first.
+ */
+export const GoogleDriveNotConfigured = meta.story({
+  render: pageRender,
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.get(
+        ({ request }) =>
+          new URL(request.url).pathname === `/${orgSlug}/api/v1/connectors`,
+        () =>
+          HttpResponse.json({
+            items: [
+              {
+                id: "conn_drive_1",
+                type: "google-drive",
+                displayName: "Robin Lee",
+                status: "connected",
+                createdAt: "2025-01-01T00:00:00.000Z",
+                updatedAt: "2025-01-02T00:00:00.000Z",
+              },
+            ],
+          }),
+      ),
+      googleDriveSetupHandler(false),
+      // The org shell lists the Workspaces.
+      workspaceListHandler([]),
+    )
+  },
+  parameters: {
+    storyRoute: connectorsRoute,
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body)
+    // The saved connection keeps its card, so the admin can remove it.
+    await body.findByRole("button", { name: "Google Drive connector actions" })
+    await userEvent.click(body.getByRole("button", { name: "Add connection" }))
+    await userEvent.click(
+      await body.findByRole("button", {
+        name: "Add another Google Drive connection",
+      }),
+    )
+    await body.findByText(
+      "Google Drive is not set up on this ctxpipe deployment",
+    )
+    await animationsEnded(canvasElement.ownerDocument)
+    await waitFor(() =>
+      expect(
+        body.getByRole("link", { name: /how to set up Google Drive/ }),
+      ).toBeVisible(),
+    )
+    await expect(
+      body.queryByRole("button", { name: "Connect Google Drive" }),
+    ).toBeNull()
   },
 })
 

@@ -15,6 +15,10 @@ import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
 import {
+  googleDriveConnectorRoutes,
+  googleDriveOauthCallbackRoutes,
+} from "./connectors-google-drive.js"
+import {
   linearConnectorRoutes,
   linearOauthCallbackRoutes,
 } from "./connectors-linear.js"
@@ -108,6 +112,10 @@ const buildkiteConnectorScoped = buildkiteConnectorScopedGate.route(
   buildkiteConnectorRoutes,
 )
 
+const googleDriveConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", googleDriveConnectorRoutes)
+
 const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
@@ -125,36 +133,45 @@ function createOrgScopedV1<BasePath extends string>(
 ) {
   // Incremental `.route()` after `basePath` is what `hc` can infer.
   // https://hono.dev/docs/guides/rpc#using-rpc-with-larger-applications
-  return app
-    .use("*", withCookieAuth)
-    .use("*", withBearerAuth)
-    .use("*", requireAuth)
-    .use("*", withNetworkOrgContext)
-    .route("/repositories", repositoryRoutes)
-    .route("/workspaces", workspaceRoutes)
-    .route("/workspace-upgrades", orgPendingUpgradeRoutes)
-    .route("/workspace-ingestion", orgWorkspaceIngestionRoutes)
-    .route("/activity", orgActivityRoutes)
-    .route("/conversations", conversationRoutes)
-    .route("/github/installation", githubInstallationReadRoutes)
-    .route("/github/installation", githubInstallationAdminScoped)
-    .route("/connectors/atlassian", atlassianConnectorScoped)
-    .route("/connectors/linear", linearConnectorScoped)
-    .route("/connectors/notion", notionOauthAppReadRoutes)
-    .route("/connectors/notion", notionConnectorScoped)
-    .route("/connectors/pagerduty", pagerdutyConnectorScoped)
-    .route("/connectors/buildkite", buildkiteConnectorScoped)
-    .route("/connectors/plain", plainConnectorScoped)
-    .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
-    .route("/connectors/slack", slackConnectorScoped)
-    .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
-    .route("/org/atlassian-oauth", orgAtlassianOauthAdminRoutes)
-    .route("/capabilities", orgCapabilitiesRoutes)
-    .route("/connectors", connectorsListRoutes)
-    .route("/connectors", connectionUsageRoutes)
-    .route("/connectors", connectionSyncScoped)
-    .route("/onboarding", orgOnboardingRoutes)
-    .route("/openai", openaiRoutes)
+  return (
+    app
+      // The admin check reads the session cookie, and the routes compare the
+      // owner of a connection with the user. A bearer token sets another user.
+      .use(
+        "/connectors/google-drive/*",
+        browserSessionOnly("Sign in to manage Google Drive"),
+      )
+      .use("*", withCookieAuth)
+      .use("*", withBearerAuth)
+      .use("*", requireAuth)
+      .use("*", withNetworkOrgContext)
+      .route("/repositories", repositoryRoutes)
+      .route("/workspaces", workspaceRoutes)
+      .route("/workspace-upgrades", orgPendingUpgradeRoutes)
+      .route("/workspace-ingestion", orgWorkspaceIngestionRoutes)
+      .route("/activity", orgActivityRoutes)
+      .route("/conversations", conversationRoutes)
+      .route("/github/installation", githubInstallationReadRoutes)
+      .route("/github/installation", githubInstallationAdminScoped)
+      .route("/connectors/atlassian", atlassianConnectorScoped)
+      .route("/connectors/linear", linearConnectorScoped)
+      .route("/connectors/notion", notionOauthAppReadRoutes)
+      .route("/connectors/notion", notionConnectorScoped)
+      .route("/connectors/pagerduty", pagerdutyConnectorScoped)
+      .route("/connectors/buildkite", buildkiteConnectorScoped)
+      .route("/connectors/plain", plainConnectorScoped)
+      .route("/connectors/google-drive", googleDriveConnectorScoped)
+      .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
+      .route("/connectors/slack", slackConnectorScoped)
+      .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
+      .route("/org/atlassian-oauth", orgAtlassianOauthAdminRoutes)
+      .route("/capabilities", orgCapabilitiesRoutes)
+      .route("/connectors", connectorsListRoutes)
+      .route("/connectors", connectionUsageRoutes)
+      .route("/connectors", connectionSyncScoped)
+      .route("/onboarding", orgOnboardingRoutes)
+      .route("/openai", openaiRoutes)
+  )
 }
 
 /** UI `hc` surface: `client[":orgSlug"].api.v1.…` */
@@ -190,6 +207,10 @@ function createUserScopedV1() {
         "/onboarding/user",
         browserSessionOnly("Sign in to read your onboarding state"),
       )
+      .use(
+        "/integrations/google-drive/*",
+        browserSessionOnly("Sign in to connect Google Drive"),
+      )
       .use("*", withCookieAuth)
       .use("*", withBearerAuth)
       .use("*", requireAuth)
@@ -197,6 +218,7 @@ function createUserScopedV1() {
       .route("/connectors/slack", slackOAuthCallbackRoutes)
       .route("/integrations/linear", linearOauthCallbackRoutes)
       .route("/integrations/pagerduty", pagerdutyOauthCallbackRoutes)
+      .route("/integrations/google-drive", googleDriveOauthCallbackRoutes)
       .route("/me/github/installations", meGithubInstallationsRoutes)
       .route("/me/connected-apps", meConnectedAppsRoutes)
       .route("/me/api-keys", meApiKeysRoutes)

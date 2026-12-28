@@ -18,6 +18,8 @@ import {
   ConnectorSetupDialog,
   ConnectorsEmptyState,
   GithubConnectionCard,
+  GoogleDriveConnectionCard,
+  GoogleDriveSetupDialog,
   LinearConnectionCard,
   LinearSetupWizard,
   NotionConnectionCard,
@@ -199,6 +201,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const pagerduty = setupOf("pagerduty")
   const buildkite = setupOf("buildkite")
   const plain = setupOf("plain")
+  const googleDrive = setupOf("google-drive")
 
   // The catalog Fix marks a card for a moment.
   useEffect(() => {
@@ -411,6 +414,19 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 />
               )
             }
+            if (row.type === "google-drive") {
+              return (
+                <GoogleDriveConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connection={row}
+                  marked={marked}
+                  onOpenSetup={() =>
+                    openSetup({ type: "google-drive", connectionId: row.id })
+                  }
+                />
+              )
+            }
             return (
               <GithubConnectionCard
                 key={row.id}
@@ -585,6 +601,17 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         connectionId={plain?.connectionId}
         reconnect={Boolean(plain?.reconnect)}
         isOpen={plain?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+
+      <GoogleDriveSetupDialog
+        key={googleDrive?.connectionId ?? "google-drive-setup"}
+        orgSlug={orgSlug}
+        connectionId={googleDrive?.connectionId}
+        isOpen={googleDrive?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()

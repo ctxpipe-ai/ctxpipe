@@ -6,6 +6,8 @@ export { ConnectorSetupDialog } from "./components/ConnectorSetupDialog"
 export { ConnectorsEmptyState } from "./components/ConnectorsEmptyState"
 
 export { GithubConnectionCard } from "./components/GithubConnectionCard"
+export { GoogleDriveConnectionCard } from "./components/GoogleDriveConnectionCard"
+export { GoogleDriveSetupDialog } from "./components/GoogleDriveSetupDialog"
 export { LinearConnectionCard } from "./components/LinearConnectionCard"
 export { LinearSetupWizard } from "./components/linear-setup/LinearSetupWizard"
 export { NotionConnectionCard } from "./components/NotionConnectionCard"

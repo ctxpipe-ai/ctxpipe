@@ -36,6 +36,10 @@ import {
   linearConnectionToShape,
   linearShapeToConfig,
 } from "./connection-rows.js"
+import {
+  type ConnectionTokens,
+  refreshConnectionTokens,
+} from "./connection-token-refresh.js"
 import { reconcileConnectorContentSync } from "./connector-content-sync.js"
 import {
   type CapturedConnectorBinding,
@@ -582,154 +586,31 @@ export async function upsertLinearConnectionFromOAuth(input: {
   return linearConnectionToShape(row, input.env)
 }
 
-export async function refreshLinearConnectionTokensWithLock(input: {
+export function refreshLinearConnectionTokensWithLock(input: {
   orgId: string
   connectionId: string
   env: Env
   expectedRefreshToken: string
   expectedAccessToken: string
-  refresh: (refreshToken: string) => Promise<{
-    accessToken: string
-    refreshToken: string | null
-    accessTokenExpiresAt: string | null
-  }>
-}): Promise<{
-  accessToken: string
-  refreshToken: string | null
-  accessTokenExpiresAt: string | null
-}> {
-  assertNotInOrgDbContext()
-  const snapshot = await withOrgDbContext(input.orgId, async (tx) => {
-    const [row] = await tx
-      .select()
-      .from(connections)
-      .where(
-        and(
-          eq(connections.id, input.connectionId),
-          eq(connections.orgId, input.orgId),
-          eq(connections.type, CONNECTION_TYPE_LINEAR),
-        ),
-      )
-      .limit(1)
-    if (!row) throw new Error("Linear connection not found")
-    return linearConnectionToShape(row, input.env)
+  refresh: (refreshToken: string) => Promise<ConnectionTokens>
+}): Promise<ConnectionTokens> {
+  return refreshConnectionTokens({
+    type: CONNECTION_TYPE_LINEAR,
+    label: "Linear",
+    orgId: input.orgId,
+    connectionId: input.connectionId,
+    expected: {
+      accessToken: input.expectedAccessToken,
+      refreshToken: input.expectedRefreshToken,
+    },
+    readTokens: (row) => linearConnectionToShape(row, input.env),
+    withTokens: (row, tokens) =>
+      linearShapeToConfig(
+        { ...linearConnectionToShape(row, input.env), ...tokens },
+        input.env,
+      ),
+    refresh: input.refresh,
   })
-  if (
-    snapshot.accessToken !== input.expectedAccessToken ||
-    snapshot.refreshToken !== input.expectedRefreshToken
-  ) {
-    if (!snapshot.accessToken) {
-      throw new Error("Linear connection is missing OAuth credentials")
-    }
-    return {
-      accessToken: snapshot.accessToken,
-      refreshToken: snapshot.refreshToken,
-      accessTokenExpiresAt: snapshot.accessTokenExpiresAt,
-    }
-  }
-  if (!snapshot.refreshToken) {
-    throw new Error("Linear connection has no refresh token")
-  }
-  const usedRefreshToken = snapshot.refreshToken
-  let refreshed: Awaited<ReturnType<typeof input.refresh>>
-  try {
-    refreshed = await input.refresh(usedRefreshToken)
-  } catch (error) {
-    // Linear rotates refresh tokens. When a concurrent caller used the same
-    // refresh token first, our call fails; return the tokens it stored.
-    const stored = await withOrgDbContext(input.orgId, async (tx) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${input.connectionId}, 0))`,
-      )
-      const [row] = await tx
-        .select()
-        .from(connections)
-        .where(
-          and(
-            eq(connections.id, input.connectionId),
-            eq(connections.orgId, input.orgId),
-            eq(connections.type, CONNECTION_TYPE_LINEAR),
-          ),
-        )
-        .limit(1)
-      return row ? linearConnectionToShape(row, input.env) : null
-    })
-    if (!stored?.accessToken || stored.refreshToken === usedRefreshToken) {
-      throw error
-    }
-    return {
-      accessToken: stored.accessToken,
-      refreshToken: stored.refreshToken,
-      accessTokenExpiresAt: stored.accessTokenExpiresAt,
-    }
-  }
-  const result = await withOrgDbContext(input.orgId, async (tx) => {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${input.connectionId}, 0))`,
-    )
-    const [row] = await tx
-      .select()
-      .from(connections)
-      .where(
-        and(
-          eq(connections.id, input.connectionId),
-          eq(connections.orgId, input.orgId),
-          eq(connections.type, CONNECTION_TYPE_LINEAR),
-        ),
-      )
-      .limit(1)
-    if (!row) throw new Error("Linear connection not found")
-    const current = linearConnectionToShape(row, input.env)
-    if (!current.accessToken) {
-      throw new Error("Linear connection is missing OAuth credentials")
-    }
-    if (
-      current.accessToken !== input.expectedAccessToken ||
-      current.refreshToken !== input.expectedRefreshToken
-    ) {
-      return {
-        kind: "current" as const,
-        tokens: {
-          accessToken: current.accessToken,
-          refreshToken: current.refreshToken,
-          accessTokenExpiresAt: current.accessTokenExpiresAt,
-        },
-      }
-    }
-    const config = linearShapeToConfig(
-      {
-        ...current,
-        accessToken: refreshed.accessToken,
-        refreshToken: refreshed.refreshToken,
-        accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
-      },
-      input.env,
-    )
-    const [updated] = await tx
-      .update(connections)
-      .set({ config, updatedAt: new Date() })
-      .where(
-        and(
-          eq(connections.id, input.connectionId),
-          eq(connections.orgId, input.orgId),
-          eq(connections.type, CONNECTION_TYPE_LINEAR),
-        ),
-      )
-      .returning({ id: connections.id })
-    if (!updated) {
-      throw new Error("Linear connection was removed during token refresh")
-    }
-    return {
-      kind: "refreshed" as const,
-      tokens: refreshed,
-      row: { ...row, config },
-    }
-  })
-  if (result.kind === "refreshed") {
-    await upsertConnectionDirectory(result.row)
-    return result.tokens
-  }
-  return result.tokens
 }
 
 /** Webhook bind row: no user-token decrypt. */

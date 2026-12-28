@@ -23,7 +23,6 @@ import { Route as DotauthResetPasswordRouteImport } from './routes/[.]auth.reset
 import { Route as DotauthSelectOrganizationRouteImport } from './routes/[.]auth.select-organization'
 import { Route as DotauthSignInRouteImport } from './routes/[.]auth.sign-in'
 import { Route as DotgithubSetupRouteImport } from './routes/[.]github.setup'
-import { Route as DotnotionSetupRouteImport } from './routes/[.]notion.setup'
 import { Route as DotslackSetupRouteImport } from './routes/[.]slack.setup'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as OrgSlugChatSplatRouteImport } from './routes/$orgSlug.chat.$'
@@ -108,11 +107,6 @@ const DotauthSignInRoute = DotauthSignInRouteImport.update({
 const DotgithubSetupRoute = DotgithubSetupRouteImport.update({
   id: '/.github/setup',
   path: '/.github/setup',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const DotnotionSetupRoute = DotnotionSetupRouteImport.update({
-  id: '/.notion/setup',
-  path: '/.notion/setup',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DotslackSetupRoute = DotslackSetupRouteImport.update({
@@ -206,7 +200,6 @@ export interface FileRoutesByFullPath {
   '/.auth/select-organization': typeof DotauthSelectOrganizationRoute
   '/.auth/sign-in': typeof DotauthSignInRoute
   '/.github/setup': typeof DotgithubSetupRoute
-  '/.notion/setup': typeof DotnotionSetupRoute
   '/.slack/setup': typeof DotslackSetupRoute
   '/invite/$token': typeof InviteTokenRoute
   '/$orgSlug/': typeof OrgSlugIndexRoute
@@ -235,7 +228,6 @@ export interface FileRoutesByTo {
   '/.auth/select-organization': typeof DotauthSelectOrganizationRoute
   '/.auth/sign-in': typeof DotauthSignInRoute
   '/.github/setup': typeof DotgithubSetupRoute
-  '/.notion/setup': typeof DotnotionSetupRoute
   '/.slack/setup': typeof DotslackSetupRoute
   '/invite/$token': typeof InviteTokenRoute
   '/$orgSlug': typeof OrgSlugIndexRoute
@@ -266,7 +258,6 @@ export interface FileRoutesById {
   '/.auth/select-organization': typeof DotauthSelectOrganizationRoute
   '/.auth/sign-in': typeof DotauthSignInRoute
   '/.github/setup': typeof DotgithubSetupRoute
-  '/.notion/setup': typeof DotnotionSetupRoute
   '/.slack/setup': typeof DotslackSetupRoute
   '/invite/$token': typeof InviteTokenRoute
   '/$orgSlug/': typeof OrgSlugIndexRoute
@@ -299,7 +290,6 @@ export interface FileRouteTypes {
     | '/.auth/select-organization'
     | '/.auth/sign-in'
     | '/.github/setup'
-    | '/.notion/setup'
     | '/.slack/setup'
     | '/invite/$token'
     | '/$orgSlug/'
@@ -328,7 +318,6 @@ export interface FileRouteTypes {
     | '/.auth/select-organization'
     | '/.auth/sign-in'
     | '/.github/setup'
-    | '/.notion/setup'
     | '/.slack/setup'
     | '/invite/$token'
     | '/$orgSlug'
@@ -358,7 +347,6 @@ export interface FileRouteTypes {
     | '/.auth/select-organization'
     | '/.auth/sign-in'
     | '/.github/setup'
-    | '/.notion/setup'
     | '/.slack/setup'
     | '/invite/$token'
     | '/$orgSlug/'
@@ -388,7 +376,6 @@ export interface RootRouteChildren {
   DotauthSelectOrganizationRoute: typeof DotauthSelectOrganizationRoute
   DotauthSignInRoute: typeof DotauthSignInRoute
   DotgithubSetupRoute: typeof DotgithubSetupRoute
-  DotnotionSetupRoute: typeof DotnotionSetupRoute
   DotslackSetupRoute: typeof DotslackSetupRoute
   InviteTokenRoute: typeof InviteTokenRoute
   DotauthOrganizationOrganizationViewRoute: typeof DotauthOrganizationOrganizationViewRoute
@@ -493,13 +480,6 @@ declare module '@tanstack/react-router' {
       path: '/.github/setup'
       fullPath: '/.github/setup'
       preLoaderRoute: typeof DotgithubSetupRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/.notion/setup': {
-      id: '/.notion/setup'
-      path: '/.notion/setup'
-      fullPath: '/.notion/setup'
-      preLoaderRoute: typeof DotnotionSetupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.slack/setup': {
@@ -674,7 +654,6 @@ const rootRouteChildren: RootRouteChildren = {
   DotauthSelectOrganizationRoute: DotauthSelectOrganizationRoute,
   DotauthSignInRoute: DotauthSignInRoute,
   DotgithubSetupRoute: DotgithubSetupRoute,
-  DotnotionSetupRoute: DotnotionSetupRoute,
   DotslackSetupRoute: DotslackSetupRoute,
   InviteTokenRoute: InviteTokenRoute,
   DotauthOrganizationOrganizationViewRoute:

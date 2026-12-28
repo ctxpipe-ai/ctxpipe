@@ -2,8 +2,11 @@
 
 Rules for Slack, Atlassian, Notion, GitHub App and OAuth installs, and for the connector docs. How to design and build a connector: the [source-connectors skill](../../../.agents/skills/source-connectors/SKILL.md).
 
-## Connector OAuth popup completion
-- **Rule:** when the backend owns an OAuth callback, return a tiny same-origin HTML relay that writes the result to `localStorage` and closes the popup; the opener should listen for the storage event and also poll for popup close before refreshing connector queries. Avoid routing popup completion through the full UI app unless the user intentionally continues setup inside that window.
+## Connector OAuth: use the shared parts
+- **Rule:** a connector with OAuth uses the modules of `src/services/connectors/oauth/` and copies none of them. `state.ts` signs the state and refuses a state of another provider. `pkce.ts` makes the PKCE pair and its HttpOnly cookie for the path of the redirect URI. `relay.ts` is the page that ends the popup.
+- **Callback:** compare the `userId` of the state with the signed-in user, and check again that this user is an admin of the organization of the state.
+- **UI:** `useOAuthPopupResult` (`apps/ui/src/features/connectors/hooks/`) listens for the result. Do not send the popup through the UI app.
+- **Token refresh:** `refreshConnectionTokens` (`src/models/connection-token-refresh.ts`) calls the provider with no open transaction, and two workers can refresh at the same time. Notion and Slack do not use all these parts yet: Notion still refreshes in a transaction, and Slack has its own state and popup page.
 
 ## Read connections.config through the Zod schema of its type, not ad hoc typeof checks
 - **Rule:** read through the Zod schema for that `type` (e.g. `forgeConnectionConfigSchema` via `tryParseForgeConnectionConfig` or `parseForgeConnectionConfig`), not ad hoc `typeof`/`trim` on `Record<string, unknown>`. Centralize defaults and normalisation (trim, empty→null) in the schema with `preprocess`/`transform` where needed

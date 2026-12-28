@@ -4,6 +4,7 @@
     "github",
     "buildkite",
     "confluence-atlassian",
+    "google-drive",
     "linear",
     "notion",
     "pagerduty",

@@ -433,6 +433,33 @@ describe("SecretsConstruct connector secrets", () => {
       })
     }
   })
+
+  it("injects the Google Drive settings into service tasks", () => {
+    const template = synthCtxPipe({
+      googleDriveClientId: cdk.SecretValue.unsafePlainText("client-id"),
+      googleDriveClientSecret: cdk.SecretValue.unsafePlainText("client-secret"),
+      googleDrivePickerApiKey: cdk.SecretValue.unsafePlainText("picker-key"),
+    })
+
+    for (const name of [
+      "GOOGLE_DRIVE_CLIENT_ID",
+      "GOOGLE_DRIVE_CLIENT_SECRET",
+      "GOOGLE_DRIVE_PICKER_API_KEY",
+    ]) {
+      template.hasResourceProperties("AWS::ECS::TaskDefinition", {
+        ContainerDefinitions: Match.arrayWith([
+          Match.objectLike({
+            Secrets: Match.arrayWith([
+              Match.objectLike({
+                Name: name,
+                ValueFrom: Match.anyValue(),
+              }),
+            ]),
+          }),
+        ]),
+      })
+    }
+  })
 })
 
 describe("the GitHub App slug of the backend", () => {

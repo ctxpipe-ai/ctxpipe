@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/Button"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 
+import { openOAuthPopup } from "../../hooks/useOAuthPopupResult"
 import { fetchLinearOAuthStart } from "../../queries/linear-connector"
 
 type LinearConnectStepProps = {
@@ -22,16 +23,12 @@ export function LinearConnectStep({
   connectionId,
 }: LinearConnectStepProps) {
   const connectMutation = useMutation({
-    mutationFn: () => fetchLinearOAuthStart(orgSlug, connectionId),
-    onSuccess: ({ authorizationUrl }) => {
-      const popup = window.open(
-        authorizationUrl,
-        "ctxpipe-linear-oauth",
-        "popup,width=640,height=760",
+    mutationFn: async () => {
+      const { authorizationUrl } = await fetchLinearOAuthStart(
+        orgSlug,
+        connectionId,
       )
-      if (!popup) {
-        toast.error("Allow pop-ups for this site, then try again.")
-      }
+      openOAuthPopup("linear", authorizationUrl)
     },
     onError: (error: Error) => toast.error(error.message),
   })

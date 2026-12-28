@@ -2,6 +2,7 @@ import type { Env } from "../../config/env.js"
 import { buildkiteSourceAdapter } from "../../services/buildkite/workspace-source-adapter.js"
 import { confluenceSourceAdapter } from "../../services/confluence/workspace-source-adapter.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
+import { googleDriveSourceAdapter } from "../../services/google-drive/workspace-source-adapter.js"
 import { linearSourceAdapter } from "../../services/linear/source-adapter.js"
 import { notionSourceAdapter } from "../../services/notion/workspace-source-adapter.js"
 import { pagerdutySourceAdapter } from "../../services/pagerduty/workspace-source-adapter.js"
@@ -144,4 +145,5 @@ export const SOURCE_ADAPTERS: Partial<Record<SourceProvider, SourceAdapter>> = {
   plain: plainSourceAdapter as SourceAdapter,
   slack: slackSourceAdapter,
   buildkite: buildkiteSourceAdapter as SourceAdapter,
+  "google-drive": googleDriveSourceAdapter as SourceAdapter,
 }

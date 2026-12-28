@@ -79,6 +79,9 @@ function taskEnvironments(
       pagerdutyClientId: secret("pagerduty-client-id"),
       pagerdutyClientSecret: secret("pagerduty-client-secret"),
       pagerdutyRedirectUri: secret("https://app.example.com/pagerduty"),
+      googleDriveClientId: secret("google-drive-client-id"),
+      googleDriveClientSecret: secret("google-drive-client-secret"),
+      googleDrivePickerApiKey: secret("google-drive-picker-api-key"),
     },
     otel: {
       endpoint: "https://otel.example.com",

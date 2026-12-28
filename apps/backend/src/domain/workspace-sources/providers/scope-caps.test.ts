@@ -7,6 +7,7 @@ import {
   CONFLUENCE_SOURCE_MAX_SPACES,
 } from "./confluence.js"
 import { GITHUB_SOURCE_MAX_REPOSITORIES } from "./github.js"
+import { GOOGLE_DRIVE_SOURCE_MAX_FILES } from "./google-drive.js"
 import {
   LINEAR_SOURCE_MAX_PROJECTS,
   LINEAR_SOURCE_MAX_TEAMS,
@@ -109,6 +110,14 @@ const lists = [
     max: GITHUB_SOURCE_MAX_REPOSITORIES,
     scope: (n: number) => ({ repositories: ids(n, (i) => `acme/repo-${i}`) }),
     message: `repositories: Select at most ${GITHUB_SOURCE_MAX_REPOSITORIES} repositories`,
+  },
+  {
+    provider: "google-drive",
+    max: GOOGLE_DRIVE_SOURCE_MAX_FILES,
+    scope: (n: number) => ({
+      files: ids(n, (i) => `1AbcDEFghi${i}`).map((id) => ({ id, title: id })),
+    }),
+    message: `files: Select at most ${GOOGLE_DRIVE_SOURCE_MAX_FILES} Google Drive files`,
   },
 ]
 

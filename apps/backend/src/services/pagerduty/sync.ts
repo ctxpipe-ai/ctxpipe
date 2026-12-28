@@ -9,7 +9,6 @@ import type {
   PagerdutyConnection,
 } from "../../models/pagerduty-connector.js"
 import {
-  getPagerdutyConnectionByConnectionId,
   recordPagerdutyOAuthRevocation,
   refreshPagerdutyConnectionTokensWithLock,
 } from "../../models/pagerduty-connector.js"
@@ -58,42 +57,6 @@ type PagerdutySyncResult = {
   errors: Array<{ externalId: string; message: string }>
 }
 
-function createPagerdutyTokenRefreshHandler(input: {
-  orgId: string
-  connectionId: string
-  env: Env
-}) {
-  return (expectedRefreshToken: string, expectedAccessToken: string) =>
-    withOrgDbContext(input.orgId, () =>
-      refreshPagerdutyConnectionTokensWithLock({
-        ...input,
-        expectedRefreshToken,
-        expectedAccessToken,
-        refresh: async (refreshToken) => {
-          const connection = await getPagerdutyConnectionByConnectionId(
-            input.orgId,
-            input.connectionId,
-            input.env,
-          )
-          const creds = resolvePagerdutyOAuthAppCreds(connection, input.env)
-          if (!creds) {
-            throw new Error("PagerDuty OAuth is not configured")
-          }
-          const refreshed = await refreshPagerdutyOAuthToken({
-            env: input.env,
-            creds,
-            refreshToken,
-          })
-          return {
-            accessToken: refreshed.accessToken,
-            refreshToken: refreshed.refreshToken,
-            accessTokenExpiresAt: refreshed.accessTokenExpiresAt,
-          }
-        },
-      }),
-    )
-}
-
 export async function resolveFreshAccessToken(input: {
   orgId: string
   env: Env
@@ -114,15 +77,22 @@ export async function resolveFreshAccessToken(input: {
     return input.connection.accessToken
   }
   try {
-    const refresh = createPagerdutyTokenRefreshHandler({
+    const tokens = await refreshPagerdutyConnectionTokensWithLock({
       orgId: input.orgId,
       connectionId: input.connection.id,
       env: input.env,
+      expectedRefreshToken: input.connection.refreshToken,
+      expectedAccessToken: input.connection.accessToken,
+      refresh: async (refreshToken) => {
+        const creds = resolvePagerdutyOAuthAppCreds(input.connection, input.env)
+        if (!creds) throw new Error("PagerDuty OAuth is not configured")
+        return refreshPagerdutyOAuthToken({
+          env: input.env,
+          creds,
+          refreshToken,
+        })
+      },
     })
-    const tokens = await refresh(
-      input.connection.refreshToken,
-      input.connection.accessToken,
-    )
     input.connection.accessToken = tokens.accessToken
     input.connection.refreshToken = tokens.refreshToken
     input.connection.accessTokenExpiresAt = tokens.accessTokenExpiresAt

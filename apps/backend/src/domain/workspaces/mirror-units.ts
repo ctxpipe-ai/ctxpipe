@@ -43,7 +43,7 @@ const LINEAR_KINDS: Record<string, string> = {
  * `pagerduty/incidents/…`, `github/pulls/<owner>/<repo>/<file>.md`,
  * `github/issues/<owner>/<repo>/<number>.md`,
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
- * `plain/threads/labels/<id>/…`.
+ * `plain/threads/labels/<id>/…`, `google-drive/files/<file>/index.md`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -82,6 +82,10 @@ export function mirrorUnitKind(path: string): string | null {
         parts[2] === "labels" &&
         parts.length === 5
         ? "Ticket"
+        : null
+    case "google-drive":
+      return parts[1] === "files" && parts.length === 4 && file === "index.md"
+        ? "Document"
         : null
     default:
       return null
@@ -142,6 +146,30 @@ export function parseNotionPageUrl(rawUrl: string): string | null {
   return match?.[1] ? `notion:${notionIdKey(match[1])}` : null
 }
 
+/**
+ * `gdrive:<id>` for the URL of a Google Drive file, else null. The id in a
+ * URL is the same for each reader, also with an account (`/u/1/`) or a
+ * domain (`/a/acme.com/`) in the path.
+ */
+export function parseGoogleDriveUrl(rawUrl: string): string | null {
+  if (!URL.canParse(rawUrl.trim())) return null
+  const url = new URL(rawUrl.trim())
+  const id =
+    url.hostname === "docs.google.com"
+      ? /^\/(?:a\/[^/]+\/)?(?:document|presentation|spreadsheets)\/(?:u\/\d+\/)?d\/([\w-]{10,128})(?:\/|$)/.exec(
+          url.pathname,
+        )?.[1]
+      : url.hostname === "drive.google.com"
+        ? (/^\/(?:a\/[^/]+\/)?file\/(?:u\/\d+\/)?d\/([\w-]{10,128})(?:\/|$)/.exec(
+            url.pathname,
+          )?.[1] ??
+          (url.pathname === "/open"
+            ? /^[\w-]{10,128}$/.exec(url.searchParams.get("id") ?? "")?.[0]
+            : undefined))
+        : undefined
+  return id ? `gdrive:${id}` : null
+}
+
 /** Keys that a provider URL can name. Unknown URLs give no key. */
 function urlKeys(url: string, sites: ProviderSites): string[] {
   const keys: string[] = []
@@ -160,6 +188,8 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
   if (thread) keys.push(threadDedupKey(thread.channelId, thread.ts))
   const notionId = parseNotionPageUrl(url)
   if (notionId) keys.push(notionId)
+  const drive = parseGoogleDriveUrl(url)
+  if (drive) keys.push(drive)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
   return keys

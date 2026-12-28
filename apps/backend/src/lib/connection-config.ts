@@ -862,3 +862,26 @@ export const plainConnectionConfigStoredSchema = z.object({
 export type PlainConnectionConfigStored = z.infer<
   typeof plainConnectionConfigStoredSchema
 >
+
+/**
+ * Stored in `connections.config` for `type === "google-drive"` (ADR-086). A
+ * row exists only after a person connected a Google account.
+ */
+export const googleDriveConnectionConfigStoredSchema = z.object({
+  /** The `permissionId` of the Google account. A reconnect must match it. */
+  accountId: z.string().min(1),
+  accountName: z.string(),
+  /** The person who connected the account. Only they can pick files. */
+  ownerUserId: z.string().min(1),
+  accessTokenEnc: z.string().min(1),
+  refreshTokenEnc: z.string().min(1),
+  accessTokenExpiresAt: z.string().datetime(),
+  status: z.enum(["installed", "revoked"]),
+  /** The files that the owner picked for this organization. */
+  pickedFiles: z.array(z.object({ id: z.string(), name: z.string() })),
+  sourceSync: sourceSyncStateSchema.optional(),
+})
+
+export type GoogleDriveConnectionConfigStored = z.infer<
+  typeof googleDriveConnectionConfigStoredSchema
+>

@@ -1,5 +1,3 @@
-import { createHash, randomBytes } from "node:crypto"
-
 import type { Env } from "../../config/env.js"
 import type {
   PagerdutyOAuthAppCreds,
@@ -50,17 +48,6 @@ export function pagerdutyRedirectUri(env: Env): string {
     env.PAGERDUTY_REDIRECT_URI ??
     `${env.AUTH_BASE_URL.replace(/\/$/, "")}/api/v1/integrations/pagerduty/callback`
   )
-}
-
-export function createPagerdutyPkcePair(): {
-  codeVerifier: string
-  codeChallenge: string
-} {
-  const codeVerifier = randomBytes(32).toString("base64url")
-  const codeChallenge = createHash("sha256")
-    .update(codeVerifier)
-    .digest("base64url")
-  return { codeVerifier, codeChallenge }
 }
 
 class PagerdutyAuthorizationRevokedError extends Error {
@@ -122,6 +109,7 @@ async function exchangePagerdutyToken(
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
+    signal: AbortSignal.timeout(30_000),
   })
   if (!response.ok) {
     const text = await response.text().catch(() => "")

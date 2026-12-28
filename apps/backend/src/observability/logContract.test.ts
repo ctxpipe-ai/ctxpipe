@@ -135,6 +135,11 @@ describe("span and db helpers kept for other lanes", () => {
     expect(redactSecretPath("https://app.example/invite/v1.abc.def#x")).toBe(
       "https://app.example/invite/{token}#x",
     )
+    expect(
+      redactSecretPath(
+        "https://www.googleapis.com/drive/v3/files/1PlanDoc000001/export",
+      ),
+    ).toBe("https://www.googleapis.com/drive/v3/files/{file}/export")
     const token = "ab".repeat(24)
     expect(redactSecretPath(`http://127.0.0.1:41234/${token}/event?x=1`)).toBe(
       "http://127.0.0.1:41234/{bridge-token}/event?x=1",

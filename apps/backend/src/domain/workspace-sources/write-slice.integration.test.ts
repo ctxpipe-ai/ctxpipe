@@ -225,6 +225,98 @@ it(
 )
 
 it(
+  "removes the Google Drive files and images of a removed source, but not of a file that another source selects",
+  { timeout: 90_000 },
+  async () => {
+    const plan = { id: "1PlanDoc000001", title: "Plan" }
+    const deck = { id: "1DeckSlides0002", title: "Deck" }
+    const root = (file: { id: string; title: string }) =>
+      `google-drive/files/${file.title.toLowerCase()}--${file.id}/`
+    await withNativeHydrationFixture(
+      {
+        github: true,
+        githubWriteView: "writable",
+        writeStatus: "writable",
+        files: [plan, deck].flatMap((file) => [
+          { path: `${root(file)}index.md`, body: `# ${file.title}\n` },
+        ]),
+      },
+      async (f) => {
+        await f.publish()
+        for (const file of [plan, deck]) {
+          mkdirSync(join(f.directory, root(file), "assets"), {
+            recursive: true,
+          })
+          writeFileSync(
+            join(f.directory, root(file), "assets/0123456789abcdef.png"),
+            "image",
+          )
+        }
+        f.git("add", "google-drive")
+        f.git(
+          "-c",
+          "user.name=Human",
+          "-c",
+          "user.email=human@example.test",
+          "commit",
+          "-m",
+          "Add the images",
+        )
+        f.git("push", f.remote, "HEAD:refs/heads/main")
+        const revision = f.git("rev-parse", "HEAD")
+        const connectionId = "con_drive"
+        // The source that stays selects only the plan.
+        await replaceWorkspaceSourceRows({
+          orgId: f.org.id,
+          workspaceId: f.workspaceId,
+          revision,
+          rows: [
+            {
+              sourceKey: "plans",
+              provider: "google-drive",
+              connectionId,
+              scope: { files: [plan] },
+              status: "ok",
+              statusDetail: null,
+            },
+          ],
+        })
+        const env = parseEnv(process.env)
+        await cleanupRemovedSources({
+          orgId: f.org.id,
+          workspaceId: f.workspaceId,
+          revision,
+          removed: [
+            {
+              provider: "google-drive",
+              connectionId,
+              scope: { files: [plan, deck] },
+            },
+          ],
+          adapters: SOURCE_ADAPTERS,
+          write: async (write) => {
+            await writeWorkspaceSlice(write, env)
+          },
+        })
+        const [job] = await connectorMirrorJobs(f)
+        if (!job) throw new Error("Expected a queued cleanup")
+        await runConnectorMirror(f, job.id)
+
+        expect(
+          f
+            .git("--git-dir", f.remote, "ls-tree", "-r", "--name-only", "main")
+            .split("\n")
+            .filter((path) => path.startsWith("google-drive/")),
+        ).toEqual([
+          `${root(plan)}assets/0123456789abcdef.png`,
+          `${root(plan)}index.md`,
+        ])
+      },
+    )
+  },
+)
+
+it(
   "drops the write when a file under sources/ changed after the rows' revision",
   { timeout: 60_000 },
   async () => {

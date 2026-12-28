@@ -93,6 +93,8 @@ function makeState(input: {
   ts?: number
   connectionId?: string
   secret?: string
+  /** Null: a state that names no provider. */
+  provider?: string | null
 }): string {
   const payload = Buffer.from(
     JSON.stringify({
@@ -101,6 +103,9 @@ function makeState(input: {
       orgSlug: input.orgSlug ?? "acme",
       ts: input.ts ?? Date.now(),
       ...(input.connectionId ? { connectionId: input.connectionId } : {}),
+      ...(input.provider === null
+        ? {}
+        : { provider: input.provider ?? "notion" }),
     }),
     "utf8",
   ).toString("base64url")
@@ -248,6 +253,20 @@ describe("GET /oauth/callback", () => {
       `/oauth/callback?code=abc&state=${state}`,
     )
     expect(res.status).toBe(400)
+    expect(upsertNotionConnectionFromOAuthMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["of another provider", "linear"],
+    ["with no provider name", null],
+  ])("rejects a state %s", async (_, provider) => {
+    const state = makeState({ connectionId: "con_1", provider })
+    const res = await callbackApp().request(
+      `/oauth/callback?code=abc&state=${state}`,
+    )
+    expect(res.status).toBe(400)
+    expect(await res.text()).toContain("connect Notion again")
+    expect(exchangeNotionOAuthCodeMock).not.toHaveBeenCalled()
     expect(upsertNotionConnectionFromOAuthMock).not.toHaveBeenCalled()
   })
 

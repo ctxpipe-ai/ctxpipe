@@ -619,6 +619,7 @@ describe("knowledgeRows", () => {
     ["knowledge/payments/api.md", "The API.\n", "docs"],
     ["notion/pages/roadmap.md", "Roadmap.\n", "docs"],
     ["confluence/spaces/eng/page.md", "Page.\n", "docs"],
+    ["google-drive/files/plan--1PlanDoc000001/index.md", "Plan.\n", "docs"],
     ["github/issues/acme/app/7.md", "Issue.\n", "issue"],
     ["linear/issues/ENG-1.md", "Issue.\n", "issue"],
     ["plain/threads/t1.md", "Thread.\n", "issue"],

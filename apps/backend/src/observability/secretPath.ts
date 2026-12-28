@@ -14,6 +14,8 @@
  * - verify-email, magic link, device/OAuth/MCP — token is a query param or
  *   body, not a path segment. Magic link is not enabled.
  * - `/callback/:id` is the provider name. OAuth client ids are public.
+ * - `/drive/v3/files/:id` — the outgoing calls to Google Drive. The id opens a
+ *   file that its owner shares by link.
  * - GitHub and Buildkite webhook `/:connectionId` is an id, not the HMAC
  *   secret.
  * - Forge, Slack, Linear, Notion, and PagerDuty webhook URLs have no secret
@@ -32,6 +34,10 @@ const SECRET_PATH_RULES: { pattern: RegExp; replacement: string }[] = [
   {
     pattern: /\/invite\/[^/?#]+/g,
     replacement: "/invite/{token}",
+  },
+  {
+    pattern: /\/drive\/v3\/files\/[^/?#]+/g,
+    replacement: "/drive/v3/files/{file}",
   },
   // The port bridge of a nitro session: a 48-hex token picks a sandbox port.
   {

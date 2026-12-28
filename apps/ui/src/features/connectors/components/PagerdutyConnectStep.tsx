@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/Button"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 
+import { openOAuthPopup } from "../hooks/useOAuthPopupResult"
 import { fetchPagerdutyOAuthStart } from "../queries/pagerduty-connector"
 
 type PagerdutyConnectStepProps = {
@@ -25,16 +26,12 @@ export function PagerdutyConnectStep({
   revoked = false,
 }: PagerdutyConnectStepProps) {
   const connectMutation = useMutation({
-    mutationFn: () => fetchPagerdutyOAuthStart(orgSlug, connectionId),
-    onSuccess: ({ authorizationUrl }) => {
-      const popup = window.open(
-        authorizationUrl,
-        "ctxpipe-pagerduty-oauth",
-        "popup,width=640,height=760",
+    mutationFn: async () => {
+      const { authorizationUrl } = await fetchPagerdutyOAuthStart(
+        orgSlug,
+        connectionId,
       )
-      if (!popup) {
-        toast.error("Allow pop-ups for this site, then try again.")
-      }
+      openOAuthPopup("pagerduty", authorizationUrl)
     },
     onError: (error: Error) => toast.error(error.message),
   })

@@ -10,11 +10,7 @@ import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { Tag, TagGroup } from "@/components/ui/TagGroup"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { PagerdutyMark } from "@/features/connectors/components/PagerdutyMark"
@@ -28,6 +24,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopeListSkeleton } from "./ScopeListSkeleton"
 
 /** The selected service ids of a source scope. A bad scope starts empty. */
 function pagerdutyScopeToServiceIds(scope: Record<string, unknown>): string[] {
@@ -112,18 +109,7 @@ export function PagerdutyScopeEditor(props: SourceScopeEditorProps) {
       />
       <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
         {loading ? (
-          <div className="flex flex-col gap-2" aria-busy>
-            <span className="sr-only">Searching PagerDuty</span>
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex h-5 items-center gap-2">
-                <Skeleton className="size-4.5 shrink-0" />
-                <SkeletonText
-                  className="min-w-0 flex-1 text-sm"
-                  boneClassName="h-3.5 w-48"
-                />
-              </div>
-            ))}
-          </div>
+          <ScopeListSkeleton label="Searching PagerDuty" />
         ) : servicesQuery.isError ? (
           <InlineAlert variant="error">
             Could not load PagerDuty services. Try again.

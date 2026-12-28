@@ -204,6 +204,7 @@ source also has `connection`. An unknown key makes the file **Not valid**.
 | GitHub | `sources/github/<owner>/<name>.md` | `repository` (`owner/name`), optional `ref` (a branch or a tag) |
 | Linear | `sources/linear/<name>.md` | `teams` (team keys), `projects` (project ids), optional `customerRequests` (`exclude` or `limited`). At least one team or project. |
 | Notion | `sources/notion/<name>.md` | `pages` and `databases`, each a list of `id` and `title`. At least one of them. |
+| Google Drive | `sources/google-drive/<name>.md` | `files`: a list of `id` and `title`. A person must pick each file in ctxpipe first. |
 | Confluence | `sources/confluence/<name>.md` | `spaces`: a list of `key` and `pages` (`all` or a list of page ids) |
 | Slack | `sources/slack/<name>.md` | `channels`: a list of channel ids |
 | PagerDuty | `sources/pagerduty/<name>.md` | `services`: a list of service ids |

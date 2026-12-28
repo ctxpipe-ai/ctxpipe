@@ -23,8 +23,6 @@ import {
   pagerdutyOAuthAppMetadata,
   patchPagerdutyConnectorConfig,
   persistPagerdutyWebhookSubscriptionIfAbsent,
-  recordPagerdutyOAuthRevocation,
-  refreshPagerdutyConnectionTokensWithLock,
   releasePagerdutyConfigPrCreationClaim,
   resolvePagerdutyConnectionForOrgDetailed,
   savePagerdutyOAuthApp,
@@ -35,18 +33,20 @@ import { getLogger } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../../openworkflow/client.js"
 import { pagerdutySyncConfig } from "../../openworkflow/workflows/pagerduty-sync-config.js"
 import { pagerdutySyncContent } from "../../openworkflow/workflows/pagerduty-sync-content.js"
+import { pkcePair } from "../../services/connectors/oauth/pkce.js"
+import {
+  oauthInvalidStateResponse,
+  oauthRelayResponse,
+} from "../../services/connectors/oauth/relay.js"
 import { getPullRequestHeadBranch } from "../../services/github/installation-write-client.js"
 import {
-  createPagerdutyPkcePair,
   deletePagerdutyWebhookSubscription,
   ensurePagerdutyWebhookSubscription,
   exchangePagerdutyOAuthCode,
   getPagerdutyAccountIdentity,
   getPagerdutyOAuthAuthorizeUrl,
-  isPagerdutyAuthorizationRevokedError,
   listPagerdutyServices,
   pagerdutyWebhookDeliveryUrl,
-  refreshPagerdutyOAuthToken,
 } from "../../services/pagerduty/client.js"
 import { loadPagerdutyScopeFromRepo } from "../../services/pagerduty/config-from-repo.js"
 import {
@@ -55,12 +55,11 @@ import {
 } from "../../services/pagerduty/config-yaml.js"
 import {
   createPagerdutyOAuthState,
-  expirePagerdutyPkceCookieHeader,
+  pagerdutyPkceCookie,
   pagerdutyPkceCookieFromHeader,
-  pagerdutyPkceCookieHeader,
-  serializePagerdutyPkceCookie,
   verifyPagerdutyOAuthState,
 } from "../../services/pagerduty/oauth-state.js"
+import { resolveFreshAccessToken } from "../../services/pagerduty/sync.js"
 
 const ErrorResponseSchema = z.object({ error: z.string() })
 const ConnectionIdQuerySchema = z.object({
@@ -507,31 +506,6 @@ const deletePagerdutyConnectorRoute = createRoute({
   },
 })
 
-function setupRelayResponse(input: {
-  origin: string
-  orgSlug: string
-  result:
-    | { type: "pagerduty-oauth-complete"; connectionId: string }
-    | { type: "pagerduty-oauth-error"; error: string }
-  extraHeaders?: Record<string, string>
-}): Response {
-  const payload = JSON.stringify({
-    orgSlug: input.orgSlug,
-    ...input.result,
-  }).replaceAll("<", "\\u003c")
-  const origin = JSON.stringify(input.origin)
-  const connected = input.result.type === "pagerduty-oauth-complete"
-  return new Response(
-    `<!doctype html><meta charset="utf-8"><title>${connected ? "PagerDuty connected" : "PagerDuty authorization failed"}</title><script>const result=${payload};try{window.opener?.postMessage(result,${origin});localStorage.setItem("pagerduty-setup-result",JSON.stringify(result))}finally{window.close()}</script><p>${connected ? "PagerDuty connected." : "PagerDuty authorization failed."} You can close this window.</p>`,
-    {
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        ...input.extraHeaders,
-      },
-    },
-  )
-}
-
 async function resolveInstalledPagerduty(
   orgId: string,
   env: AppEnv["Variables"]["env"],
@@ -614,54 +588,11 @@ async function loadPagerdutyServicesFromGit(input: {
   )
 }
 
-function pagerdutyCookieSecure(env: AppEnv["Variables"]["env"]): boolean {
-  return env.AUTH_BASE_URL.startsWith("https://")
-}
-
 function resolvePagerdutyCredsForConnection(
   connection: PagerdutyConnection | undefined,
   env: AppEnv["Variables"]["env"],
 ) {
   return resolvePagerdutyOAuthAppCreds(connection, env)
-}
-
-function pagerdutyTokenRefresh(
-  orgId: string,
-  connection: PagerdutyConnection,
-  env: AppEnv["Variables"]["env"],
-) {
-  return async (expectedRefreshToken: string, expectedAccessToken: string) => {
-    try {
-      return await withOrgDbContext(orgId, () =>
-        refreshPagerdutyConnectionTokensWithLock({
-          orgId,
-          connectionId: connection.id,
-          env,
-          expectedRefreshToken,
-          expectedAccessToken,
-          refresh: async (refreshToken) => {
-            const creds = resolvePagerdutyOAuthAppCreds(connection, env)
-            if (!creds) {
-              throw new Error("PagerDuty OAuth is not configured")
-            }
-            return refreshPagerdutyOAuthToken({ env, creds, refreshToken })
-          },
-        }),
-      )
-    } catch (error) {
-      if (isPagerdutyAuthorizationRevokedError(error)) {
-        await withOrgDbContext(orgId, () =>
-          recordPagerdutyOAuthRevocation({
-            orgId,
-            connectionId: connection.id,
-            env,
-            expectedAccessToken,
-          }),
-        )
-      }
-      throw error
-    }
-  }
 }
 
 export const pagerdutyConnectorRoutes = new OpenAPIHono<AppEnv>()
@@ -734,7 +665,7 @@ export const pagerdutyConnectorRoutes = new OpenAPIHono<AppEnv>()
     if (!creds) {
       return c.json({ error: "PagerDuty OAuth is not configured" }, 503)
     }
-    const { codeVerifier, codeChallenge } = createPagerdutyPkcePair()
+    const { codeVerifier, codeChallenge } = pkcePair()
     const { state, nonce } = createPagerdutyOAuthState({
       authSecret: env.AUTH_SECRET,
       orgId,
@@ -744,10 +675,7 @@ export const pagerdutyConnectorRoutes = new OpenAPIHono<AppEnv>()
     })
     c.header(
       "Set-Cookie",
-      pagerdutyPkceCookieHeader(
-        serializePagerdutyPkceCookie({ nonce, codeVerifier }),
-        pagerdutyCookieSecure(env),
-      ),
+      pagerdutyPkceCookie(env).set({ nonce, codeVerifier }),
     )
     return c.json(
       {
@@ -850,28 +778,12 @@ export const pagerdutyConnectorRoutes = new OpenAPIHono<AppEnv>()
         400,
       )
     }
-    if (installed.connection.refreshToken) {
-      const expiresAt = installed.connection.accessTokenExpiresAt
-      if (!expiresAt || Date.parse(expiresAt) - 60_000 <= Date.now()) {
-        const refreshed = await pagerdutyTokenRefresh(
-          orgId,
-          installed.connection,
-          c.var.env,
-        )(installed.connection.refreshToken, installed.connection.accessToken)
-        installed.connection.accessToken = refreshed.accessToken
-        installed.connection.refreshToken = refreshed.refreshToken
-        installed.connection.accessTokenExpiresAt =
-          refreshed.accessTokenExpiresAt
-      }
-    }
-    if (!installed.connection.accessToken) {
-      return c.json(
-        { error: "PagerDuty authorization is revoked; reconnect the account" },
-        400,
-      )
-    }
     const page = await listPagerdutyServices({
-      accessToken: installed.connection.accessToken,
+      accessToken: await resolveFreshAccessToken({
+        orgId,
+        env: c.var.env,
+        connection: installed.connection,
+      }),
       region: installed.connection.region,
       query: query.q,
       offset: query.offset,
@@ -1293,19 +1205,18 @@ export const pagerdutyOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
       state: query.state,
     })
     if (!state || state.userId !== user.id) {
-      return c.json({ error: "Invalid PagerDuty OAuth state" }, 400)
+      return oauthInvalidStateResponse("PagerDuty")
     }
-    const origin = new URL(c.var.env.AUTH_BASE_URL).origin
-    const expireCookie = expirePagerdutyPkceCookieHeader(
-      pagerdutyCookieSecure(c.var.env),
-    )
-    const relayError = (error: string) =>
-      setupRelayResponse({
-        origin,
+    const relay = (result: { connectionId: string } | { error: string }) =>
+      oauthRelayResponse({
+        provider: "pagerduty",
+        label: "PagerDuty",
+        baseUrl: c.var.env.AUTH_BASE_URL,
         orgSlug: state.orgSlug,
-        result: { type: "pagerduty-oauth-error", error },
-        extraHeaders: { "Set-Cookie": expireCookie },
+        result,
+        setCookie: pagerdutyPkceCookie(c.var.env).clear(),
       })
+    const relayError = (error: string) => relay({ error })
     if (query.error) {
       return relayError(`PagerDuty authorization failed: ${query.error}`)
     }
@@ -1422,15 +1333,7 @@ export const pagerdutyOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
           throw error
         }
       }
-      return setupRelayResponse({
-        origin,
-        orgSlug: state.orgSlug,
-        result: {
-          type: "pagerduty-oauth-complete",
-          connectionId: connection.id,
-        },
-        extraHeaders: { "Set-Cookie": expireCookie },
-      })
+      return relay({ connectionId: connection.id })
     } catch (error) {
       getLogger().error(
         error instanceof Error ? error : new Error(String(error)),

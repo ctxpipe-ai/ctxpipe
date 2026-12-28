@@ -240,6 +240,10 @@ export interface CtxPipeConnectorSecretsProps {
   readonly pagerdutyClientId?: cdk.SecretValue
   readonly pagerdutyClientSecret?: cdk.SecretValue
   readonly pagerdutyRedirectUri?: cdk.SecretValue
+  readonly googleDriveClientId?: cdk.SecretValue
+  readonly googleDriveClientSecret?: cdk.SecretValue
+  /** The browser API key of the Google Picker. */
+  readonly googleDrivePickerApiKey?: cdk.SecretValue
 }
 
 /**
