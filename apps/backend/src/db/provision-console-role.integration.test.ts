@@ -97,6 +97,7 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       CREATE TABLE public.crm_intake_outbox (id text, source text, user_id text, payload jsonb, occurred_at timestamptz);
       CREATE TABLE public.user_last_sign_in (user_id text, signed_in_at timestamptz, country varchar(2), city varchar(100), latitude numeric(3,1), longitude numeric(4,1), place_recorded_at timestamptz);
       CREATE TABLE public.organization_model_costs (org_id text, hour timestamptz, stage text, cost_usd float8);
+      CREATE TABLE public.organization_plans (organization_id text, billing_ref text, name text, source_limit int, state text, as_of timestamptz);
       CREATE TABLE public.user_classifications (user_id text, override text);
       CREATE TABLE public.organization_classifications (organization_id text, benchmark boolean, override text);
       CREATE TABLE public.account_links (user_id text, primary_user_id text, linked_at timestamptz);
@@ -135,6 +136,7 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
         "members",
         "milestones",
         "organization_model_costs",
+        "organization_plans",
         "organizations",
         "sessions",
         "user_places",

@@ -159,6 +159,19 @@ const envSchema = z
     EARLY_ACCESS_INVITE_PUBLIC_KEYS: z.string().min(1).optional(),
 
     /**
+     * The billing service of the deployment (ADR-083,
+     * `src/domain/billing.ts`), both or neither. Unset: there is no Billing
+     * link, the plan endpoint answers 404, and no organization has a limit.
+     * Self-host leaves them unset.
+     */
+    BILLING_URL: z.string().url().optional(),
+    BILLING_SECRET: z
+      .string()
+      // Code points: `length` counts some characters twice.
+      .regex(/^.{32,}$/su, "BILLING_SECRET must be at least 32 characters")
+      .optional(),
+
+    /**
      * The ClickHouse server of the knowledge content (ADR-066), as
      * `http[s]://user:password@host:8123/database`. URL-encode special
      * characters in the password. Required for self-host. Optional here until
@@ -226,6 +239,14 @@ const envSchema = z
     {
       message: "Set both GITHUB_WEB_URL and GITHUB_REDIRECT_URI, or neither",
       path: ["GITHUB_REDIRECT_URI"],
+    },
+  )
+  .refine(
+    (env) =>
+      (env.BILLING_URL === undefined) === (env.BILLING_SECRET === undefined),
+    {
+      message: "Set both BILLING_URL and BILLING_SECRET, or neither",
+      path: ["BILLING_SECRET"],
     },
   )
   .superRefine((env, ctx) => {
