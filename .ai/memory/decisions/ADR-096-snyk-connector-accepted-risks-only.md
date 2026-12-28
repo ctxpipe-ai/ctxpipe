@@ -28,7 +28,7 @@ Snyk facts that set the design (from its documentation, December 2026):
 10. **A dead token** marks the connection revoked. A `401` can also come from the plan, so ctxpipe asks Snyk one more time before it does this. The files stay until a reconnect.
 11. **Text of people:** a reason loses email addresses and credentials. A value after a credential name (`password: x`) goes away, and the rest of the line stays. The file has the display name of the person who accepted the risk, because the decision has no meaning without its owner.
 12. **Graph:** a project mentions the GitHub repository that Snyk scans, and the folder of its target file. The ids of a CVE, a CWE, or a Snyk issue do not count as Linear issue ids.
-13. **No webhook.** Snyk webhooks report new and fixed issues. They do not report the end of an acceptance.
+13. **No webhook.** The Snyk webhooks are in beta, and the documentation names no event for an ignore. The daily sync and **Sync now** update the files.
 
 ## Differences from CTX-2400
 
