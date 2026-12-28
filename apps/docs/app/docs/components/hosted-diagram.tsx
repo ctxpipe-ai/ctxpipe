@@ -23,7 +23,7 @@ const views = [
     id: "chat",
     name: "Chat and extraction",
     ref: "Virtual machine → Agent Vault → listed hosts",
-    text: "Agent Vault allows only the destinations of that session, and adds each credential outside the sandbox. Model calls go back to the app, which removes the secrets that it finds before it calls a model. Amazon S3 holds the files that set up the session.",
+    text: "Agent Vault allows only the destinations of that session, and adds each credential outside the sandbox. Git goes straight out. A model call goes back to the proxy in the app, which removes the secrets that it finds before it calls the model. Amazon S3 holds the files that set up the session.",
   },
   {
     id: "index",
@@ -34,6 +34,9 @@ const views = [
 ] as const
 
 type View = (typeof views)[number]["id"]
+
+/** The routes that do not exist. */
+const blocked = { app: "No public address", sandbox: "No internet route" }
 
 type Point = [x: number, y: number]
 
@@ -311,16 +314,25 @@ function Service({
   )
 }
 
-/** The exit, and what lies behind it. */
+/** A way out through network address translation. */
+function Exit({ p }: { p: Point }) {
+  return (
+    <path
+      className="hosted-ink"
+      transform={at(p)}
+      d="M-6-6H6V6H-6Z"
+      fill="#0e2f2c"
+    />
+  )
+}
+
 function Outside({
   view,
-  exit,
   git,
   models,
   connectors,
 }: {
   view: View
-  exit: Point
   git: Point
   models: Point
   connectors: Point
@@ -328,12 +340,6 @@ function Outside({
   return (
     <>
       <Part view={view} shownIn={["request", "chat"]}>
-        <path
-          className="hosted-ink"
-          transform={at(exit)}
-          d="M-6-6H6V6H-6Z"
-          fill="#0e2f2c"
-        />
         <Service p={git} icon="git" title="Git hosts" line="Your repos" />
         <Service p={models} icon="cloud" title="Models" line="Zero retention" />
       </Part>
@@ -364,27 +370,28 @@ function Wide({ view }: { view: View }) {
         <Trace warm d="M30 134V178Q30 188 40 188H158" />
         <Cross p={[168, 188]} />
         <Mono p={[158, 207]} warm anchor="end">
-          No public address
+          {blocked.app}
         </Mono>
-        <Trace d="M552 276C586 276 562 376 596 376" />
+        <Trace d="M552 202H596M552 202C586 202 562 276 596 276" />
         <Team p={[54, 88]} />
         <Gate p={[168, 92]} />
         <Stores p={[450, 88]} />
       </Part>
       <Part view={view} shownIn={["request", "chat"]}>
-        <Trace d="M319 190V202H462C520 202 500 276 552 276" />
-        <Trace d="M552 276C586 276 562 176 596 176M552 276H596" />
+        <Trace d="M319 190V202H552C586 202 562 128 596 128" />
+        <Exit p={[552, 202]} />
         <App p={[295, 84]} />
       </Part>
 
       <Part view={view} shownIn={["chat"]}>
         <Trace d="M271 190V202H206Q196 202 196 212V266Q196 276 206 276H244" />
         <Trace d="M344 276H400" />
-        <Trace d="M496 276H552" />
+        <Trace d="M496 276H596" />
+        <Exit p={[552, 276]} />
         <Trace d="M474 239V225Q474 215 464 215H305Q295 215 295 205V191" />
         <path className="hosted-ink" d="M291 195l4-5 4 5" />
         <Mono p={[466, 231]} anchor="end">
-          Models, tools
+          Model proxy, tools
         </Mono>
         <Trace warm d="M336 300Q364 306 364 324V361" />
         <Sandbox p={[295, 276]} chat />
@@ -401,16 +408,15 @@ function Wide({ view }: { view: View }) {
         <Trace warm d="M364 361Q364 371 374 371H542" />
         <Cross p={[552, 371]} />
         <Mono p={[540, 364]} warm anchor="end">
-          No internet route
+          {blocked.sandbox}
         </Mono>
       </Part>
 
       <Outside
         view={view}
-        exit={[552, 276]}
-        git={[604, 176]}
-        models={[604, 276]}
-        connectors={[604, 376]}
+        git={[604, 276]}
+        models={[604, 128]}
+        connectors={[604, 202]}
       />
     </svg>
   )
@@ -419,7 +425,7 @@ function Wide({ view }: { view: View }) {
 /** The same scene for a phone: the boundaries lie across the page. */
 function Tall({ view }: { view: View }) {
   return (
-    <svg className="hosted-tall" viewBox="0 0 340 836" aria-hidden key={view}>
+    <svg className="hosted-tall" viewBox="0 0 340 892" aria-hidden key={view}>
       <path className="hosted-border" d="M0 146H340M0 744H340" />
       <Mono p={[0, 10]}>Your team</Mono>
       <Mono p={[340, 166]} anchor="end">
@@ -434,27 +440,28 @@ function Tall({ view }: { view: View }) {
         <Trace warm d="M136 60H280Q290 60 290 70V136" />
         <Cross p={[290, 146]} />
         <Mono p={[280, 50]} warm anchor="end">
-          No public address
+          {blocked.app}
         </Mono>
-        <Trace d="M252 774Q242 774 242 784V792" />
+        <Trace d="M332 774Q332 784 322 784H128M332 816V858Q332 868 322 868H128" />
         <Team p={[80, 64]} />
         <Gate p={[80, 146]} beside />
         <Stores p={[256, 238]} />
       </Part>
       <Part view={view} shownIn={["request", "chat"]}>
-        <Trace d="M104 338V350H318Q328 350 328 360V744" />
-        <Trace d="M328 744V764Q328 774 318 774H24Q14 774 14 784V792M132 774Q122 774 122 784V792" />
+        <Trace d="M104 338V350H322Q332 350 332 360V816Q332 826 322 826H128" />
+        <Exit p={[332, 744]} />
         <App p={[80, 230]} />
       </Part>
 
       <Part view={view} shownIn={["chat"]}>
         <Trace d="M56 338V350H20Q10 350 10 360V416Q10 426 20 426H30" />
         <Trace d="M130 426H206" />
-        <Trace d="M304 426H318Q328 426 328 436V744" />
+        <Trace d="M304 426Q314 426 314 436V774Q314 784 304 784H128" />
+        <Exit p={[314, 744]} />
         <Trace d="M282 389V374Q282 364 272 364H90Q80 364 80 354V339" />
         <path className="hosted-ink" d="M76 343l4-5 4 5" />
         <Mono p={[274, 381]} anchor="end">
-          Models, tools
+          Model proxy, tools
         </Mono>
         <Trace warm d="M122 450Q152 456 152 474V522" />
         <Sandbox p={[80, 426]} chat />
@@ -468,19 +475,18 @@ function Tall({ view }: { view: View }) {
         <Files p={[256, 610]} />
       </Part>
       <Part view={view} shownIn={["chat", "index"]}>
-        <Trace warm d="M152 522Q152 532 162 532H168" />
-        <Cross p={[177, 532]} />
-        <Mono p={[190, 536]} warm>
-          No internet route
+        <Trace warm d="M152 522Q152 532 160 532" />
+        <Cross p={[168, 532]} />
+        <Mono p={[178, 536]} warm>
+          {blocked.sandbox}
         </Mono>
       </Part>
 
       <Outside
         view={view}
-        exit={[328, 744]}
-        git={[4, 814]}
-        models={[112, 814]}
-        connectors={[232, 814]}
+        git={[4, 784]}
+        models={[4, 826]}
+        connectors={[4, 868]}
       />
     </svg>
   )
