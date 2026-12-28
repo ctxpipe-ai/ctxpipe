@@ -1,16 +1,12 @@
 import { useQuery } from "@tanstack/react-query"
 import { granolaSourceScopeSchema } from "backend/domain/workspace-sources/providers/granola"
-import { type ReactNode, useState } from "react"
+import { useState } from "react"
 
 import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { GranolaMark } from "@/features/connectors/components/GranolaMark"
 import {
@@ -24,6 +20,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopePickerList } from "./ScopePickerList"
 
 /**
  * Select the Granola folders of a source. ctxpipe syncs the meeting summaries
@@ -99,7 +96,7 @@ export function GranolaScopeEditor(props: SourceScopeEditorProps) {
         value={filter}
         onChange={setFilter}
       />
-      <FolderList
+      <ScopePickerList
         loading={loading}
         loadingLabel="Loading Granola folders"
         error={
@@ -136,7 +133,7 @@ export function GranolaScopeEditor(props: SourceScopeEditorProps) {
             </Checkbox>
           ))}
         </CheckboxGroup>
-      </FolderList>
+      </ScopePickerList>
       {/* A failed load shows its error alone: the user cannot select now. */}
       {selected.length === 0 && !foldersQuery.isError ? (
         <p className="type-body text-muted-foreground">
@@ -148,43 +145,6 @@ export function GranolaScopeEditor(props: SourceScopeEditorProps) {
         scope={{ folders: selected }}
       />
     </section>
-  )
-}
-
-/** The folder list, with its loading, error and empty states. */
-function FolderList(props: {
-  loading: boolean
-  /** What a screen reader hears while the list loads. */
-  loadingLabel: string
-  /** The message of a failed load. It shows in place of the list. */
-  error: string | null
-  /** The message of an empty list, or null when the list has items. */
-  empty: ReactNode
-  children: ReactNode
-}) {
-  if (props.error && !props.loading)
-    return <InlineAlert variant="error">{props.error}</InlineAlert>
-  return (
-    <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
-      {props.loading ? (
-        <div className="flex flex-col gap-2" aria-busy>
-          <span className="sr-only">{props.loadingLabel}</span>
-          {[0, 1, 2].map((row) => (
-            <div key={row} className="flex h-5 items-center gap-2">
-              <Skeleton className="size-4.5 shrink-0" />
-              <SkeletonText
-                className="min-w-0 flex-1 text-sm"
-                boneClassName="h-3.5 w-48"
-              />
-            </div>
-          ))}
-        </div>
-      ) : props.empty ? (
-        <p className="type-body text-muted-foreground">{props.empty}</p>
-      ) : (
-        props.children
-      )}
-    </div>
   )
 }
 

@@ -9,13 +9,8 @@ import { useEffect, useState } from "react"
 
 import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
-import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   notionConnectorKeys,
@@ -27,6 +22,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopePickerList } from "./ScopePickerList"
 
 /** One selected root, as the picker holds it. */
 type NotionRootItem = {
@@ -134,48 +130,35 @@ export function NotionScopeEditor(props: SourceScopeEditorProps) {
         value={search}
         onChange={setSearch}
       />
-      <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
-        {loading ? (
-          <div className="flex flex-col gap-2" aria-busy>
-            <span className="sr-only">Searching Notion</span>
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex h-5 items-center gap-2">
-                <Skeleton className="size-4.5 shrink-0" />
-                <SkeletonText
-                  className="min-w-0 flex-1 text-sm"
-                  boneClassName="h-3.5 w-48"
-                />
-              </div>
-            ))}
-          </div>
-        ) : resultsQuery.isError ? (
-          <InlineAlert variant="error">
-            Could not search Notion. Try again.
-          </InlineAlert>
-        ) : listed.length === 0 ? (
-          <p className="type-body text-muted-foreground">
-            No pages or databases found. Share them with the ctxpipe integration
-            in Notion, then search again.
-          </p>
-        ) : (
-          <CheckboxGroup
-            aria-label="Search results"
-            value={items.map(itemKey)}
-            onChange={(keys) =>
-              update(listed.filter((item) => keys.includes(itemKey(item))))
-            }
-          >
-            {listed.map((result) => (
-              <Checkbox key={itemKey(result)} value={itemKey(result)}>
-                <span className="min-w-0 truncate">{result.title}</span>
-                <span className="ml-2 text-xs text-muted-foreground">
-                  {result.type === "page" ? "Page" : "Database"}
-                </span>
-              </Checkbox>
-            ))}
-          </CheckboxGroup>
-        )}
-      </div>
+      <ScopePickerList
+        loading={loading}
+        loadingLabel="Searching Notion"
+        error={
+          resultsQuery.isError ? "Could not search Notion. Try again." : null
+        }
+        empty={
+          listed.length === 0
+            ? "No pages or databases found. Share them with the ctxpipe integration in Notion, then search again."
+            : null
+        }
+      >
+        <CheckboxGroup
+          aria-label="Search results"
+          value={items.map(itemKey)}
+          onChange={(keys) =>
+            update(listed.filter((item) => keys.includes(itemKey(item))))
+          }
+        >
+          {listed.map((result) => (
+            <Checkbox key={itemKey(result)} value={itemKey(result)}>
+              <span className="min-w-0 truncate">{result.title}</span>
+              <span className="ml-2 text-xs text-muted-foreground">
+                {result.type === "page" ? "Page" : "Database"}
+              </span>
+            </Checkbox>
+          ))}
+        </CheckboxGroup>
+      </ScopePickerList>
       {/* A failed search shows its error alone: the user cannot select now. */}
       {items.length === 0 && !resultsQuery.isError ? (
         <p className="type-body text-muted-foreground">

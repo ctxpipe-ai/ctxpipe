@@ -155,6 +155,11 @@ describe("lists", () => {
     await list()
     expect(requests).toHaveLength(3)
     expect(performance.now() - started).toBeGreaterThan(390)
+
+    // Two lists at the same time share the pace.
+    const both = performance.now()
+    await Promise.all([list(), list(), list()])
+    expect(performance.now() - both).toBeGreaterThan(390)
   })
 
   it("stops at the page cap", async () => {

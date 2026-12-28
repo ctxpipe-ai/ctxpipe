@@ -180,6 +180,31 @@ export async function saveGranolaSyncResult(input: {
   )
 }
 
+/**
+ * Save the first day of each folder of a Workspace that has none, and give all
+ * first days. A day that is there stays.
+ */
+export async function startGranolaFolders(input: {
+  orgId: string
+  connectionId: string
+  /** Keyed `<workspace id>/<folder id>`. */
+  starts: Record<string, string>
+}): Promise<Record<string, string>> {
+  const [row] = await withOrgDbContext(input.orgId, (db) =>
+    db
+      .update(connections)
+      .set({
+        config: sql`jsonb_set(${connections.config}, '{folderStarts}', ${JSON.stringify(input.starts)}::jsonb || coalesce(${connections.config}->'folderStarts', '{}'::jsonb))`,
+      })
+      .where(granolaRowWhere(input.orgId, input.connectionId))
+      .returning({ config: connections.config }),
+  )
+  if (!row) throw new Error("The Granola connection does not exist")
+  return (
+    granolaConnectionConfigStoredSchema.parse(row.config).folderStarts ?? {}
+  )
+}
+
 export async function deleteGranolaConnection(
   orgId: string,
   connectionId: string,

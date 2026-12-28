@@ -8,13 +8,8 @@ import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
-import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { Tag, TagGroup } from "@/components/ui/TagGroup"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { PagerdutyMark } from "@/features/connectors/components/PagerdutyMark"
@@ -28,6 +23,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopePickerList } from "./ScopePickerList"
 
 /** The selected service ids of a source scope. A bad scope starts empty. */
 function pagerdutyScopeToServiceIds(scope: Record<string, unknown>): string[] {
@@ -110,60 +106,49 @@ export function PagerdutyScopeEditor(props: SourceScopeEditorProps) {
         value={search}
         onChange={setSearch}
       />
-      <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
-        {loading ? (
-          <div className="flex flex-col gap-2" aria-busy>
-            <span className="sr-only">Searching PagerDuty</span>
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex h-5 items-center gap-2">
-                <Skeleton className="size-4.5 shrink-0" />
-                <SkeletonText
-                  className="min-w-0 flex-1 text-sm"
-                  boneClassName="h-3.5 w-48"
-                />
-              </div>
+      <ScopePickerList
+        loading={loading}
+        loadingLabel="Searching PagerDuty"
+        error={
+          servicesQuery.isError
+            ? "Could not load PagerDuty services. Try again."
+            : null
+        }
+        empty={
+          results.length === 0
+            ? "No services found. Check the search, or the access of the PagerDuty connection."
+            : null
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <CheckboxGroup
+            aria-label="PagerDuty services"
+            value={selected.map((service) => service.id).filter(inResults)}
+            onChange={(keys) =>
+              update([
+                ...selected.filter((service) => !inResults(service.id)),
+                ...results.filter((service) => keys.includes(service.id)),
+              ])
+            }
+          >
+            {results.map((service) => (
+              <Checkbox key={service.id} value={service.id}>
+                <span className="min-w-0 truncate">{service.name}</span>
+              </Checkbox>
             ))}
-          </div>
-        ) : servicesQuery.isError ? (
-          <InlineAlert variant="error">
-            Could not load PagerDuty services. Try again.
-          </InlineAlert>
-        ) : results.length === 0 ? (
-          <p className="type-body text-muted-foreground">
-            No services found. Check the search, or the access of the PagerDuty
-            connection.
-          </p>
-        ) : (
-          <div className="flex flex-col gap-3">
-            <CheckboxGroup
-              aria-label="PagerDuty services"
-              value={selected.map((service) => service.id).filter(inResults)}
-              onChange={(keys) =>
-                update([
-                  ...selected.filter((service) => !inResults(service.id)),
-                  ...results.filter((service) => keys.includes(service.id)),
-                ])
-              }
+          </CheckboxGroup>
+          {servicesQuery.hasNextPage ? (
+            <Button
+              variant="quiet"
+              className="self-start"
+              isPending={servicesQuery.isFetchingNextPage}
+              onPress={() => void servicesQuery.fetchNextPage()}
             >
-              {results.map((service) => (
-                <Checkbox key={service.id} value={service.id}>
-                  <span className="min-w-0 truncate">{service.name}</span>
-                </Checkbox>
-              ))}
-            </CheckboxGroup>
-            {servicesQuery.hasNextPage ? (
-              <Button
-                variant="quiet"
-                className="self-start"
-                isPending={servicesQuery.isFetchingNextPage}
-                onPress={() => void servicesQuery.fetchNextPage()}
-              >
-                Show more services
-              </Button>
-            ) : null}
-          </div>
-        )}
-      </div>
+              Show more services
+            </Button>
+          ) : null}
+        </div>
+      </ScopePickerList>
       {selected.length ? (
         <TagGroup
           label="Selected"

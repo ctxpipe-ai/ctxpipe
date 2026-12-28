@@ -486,7 +486,7 @@ describe("Granola source adapter (Postgres + msw)", () => {
   it("syncs with a file in the folder that ctxpipe did not write", async () => {
     const connection = await addConnection()
     const one = await addSource(connection)
-    // Its date does not move the start of the first sync.
+    // Its name does not move the start of the first sync.
     granola.notes.push(note(4, { created_at: "2026-01-10T00:00:00Z" }))
     const files = await synced(
       connection,
@@ -494,6 +494,7 @@ describe("Granola source adapter (Postgres + msw)", () => {
       new Map([
         [`${ROOT}9999-99-99-x.md`, "x"],
         [`${ROOT}2026-01-01-x.md`, "x"],
+        [`${ROOT}2026-01-01-x--${granolaNoteId(99)}.md`, "x"],
       ]),
     )
     expect(names(files)).toEqual([pathOf(1), pathOf(2)])
@@ -550,6 +551,9 @@ describe("Granola source adapter (Postgres + msw)", () => {
       ...Array.from({ length: 1_600 }, (_, index) => note(index + 1)),
       ...[2_001, 2_002].map((n) => note(n, firstDay)),
       ...[3_001, 3_002].map((n) => note(n, firstDay, [GRANOLA_OTHER_FOLDER])),
+      note(3_003, { ...firstDay, summary_markdown: null, summary_text: "" }, [
+        GRANOLA_OTHER_FOLDER,
+      ]),
     ]
     const files = await synced(connection, one)
     expect(noteReads()).toBe(1_500)

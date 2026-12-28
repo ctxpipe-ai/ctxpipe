@@ -14,6 +14,7 @@ import {
   getGranolaConnectionConfig,
   markGranolaConnectionRevoked,
   saveGranolaSyncResult,
+  startGranolaFolders,
 } from "../../models/granola-connector.js"
 import { getLogger, log } from "../../observability/logger.js"
 import type { GitFileChange } from "../git/file-change.js"
@@ -50,40 +51,20 @@ const missingDetail = (folderId: string) =>
  * a file that ctxpipe did not write.
  */
 function notePathParts(path: string) {
-  const [, root, day, id] =
-    /^(granola\/folders\/[^/]+\/)(\d{4}-\d{2}-\d{2})-[^/]+--(not_[A-Za-z0-9]{14})\.md$/.exec(
+  const [, folderId, day, noteId] =
+    /^granola\/folders\/([^/]+)\/(\d{4}-\d{2}-\d{2})-[^/]+--(not_[A-Za-z0-9]{14})\.md$/.exec(
       path,
     ) ?? []
-  return root && day && id && !Number.isNaN(Date.parse(day))
-    ? { root, day, id }
-    : null
-}
-
-/** The first day of a first sync, which takes 90 days. */
-const firstSyncDay = () =>
-  new Date(Date.now() - 90 * DAY_MS).toISOString().slice(0, 10)
-
-/**
- * The first day of the notes of a folder, by folder root. After the first
- * sync, the oldest copy sets the start, so a copy stays while its note stays in
- * the folder.
- */
-function firstNoteDays(paths: readonly string[]): (root: string) => string {
-  const start = firstSyncDay()
-  const days = new Map<string, string>()
-  for (const path of paths) {
-    const note = notePathParts(path)
-    if (note && note.day < (days.get(note.root) ?? start))
-      days.set(note.root, note.day)
-  }
-  return (root) => days.get(root) ?? start
+  return folderId && day && noteId ? { folderId, day, noteId } : null
 }
 
 /** The folders of one sync, with their newest notes. No note is read here. */
 async function listFolders(input: {
   apiKey: string
   folderIds: readonly string[]
-  existing: ReadonlyArray<{ path: string }>
+  /** The first day of each folder and Workspace of the connection. */
+  starts: Record<string, string>
+  isWanted: (path: string) => boolean
 }): Promise<Map<string, { name: string; notes: GranolaListedNote[] }>> {
   const names = new Map(
     (await listGranolaFolders(input.apiKey)).map(({ id, name }) => [id, name]),
@@ -92,13 +73,14 @@ async function listFolders(input: {
     string,
     { name: string; notes: GranolaListedNote[] }
   >()
-  // The start of the Workspace with the oldest copy. `fileFilter` applies the
-  // start of each Workspace.
-  const firstDays = firstNoteDays(input.existing.map(({ path }) => path))
   for (const folderId of input.folderIds) {
     const name = names.get(folderId)
     if (name === undefined) continue
-    const firstDay = firstDays(granolaFolderRoot(folderId))
+    // The first day of any Workspace. `isWanted` applies the day of each one.
+    const [firstDay] = Object.entries(input.starts)
+      .flatMap(([key, day]) => (key.endsWith(`/${folderId}`) ? [day] : []))
+      .sort()
+    if (!firstDay) throw new Error("A Granola folder has no first day")
     const notes = await listGranolaFolderNotes({
       apiKey: input.apiKey,
       folderId,
@@ -108,7 +90,7 @@ async function listFolders(input: {
     folders.set(folderId, {
       name,
       notes: notes
-        .filter((note) => note.createdAt.slice(0, 10) >= firstDay)
+        .filter((note) => input.isWanted(granolaNotePath(folderId, note)))
         // Granola does not state an order of the list.
         .sort(
           (a, b) =>
@@ -126,8 +108,6 @@ async function listFolders(input: {
  */
 function noteReader(input: {
   apiKey: string
-  /** The number of folders that the sync reads. */
-  folders: number
   existing: ReadonlyArray<{ path: string; sha: string | null }>
   /** The hashes of the copies that the last sync had. */
   before: ReadonlySet<string>
@@ -139,16 +119,13 @@ function noteReader(input: {
   for (const { path } of input.existing) {
     const note = notePathParts(path)
     if (!note) continue
-    const key = `${note.root}${note.id}`
+    const key = `${note.folderId}/${note.noteId}`
     copiesOf.set(key, [...(copiesOf.get(key) ?? []), path])
   }
   // At 5 requests a second, one sync reads notes for about 5 minutes.
   let readsLeft = 1_500
-  // The notes that had no summary in the last sync have their own limit, so
-  // that they do not use the reads of the other notes.
+  // Of these, the most for notes that had no summary in the last sync.
   let emptyReadsLeft = 100
-  // Each folder that comes later keeps one read, for its oldest note.
-  let foldersLeft = input.folders
   let failuresInARow = 0
   const result = {
     problem: null as GranolaSyncProblem | null,
@@ -166,7 +143,7 @@ function noteReader(input: {
     try {
       let note = answers.get(listed.id)
       if (note === undefined) {
-        if (readsLeft <= foldersLeft || failuresInARow >= 5) return "waiting"
+        if (readsLeft <= 0 || failuresInARow >= 5) return "waiting"
         readsLeft -= 1
         note = await getGranolaNote(input.apiKey, listed.id)
         failuresInARow = 0
@@ -198,7 +175,6 @@ function noteReader(input: {
     folder: { id: string; name: string },
     notes: readonly GranolaListedNote[],
   ) {
-    foldersLeft -= 1
     const files: GitFileChange[] = []
     const preserve: string[] = []
     const copyHash = (path: string, sha: string, listed: GranolaListedNote) =>
@@ -218,18 +194,7 @@ function noteReader(input: {
         )
         .digest("hex")
         .slice(0, 16)
-    /**
-     * The oldest note of the first sync comes first: its copy keeps the start
-     * of the folder when the other notes wait for a later day.
-     */
-    const start = firstSyncDay()
-    const oldest = notes
-      .filter((note) => note.createdAt.slice(0, 10) >= start)
-      .at(-1)
-    const ordered = oldest
-      ? [oldest, ...notes.filter((note) => note !== oldest)]
-      : notes
-    for (const listed of ordered) {
+    for (const listed of notes) {
       const path = granolaNotePath(folder.id, listed)
       const sha = shaOf.get(path)
       const current = sha && copyHash(path, sha, listed)
@@ -245,7 +210,6 @@ function noteReader(input: {
           continue
         }
         emptyReadsLeft -= 1
-        readsLeft += 1
       }
       const note = await readNote(folder, listed)
       if (note === "gone") continue
@@ -256,10 +220,7 @@ function noteReader(input: {
       if (note === "waiting") {
         result.problem ??= "waiting"
         // The last copy stays, also when the note has a new title.
-        preserve.push(
-          ...(copiesOf.get(`${granolaFolderRoot(folder.id)}${listed.id}`) ??
-            []),
-        )
+        preserve.push(...(copiesOf.get(`${folder.id}/${listed.id}`) ?? []))
         continue
       }
       files.push(note)
@@ -279,11 +240,28 @@ function noteReader(input: {
 export const granolaSourceAdapter: SourceAdapter<GranolaSourceScope> = {
   provider: "granola",
   managedPaths: (scope) => scope.folders.map(granolaFolderRoot),
-  fileFilter: (existing) => {
-    const firstDays = firstNoteDays(existing)
-    return (path) => {
+  // The first sync of a folder in a Workspace takes 90 days, and keeps that
+  // first day. So a copy stays while its note stays in the folder, and a note
+  // that waits for a later sync does not drop out.
+  fileFilter: async ({ orgId, connectionId, workspaces }) => {
+    const firstDay = new Date(Date.now() - 90 * DAY_MS)
+      .toISOString()
+      .slice(0, 10)
+    const starts = await startGranolaFolders({
+      orgId,
+      connectionId,
+      starts: Object.fromEntries(
+        [...workspaces].flatMap(([workspaceId, scopes]) =>
+          scopes.flatMap(({ folders }) =>
+            folders.map((id) => [`${workspaceId}/${id}`, firstDay]),
+          ),
+        ),
+      ),
+    })
+    return (workspaceId, path) => {
       const note = notePathParts(path)
-      return !note || note.day >= firstDays(note.root)
+      const start = note && starts[`${workspaceId}/${note.folderId}`]
+      return !start || note.day >= start
     }
   },
   async fetch({
@@ -293,6 +271,7 @@ export const granolaSourceAdapter: SourceAdapter<GranolaSourceScope> = {
     env,
     existing = [],
     countFailures,
+    isWanted,
   }) {
     const folderIds = [...new Set(scopes.flatMap((scope) => scope.folders))]
     const keepAll = { files: [], keepPaths: folderIds.map(granolaFolderRoot) }
@@ -307,7 +286,12 @@ export const granolaSourceAdapter: SourceAdapter<GranolaSourceScope> = {
     // fails the full sync. A refused key or plan also shows on the card.
     let folders: Awaited<ReturnType<typeof listFolders>>
     try {
-      folders = await listFolders({ apiKey, folderIds, existing })
+      folders = await listFolders({
+        apiKey,
+        folderIds,
+        starts: connection.folderStarts ?? {},
+        isWanted,
+      })
     } catch (error) {
       const status = error instanceof GranolaStatusError ? error.status : null
       if (status === 401) await markGranolaConnectionRevoked(row)
@@ -321,7 +305,6 @@ export const granolaSourceAdapter: SourceAdapter<GranolaSourceScope> = {
 
     const reader = noteReader({
       apiKey,
-      folders: folders.size,
       existing,
       before: new Set(connection.copies),
     })

@@ -25,21 +25,29 @@ export class GranolaUnauthorizedError extends GranolaStatusError {
   }
 }
 
-/** The next free start of each API key in this process. */
-const nextStart = new Map<string, number>()
+/** The end of the last turn of each API key in this process. */
+const lastTurn = new Map<string, Promise<unknown>>()
 
-/** Wait until a request of a sync can start: Granola takes 5 a second. */
+/**
+ * Wait until a request can start. The requests of one key start 200 ms apart,
+ * because Granola takes 5 a second. Each caller takes its turn before it waits,
+ * so two syncs share the pace.
+ */
 async function waitForTurn(apiKey: string): Promise<void> {
-  const now = performance.now()
-  const wait = (nextStart.get(apiKey) ?? now) - now
-  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
-  for (const [key, time] of nextStart) if (time <= now) nextStart.delete(key)
-  nextStart.set(apiKey, performance.now() + 200)
+  const turn = lastTurn.get(apiKey) ?? Promise.resolve()
+  const end = turn.then(
+    () => new Promise((resolve) => setTimeout(resolve, 200)),
+  )
+  lastTurn.set(apiKey, end)
+  void end.then(() => {
+    if (lastTurn.get(apiKey) === end) lastTurn.delete(apiKey)
+  })
+  await turn
 }
 
 /**
  * One GET request. On a rate limit, wait and send the same request again, so
- * that the sync still succeeds. The requests of a sync have a pace, but other
+ * that the sync still succeeds. The requests have a pace, but other
  * clients of the workspace use the same limit. An `interactive` request (an admin waits for
  * it) retries one time and waits at most 5 seconds. No error holds a value of
  * the answer: an answer can hold the text of a meeting.
@@ -62,8 +70,7 @@ async function granolaGet<T extends z.ZodTypeAny>(
   const url = new URL(request.path, "https://public-api.granola.ai")
   for (const [key, value] of Object.entries(request.query ?? {}))
     url.searchParams.set(key, value)
-  // An admin uses the burst that Granola allows.
-  if (!request.interactive) await waitForTurn(apiKey)
+  await waitForTurn(apiKey)
   for (let attempt = 0; ; attempt += 1) {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(30_000),

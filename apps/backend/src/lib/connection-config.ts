@@ -882,6 +882,11 @@ export const granolaConnectionConfigStoredSchema = z.object({
    * time in Granola. A note whose hash is here needs no new read.
    */
   copies: z.array(z.string()).optional(),
+  /**
+   * The first day of the notes that a Workspace gets from a folder, by
+   * `<workspace id>/<folder id>`. The first sync sets it, and it stays.
+   */
+  folderStarts: z.record(z.string(), z.string()).optional(),
 })
 
 export type GranolaConnectionConfigStored = z.infer<

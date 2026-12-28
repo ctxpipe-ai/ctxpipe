@@ -34,6 +34,8 @@ type SourceFetchInput<S> = {
    * has the same blob.
    */
   existing?: ReadonlyArray<{ path: string; sha: string | null }>
+  /** True when a Workspace of this sync gets the file at this path. */
+  isWanted: (path: string) => boolean
 }
 
 /** A provider whose sources sync files. A plain git source syncs none. */
@@ -51,14 +53,17 @@ export type SourceAdapter<
    */
   managedPaths(scope: S): string[]
   /**
-   * Optional. The file filter of one Workspace. It gives false for a file that
-   * the Workspace does not get, although its scope owns the path: for example
-   * a note from before the first import of this Workspace, which another
-   * Workspace has. `existing` are the managed paths that the Workspace has
-   * now. The sync calls this one time for each Workspace, and the filter for
-   * each path. Default: each Workspace gets each file.
+   * Optional. Tell which Workspace gets a file that its scopes own. False, for
+   * example, for a note from before the first import of this Workspace, which
+   * another Workspace has. The sync calls this one time, before the fetch.
+   * Default: each Workspace gets each file.
    */
-  fileFilter?(existing: readonly string[]): (path: string) => boolean
+  fileFilter?(input: {
+    orgId: string
+    connectionId: string
+    /** The scopes of each Workspace in this sync, by Workspace id. */
+    workspaces: ReadonlyMap<string, readonly S[]>
+  }): Promise<(workspaceId: string, path: string) => boolean>
   /**
    * Optional. True when the files cannot be fetched again (captures): a
    * removed or narrowed scope keeps its files, and the cleanup deletes none.
