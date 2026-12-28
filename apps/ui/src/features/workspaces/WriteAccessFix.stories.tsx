@@ -1,3 +1,4 @@
+import { WRITE_STATUS_REASONS } from "backend/domain/workspaces/write-status"
 import { HttpResponse, http } from "msw"
 import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
@@ -14,6 +15,11 @@ import preview from "../../../.storybook/preview"
 import { readOnlyWorkspace } from "./workspace-fixtures"
 import { WriteAccessFix, WriteAccessReason } from "./WriteAccessFix"
 
+const lostAccessWorkspace = {
+  ...readOnlyWorkspace,
+  readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+}
+
 const meta = preview.meta({
   title: "Components/Workspaces/WriteAccessFix",
   component: WriteAccessFix,
@@ -22,7 +28,7 @@ const meta = preview.meta({
     (Story) => (
       <div className="max-w-2xl bg-zinc-950 p-6">
         <InlineAlert variant="warning" title="Read-only" actions={<Story />}>
-          <WriteAccessReason workspace={readOnlyWorkspace} />
+          <WriteAccessReason workspace={lostAccessWorkspace} />
         </InlineAlert>
       </div>
     ),
@@ -37,7 +43,7 @@ const meta = preview.meta({
   },
   args: {
     orgSlug: "acme",
-    workspace: readOnlyWorkspace,
+    workspace: lostAccessWorkspace,
     onCheck: fn(),
   },
 })
