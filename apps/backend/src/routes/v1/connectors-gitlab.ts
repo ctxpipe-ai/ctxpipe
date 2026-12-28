@@ -1,6 +1,8 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../../app/env.js"
+import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
+import { resumeConnectionSources } from "../../domain/workspace-sources/resume-sources.js"
 import {
   addGitlabSigningToken,
   deleteGitlabConnection,
@@ -10,14 +12,14 @@ import {
   saveGitlabConnection,
 } from "../../models/gitlab-connector.js"
 import { getLogger } from "../../observability/logger.js"
+import { retryFailedHostRepositories } from "../../services/git/host-repositories.js"
 import {
   GitlabUnauthorizedError,
   listGitlabCatalog,
   verifyGitlabToken,
 } from "../../services/gitlab/client.js"
-import { retryFailedGitlabRepositories } from "../../services/gitlab/repositories.js"
-import { resumeGitlabSources } from "../../services/gitlab/resume-sources.js"
 import { GITLAB_SIGNING_TOKEN } from "../../services/gitlab/signature.js"
+import { gitlabSourceAdapter } from "../../services/gitlab/workspace-source-adapter.js"
 
 const ConnectionIdQuerySchema = z.object({ connectionId: z.string().min(1) })
 const errorResponse = (description: string) => ({
@@ -204,9 +206,14 @@ export const gitlabConnectorRoutes = new OpenAPIHono<AppEnv>({
     // The connection is saved: a failed start must not fail the request. The
     // user can index the repository again.
     for (const start of [
-      () => retryFailedGitlabRepositories(orgId, getLogger()),
+      () => retryFailedHostRepositories(orgId, GITLAB_ORIGIN, getLogger()),
       () =>
-        resumeGitlabSources({ orgId, connectionId: savedId, env: c.var.env }),
+        resumeConnectionSources({
+          adapter: gitlabSourceAdapter,
+          orgId,
+          connectionId: savedId,
+          env: c.var.env,
+        }),
     ])
       await start().catch((error: unknown) =>
         getLogger().error(

@@ -1,4 +1,5 @@
 import type { Env } from "../../config/env.js"
+import { bitbucketSourceAdapter } from "../../services/bitbucket/workspace-source-adapter.js"
 import { buildkiteSourceAdapter } from "../../services/buildkite/workspace-source-adapter.js"
 import { confluenceSourceAdapter } from "../../services/confluence/workspace-source-adapter.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
@@ -77,13 +78,18 @@ export type SourceAdapter<
   mergeEvents?(events: readonly unknown[]): unknown
   /**
    * Optional. A sync problem of an `ok` source, for example a page that
-   * failed too many times. The source list shows it at read time.
+   * failed too many times. The source list shows it at read time. With the
+   * status `ok`, it shows only the detail, for example the progress of an
+   * import.
    */
   syncStatus?(input: {
     orgId: string
     connectionId: string
     scope: S
-  }): Promise<{ status: "invalid" | "out_of_access"; detail: string } | null>
+  }): Promise<{
+    status: "ok" | "invalid" | "out_of_access"
+    detail: string
+  } | null>
   /**
    * Fetch the content of the union of `scopes` one time. Return files at
    * Workspace repository paths. A file belongs to each Workspace whose scope
@@ -131,6 +137,11 @@ export type SourceFetchResult = (
    * `files`.
    */
   deletePaths?: string[]
+  /**
+   * The request limit of the provider stopped the read before its end. The
+   * workflow starts one more full sync of the connection in an hour.
+   */
+  continueLater?: boolean
 }
 
 /**
@@ -146,4 +157,5 @@ export const SOURCE_ADAPTERS: Partial<Record<SourceProvider, SourceAdapter>> = {
   slack: slackSourceAdapter,
   buildkite: buildkiteSourceAdapter as SourceAdapter,
   gitlab: gitlabSourceAdapter as SourceAdapter,
+  bitbucket: bitbucketSourceAdapter as SourceAdapter,
 }

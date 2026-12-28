@@ -3,9 +3,13 @@ import { z } from "zod"
 
 import type { AppEnv } from "../../../app/env.js"
 import { enqueueConnectionSourcesSync } from "../../../domain/workspace-sources/enqueue.js"
+import { GITLAB_ORIGIN } from "../../../domain/workspace-sources/providers/git.js"
 import { getGitlabWebhookTarget } from "../../../models/gitlab-connector.js"
 import { getLogger } from "../../../observability/logger.js"
-import { ingestGitlabProject } from "../../../services/gitlab/repositories.js"
+import {
+  hostRepositoriesAt,
+  ingestHostRepositories,
+} from "../../../services/git/host-repositories.js"
 import {
   readGitlabWebhookSignature,
   verifyGitlabWebhookSignature,
@@ -78,9 +82,13 @@ export function registerGitlabWebhookRoute(app: OpenAPIHono<AppEnv>) {
     const change = gitlabItemChange(payload)
     try {
       if (push && push.ref === `refs/heads/${push.project.default_branch}`)
-        await ingestGitlabProject(
+        await ingestHostRepositories(
           target.orgId,
-          push.project.path_with_namespace,
+          await hostRepositoriesAt(
+            target.orgId,
+            GITLAB_ORIGIN,
+            push.project.path_with_namespace,
+          ),
           getLogger(),
         )
       // One sync applies the item events of a window (`mergeEvents`).

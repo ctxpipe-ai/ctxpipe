@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { bitbucketSourceScope } from "./providers/bitbucket.js"
 import { buildkiteSourceScope } from "./providers/buildkite.js"
 import { confluenceSourceScope } from "./providers/confluence.js"
 import { gitSourceScope } from "./providers/git.js"
@@ -38,6 +39,7 @@ const PROVIDER_SCOPES = {
   buildkite: buildkiteSourceScope,
   plain: plainSourceScope,
   gitlab: gitlabSourceScope,
+  bitbucket: bitbucketSourceScope,
   git: gitSourceScope,
 }
 

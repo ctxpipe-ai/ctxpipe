@@ -1,8 +1,20 @@
-import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
+import {
+  BITBUCKET_ORIGIN,
+  GITLAB_ORIGIN,
+} from "../../domain/workspace-sources/providers/git.js"
+import {
+  listInstalledBitbucketConnections,
+  markBitbucketConnectionRevoked,
+} from "../../models/bitbucket-connector.js"
 import {
   listInstalledGitlabConnections,
   markGitlabConnectionRevoked,
 } from "../../models/gitlab-connector.js"
+import {
+  BITBUCKET_GIT_USERNAME,
+  BitbucketUnauthorizedError,
+  bitbucketTokenReadsCode,
+} from "../bitbucket/client.js"
 import {
   GitlabUnauthorizedError,
   gitlabTokenReadsCode,
@@ -37,6 +49,16 @@ const HOSTS = new Map<string, PlainGitHost>([
       readsCode: gitlabTokenReadsCode,
       isUnauthorized: (error) => error instanceof GitlabUnauthorizedError,
       markRevoked: markGitlabConnectionRevoked,
+    },
+  ],
+  [
+    BITBUCKET_ORIGIN,
+    {
+      username: BITBUCKET_GIT_USERNAME,
+      connections: listInstalledBitbucketConnections,
+      readsCode: bitbucketTokenReadsCode,
+      isUnauthorized: (error) => error instanceof BitbucketUnauthorizedError,
+      markRevoked: markBitbucketConnectionRevoked,
     },
   ],
 ])

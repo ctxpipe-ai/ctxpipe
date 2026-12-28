@@ -1,0 +1,211 @@
+import type { Env } from "../../config/env.js"
+import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
+import type { BitbucketSourceScope } from "../../domain/workspace-sources/providers/bitbucket.js"
+import {
+  type SourceItem,
+  syncSourceItems,
+} from "../../domain/workspace-sources/sync-items.js"
+import {
+  type BitbucketConnection,
+  bitbucketRequestsLeft,
+  getBitbucketConnection,
+  getBitbucketConnectionConfig,
+  markBitbucketConnectionRevoked,
+  saveBitbucketReads,
+  takeBitbucketRequests,
+} from "../../models/bitbucket-connector.js"
+import {
+  BitbucketUnauthorizedError,
+  bitbucketTokenReadsCode,
+} from "./client.js"
+import { bitbucketPullRequestsRoot } from "./converter.js"
+import {
+  type BitbucketRead,
+  readBitbucketPullRequests,
+} from "./pull-requests.js"
+import {
+  bitbucketEventChanges,
+  mergeBitbucketSourceEvents,
+} from "./source-event.js"
+
+const RECONNECT_DETAIL =
+  "Bitbucket does not accept the access token of this connection any more. Reconnect Bitbucket on the Connectors page."
+
+const missingDetail = (repository: string) =>
+  `ctxpipe cannot read the pull requests of the Bitbucket repository ${repository}. Check its name, and that the access token can read its pull requests.`
+
+type Item = SourceItem & { repository: string }
+
+function items(scopes: readonly BitbucketSourceScope[]): Item[] {
+  const names = scopes.flatMap(({ repositories }) =>
+    repositories.map((name) => name.toLowerCase()),
+  )
+  return [...new Set(names)].map((repository) => ({
+    repository,
+    key: `repository:${repository}`,
+    root: bitbucketPullRequestsRoot(repository),
+  }))
+}
+
+async function loadConnection(
+  orgId: string,
+  connectionId: string,
+  env: Env,
+): Promise<BitbucketConnection> {
+  const connection = await getBitbucketConnection(orgId, connectionId, env)
+  if (!connection) throw new Error("The Bitbucket connection does not exist")
+  return connection
+}
+
+/**
+ * The Bitbucket adapter of the Workspace sources sync (ADR-095). A full sync
+ * reads the new and the changed pull requests of all repositories, the last
+ * changed first. A webhook event reads only the changed ones. Both stop when
+ * the hour of the connection has no request left. Then they keep each file,
+ * and ask for one more sync in an hour.
+ */
+export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
+  provider: "bitbucket",
+  managedPaths: (scope) => items([scope]).map((item) => item.root),
+  async fetch({
+    orgId,
+    connectionId,
+    scopes,
+    env,
+    event,
+    existing = [],
+    countFailures,
+  }) {
+    const all = items(scopes)
+    const connection = await loadConnection(orgId, connectionId, env)
+    // A revoked connection keeps every file until a reconnect.
+    if (connection.status === "revoked")
+      return { files: [], keepPaths: all.map((item) => item.root) }
+
+    const changes = bitbucketEventChanges(event)
+    const ids = changes && Map.groupBy(changes, ({ repository }) => repository)
+    const selected = all.filter(({ repository }) => !ids || ids.has(repository))
+    let granted = 0
+    let read: BitbucketRead | undefined
+    let failure: unknown
+    try {
+      read = await readBitbucketPullRequests({
+        accessToken: connection.accessToken,
+        repositories: selected.map(({ repository }) => repository),
+        ids:
+          ids &&
+          new Map(
+            [...ids].map(([repository, list]) => [
+              repository,
+              list.map(({ id }) => id),
+            ]),
+          ),
+        existing,
+        states: connection.reads,
+        left: bitbucketRequestsLeft(connection),
+        take: async () => {
+          if (granted === 0)
+            granted = await takeBitbucketRequests({
+              orgId,
+              connectionId,
+              count: 5,
+            })
+          if (granted === 0) return false
+          granted -= 1
+          return true
+        },
+      })
+    } catch (error) {
+      failure = error
+    }
+    const result = await syncSourceItems({
+      provider: "bitbucket",
+      orgId,
+      connectionId,
+      items: all,
+      partial: changes !== undefined,
+      skip: (item) => !selected.includes(item),
+      sourceSync: connection.sourceSync,
+      countFailures,
+      existing,
+      read: async (item) => {
+        const found = read?.repositories.get(item.repository)
+        if (!found) throw failure
+        if ("error" in found) throw found.error
+        if ("missing" in found)
+          return { missing: missingDetail(item.repository) }
+        // No sync deletes a pull request: each file that it did not read stays.
+        return { files: found.files, preserve: [item.root] }
+      },
+      isRevoked: (error) => error instanceof BitbucketUnauthorizedError,
+      markRevoked: () =>
+        markBitbucketConnectionRevoked({
+          orgId,
+          connectionId,
+          accessTokenEnc: connection.accessTokenEnc,
+        }),
+    })
+    if (read)
+      await saveBitbucketReads({ orgId, connectionId, reads: read.states })
+    return { ...result, ...(read?.stopped ? { continueLater: true } : {}) }
+  },
+  /** It asks the git endpoint, which does not use the requests of the API. */
+  async checkAccess({ orgId, connectionId, scope, env }) {
+    const connection = await loadConnection(orgId, connectionId, env)
+    if (connection.status === "revoked") return RECONNECT_DETAIL
+    const unreadable: string[] = []
+    try {
+      for (const { repository } of items([scope]))
+        if (
+          !(await bitbucketTokenReadsCode(connection.accessToken, repository))
+        )
+          unreadable.push(repository)
+    } catch (error) {
+      if (!(error instanceof BitbucketUnauthorizedError)) throw error
+      await markBitbucketConnectionRevoked({
+        orgId,
+        connectionId,
+        accessTokenEnc: connection.accessTokenEnc,
+      })
+      return RECONNECT_DETAIL
+    }
+    return unreadable.length ? unreadable.map(missingDetail).join(" ") : null
+  },
+  matchesEvent: ({ event, scope }) => {
+    const changes = bitbucketEventChanges(event)
+    return (
+      !changes ||
+      scope.repositories.some((name) =>
+        changes.some(({ repository }) => repository === name.toLowerCase()),
+      )
+    )
+  },
+  mergeEvents: mergeBitbucketSourceEvents,
+  async syncStatus({ orgId, connectionId, scope }) {
+    const config = await getBitbucketConnectionConfig(orgId, connectionId)
+    if (!config) return null
+    if (config.status === "revoked")
+      return { status: "out_of_access", detail: RECONNECT_DETAIL }
+    const names = items([scope]).map(({ repository }) => repository)
+    const states = names.flatMap((name) => config.reads[name] ?? [])
+    const waiting = names.length - states.length
+    const read = states.reduce(
+      (sum, state) => sum + Math.min(state.read, state.total),
+      0,
+    )
+    const total = states.reduce((sum, state) => sum + state.total, 0)
+    if (!waiting && read >= total) return null
+    return {
+      status: "ok",
+      detail: [
+        `The first import is not complete: ${read} of ${total} pull requests are here.`,
+        ...(waiting
+          ? [
+              `${waiting} ${waiting === 1 ? "repository waits" : "repositories wait"}.`,
+            ]
+          : []),
+        "The rest follows, the newest first, at the speed that the request limit of Bitbucket allows.",
+      ].join(" "),
+    }
+  },
+}

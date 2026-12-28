@@ -4,6 +4,7 @@ import {
   extractUrls,
   findLinearIdentifiers,
   githubIssueOrPullDedupKey,
+  bitbucketPullRequestDedupKey,
   gitlabItemDedupKey,
   issueDedupKey,
   linearIdDedupKey,
@@ -46,7 +47,8 @@ const LINEAR_KINDS: Record<string, string> = {
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
  * `plain/threads/labels/<id>/…`,
  * `gitlab/{merge-requests,issues}/<project path>/<iid>.md`,
- * `gitlab/epics/<group path>/-/<iid>.md`.
+ * `gitlab/epics/<group path>/-/<iid>.md`,
+ * `bitbucket/pull-requests/<workspace>/<repository>/<id>.md`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -86,6 +88,8 @@ export function mirrorUnitKind(path: string): string | null {
         parts.length === 5
         ? "Ticket"
         : null
+    case "bitbucket":
+      return bitbucketMirrorRepository(path) ? "PullRequest" : null
     case "gitlab":
       if (parts.length < 5) return null
       if (parts[1] === "merge-requests") return "PullRequest"
@@ -93,6 +97,14 @@ export function mirrorUnitKind(path: string): string | null {
     default:
       return null
   }
+}
+
+/** The Bitbucket repository (`<workspace>/<name>`) of a mirrored pull request. */
+export function bitbucketMirrorRepository(path: string): string | null {
+  return (
+    /^bitbucket\/pull-requests\/([^/]+\/[^/]+)\/\d+\.md$/.exec(path)?.[1] ??
+    null
+  )
 }
 
 /** The full path of the GitLab project of a mirrored merge request or issue. */
@@ -178,6 +190,8 @@ function urlKeys(url: string, sites: ProviderSites): string[] {
   if (github) keys.push(github)
   const gitlab = gitlabItemDedupKey(url)
   if (gitlab) keys.push(gitlab)
+  const bitbucket = bitbucketPullRequestDedupKey(url)
+  if (bitbucket) keys.push(bitbucket)
   return keys
 }
 

@@ -221,6 +221,9 @@ export function checkPlainGitUrl(
 /** The one GitLab server that the connector reads (ADR-085). */
 export const GITLAB_ORIGIN = "https://gitlab.com"
 
+/** The one Bitbucket server that the connector reads: Bitbucket Cloud (ADR-095). */
+export const BITBUCKET_ORIGIN = "https://bitbucket.org"
+
 /**
  * {@link checkPlainGitUrl}, with the URL that git fetches. GitLab answers a
  * repository path with no `.git` with a redirect to the path with `.git`.

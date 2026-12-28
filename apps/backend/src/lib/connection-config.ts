@@ -890,3 +890,52 @@ export const gitlabConnectionConfigStoredSchema = z.object({
 export type GitlabConnectionConfigStored = z.infer<
   typeof gitlabConnectionConfigStoredSchema
 >
+
+/**
+ * Stored in `connections.config` for `type === "bitbucket"` (ADR-095). An
+ * organization owner or admin pastes the access token. Each webhook of
+ * Bitbucket has its own secret, which counts only for its workspace or
+ * repository.
+ */
+export const bitbucketConnectionConfigStoredSchema = z.object({
+  /** The repository of the setup check, in lowercase: `<workspace>/<name>`. */
+  repository: z.string().min(1),
+  accessTokenEnc: z.string().min(1),
+  webhookSecrets: z.array(
+    z.object({
+      /** `<workspace>` or `<workspace>/<repository>`, in lowercase. */
+      path: z.string().min(1),
+      secretEnc: z.string().min(1),
+    }),
+  ),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+  /** The API requests of the mirror in the last hour, by the time of each block. */
+  requests: z
+    .array(z.object({ at: z.string(), count: z.number() }))
+    .default([]),
+  /** How far the mirror read the pull requests of each repository. */
+  reads: z
+    .record(
+      z.string(),
+      z.object({
+        /** The start of the last sync that read each change until then. */
+        at: z.string(),
+        /**
+         * Pull requests that last changed at this time or before are not all
+         * read yet. Null when the first import is complete.
+         */
+        downTo: z.string().nullable(),
+        /** The mirrored pull requests, and the ones that the import reads. */
+        read: z.number(),
+        total: z.number(),
+      }),
+    )
+    .default({}),
+})
+
+export type BitbucketConnectionConfigStored = z.infer<
+  typeof bitbucketConnectionConfigStoredSchema
+>
+export type BitbucketReadState =
+  BitbucketConnectionConfigStored["reads"][string]

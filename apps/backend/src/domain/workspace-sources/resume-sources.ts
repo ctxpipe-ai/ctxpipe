@@ -1,12 +1,12 @@
 import type { Env } from "../../config/env.js"
-import { requestConnectionSourcesSync } from "../../domain/workspace-sources/enqueue.js"
-import { gitlabSourceScopeSchema } from "../../domain/workspace-sources/providers/gitlab.js"
-import { applySourceLimit } from "../../domain/workspace-sources/source-limit.js"
 import {
   listConnectionSourceRows,
   recordSourceAccessCheck,
 } from "../../models/workspace-sources.js"
-import { gitlabSourceAdapter } from "./workspace-source-adapter.js"
+import type { SourceAdapter } from "./adapter.js"
+import { requestConnectionSourcesSync } from "./enqueue.js"
+import { applySourceLimit } from "./source-limit.js"
+import { SOURCE_SCOPES } from "./sources-file.js"
 
 /**
  * After a reconnect: check again each mirror source that the old token could
@@ -14,24 +14,29 @@ import { gitlabSourceAdapter } from "./workspace-source-adapter.js"
  * sources, so without the check such a source waits for its next commit.
  * Call it inside the org context, as `applySourceLimit`.
  */
-export async function resumeGitlabSources(input: {
+export async function resumeConnectionSources<
+  S extends Record<string, unknown>,
+>(input: {
+  adapter: SourceAdapter<S>
   orgId: string
   connectionId: string
   env: Env
 }): Promise<void> {
-  const { orgId, connectionId, env } = input
+  const { adapter, orgId, connectionId, env } = input
   const rows = await listConnectionSourceRows({
     orgId,
     connectionId,
     status: "out_of_access",
   })
   for (const { source } of rows) {
-    const scope = gitlabSourceScopeSchema.safeParse(source.scope).data
-    if (!scope) continue
-    const detail = await gitlabSourceAdapter.checkAccess?.({
+    const { data } = SOURCE_SCOPES[adapter.provider].schema.safeParse(
+      source.scope,
+    )
+    if (!data) continue
+    const detail = await adapter.checkAccess?.({
       orgId,
       connectionId,
-      scope,
+      scope: data as S,
       env,
     })
     await recordSourceAccessCheck({

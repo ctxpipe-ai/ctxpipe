@@ -232,6 +232,19 @@ export async function plainGitRemote(
   return { url, env: plainGitRemoteEnvironment(url, gitConfig, credential) }
 }
 
+/**
+ * As {@link plainGitRemote}, with the credential that the caller holds: the
+ * token of the connection that a mirror source names.
+ */
+export async function plainGitRemoteWith(
+  raw: string,
+  credential: PlainGitCredential,
+): Promise<{ url: string; env: Record<string, string> }> {
+  const { gitConfig } = network
+  const { url } = await resolvePlainGitRemote(raw)
+  return { url, env: plainGitRemoteEnvironment(url, gitConfig, credential) }
+}
+
 /** The default-branch tip of a plain git repository, or null. */
 export async function resolvePlainGitTip(
   source: PlainGitSource,

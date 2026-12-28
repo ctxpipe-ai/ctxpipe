@@ -185,7 +185,12 @@ export async function syncConnectionSources(input: {
     workspaceId: string,
     owners: readonly StampOwner[],
   ) => Promise<ReadonlyArray<ExistingBlob>>
-}): Promise<{ fetchedScopes: number; workspaces: string[] }> {
+}): Promise<{
+  fetchedScopes: number
+  workspaces: string[]
+  /** See `continueLater` of {@link SourceFetchResult}. */
+  continueLater?: boolean
+}> {
   const { adapter } = input
   const rows = (
     await listConnectionSourceRows({
@@ -354,7 +359,11 @@ export async function syncConnectionSources(input: {
     })
     written.push(workspaceId)
   }
-  return { fetchedScopes: scopes.length, workspaces: written }
+  return {
+    fetchedScopes: scopes.length,
+    workspaces: written,
+    ...(result.continueLater ? { continueLater: true } : {}),
+  }
 }
 
 /**

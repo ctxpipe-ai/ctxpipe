@@ -35,6 +35,7 @@ const DISPLAY_NAME_KEYS: Record<ConnectionType, readonly string[]> = {
   buildkite: ["organizationSlug"],
   plain: ["workspaceName"],
   gitlab: ["tokenName"],
+  bitbucket: ["repository"],
 }
 
 /** Read only the non-secret name keys of a connection config. */
