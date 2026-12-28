@@ -389,6 +389,25 @@ describe("Snyk client: refusals and rate limits", () => {
   const ignores = (answer: () => Response) =>
     http.get(`${API}/v1/org/${ORG}/project/${PROJECT}/ignores`, () => answer())
 
+  it("does not follow a redirect, so the token stays on the host of the region", async () => {
+    let followed = 0
+    server.use(
+      ignores(() =>
+        HttpResponse.json(null, {
+          status: 302,
+          headers: { location: "https://other.example/ignores" },
+        }),
+      ),
+      http.get("https://other.example/ignores", () => {
+        followed += 1
+        return HttpResponse.json({})
+      }),
+    )
+    const error = await errorOf(getSnykProjectIgnores(access, ORG, PROJECT))
+    expect(error).toBeInstanceOf(TypeError)
+    expect(followed).toBe(0)
+  })
+
   it("tells a dead token from a read that the plan or a permission refuses", async () => {
     const read = () => errorOf(getSnykProjectIgnores(access, ORG, PROJECT))
 

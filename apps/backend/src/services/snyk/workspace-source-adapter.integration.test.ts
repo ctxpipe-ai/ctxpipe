@@ -42,7 +42,8 @@ const root = (id: string) => `snyk/projects/${id}/`
 type Issue = {
   key: string
   title: string
-  ignored: boolean
+  /** Without it, the answer has a wrong shape. */
+  ignored?: boolean
   type?: string
   assetKey?: string
 }
@@ -367,6 +368,12 @@ describe("Snyk source adapter (Postgres + msw)", () => {
           seen.push(...(await sync(connection)).values())
           seen.push(await statusOf(connection, scope))
         }
+      // Then an answer that ctxpipe cannot parse, with the open issue in it.
+      snyk.status.clear()
+      snyk.issues.set(WEB, [
+        { key: "SNYK-JS-OPEN-1", title: "Remote Code Execution" },
+      ])
+      seen.push(...(await sync(connection)).values())
       seen.push(await storedConfig(connection))
     } finally {
       initLogger({ enabled: false })
@@ -376,8 +383,11 @@ describe("Snyk source adapter (Postgres + msw)", () => {
     expect((seen[0] as WorkspaceSliceWrite).workspaceId).toBe(workspace)
     const everything = JSON.stringify([seen, logged])
     expect(everything).not.toMatch(/SNYK-JS-OPEN-1|Remote Code Execution/)
-    // The outages are in the log, so the check above did read the log.
-    expect(everything).toContain("Source item capture failed")
+    // The errors are in the log, so the check above did read them.
+    expect(everything).toContain("The Snyk read of the ignores failed (500)")
+    expect(everything).toContain(
+      "The Snyk answer for the ignored issues has a wrong shape",
+    )
     expect(everything).not.toMatch(/ada@example\.com|snyk-token-fixture/)
   })
 
