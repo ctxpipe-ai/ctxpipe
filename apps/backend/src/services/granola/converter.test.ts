@@ -192,6 +192,27 @@ updated_at: "2026-10-20T16:45:00.000Z"
     expect(text.length).toBeLessThan(110_000)
   })
 
+  it.each([
+    [
+      "Chinese text",
+      "\u6c7a\u5b9a\u4e8b\u9805".repeat(30_000),
+      "\u6c7a\u5b9a\u4e8b\u9805",
+    ],
+    ["emoji", "\u{1F600}".repeat(60_000), "\u{1F600}"],
+    ["one long word", "x".repeat(100_010), "xxxx"],
+    ["a cut email", `${"x/".repeat(49_994)}oat@example.com`, "x/"],
+    ["a cut login", `${"x/".repeat(49_993)}https://oat:pw@example.com`, "x/"],
+    ["a cut phone number", `${"x/".repeat(49_996)}+61400000000`, "x/"],
+  ])("cuts a very long summary with no space: %s", (_name, summary, kept) => {
+    const started = performance.now()
+    const text = content({ summary })
+    expect(performance.now() - started).toBeLessThan(5_000)
+    expect(text).toContain(kept.repeat(20))
+    expect(text).toContain("The rest of this summary is in Granola.")
+    expect(text).not.toMatch(/oat|pw|614/)
+    expect(text.isWellFormed()).toBe(true)
+  })
+
   it("does not let a title or a folder name add front matter or a heading", () => {
     const file = granolaNoteFile(
       { ...folder, name: "A\n## B" },

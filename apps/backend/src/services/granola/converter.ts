@@ -102,11 +102,21 @@ function summaryBody(markdown: string): string {
   const limit = 100_000
   const cut = markdown.length > limit
   const start = markdown.slice(0, limit)
-  // Cut at a line end, else between two words: a cut in a word could hide an
-  // address from the redaction.
-  const lineEnd = start.lastIndexOf("\n")
-  const end = lineEnd > limit / 2 ? lineEnd : start.search(/\s\S*$/)
-  const head = cut ? start.slice(0, Math.max(end, 0)) : markdown
+  // Cut at a line end, else at a character that no address has: a space, a
+  // comma, or a Chinese character. A cut in an address could hide it from the
+  // redaction. Without such a character, the last part of an address goes too.
+  const end = [
+    start.lastIndexOf("\n"),
+    start.search(/[^\w.%+@:/?#&=~-][\w.%+@:/?#&=~-]*$/u),
+  ].find((index) => index > limit / 2)
+  const head = !cut
+    ? markdown
+    : end
+      ? start.slice(0, end)
+      : start.replace(
+          /(?:https?:\/\/[^\s/]*|[^\s@]{0,320}@[^\s@]{0,320}|[+\d()-]{1,30})$/,
+          "",
+        )
   const body = articleText(
     withoutCallLinks(
       emailsShown(head)
