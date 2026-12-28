@@ -73,8 +73,8 @@ the call fails. The scan does not read images.
 
 On hosted ctxpipe, each model call goes through OpenRouter to
 [zero data retention (ZDR)](https://openrouter.ai/docs/guides/features/zdr)
-endpoints only. Our OpenRouter account enforces this, so the model providers do
-not store your prompts or train on them. See the
+endpoints only. Our OpenRouter account enforces this, so requests go only to
+endpoints that meet the OpenRouter ZDR policy. See the
 [OpenRouter privacy policy](https://openrouter.ai/privacy).
 
 ## Retention
@@ -94,8 +94,9 @@ the conversation in your repository stays. For deletion times, export, or a DPA,
 
 ## Certifications
 
-SOC 2 and ISO 27001 for ctxpipe are on the roadmap. Our infrastructure
-sub-processors publish their own compliance and security documents.
+We do not have a SOC 2 report or ISO/IEC 27001 certification.
+See [Hosted security](/docs/resources/security) for the controls we use
+today and how we check them.
 
 For questions about your data, sub-processors, or contracts,
 [get in touch](/docs/getting-started/get-in-touch).
