@@ -1,5 +1,5 @@
 import { eq, sql } from "drizzle-orm"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
@@ -7,10 +7,12 @@ import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
 import { encodeSlackBotTokenForDb } from "../../lib/connection-config.js"
 import { upsertConnectionDirectory } from "../../models/connection-directory.js"
+import { storeOrganizationPlan } from "../../models/organization-plan.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { slackMentionAgent } from "../../openworkflow/workflows/slack-mention-agent.js"
 import { workspaceConnectorMirror } from "../../openworkflow/workflows/workspace-connector-mirror.js"
+import { BILLING_TEST_ENV } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { cancelWorkflowRunIfOpen } from "../../test/open-workflow-runs.js"
 import { ensureOrgRepositoryForGitUrl } from "./ensure-org-repository.js"
@@ -23,6 +25,7 @@ it.each([
   "child_failure_fallback",
   "source",
   "no_source",
+  "paused",
 ] as const)(
   "handles Slack %s through durable intent and mirror steps before publishing status",
   { timeout: 45_000 },
@@ -126,6 +129,19 @@ it.each([
               },
             ],
           })
+        if (mode === "paused") {
+          for (const [name, value] of Object.entries(BILLING_TEST_ENV))
+            vi.stubEnv(name, value)
+          await storeOrganizationPlan(f.org.id, {
+            ref: null,
+            plan: {
+              name: "Blue",
+              sourceLimit: null,
+              state: "ingestion_paused",
+            },
+            asOf: new Date(),
+          })
+        }
         f.runner.implementWorkflow(slackMentionAgent.spec, slackMentionAgent.fn)
         f.runner.implementWorkflow(
           workspaceConnectorMirror.spec,
@@ -151,7 +167,8 @@ it.each([
           mentionText:
             mode === "bare" ||
             mode.startsWith("child_failure") ||
-            mode.endsWith("source")
+            mode.endsWith("source") ||
+            mode === "paused"
               ? "<@B1>"
               : mode === "intent"
                 ? "<@B1> capture this"
@@ -209,8 +226,11 @@ it.each([
             return
           }
           const result = await handle.result({ timeoutMs: 20_000 })
-          if (mode === "no_source") {
-            expect(result).toEqual({ kind: "failed", errorCode: "no_source" })
+          if (mode === "no_source" || mode === "paused") {
+            expect(result).toEqual({
+              kind: "failed",
+              errorCode: mode === "paused" ? "ingestion_paused" : mode,
+            })
             expect(f.git("--git-dir", f.remote, "rev-parse", "main")).toBe(
               f.sha,
             )
@@ -220,7 +240,9 @@ it.each([
               {
                 body: {
                   text: expect.stringContaining(
-                    "no Workspace has this channel",
+                    mode === "paused"
+                      ? "ingestion is paused for your organization"
+                      : "no Workspace has this channel",
                   ),
                 },
               },

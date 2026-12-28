@@ -265,7 +265,12 @@ export const slackMentionAgent = defineWorkflow(
       if (!published)
         throw new Error("Slack capture status could not be published")
     })
-    if (outcome.kind === "failed" && outcome.errorCode !== "no_source")
+    // The user got the answer in the thread, and there is nothing to repair.
+    if (
+      outcome.kind === "failed" &&
+      outcome.errorCode !== "no_source" &&
+      outcome.errorCode !== "ingestion_paused"
+    )
       throw new Error(outcome.error ?? "Slack mention agent failed")
     return outcome
   },
