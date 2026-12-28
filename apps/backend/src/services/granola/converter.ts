@@ -69,7 +69,7 @@ const emailsShown = (text: string) =>
  */
 const withoutCallLinks = (text: string) =>
   text.replace(
-    /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]{1,63}\.){0,5}(?:zoom\.us|zoomgov\.com|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si|chime\.aws|gotomeeting\.com|meet\.goto\.com)(?::\d{1,5})?[/?#][^\s<>()[\]"]*/gi,
+    /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]{1,63}\.){0,5}(?:zoom\.us|zoom\.com|zoomgov\.com|meet\.google\.com|g\.co\/meet|teams\.microsoft\.com|teams\.microsoft\.us|teams\.cloud\.microsoft|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si|chime\.aws|gotomeeting\.com|gotomeet\.me|gotomeet\.com|(?:meet|app)\.goto\.com)(?::\d{1,5})?[/?#][^\s<>()[\]"]*/gi,
     "(call link)",
   )
 

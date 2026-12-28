@@ -96,6 +96,10 @@ updated_at: "2026-10-20T16:45:00.000Z"
       "https://acme.zoom.us/j/99999",
       "teams.microsoft.com/l/meetup-join/1",
       "https://whereby.com/meetup-join",
+      "https://gotomeet.me/meetup-join",
+      "https://app.goto.com/meeting/99999",
+      "https://g.co/meet/abc-defg-hij",
+      "https://teams.cloud.microsoft/l/meetup-join/1",
     ]
     for (const join of joins) {
       const file = granolaNoteFile(
@@ -103,14 +107,18 @@ updated_at: "2026-10-20T16:45:00.000Z"
         note({
           title: `Weekly ${join}`,
           summary: `[Join](${join}) or [${join}](${join}), <${join}>, ${join}.\n\n[1]: ${join}\n\nAgreed: ship it.`,
-          links: [{ url: "https://example.com/doc", label: `Doc ${join}` }],
+          links: [
+            { url: "https://example.com/doc", label: `Doc ${join}` },
+            { url: join, label: "Call" },
+          ],
         }),
       )
       const text = `${file.path}\n${file.content}`
       expect(text).not.toMatch(
-        /abc-defg-hij|99999|meetup-join|zoom|google|microsoft|whereby/,
+        /abc-defg-hij|99999|meetup-join|zoom|google|microsoft|whereby|goto|g\.co/,
       )
       expect(text).toContain("Join or")
+      expect(text).not.toContain("[Call]")
       expect(text).toContain("Agreed: ship it.")
     }
     // The name of a call tool, with no address, is normal text.
