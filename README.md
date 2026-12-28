@@ -14,7 +14,7 @@
   <a href="#get-started"><strong>Get started</strong></a> ·
   <a href="https://docs.ctxpipe.ai">Docs</a> ·
   <a href="https://www.ctxpipe.ai/blog/orgbench">OrgBench</a> ·
-  <a href="https://www.ctxpipe.ai/request-hosted-access">Hosted access</a>
+  <a href="https://www.ctxpipe.ai/request-hosted-access">Request hosted access</a>
 </p>
 
 To deploy ctxpipe to your own AWS account with an AI coding agent, give the
