@@ -33,6 +33,7 @@ permissions, and its own install.
 Jira uses the same Atlassian OAuth app as Confluence, only to link the account of
 the person who installs the Forge app. Follow
 [Register Atlassian OAuth](/docs/self-hosting/confluence-atlassian#1-register-atlassian-oauth).
+For Jira alone, the OAuth app needs only the `read:me` scope.
 The callback URL is `{AUTH_BASE_URL}/api/v1/integrations/atlassian/callback`.
 
 ## 2. Install the Forge app

@@ -1,3 +1,5 @@
+import { isConnectorAssetCredentialUrl } from "../connectors/assets.js"
+
 /**
  * An email address. People write addresses into issues, and Jira shows an
  * address as the name of a person with no public name. A git remote with a path
@@ -7,9 +9,32 @@
 const EMAIL =
   /(?<![\p{L}\p{N}._%+-])(?!git@[\p{L}\p{N}.-]+[:/][^\s:/])[\p{L}\p{N}._%+-]{1,64}(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63})+/gu
 
+const WEB_URL = /https?:\/\/[^\s<>"'`\\]+/giu
+
+/** What goes away from a text: a URL with a credential, and an address. */
+function removalsOf(text: string) {
+  const range = (match: RegExpExecArray, mark: string) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+    mark,
+  })
+  const links = Array.from(text.matchAll(WEB_URL))
+    .filter(([url]) =>
+      isConnectorAssetCredentialUrl(url, { includeGenericCredentials: true }),
+    )
+    .map((match) => range(match, "[link removed]"))
+  const emails = Array.from(text.matchAll(EMAIL), (match) =>
+    range(match, "[email removed]"),
+  ).filter(
+    (email) =>
+      !links.some((link) => email.start < link.end && email.end > link.start),
+  )
+  return [...links, ...emails].sort((a, b) => a.start - b.start)
+}
+
 /**
- * The parts of one text with no control or format character, and with no email
- * address. Jira splits a text at each change of its style, so an address can
+ * The parts of one text with no control or format character, with no email
+ * address, and with no URL that carries a credential (ADR-028). Jira splits a text at each change of its style, so an address can
  * go over more parts. Its first part gets the mark, and the others lose it.
  */
 export function cleanJiraParts(values: readonly string[]): string[] {
@@ -18,10 +43,7 @@ export function cleanJiraParts(values: readonly string[]): string[] {
       .replace(/\r\n?|[\u2028\u2029]/g, "\n")
       .replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, ""),
   )
-  const emails = Array.from(parts.join("").matchAll(EMAIL), (match) => ({
-    start: match.index,
-    end: match.index + match[0].length,
-  }))
+  const removals = removalsOf(parts.join(""))
   let offset = 0
   return parts.map((part) => {
     const from = offset
@@ -29,17 +51,17 @@ export function cleanJiraParts(values: readonly string[]): string[] {
     offset = to
     let out = ""
     let at = from
-    for (const { start, end } of emails) {
+    for (const { start, end, mark } of removals) {
       if (end <= from || start >= to) continue
       out += part.slice(at - from, Math.max(start, from) - from)
-      if (start >= from) out += "[email removed]"
+      if (start >= from) out += mark
       at = Math.min(end, to)
     }
     return out + part.slice(at - from)
   })
 }
 
-/** One text with no control or format character, and with no email address. */
+/** One text, clean in the same way. */
 export const cleanJiraText = (value: string): string =>
   cleanJiraParts([value]).join("")
 
@@ -68,16 +90,27 @@ export function jiraInline(value: string, maxLength?: number): string {
   return escapeJiraText(jiraLine(value, maxLength))
 }
 
-/**
- * An `https:` or `http:` URL as a safe Markdown link target, or null. The
- * userinfo goes away, because it can hold a password.
- */
-export function jiraLinkUrl(value: unknown): string | null {
+/** An `https:` or `http:` URL without its userinfo, or null. */
+export function jiraWebUrl(value: unknown): URL | null {
   if (typeof value !== "string" || !URL.canParse(value)) return null
   const url = new URL(value)
   if (url.protocol !== "https:" && url.protocol !== "http:") return null
   url.username = ""
   url.password = ""
+  return url
+}
+
+/**
+ * A URL as a safe Markdown link target, or null. A URL that carries a
+ * credential, for example a signed download link, is no link target.
+ */
+export function jiraLinkUrl(value: unknown): string | null {
+  const url = jiraWebUrl(value)
+  if (
+    !url ||
+    isConnectorAssetCredentialUrl(url.href, { includeGenericCredentials: true })
+  )
+    return null
   return cleanJiraText(url.href).replace(
     /[()<>\s]/g,
     (mark) =>

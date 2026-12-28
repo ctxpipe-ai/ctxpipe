@@ -249,6 +249,38 @@ describe("outgoing fetch spans", () => {
 })
 
 describe("span URL attributes", () => {
+  it.each([
+    [
+      "https://api.atlassian.com/ex/jira/cloud-1/rest/api/3/project/ENG",
+      "https://api.atlassian.com/ex/jira/{site}/rest/api/3/project/{id}",
+    ],
+    [
+      "https://acme.atlassian.net/gateway/api/ex/jira/cloud-1/rest/api/3/issue/10001/comment?startAt=0",
+      "https://{site}.atlassian.net/gateway/api/ex/jira/{site}/rest/api/3/issue/{id}/comment",
+    ],
+    [
+      "https://api.atlassian.com/ex/jira/cloud-1/rest/api/3/issue/bulkfetch",
+      "https://api.atlassian.com/ex/jira/{site}/rest/api/3/issue/bulkfetch",
+    ],
+    [
+      "https://api.atlassian.com/ex/jira/cloud-1/rest/api/3/project/search?startAt=0",
+      "https://api.atlassian.com/ex/jira/{site}/rest/api/3/project/search",
+    ],
+  ])("names no Jira site, project or issue for %s", async (url, recorded) => {
+    const parent = trace.getTracer("test").startSpan("request")
+    await context.with(trace.setSpan(context.active(), parent), () =>
+      tracedOutgoingFetch(async () => new Response(null), url),
+    )
+    parent.end()
+    const client = exporter
+      .getFinishedSpans()
+      .find((span) => span.kind === SpanKind.CLIENT)
+    expect(client?.attributes["url.full"]).toBe(recorded)
+    expect(JSON.stringify(client?.attributes)).not.toMatch(
+      /cloud-1|acme|ENG|10001/,
+    )
+  })
+
   it("strips the query from url.full and url.path and redacts secret paths", () => {
     const token = "RVPATHPROBE1790327887NOTASECRET"
     const span = trace.getTracer("ctxpipe-backend").startSpan("GET /.auth", {

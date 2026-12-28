@@ -7,15 +7,17 @@ import { OrgAtlassianOauthPanel } from "../../OrgAtlassianOauthPanel"
 type RegisterAtlassianOauthStepProps = {
   orgSlug: string
   atlassianConnectionId: string
+  product?: "Confluence" | "Jira"
 }
 
 /**
- * The Confluence setup step of a self-hosted deployment where the admin
+ * The Confluence or Jira setup step of a self-hosted deployment where the admin
  * registers the Atlassian OAuth app before an account link.
  */
 export function RegisterAtlassianOauthStep({
   orgSlug,
   atlassianConnectionId,
+  product,
 }: RegisterAtlassianOauthStepProps) {
   return (
     <div className="space-y-related">
@@ -28,6 +30,7 @@ export function RegisterAtlassianOauthStep({
         embedded
         orgSlug={orgSlug}
         connectionId={atlassianConnectionId}
+        product={product}
       />
     </div>
   )

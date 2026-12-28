@@ -15,6 +15,7 @@ import {
   readAtlassianOauthApp,
   saveAtlassianOauthApp,
 } from "../../models/atlassian-oauth-creds.js"
+import { getJiraConnection } from "../../models/jira-connector.js"
 
 const ATLASSIAN_OAUTH_SCOPES = [
   "read:jira-user",
@@ -23,6 +24,9 @@ const ATLASSIAN_OAUTH_SCOPES = [
   "read:me",
   "read:account",
 ] as const
+
+/** A Jira connection needs only the account id of the person who installs. */
+const JIRA_OAUTH_SCOPES = ["read:me"] as const
 
 const ATLASSIAN_AUTH = "https://auth.atlassian.com/authorize"
 
@@ -279,7 +283,10 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
     const u = new URL(ATLASSIAN_AUTH)
     u.searchParams.set("audience", "api.atlassian.com")
     u.searchParams.set("client_id", creds.clientId)
-    u.searchParams.set("scope", [...ATLASSIAN_OAUTH_SCOPES].join(" "))
+    const scopes = (await getJiraConnection(orgId, connectionId))
+      ? JIRA_OAUTH_SCOPES
+      : ATLASSIAN_OAUTH_SCOPES
+    u.searchParams.set("scope", scopes.join(" "))
     u.searchParams.set("redirect_uri", oauthCallbackUrlValue())
     u.searchParams.set("response_type", "code")
     u.searchParams.set("state", state)

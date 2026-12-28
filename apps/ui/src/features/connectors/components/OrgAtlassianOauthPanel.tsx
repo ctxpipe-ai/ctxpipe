@@ -25,12 +25,16 @@ type OrgAtlassianOauthPanelProps = {
    * card for the connectors page.
    */
   embedded?: boolean
+  /** The product of the connection. Jira needs only the identity of the user. */
+  product?: "Confluence" | "Jira"
 }
 
 function AtlassianThreeLoSetupGuide({
   oauthCallbackUrl,
+  product,
 }: {
   oauthCallbackUrl?: string
+  product: "Confluence" | "Jira"
 }) {
   const scopeCode = (ch: string) => (
     <code className="rounded-md bg-muted/80 px-1 py-0.5 font-mono text-sm text-foreground">
@@ -81,16 +85,23 @@ function AtlassianThreeLoSetupGuide({
           <ul className="list-disc space-y-related pl-5 *:type-body">
             <li>
               <span className="text-foreground">User identity:</span>{" "}
-              {scopeCode("read:me")}, {scopeCode("read:account")}
+              {scopeCode("read:me")}
+              {product === "Confluence" ? (
+                <>, {scopeCode("read:account")}</>
+              ) : null}
             </li>
-            <li>
-              <span className="text-foreground">Confluence:</span>{" "}
-              {scopeCode("read:confluence-user")}
-            </li>
-            <li>
-              <span className="text-foreground">Jira:</span>{" "}
-              {scopeCode("read:jira-user")}
-            </li>
+            {product === "Confluence" ? (
+              <>
+                <li>
+                  <span className="text-foreground">Confluence:</span>{" "}
+                  {scopeCode("read:confluence-user")}
+                </li>
+                <li>
+                  <span className="text-foreground">Jira:</span>{" "}
+                  {scopeCode("read:jira-user")}
+                </li>
+              </>
+            ) : null}
           </ul>
         </li>
         <li>
@@ -120,6 +131,7 @@ export function OrgAtlassianOauthPanel({
   orgSlug,
   connectionId,
   embedded = false,
+  product = "Confluence",
 }: OrgAtlassianOauthPanelProps) {
   const queryClient = useQueryClient()
   const meta = useQuery({
@@ -159,6 +171,7 @@ export function OrgAtlassianOauthPanel({
 
   const help = (
     <AtlassianThreeLoSetupGuide
+      product={product}
       oauthCallbackUrl={displayOAuthCallbackUrl(meta.data?.oauthCallbackUrl)}
     />
   )

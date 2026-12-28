@@ -5,6 +5,7 @@ import {
   jiraInline,
   jiraLine,
   jiraLinkUrl,
+  jiraWebUrl,
 } from "./text.js"
 
 /**
@@ -110,14 +111,19 @@ function textNode(node: AdfNode): string {
   return raw.trim() === link?.attrs?.href ? url : `[${out}](${url})`
 }
 
+/** The URL of a card, or a mark for a URL that carries a credential. */
+const cardText = (node: AdfNode) =>
+  jiraLinkUrl(node.attrs?.url) ??
+  (jiraWebUrl(node.attrs?.url) ? "\\[link removed\\]" : "")
+
 function mediaText(node: AdfNode, context: Context): string {
   const alt = attr(node, "alt")
   // The URL of an external image can be signed or expire, so it stays out of
   // git (ADR-028). The host tells where the image is.
   const url =
-    attr(node, "type") === "external" ? jiraLinkUrl(node.attrs?.url) : null
+    attr(node, "type") === "external" ? jiraWebUrl(node.attrs?.url) : null
   if (url)
-    return `\\[image${alt ? `: ${jiraInline(alt)}` : ""}, on ${jiraInline(new URL(url).hostname)}\\]`
+    return `\\[image${alt ? `: ${jiraInline(alt)}` : ""}, on ${jiraInline(url.hostname)}\\]`
   return (
     (alt && context.attachment(alt)) ||
     `\\[file${alt ? `: ${jiraInline(alt)}` : ""}, see the attachments\\]`
@@ -141,7 +147,7 @@ function inlineNode(node: AdfNode, context: Context): string {
       return Number.isNaN(time.getTime()) ? "" : time.toISOString().slice(0, 10)
     }
     case "inlineCard":
-      return jiraLinkUrl(node.attrs?.url) ?? ""
+      return cardText(node)
     case "media":
     case "mediaInline":
       return mediaText(node, context)
@@ -293,7 +299,7 @@ function blockNode(node: AdfNode, context: Context): string {
       return tableText(node, context)
     case "blockCard":
     case "embedCard":
-      return jiraLinkUrl(node.attrs?.url) ?? ""
+      return cardText(node)
     case "mediaSingle":
     case "mediaGroup":
       return childrenOf(node)

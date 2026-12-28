@@ -351,6 +351,7 @@ describe("Jira connector routes (Postgres + msw)", () => {
     const target = new URL(authorize.headers.get("location") ?? "")
     expect(target.hostname).toBe("auth.atlassian.com")
     expect(target.searchParams.get("client_id")).toBe("client-1")
+    expect(target.searchParams.get("scope")).toBe("read:me")
     await removeAll()
   })
 

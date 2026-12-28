@@ -158,6 +158,7 @@ export function JiraSetupDialog({
           <RegisterAtlassianOauthStep
             orgSlug={orgSlug}
             atlassianConnectionId={connectionId}
+            product="Jira"
           />
         )
       case "link":

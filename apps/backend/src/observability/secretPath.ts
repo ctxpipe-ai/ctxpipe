@@ -19,6 +19,8 @@
  * - Forge, Slack, Linear, Notion, and PagerDuty webhook URLs have no secret
  *   segment. Invitation acceptance emails use query params. No share-link
  *   route puts a secret in the path.
+ * - The Jira API: the path names the site, the project, and the issue of a
+ *   customer. They are no credentials, but the telemetry does not need them.
  */
 const SECRET_PATH_RULES: { pattern: RegExp; replacement: string }[] = [
   {
@@ -37,6 +39,15 @@ const SECRET_PATH_RULES: { pattern: RegExp; replacement: string }[] = [
   {
     pattern: /\/[0-9a-f]{48}(?=[/?#]|$)/g,
     replacement: "/{bridge-token}",
+  },
+  {
+    pattern: /\/ex\/jira\/[^/?#]+/g,
+    replacement: "/ex/jira/{site}",
+  },
+  {
+    pattern:
+      /\/rest\/api\/3\/(project|issue|attachment\/content)\/(?!(?:search|bulkfetch)(?:[/?#]|$))[^/?#]+/g,
+    replacement: "/rest/api/3/$1/{id}",
   },
 ]
 

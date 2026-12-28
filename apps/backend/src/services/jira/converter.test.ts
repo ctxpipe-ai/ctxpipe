@@ -160,6 +160,33 @@ describe("Jira issue file", () => {
     expect(content).not.toMatch(/robin(?:\W|$)|ple\.com[ ;]|kim/)
   })
 
+  it("writes no URL that carries a credential, and keeps the other parameters", () => {
+    const signed =
+      "https://files.example.com/a.pdf?X-Amz-Credential=c&X-Amz-Signature=secret-1"
+    const board = "https://acme.atlassian.net/jira?projectKey=ENG&view=detail"
+    const { content } = render({
+      summary: "See https://files.example.com/a?token=secret-1",
+      description: doc(
+        paragraph(
+          text("the file", { type: "link", attrs: { href: signed } }),
+          text(" at "),
+          text(signed, { type: "link", attrs: { href: signed } }),
+          text(" on "),
+          { type: "inlineCard", attrs: { url: signed } },
+          text(` of ${board}`),
+        ),
+        { type: "blockCard", attrs: { url: signed } },
+        { type: "codeBlock", content: [text(`curl ${signed}`)] },
+      ),
+    })
+    expect(content).not.toContain("secret-1")
+    expect(content).toContain(
+      "the file at \\[link removed\\] on \\[link removed\\] of",
+    )
+    expect(content).toContain("curl [link removed]")
+    expect(content).toContain("projectKey=ENG&view=detail")
+  })
+
   it("names an external image by its host, without its URL", () => {
     const { content } = render({
       description: doc({

@@ -624,7 +624,7 @@ export const forgeProvision = defineWorkflow(
       log.info({
         step: "forge-provision.cli-start",
         message:
-          "Invoking Forge provision CLI subprocess (Forge register → deploy production → install on the product; stdio inherits worker process)",
+          "Invoking Forge provision CLI subprocess (Forge register → deploy production → install on the product)",
         connectionId: input.connectionId,
         product,
         forgeAppSlug: appSlug,

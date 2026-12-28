@@ -333,7 +333,12 @@ function recordedUrl(value: string, absolute: boolean): string {
   try {
     const parsed = new URL(value)
     const path = redactSecretPath(parsed.pathname || "/")
-    return absolute ? `${parsed.origin}${path}` : path
+    // The Jira API on the host of a site: the host names the customer.
+    const origin =
+      parsed.hostname.endsWith(".atlassian.net") && path.includes("/ex/jira/")
+        ? "https://{site}.atlassian.net"
+        : parsed.origin
+    return absolute ? `${origin}${path}` : path
   } catch {
     return redactSecretPath(value.split("#")[0]?.split("?")[0] ?? value)
   }
