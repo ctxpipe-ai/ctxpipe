@@ -255,14 +255,15 @@ and push the fix to the default branch. See
 ctxpipe writes to the Workspace repository through the ctxpipe GitHub App. The
 **Repository** card shows the result of the last check in one line. The header
 of a conversation also shows a tag, but not when ctxpipe can push. The tag has
-the same title as the line.
+the same title as the line. When ctxpipe cannot write, the tag is a button that
+opens these settings.
 
 | The UI shows | Meaning |
 | --- | --- |
 | ctxpipe can push to this repository. | The GitHub App can push to the repository. The state is writable. |
 | **Changes by pull request** | The default branch is protected. Conversations and source changes use pull requests. Connector mirrors and extracted knowledge cannot push to the default branch, so they stop. |
 | **Checking write access** | ctxpipe is checking. The pane checks again by itself. On the card, the line says "ctxpipe checks write access now." If the check takes longer than usual, the card shows **Still checking write access**. |
-| **Could not check write access** | GitHub returned an error or a rate limit. Choose **Check again**. |
+| **Could not check write access** | GitHub returned an error or a rate limit, and ctxpipe does not know the state yet. ctxpipe checks again by itself. To check now, choose **Check again**. If ctxpipe knows the state from an earlier check, it keeps that state. |
 | **Read-only** | ctxpipe cannot write. Search, chat, and the graph continue to work on the latest commit. |
 
 A **Read-only** Workspace shows the reason:
@@ -271,10 +272,17 @@ A **Read-only** Workspace shows the reason:
 | --- | --- |
 | The remote is not GitHub. | Select a GitHub repository as the context repository. |
 | GitHub is not connected for this organization. | An owner or admin connects GitHub on **Connectors**. Then choose **Select the repository again**. |
-| The repository is not in the GitHub App installation. | Add the repository to the installation in GitHub. |
-| The GitHub App cannot write to this repository. | Give the GitHub App **Contents: Read and write**. |
+| The GitHub App has no access to this repository. | Choose **Give access on GitHub**. An owner of the GitHub account adds the repository to the installation. |
+| The GitHub App cannot write to this repository. | Choose **Give access on GitHub**. An owner of the GitHub account approves the permission **Contents: Read and write**. |
 | The Workspace needs a newer ctxpipe version. | The repository format is newer than this ctxpipe version. Upgrade ctxpipe. See [Repository format](#repository-format). |
-| The file `.ctxpipe/workspace.yaml` is not valid. | Repair the file in the repository. |
+| The file `.ctxpipe/workspace.yaml` is not valid. | Choose **Open the file on GitHub**, and repair the file. |
 
-After you fix the cause, reload the page. ctxpipe checks again at most once a
-minute.
+After you fix the cause, the page updates by itself. You do not have to reload
+it. When GitHub gives access again, ctxpipe also loads the files again.
+
+<Callout type="warn" title="Keep the selected repositories">
+  One installation of the GitHub App can serve more than one ctxpipe
+  organization. When you change the installation on GitHub, keep the repositories
+  that are already selected. If you remove a repository, each Workspace that uses
+  it loses access.
+</Callout>
