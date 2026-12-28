@@ -58,7 +58,9 @@ export function SettingsRows(
     <DisclosureGroup
       {...props}
       allowsMultipleExpanded
-      className="divide-y divide-white/[0.06] overflow-hidden rounded-md border border-white/[0.08] bg-card"
+      // The colors of `Card`. A border, not a ring: it ends on the same edge
+      // as the list of what needs the user.
+      className="divide-y divide-white/[0.06] overflow-hidden rounded-md border border-zinc-700/70 bg-zinc-900/60"
     />
   )
 }

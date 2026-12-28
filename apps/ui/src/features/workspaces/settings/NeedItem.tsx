@@ -4,10 +4,27 @@ import { Link as TextLink } from "@/components/ui/Link"
 
 const list = new Intl.ListFormat("en-US", { type: "conjunction" })
 
+function firstNames(names: string[]): string[] {
+  const rest = names.length - 3
+  return rest > 1 ? [...names.slice(0, 3), `${rest} more`] : names
+}
+
 /** The first names of a long list, and how many more it has. */
 export function shortList(names: string[]): string {
-  const rest = names.length - 3
-  return list.format(rest > 1 ? [...names.slice(0, 3), `${rest} more`] : names)
+  return list.format(firstNames(names))
+}
+
+/** A short list of file paths, each in the type of a path. */
+export function PathList(props: { paths: string[] }) {
+  return list.formatToParts(firstNames(props.paths)).map(({ value }) =>
+    props.paths.includes(value) ? (
+      <code key={value} className="font-mono">
+        {value}
+      </code>
+    ) : (
+      value
+    ),
+  )
 }
 
 /**

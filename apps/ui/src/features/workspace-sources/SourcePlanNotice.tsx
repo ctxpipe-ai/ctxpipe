@@ -9,7 +9,7 @@ type SourcePlan = NonNullable<WorkspaceSourceListResponse["plan"]>
 /** What a pause of ingestion means, for the notice and for the settings list. */
 export const ingestionPausedCopy = {
   title: "Ingestion is paused",
-  body: "ctxpipe reads no new changes for this organization now. Search, MCP and chat still use what it read before. When ingestion is active again, ctxpipe reads the changes that it missed.",
+  body: "The plan of your organization pauses ingestion, so ctxpipe reads no new changes now. Search, MCP and chat still use what it read before. When ingestion is active again, ctxpipe reads the changes that it missed.",
 }
 
 /** What the source limit means, for the notice and for the settings list. */

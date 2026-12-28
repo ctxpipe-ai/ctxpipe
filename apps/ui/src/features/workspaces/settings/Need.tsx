@@ -19,7 +19,7 @@ import {
   WriteAccessFix,
   WriteAccessReason,
 } from "../WriteAccessFix"
-import { NeedFiles, NeedItem, shortList } from "./NeedItem"
+import { NeedFiles, NeedItem, PathList, shortList } from "./NeedItem"
 import { PlanNeed } from "./PlanNeed"
 import type { SettingsPart } from "./SettingsRows"
 import { UpgradeNeed } from "./UpgradeNeed"
@@ -202,7 +202,7 @@ export function Need(
         >
           <p>
             {detail && !others.length ? `${detail.replace(/\.$/, "")}. ` : null}
-            {shortList(need.sources.map((source) => source.path))}{" "}
+            <PathList paths={need.sources.map((source) => source.path)} />{" "}
             {need.sources.length === 1 ? "does" : "do"} not update until{" "}
             {first.status === "connection_missing"
               ? `you connect ${provider} again.`
@@ -236,8 +236,9 @@ export function Need(
           <NeedFiles files={need.files} />
           {byHand.length ? (
             <p>
-              The agent cannot fix {shortList(byHand.map(({ path }) => path))}.
-              Change {byHand.length === 1 ? "this file" : "these files"} in Git.
+              The agent cannot fix{" "}
+              <PathList paths={byHand.map(({ path }) => path)} />. Change{" "}
+              {byHand.length === 1 ? "this file" : "these files"} in Git.
             </p>
           ) : null}
         </NeedItem>

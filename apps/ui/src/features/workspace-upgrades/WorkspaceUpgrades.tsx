@@ -540,7 +540,8 @@ function FormatNote(props: {
           <TooltipTrigger
             aria-label="About the format"
             className={cn(
-              "rounded-full p-0.5 text-muted-foreground hover:text-foreground",
+              // The circle ends on the edge of the state words.
+              "-mr-1 rounded-full p-0.5 text-muted-foreground hover:text-foreground",
               focusVisibleClassName,
             )}
           >

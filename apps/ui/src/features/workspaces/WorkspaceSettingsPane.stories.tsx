@@ -942,7 +942,10 @@ export const SeveralThingsNeedYou = meta.story({
     await expect(needs.getByText("And 2 more.")).toBeVisible()
     await expect(
       needs.getByText(
-        "The agent cannot fix repositories/tools.md. Change this file in Git.",
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent ===
+            "The agent cannot fix repositories/tools.md. Change this file in Git.",
       ),
     ).toBeVisible()
     await userEvent.click(
