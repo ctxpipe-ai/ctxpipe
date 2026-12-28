@@ -860,7 +860,7 @@ export const SeveralThingsNeedYou = meta.story({
     )
     await expect(args.onFixWithAgent).toHaveBeenCalledWith(
       expect.stringContaining(
-        "sources/slack/engineering.md (Unknown key: channel), sources/slack/incidents.md",
+        '"sources/slack/engineering.md","sources/slack/incidents.md"',
       ),
     )
     await waitFor(() =>

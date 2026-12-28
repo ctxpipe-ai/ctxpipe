@@ -14,35 +14,6 @@ import {
 import type { WorkspaceDetail } from "../types"
 import { SettingsRow, type SettingsState } from "./SettingsRows"
 
-// Only a running hydrate pulses: a static state has a still dot.
-const graphState: Record<
-  WorkspaceDetail["hydrateStatus"],
-  SettingsState & { sentence: string }
-> = {
-  ready: {
-    label: "Loaded",
-    tone: "ok",
-    sentence:
-      "Chat, MCP, search, and the graph use the files of this Workspace.",
-  },
-  running: {
-    label: "Loading",
-    tone: "working",
-    sentence:
-      "ctxpipe reads the files now. The graph shows them when it is done.",
-  },
-  pending: {
-    label: "Waiting to load",
-    tone: "neutral",
-    sentence: "ctxpipe has not started to read the files.",
-  },
-  failed: {
-    label: "Did not load",
-    tone: "error",
-    sentence: "ctxpipe could not read the files.",
-  },
-}
-
 /**
  * The knowledge graph of the Workspace: is it loaded, does ctxpipe index the
  * newest commit, where do answers come from while a new repository loads,
@@ -70,7 +41,32 @@ export function GraphCard(props: {
     workspaceHydrateView(workspace) === "failed"
       ? "failed"
       : workspace.hydrateStatus
-  const state = graphState[status]
+  // Only a running hydrate pulses: a static state has a still dot.
+  const states: Record<typeof status, SettingsState & { sentence: string }> = {
+    ready: {
+      label: "Loaded",
+      tone: "ok",
+      sentence:
+        "Chat, MCP, search, and the graph use the files of this Workspace.",
+    },
+    running: {
+      label: "Loading",
+      tone: "working",
+      sentence:
+        "ctxpipe reads the files now. The graph shows them when it is done.",
+    },
+    pending: {
+      label: "Waiting to load",
+      tone: "neutral",
+      sentence: "ctxpipe has not started to read the files.",
+    },
+    failed: {
+      label: "Did not load",
+      tone: "error",
+      sentence: "ctxpipe could not read the files.",
+    },
+  }
+  const state = states[status]
   // A file that is not in Git is not for the user to fix.
   const inGit = skipped.some(skippedFileInGit)
   const rowState: SettingsState =

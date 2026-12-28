@@ -25,7 +25,7 @@ import { NeedFiles, NeedItem, shortList } from "./NeedItem"
 import type { SettingsPart } from "./SettingsRows"
 import { UpgradeNeed } from "./UpgradeNeed"
 import type { useWorkspaceNeeds } from "./use-workspace-needs"
-import type { WorkspaceNeed } from "./workspace-needs"
+import { sourceFilesFixPrompt, type WorkspaceNeed } from "./workspace-needs"
 
 type NeedsYouProps = {
   orgSlug: string
@@ -273,13 +273,7 @@ function Need(
               : `${need.files.length} source files are not valid`
           }
           action={agentButton(
-            `ctxpipe cannot read these source files: ${need.files
-              .map((file) =>
-                file.detail ? `${file.path} (${file.detail})` : file.path,
-              )
-              .join(
-                ", ",
-              )}. Fix each file as its cause says, then open the change.`,
+            sourceFilesFixPrompt(need.files.map((file) => file.path)),
           )}
           onShowDetails={details("sources")}
         >

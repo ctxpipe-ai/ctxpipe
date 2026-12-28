@@ -31,7 +31,7 @@ import type { WorkspaceUpgradeItem } from "./queries"
 import { OpenUpgradesRow } from "./upgradesRowStory"
 
 /**
- * The card has no upgrade row, and its header says "Up to date" (CTX-980).
+ * The open row has no upgrade, and its state says "Up to date" (CTX-980).
  * Neither list shows.
  */
 async function expectUpToDate(canvas: ReturnType<typeof within>) {
@@ -41,7 +41,7 @@ async function expectUpToDate(canvas: ReturnType<typeof within>) {
 }
 
 /**
- * One list of the card has `count` upgrade rows. A screen reader reads the
+ * One list of the row has `count` upgrades. A screen reader reads the
  * kind of each row before its title. The header says no "Up to date" while a
  * row shows.
  */
@@ -127,7 +127,7 @@ const meta = preview.meta({
 })
 
 /**
- * Upgrades card in the Workspace settings, where an admin starts format
+ * Upgrades row in the Workspace settings, where an admin starts format
  * upgrades and re-ingestions: the upgrade list still loads, so skeleton rows
  * hold its place.
  */
@@ -306,7 +306,7 @@ export const Running = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: the admin started the re-ingestion,
+ * Upgrades row in the Workspace settings: the admin started the re-ingestion,
  * but an ingestion run of one of its source repositories can still publish to
  * the Workspace (CTX-895). The item waits for that run and says how long it
  * has waited (CTX-908).
@@ -405,7 +405,7 @@ export const ReingestWorkingWithSpend = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings, for an admin: a re-ingestion that
+ * Upgrades row in the Workspace settings, for an admin: a re-ingestion that
  * runs is known to be broken, so the admin presses Cancel and confirms, as a
  * destructive confirm dialog of a job runner asks before it stops a job. The
  * item then shows Canceled with Start again, in Needs you.
@@ -562,7 +562,7 @@ export const PullRequestOpen = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: ctxpipe opened the format upgrade
+ * Upgrades row in the Workspace settings: ctxpipe opened the format upgrade
  * pull request #42, so the item waits for the admin to merge it on GitHub. The
  * item says what happens after the merge and gives a link and Check again.
  */
@@ -884,7 +884,7 @@ export const FailedAfterAutoRetry = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings, seen by an admin: the re-ingestion
+ * Upgrades row in the Workspace settings, seen by an admin: the re-ingestion
  * failed because ctxpipe cannot read the source repository acme/ky, so the item
  * gives the cause, Reconnect GitHub and Start again.
  */
@@ -960,7 +960,7 @@ export const FailedTooManySources = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings, seen by a member: the re-ingestion
+ * Upgrades row in the Workspace settings, seen by a member: the re-ingestion
  * failed, because the Workspace has 40 source repositories and a run takes 25.
  * Only an admin can start it again, so the member gets "Ask an admin".
  */
@@ -1058,7 +1058,7 @@ export const FailedServerBusy = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: ctxpipe cannot open the format
+ * Upgrades row in the Workspace settings: ctxpipe cannot open the format
  * upgrade pull request because the GitHub App has read access only, so the item
  * is blocked with no Start.
  */
@@ -1094,7 +1094,7 @@ export const Blocked = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: the Workspace repository is not on
+ * Upgrades row in the Workspace settings: the Workspace repository is not on
  * GitHub, so ctxpipe cannot open the format upgrade pull request, and the item
  * says to relink to GitHub. The note names the cause and has no GitHub App
  * text.
@@ -1209,7 +1209,7 @@ export const ReingestBlockedOnWriteAccess = meta.story({
 })
 
 /**
- * Upgrades card in the Workspace settings: the Workspace has format 2, so the
+ * Upgrades row in the Workspace settings: the Workspace has format 2, so the
  * re-ingestion is blocked until the format upgrade to format 3 is merged, with
  * Check again.
  */
@@ -1934,7 +1934,7 @@ export const SkeletonWaitsForSetting = meta.story({
   },
 })
 
-/** The Upgrades card of a Workspace that ingests sources (CTX-980). */
+/** The Upgrades row of a Workspace that ingests sources (CTX-980). */
 function withIngestion(
   upgrades: ReturnType<typeof workspaceUpgradesHandler>,
   items: IngestionItem[],
@@ -1944,8 +1944,8 @@ function withIngestion(
 
 /**
  * Upgrades section of a Workspace while source ingestion runs: no upgrade is
- * open, so the card says Up to date. Sources show their own runs in the Sources
- * card, so the Upgrades card shows no run.
+ * open, so the row says Up to date. Sources show their own runs in the Sources
+ * row, so the Upgrades row shows no run.
  */
 export const IngestionWorking = meta.story({
   beforeEach: ({ msw }) => {

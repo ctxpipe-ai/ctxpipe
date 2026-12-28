@@ -231,7 +231,7 @@ export const ReingestProgress = meta.story({
 })
 
 /**
- * Re-ingestion item in the Upgrades card, seconds after the admin pressed
+ * Re-ingestion item in the Upgrades row, seconds after the admin pressed
  * Start: ctxpipe plans the run and has no repository count yet, so the progress
  * bar pulses with no value.
  */
@@ -263,7 +263,7 @@ export const ReingestPlanning = meta.story({
 })
 
 /**
- * Format upgrade item in the Upgrades card: the admin merged the upgrade pull
+ * Format upgrade item in the Upgrades row: the admin merged the upgrade pull
  * request two minutes ago, so a progress block says that ctxpipe reads the new
  * format, how long it has taken, and what comes next.
  */
@@ -537,7 +537,7 @@ function checkingFormatTimesOut(role: "owner" | "member") {
 }
 
 /**
- * Re-ingestion item in the Upgrades card, seen by an owner: the Workspace has
+ * Re-ingestion item in the Upgrades row, seen by an owner: the Workspace has
  * format 3, but the check after the hydrate did not finish in a minute, so a
  * stale block asks for Check again.
  */

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
+import { InlineAlert } from "@/components/ui/InlineAlert"
 import { TextField } from "@/components/ui/TextField"
 
 import { updateWorkspace, workspaceKeys } from "../queries"
@@ -43,9 +44,6 @@ export function GeneralCard(props: {
         })
       }
     },
-    onError: (error: Error) => {
-      toast.error(error.message)
-    },
   })
 
   return (
@@ -62,6 +60,7 @@ export function GeneralCard(props: {
               onPress={() => {
                 setDisplayName(workspace.displayName)
                 setSlug(workspace.slug)
+                saveMutation.reset()
               }}
             >
               Reset
@@ -100,6 +99,15 @@ export function GeneralCard(props: {
           description="Used in this Workspace's web address. If you change it, old links stop working."
         />
       </form>
+      {/* The cause stays until the next try: a toast goes away before the user
+          can do the step that it names. */}
+      {saveMutation.isError ? (
+        <div className="mt-group">
+          <InlineAlert variant="error" framed={false}>
+            {saveMutation.error.message}
+          </InlineAlert>
+        </div>
+      ) : null}
     </SettingsRow>
   )
 }

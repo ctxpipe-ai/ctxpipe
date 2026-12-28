@@ -113,9 +113,9 @@ export function SettingsRow(props: {
             className={(renderProps) =>
               rowButtonStyles({
                 ...renderProps,
-                // The frame clips a round corner, and a ring outside a row.
+                // The frame clips a ring outside a row.
                 className:
-                  "flex w-full items-center gap-3 rounded-none px-5 py-4 text-left -outline-offset-2",
+                  "flex w-full items-center gap-3 px-5 py-4 text-left -outline-offset-2",
               })
             }
           >
