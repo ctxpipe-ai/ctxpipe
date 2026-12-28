@@ -21,6 +21,7 @@ import {
   commitGithubMirror,
   readGithubMirrorFiles,
 } from "../github-mirror-steps.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 
 const GithubSyncPullRequestCandidateSchema = z.object({
   state: z.enum(["open", "closed"]),
@@ -63,6 +64,7 @@ export const githubSyncPullRequest = defineWorkflow(
   async ({ input, step, run }) => {
     if (input.candidate && !shouldMirrorGithubPullRequest(input.candidate))
       return { written: 0, skipped: "policy" as const }
+    await waitWhileIngestionPaused(step, input.orgId)
     const target = await step.run(
       { name: "capture-github-pr-mirror-target" },
       () => captureGithubMirrorTarget(input),

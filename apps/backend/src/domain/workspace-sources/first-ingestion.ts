@@ -48,6 +48,8 @@ export async function linkPlainGitSource(input: {
   scope: unknown
   /** The scope of the same source file at the previous projection. */
   previousScope?: unknown
+  /** The source was over the limit of the plan, so it can miss commits. */
+  resumed?: boolean
 }): Promise<void> {
   const url = gitSourceScopeUrl(input.scope)
   if (!url) return
@@ -70,7 +72,9 @@ export async function linkPlainGitSource(input: {
     orgId: input.orgId,
     repository: {
       id: repository.id,
-      ingested: pin ? last === pin : repository.ingested && !atOldPin,
+      ingested:
+        !input.resumed &&
+        (pin ? last === pin : repository.ingested && !atOldPin),
     },
     step: "workspace_sources.git.enqueue_first_ingestion",
   })

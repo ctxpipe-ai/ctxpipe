@@ -9,6 +9,7 @@ import { parseNotionConfigYamlContent } from "../../services/notion/config-yaml.
 import { loadNotionConnection } from "../../services/notion/connection-load.js"
 import { captureNotionIncrementalContent } from "../../services/notion/sync.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { workspaceConnectorMirror } from "./workspace-connector-mirror.js"
 
 const inputSchema = z.object({
@@ -30,6 +31,7 @@ export const notionSyncEntity = defineWorkflow(
     schema: inputSchema,
   },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     const env = parseEnv(process.env)
     const context = await step.run(
       { name: "capture-notion-target" },

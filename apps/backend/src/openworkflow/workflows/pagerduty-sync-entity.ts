@@ -10,6 +10,7 @@ import {
 import { parsePagerdutyConfigYamlContent } from "../../services/pagerduty/config-yaml.js"
 import { capturePagerdutyIncrementalContent } from "../../services/pagerduty/sync.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { workspaceConnectorMirror } from "./workspace-connector-mirror.js"
 
 const pagerdutySyncEntityInputSchema = z.object({
@@ -28,6 +29,7 @@ export const pagerdutySyncEntity = defineWorkflow(
     schema: pagerdutySyncEntityInputSchema,
   },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     const env = parseEnv(process.env as Record<string, string | undefined>)
     const context = await step.run(
       {

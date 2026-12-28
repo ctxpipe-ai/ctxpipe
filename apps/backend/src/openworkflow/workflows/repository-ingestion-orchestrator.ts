@@ -16,6 +16,7 @@ import {
   startIngestionV2Publish,
   startIngestionV2Shadow,
 } from "../enqueue-ingestion-v2-shadow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { isWorkflowControlSignal } from "../isSleepSignal.js"
 import { repositoryIngestion } from "./repository-ingestion.js"
 
@@ -39,6 +40,9 @@ export const repositoryIngestionOrchestrator = defineWorkflow(
     schema: repositoryIngestionOrchestratorInputSchema,
   },
   async ({ input, step, run }) => {
+    // Before the activation: the repository shows as queued during a pause,
+    // and later requests of the repository join this run.
+    await waitWhileIngestionPaused(step, input.orgId)
     const requestId = await step.run(
       { name: "activate-ingestion-request" },
       () =>

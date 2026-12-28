@@ -3,6 +3,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 import type { AppEnv } from "../../app/env.js"
 import { requireOrgAdminOrOwner } from "../../auth/withAuth.js"
 import { directWriteRoute } from "../../auth/write-grant.js"
+import { INGESTION_PAUSED_MESSAGE } from "../../domain/billing.js"
 import {
   clearUpgradeSettingCache,
   readUpgradeSetting,
@@ -631,6 +632,8 @@ const routes = new OpenAPIHono<AppEnv>()
         )
       case "completed":
         return c.json({ error: "The upgrade is already applied" }, 409)
+      case "ingestion_paused":
+        return c.json({ error: INGESTION_PAUSED_MESSAGE }, 409)
       case "existing":
         return c.json(serializeUpgrade(result.row), 200)
       case "queued":

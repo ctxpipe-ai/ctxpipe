@@ -14,9 +14,12 @@ import {
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { codesearchBaseUrl } from "../../lib/agentToolRuntime.js"
+import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
+import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
+import { BILLING_TEST_ENV, putBillingPlan } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { resolveRepositoryRef } from "../codeIngestion/queue.js"
 import { linkPlainGitSource } from "./first-ingestion.js"
@@ -43,11 +46,12 @@ const sourceText = (commit?: string) =>
  */
 async function withPlainGitWorkspace(
   check: (f: Fixture) => Promise<void>,
+  options: { namespaceId?: string } = {},
 ): Promise<void> {
   vi.stubEnv("SANDBOX_PROVIDER", "nitro")
   try {
     await withNativeHydrationFixture(
-      { github: true, githubWriteView: "writable" },
+      { github: true, githubWriteView: "writable", ...options },
       async (f) => {
         await f.publish()
         const restore = usePlainGitNetwork({
@@ -306,5 +310,49 @@ it.each([
         hash: tip,
       })
     })
+  },
+)
+
+it(
+  "starts a source over the limit by itself when billing raises the limit",
+  { timeout: 120_000 },
+  async () => {
+    await withPlainGitWorkspace(
+      async (f) => {
+        for (const [name, value] of Object.entries(BILLING_TEST_ENV))
+          vi.stubEnv(name, value)
+        const setLimit = async (sourceLimit: number) =>
+          expect(
+            await putBillingPlan(f.org.id, {
+              v: 1,
+              asOf: new Date().toISOString(),
+              ref: null,
+              plan: { name: "Blue", sourceLimit, state: "active" },
+            }),
+          ).toMatchObject({ status: 200 })
+        const statuses = async () =>
+          (
+            await listWorkspaceSourceRows({
+              orgId: f.org.id,
+              workspaceId: f.workspaceId,
+            })
+          ).map((row) => row.status)
+
+        await setLimit(0)
+        await mergeSource(f, sourceText())
+        expect(await statuses()).toEqual(["over_limit"])
+        expect(await ingestionRequested(f.org.id)).toBe(false)
+
+        await setLimit(1)
+        await vi.waitFor(
+          async () => {
+            expect(await statuses()).toEqual(["ok"])
+            expect(await ingestionRequested(f.org.id)).toBe(true)
+          },
+          { timeout: 60_000, interval: 500 },
+        )
+      },
+      { namespaceId: openWorkflowNamespaceId() },
+    )
   },
 )

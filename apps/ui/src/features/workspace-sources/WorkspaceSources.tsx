@@ -80,6 +80,7 @@ import {
   SourceEditorDialog,
   type SourceEditorTarget,
 } from "./SourceEditorDialog"
+import { SourcePlanNotice } from "./SourcePlanNotice"
 
 // The same dot + word shape as `ConnectorHealthIndicator` on the Connectors page.
 const statusBase = "inline-flex shrink-0 items-center gap-1.5 font-mono text-xs"
@@ -105,6 +106,11 @@ const STATUS_TAG: Record<
   },
   out_of_access: {
     label: "Out of access",
+    className: `${statusBase} text-amber-400`,
+    dotClassName: "size-1.5 rounded-full bg-amber-400",
+  },
+  over_limit: {
+    label: "Over the limit",
     className: `${statusBase} text-amber-400`,
     dotClassName: "size-1.5 rounded-full bg-amber-400",
   },
@@ -767,6 +773,15 @@ export function WorkspaceSources(props: {
                 {data.fileError}
               </InlineAlert>
             </div>
+          ) : null}
+          {data?.plan ? (
+            <SourcePlanNotice
+              orgSlug={orgSlug}
+              plan={data.plan}
+              overLimitCount={
+                items.filter((item) => item.status === "over_limit").length
+              }
+            />
           ) : null}
           <div className="mt-related overflow-hidden rounded-md border border-white/[0.06]">
             {liveStatus ? null : (

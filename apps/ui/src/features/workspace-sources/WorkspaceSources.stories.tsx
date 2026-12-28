@@ -519,6 +519,76 @@ export const EachStatus = meta.story({
   },
 })
 
+const overLimitSources = workspaceSourceList({
+  plan: { name: "Blue", sourceLimit: 1, ingestionPaused: true },
+  items: [
+    linearSource,
+    {
+      ...githubSource,
+      status: "over_limit",
+      statusDetail:
+        "The plan of the organization has no room for this source. ctxpipe does not sync it now, and it keeps what it read before.",
+    },
+  ],
+})
+
+/**
+ * Sources section of the Workspace settings, which lists the sources of a
+ * Workspace: the plan pauses ingestion, and one source is over its limit. An
+ * owner or admin gets the link to Billing.
+ */
+export const PlanStopsSources = meta.story({
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(
+      await canvas.findByText("1 source is over the limit of your plan"),
+    ).toBeVisible()
+    await expect(canvas.getByText(/counts twice/)).toBeVisible()
+    await expect(canvas.getByText("Ingestion is paused")).toBeVisible()
+    await expect(canvas.getByText("Over the limit")).toBeVisible()
+    for (const link of await canvas.findAllByRole("link", {
+      name: "Open Billing",
+    })) {
+      await expect(link).toHaveAttribute("href", "/acme/api/v1/billing")
+      await expect(link).not.toHaveAttribute("rel")
+    }
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      workspaceSourcesHandler(overLimitSources),
+      githubInstallationReposHandler([]),
+      connected,
+    )
+  },
+})
+
+/**
+ * Sources section of the Workspace settings, which lists the sources of a
+ * Workspace: a member reads who can open Billing, and gets no link.
+ */
+export const PlanStopsSourcesMember = meta.story({
+  parameters: {
+    visual: { skip: "Behavior test: PlanStopsSources has the shot." },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(
+      await canvas.findAllByText(/Ask an owner or admin to open Billing/),
+    ).toHaveLength(2)
+    await expect(
+      canvas.queryByRole("link", { name: "Open Billing" }),
+    ).toBeNull()
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      activeMemberRoleHandler("member"),
+      workspaceSourcesHandler(overLimitSources),
+      githubInstallationReposHandler([]),
+      connected,
+    )
+  },
+})
+
 /**
  * Sources section of the Workspace settings, which lists the sources of a
  * Workspace: an edit, a removal and an add each wait for a pull request to

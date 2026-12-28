@@ -1,0 +1,261 @@
+import { eq } from "drizzle-orm"
+import pg from "pg"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
+
+import { withOrgIdContext } from "../../auth/withAuth.js"
+import { parseEnv } from "../../config/env.js"
+import { withOrgDbContext } from "../../db/client.js"
+import {
+  repositories,
+  repositoryIngestionRequests,
+} from "../../db/schema/repositories.js"
+import { workspaceSources } from "../../db/schema/workspace_sources.js"
+import { storeOrganizationPlan } from "../../models/organization-plan.js"
+import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import { BILLING_TEST_ENV } from "../../test/billing-plan.js"
+import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
+
+let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
+let project: typeof import("./project.js").projectWorkspaceSources
+let applySourceLimit: typeof import("./source-limit.js").applySourceLimit
+let enqueueIngestion: typeof import("../../openworkflow/enqueue-repository-ingestion.js").enqueueRepositoryIngestionWorkflow
+
+// Before the first connection: the pool keeps the function that it finds then.
+const query = vi.spyOn(pg.Client.prototype, "query")
+
+beforeAll(async () => {
+  seed = await seedSourcesOrg("wsrc_limit")
+  // The OpenWorkflow client connects on import.
+  ;({ projectWorkspaceSources: project } = await import("./project.js"))
+  ;({ applySourceLimit } = await import("./source-limit.js"))
+  ;({ enqueueRepositoryIngestionWorkflow: enqueueIngestion } =
+    await import("../../openworkflow/enqueue-repository-ingestion.js"))
+})
+
+beforeEach(() => {
+  for (const [name, value] of Object.entries(BILLING_TEST_ENV))
+    vi.stubEnv(name, value)
+})
+
+afterEach(async () => {
+  vi.unstubAllEnvs()
+  await withOrgDbContext(seed.orgId, (db) =>
+    db.delete(workspaceSources).where(eq(workspaceSources.orgId, seed.orgId)),
+  )
+  await setLimit(null)
+})
+
+afterAll(async () => {
+  const { closeOpenWorkflowClient } =
+    await import("../../openworkflow/client.js")
+  await closeOpenWorkflowClient()
+  await seed.cleanup()
+})
+
+const inOrg = <T>(run: () => Promise<T>) =>
+  withOrgIdContext({ id: seed.orgId, slug: seed.orgId }, run)
+
+/** Set the plan; `null` is an organization with no plan. */
+const setLimit = (sourceLimit: number | null) =>
+  storeOrganizationPlan(seed.orgId, {
+    ref: null,
+    plan:
+      sourceLimit === null
+        ? null
+        : { name: "Blue", sourceLimit, state: "active" },
+    asOf: new Date(),
+  })
+
+const gitUrl = (name: string) => `https://git.example.org/team/${name}`
+const gitFile = (name: string, path = name) => ({
+  path: `sources/git/git.example.org/${path}.md`,
+  text: `---\nprovider: git\nurl: ${gitUrl(name)}\n---\n`,
+})
+
+let revision = 0
+/** Project the source files of one commit, as hydrate does. */
+const commit = (
+  workspaceId: string,
+  files: ReadonlyArray<{ path: string; text: string }>,
+) =>
+  inOrg(() =>
+    project({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: String(++revision).padStart(40, "0"),
+      text: null,
+      files,
+      env: parseEnv(process.env),
+    }),
+  )
+
+/** The status of each source of a Workspace, by the name of its file. */
+const statuses = async (workspaceId: string) =>
+  Object.fromEntries(
+    (await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId })).map(
+      (row) => [
+        row.sourceKey.replace(/^.*\/|\.md$/g, ""),
+        row.status as string,
+      ],
+    ),
+  )
+
+const requestedUrls = async () =>
+  (
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .select({ url: repositoryIngestionRequests.repositoryUrl })
+        .from(repositoryIngestionRequests),
+    )
+  ).map((row) => row.url)
+
+describe("the source limit of a plan (Postgres)", () => {
+  it("does not ingest a source over the limit that came with a commit, and says why", async () => {
+    await setLimit(2)
+    const first = await seed.addWorkspace("limit-first")
+    const second = await seed.addWorkspace("limit-second")
+    await commit(first, [gitFile("a1")])
+    // The limit counts the sources of all Workspaces together.
+    await commit(second, [gitFile("a2")])
+    const projected = await commit(second, [gitFile("a2"), gitFile("a3")])
+
+    expect(await statuses(first)).toEqual({ a1: "ok" })
+    expect(await statuses(second)).toEqual({ a2: "ok", a3: "over_limit" })
+    const [stopped] = projected.added
+    expect(stopped).toMatchObject({
+      status: "over_limit",
+      statusDetail: expect.stringContaining("no room for this source"),
+    })
+    // Hydrate starts no backfill of it.
+    expect(projected).toMatchObject({ overLimit: [gitUrl("a3")] })
+    const requested = await requestedUrls()
+    expect(requested).toContain(gitUrl("a2"))
+    expect(requested).not.toContain(gitUrl("a3"))
+
+    // A push to the repository, or a click on re-index, starts nothing too.
+    const [repository] = await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .insert(repositories)
+        .values({
+          id: `repo_a3_${seed.suffix}`,
+          orgId: seed.orgId,
+          name: "a3",
+          gitUrl: gitUrl("a3"),
+        })
+        .returning({ id: repositories.id }),
+    )
+    expect(
+      await enqueueIngestion(
+        { orgId: seed.orgId, repositoryId: repository?.id ?? "" },
+        { error: () => undefined },
+      ),
+    ).toBeNull()
+  })
+
+  it("keeps the oldest sources, also when a file moves", async () => {
+    await setLimit(1)
+    const workspaceId = await seed.addWorkspace("limit-move")
+    await commit(workspaceId, [gitFile("b1", "z-first")])
+    await commit(workspaceId, [gitFile("b1", "z-first"), gitFile("b2")])
+    expect(await statuses(workspaceId)).toEqual({
+      "z-first": "ok",
+      b2: "over_limit",
+    })
+    await commit(workspaceId, [gitFile("b1", "moved"), gitFile("b2")])
+    expect(await statuses(workspaceId)).toEqual({
+      moved: "ok",
+      b2: "over_limit",
+    })
+  })
+
+  it("stops the newest sources when the limit goes down, and deletes nothing", async () => {
+    const workspaceId = await seed.addWorkspace("limit-down")
+    await setLimit(3)
+    await commit(workspaceId, [gitFile("c1")])
+    await commit(workspaceId, [gitFile("c1"), gitFile("c2")])
+    const before = await listWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+    })
+    await setLimit(1)
+    await inOrg(() => applySourceLimit(seed.orgId))
+    expect(await statuses(workspaceId)).toEqual({ c1: "ok", c2: "over_limit" })
+    // The pins stay, so the code that ctxpipe read before stays readable.
+    const after = await listWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+    })
+    expect(after.map((row) => row.state)).toEqual(
+      before.map((row) => row.state),
+    )
+  })
+
+  it("starts the oldest waiting source again, also at a commit that it already ingested", async () => {
+    await setLimit(1)
+    const workspaceId = await seed.addWorkspace("limit-up")
+    await commit(workspaceId, [gitFile("d1")])
+    await commit(workspaceId, [gitFile("d1"), gitFile("d2")])
+    await commit(workspaceId, [gitFile("d1"), gitFile("d2"), gitFile("d3")])
+    // ctxpipe ingested d2 at an earlier time, before the limit went down.
+    await withOrgDbContext(seed.orgId, (db) =>
+      db.insert(repositories).values({
+        id: `repo_d2_${seed.suffix}`,
+        orgId: seed.orgId,
+        name: "d2",
+        gitUrl: gitUrl("d2"),
+        lastIngestedHash: "d".repeat(40),
+      }),
+    )
+    await commit(workspaceId, [gitFile("d2"), gitFile("d3")])
+    expect(await statuses(workspaceId)).toEqual({ d2: "ok", d3: "over_limit" })
+    const requested = await requestedUrls()
+    expect(requested).toContain(gitUrl("d2"))
+    expect(requested).not.toContain(gitUrl("d3"))
+  })
+
+  it("changes no status with no plan, and reads no plan with billing off", async () => {
+    const workspaceId = await seed.addWorkspace("limit-none")
+    const files = [gitFile("e1"), gitFile("e2"), gitFile("e3")]
+    query.mockClear()
+    const planReads = () =>
+      query.mock.calls.filter(([statement]) =>
+        JSON.stringify(statement).match(/organization_plans|source_limit/),
+      )
+    await commit(workspaceId, files)
+    const rows = await listWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+    })
+    expect(rows.map((row) => row.status)).toEqual(["ok", "ok", "ok"])
+    await inOrg(() => applySourceLimit(seed.orgId))
+    expect(
+      await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId }),
+    ).toEqual(rows)
+    expect(planReads().length).toBeGreaterThan(0)
+
+    // A stored limit has no effect while billing is off.
+    await setLimit(1)
+    vi.stubEnv("BILLING_URL", undefined)
+    vi.stubEnv("BILLING_SECRET", undefined)
+    query.mockClear()
+    await commit(workspaceId, [...files, gitFile("e4")])
+    await inOrg(() => applySourceLimit(seed.orgId))
+    expect(await statuses(workspaceId)).toEqual({
+      e1: "ok",
+      e2: "ok",
+      e3: "ok",
+      e4: "ok",
+    })
+    expect(query).toHaveBeenCalled()
+    expect(planReads()).toEqual([])
+  })
+})

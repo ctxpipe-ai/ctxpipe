@@ -185,6 +185,7 @@ the merge, the row updates in a few seconds.
 | **Not valid** | The file does not parse, has a wrong shape, or breaks a rule. The sync skips it. The reason names the problem. |
 | **Connection missing** | The connection of the source was removed. The file stays. |
 | **Out of access** | The connection cannot reach the scope, for example a repository that is not in the GitHub App installation. ctxpipe checks again later. |
+| **Over the limit** | The plan of your organization has no room for the source. ctxpipe does not sync it, and it keeps what it read before. Remove a source, or ask an owner or admin to open **Billing**. A self-hosted deployment has no limit. |
 
 These rules apply across files:
 

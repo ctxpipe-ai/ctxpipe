@@ -14,6 +14,7 @@ import {
   captureGithubMirrorTarget,
   commitGithubMirror,
 } from "../github-mirror-steps.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 
 const GithubSyncIssueInputSchema = z.object({
   orgId: z.string().min(1),
@@ -43,6 +44,7 @@ export const githubSyncIssue = defineWorkflow(
     schema: GithubSyncIssueInputSchema,
   },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     const target = await step.run(
       { name: "capture-github-issue-mirror-target" },
       () => captureGithubMirrorTarget(input),

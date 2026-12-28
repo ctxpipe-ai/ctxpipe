@@ -39,7 +39,9 @@ export const workspaceSources = pgTable.withRLS(
       .notNull()
       .default({}),
     status: text("status")
-      .$type<"ok" | "invalid" | "connection_missing" | "out_of_access">()
+      .$type<
+        "ok" | "invalid" | "connection_missing" | "out_of_access" | "over_limit"
+      >()
       .notNull(),
     statusDetail: text("status_detail"),
     /**

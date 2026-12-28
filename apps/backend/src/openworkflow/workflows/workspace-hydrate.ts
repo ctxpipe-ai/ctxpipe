@@ -242,6 +242,10 @@ export function defineWorkspaceHydrateWorkflow() {
             await enqueueGithubPrBackfills(links)
             await enqueueGithubIssueBackfills(links)
           })
+        // A repository over the limit of the plan gets its backfill when a
+        // later projection gives its source a place.
+        const withinLimit = (links: string[], overLimit: string[] = []) =>
+          links.filter((url) => !overLimit.includes(url))
         // A retry can end early after the projection wrote a source row
         // and before the enqueue was recorded. A later hydrate sees that
         // link as known, so this retry must start its backfill. This
@@ -257,9 +261,10 @@ export function defineWorkspaceHydrateWorkflow() {
           if (!links.length) return
           const projected = await step.run(
             { name: "project-workspace-sources" },
-            async () => null,
+            async (): Promise<{ overLimit?: string[] } | null> => null,
           )
-          if (projected) await enqueueBackfills(links)
+          if (projected)
+            await enqueueBackfills(withinLimit(links, projected.overLimit))
         }
         let failingRevision: WorkspaceRevision | undefined = input.revision
         try {
@@ -750,6 +755,7 @@ export function defineWorkspaceHydrateWorkflow() {
           // Not `pending.postgres`: the commit above makes the revision
           // active, so a retry after a failed projection reads it as done.
           // `planning.needed` is memoized, so the retry projects again.
+          let backfills = newGithubLinks
           if (planning.needed) {
             // Two steps: a retry of the follow-ups reuses the memoized
             // diff, because a second projection of the same revision finds
@@ -779,6 +785,7 @@ export function defineWorkspaceHydrateWorkflow() {
                 })
               },
             )
+            backfills = withinLimit(newGithubLinks, projected.overLimit)
             await step.run({ name: "enqueue-source-follow-ups" }, async () => {
               const { formatFile } = await readTree()
               // Import at the admission boundary, like the other enqueue steps.
@@ -793,13 +800,17 @@ export function defineWorkspaceHydrateWorkflow() {
                   readWorkspaceFormat(formatFile),
                 ),
               })
+              // A source that left can give its place to another one.
+              const { applySourceLimit } =
+                await import("../../domain/workspace-sources/source-limit.js")
+              await applySourceLimit(input.orgId)
             })
           }
           // After the projection: a backfill stamps each file with the
           // source file of its repository, which it reads from the rows.
           // Only the memoized output controls it, so a retry still
           // enqueues.
-          if (newGithubLinks.length) await enqueueBackfills(newGithubLinks)
+          if (backfills.length) await enqueueBackfills(backfills)
 
           if (pending.index) {
             await enqueueLaggingIndex({
