@@ -58,7 +58,8 @@ function useSourcesState(
   const query = useQuery(workspaceSourcesOptions(orgSlug, workspace.slug))
   if (query.isError) return { label: "Could not load", tone: "error" }
   if (!query.data) return null
-  const { items, pendingChanges, fileError } = query.data
+  const { items, pendingChanges, fileError, plan } = query.data
+  if (plan?.ingestionPaused) return { label: "Paused", tone: "attention" }
   const repositories = repositoryRows(
     workspace.linkedRepositories ?? [],
     items.filter((item) => item.provider === "github"),

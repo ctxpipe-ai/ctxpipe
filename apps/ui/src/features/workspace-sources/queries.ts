@@ -113,7 +113,8 @@ export function watchedWorkspaceSourcesOptions(
     refetchInterval: (query) => {
       const { data } = query.state
       return data &&
-        (data.fileError ||
+        (data.plan?.ingestionPaused ||
+          data.fileError ||
           data.pendingChanges.length ||
           data.items.some((item) => item.status !== "ok"))
         ? pollWhileOk(30_000)(query)

@@ -18,7 +18,7 @@ export function NeedItem(props: {
   title: string
   children: ReactNode
   /** The parts that wait for this fix. */
-  stops?: string[]
+  stops?: string[] | undefined
   action?: ReactNode
   onShowDetails?: (() => void) | undefined
 }) {

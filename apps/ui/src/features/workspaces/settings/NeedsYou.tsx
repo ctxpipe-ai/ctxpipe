@@ -22,6 +22,7 @@ import {
   WriteAccessReason,
 } from "../WriteAccessFix"
 import { NeedFiles, NeedItem, shortList } from "./NeedItem"
+import { PlanNeed } from "./PlanNeed"
 import type { SettingsPart } from "./SettingsRows"
 import { UpgradeNeed } from "./UpgradeNeed"
 import type { useWorkspaceNeeds } from "./use-workspace-needs"
@@ -228,6 +229,16 @@ function Need(
           variant={variant}
           agentButton={agentButton}
           onShowDetails={details("upgrades")}
+        />
+      )
+    case "ingestion_paused":
+    case "source_limit":
+      return (
+        <PlanNeed
+          orgSlug={orgSlug}
+          need={need}
+          variant={variant}
+          onShowDetails={details("sources")}
         />
       )
     case "source_connection": {

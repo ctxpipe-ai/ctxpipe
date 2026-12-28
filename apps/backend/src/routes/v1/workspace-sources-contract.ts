@@ -78,6 +78,15 @@ const WorkspaceSourceListResponseSchema = z
     items: z.array(WorkspaceSourceSchema),
     /** The user can change this Workspace's sources (each change is a PR). */
     canEdit: z.boolean(),
+    /** The plan of the organization. Absent: no plan, so there is no limit. */
+    plan: z
+      .object({
+        name: z.string(),
+        /** For the sources of all Workspaces together. Null: no limit. */
+        sourceLimit: z.number().int().nullable(),
+        ingestionPaused: z.boolean(),
+      })
+      .optional(),
     /** Open PRs that change a source file ("awaiting merge"). Join on `path`. */
     pendingChanges: z.array(PendingSourceChangeSchema),
     /** GitHub could not list the open pull requests. The sources are still available. */
@@ -366,6 +375,10 @@ export const syncConnectionSourcesRoute = createRoute(
         404: {
           content: { "application/json": { schema: ErrorResponseSchema } },
           description: "No Workspace source of this connection can sync",
+        },
+        409: {
+          content: { "application/json": { schema: ErrorResponseSchema } },
+          description: "The plan of the organization pauses ingestion",
         },
       },
     },

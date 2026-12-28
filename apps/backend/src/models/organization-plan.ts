@@ -1,8 +1,10 @@
 import { eq, sql } from "drizzle-orm"
 
+import { parseEnv } from "../config/env.js"
 import { withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
 import { organizationPlans } from "../db/schema/organization-plans.js"
+import { billingSettings } from "../domain/billing.js"
 
 type OrganizationPlanRow = typeof organizationPlans.$inferSelect
 
@@ -14,6 +16,49 @@ type StoredOrganizationPlan = {
     state: NonNullable<OrganizationPlanRow["state"]>
   } | null
   asOf: Date
+}
+
+/** Whether this deployment has a billing service. With none, no plan applies. */
+export function billingIsOn(): boolean {
+  return billingSettings(parseEnv(process.env)) !== null
+}
+
+/**
+ * The plan that applies to an organization, or null: billing is off (then
+ * this reads nothing), or the organization has no plan.
+ */
+export async function getOrganizationPlan(
+  organizationId: string,
+): Promise<StoredOrganizationPlan["plan"]> {
+  if (!billingIsOn()) return null
+  const [row] = await withOrgDbContext(organizationId, (db) =>
+    db
+      .select()
+      .from(organizationPlans)
+      .where(eq(organizationPlans.organizationId, organizationId)),
+  )
+  return row ? planOf(row) : null
+}
+
+/** The source limit that applies to an organization. Null: no limit. */
+export async function getSourceLimit(
+  organizationId: string,
+): Promise<number | null> {
+  return (await getOrganizationPlan(organizationId))?.sourceLimit ?? null
+}
+
+export async function isIngestionPaused(
+  organizationId: string,
+): Promise<boolean> {
+  return (
+    (await getOrganizationPlan(organizationId))?.state === "ingestion_paused"
+  )
+}
+
+function planOf(row: OrganizationPlanRow): StoredOrganizationPlan["plan"] {
+  return row.name !== null && row.state !== null
+    ? { name: row.name, sourceLimit: row.sourceLimit, state: row.state }
+    : null
 }
 
 /**
@@ -70,10 +115,7 @@ export async function storeOrganizationPlan(
   if (!row) return null
   return {
     ref: row.billingRef,
-    plan:
-      row.name !== null && row.state !== null
-        ? { name: row.name, sourceLimit: row.sourceLimit, state: row.state }
-        : null,
+    plan: planOf(row),
     asOf: row.asOf,
   }
 }

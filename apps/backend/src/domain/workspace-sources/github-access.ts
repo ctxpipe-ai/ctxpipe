@@ -37,16 +37,23 @@ export function missingRepositories(detail: string | null): string[] | null {
  * connection when GitHub confirms read access, so the tip check and the index
  * read with that connection's token. GitHub clears the binding when the
  * connection cannot read the repository. The check names those repositories;
- * the row becomes `out_of_access`. Call it inside the org context
+ * the row becomes `out_of_access`. It gives the repositories that the
+ * connection reads: the caller starts their first ingestion
+ * (`startFirstOrgIngestion`) after the row has its status, because a source
+ * over the limit of the plan gets none. Call it inside the org context
  * (`withOrgIdContext`), as hydrate does.
  */
 export async function checkGithubSourceAccess(input: {
   orgId: string
   connectionId: string
   scope: Record<string, unknown>
-}): Promise<string | null> {
+}): Promise<{
+  issue: string | null
+  readable: Array<{ id: string; ingested: boolean }>
+}> {
   const repositories = githubSourceScopeRepositories(input.scope)
   const missing: string[] = []
+  const readable: Array<{ id: string; ingested: boolean }> = []
   for (const { name } of repositories) {
     const repository = await ensureOrgRepositoryForGitUrl({
       orgId: input.orgId,
@@ -55,15 +62,14 @@ export async function checkGithubSourceAccess(input: {
     })
     if (repository?.coverage === "foreign") missing.push(name)
     if (repository?.coverage === "covers")
-      await startFirstOrgIngestion({
-        orgId: input.orgId,
-        repository,
-        step: "workspace_sources.github.enqueue_first_ingestion",
-      })
+      readable.push({ id: repository.id, ingested: repository.ingested })
   }
-  return missing.length
-    ? `${MISSING_START}${missing.join(", ")}${MISSING_END}`
-    : null
+  return {
+    issue: missing.length
+      ? `${MISSING_START}${missing.join(", ")}${MISSING_END}`
+      : null,
+    readable,
+  }
 }
 
 /**
@@ -109,18 +115,24 @@ export async function githubRepositoriesWithoutAccess(input: {
       (input.requested ||
         input.now.getTime() - row.updatedAt.getTime() >= RECHECK_AFTER_MS)
     ) {
-      detail = await checkGithubSourceAccess({
+      const { issue, readable } = await checkGithubSourceAccess({
         orgId: input.orgId,
         connectionId: row.connectionId,
         scope: row.scope,
       })
+      detail = issue
       await recordSourceAccessCheck({
         orgId: input.orgId,
         id: row.id,
         revision: row.revision,
-        status: detail ? "out_of_access" : "ok",
-        statusDetail: detail,
+        issue,
       })
+      for (const repository of readable)
+        await startFirstOrgIngestion({
+          orgId: input.orgId,
+          repository,
+          step: "workspace_sources.github.enqueue_first_ingestion",
+        })
     }
     if (detail)
       still.push({

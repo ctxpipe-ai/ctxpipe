@@ -7,10 +7,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb } from "../../db/client.js"
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
+import { storeOrganizationPlan } from "../../models/organization-plan.js"
 import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
+import { stubBillingEnv } from "../../test/billing-plan.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
 import type { SourceProvider } from "./sources-file.js"
@@ -145,6 +147,33 @@ describe("Scheduled full sync of Workspace sources (Postgres)", () => {
     await closeOpenWorkflowClient()
     await backend?.stop()
     await seed.cleanup()
+  })
+
+  it("queues no full sync while the plan pauses ingestion", async () => {
+    const linear = await seed.addConnection("linear")
+    await addSource({
+      connectionId: linear,
+      slug: "daily-paused",
+      provider: "linear",
+      scope: { teams: ["ENG"] },
+    })
+    const setState = (state: "active" | "ingestion_paused") =>
+      storeOrganizationPlan(seed.orgId, {
+        ref: null,
+        plan: { name: "Blue", sourceLimit: null, state },
+        asOf: new Date(),
+      })
+    stubBillingEnv()
+    try {
+      await setState("ingestion_paused")
+      await enqueue.enqueueDailySourcesSyncs(new Date())
+      expect(await queuedSyncs([linear])).toEqual([])
+      await setState("active")
+      await enqueue.enqueueDailySourcesSyncs(new Date())
+      expect(await queuedSyncs([linear])).toHaveLength(1)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it("queues one full sync per day for each connection with an ok source, spread over the day", async () => {

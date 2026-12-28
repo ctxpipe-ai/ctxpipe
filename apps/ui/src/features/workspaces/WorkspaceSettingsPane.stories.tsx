@@ -758,6 +758,90 @@ export const SourceProblemsNeedYou = meta.story({
   },
 })
 
+/** The plan pauses ingestion, and it has no place for the Linear source. */
+const planStopsIngestion = [
+  workspaceSourcesHandler({
+    ...appAndLinearSources("ok"),
+    plan: { name: "Blue", sourceLimit: 1, ingestionPaused: true },
+    items: appAndLinearSources("ok").items.map((item) =>
+      item.provider === "linear"
+        ? {
+            ...item,
+            status: "over_limit" as const,
+            statusDetail:
+              "The plan of the organization has no room for this source. ctxpipe does not sync it now, and it keeps what it read before.",
+          }
+        : item,
+    ),
+  }),
+  workspaceUpgradesHandler(
+    upgradesFixture(
+      [
+        upgradeItemFixture({
+          key: "reingest",
+          kind: "reingest",
+          title: "Fresh re-ingestion of the source repositories",
+          fromFormat: 3,
+        }),
+      ],
+      { formatVersion: 3 },
+    ),
+  ),
+]
+
+/**
+ * Settings pane of a Workspace whose plan pauses ingestion and has no place for
+ * one source. The re-ingestion cannot start in a pause, so it waits under the
+ * pause and has no button of its own. An owner opens Billing.
+ */
+export const PlanStopsIngestion = meta.story({
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const needs = await needsList(canvas)
+    await expect(needs.getByText("2 things need you")).toBeVisible()
+    await expect(
+      needs.getByText("Waiting for this: the re-ingestion."),
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(needs.getAllByRole("link", { name: "Open Billing" })).toHaveLength(
+        2,
+      ),
+    )
+    for (const link of needs.getAllByRole("link", { name: "Open Billing" }))
+      await expect(link).toHaveAttribute("href", "/acme/api/v1/billing")
+    // The list has the two problems, so the open row does not repeat them.
+    const sources = await openRow(canvas, "Sources")
+    await waitFor(() =>
+      expect(sources.getByText("Over the limit")).toBeVisible(),
+    )
+    await expect(sources.getByText("Paused")).toBeVisible()
+    await expect(sources.queryByText("Ingestion is paused")).toBeNull()
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(...planStopsIngestion)
+  },
+})
+
+/**
+ * Settings pane of a Workspace whose plan stops ingestion, for a member. Only
+ * an owner or admin can open Billing, so each item says to ask an admin.
+ */
+export const PlanStopsIngestionMember = meta.story({
+  parameters: {
+    visual: { skip: "Behavior test: PlanStopsIngestion has the shot." },
+  },
+  play: async ({ canvasElement }) => {
+    const needs = await needsList(within(canvasElement))
+    await waitFor(() =>
+      expect(needs.getAllByText("Ask an admin")).toHaveLength(2),
+    )
+    await expect(needs.queryByRole("link", { name: "Open Billing" })).toBeNull()
+  },
+  beforeEach: ({ msw }) => {
+    msw.use(activeMemberRoleHandler("member"), ...planStopsIngestion)
+  },
+})
+
 /** GitHub sources that the App of one connection cannot read. */
 const lostRepository = (repository: string, connectionId: string) =>
   workspaceSourceFixture({

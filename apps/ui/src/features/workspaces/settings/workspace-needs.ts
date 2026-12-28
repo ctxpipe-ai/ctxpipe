@@ -31,6 +31,8 @@ export type WorkspaceNeed =
       stops: string[]
     }
   | { kind: "graph_failed" }
+  /** The plan of the organization pauses each ingestion. */
+  | { kind: "ingestion_paused"; stops: string[] }
   | {
       kind: "source_access"
       /** Null when no source names the connection of the repository. */
@@ -43,6 +45,12 @@ export type WorkspaceNeed =
       item: WorkspaceUpgradeItem
       /** The access that stopped the item is there again. */
       accessBack: boolean
+    }
+  | {
+      kind: "source_limit"
+      plan: { name: string; sourceLimit: number }
+      /** How many sources of this Workspace are over the limit. */
+      sources: number
     }
   | {
       kind: "source_connection"
@@ -83,7 +91,7 @@ export function workspaceNeeds(input: {
   sources:
     | Pick<
         WorkspaceSourceListResponse,
-        "items" | "pendingChanges" | "fileError"
+        "items" | "pendingChanges" | "fileError" | "plan"
       >
     | undefined
   /** The reads that failed: the list can miss an item of that part. */
@@ -143,6 +151,12 @@ export function workspaceNeeds(input: {
     else needs.push({ kind: "graph_failed" })
   }
 
+  // The server refuses to start a re-ingestion while the plan pauses ingestion.
+  const paused = sources?.plan?.ingestionPaused
+    ? { kind: "ingestion_paused" as const, stops: [] as string[] }
+    : null
+  if (paused) needs.push(paused)
+
   const access = [...lost].map(([connectionId, repositories]): AccessNeed => ({
     kind: "source_access",
     connectionId,
@@ -160,12 +174,14 @@ export function workspaceNeeds(input: {
     if (onWrite && input.writeAccess === "checking") continue
     const repository =
       failure?.code === "source_access" ? failure.repository : null
-    const cause = onWrite
-      ? writeBlocked && write
-      : repository &&
-        [write, ...access].find((need) =>
-          need.repositories.some((name) => sameRepository(name, repository)),
-        )
+    const cause =
+      (onWrite
+        ? writeBlocked && write
+        : repository &&
+          [write, ...access].find((need) =>
+            need.repositories.some((name) => sameRepository(name, repository)),
+          )) ||
+      (item.kind === "reingest" && paused)
     if (cause)
       cause.stops.push(
         item.kind === "reingest" ? "the re-ingestion" : "the format upgrade",
@@ -181,6 +197,17 @@ export function workspaceNeeds(input: {
           : Boolean(repository && sources),
       })
   }
+
+  const overLimit = items.filter(
+    (source) => source.status === "over_limit",
+  ).length
+  const sourceLimit = sources?.plan?.sourceLimit ?? null
+  if (sources?.plan && sourceLimit !== null && overLimit)
+    needs.push({
+      kind: "source_limit",
+      plan: { name: sources.plan.name, sourceLimit },
+      sources: overLimit,
+    })
 
   const byConnection = new Map<
     string,

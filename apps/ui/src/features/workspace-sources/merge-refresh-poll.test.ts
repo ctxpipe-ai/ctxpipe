@@ -214,6 +214,32 @@ describe("refresh after a source pull request merges", () => {
     })
   })
 
+  it("polls the list of what needs the user while the plan pauses ingestion", async () => {
+    let paused = true
+    await observe(
+      {
+        observer: (queryClient) =>
+          new QueryObserver(
+            queryClient,
+            watchedWorkspaceSourcesOptions("acme", "context"),
+          ),
+        path: "/acme/api/v1/workspaces/context/sources",
+        body: (state) => ({
+          ...sources(state),
+          plan: { name: "Blue", sourceLimit: null, ingestionPaused: paused },
+        }),
+      },
+      () => "projected",
+      async ({ hits }) => {
+        await advance(30_000)
+        expect(hits()).toBe(2)
+        paused = false
+        await advance(5 * 60_000)
+        expect(hits()).toBe(3)
+      },
+    )
+  })
+
   it("polls when one of two open pull requests merges", async () => {
     await observe(
       usedIn,

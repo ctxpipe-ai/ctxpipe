@@ -9,7 +9,10 @@ import {
   isSignedPlanRequest,
 } from "../../../domain/billing.js"
 import { storeOrganizationPlan } from "../../../models/organization-plan.js"
+import { enforceSourceLimit } from "../../../models/workspace-sources.js"
 import { applyAttribution } from "../../../observability/attribution.js"
+import { enqueueRequestedTipCheck } from "../../../openworkflow/enqueue-workspace-tip-check.js"
+import { resumePausedIngestion } from "../../../openworkflow/ingestion-pause.js"
 
 const PlanRequestSchema = z.object({
   v: z.literal(1),
@@ -79,6 +82,14 @@ export function registerBillingWebhookRoute(app: OpenAPIHono<AppEnv>) {
           404,
         )
       applyAttribution({ "ctxpipe.org.id": organizationId })
+      // Billing sends each plan again every day, which covers a failure here.
+      // The new limit applies before a run that a pause held goes on.
+      await enforceSourceLimit(organizationId)
+      if (stored.plan?.state !== "ingestion_paused")
+        await resumePausedIngestion(organizationId)
+      // The check starts the sources that have a place now, and finds the
+      // commits of the linked repositories that a pause held.
+      await enqueueRequestedTipCheck(organizationId, c.get("log"))
       return c.json({ ...stored, asOf: stored.asOf.toISOString() }, 200)
     },
   )

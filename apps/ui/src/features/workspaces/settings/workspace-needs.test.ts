@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import type {
   PendingSourceChange,
   WorkspaceSource,
+  WorkspaceSourceListResponse,
 } from "@/features/workspace-sources/queries"
 import { workspaceSourceFixture } from "@/mocks/workspace-sources-handlers"
 import { upgradeItemFixture } from "@/mocks/workspace-upgrades-handlers"
@@ -56,6 +57,7 @@ const needs = (input: {
   sources?: WorkspaceSource[]
   pendingChanges?: PendingSourceChange[]
   fileError?: string
+  plan?: WorkspaceSourceListResponse["plan"]
   failedReads?: ("upgrades" | "sources")[]
 }) =>
   workspaceNeeds({
@@ -66,6 +68,7 @@ const needs = (input: {
       items: input.sources ?? [],
       pendingChanges: input.pendingChanges ?? [],
       fileError: input.fileError ?? null,
+      plan: input.plan,
     },
     failedReads: input.failedReads ?? [],
   })
@@ -270,6 +273,29 @@ describe("workspaceNeeds", () => {
     expect(needs({ upgrades: [unknown] })).toEqual([
       { kind: "upgrade", item: unknown, accessBack: false },
     ])
+  })
+
+  it("puts a re-ingestion under the pause of the plan, because it cannot start", () => {
+    const plan = { name: "Blue", sourceLimit: null, ingestionPaused: true }
+    const format = upgradeItemFixture()
+    const reingest = upgradeItemFixture({ kind: "reingest" })
+    expect(needs({ plan, upgrades: [format, reingest] })).toEqual([
+      { kind: "ingestion_paused", stops: ["the re-ingestion"] },
+      { kind: "upgrade", item: format, accessBack: false },
+    ])
+  })
+
+  it("shows the sources over the limit of the plan as one item", () => {
+    const source = githubSource("acme/app", { status: "over_limit" })
+    const plan = { name: "Blue", sourceLimit: 1, ingestionPaused: false }
+    expect(needs({ plan, sources: [source, source] })).toEqual([
+      {
+        kind: "source_limit",
+        plan: { name: "Blue", sourceLimit: 1 },
+        sources: 2,
+      },
+    ])
+    expect(needs({ plan })).toEqual([])
   })
 
   it("shows a block on the write access by itself when ctxpipe can write again", () => {

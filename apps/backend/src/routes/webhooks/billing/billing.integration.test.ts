@@ -1,10 +1,6 @@
-import { OpenAPIHono } from "@hono/zod-openapi"
 import { eq } from "drizzle-orm"
-import { contextStorage } from "hono/context-storage"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
-import type { AppEnv } from "../../../app/env.js"
-import { parseEnv } from "../../../config/env.js"
 import {
   closeDb,
   getSystemDb,
@@ -13,23 +9,18 @@ import {
 } from "../../../db/client.js"
 import { organizations } from "../../../db/schema/auth.js"
 import { organizationPlans } from "../../../db/schema/organization-plans.js"
-import { billingPlanSignature } from "../../../domain/billing.js"
 import { generateObjectId } from "../../../lib/id.js"
-import { createTestLogger } from "../../../test/hono-test-logger.js"
+import { putBillingPlan } from "../../../test/billing-plan.js"
 
-const secret = "0123456789abcdef".repeat(4)
 const plan = { name: "Blue", sourceLimit: 3, state: "active" } as const
 const early = "2026-01-01T00:00:00.000Z"
 const late = "2026-01-02T00:00:00.000Z"
 
-let registerWebhookRoutes: typeof import("../../webhooks.js").registerWebhookRoutes
 let orgId: string
 
-beforeAll(async () => {
+beforeAll(() => {
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
   initDb(process.env.DATABASE_URL)
-  // The OpenWorkflow client connects on import.
-  ;({ registerWebhookRoutes } = await import("../../webhooks.js"))
 })
 
 async function createOrganization() {
@@ -55,55 +46,13 @@ afterAll(async () => {
   await closeDb()
 })
 
-function createApp(billing: boolean) {
-  const env = parseEnv({
-    ...process.env,
-    BILLING_URL: billing ? "https://billing.example.test" : undefined,
-    BILLING_SECRET: billing ? secret : undefined,
-  })
-  const app = new OpenAPIHono<AppEnv>()
-  app.use(contextStorage())
-  app.use("*", async (c, next) => {
-    c.set("env", env)
-    c.set("log", createTestLogger())
-    await next()
-  })
-  registerWebhookRoutes(app)
-  return app
-}
-
-async function put(
+const put = (
   body: unknown,
-  options: {
-    organizationId?: string
-    billing?: boolean
-    timestamp?: number
-    signature?: string
-  } = {},
-) {
-  const path = `/api/v1/webhook/billing/organizations/${options.organizationId ?? orgId}`
-  const timestamp = String(options.timestamp ?? Math.floor(Date.now() / 1000))
-  const rawBody = JSON.stringify(body)
-  const response = await createApp(options.billing ?? true).request(
-    `http://backend.test${path}`,
-    {
-      method: "PUT",
-      headers: {
-        "x-billing-timestamp": timestamp,
-        "x-billing-signature":
-          options.signature ??
-          billingPlanSignature(secret, {
-            timestamp,
-            method: "PUT",
-            path,
-            rawBody,
-          }),
-      },
-      body: rawBody,
-    },
-  )
-  return { status: response.status, body: await response.json() }
-}
+  {
+    organizationId = orgId,
+    ...options
+  }: { organizationId?: string } & Parameters<typeof putBillingPlan>[2] = {},
+) => putBillingPlan(organizationId, body, options)
 
 /** The stored row of the organization, or undefined. */
 const storedRow = async () =>

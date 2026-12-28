@@ -90,3 +90,7 @@ export function isSignedPlanRequest(
   const given = Buffer.from(signature)
   return given.length === expected.length && timingSafeEqual(given, expected)
 }
+
+/** What a user reads when an action must wait for the end of a pause. */
+export const INGESTION_PAUSED_MESSAGE =
+  "Ingestion is paused for this organization. An owner or admin can open Billing in the organization settings to make it active again."

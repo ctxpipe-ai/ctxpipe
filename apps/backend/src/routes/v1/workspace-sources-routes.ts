@@ -1,6 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../../app/env.js"
+import { INGESTION_PAUSED_MESSAGE } from "../../domain/billing.js"
 import {
   type SourceChange,
   SourceChangeError,
@@ -12,6 +13,7 @@ import {
   listConnectionUsage,
   listWorkspaceSources,
 } from "../../domain/workspace-sources/service.js"
+import { isIngestionPaused } from "../../models/organization-plan.js"
 import {
   getWorkspaceBySlug,
   type WorkspaceRecord,
@@ -148,6 +150,8 @@ export const connectionSyncRoutes = new OpenAPIHono<AppEnv>().openapi(
     const orgId = c.get("orgId")
     if (!c.get("user") || !c.get("session") || !orgId)
       return c.json({ error: "Unauthorized" }, 401)
+    if (await isIngestionPaused(orgId))
+      return c.json({ error: INGESTION_PAUSED_MESSAGE }, 409)
     const queued = await requestConnectionSourcesSync({
       orgId,
       connectionId: c.req.valid("param").connectionId,

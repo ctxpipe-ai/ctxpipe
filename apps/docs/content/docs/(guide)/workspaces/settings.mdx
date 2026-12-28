@@ -34,6 +34,7 @@ the fix, also when another person does it.
 | **Read-only** or **Could not check write access** | See [Write access](#write-access). |
 | **The knowledge graph did not load** | Choose **Try again**. If it fails again, change the repository in the **Repository** row. |
 | **ctxpipe cannot read** a repository | Choose **Give access on GitHub**. An owner of the GitHub account adds the repository to the installation. |
+| **Ingestion is paused**, or **N sources are over the limit of your plan** | An owner or admin chooses **Open Billing**. You can also remove a source to make room. |
 | An upgrade that is ready, open, blocked, or failed | See [Upgrades](#upgrades). |
 | A tool **is not connected**, or **ctxpipe lost access to** a tool | Choose **Open Connectors**, and connect the tool again. |
 | **N source files are not valid** | Choose **Fix using agent**. The agent opens a pull request. |
@@ -214,6 +215,7 @@ the merge, the row updates in a few seconds.
 | **Not valid** | The file does not parse, has a wrong shape, or breaks a rule. The sync skips it. The reason names the problem. |
 | **Connection missing** | The connection of the source was removed. The file stays. |
 | **Out of access** | The connection cannot reach the scope, for example a repository that is not in the GitHub App installation. ctxpipe checks again later. |
+| **Over the limit** | The plan of your organization has no room for the source. ctxpipe does not sync it, and it keeps what it read before. Remove a source, or ask an owner or admin to open **Billing**. A self-hosted deployment has no limit. |
 
 These rules apply across files:
 
