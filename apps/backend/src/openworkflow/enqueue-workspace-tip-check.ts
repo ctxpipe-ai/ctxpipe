@@ -15,6 +15,8 @@ type TipCheckOptions = {
   hour?: string
   /** The time that the run starts. */
   availableAt?: Date
+  /** A person or a GitHub event requested the check. */
+  requested?: true
 }
 
 /** The status of the queued run, or of the earlier run with the same key. */
@@ -24,11 +26,15 @@ async function queueTipCheck(
   options?: TipCheckOptions,
 ): Promise<string | null> {
   assertNotInOrgDbContext()
-  const { hour, ...runOptions } = options ?? {}
+  const { hour, requested, ...runOptions } = options ?? {}
   try {
     const handle = await enqueueWorkflow(
       workspaceTipCheck.spec,
-      { orgId, ...(hour ? { hour } : {}) },
+      {
+        orgId,
+        ...(hour ? { hour } : {}),
+        ...(requested ? { requested } : {}),
+      },
       runOptions,
     )
     return handle.workflowRun.status
@@ -65,12 +71,14 @@ export async function enqueueRequestedTipCheck(
   for (let turn = 0; turn < 3; turn++) {
     const status = await queueTipCheck(orgId, log, {
       idempotencyKey: key(minute, turn),
+      requested: true,
     })
     if (status === "pending" || status === null) return
   }
   await queueTipCheck(orgId, log, {
     idempotencyKey: key(minute + 1, 0),
     availableAt: new Date((minute + 1) * 60_000),
+    requested: true,
   })
 }
 

@@ -53,10 +53,10 @@ export async function checkGithubSourceAccess(input: {
 }
 
 /**
- * How long the tip check waits before it checks an `out_of_access` source
- * again. Nothing else checks again when an admin adds a repository to the
- * installation (the deployment App sends no per-connection webhook), so
- * without it a source stays `out_of_access` until its next commit.
+ * How long the hourly tip check waits before it checks an `out_of_access`
+ * source again. A check that a person or a GitHub event requested does not
+ * wait. GitHub can lose an event, so without the hourly check a source could
+ * stay `out_of_access` until its next commit.
  */
 const RECHECK_AFTER_MS = 6 * 60 * 60 * 1000
 
@@ -64,12 +64,15 @@ const RECHECK_AFTER_MS = 6 * 60 * 60 * 1000
  * The linked repositories (`<workspaceId> <url>`) that the tip check skips:
  * each repository of an `out_of_access` GitHub source that no connection can
  * read (its org repository row has no binding). A row last checked more than
- * six hours ago is checked again first. Call it inside the org context.
+ * six hours ago is checked again first, and a requested check reads each row
+ * again. Call it inside the org context.
  */
 export async function githubRepositoriesWithoutAccess(input: {
   orgId: string
   env: Env
   now: Date
+  /** A person or a GitHub event requested the check. */
+  requested: boolean
 }): Promise<Set<string>> {
   const rows = await withOrgDbContext(input.orgId, (db) =>
     db
@@ -89,7 +92,8 @@ export async function githubRepositoriesWithoutAccess(input: {
     let detail = row.statusDetail
     if (
       row.connectionId &&
-      input.now.getTime() - row.updatedAt.getTime() >= RECHECK_AFTER_MS
+      (input.requested ||
+        input.now.getTime() - row.updatedAt.getTime() >= RECHECK_AFTER_MS)
     ) {
       detail = await checkGithubSourceAccess({
         orgId: input.orgId,
