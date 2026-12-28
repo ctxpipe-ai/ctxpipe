@@ -175,8 +175,9 @@ tags. The hourly check finds such a push.
 - ctxpipe uses the token only for a repository that a merged source file of a
   Workspace names. The GitHub App of your organization must cover the Workspace
   repository. So a member cannot use the token through a repository of their own.
-- Each member who can open that Workspace can read what ctxpipe indexed from the
-  repository.
+- Each member of your organization can read what ctxpipe indexed from the
+  repository, because each member can open each Workspace. See
+  [who can read the mirrored content](/docs/connections#who-can-read-mirrored-content).
 - ctxpipe sends the token only to `gitlab.com`, over HTTPS.
 - The token never enters a sandbox. A proxy outside the sandbox adds it to the
   git requests of the one repository, only while the sandbox clones it, before a

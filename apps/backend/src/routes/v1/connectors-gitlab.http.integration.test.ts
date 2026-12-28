@@ -21,10 +21,13 @@ import {
   getGitlabWebhookTarget,
   markGitlabConnectionRevoked,
 } from "../../models/gitlab-connector.js"
+import { setOrgFeature } from "../../models/org-features.js"
+import { storeOrganizationPlan } from "../../models/organization-plan.js"
 import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
+import { turnBillingOn } from "../../test/billing-plan.js"
 import {
   contextStorage,
   withTestRequestLogger,
@@ -169,17 +172,18 @@ describe("GitLab connector routes (Postgres + msw)", () => {
     expect(text).not.toContain("glpat")
   })
 
-  it("syncs a mirror source again after a reconnect, when the old token could not read it", async () => {
-    const connectionId = await connect()
+  /** Two mirror sources that the old token could not read. The new one reads acme/web. */
+  const seedUnreadableSources = async (connectionId: string, slug: string) => {
     const workspaceId = generateObjectId("ws")
     await withOrgDbContext(seed.orgId, (db) =>
       db.insert(workspaces).values({
         id: workspaceId,
         orgId: seed.orgId,
-        slug: "gl-resume",
-        displayName: "Resume",
-        workspaceRepositoryUrl: "https://github.com/acme/gl-resume",
+        slug,
+        displayName: slug,
+        workspaceRepositoryUrl: `https://github.com/acme/${slug}`,
         desiredDefaultBranch: "main",
+        desiredSha: "a".repeat(40),
       }),
     )
     const row = (project: string) => ({
@@ -214,21 +218,57 @@ describe("GitLab connector routes (Postgres + msw)", () => {
       ),
     )
 
+    return {
+      workspaceId,
+      statuses: async () =>
+        (await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId })).map(
+          (source) => [source.sourceKey, source.status],
+        ),
+    }
+  }
+
+  it("syncs a mirror source again after a reconnect, when the old token could not read it", async () => {
+    const connectionId = await connect()
+    const { statuses } = await seedUnreadableSources(connectionId, "gl-resume")
+
     const res = await post("/gitlab", { accessToken: GOOD_TOKEN, connectionId })
 
     expect(res.status).toBe(200)
-    const sources = await listWorkspaceSourceRows({
-      orgId: seed.orgId,
-      workspaceId,
-    })
-    expect(sources.map(({ sourceKey, status }) => [sourceKey, status])).toEqual(
-      [
-        ["sources/gitlab/acme-gone.md", "out_of_access"],
-        ["sources/gitlab/acme-web.md", "ok"],
-      ],
-    )
+    expect(await statuses()).toEqual([
+      ["sources/gitlab/acme-gone.md", "out_of_access"],
+      ["sources/gitlab/acme-web.md", "ok"],
+    ])
     const { rows: runs } = await getSystemDb().execute(
       sql`select 1 from openworkflow.workflow_runs where workflow_name = 'workspace-sources-sync' and input->>'connectionId' = ${connectionId}`,
+    )
+    expect(runs).toHaveLength(1)
+  })
+
+  it("gives a mirror source its place under the source limit at a reconnect", async () => {
+    const connectionId = await connect()
+    const { workspaceId, statuses } = await seedUnreadableSources(
+      connectionId,
+      "gl-limit",
+    )
+    await turnBillingOn(seed.orgId)
+    // The source of the test before holds one place.
+    await storeOrganizationPlan(seed.orgId, {
+      ref: null,
+      plan: { name: "Blue", sourceLimit: 2, state: "active" },
+      asOf: new Date(),
+    })
+
+    const res = await post("/gitlab", { accessToken: GOOD_TOKEN, connectionId })
+
+    await setOrgFeature(seed.orgId, "billing", "off")
+    expect(res.status).toBe(200)
+    // The projection that the reconnect starts gives the source its place.
+    expect(await statuses()).toEqual([
+      ["sources/gitlab/acme-gone.md", "out_of_access"],
+      ["sources/gitlab/acme-web.md", "over_limit"],
+    ])
+    const { rows: runs } = await getSystemDb().execute(
+      sql`select 1 from openworkflow.workflow_runs where workflow_name = 'workspace-hydrate' and input->>'orgId' = ${seed.orgId} and input::text like ${`%${workspaceId}%`}`,
     )
     expect(runs).toHaveLength(1)
   })
