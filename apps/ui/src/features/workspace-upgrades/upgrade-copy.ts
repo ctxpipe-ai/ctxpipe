@@ -55,6 +55,20 @@ export function upgradeCanStart(item: WorkspaceUpgradeItem): boolean {
   )
 }
 
+/**
+ * The line of an item that the user can start only later: it waits for the
+ * fix of another item, or for a check. Such an item shows no Start, because
+ * the server refuses it, or the new run fails again.
+ */
+export function upgradeStartWaitsCopy(
+  item: WorkspaceUpgradeItem,
+  waits: boolean,
+): string | null {
+  return waits && upgradeCanStart(item)
+    ? "You can start it after the check or the fix at the top of this page."
+    : null
+}
+
 /** A run of this item ended before it finished: its Start button says "Start again". */
 export function upgradeStartsAgain(
   item: Pick<WorkspaceUpgradeItem, "status">,

@@ -44,7 +44,9 @@ export function useWorkspaceNeeds(orgSlug: string, workspace: WorkspaceDetail) {
     /** The upgrades that wait for the fix of another item, or for a check. */
     waiting: waitingUpgrades(needs, upgrades.asks),
     // An empty list from an earlier visit is no answer yet: the first read of
-    // this visit can still find a problem.
+    // this visit can still find a problem. A later read keeps the last answer:
+    // while an upgrade runs, the page reads it every 3 s, and the line would
+    // change to a skeleton and back each time.
     loading: parts.some(
       (part) =>
         reads[part].isPending ||

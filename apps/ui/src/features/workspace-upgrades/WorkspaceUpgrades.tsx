@@ -47,13 +47,13 @@ import {
   legacyKnowledgeCopy,
   UPGRADE_WAITS_LABEL,
   upgradeBlockedCopy,
-  upgradeCanStart,
   upgradeDescription,
   upgradeFailedTitle,
   upgradeHistoryLine,
   upgradeIsCheckingFormat,
   upgradeNotices,
   upgradeSpendLine,
+  upgradeStartWaitsCopy,
   upgradeStatusLabel,
   upgradeWaitingCopy,
 } from "./upgrade-copy"
@@ -398,8 +398,7 @@ function UpgradeItemRow(props: {
     : upgradeStatusLabel(item, formatVersion)
   const spend = upgradeSpendLine(item)
   const dot = upgradeDot(item, props.group, props.waits)
-  // The server refuses to start it, or the new run fails again.
-  const cannotStart = props.waits && upgradeCanStart(item)
+  const startWaits = upgradeStartWaitsCopy(item, props.waits)
   const showBlocked = !checkingFormat && !blockedWaits
   // The fix of a block sits next to the block, not on the title row.
   const actionAtProblem = showBlocked && item.status === "blocked"
@@ -417,9 +416,7 @@ function UpgradeItemRow(props: {
       ? null
       : item.note,
     waiting,
-    cannotStart
-      ? "You can start it after the check or the fix at the top of this page."
-      : null,
+    startWaits,
     merged
       ? upgradeCheckTime(item)
       : upgradeCheckResult(item, props.formatVersion),
@@ -462,7 +459,7 @@ function UpgradeItemRow(props: {
             ) : null}
           </div>
         </div>
-        {actionAtProblem || cannotStart ? null : (
+        {actionAtProblem || startWaits ? null : (
           <div className="shrink-0">{action}</div>
         )}
       </div>

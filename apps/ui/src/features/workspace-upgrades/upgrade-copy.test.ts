@@ -18,6 +18,7 @@ import {
   upgradeNotices,
   upgradeSpendLine,
   upgradeStartedMessage,
+  upgradeStartWaitsCopy,
   upgradeStatusLabel,
   upgradeWaitingCopy,
 } from "./upgrade-copy"
@@ -26,6 +27,18 @@ const item = (status: WorkspaceUpgradeItem["status"]) =>
   ({ status }) as WorkspaceUpgradeItem
 
 describe("upgrade copy", () => {
+  it("says when the user can start an item that waits, and only then", () => {
+    for (const status of ["awaiting_operator", "failed", "canceled"] as const) {
+      expect(upgradeStartWaitsCopy(item(status), true)).toBe(
+        "You can start it after the check or the fix at the top of this page.",
+      )
+      expect(upgradeStartWaitsCopy(item(status), false)).toBeNull()
+    }
+    // No Start of its own: the block or the pull request names the next step.
+    expect(upgradeStartWaitsCopy(item("blocked"), true)).toBeNull()
+    expect(upgradeStartWaitsCopy(item("pr_open"), true)).toBeNull()
+  })
+
   it("shows each notice one time, actions first, and keeps report lines out", () => {
     const risk = { kind: "risk" as const, text: "Some links are removed." }
     const action = { kind: "action" as const, text: "Fix the sources file." }
