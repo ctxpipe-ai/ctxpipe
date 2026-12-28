@@ -1,6 +1,6 @@
 # ADR-074: Operator jobs run in the worker; the console role only enqueues them
 
-**Status:** Accepted (in production since 2026-11-25) | **Date:** 2026-11-25 | **Tags:** auth, security, database, openworkflow
+**Status:** Accepted (in production since 2026-11-25; decisions 6 to 8 added 2026-12-16, 2026-12-19 and 2026-12-21) | **Date:** 2026-11-25 | **Tags:** auth, security, database, openworkflow
 
 ## Context
 
