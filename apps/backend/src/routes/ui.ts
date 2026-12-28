@@ -19,17 +19,26 @@ type UiProxyOriginTrust = {
   allowedOrigins?: string
 }
 
+/**
+ * The URL of a request on the UI service. It sets the path on the UI origin
+ * and does not resolve the path as a reference: `new URL("//host/x", base)`
+ * takes its host from the path, so a client could choose the upstream host.
+ */
+function uiUpstreamUrl(request: Request, uiProxyUrl: string): URL {
+  const { pathname, search } = new URL(request.url)
+  const upstreamUrl = new URL(uiProxyUrl)
+  upstreamUrl.pathname = pathname
+  upstreamUrl.search = search
+  return upstreamUrl
+}
+
 export async function proxyUiRequest(
   request: Request,
   uiProxyUrl: string,
   timeoutMs = UI_PROXY_TIMEOUT_MS,
   originTrust: UiProxyOriginTrust,
 ): Promise<Response> {
-  const sourceUrl = new URL(request.url)
-  const upstreamUrl = new URL(
-    `${sourceUrl.pathname}${sourceUrl.search}`,
-    uiProxyUrl,
-  )
+  const upstreamUrl = uiUpstreamUrl(request, uiProxyUrl)
   const headers = uiProxyUpstreamHeaders(
     request.headers,
     upstreamUrl.host,
@@ -197,11 +206,7 @@ export function handleWebSocketProxy(
     .map((value) => value.trim())
     .filter(Boolean)
 
-  const sourceUrl = new URL(request.url)
-  const upstreamUrl = new URL(
-    `${sourceUrl.pathname}${sourceUrl.search}`,
-    env.UI_PROXY_URL,
-  )
+  const upstreamUrl = uiUpstreamUrl(request, env.UI_PROXY_URL)
   upstreamUrl.protocol = upstreamUrl.protocol === "https:" ? "wss:" : "ws:"
 
   const upstream = new WebSocket(upstreamUrl, protocols)
