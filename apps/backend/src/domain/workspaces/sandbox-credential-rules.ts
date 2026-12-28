@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 
+import type { PlainGitCredential } from "../../../../../shared/plain-git.js"
 import { plainGitFetchTarget } from "../workspace-sources/providers/git.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
 
@@ -98,17 +99,20 @@ export function sandboxFetchUrl(repo: { url: string; kind?: string }): string {
  *
  * Agent Vault matches the host, the port and the path, not the scheme. So
  * each rule names the port: 443 for `https://`, 80 for `http://` (self-host
- * only), or the port of the URL. `token` is the GitLab token that reads the
- * repository (ADR-085). With no token, the rules add no credential.
+ * only), or the port of the URL. `credential` is the one that reads the
+ * repository (ADR-085). Without it, the rules add no credential.
  */
-export function plainGitFetchRules(url: string, token?: string) {
+export function plainGitFetchRules(
+  url: string,
+  credential?: PlainGitCredential,
+) {
   const { hostname, pathname, port, protocol } = new URL(url)
   return ["info/refs", "git-upload-pack"].map((path) => ({
     name: `git-plain-${createHash("sha256").update(`${hostname}${pathname}/${path}`).digest("hex").slice(0, 16)}`,
     host: `${hostname}:${port || (protocol === "http:" ? 80 : 443)}`,
     path: `${pathname}/${path}`,
-    authorization: token
-      ? `Basic ${Buffer.from(`oauth2:${token}`).toString("base64")}`
+    authorization: credential
+      ? `Basic ${Buffer.from(`${credential.username}:${credential.token}`).toString("base64")}`
       : null,
   }))
 }

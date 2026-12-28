@@ -5,6 +5,7 @@ import {
   ipLiteral,
   isMetadataAddress,
   isPublicAddress,
+  type PlainGitCredential,
   plainGitRemoteEnvironment as sharedPlainGitRemoteEnvironment,
 } from "../../../../../shared/plain-git.js"
 import {
@@ -16,15 +17,15 @@ import {
   plainGitSchemeRule,
   plainGitUrlPolicy,
 } from "../../domain/workspace-sources/providers/git.js"
-import { gitlabReadToken } from "../gitlab/read-token.js"
 import { resolveGitRemoteTip } from "./clone-tree.js"
+import { plainGitReadCredential } from "./plain-git-credential.js"
 
 export { isMetadataAddress, isPublicAddress }
 
 /*
  * The backend side of a plain git source (CTX-815). ctxpipe reads the
- * repository with no credential, except a gitlab.com repository that a GitLab
- * connection of the organization can read (ADR-085). Before each read, the
+ * repository with no credential, except one that a connection of the
+ * organization can read (ADR-085). Before each read, the
  * host must obey the URL policy of the deployment mode (`plainGitUrlPolicy`).
  * Hosted: the host name must resolve only to public addresses. Self-host: the
  * host must not resolve to a cloud metadata or link-local address. Git then
@@ -69,7 +70,7 @@ export function plainGitRefusalReason(
 type PlainGitSource = {
   orgId: string
   url: string
-  /** For `gitlabReadToken`: the answer of `plainGitPins` for this read. */
+  /** For `plainGitReadCredential`: the answer of `plainGitPins` for this read. */
   approved?: boolean | undefined
 }
 
@@ -175,19 +176,19 @@ export async function resolvePlainGitRemote(
   return { ...url, addresses }
 }
 
-/** The checked URL of a source, with the GitLab token that reads it, if any. */
+/** The checked URL of a source, with the credential that reads it, if any. */
 async function readableRemote(
   source: PlainGitSource,
-): Promise<{ url: string; token?: string }> {
+): Promise<{ url: string; credential?: PlainGitCredential }> {
   const { url } = await resolvePlainGitRemote(source.url)
-  const token = await gitlabReadToken({ ...source, url })
-  return { url, ...(token ? { token } : {}) }
+  const credential = await plainGitReadCredential({ ...source, url })
+  return { url, ...(credential ? { credential } : {}) }
 }
 
 /**
  * {@link resolvePlainGitRemote} in the form that codesearch takes in an
  * index request: the checked URL, and whether the deployment mode allows
- * `http://`, and the GitLab token of the organization that reads it, if any.
+ * `http://`, and the credential of the organization that reads it, if any.
  * Codesearch reads a repository that has no GitHub token only through it.
  */
 export async function checkedPlainGitRemote(
@@ -201,7 +202,7 @@ export async function checkedPlainGitRemote(
 
 /**
  * The full git environment of one read of the checked plain git URL `url`
- * (the shared `plainGitRemoteEnvironment`): no prompt, no credential but `token`,
+ * (the shared `plainGitRemoteEnvironment`): no prompt, no credential but `credential`,
  * HTTPS only (also `http` for an `http://` URL when the policy of the
  * deployment mode allows it: self-host only), no redirect, no system or
  * global git config, a low-speed limit, and only a short list of the
@@ -212,10 +213,10 @@ export async function checkedPlainGitRemote(
 export function plainGitRemoteEnvironment(
   url: string,
   extra: ReadonlyArray<readonly [string, string]> = [],
-  token?: string,
+  credential?: PlainGitCredential,
 ): Record<string, string> {
   return sharedPlainGitRemoteEnvironment({
-    credential: token ? { url, token } : undefined,
+    credential: credential && { url, ...credential },
     allowHttp:
       url.startsWith("http://") && plainGitUrlPolicy(plainGitDeployment()).http,
     extra,
@@ -227,8 +228,8 @@ export async function plainGitRemote(
   source: PlainGitSource,
 ): Promise<{ url: string; env: Record<string, string> }> {
   const { gitConfig } = network
-  const { url, token } = await readableRemote(source)
-  return { url, env: plainGitRemoteEnvironment(url, gitConfig, token) }
+  const { url, credential } = await readableRemote(source)
+  return { url, env: plainGitRemoteEnvironment(url, gitConfig, credential) }
 }
 
 /** The default-branch tip of a plain git repository, or null. */

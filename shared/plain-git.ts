@@ -96,6 +96,9 @@ export function isMetadataAddress(address: string): boolean {
   return true
 }
 
+/** The user name and the access token that git sends to one host. */
+export type PlainGitCredential = { username: string; token: string }
+
 /**
  * A plain git remote that the backend checked: the URL that git reads, and
  * whether the deployment mode allows `http://` (self-host only). The backend
@@ -106,10 +109,11 @@ export type CheckedPlainGitRemote = {
   url: string
   http: boolean
   /**
-   * The GitLab access token that reads `url` (ADR-085). The backend gives it
-   * only for a repository on gitlab.com, and git uses it only over HTTPS.
+   * The credential of a connection that reads `url` (ADR-085). The backend
+   * gives it only for a repository on a host that has a connector, and git
+   * uses it only over HTTPS.
    */
-  token?: string | undefined
+  credential?: PlainGitCredential | undefined
 }
 
 /** The address of an IP host (`10.0.0.5`, `[fd00::5]`), or null. */
@@ -136,7 +140,7 @@ export function plainGitRemoteFault(
     return "Plain git sources must use an https:// URL (http:// only on self-host). ssh, git:// and file:// are not supported."
   if (url.username || url.password || url.search || url.hash)
     return "A plain git URL must not have a user name, a password, a query, or a fragment"
-  if (remote.token && url.protocol !== "https:")
+  if (remote.credential && url.protocol !== "https:")
     return "ctxpipe sends an access token only to an https:// URL"
   return null
 }
@@ -244,7 +248,7 @@ export function withGitConfig(
  */
 export function plainGitRemoteEnvironment(options: {
   allowHttp: boolean
-  credential?: { url: string; token: string } | undefined
+  credential?: (PlainGitCredential & { url: string }) | undefined
   extra?: ReadonlyArray<readonly [string, string]>
   parent?: Record<string, string | undefined>
 }): Record<string, string> {
@@ -255,8 +259,7 @@ export function plainGitRemoteEnvironment(options: {
       ? [
           [
             `credential.${new URL(credential.url).origin}.helper`,
-            // GitLab accepts each user name that is not empty.
-            '!f() { test "$1" = get || return 0; echo username=oauth2; echo "password=$CTXPIPE_GIT_TOKEN"; }; f',
+            '!f() { test "$1" = get || return 0; echo "username=$CTXPIPE_GIT_USERNAME"; echo "password=$CTXPIPE_GIT_TOKEN"; }; f',
           ] as const,
         ]
       : []),
@@ -269,6 +272,9 @@ export function plainGitRemoteEnvironment(options: {
     ...(options.extra ?? []),
   ]
   const env = baseGitEnvironment(options.parent)
-  if (credential) env["CTXPIPE_GIT_TOKEN"] = credential.token
+  if (credential) {
+    env["CTXPIPE_GIT_USERNAME"] = credential.username
+    env["CTXPIPE_GIT_TOKEN"] = credential.token
+  }
   return withGitConfig(env, config)
 }

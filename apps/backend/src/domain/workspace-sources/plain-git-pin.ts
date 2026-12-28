@@ -6,15 +6,11 @@ import { repositories } from "../../db/schema/repositories.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { resolveRepoReadCoverage } from "../../models/github-installation.js"
-import { listInstalledGitlabConnections } from "../../models/gitlab-connector.js"
 import { log } from "../../observability/logger.js"
+import { plainGitHostOf } from "../../services/git/plain-git-hosts.js"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "../workspaces/write-status.js"
-import {
-  GITLAB_ORIGIN,
-  gitSourceScopeCommit,
-  gitSourceScopeUrl,
-} from "./providers/git.js"
+import { gitSourceScopeCommit, gitSourceScopeUrl } from "./providers/git.js"
 
 const okPlainGitSource = (orgId: string) =>
   and(
@@ -170,13 +166,11 @@ export async function plainGitPins(input: {
             normalizeWorkspaceRepositoryUrl(row.gitUrl) === url,
         )
   if (bound) return { pin: null, pinned: new Set() }
-  // The token of the org can read a gitlab.com repository, so a source that
-  // no such person merged cannot change the commit that ctxpipe reads.
-  const approved =
-    url.startsWith(`${GITLAB_ORIGIN}/`) &&
-    (await listInstalledGitlabConnections(input.orgId)).length
-      ? await approvedPlainGitScopes(input)
-      : undefined
+  // The token of a connection can read this repository, so a source that no
+  // such person merged cannot change the commit that ctxpipe reads.
+  const approved = (await plainGitHostOf(url)?.connections(input.orgId))?.length
+    ? await approvedPlainGitScopes(input)
+    : undefined
   const scopes = approved?.length
     ? approved
     : await plainGitSourceScopes(input.orgId, input.gitUrl)

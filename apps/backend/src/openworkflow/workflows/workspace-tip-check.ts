@@ -5,7 +5,6 @@ import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { githubRepositoriesWithoutAccess } from "../../domain/workspace-sources/github-access.js"
-import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
 import { applySourceLimit } from "../../domain/workspace-sources/source-limit.js"
 import { shouldSkipCommitProjection } from "../../domain/workspaces/commit-activity.js"
 import {
@@ -41,7 +40,6 @@ import {
   olderProjectionCode,
   otherVectorSpace,
 } from "../../knowledge-plane/change-set.js"
-import { listInstalledGitlabConnections } from "../../models/gitlab-connector.js"
 import { orgHasRecentIngestionRun } from "../../models/ingestion-runs.js"
 import { defaultCaseDuplicates } from "../../models/knowledge-state.js"
 import {
@@ -66,6 +64,7 @@ import { log } from "../../observability/logger.js"
 import { planeEmbeddingConfig } from "../../retrieval/embeddings/textEmbeddings.js"
 import { getGithubRepoWriteView } from "../../routes/webhooks/github/github-workspace-tip.js"
 import { GitRemoteAccessError } from "../../services/git/clone-tree.js"
+import { plainGitHostOf } from "../../services/git/plain-git-hosts.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 import { enqueueRepositoryIngestionWorkflow } from "../enqueue-repository-ingestion.js"
@@ -469,14 +468,14 @@ export const workspaceTipCheck = defineWorkflow(
           linkId: row.id,
           env,
         }).catch((error: unknown) => {
-          // A rate limit or an outage of gitlab.com must not stop the check of
+          // A rate limit or an outage of a host must not stop the check of
           // the other repositories. The next check reads this one again.
           if (
-            row.gitUrl.startsWith(`${GITLAB_ORIGIN}/`) &&
+            plainGitHostOf(row.gitUrl) &&
             !(error instanceof GitRemoteAccessError)
           ) {
             log.warn({
-              event: "workspace_tip_check_gitlab_failed",
+              event: "workspace_tip_check_host_failed",
               workspaceId: row.workspaceId,
               linkId: row.id,
               message: error instanceof Error ? error.message : String(error),
@@ -502,11 +501,10 @@ export const workspaceTipCheck = defineWorkflow(
           quietLog,
         )
         // The Workspace index ingests only a repository with no index. The
-        // GitLab webhook is optional, so a push that it did not report starts
-        // the ingestion here, for an org that connected GitLab.
+        // webhook of a host is optional, so a push that it did not report starts
+        // the ingestion here, for an org that connected the host.
         if (
-          row.gitUrl.startsWith(`${GITLAB_ORIGIN}/`) &&
-          (await listInstalledGitlabConnections(input.orgId)).length > 0
+          (await plainGitHostOf(row.gitUrl)?.connections(input.orgId))?.length
         )
           await enqueueRepositoryIngestionWorkflow(
             {
