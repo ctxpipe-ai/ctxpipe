@@ -147,8 +147,11 @@ export function SettingsRow(props: {
         </Heading>
         <DisclosurePanel>
           <OpenContent>
+            {/* The content starts on the edge of the titles. */}
             <div
-              className={props.flush ? undefined : "trim-cap px-5 pt-3 pb-5"}
+              className={
+                props.flush ? undefined : "trim-cap pt-3 pr-5 pb-5 pl-12"
+              }
             >
               {props.children}
             </div>

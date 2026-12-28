@@ -132,6 +132,7 @@ export function GraphRow(props: {
                     {/* A legacy overlay path is not in Git, so the Files pane cannot open it. */}
                     {skippedFileInGit(file) ? (
                       <TextLink
+                        variant="secondary"
                         onPress={() => props.onOpenFile(file.path)}
                         className="block cursor-pointer truncate font-mono type-meta trim-none"
                       >
