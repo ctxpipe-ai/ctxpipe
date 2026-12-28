@@ -12,6 +12,7 @@ import { getConfluenceSyncTargetWithRepoByConnectionId } from "../../models/conf
 import { parseConfluenceConfigYamlContent } from "../../services/confluence/config-yaml.js"
 import { captureConfluenceContent } from "../../services/confluence/sync.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { workspaceConnectorMirror } from "./workspace-connector-mirror.js"
 
 const inputSchema = z.object({
@@ -25,6 +26,7 @@ const inputSchema = z.object({
 export const confluenceSyncSpace = defineWorkflow(
   { name: "confluence-sync-space", schema: inputSchema },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     const env = parseEnv(process.env)
     // ADR-050: once Workspace sources own the repository, only they write it.
     if (

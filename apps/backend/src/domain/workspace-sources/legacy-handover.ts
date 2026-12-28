@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq, inArray, sql } from "drizzle-orm"
 
 import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
@@ -18,7 +18,7 @@ type LegacyHandoverInput = {
 }
 
 /**
- * True when a Workspace on this repository has an `ok` source of the same
+ * True when a Workspace on this repository has a working source of the same
  * connection (ADR-050). Then only the Workspace sources sync writes the
  * provider content there, and the legacy binding must not write.
  */
@@ -37,7 +37,9 @@ export async function isLegacyBindingHandedOver(
           eq(workspaceSources.orgId, input.orgId),
           eq(workspaceSources.provider, provider),
           eq(workspaceSources.connectionId, input.connectionId),
-          eq(workspaceSources.status, "ok"),
+          // The source also owns the content while it is over the limit of
+          // the plan: the legacy sync must not go around that limit.
+          inArray(workspaceSources.status, ["ok", "over_limit"]),
         ),
       ),
   )

@@ -123,6 +123,7 @@ const HOLDING_STATUSES: ReadonlySet<string> = new Set<SourceStatus>([
   "ok",
   "out_of_access",
   "connection_missing",
+  "over_limit",
 ])
 
 /**

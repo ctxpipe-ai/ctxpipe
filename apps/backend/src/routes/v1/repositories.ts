@@ -35,6 +35,10 @@ async function refusedRepositoryUrl(gitUrl: string): Promise<string | null> {
   }
 }
 
+/** The words for a repository whose source the plan has no room for. */
+const OVER_LIMIT_ERROR =
+  "The plan of the organization has no room for the source of this repository. Remove a source, or ask an owner or admin to open Billing in the organization settings."
+
 const CreateRepositoryRequestSchema = z
   .object({
     gitUrl: z.string().url(),
@@ -209,7 +213,8 @@ const createRepositoryRoute = createRoute({
           schema: ErrorResponseSchema,
         },
       },
-      description: "Repository is being deleted",
+      description:
+        "Repository is being deleted, or its source is over the limit of the plan",
     },
     503: {
       content: {
@@ -306,7 +311,8 @@ const reindexRepositoryRoute = createRoute({
           schema: ErrorResponseSchema,
         },
       },
-      description: "Repository is being deleted",
+      description:
+        "Repository is being deleted, or its source is over the limit of the plan",
     },
     500: {
       content: {
@@ -392,6 +398,8 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
         )
         if (!admitted)
           return c.json({ error: "Repository is being deleted" }, 409)
+        if ("refused" in admitted)
+          return c.json({ error: OVER_LIMIT_ERROR }, 409)
       } catch {
         return c.json(
           {
@@ -444,6 +452,7 @@ export const repositoryRoutes = new OpenAPIHono<AppEnv>()
       )
       if (!admitted)
         return c.json({ error: "Repository is being deleted" }, 409)
+      if ("refused" in admitted) return c.json({ error: OVER_LIMIT_ERROR }, 409)
       return c.body(null, 202)
     } catch (e) {
       getLogger().error(e instanceof Error ? e : new Error(String(e)), {
