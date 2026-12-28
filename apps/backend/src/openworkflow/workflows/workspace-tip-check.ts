@@ -5,6 +5,7 @@ import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { githubRepositoriesWithoutAccess } from "../../domain/workspace-sources/github-access.js"
+import { applySourceLimit } from "../../domain/workspace-sources/source-limit.js"
 import { shouldSkipCommitProjection } from "../../domain/workspaces/commit-activity.js"
 import {
   inNoAccessState,
@@ -41,6 +42,7 @@ import {
 } from "../../knowledge-plane/change-set.js"
 import { orgHasRecentIngestionRun } from "../../models/ingestion-runs.js"
 import { defaultCaseDuplicates } from "../../models/knowledge-state.js"
+import { isIngestionPaused } from "../../models/organization-plan.js"
 import { getWorkspaceCommitProjection } from "../../models/workspace-commits.js"
 import { listUnfinishedHydrateShas } from "../../models/workspace-hydrate-runs.js"
 import { failStoppedUpgradeRun } from "../../models/workspace-upgrades.js"
@@ -425,9 +427,6 @@ export const workspaceTipCheck = defineWorkflow(
           )
         }
       }
-      const linked = await withOrgDbContext(input.orgId, () =>
-        listOrgLinkedRepositories(input.orgId),
-      )
       // A GitHub source records the repositories that its connection cannot
       // read (`out_of_access`). Skip them until a new check finds access.
       const withoutAccess = await githubRepositoriesWithoutAccess({
@@ -435,6 +434,14 @@ export const workspaceTipCheck = defineWorkflow(
         env,
         now: startedAt,
       })
+      await applySourceLimit(input.orgId)
+      // A pause of ingestion also holds the new commits of the linked
+      // repositories. The first check after the pause finds them.
+      const linked = (await isIngestionPaused(input.orgId))
+        ? []
+        : await withOrgDbContext(input.orgId, () =>
+            listOrgLinkedRepositories(input.orgId),
+          )
       let linkedUpdated = 0
       for (const row of linked) {
         if (

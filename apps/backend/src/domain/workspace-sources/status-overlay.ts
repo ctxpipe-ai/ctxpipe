@@ -25,7 +25,9 @@ export async function overlaySourceStatus<R extends OverlayRow>(input: {
       if (!row.connectionId) return row
       if (
         !input.connectionIds.has(row.connectionId) &&
-        (row.status === "ok" || row.status === "out_of_access")
+        (row.status === "ok" ||
+          row.status === "out_of_access" ||
+          row.status === "over_limit")
       )
         return {
           ...row,

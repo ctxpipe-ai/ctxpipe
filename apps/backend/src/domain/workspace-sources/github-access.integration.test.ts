@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { eq } from "drizzle-orm"
 import { HttpResponse, http } from "msw"
 import { BackendPostgres } from "openworkflow/postgres"
-import { beforeAll, expect, it } from "vitest"
+import { beforeAll, expect, it, vi } from "vitest"
 
 import { withOrgDbContext } from "../../db/client.js"
 import {
@@ -17,6 +17,7 @@ import { listLinkedRepositoryPins } from "../../models/workspace-source-state.js
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { workspaceTipCheck } from "../../openworkflow/workflows/workspace-tip-check.js"
+import { setBillingPlan, stubBillingEnv } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 
 beforeAll(() => {
@@ -235,6 +236,97 @@ it(
       await new Promise<void>((resolve, reject) =>
         hidden.close((error) => (error ? reject(error) : resolve())),
       )
+    }
+  },
+)
+
+it(
+  "checks the access of a GitHub source over the limit of the plan, and ingests it when it has a place",
+  { timeout: 120_000 },
+  async () => {
+    try {
+      await withNativeHydrationFixture(
+        {
+          github: true,
+          githubWriteView: "writable",
+          namespaceId: openWorkflowNamespaceId(),
+        },
+        async (f) => {
+          await f.publish()
+          stubBillingEnv()
+          const setLimit = (sourceLimit: number) =>
+            setBillingPlan(f.org.id, { sourceLimit })
+          const gitConfig = process.env.GIT_CONFIG_GLOBAL
+          if (!gitConfig) throw new Error("Missing fixture Git config")
+          appendFileSync(
+            gitConfig,
+            `[url "${f.remote}"]\n\tinsteadOf = https://github.com/fixture/visible-service\n`,
+          )
+          const gitUrl = "https://github.com/fixture/visible-service"
+          const read = () =>
+            withOrgDbContext(f.org.id, async (db) => ({
+              statuses: (
+                await db
+                  .select({ status: workspaceSources.status })
+                  .from(workspaceSources)
+                  .where(eq(workspaceSources.workspaceId, f.workspaceId))
+              ).map((row) => row.status),
+              bound: (
+                await db
+                  .select({ connectionId: repositories.githubConnectionId })
+                  .from(repositories)
+                  .where(eq(repositories.gitUrl, gitUrl))
+              ).map((row) => row.connectionId),
+              requested: (
+                await db
+                  .select({ gitUrl: repositoryIngestionRequests.repositoryUrl })
+                  .from(repositoryIngestionRequests)
+              ).some((row) => row.gitUrl === gitUrl),
+              linked: (
+                await listLinkedRepositoryPins(db, {
+                  workspaceId: f.workspaceId,
+                })
+              ).map((row) => row.gitUrl),
+            }))
+
+          await setLimit(0)
+          const folder = "sources/github/fixture"
+          mkdirSync(join(f.directory, folder), { recursive: true })
+          writeFileSync(
+            join(f.directory, folder, "visible-service.md"),
+            `---\nprovider: github\nconnection: ${f.connectionId}\nrepository: fixture/visible-service\n---\n`,
+          )
+          f.git("add", "sources")
+          f.git("commit", "-m", "Add a GitHub source")
+          f.git("push", f.remote, "HEAD:refs/heads/main")
+          const hydrate = await f.runner.runWorkflow(workspaceHydrate.spec, {
+            orgId: f.org.id,
+            workspaceId: f.workspaceId,
+            revision: await f.resolveRevision(true),
+          })
+          await hydrate.result({ timeoutMs: 60_000 })
+          expect(await read()).toEqual({
+            statuses: ["over_limit"],
+            bound: [f.connectionId],
+            requested: false,
+            linked: [],
+          })
+
+          await setLimit(1)
+          await vi.waitFor(
+            async () =>
+              expect(await read()).toEqual({
+                statuses: ["ok"],
+                bound: [f.connectionId],
+                requested: true,
+                linked: [gitUrl],
+              }),
+            { timeout: 60_000, interval: 500 },
+          )
+        },
+      )
+    } finally {
+      vi.unstubAllEnvs()
     }
   },
 )

@@ -133,6 +133,19 @@ const attentionTagStyle = {
   dotClassName: "size-1.5 rounded-full bg-amber-300",
 }
 
+/** The notice above the list gives the cause and the fix. */
+const overLimitTag: StatusTag = {
+  label: "Over the limit",
+  hint: "Your plan has no room for this repository. ctxpipe reads no new commits of it, and it keeps what it read before.",
+  tone: "attention",
+  ...attentionTagStyle,
+}
+
+function repositoryStatus(row: RepositoryRow): StatusTag {
+  if (row.source?.status === "over_limit") return overLimitTag
+  return row.linked ? linkedStatus(row.linked) : pendingTag
+}
+
 function linkedStatus(item: WorkspaceLinkedRepository): StatusTag {
   // The note under the row gives the cause and the fix.
   if (item.indexingStatus === "failed") {
@@ -358,9 +371,7 @@ export function GithubSourceRepositories(props: {
             ) : (
               visible.map((row) => {
                 const webUrl = githubWebUrl(row.gitUrl)
-                const status = row.linked
-                  ? linkedStatus(row.linked)
-                  : pendingTag
+                const status = repositoryStatus(row)
                 const canUnlink = row.source
                   ? canEdit && row.source.removable
                   : true

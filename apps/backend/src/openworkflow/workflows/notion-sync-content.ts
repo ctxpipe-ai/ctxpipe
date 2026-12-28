@@ -17,6 +17,7 @@ import { parseNotionConfigYamlContent } from "../../services/notion/config-yaml.
 import { loadNotionConnection } from "../../services/notion/connection-load.js"
 import { captureNotionContent } from "../../services/notion/sync.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { parsedNotionRepoScopeSchema } from "../notion-scope-repo-schema.js"
 import { workspaceConnectorMirror } from "./workspace-connector-mirror.js"
 
@@ -40,6 +41,7 @@ export const notionSyncContent = defineWorkflow(
     schema: inputSchema,
   },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     if (
       !(await step.run({ name: "activate-content-sync" }, () =>
         activateConnectorSync({

@@ -343,8 +343,10 @@ const LINKING_SOURCE_STATUSES = ["ok", "out_of_access"] as const
  * sandbox checkouts read only these. An `out_of_access` row means that the
  * customer took back our access, so its cached code is not served. The row
  * keeps its pins, so a link keeps its id and SHAs when access comes back.
+ * An `over_limit` row keeps what ctxpipe read before (ADR-083): a repository
+ * that no ingestion read has no pin there, so nothing of it is served.
  */
-const SERVING_SOURCE_STATUSES = ["ok"] as const
+const SERVING_SOURCE_STATUSES = ["ok", "over_limit"] as const
 
 /**
  * The next state of each planned row of one Workspace, by source key. The
@@ -458,7 +460,9 @@ export function planSourceStates(input: {
         ),
       )
       const repositories = [
-        ...(current?.pins ?? []),
+        // The product serves the pins of an `over_limit` row, so it keeps no
+        // pin of a repository that its scope does not name any more.
+        ...(planned.status === "over_limit" ? [] : (current?.pins ?? [])),
         ...[...pool.entries()].flatMap(([key, pin]) =>
           named.has(key) ? [pin] : [],
         ),

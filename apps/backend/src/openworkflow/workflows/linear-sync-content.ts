@@ -28,6 +28,7 @@ import {
 } from "../../services/linear/content.js"
 import { captureLinearContent } from "../../services/linear/sync.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { workspaceConnectorMirror } from "./workspace-connector-mirror.js"
 
 const LinearSyncContentInputSchema = z.object({
@@ -48,6 +49,7 @@ export const linearSyncContent = defineWorkflow(
     schema: LinearSyncContentInputSchema,
   },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     if (
       !(await step.run({ name: "activate-content-sync" }, () =>
         activateConnectorSync({
