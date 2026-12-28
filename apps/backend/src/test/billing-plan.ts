@@ -5,6 +5,7 @@ import { expect, vi } from "vitest"
 import type { AppEnv } from "../app/env.js"
 import { parseEnv } from "../config/env.js"
 import { billingPlanSignature } from "../domain/billing.js"
+import { setOrgFeature } from "../models/org-features.js"
 import { createTestLogger } from "./hono-test-logger.js"
 
 /** The two variables that turn billing on. */
@@ -58,8 +59,12 @@ export async function putBillingPlan(
   return { status: response.status, body: await response.json() }
 }
 
-/** Turn billing on. `vi.unstubAllEnvs` ends it. */
-export function stubBillingEnv() {
+/**
+ * Turn billing on for the deployment and for an organization.
+ * `vi.unstubAllEnvs` ends it for the deployment.
+ */
+export async function turnBillingOn(organizationId: string) {
+  await setOrgFeature(organizationId, "billing", "on")
   for (const [name, value] of Object.entries(BILLING_TEST_ENV))
     vi.stubEnv(name, value)
 }

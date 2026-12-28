@@ -6,6 +6,7 @@ import { Toaster } from "sonner"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
+import { organizationBillingOptions } from "@/features/organization/organizationBilling"
 import { authConfigQuery } from "@/lib/useGetAuthConfig"
 import {
   orgApiKeysListEmptyHandler,
@@ -323,9 +324,13 @@ const billingConfigHandler = http.get("*/.auth/api/config", () =>
   HttpResponse.json({ providers: [], billing: true }),
 )
 
+const billingStatusHandler = http.get("*/acme/api/v1/billing/status", () =>
+  HttpResponse.json({ enabled: true }),
+)
+
 /**
  * Sub-menu of the organization settings page, where an admin opens the billing
- * page: the deployment has a billing service, so the sub-menu ends with
+ * page: billing applies to the organization, so the sub-menu ends with
  * Billing.
  */
 export const BillingForAdmin = meta.story({
@@ -333,6 +338,7 @@ export const BillingForAdmin = meta.story({
     msw.use(
       ...subPageHandlers,
       billingConfigHandler,
+      billingStatusHandler,
       activeMemberRoleHandler("admin"),
     )
   },
@@ -352,7 +358,11 @@ export const BillingForAdmin = meta.story({
  * A story whose config and member role are in the query cache from the first
  * render, so the absence of the Billing link does not depend on a request.
  */
-const withBillingState = (state: { billing: boolean; role: string }) =>
+const withBillingState = (state: {
+  billing: boolean
+  role: string
+  organizationBilling?: boolean
+}) =>
   function BillingState(Story: () => ReactNode) {
     const [client] = useState(() => {
       const client = new QueryClient({
@@ -364,6 +374,10 @@ const withBillingState = (state: { billing: boolean; role: string }) =>
       client.setQueryData(["organization-member-role", "acme"], {
         role: state.role,
       })
+      if (state.organizationBilling !== undefined)
+        client.setQueryData(organizationBillingOptions("acme").queryKey, {
+          enabled: state.organizationBilling,
+        })
       return client
     })
     return (
@@ -394,6 +408,30 @@ export const BillingHiddenForMember = meta.story({
     },
   },
   decorators: [withBillingState({ billing: true, role: "member" })],
+  beforeEach: ({ msw }) => {
+    msw.use(...subPageHandlers)
+  },
+  play: ({ canvasElement }) => expectNoBilling(canvasElement),
+})
+
+/**
+ * Sub-menu of the organization settings page, for an owner: the deployment has
+ * a billing service, but billing is off for this organization, so there is no
+ * Billing link.
+ */
+export const BillingOffForOrganization = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as ApiKeysEmpty.",
+    },
+  },
+  decorators: [
+    withBillingState({
+      billing: true,
+      role: "owner",
+      organizationBilling: false,
+    }),
+  ],
   beforeEach: ({ msw }) => {
     msw.use(...subPageHandlers)
   },

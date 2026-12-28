@@ -88,7 +88,8 @@ export function registerAuthRoutes(app: Hono<AppEnv>) {
       providers: socialProviders,
       // The UI sends a user only to this GitHub authorize page.
       githubAuthorizeUrl: githubOAuthUrls(c.var.env).authorizeUrl,
-      // The UI shows the Billing link only when this is true (ADR-083).
+      // Only when this is true, the UI asks whether the organization has the
+      // Billing link (ADR-083).
       billing: billingSettings(c.var.env) !== null,
     })
   })

@@ -2,7 +2,7 @@
 
 **Status:** Accepted 2026-12-29 | **Date:** 2026-12-29 | **Tags:** billing, plan, organization, webhook, security, self-host
 
-Ticket: [CTX-2375](https://linear.app/ctxpipe/issue/CTX-2375).
+Tickets: [CTX-2375](https://linear.app/ctxpipe/issue/CTX-2375), [CTX-2393](https://linear.app/ctxpipe/issue/CTX-2393) (item 14).
 
 ## Context
 
@@ -24,11 +24,12 @@ A deployment of ctxpipe can need a plan for each organization. This repository i
 11. **The check is where ctxpipe reads the source files.** A commit can add a source, so a check in the dialog is not sufficient. The projection reads the plan and gives the places under a lock for the organization, so a plan that changes at the same time cannot leave a source on the old limit. A source with no place gets the status `over_limit`: no ingestion, no sync and no backfill starts for it, and what ctxpipe read before stays readable. Nothing is deleted. The access check still runs, so code that the connection cannot read any more is not served.
 12. **The oldest sources keep their place.** The order is the creation time of the source row, then its id. A projection does not change them, and a source file that moves keeps both. When a place gets free, the oldest waiting source starts by itself: hydrate, the hourly tip check and each plan request look for it. It is ingested again also when ctxpipe ingested it before, because it can have missed commits. The column `missed_changes` keeps this need until the ingestion is requested.
 13. **A pause holds the runs that ingest or sync; it does not drop them.** Each such run waits for a signal that the plan request sends when the state is not `ingestion_paused`. A run that waits has no worker slot. The plan request applies its limit before it sends the signal, and a run that waited checks the limit again. A later change of the same repository joins the run that waits. A timeout of one day covers a lost signal. The daily full sync does not start during a pause, and the next one covers it. A re-ingestion upgrade is refused (one that was approved before waits), and a Slack mention gets the answer that capture is not available now; the thread does not name the plan, because each member of the channel reads it. Hydrate, search, MCP, chat and all reads go on.
+14. **Each organization has its own switch, and it is off by default.** Billing applies to an organization only when the deployment has a billing service and the feature `billing` of the organization is `on` in `org_features` ([ADR-069](ADR-069-knowledge-plane-evals-and-rollout.md)). With no row, the feature is `off`. While it is off, the organization has no Billing link, the link route answers 404, and no limit and no pause applies. A plan request still stores the plan, so the plan is ready when the feature goes on. The reviewed hosted config turns the feature on or off, and the operator job `admin.set-org-feature` only turns it off. After a change, the next tip check of the organization (each hour, or earlier) applies it: a source that was over the limit starts, and a run that a pause held goes on.
 
 ## Consequences
 
-- With billing off, no code reads a plan, and no run gets a step for the pause.
-- With billing on and no plan, ctxpipe reads the plan and finds no limit. No source changes its status.
+- With no billing service, no code reads a plan or the feature `billing`, and no run gets a step for the pause.
+- With billing on for an organization that has no plan, ctxpipe reads the plan and finds no limit. No source changes its status.
 - When a deployment turns billing off, a source that was `over_limit` starts again at the next commit of its Workspace.
 - A repository that no source names has no limit: the limit counts sources.
 - A change of prices or of the payment provider needs no change of ctxpipe.

@@ -5,6 +5,7 @@ import { withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
 import { organizationPlans } from "../db/schema/organization-plans.js"
 import { billingSettings } from "../domain/billing.js"
+import { isOrgFeatureOn } from "./org-features.js"
 
 type OrganizationPlanRow = typeof organizationPlans.$inferSelect
 
@@ -24,13 +25,24 @@ export function billingIsOn(): boolean {
 }
 
 /**
- * The plan that applies to an organization, or null: billing is off (then
- * this reads nothing), or the organization has no plan.
+ * Whether billing applies to an organization: the deployment has a billing
+ * service, and the `billing` feature of the organization is `on` (ADR-083).
+ * With no billing service, this reads nothing.
+ */
+export async function billingAppliesTo(
+  organizationId: string,
+): Promise<boolean> {
+  return billingIsOn() && isOrgFeatureOn(organizationId, "billing")
+}
+
+/**
+ * The plan that applies to an organization, or null: billing does not apply
+ * to it, or it has no plan.
  */
 export async function getOrganizationPlan(
   organizationId: string,
 ): Promise<StoredOrganizationPlan["plan"]> {
-  if (!billingIsOn()) return null
+  if (!(await billingAppliesTo(organizationId))) return null
   const [row] = await withOrgDbContext(organizationId, (db) =>
     db
       .select()
