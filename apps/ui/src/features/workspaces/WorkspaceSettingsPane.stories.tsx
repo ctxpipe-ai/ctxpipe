@@ -236,11 +236,11 @@ export const SkippedFiles = meta.story({
       canvas.getByRole("link", { name: "knowledge/billing/tax.md" }),
     ).toBeVisible()
     // A legacy overlay file is not in Git: the row names the cause and has no fix.
-    await canvas.findByText(
+    await within(row).findByText(
       "Knowledge from before Workspaces. ctxpipe shows it from its database, so it cannot be fixed here.",
     )
     // Its path is not in Git, so it is plain text: the Files pane would show "File not found".
-    expect(canvas.getByText("knowledge/apis/imported.md")).toBeVisible()
+    expect(within(row).getByText("knowledge/apis/imported.md")).toBeVisible()
     expect(
       canvas.queryByRole("link", { name: "knowledge/apis/imported.md" }),
     ).toBeNull()
