@@ -861,7 +861,7 @@ export function WorkspaceAddRepositoriesDialog(props: {
                 </Button>
               }
             >
-              {gate.body}
+              <span className="block max-w-prose">{gate.body}</span>
             </InlineAlert>
           ) : (
             <Tabs
