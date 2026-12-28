@@ -34,7 +34,7 @@ export function DangerRow(props: {
     workspace.displayName,
   )
 
-  // Remove the caches of a deleted Workspace only after this card unmounts.
+  // Remove the caches of a deleted Workspace only after this row unmounts.
   // While the Workspace is on screen, a removed query would read again, get a
   // 404, and replace the page with an error.
   const deletedRef = useRef(false)

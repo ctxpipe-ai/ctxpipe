@@ -54,7 +54,7 @@ export type WorkspaceNeed =
     }
   | {
       kind: "source_connection"
-      /** One provider and one status. */
+      /** One connection and one status. */
       sources: [WorkspaceSource, ...WorkspaceSource[]]
     }
   | {
@@ -184,14 +184,16 @@ export function workspaceNeeds(input: {
   }))
   needs.push(...access)
 
-  // Two entries of the legacy sources file can name one repository with two
-  // connections, and a failed run does not say which one it used.
+  // A new run reads a repository with the connection that its source has now,
+  // also when the failed run used another one. So the run waits for the lost
+  // access only when one connection has the repository. Two entries of the
+  // legacy sources file can name it with two connections.
   const hasOneConnection = (repository: string) =>
     new Set(
       github
         .filter((source) => sourceOfRepository([source], repository))
         .map((source) => source.connectionId),
-    ).size <= 1
+    ).size === 1
 
   for (const item of input.upgrades) {
     const { failure } = item
@@ -249,7 +251,7 @@ export function workspaceNeeds(input: {
       (source.status !== "out_of_access" || source.provider === "github")
     )
       continue
-    const key = `${source.provider}:${source.status}`
+    const key = `${source.provider}:${source.connectionId}:${source.status}`
     const group = byConnection.get(key)
     if (group) group.push(source)
     else byConnection.set(key, [source])

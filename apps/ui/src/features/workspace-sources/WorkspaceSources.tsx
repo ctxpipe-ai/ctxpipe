@@ -656,7 +656,7 @@ export function WorkspaceSources(props: {
       className="@container"
       aria-labelledby={liveStatus ? undefined : "workspace-sources"}
     >
-      {/* The live list is in the Sources card, which names it. Elsewhere,
+      {/* The live list is in the Sources row, which names it. Elsewhere,
           this heading names the section for a screen reader. */}
       {liveStatus ? null : (
         <h2 id="workspace-sources" className="sr-only">
@@ -729,7 +729,7 @@ export function WorkspaceSources(props: {
         <div className="mt-related">
           {/* The icon and the text, with Retry below the text: on a wide
               card, Retry at the far edge is away from the error that it
-              fixes. The Sources card (or the form around it) is the frame,
+              fixes. The Sources row (or the form around it) is the frame,
               so the alert has none. */}
           <InlineAlert
             variant="error"

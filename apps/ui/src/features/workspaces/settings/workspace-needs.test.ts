@@ -267,6 +267,21 @@ describe("workspaceNeeds", () => {
           upgrades: [failed],
         }).at(-1),
       ).toEqual({ kind: "upgrade", item: failed, accessBack: false })
+    // No source has the repository, so ctxpipe knows no connection for it.
+    const [linked] = docsWorkspaceDetail.linkedRepositories
+    if (!linked) throw new Error("The fixture has no linked repository")
+    const app = {
+      ...linked,
+      gitUrl: "https://github.com/acme/app",
+      indexingStatus: "failed" as const,
+      indexingError: "ctxpipe has no access to this repository. Add it.",
+    }
+    expect(
+      needs({
+        workspace: { ...docsWorkspaceDetail, linkedRepositories: [app] },
+        upgrades: [failed],
+      }).at(-1),
+    ).toEqual({ kind: "upgrade", item: failed, accessBack: false })
   })
 
   it("puts a re-ingestion that failed on the access under the lost access", () => {
@@ -359,6 +374,10 @@ describe("workspaceNeeds", () => {
       workspaceSourceFixture({ path, provider: "linear", ...overrides })
     const lost = linear("sources/linear/eng.md", { status: "out_of_access" })
     const lostToo = linear("sources/linear/ops.md", { status: "out_of_access" })
+    const otherLinear = linear("sources/linear/sales.md", {
+      connectionId: "con_other",
+      status: "out_of_access",
+    })
     const removed = linear("sources/linear/old.md", {
       status: "connection_missing",
     })
@@ -368,12 +387,13 @@ describe("workspaceNeeds", () => {
     })
     expect(
       needs({
-        sources: [lost, removed, invalid, lostToo],
+        sources: [lost, removed, invalid, otherLinear, lostToo],
         fileError: "version must be 1",
       }),
     ).toEqual([
       { kind: "source_connection", sources: [lost, lostToo] },
       { kind: "source_connection", sources: [removed] },
+      { kind: "source_connection", sources: [otherLinear] },
       {
         kind: "source_files",
         files: [

@@ -730,7 +730,7 @@ export const SourceProblemsNeedYou = meta.story({
     ).toHaveAttribute("href", "https://github.com/acme/docs/pull/31")
     await userEvent.click(
       needs.getByRole("link", {
-        name: "Show details: ctxpipe lost access to Linear",
+        name: "Show details: ctxpipe lost access to Linear (Acme Linear)",
       }),
     )
     const sources = within(canvas.getByRole("region", { name: "Sources" }))
@@ -987,6 +987,7 @@ export const SeveralThingsNeedYou = meta.story({
             workspaceSourceFixture({
               path: "sources/linear/eng.md",
               provider: "linear",
+              connectionName: null,
               status: "connection_missing",
               statusDetail: "The connection was removed",
             }),
