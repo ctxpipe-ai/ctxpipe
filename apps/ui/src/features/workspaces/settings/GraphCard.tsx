@@ -75,8 +75,7 @@ export function GraphCard(props: {
       : workspace.hydrateStatus
   const state = graphState[status]
   // A file from before Workspaces is not for the user to fix.
-  const inGit = skipped.filter((file) => file.source !== "legacy-overlay")
-  const count = inGit.length || skipped.length
+  const inGit = skipped.some((file) => file.source !== "legacy-overlay")
   const rowState: SettingsState =
     status !== "ready"
       ? state.row
@@ -84,8 +83,8 @@ export function GraphCard(props: {
         ? { label: "Indexing", tone: "working" }
         : skipped.length
           ? {
-              label: `${count} ${count === 1 ? "file" : "files"} skipped`,
-              tone: inGit.length ? "attention" : "neutral",
+              label: `${skipped.length} ${skipped.length === 1 ? "file" : "files"} skipped`,
+              tone: inGit ? "attention" : "neutral",
             }
           : state.row
   return (
@@ -136,7 +135,7 @@ export function GraphCard(props: {
               </h3>
               <p className="max-w-prose type-meta text-muted-foreground">
                 Chat, MCP, search, and the graph do not use these files.
-                {skipped.some((file) => file.source !== "legacy-overlay")
+                {inGit
                   ? " Fix each file that is in Git and push the change to the default branch."
                   : ""}
               </p>

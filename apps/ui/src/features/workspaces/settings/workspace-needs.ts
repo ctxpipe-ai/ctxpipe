@@ -168,10 +168,10 @@ export function workspaceNeeds(input: {
     })
 
   // A file from before Workspaces is not in Git: the re-ingestion replaces it.
-  const skipped = (workspace.skippedFiles ?? []).filter(
-    (file) => file.source !== "legacy-overlay",
-  )
-  if (skipped.length) needs.push({ kind: "skipped_files", files: skipped })
+  // The item still counts it, so each place has the same number.
+  const skipped = workspace.skippedFiles ?? []
+  if (skipped.some((file) => file.source !== "legacy-overlay"))
+    needs.push({ kind: "skipped_files", files: skipped })
 
   for (const part of input.failedReads)
     needs.push({ kind: "read_failed", part })

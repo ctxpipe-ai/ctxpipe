@@ -237,7 +237,7 @@ describe("workspaceNeeds", () => {
     ])
   })
 
-  it("leaves out files that no user can fix", () => {
+  it("has no item when a user can fix none of the skipped files", () => {
     const fixable = { path: "knowledge/tax.md", reason: "malformed" as const }
     expect(
       needs({
@@ -254,7 +254,9 @@ describe("workspaceNeeds", () => {
           skippedFiles: [legacyOverlaySkippedFile, fixable],
         },
       }),
-    ).toEqual([{ kind: "skipped_files", files: [fixable] }])
+    ).toEqual([
+      { kind: "skipped_files", files: [legacyOverlaySkippedFile, fixable] },
+    ])
   })
 
   it("shows a read that failed, because the list can miss an item", () => {

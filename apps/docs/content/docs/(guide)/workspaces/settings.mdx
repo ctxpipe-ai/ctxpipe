@@ -15,6 +15,8 @@ for each part of the Workspace.
 
 When something waits for a person, the pane starts with **N things need you**
 (or **1 thing needs you**). When nothing waits, it shows **Nothing needs you.**
+While ctxpipe checks the write access, it shows **Checking write access…**: the
+check can still find a problem.
 
 Each item is one cause. It gives:
 
@@ -59,9 +61,11 @@ upgrade or change a source.
 ## Upgrades
 
 The **Upgrades** row holds each upgrade that needs you or runs now. The dot of
-an upgrade is teal for work that runs, and red for a failure. The row shows **Up
-to date** when no upgrade is open and the format is the latest. It shows
-**Checking the format** while ctxpipe reads the format file.
+an upgrade is teal for work that runs, and red for a failure. The row shows
+**Needs you**, **Failed**, or **Working now** when an upgrade is open, and the
+upgrade in the open row has its exact status. The row shows **Up to date** when
+no upgrade is open and the format is the latest. It shows **Checking the
+format** while ctxpipe reads the format file.
 
 A re-ingestion also shows its spend so far. You can leave the page. The work
 continues. Applied upgrades show under **History**. Home shows an alert for each

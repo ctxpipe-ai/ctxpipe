@@ -110,11 +110,11 @@ export function SettingsCard(props: {
               </span>
             </span>
             {props.state ? (
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="inline-flex max-w-2/5 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
                 <span
                   aria-hidden
                   className={cn(
-                    "size-1.5 rounded-full",
+                    "size-1.5 shrink-0 rounded-full",
                     stateDot[props.state.tone],
                   )}
                 />

@@ -204,8 +204,8 @@ export const Populated = meta.story({
 })
 
 /**
- * Settings pane of a Workspace that skipped 3 files. The list names the 2 files
- * that are in Git, with one button that asks the agent to fix them. The owner
+ * Settings pane of a Workspace that skipped 3 files. The list has one item that
+ * names them, with one button that asks the agent to fix what it can. The owner
  * pressed Show details: the Knowledge graph row is open and lists each file.
  */
 export const SkippedFiles = meta.story({
@@ -217,7 +217,7 @@ export const SkippedFiles = meta.story({
     const canvas = within(canvasElement)
     const needs = await needsList(canvas)
     await expect(needs.getByText("1 thing needs you")).toBeVisible()
-    await expect(needs.getByText("ctxpipe skipped 2 files")).toBeVisible()
+    await expect(needs.getByText("ctxpipe skipped 3 files")).toBeVisible()
     await userEvent.click(
       needs.getByRole("button", { name: "Fix using agent" }),
     )
