@@ -92,7 +92,7 @@ async function main(argv: string[]): Promise<void> {
         log,
       )
       process.stdout.write(
-        `${queued ? "enqueued" : "skipped, being deleted:"} ${repository.id} ${repository.name}\n`,
+        `${!queued ? "skipped, being deleted:" : "refused" in queued ? "skipped, over the source limit:" : "enqueued"} ${repository.id} ${repository.name}\n`,
       )
     }
     process.stdout.write(

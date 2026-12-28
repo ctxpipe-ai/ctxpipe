@@ -5,6 +5,7 @@ import {
   githubSourcePathOf,
   githubSourceRepositories,
 } from "../domain/workspace-sources/github-sources.js"
+import { sourceRepositoryUrls } from "../domain/workspace-sources/providers/git.js"
 import {
   SOURCES_FOLDER_PREFIX,
   SOURCES_TREE_READ,
@@ -72,13 +73,18 @@ export async function captureGithubMirrorTarget(input: {
     const [workspaceRepository] = await findRepositoriesByNormalizedGitUrls([
       revision.remote.url,
     ])
-    const sourcePath = githubSourcePathOf(
-      await listWorkspaceSourceRows({
-        orgId: input.orgId,
-        workspaceId: input.workspaceId,
-      }),
-      input.gitUrl,
+    const sources = await listWorkspaceSourceRows({
+      orgId: input.orgId,
+      workspaceId: input.workspaceId,
+    })
+    // The source can lose its place while the run waits.
+    const gitUrl = normalizeWorkspaceRepositoryUrl(input.gitUrl)
+    const statuses = sources.flatMap((row) =>
+      sourceRepositoryUrls(row).includes(gitUrl) ? [row.status] : [],
     )
+    if (statuses.includes("over_limit") && !statuses.includes("ok"))
+      return { skipped: "over_limit" as const }
+    const sourcePath = githubSourcePathOf(sources, input.gitUrl)
     return {
       revision,
       connectionId,

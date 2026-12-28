@@ -27,6 +27,8 @@ type SlackMentionErrorCode =
   | "model_not_configured"
   /** No Workspace has a Slack source with the channel (ADR-050). */
   | "no_source"
+  /** The plan of the organization pauses ingestion (ADR-083). */
+  | "ingestion_paused"
 
 export type SlackMentionAgentResult =
   | {
@@ -135,6 +137,10 @@ export function formatSlackMentionStatusText(
       return "Capture failed: the ctxpipe Slack app needs more permissions to read this channel. Reinstall Slack."
     case "channel_archived":
       return "Capture failed: this channel is archived."
+    // Each member of the channel reads this answer, so it does not name the
+    // plan.
+    case "ingestion_paused":
+      return "Nothing captured: capture is not available now. An owner or admin of your ctxpipe organization can find the reason in the Sources of the Workspace settings. Then mention me again."
     case "no_source":
       return "Nothing captured: no Workspace has this channel. Add the channel to a Slack source in the Workspace settings. If that opens a pull request, merge it. Then mention me again."
     default:

@@ -15,6 +15,7 @@ import { LinearMark } from "../components/LinearMark"
 import { PagerdutyMark } from "../components/PagerdutyMark"
 import { PlainMark } from "../components/PlainMark"
 import { ZendeskMark } from "../components/ZendeskMark"
+import { KEEP_GITHUB_REPOSITORIES_NOTE } from "../githubConnectFlow"
 import { registerAtlassianInstallIntent } from "../queries/atlassian-connector"
 import {
   createLinearDraft,
@@ -111,7 +112,7 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
   {
     id: "github",
     name: "GitHub",
-    description: "Sync code and docs from selected repositories.",
+    description: `Sync code and docs from selected repositories. ${KEEP_GITHUB_REPOSITORIES_NOTE}`,
     group: "code",
     Mark: IconBrandGithub,
     availability: "available",

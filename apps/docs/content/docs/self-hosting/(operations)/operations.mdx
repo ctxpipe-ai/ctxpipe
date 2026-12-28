@@ -148,6 +148,11 @@ bill or classification: each account stays a separate account. When you delete
 a secondary account, Postgres deletes its link. When you delete a primary
 account, Postgres deletes its group.
 
+The view `console_read.organization_plans` (`organization_id`, `name`,
+`source_limit`, `state`, `as_of`) shows the plan of each organization. Only a
+deployment with a billing service writes plans. In a self-hosted deployment,
+the view is empty, and no organization has a limit.
+
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
 `BEFORE INSERT` triggers on `repository_checkouts`, `confluence_spaces`, and

@@ -64,6 +64,8 @@ export const SOURCE_STATUSES = [
   "invalid",
   "connection_missing",
   "out_of_access",
+  // The plan of the organization has no room for the source (ADR-083).
+  "over_limit",
 ] as const
 const sourceStatusSchema = z.enum(SOURCE_STATUSES)
 export type SourceStatus = z.infer<typeof sourceStatusSchema>

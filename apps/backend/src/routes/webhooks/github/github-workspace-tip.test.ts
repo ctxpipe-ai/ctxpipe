@@ -1,3 +1,4 @@
+import { HttpResponse, http } from "msw"
 import { expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../../auth/withAuth.js"
@@ -78,6 +79,37 @@ it.each(cases)(
         expect(f.appPermissionRequests).toEqual(
           example.appProbe ? [{ usesAppAuth: true }] : [],
         )
+      },
+    )
+  },
+)
+
+it(
+  "does not report a denial when GitHub cannot return the installation permissions",
+  { timeout: 45_000 },
+  async () => {
+    await withNativeHydrationFixture(
+      {
+        github: true,
+        githubWriteView: "writable",
+        githubRepoPermissions: { pull: true },
+      },
+      async (f) => {
+        f.server.use(
+          http.get("https://api.github.com/app/installations/123456789", () =>
+            HttpResponse.json({ message: "Server Error" }, { status: 502 }),
+          ),
+        )
+        await expect(
+          withOrgIdContext(f.org, () =>
+            getGithubRepoWriteView({
+              orgId: f.org.id,
+              githubConnectionId: f.connectionId,
+              repoFullName: "fixture/hydration-contract",
+              env: parseEnv(process.env),
+            }),
+          ),
+        ).rejects.toMatchObject({ status: 502 })
       },
     )
   },

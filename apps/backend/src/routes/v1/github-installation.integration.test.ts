@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync } from "node:crypto"
 
 import { OpenAPIHono } from "@hono/zod-openapi"
 import { and, eq, like } from "drizzle-orm"
-import { initLogger } from "evlog"
+import { initLogger, parseError } from "evlog"
 import { evlog } from "evlog/hono"
 import { HttpResponse, http } from "msw"
 import {
@@ -28,7 +28,9 @@ import {
   createPlaceholderGithubConnection,
   deleteGithubConnectionById,
   listGithubConnectionsForOrg,
+  upsertInstallation,
 } from "../../models/github-installation.js"
+import { requestedTipCheckRunning } from "../../openworkflow/enqueue-workspace-tip-check.js"
 import {
   contextStorage,
   withTestRequestLogger,
@@ -41,6 +43,10 @@ vi.hoisted(() => vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key"))
 
 const installationId = 424_242
 const ownAppInstallationId = 515_151
+/** The own App in a second GitHub account. */
+const ownAppOtherInstallationId = 525_252
+/** GitHub does not say if this installation exists. */
+const unclearInstallationId = 616_161
 const visibleToken = "gho_can_see_installation"
 const otherToken = "gho_cannot_see_installation"
 const revokedToken = "gho_revoked"
@@ -84,10 +90,14 @@ useMswServer(
   // The own App's installation, asked with its JWT.
   http.get(
     "https://api.github.com/app/installations/:installationId",
-    ({ params }) =>
-      Number(params.installationId) === ownAppInstallationId
-        ? HttpResponse.json({ id: ownAppInstallationId, account: null })
-        : HttpResponse.json({ message: "Not Found" }, { status: 404 }),
+    ({ params }) => {
+      const id = Number(params.installationId)
+      if (id === unclearInstallationId)
+        return HttpResponse.json({ message: "Forbidden" }, { status: 403 })
+      return [ownAppInstallationId, ownAppOtherInstallationId].includes(id)
+        ? HttpResponse.json({ id, account: null })
+        : HttpResponse.json({ message: "Not Found" }, { status: 404 })
+    },
   ),
   // Account-slug refresh after attaching; not under test here.
   http.post(
@@ -170,6 +180,11 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
       c.set("orgId", null)
       await next()
     })
+    // The answer of the app to a structured error.
+    app.onError((error, c) => {
+      const { message, why, status } = parseError(error)
+      return c.json({ message, why }, status as 409)
+    })
     // The same order as the app: the auth routes come first.
     registerAuthRoutes(app)
     registerV1Routes(app)
@@ -177,7 +192,11 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
   }
 
   function attach(
-    body: { installationId: number; connectionId?: string },
+    body: {
+      installationId: number
+      connectionId?: string
+      workspaceSlug?: string
+    },
     app = createApp(),
   ) {
     return app.request(
@@ -225,6 +244,7 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
   async function authorizeUrlFor(body: {
     installationId: number
     connectionId?: string
+    workspaceSlug?: string
   }) {
     const res = await attach(body)
     expect(res.status).toBe(403)
@@ -407,6 +427,67 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
     expect(installationLookups).toBe(0)
   })
 
+  it.each([
+    {
+      name: "gives a connection the new installation after a new install of the App",
+      // GitHub answers 404 for it.
+      old: 999_999,
+      status: 200,
+      keeps: false,
+      after: [installationId],
+    },
+    {
+      name: "keeps a connection on its installation when the user chose another GitHub account, which gets its own connection",
+      old: ownAppInstallationId,
+      status: 200,
+      keeps: true,
+      after: [ownAppInstallationId, installationId],
+    },
+    {
+      name: "changes no connection when GitHub does not say if its installation exists",
+      old: unclearInstallationId,
+      status: 500,
+      keeps: true,
+      after: [unclearInstallationId],
+    },
+  ])("$name", async ({ old, status, keeps, after }) => {
+    const appEnv = { ...env, GITHUB_PRIVATE_KEY: ownAppPrivateKey }
+    await linkGithub(visibleToken)
+    const connection = await upsertInstallation(seed.orgId, old, appEnv)
+
+    const res = await attach(
+      { installationId, connectionId: connection.id },
+      createApp(appEnv),
+    )
+
+    expect(res.status).toBe(status)
+    expect((await attachedInstallationIds()).sort()).toEqual(after.sort())
+    const named = (await listGithubConnectionsForOrg(seed.orgId)).find(
+      (row) => row.id === connection.id,
+    )
+    expect(named?.installationId).toBe(keeps ? old : installationId)
+  })
+
+  it("keeps a connection with its own App on its installation, and says which account to select", async () => {
+    const draft = await createOwnAppDraft()
+    const first = await attach({
+      installationId: ownAppInstallationId,
+      connectionId: draft.id,
+    })
+    expect(first.status).toBe(200)
+
+    const res = await attach({
+      installationId: ownAppOtherInstallationId,
+      connectionId: draft.id,
+    })
+
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({
+      why: "github_connection_serves_other_account",
+    })
+    expect(await attachedInstallationIds()).toEqual([ownAppInstallationId])
+  })
+
   it("requires a GitHub account to attach to a connection that stores the deployment App's credentials", async () => {
     const copy = await createDraftGithubConnection({
       orgId: seed.orgId,
@@ -489,6 +570,22 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
       expect(stored).not.toContain(visibleToken)
     })
 
+    it("brings the user back to the Workspace, and queues a check of its access", async () => {
+      const url = await authorizeUrlFor({
+        installationId,
+        workspaceSlug: "team docs",
+      })
+      const res = await githubCallback(
+        url.searchParams.get("state") ?? "",
+        "code-visible",
+      )
+
+      expect(res.headers.get("location")).toBe(
+        `${env.AUTH_BASE_URL}/${seed.orgSlug}/ws/team%20docs?pane=settings`,
+      )
+      expect(await requestedTipCheckRunning(seed.orgId)).toBe(true)
+    })
+
     it("goes through the OAuth forwarder of the deployment, when it has one", async () => {
       // The AWS PR previews (CTX-1441): the forwarder gives the state back
       // as this deployment sent it.
@@ -541,10 +638,17 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
       // lists this deployment's own setup URL, so its page stays on GitHub.
       const forwarded = createApp({
         ...env,
+        GITHUB_PRIVATE_KEY: ownAppPrivateKey,
         GITHUB_WEB_URL: "https://forwarder.example.test/.to-github/pr-12",
         GITHUB_REDIRECT_URI:
           "https://forwarder.example.test/.auth/api/v1/auth/callback/github",
       })
+      // The usual connection: the install flow stores no slug of the App.
+      const installed = await upsertInstallation(
+        seed.orgId,
+        installationId,
+        env,
+      )
       const deploymentCopy = await createDraftGithubConnection({
         orgId: seed.orgId,
         env,
@@ -563,9 +667,10 @@ describe("POST /github/installation requires GitHub access (Postgres)", () => {
         return ((await res.json()) as { installUrl: string | null }).installUrl
       }
 
-      expect(await installUrlOf(deploymentCopy.id)).toBe(
-        "https://forwarder.example.test/.to-github/pr-12/apps/ctxpipe-agent/installations/new",
-      )
+      for (const connection of [installed, deploymentCopy])
+        expect(await installUrlOf(connection.id)).toBe(
+          "https://forwarder.example.test/.to-github/pr-12/apps/ctxpipe-agent/installations/new",
+        )
       expect(await installUrlOf(ownApp.id)).toBe(
         "https://github.com/apps/self-hosted-app/installations/new",
       )

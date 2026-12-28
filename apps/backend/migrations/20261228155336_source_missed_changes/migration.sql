@@ -1,0 +1,1 @@
+ALTER TABLE "workspace_sources" ADD COLUMN "missed_changes" boolean DEFAULT false NOT NULL;

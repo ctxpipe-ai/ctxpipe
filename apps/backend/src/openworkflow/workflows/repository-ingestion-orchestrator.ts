@@ -2,20 +2,24 @@ import { z } from "zod"
 
 import { withOrgDbContext } from "../../db/client.js"
 import { ingestionV2ShadowEnabled } from "../../domain/ingestion/ingestion-v2-config.js"
+import { billingIsOn } from "../../models/organization-plan.js"
 import {
   markRepositoryIndexingFailed,
   repositoryIngestionBlockedByDeletion,
+  retireRepositoryIndexing,
 } from "../../models/repositories.js"
 import {
   activateRepositoryIngestionRequest,
   RepositoryBeingDeletedError,
 } from "../../models/repository-ingestion-requests.js"
+import { isRepositoryOverSourceLimit } from "../../models/workspace-sources.js"
 import { flushWorkflowLog, getLogger } from "../../observability/logger.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 import {
   startIngestionV2Publish,
   startIngestionV2Shadow,
 } from "../enqueue-ingestion-v2-shadow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { isWorkflowControlSignal } from "../isSleepSignal.js"
 import { repositoryIngestion } from "./repository-ingestion.js"
 
@@ -39,6 +43,24 @@ export const repositoryIngestionOrchestrator = defineWorkflow(
     schema: repositoryIngestionOrchestratorInputSchema,
   },
   async ({ input, step, run }) => {
+    // Before the activation: later requests of the repository join this run.
+    await waitWhileIngestionPaused(step, input.orgId)
+    // The limit can change after the admission, for example with the end of
+    // a pause.
+    if (
+      billingIsOn() &&
+      (await step.run({ name: "check-source-limit" }, async () => {
+        if (!(await isRepositoryOverSourceLimit(input))) return false
+        await withOrgDbContext(input.orgId, () =>
+          retireRepositoryIndexing(input),
+        )
+        return true
+      }))
+    )
+      return {
+        aborted: "over_limit" as const,
+        repositoryId: input.repositoryId,
+      }
     const requestId = await step.run(
       { name: "activate-ingestion-request" },
       () =>

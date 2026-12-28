@@ -7,7 +7,10 @@ import { expect, userEvent, waitFor, within } from "storybook/test"
 import { responseGate } from "@/components/ui/skeletonMatchStory"
 import { chatDraftKey, writeChatDraft } from "@/features/chat/chat-draft"
 import { waitForGraphReady } from "@/features/knowledge-graph/graphReadyStory"
-import { signedInHandlers } from "@/mocks/handlers"
+import {
+  githubInstallationLinkedHandler,
+  signedInHandlers,
+} from "@/mocks/handlers"
 import {
   conversationDetailLoadingHandler,
   conversationGitDiffHandler,
@@ -1729,7 +1732,7 @@ const writeCheck = {
   readsWhileChecking: 0,
 }
 const writeCheckFailedReason =
-  "ctxpipe could not check write access because GitHub returned an error or a rate limit. Check again later."
+  "ctxpipe could not check write access because GitHub returned an error or a rate limit. ctxpipe checks again automatically."
 
 /** Waits longer than two 2 s poll intervals, then proves no read happened. */
 async function expectNoDetailPoll() {
@@ -1740,7 +1743,8 @@ async function expectNoDetailPoll() {
 
 /**
  * Workspace page in the org shell, with the Settings pane open: the GitHub
- * write access check failed, so polling stops and a Check again alert shows.
+ * write access check failed, so the fast poll stops and a Check again alert
+ * shows. A slow poll of 30 s goes on.
  */
 export const WriteCheckFailedStopsPolling = meta.story({
   tags: ["required"],
@@ -1757,6 +1761,7 @@ export const WriteCheckFailedStopsPolling = meta.story({
               ...docsWorkspaceDetail,
               writeStatus: "unknown",
               readOnlyReason: writeCheckFailedReason,
+              writeAccessFix: "check_again",
             })
           }
           // The new check resolves after two polls.
@@ -1796,7 +1801,7 @@ export const WriteCheckFailedStopsPolling = meta.story({
       viewports: ["desktop"],
     },
     intent:
-      "Catches a failed write access check that polls the workspace forever. Polling stops and the failure reason shows. Not for a stalled check.",
+      "Catches a failed write access check that polls the workspace each 2 s forever. The fast poll stops and the failure reason shows. Not for a stalled check.",
     storyRoute: workspaceRoute({ pane: "settings" }),
   },
   play: async ({ canvasElement }) => {
@@ -1833,8 +1838,8 @@ export const WriteCheckFailedStopsPolling = meta.story({
 
 /**
  * Workspace page in the org shell, with the Settings pane open: the GitHub
- * write access check stalls, so polling stops at the cap with a Check again
- * button.
+ * write access check stalls, so the fast poll stops at the cap with a Check
+ * again button.
  */
 export const WriteCheckStallStopsPolling = meta.story({
   tags: ["required"],
@@ -1874,7 +1879,7 @@ export const WriteCheckStallStopsPolling = meta.story({
   },
   parameters: {
     intent:
-      "Catches a write access check that never ends and polls forever. Polling stops at the cap and the page stops showing a check in progress. Not for failed checks.",
+      "Catches a write access check that never ends and polls each 2 s forever. The fast poll stops at the cap and the page stops showing a check in progress. Not for failed checks.",
     storyRoute: workspaceRoute({ pane: "settings" }),
   },
   play: async ({ canvasElement }) => {
@@ -1934,6 +1939,117 @@ export const ReadOnly = meta.story({
       orgSlug,
       workspaceSlug: "handbook",
     } satisfies StoryRouteParams,
+  },
+})
+
+/** GitHub access of the Workspace repository in the LostAccessReturns story. */
+const lostAccess = { granted: false, readsAfterCheck: 0, checking: false }
+
+/**
+ * Workspace page in the org shell. The GitHub App lost its access to the
+ * repository, so the header has a Read-only badge. The badge opens the
+ * settings, "Give access on GitHub" opens the App in a popup, and the page
+ * shows the new access when the popup closes, with no reload.
+ */
+export const LostAccessReturns = meta.story({
+  tags: ["required"],
+  beforeEach: ({ msw }) => {
+    lostAccess.granted = false
+    lostAccess.checking = false
+    lostAccess.readsAfterCheck = 0
+    const noAccess = {
+      writeStatus: "read_only",
+      readOnlyReason:
+        "The GitHub App has no access to this repository. An owner of the GitHub account can give access.",
+      writeAccessFix: "github_access",
+    }
+    const checking = {
+      writeStatus: "unknown",
+      readOnlyReason: null,
+      writeAccessFix: null,
+    }
+    msw.use(
+      http.get(
+        ({ request }) =>
+          /\/api\/v1\/workspaces\/[^/]+$/.test(new URL(request.url).pathname),
+        () => {
+          if (!lostAccess.checking)
+            return HttpResponse.json({ ...docsWorkspaceDetail, ...noAccess })
+          lostAccess.readsAfterCheck += 1
+          if (lostAccess.readsAfterCheck <= 1)
+            return HttpResponse.json({ ...docsWorkspaceDetail, ...checking })
+          return HttpResponse.json(
+            lostAccess.granted
+              ? docsWorkspaceDetail
+              : { ...docsWorkspaceDetail, ...noAccess },
+          )
+        },
+      ),
+      http.post(
+        ({ request }) =>
+          /\/api\/v1\/workspaces\/[^/]+\/check-write-access$/.test(
+            new URL(request.url).pathname,
+          ),
+        () => {
+          lostAccess.checking = true
+          return HttpResponse.json({ ...docsWorkspace, ...checking })
+        },
+      ),
+      ...workspaceShellHandlers(),
+      githubInstallationReposHandler(),
+      githubInstallationLinkedHandler,
+    )
+  },
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as SettingsPane.",
+    },
+    intent:
+      "Catches a lost GitHub access that leaves the user stuck: a badge that goes nowhere, a cause with no button, or a page that needs a reload after the fix. Not for a failed check.",
+    storyRoute: workspaceRoute(),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(
+      await canvas.findByRole(
+        "button",
+        { name: /^Read-only/ },
+        { timeout: 10_000 },
+      ),
+    )
+    const give = await canvas.findByRole(
+      "button",
+      { name: "Give access on GitHub" },
+      { timeout: 10_000 },
+    )
+    await waitFor(() => expect(give).not.toHaveAttribute("data-pending"))
+
+    // GitHub opens in a popup. The owner adds the repository and closes it.
+    const open = window.open
+    const opened: string[] = []
+    window.open = (url) => {
+      opened.push(String(url))
+      lostAccess.granted = true
+      return { closed: true, focus() {} } as Window
+    }
+    try {
+      await userEvent.click(give)
+    } finally {
+      window.open = open
+    }
+    await expect(opened[0]).toContain(
+      "https://github.com/apps/ctxpipe/installations/new?state=",
+    )
+    await waitFor(
+      () =>
+        expect(
+          canvas.getAllByText("ctxpipe can push to this repository.").length,
+        ).toBeGreaterThan(0),
+      { timeout: 10_000 },
+    )
+    await expect(
+      canvas.queryByRole("button", { name: /^Read-only/ }),
+    ).toBeNull()
   },
 })
 

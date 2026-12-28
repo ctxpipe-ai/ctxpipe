@@ -6,8 +6,10 @@ import { parseEnv } from "../../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { githubRepositoriesWithoutAccess } from "../../domain/workspace-sources/github-access.js"
 import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
+import { applySourceLimit } from "../../domain/workspace-sources/source-limit.js"
 import { shouldSkipCommitProjection } from "../../domain/workspaces/commit-activity.js"
 import {
+  inNoAccessState,
   resolveLinkedReadRevision,
   resolveWorkspaceReadRevision,
 } from "../../domain/workspaces/resolve-revision.js"
@@ -42,6 +44,10 @@ import {
 import { listInstalledGitlabConnections } from "../../models/gitlab-connector.js"
 import { orgHasRecentIngestionRun } from "../../models/ingestion-runs.js"
 import { defaultCaseDuplicates } from "../../models/knowledge-state.js"
+import {
+  billingIsOn,
+  isIngestionPaused,
+} from "../../models/organization-plan.js"
 import { getWorkspaceCommitProjection } from "../../models/workspace-commits.js"
 import { listUnfinishedHydrateShas } from "../../models/workspace-hydrate-runs.js"
 import { failStoppedUpgradeRun } from "../../models/workspace-upgrades.js"
@@ -59,10 +65,7 @@ import {
 import { log } from "../../observability/logger.js"
 import { planeEmbeddingConfig } from "../../retrieval/embeddings/textEmbeddings.js"
 import { getGithubRepoWriteView } from "../../routes/webhooks/github/github-workspace-tip.js"
-import {
-  GIT_REMOTE_ACCESS_MESSAGES,
-  GitRemoteAccessError,
-} from "../../services/git/clone-tree.js"
+import { GitRemoteAccessError } from "../../services/git/clone-tree.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 import { enqueueRepositoryIngestionWorkflow } from "../enqueue-repository-ingestion.js"
@@ -74,29 +77,13 @@ import {
   enqueueWorkspaceWriteCommit,
   enqueueWriteJob,
 } from "../enqueue-workspace-write-commit.js"
+import { resumePausedIngestion } from "../ingestion-pause.js"
 import { scheduleSweepBackstop } from "./conversation-sandbox-sweep.js"
 import { knowledgeProjection } from "./knowledge-projection.js"
 import { workspaceCaseMerge } from "./workspace-case-merge.js"
 
-/** A Workspace in the no-access state reads its remote again after this, or after a retry or a reconnect. */
+/** A Workspace in the no-access state reads its remote again after this, or after a retry, a reconnect, or a write probe that reads the repository. */
 const NO_ACCESS_RETRY_MS = 6 * 60 * 60 * 1000
-
-function inNoAccessBackoff(
-  workspace: {
-    hydrateStatus: string
-    hydrateError: string | null
-    updatedAt: Date
-  },
-  now: Date,
-): boolean {
-  return (
-    workspace.hydrateStatus === "failed" &&
-    Object.values<string | null>(GIT_REMOTE_ACCESS_MESSAGES).includes(
-      workspace.hydrateError,
-    ) &&
-    now.getTime() - workspace.updatedAt.getTime() < NO_ACCESS_RETRY_MS
-  )
-}
 
 function remoteHost(url: string): string {
   return URL.canParse(url) ? new URL(url).host : "local"
@@ -138,6 +125,8 @@ export const workspaceTipCheck = defineWorkflow(
       )
       const quietLog = { error: () => undefined }
       const writeStatusById = new Map<string, string>()
+      /** The Workspaces whose repository GitHub gave in this check. */
+      const readable = new Set<string>()
       const writeCommitsToEnqueue: EnqueueWorkspaceWriteCommitInput[] = []
       /** The Workspaces whose stored write access changed, as `id:status`. */
       const writeAccessChanges: string[] = []
@@ -152,6 +141,7 @@ export const workspaceTipCheck = defineWorkflow(
               env,
             }),
         })
+        if (probe.defaultBranch !== null) readable.add(workspace.id)
         const write = nextPersistedWriteProbe({
           currentStatus: workspace.writeStatus,
           probe,
@@ -160,6 +150,7 @@ export const workspaceTipCheck = defineWorkflow(
           // An upgrade run that stopped without its result shows as
           // `failed`. The upgrades read writes nothing, so this check does it.
           await failStoppedUpgradeRun(workspace.id)
+          if (!write) return []
           if (!(await persistWriteStatus(workspace, write, input.orgId)))
             return []
           // The scan reads the stored status to block or open the upgrades,
@@ -238,7 +229,13 @@ export const workspaceTipCheck = defineWorkflow(
         })
       }
       for (const workspace of workspaces) {
-        if (inNoAccessBackoff(workspace, startedAt)) {
+        // GitHub gave the repository in this check, so access is back.
+        if (
+          inNoAccessState(workspace) &&
+          !readable.has(workspace.id) &&
+          startedAt.getTime() - workspace.updatedAt.getTime() <
+            NO_ACCESS_RETRY_MS
+        ) {
           noAccess.add(workspace.id)
           continue
         }
@@ -285,12 +282,18 @@ export const workspaceTipCheck = defineWorkflow(
         // served SHA, not the tip with `desired_sha`. A hydrate of the same
         // SHA that is not finished blocks a second one. The key names the
         // served SHA, the desired SHA and the UTC hour, so a failed or stale
-        // pair is queued again at most once an hour. A failed index waits
+        // pair is queued again at most once an hour. A Workspace whose access
+        // is back adds the time of its failure, so that a second loss in the
+        // same hour also loads the files again. A failed index waits
         // longer after each check (`failedPhaseRetryDue`).
+        const accessReturned = inNoAccessState(workspace)
         if (
           desired &&
           !unfinishedHydrates.has(`${workspace.id}:${desired.sha}`) &&
           (servedSha(projection, desired) !== desired.sha ||
+            // The remote answered above, so access is back. Only a hydrate
+            // clears the no-access error, also when the tip did not move.
+            accessReturned ||
             shouldEnqueueCronHydrate({
               projection,
               retry: {
@@ -320,7 +323,7 @@ export const workspaceTipCheck = defineWorkflow(
             { error: () => undefined },
             {
               idempotencyKey: (revision) =>
-                `workspace-tip-hydrate:${revision.workspaceId}:${revision.generation}:${revision.defaultBranch}:${servedSha(projection, revision) ?? "none"}:${revision.sha}:${hour}`,
+                `workspace-tip-hydrate:${revision.workspaceId}:${revision.generation}:${revision.defaultBranch}:${servedSha(projection, revision) ?? "none"}:${revision.sha}:${hour}${accessReturned ? `:${workspace.updatedAt.getTime()}` : ""}`,
             },
           )
         }
@@ -431,9 +434,6 @@ export const workspaceTipCheck = defineWorkflow(
           )
         }
       }
-      const linked = await withOrgDbContext(input.orgId, () =>
-        listOrgLinkedRepositories(input.orgId),
-      )
       // A GitHub source records the repositories that its connection cannot
       // read (`out_of_access`). Skip them until a new check finds access.
       const withoutAccess = await githubRepositoriesWithoutAccess({
@@ -441,6 +441,19 @@ export const workspaceTipCheck = defineWorkflow(
         env,
         now: startedAt,
       })
+      await applySourceLimit(input.orgId)
+      const ingestionPaused = await isIngestionPaused(input.orgId)
+      // Billing can stop to apply to the organization during a pause, with no
+      // plan request to wake the held runs. The limit applies first.
+      if (billingIsOn() && !ingestionPaused)
+        await resumePausedIngestion(input.orgId)
+      // A pause of ingestion also holds the new commits of the linked
+      // repositories. The first check after the pause finds them.
+      const linked = ingestionPaused
+        ? []
+        : await withOrgDbContext(input.orgId, () =>
+            listOrgLinkedRepositories(input.orgId),
+          )
       let linkedUpdated = 0
       for (const row of linked) {
         if (
