@@ -139,10 +139,45 @@ in the self-hosting configuration.
 
 - **Code search**: text, file, and symbol search over the linked branch.
 - **Code navigation**: definitions and references for the supported languages.
-- **Extracted knowledge**: services, APIs, libraries, infrastructure, and
-  instructions such as `AGENTS.md`, skills, and ADRs, as knowledge files in
+- **Extracted knowledge**: services, APIs, event channels, libraries,
+  infrastructure, and instructions such as `AGENTS.md`, skills, and ADRs, as knowledge files in
   the Workspace repository. See
   [How extraction works](/docs/workspaces/indexing#how-extraction-works).
+
+### API description files
+
+ctxpipe reads the API description files in a linked repository. You do not set
+up anything.
+
+| Format | What ctxpipe writes |
+| --- | --- |
+| OpenAPI and Swagger | The API and its operations. |
+| AsyncAPI 2.x and 3.x | One stream for each channel, with its description and its message names. The service gets a link to each stream that it sends to or receives from. |
+
+ctxpipe finds an AsyncAPI file by its content, so the file can have any name
+that ends with `.yaml`, `.yml`, or `.json`. A reference (`$ref`) can go to
+another file of the same repository. ctxpipe does not open a reference to a URL.
+
+AsyncAPI 2.x and 3.x state the direction in opposite ways. ctxpipe follows the
+specification:
+
+| In the file | What the service does |
+| --- | --- |
+| 2.x `subscribe`, or 3.x `send` | Sends to the channel. |
+| 2.x `publish`, or 3.x `receive` | Receives from the channel. |
+
+The service is the one in the same package folder as the file. When a folder
+holds the files of more than one application, ctxpipe links only the file whose
+title is the name of the service. The other files still give streams, with the
+name of their application.
+
+ctxpipe leaves out:
+
+- examples, default values, payload schemas, bindings, server addresses, and
+  contact data;
+- AsyncAPI files in test, example, fixture, generated, and vendored folders;
+- an AsyncAPI file larger than 4 MiB;
+- GraphQL schemas and Protocol Buffers files. Code search still finds them.
 
 ctxpipe only reads a linked repository. It never writes to it. See
 [Code repositories stay read-only](/docs/workspaces#code-repositories-stay-read-only).
