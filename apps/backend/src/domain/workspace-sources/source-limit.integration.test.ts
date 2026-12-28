@@ -24,12 +24,17 @@ import {
   repositoryIngestionRequests,
 } from "../../db/schema/repositories.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
-import { storeOrganizationPlan } from "../../models/organization-plan.js"
+import { setOrgFeature } from "../../models/org-features.js"
+import {
+  getOrganizationPlan,
+  isIngestionPaused,
+  storeOrganizationPlan,
+} from "../../models/organization-plan.js"
 import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
-import { stubBillingEnv } from "../../test/billing-plan.js"
+import { turnBillingOn } from "../../test/billing-plan.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
@@ -63,8 +68,8 @@ beforeAll(async () => {
     await import("../../openworkflow/enqueue-repository-ingestion.js"))
 })
 
-beforeEach(() => {
-  stubBillingEnv()
+beforeEach(async () => {
+  await turnBillingOn(seed.orgId)
 })
 
 afterEach(async () => {
@@ -299,11 +304,43 @@ describe("the source limit of a plan (Postgres)", () => {
     expect(all.sort()).toEqual(["ok", "ok", "over_limit", "over_limit"])
   })
 
-  it("changes no status with no plan, and reads no plan with billing off", async () => {
+  it("applies no stored limit and no stored pause while the flag of the organization is off", async () => {
+    await setOrgFeature(seed.orgId, "billing", "off")
+    const plan = {
+      name: "Blue",
+      sourceLimit: 1,
+      state: "ingestion_paused",
+    } as const
+    expect(
+      await storeOrganizationPlan(seed.orgId, {
+        ref: null,
+        plan,
+        asOf: new Date(),
+      }),
+    ).toMatchObject({ plan })
+    const workspaceId = await seed.addWorkspace("limit-flag")
+    await commit(workspaceId, [gitFile("i1"), gitFile("i2")])
+    expect(await statuses(workspaceId)).toEqual({ i1: "ok", i2: "ok" })
+    expect(await isIngestionPaused(seed.orgId)).toBe(false)
+    expect(await getOrganizationPlan(seed.orgId)).toBeNull()
+
+    // The stored plan applies when the flag goes on.
+    await setOrgFeature(seed.orgId, "billing", "on")
+    await inOrg(() => applySourceLimit(seed.orgId))
+    expect(Object.values(await statuses(workspaceId)).sort()).toEqual([
+      "ok",
+      "over_limit",
+    ])
+    expect(await isIngestionPaused(seed.orgId)).toBe(true)
+  })
+
+  it("changes no status with no plan, and reads no plan and no flag with billing off", async () => {
     const workspaceId = await seed.addWorkspace("limit-none")
     const files = [gitFile("e1"), gitFile("e2"), gitFile("e3")]
     const planReads = (statements: string[]) =>
-      statements.filter((text) => /organization_plans|source_limit/.test(text))
+      statements.filter((text) =>
+        /organization_plans|org_features|source_limit/.test(text),
+      )
     const read = () =>
       listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId })
     const run = (given: typeof files) =>

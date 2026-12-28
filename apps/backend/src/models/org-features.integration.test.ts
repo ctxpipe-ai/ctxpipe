@@ -5,13 +5,7 @@ import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
 import { orgFeatures } from "../db/schema/org_features.js"
 import { generateObjectId } from "../lib/id.js"
-import { setOrgFeature } from "./org-features.js"
-
-/*
- * The org features table with no feature (CTX-1712 removed
- * `knowledge_plane`, the only one). The table and its tooling stay for a
- * later feature.
- */
+import { isBillingFeatureOn, setOrgFeature } from "./org-features.js"
 
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const orgA = generateObjectId("org")
@@ -56,7 +50,22 @@ describe("org features (Postgres)", () => {
     expect(rows).toEqual([])
   })
 
-  it("refuses each feature: none is known, also the removed knowledge_plane", async () => {
+  it("has billing off with no row, and turns it on and off for one org only", async () => {
+    expect(await isBillingFeatureOn(orgA)).toBe(false)
+    expect(await setOrgFeature(orgA, "billing", "on")).toMatchObject({
+      previous: "off",
+      changed: true,
+    })
+    expect(await isBillingFeatureOn(orgA)).toBe(true)
+    expect(await isBillingFeatureOn(orgB)).toBe(false)
+    await setOrgFeature(orgA, "billing", "off")
+    expect(await isBillingFeatureOn(orgA)).toBe(false)
+    await expect(setOrgFeature(orgA, "billing", "yes")).rejects.toThrow(
+      "is not a permitted value",
+    )
+  })
+
+  it("refuses a feature that is not known, also the removed knowledge_plane", async () => {
     for (const feature of ["knowledge_plane", "no_such_feature"])
       await expect(setOrgFeature(orgA, feature, "off")).rejects.toThrow(
         `"${feature}" is not a known feature`,
