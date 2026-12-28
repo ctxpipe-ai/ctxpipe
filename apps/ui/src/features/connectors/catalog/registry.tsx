@@ -13,6 +13,7 @@ import { ConfluenceMark } from "../components/ConfluenceMark"
 import { LinearMark } from "../components/LinearMark"
 import { PagerdutyMark } from "../components/PagerdutyMark"
 import { PlainMark } from "../components/PlainMark"
+import { SnykMark } from "../components/SnykMark"
 import { ZendeskMark } from "../components/ZendeskMark"
 import { KEEP_GITHUB_REPOSITORIES_NOTE } from "../githubConnectFlow"
 import { registerAtlassianInstallIntent } from "../queries/atlassian-connector"
@@ -230,5 +231,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
       const setup = await startPagerdutySetup(orgSlug)
       return { connectionId: setup.connectionId ?? undefined }
     },
+  },
+  {
+    id: "snyk",
+    name: "Snyk",
+    description:
+      "Sync the accepted risks of selected projects. Needs Snyk Enterprise.",
+    group: "operations",
+    Mark: SnykMark,
+    availability: "available",
+    start: openSetup,
   },
 ]
