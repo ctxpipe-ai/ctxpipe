@@ -4,7 +4,7 @@ import { withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
 import { organizationPlans } from "../db/schema/organization-plans.js"
 
-export type OrganizationPlan = {
+type OrganizationPlan = {
   name: string
   sourceLimit: number | null
   state: "active" | "ingestion_paused"

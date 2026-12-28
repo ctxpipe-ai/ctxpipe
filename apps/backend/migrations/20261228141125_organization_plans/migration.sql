@@ -4,8 +4,7 @@ CREATE TABLE "organization_plans" (
 	"name" text,
 	"source_limit" integer,
 	"state" text,
-	"as_of" timestamp with time zone NOT NULL,
-	CONSTRAINT "organization_plans_name_and_state" CHECK (("name" IS NULL) = ("state" IS NULL))
+	"as_of" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
 ALTER TABLE "organization_plans" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint

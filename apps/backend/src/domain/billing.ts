@@ -9,9 +9,6 @@ import type { Env } from "../config/env.js"
  */
 type BillingKeyUse = "ctxpipe-billing-link-v1" | "ctxpipe-billing-plan-v1"
 
-const LINK_LIFETIME_SECONDS = 120
-const PLAN_SIGNATURE_MAX_AGE_SECONDS = 300
-
 export type BillingSettings = { url: string; secret: string }
 
 /** The billing service of the deployment, or null when billing is off. */
@@ -39,7 +36,7 @@ export function billingStartUrl(
     returnUrl: string
   },
 ): string {
-  const exp = Math.floor(Date.now() / 1000) + LINK_LIFETIME_SECONDS
+  const exp = Math.floor(Date.now() / 1000) + 120
   const payload = Buffer.from(JSON.stringify({ v: 1, ...link, exp })).toString(
     "base64url",
   )
@@ -85,7 +82,7 @@ export function isSignedPlanRequest(
   const { timestamp, signature } = request
   if (!timestamp || !/^\d{1,12}$/.test(timestamp) || !signature) return false
   const age = Math.abs(Date.now() / 1000 - Number(timestamp))
-  if (age > PLAN_SIGNATURE_MAX_AGE_SECONDS) return false
+  if (age > 300) return false
   const expected = Buffer.from(
     billingPlanSignature(secret, { ...request, timestamp }),
   )

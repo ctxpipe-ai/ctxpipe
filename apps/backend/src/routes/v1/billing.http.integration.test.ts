@@ -106,6 +106,9 @@ describe("the Billing link (Postgres)", () => {
       const response = await link({ billing: true })
       expect(response.status).toBe(302)
       expect(response.headers.get("cache-control")).toBe("no-store")
+      // The billing service checks that the Referer has the origin of the
+      // app. The default policy of a browser sends it.
+      expect(response.headers.get("referrer-policy")).toBeNull()
       const location = new URL(response.headers.get("location") ?? "")
       expect(location.origin + location.pathname).toBe(
         "https://billing.example.test/start",

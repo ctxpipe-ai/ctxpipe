@@ -1,5 +1,4 @@
-import { sql } from "drizzle-orm"
-import { check, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core"
+import { integer, pgTable, text, timestamp } from "drizzle-orm/pg-core"
 
 import { organizations } from "./auth.js"
 import { orgIsolationPolicy } from "./org-rls.js"
@@ -24,11 +23,5 @@ export const organizationPlans = pgTable.withRLS(
     /** When the billing service read the plan. The newest one stays. */
     asOf: timestamp("as_of", { withTimezone: true, mode: "date" }).notNull(),
   },
-  (t) => [
-    check(
-      "organization_plans_name_and_state",
-      sql`(${t.name} IS NULL) = (${t.state} IS NULL)`,
-    ),
-    orgIsolationPolicy(t.organizationId),
-  ],
+  (t) => [orgIsolationPolicy(t.organizationId)],
 )

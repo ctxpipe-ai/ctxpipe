@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "349aa078-f55b-40ec-a06e-c72944bda675",
+  "id": "4aa18d2d-229e-45de-999d-eea99a728aec",
   "prevIds": ["3a5d9e86-91cd-4ce0-92d4-0eed19933630"],
   "ddl": [
     {
@@ -12646,13 +12646,6 @@
       "entityType": "checks",
       "schema": "public",
       "table": "oauth_grant_organizations"
-    },
-    {
-      "value": "(\"name\" IS NULL) = (\"state\" IS NULL)",
-      "name": "organization_plans_name_and_state",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_plans"
     },
     {
       "as": "PERMISSIVE",

@@ -360,6 +360,10 @@ export const BillingForAdmin = meta.story({
       name: "Billing",
     })
     await expect(billing).toHaveAttribute("href", "/acme/api/v1/billing")
+    // The billing service refuses a visit with no Referer of the app.
+    await expect(billing).not.toHaveAttribute("rel")
+    await expect(billing).not.toHaveAttribute("referrerpolicy")
+    await expect(document.querySelector('meta[name="referrer"]')).toBeNull()
   },
 })
 
