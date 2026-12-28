@@ -374,9 +374,11 @@ it(
             return "resumed"
           },
         )
-        // The worker of the fixture takes only the workflows from before its
-        // start.
-        const worker = f.runner.newWorker({ concurrency: 1 })
+        // A worker claims each run, but it knows only the workflows from
+        // before it was made. Thus a new worker replaces the one of the
+        // fixture.
+        await f.worker.stop()
+        const worker = f.runner.newWorker({ concurrency: 2 })
         await worker.start()
         try {
           const run = await held.run()
@@ -402,16 +404,16 @@ it(
             },
           })
           expect(await result).toBe("resumed")
+          await vi.waitFor(
+            async () => {
+              expect((await sourceRow(f.org.id))?.status).toBe("ok")
+              expect(await ingestionRequested(f.org.id)).toBe(true)
+            },
+            { timeout: 60_000, interval: 500 },
+          )
         } finally {
           await worker.stop()
         }
-        await vi.waitFor(
-          async () => {
-            expect((await sourceRow(f.org.id))?.status).toBe("ok")
-            expect(await ingestionRequested(f.org.id)).toBe(true)
-          },
-          { timeout: 60_000, interval: 500 },
-        )
       },
       { namespaceId: openWorkflowNamespaceId() },
     )
