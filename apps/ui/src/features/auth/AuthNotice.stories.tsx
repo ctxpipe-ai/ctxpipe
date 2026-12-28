@@ -16,7 +16,7 @@ const meta = preview.meta({
 /**
  * Waitlist page of hosted ctxpipe (`/.auth/early-access`): the early-access
  * gate refused a sign-up with email, GitHub or Google without an invite. The
- * page says that ctxpipe is in early access and that a new address is on the
+ * page says that ctxpipe is in public beta and that a new address is on the
  * waitlist, in words that also fit an address that already has an account.
  * Below it are the next steps, and a Sign in link for a person who already
  * has an account.
@@ -26,7 +26,7 @@ export const OnTheWaitlist = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(
-      canvas.getByRole("heading", { name: "ctxpipe is in early access" }),
+      canvas.getByRole("heading", { name: "ctxpipe is in public beta" }),
     ).toBeVisible()
     await expect(canvas.getByText(/you're on the waitlist/)).toBeVisible()
     await expect(
