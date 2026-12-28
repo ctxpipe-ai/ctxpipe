@@ -583,6 +583,45 @@ describe("Jira install event (Postgres)", () => {
     expect((await jira(orgB, draft)).status).toBe("installed")
   })
 
+  it("binds no older setup when the person reconnects a connection of another app", async () => {
+    const person = await addPerson()
+    const ownApp = `ari:cloud:ecosystem::app/${uuid()}`
+    const draft = await addPending(orgB, person)
+    const id = await addPending(orgA, person, "jira", { appId: ownApp })
+    const site = newSite()
+    await install(site, person.accountId, { appAri: ownApp })
+    await openJiraInstall({
+      orgId: orgA.orgId,
+      userId: person.userId,
+      connectionId: id,
+    })
+
+    expect(await install(newSite(site.cloudId), person.accountId)).toBe(202)
+    expect((await jira(orgB, draft)).status).toBe("pending")
+    expect((await jira(orgA, id)).installationId).toBe(site.installationId)
+  })
+
+  it("binds no setup to an upgrade of an installation that it does not know", async () => {
+    const person = await addPerson()
+    const id = await addPending(orgA, person)
+    const site = newSite()
+    const upgrade = (token: string) =>
+      event(
+        site,
+        {
+          eventType: "avi:forge:upgraded:app",
+          installerAccountId: person.accountId,
+        },
+        { token },
+      )
+    expect(await upgrade("token-1")).toBe(202)
+    expect((await jira(orgA, id)).status).toBe("pending")
+
+    await install(site, person.accountId)
+    expect(await upgrade("token-2")).toBe(204)
+    expect(tokenOf(await jira(orgA, id))).toBe("token-2")
+  })
+
   it("does not bring back an installation that was replaced during its own call", async () => {
     const person = await addPerson()
     const a = await addPending(orgA, person)

@@ -117,7 +117,7 @@ async function saveSiteHost(
 async function handleInstall(
   c: Context<AppEnv>,
   call: JiraForgeCall,
-  payload: unknown,
+  payload: { eventType: string },
 ): Promise<Response> {
   const { installationId, appSystemToken } = call
   if (!installationId || !appSystemToken)
@@ -126,7 +126,8 @@ async function handleInstall(
       400,
     )
   // The signed installation comes first. The installer account of the body
-  // finds only a connection of that person that trusts the signed app.
+  // finds only a connection of that person that trusts the signed app. An
+  // upgrade is no install of a person, so it finds no setup.
   const known = await resolveConnection(c, call)
   if (known instanceof Response) return known
   const installer = z
@@ -134,7 +135,7 @@ async function handleInstall(
     .safeParse(payload)
   const candidates = known
     ? [known]
-    : installer.success
+    : installer.success && payload.eventType === "avi:forge:installed:app"
       ? await listJiraInstallCandidates({
           installerAccountId: installer.data.installerAccountId,
           cloudId: call.cloudId,

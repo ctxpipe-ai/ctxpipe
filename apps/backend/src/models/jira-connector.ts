@@ -262,8 +262,8 @@ export async function deleteJiraConnection(
  * app. Then the last install that the person opened in ctxpipe decides, for a
  * new setup and for a reconnect of the same site. Without that time, a pending
  * setup comes before a connection of the site. When the last install that the
- * person opened is a reconnect of another site, nothing binds: the person chose
- * the wrong site, and an older setup can be in another organization.
+ * person opened cannot take this one (another site, or another app), nothing
+ * binds: an older setup can be in another organization.
  */
 export async function listJiraInstallCandidates(input: {
   installerAccountId: string
@@ -303,10 +303,10 @@ export async function listJiraInstallCandidates(input: {
     connection.installOpenedAt ?? ""
   const pending = (connection: JiraConnection) =>
     connection.status === "pending" ? 0 : 1
-  const trusted = found.filter(input.isTrustedApp)
   const canBind = (connection: JiraConnection) =>
-    connection.status === "pending" || connection.cloudId === input.cloudId
-  const candidates = trusted
+    input.isTrustedApp(connection) &&
+    (connection.status === "pending" || connection.cloudId === input.cloudId)
+  const candidates = found
     .filter(canBind)
     .sort(
       (a, b) =>
@@ -316,11 +316,11 @@ export async function listJiraInstallCandidates(input: {
         b.updatedAt.getTime() - a.updatedAt.getTime(),
     )
   const best = candidates[0]
-  const openedOtherSite = trusted.some(
+  const openedOther = found.some(
     (connection) =>
       !canBind(connection) && best && opened(connection) > opened(best),
   )
-  return openedOtherSite ? [] : candidates
+  return openedOther ? [] : candidates
 }
 
 /**

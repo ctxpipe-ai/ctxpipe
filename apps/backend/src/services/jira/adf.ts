@@ -1,4 +1,5 @@
 import {
+  cleanJiraParts,
   cleanJiraText,
   escapeJiraText,
   jiraInline,
@@ -38,6 +39,29 @@ function isNode(value: unknown): value is AdfNode {
 
 function childrenOf(node: AdfNode): AdfNode[] {
   return Array.isArray(node.content) ? node.content.filter(isNode) : []
+}
+
+/**
+ * The inline children of a node. The text nodes next to each other are one
+ * text for a reader, so they are clean as one text.
+ */
+function inlineChildrenOf(node: AdfNode): AdfNode[] {
+  const runs: AdfNode[][] = []
+  let run: AdfNode[] | null = null
+  for (const child of childrenOf(node)) {
+    if (typeof child.text !== "string") {
+      run = null
+      runs.push([child])
+    } else if (run) run.push(child)
+    else runs.push((run = [child]))
+  }
+  return runs.flatMap((nodes) => {
+    if (typeof nodes[0]?.text !== "string") return nodes
+    const texts = cleanJiraParts(nodes.map((child) => child.text ?? ""))
+    return nodes
+      .map((child, index) => ({ ...child, text: texts[index] ?? "" }))
+      .filter((child) => child.text)
+  })
 }
 
 function attr(node: AdfNode, name: string): string {
@@ -132,7 +156,7 @@ function inlineNode(node: AdfNode, context: Context): string {
 function inlineNodes(node: AdfNode, context: Context): string {
   if (context.depth > MAX_DEPTH) return ""
   const inner = { ...context, depth: context.depth + 1 }
-  return childrenOf(node)
+  return inlineChildrenOf(node)
     .map((child) => inlineNode(child, inner))
     .join("")
 }
@@ -235,8 +259,8 @@ function blockNode(node: AdfNode, context: Context): string {
         .map((item) => listItem(item, "- Decision: ", context))
         .join("\n")
     case "codeBlock": {
-      const code = childrenOf(node)
-        .map((child) => cleanJiraText(child.text ?? ""))
+      const code = inlineChildrenOf(node)
+        .map((child) => child.text ?? "")
         .join("")
       const fence = fenceFor(code, 3)
       const language = attr(node, "language").replace(/[^\w+#.-]/g, "")

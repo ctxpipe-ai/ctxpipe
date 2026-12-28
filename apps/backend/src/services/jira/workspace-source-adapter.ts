@@ -363,7 +363,7 @@ export const jiraSourceAdapter: SourceAdapter<JiraSourceScope> = {
         const variants: IssueVariant[] = []
         let textBytes = 0
         let oldestKey: string | null = null
-        let cutAfter: string | null = null
+        let cut: { after: string | null } | null = null
         pages: for await (const issues of listJiraProjectIssues({
           api,
           projectId: project.id,
@@ -377,8 +377,8 @@ export const jiraSourceAdapter: SourceAdapter<JiraSourceScope> = {
                 textBytes += Buffer.byteLength(file.content)
             // One sync keeps 64 MiB of issue text of a project, the newest
             // issues first. The project file tells where the mirror stops.
-            if (oldestKey && textBytes > 64 * 1024 * 1024) {
-              cutAfter = oldestKey
+            if (textBytes > 64 * 1024 * 1024) {
+              cut = { after: oldestKey }
               getLogger().warn("jira_project_text_limit", {
                 connectionId,
                 projectKey,
@@ -392,7 +392,7 @@ export const jiraSourceAdapter: SourceAdapter<JiraSourceScope> = {
           }
         }
         addVariants(sync, variants)
-        files.push(jiraProjectFile(sync.siteUrl, project, cutAfter))
+        files.push(jiraProjectFile(sync.siteUrl, project, cut))
         return { files, preserve }
       },
       isRevoked: (error) => error instanceof JiraUnauthorizedError,

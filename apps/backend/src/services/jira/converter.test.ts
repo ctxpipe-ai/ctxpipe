@@ -134,6 +134,32 @@ describe("Jira issue file", () => {
     expect(content).toContain("git@github.com:acme/web.git")
   })
 
+  it.each([
+    [
+      "a change of style",
+      paragraph(
+        text("Ask robin", { type: "strong" }),
+        text("@exam", { type: "em" }),
+        text("ple.com or kim@example.com today"),
+      ),
+      "Ask \\[email removed\\]** or \\[email removed\\] today",
+    ],
+    [
+      "a code block",
+      { type: "codeBlock", content: [text("to=robin@"), text("example.com;")] },
+      "to=[email removed];",
+    ],
+    [
+      "a URL",
+      paragraph(text("https://example.com/?to=robin%40example.com")),
+      "email removed",
+    ],
+  ])("removes an address that goes over %s", (_name, block, expected) => {
+    const { content } = render({ description: doc(block) })
+    expect(content).toContain(expected)
+    expect(content).not.toMatch(/robin(?:\W|$)|ple\.com[ ;]|kim/)
+  })
+
   it("names an external image by its host, without its URL", () => {
     const { content } = render({
       description: doc({

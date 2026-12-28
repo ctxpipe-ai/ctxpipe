@@ -121,11 +121,11 @@ function issueLinks(issue: JiraIssue): Array<{ type: string; key: string }> {
   )
 }
 
-/** `cutAfter` is the oldest issue in the mirror, when older ones do not fit. */
+/** `cut` tells that not all issues fit, and the oldest issue in the mirror. */
 export function jiraProjectFile(
   siteUrl: string,
   project: JiraProject,
-  cutAfter: string | null = null,
+  cut: { after: string | null } | null = null,
 ): GitFileChange {
   const name = jiraLine(project.name, 200)
   const lead = personName(project.lead)
@@ -139,7 +139,7 @@ export function jiraProjectFile(
       title: name,
       url,
       lead,
-    })}---\n\n# ${jiraInline(name)}\n\nJira project [${project.key}](${url})${lead ? `, led by ${jiraInline(lead)}` : ""}.${cutAfter ? ` The issues of this project are more text than ctxpipe mirrors. The folder has the newest issues, back to ${cutAfter}. Read older issues in Jira.` : ""}\n`,
+    })}---\n\n# ${jiraInline(name)}\n\nJira project [${project.key}](${url})${lead ? `, led by ${jiraInline(lead)}` : ""}.${cut ? ` The issues of this project are more text than ctxpipe mirrors. ${cut.after ? `The folder has the newest issues, back to ${cut.after}. Read older issues in Jira.` : "The folder has no issues. Read them in Jira."}` : ""}\n`,
   }
 }
 

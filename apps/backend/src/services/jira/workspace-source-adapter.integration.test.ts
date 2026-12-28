@@ -329,6 +329,36 @@ describe("Jira full sync (Postgres + msw)", () => {
     expect(bytes).toBeGreaterThan(63 * 1024 * 1024)
   })
 
+  it("mirrors no issue when the newest one alone is over the limit, and says so", async () => {
+    // Each `*` gets a backslash, so the file is larger than the answer of Jira.
+    const body = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "*".repeat(50_000) }],
+        },
+      ],
+    }
+    const comments = Array.from({ length: 700 }, (_, index) => ({
+      id: String(index + 1),
+      body,
+    }))
+    site.issues = [
+      issue("ENG-2", { comment: { total: comments.length, comments } }),
+      issue("ENG-1"),
+    ]
+    const connection = await addConnection()
+    const workspace = await addSource(connection, "jira-one-over-limit", {
+      projects: ["ENG"],
+    })
+    const { files, paths } = await sync(connection, workspace)
+    expect(paths).toEqual(["jira/projects/ENG/project.md"])
+    expect(files.get("jira/projects/ENG/project.md")).toContain(
+      "The folder has no issues.",
+    )
+  })
+
   it("syncs an empty project", async () => {
     site.issues = []
     const connection = await addConnection()

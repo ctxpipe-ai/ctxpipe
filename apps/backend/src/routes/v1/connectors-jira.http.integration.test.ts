@@ -163,6 +163,13 @@ describe("Jira connector routes (Postgres + msw)", () => {
       jiraForgeInstallUrl: env.JIRA_FORGE_INSTALL_URL,
     })
 
+    // A connection with an app of its own does not trust the hosted app.
+    await patchJiraConnection(seed.orgId, id, {
+      appId: `ari:cloud:ecosystem::app/${crypto.randomUUID()}`,
+    })
+    const own = await request(`/capabilities?connectionId=${id}`)
+    expect(await own.json()).toEqual({ jiraForgeInstallUrl: null })
+
     const cancel = () =>
       request(`/connectors/jira/installation?connectionId=${id}`, {
         method: "DELETE",

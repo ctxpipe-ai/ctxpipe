@@ -5,15 +5,43 @@
  * so the match is linear.
  */
 const EMAIL =
-  /(?<![\p{L}\p{N}._%+-])(?!git@[\p{L}\p{N}.-]+[:/][^\s:/])[\p{L}\p{N}._%+-]{1,64}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63})+/gu
+  /(?<![\p{L}\p{N}._%+-])(?!git@[\p{L}\p{N}.-]+[:/][^\s:/])[\p{L}\p{N}._%+-]{1,64}(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63})+/gu
 
-/** Text with no control or format character, and with no email address. */
-export function cleanJiraText(value: string): string {
-  return value
-    .replace(/\r\n?|[\u2028\u2029]/g, "\n")
-    .replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, "")
-    .replace(EMAIL, "[email removed]")
+/**
+ * The parts of one text with no control or format character, and with no email
+ * address. Jira splits a text at each change of its style, so an address can
+ * go over more parts. Its first part gets the mark, and the others lose it.
+ */
+export function cleanJiraParts(values: readonly string[]): string[] {
+  const parts = values.map((value) =>
+    value
+      .replace(/\r\n?|[\u2028\u2029]/g, "\n")
+      .replace(/(?![\n\t])[\p{Cc}\p{Cf}]/gu, ""),
+  )
+  const emails = Array.from(parts.join("").matchAll(EMAIL), (match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }))
+  let offset = 0
+  return parts.map((part) => {
+    const from = offset
+    const to = from + part.length
+    offset = to
+    let out = ""
+    let at = from
+    for (const { start, end } of emails) {
+      if (end <= from || start >= to) continue
+      out += part.slice(at - from, Math.max(start, from) - from)
+      if (start >= from) out += "[email removed]"
+      at = Math.min(end, to)
+    }
+    return out + part.slice(at - from)
+  })
 }
+
+/** One text with no control or format character, and with no email address. */
+export const cleanJiraText = (value: string): string =>
+  cleanJiraParts([value]).join("")
 
 /** One clean line, at most `maxLength` characters. */
 export function jiraLine(value: string, maxLength = 1_000): string {

@@ -423,7 +423,6 @@ export const forgeProvision = defineWorkflow(
         product: target.product,
         forgeAppId: target.appId,
         manifestRemoteOrigin: remote,
-        siteHostStored: target.siteHost,
         runLabel,
       })
       const { token: _token, ...row } = target
@@ -624,7 +623,6 @@ export const forgeProvision = defineWorkflow(
           "Invoking Forge provision CLI subprocess (Forge register → deploy production → install on the product; stdio inherits worker process)",
         connectionId: input.connectionId,
         product,
-        siteHost: site,
         forgeAppSlug: appSlug,
         willRunRegisterStep: existingAppId.length === 0,
         existingForgeAppId: existingAppId || undefined,

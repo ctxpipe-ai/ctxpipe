@@ -92,8 +92,8 @@ Same shape as CON-3. **Requires** `PAGERDUTY_TEST` with a service and an inciden
 **Requires** `JIRA_TEST`; ONB-3; ONB-4.
 **Steps**
 1. Select **Add connection**, then **Connect** on the **Jira** row; link the Atlassian account (OAuth), install the Jira app in the site (human, a Jira admin with the linked account), select Workspace 1 and one project.
-2. Merge the pull request that adds `sources/jira/<name>.md`.
-3. Add a comment to an issue of the project in Jira.
+2. Wait for the pull request that adds `sources/jira/<name>.md`; human (or `gh`, with `merge-pr`) merges it.
+3. Human checkpoint: the human adds a comment to an issue of the project in Jira. The run writes nothing in Jira.
 
 **Expect (UI)** the dialog continues by itself after the install; the card is **Connected** and shows the host of the site.
 **Expect (backend)** `connections` row type `jira`; a `workspace-sources-sync` run; files under `jira/projects/<KEY>/`; the comment is in the issue file after the event.
