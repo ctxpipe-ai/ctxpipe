@@ -14,17 +14,17 @@ decide what to connect. To run ctxpipe on your own infrastructure, see
 | Question | Answer |
 | --- | --- |
 | Where does the service run? | On AWS in US West (Oregon), `us-west-2`, behind Cloudflare. |
-| Who can read our data? | Each member of your organization. Authorized ctxpipe staff can read it to operate the service. See [Who can read your data](#who-can-read-your-data). |
+| Who can read our data? | Each member of your organization. Authorized ctxpipe staff can read it to operate and test the service. See [Who can read your data](#who-can-read-your-data). |
 | What separates us from other customers? | The app checks access to the organization. Each data store then applies its own filter. |
-| Can a sandbox send our code to the internet? | A sandbox has no internet route. Chat and extraction use a proxy that allows only listed destinations. |
-| Do you train models on our content? | No. Our model calls go only to zero data retention endpoints. |
+| Can a sandbox send our code to the internet? | A sandbox has no internet route. Chat and extraction use a proxy that allows only listed destinations. One limit stays: a DNS lookup can carry data out in its name. |
+| Do you train models on our content? | No. The product calls models only on zero data retention endpoints. The AI assistants of our engineers are separate. See [What model providers receive](#what-model-providers-receive). |
 | How do you back up our data? | We back up the database every four hours. A separate AWS account holds a daily copy for 35 days. |
 | Do you have SOC 2 or ISO 27001? | No. We plan to pursue both. See [Compliance and data requests](#compliance-and-data-requests). |
 
 ## How the service connects
 
 <HostedDiagram>
-  Requests enter through Cloudflare and a tunnel that AWS opens. The app checks each caller before it reads a data store. Sandboxes have no internet route: a code index run reaches only its files in Amazon S3, and chat and extraction go through Agent Vault.
+  Requests enter through Cloudflare and a tunnel that AWS opens. The app checks each caller before it reads a data store. Sandboxes have no internet route: a code index run connects only to Amazon S3, and chat and extraction go through Agent Vault. DNS lookups still work.
 </HostedDiagram>
 
 **Inbound.** Cloudflare terminates HTTPS and applies firewall rules. The app has
@@ -70,6 +70,12 @@ through IAM Identity Center.
   operate and debug the service. Our engineers, and the AI assistants that we
   use for operations, can read logs and traces. These can contain prompts. See
   [Sub-processors](/docs/resources/data-processing#sub-processors).
+- **Preview environments.** We test some changes in short-lived environments that
+  use a full copy of the production database. The copy is not anonymized, and
+  code that is still in review can read it. Connector credentials in the copy
+  stay encrypted with a key that the environment does not have. Only our own
+  devices can open these environments. We delete each one when its pull request
+  closes, or three days after its last deployment.
 
 The permissions that you grant to a connector set the most that ctxpipe can
 fetch. The source that you add to a Workspace selects what ctxpipe copies.
@@ -77,8 +83,10 @@ fetch. The source that you add to a Workspace selects what ctxpipe copies.
 ## How we separate organizations
 
 The app checks that the caller can access the requested organization. Each
-shared store then applies a check of its own. If a database query omits its
-organization filter, it still returns no rows of another organization.
+shared store then applies a check of its own to Workspace data. If a query for
+this data omits its organization filter, it still returns no rows of another
+organization. Account data, such as organization names and members, relies on the
+checks of the app.
 
 | Store | Check |
 | --- | --- |
@@ -104,7 +112,8 @@ rules block connections to private addresses.
 | Chat and extraction | Git, models, and Workspace tools, through a proxy (Agent Vault) that holds a list of destinations for each session. Amazon S3, to set up the session. |
 
 Agent Vault adds each credential outside the sandbox, so the sandbox never holds
-a GitHub token. One limit stays: a sandbox can look up DNS names.
+a GitHub token. One limit stays: a sandbox can look up DNS names, and a lookup
+can carry data out in its name.
 
 **What a sandbox can change.** The code repositories that you link stay
 read-only. [Chat](/docs/workspaces/chat#change-files) works on a branch of its
@@ -145,10 +154,12 @@ rules apply to these requests:
   [zero data retention endpoints](https://openrouter.ai/docs/guides/features/zdr).
 - **We do not train models on your content.**
 
-<Callout type="info" title="Our own logs are separate">
-  Zero data retention applies to the model endpoints, not to our logs. We keep
-  application logs and traces for 30 days, and traces can contain prompts. See
-  [Data and privacy](/docs/resources/data-processing).
+<Callout type="info" title="Our logs and AI assistants are separate">
+  Zero data retention applies only to the model calls of the product. We keep
+  application logs and traces for 30 days, and traces can contain prompts. Our
+  engineers use AI assistants of Anthropic and OpenAI, which can process these
+  logs and traces without zero data retention. See
+  [Sub-processors](/docs/resources/data-processing#sub-processors).
 </Callout>
 
 ## Vulnerabilities and releases
@@ -197,7 +208,9 @@ As of December 2026, ctxpipe has no SOC 2 report and no ISO/IEC 27001
 certification. We plan to pursue both.
 
 If you remove a source, ctxpipe stops the sync and deletes the mirrored files.
-Your Git history keeps the earlier versions. For a data processing agreement, an
+Your Git history keeps the earlier versions, and
+[indexed data can stay](/docs/resources/data-processing#what-you-control) until
+we complete a deletion request. For a data processing agreement, an
 export, or a deletion request,
 [get in touch](/docs/getting-started/get-in-touch). For our sub-processors and
 retention, see [Data and privacy](/docs/resources/data-processing).

@@ -79,13 +79,11 @@
 .hosted-sandboxes::before {
   content: "";
   position: absolute;
-  inset: 0 calc(50% + var(--hop) / 2) 0 0;
+  grid-column: 1 / 2;
+  inset: 0;
   border: 1px dashed var(--color-fd-muted-foreground);
 }
-.hosted-sandboxes > p {
-  grid-column: 1;
-  margin-inline: 0.75rem;
-}
+.hosted-sandboxes > p,
 .hosted-sandboxes > p + .hosted-node,
 .hosted-sandboxes > .hosted-node + .hosted-node {
   grid-column: 1;

@@ -4,7 +4,7 @@ import { DocsIcon, type DocsIconName } from "./docs-icon"
 
 import "./hosted-diagram.css"
 
-function Node({
+function DiagramNode({
   icon,
   title,
   control,
@@ -35,58 +35,58 @@ export function HostedDiagram({ children }: { children: ReactNode }) {
     <figure className="hosted-diagram not-prose">
       <div className="hosted-map">
         <div className="hosted-grid">
-          <Node icon="terminal" title="Your team">
+          <DiagramNode icon="terminal" title="Your team">
             Browsers and MCP clients
-          </Node>
+          </DiagramNode>
           {right}
-          <Node icon="shield" title="Cloudflare" control>
+          <DiagramNode icon="shield" title="Cloudflare" control>
             HTTPS and firewall rules
-          </Node>
+          </DiagramNode>
         </div>
         <div className="hosted-down">Tunnel, opened from inside AWS</div>
         <div className="hosted-grid hosted-aws">
           <p>
             <b>AWS us-west-2</b> Private network
           </p>
-          <Node icon="server" title="ctxpipe app" control>
+          <DiagramNode icon="server" title="ctxpipe app" control>
             Checks identity and organization
-          </Node>
+          </DiagramNode>
           {right}
-          <Node icon="database" title="Data stores">
+          <DiagramNode icon="database" title="Data stores">
             Each one filters by organization
-          </Node>
+          </DiagramNode>
           <div className="hosted-down hosted-start">One for each run</div>
           <div className="hosted-grid hosted-sandboxes">
             <p>
               <b>Sandboxes</b> No internet route
             </p>
-            <Node icon="code" title="Code index">
+            <DiagramNode icon="code" title="Code index">
               Reads a repository copy
-            </Node>
+            </DiagramNode>
             {right}
-            <Node icon="database" title="Amazon S3">
+            <DiagramNode icon="database" title="Amazon S3">
               Signed URLs for the files of that run
-            </Node>
-            <Node icon="chat" title="Chat and extraction">
+            </DiagramNode>
+            <DiagramNode icon="chat" title="Chat and extraction">
               Runs an agent
-            </Node>
+            </DiagramNode>
             {right}
-            <Node icon="shield" title="Agent Vault" control>
+            <DiagramNode icon="shield" title="Agent Vault" control>
               Allows listed destinations and adds credentials
-            </Node>
+            </DiagramNode>
           </div>
         </div>
         <div className="hosted-down">Outbound only</div>
         <div className="hosted-outside">
-          <Node icon="git" title="Git hosts">
+          <DiagramNode icon="git" title="Git hosts">
             Your repositories
-          </Node>
-          <Node icon="plug" title="Connectors">
+          </DiagramNode>
+          <DiagramNode icon="plug" title="Connectors">
             Tools that you connect
-          </Node>
-          <Node icon="cloud" title="Models">
+          </DiagramNode>
+          <DiagramNode icon="cloud" title="Models">
             Zero data retention
-          </Node>
+          </DiagramNode>
         </div>
       </div>
       <figcaption>{children}</figcaption>
