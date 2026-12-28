@@ -31,9 +31,10 @@ export function OrganizationSettingsNav(props: {
   const { orgSlug, current } = props
   const hasBillingService = useGetAuthConfig().data?.billing === true
   const role = useOrgMemberRole(orgSlug, { enabled: hasBillingService })
+  const canOpenBilling = hasBillingService && isAdminRole(role.data?.role)
   const billing = useQuery({
     ...organizationBillingOptions(orgSlug),
-    enabled: hasBillingService && isAdminRole(role.data?.role),
+    enabled: canOpenBilling,
   })
 
   return (
@@ -64,7 +65,7 @@ export function OrganizationSettingsNav(props: {
           </Link>
         )
       })}
-      {billing.data?.enabled ? (
+      {canOpenBilling && billing.data?.enabled ? (
         // A plain anchor: `Link` navigates in the client router, and this
         // path is a backend route that redirects to the billing service. That
         // service checks the Referer, so keep `noreferrer` off this link.

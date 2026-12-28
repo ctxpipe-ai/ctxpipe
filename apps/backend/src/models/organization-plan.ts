@@ -5,7 +5,7 @@ import { withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
 import { organizationPlans } from "../db/schema/organization-plans.js"
 import { billingSettings } from "../domain/billing.js"
-import { isOrgFeatureOn } from "./org-features.js"
+import { isBillingFeatureOn } from "./org-features.js"
 
 type OrganizationPlanRow = typeof organizationPlans.$inferSelect
 
@@ -32,7 +32,7 @@ export function billingIsOn(): boolean {
 export async function billingAppliesTo(
   organizationId: string,
 ): Promise<boolean> {
-  return billingIsOn() && isOrgFeatureOn(organizationId, "billing")
+  return billingIsOn() && isBillingFeatureOn(organizationId)
 }
 
 /**

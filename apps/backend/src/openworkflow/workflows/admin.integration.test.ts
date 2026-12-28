@@ -37,7 +37,7 @@ import {
   classifyAccounts,
   createBenchmarkOrganization,
 } from "../../models/account-classifications.js"
-import { isOrgFeatureOn, setOrgFeature } from "../../models/org-features.js"
+import { isBillingFeatureOn, setOrgFeature } from "../../models/org-features.js"
 import { applyLogContract } from "../../observability/logContract.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
@@ -945,7 +945,7 @@ describe("the fast path to off (admin.set-org-feature)", () => {
         request({ organizationId: seed.orgId, feature: "billing", value }),
       )
     expect(await set("off")).toMatchObject({ previous: "on", value: "off" })
-    expect(await isOrgFeatureOn(seed.orgId, "billing")).toBe(false)
+    expect(await isBillingFeatureOn(seed.orgId)).toBe(false)
     await expect(set("on")).rejects.toThrow()
   })
 

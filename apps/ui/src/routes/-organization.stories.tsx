@@ -355,13 +355,13 @@ export const BillingForAdmin = meta.story({
 })
 
 /**
- * A story whose config and member role are in the query cache from the first
+ * A story whose config, member role and billing status are in the query cache from the first
  * render, so the absence of the Billing link does not depend on a request.
  */
 const withBillingState = (state: {
   billing: boolean
   role: string
-  organizationBilling?: boolean
+  organizationBilling: boolean
 }) =>
   function BillingState(Story: () => ReactNode) {
     const [client] = useState(() => {
@@ -374,10 +374,9 @@ const withBillingState = (state: {
       client.setQueryData(["organization-member-role", "acme"], {
         role: state.role,
       })
-      if (state.organizationBilling !== undefined)
-        client.setQueryData(organizationBillingOptions("acme").queryKey, {
-          enabled: state.organizationBilling,
-        })
+      client.setQueryData(organizationBillingOptions("acme").queryKey, {
+        enabled: state.organizationBilling,
+      })
       return client
     })
     return (
@@ -407,7 +406,13 @@ export const BillingHiddenForMember = meta.story({
       skip: "Behavior test: it ends in the same state as ApiKeysEmpty.",
     },
   },
-  decorators: [withBillingState({ billing: true, role: "member" })],
+  decorators: [
+    withBillingState({
+      billing: true,
+      role: "member",
+      organizationBilling: true,
+    }),
+  ],
   beforeEach: ({ msw }) => {
     msw.use(...subPageHandlers)
   },
@@ -448,7 +453,13 @@ export const BillingOff = meta.story({
       skip: "Behavior test: it ends in the same state as ApiKeysEmpty.",
     },
   },
-  decorators: [withBillingState({ billing: false, role: "owner" })],
+  decorators: [
+    withBillingState({
+      billing: false,
+      role: "owner",
+      organizationBilling: true,
+    }),
+  ],
   beforeEach: ({ msw }) => {
     msw.use(...subPageHandlers)
   },

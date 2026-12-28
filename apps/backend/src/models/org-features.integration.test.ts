@@ -5,7 +5,7 @@ import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
 import { orgFeatures } from "../db/schema/org_features.js"
 import { generateObjectId } from "../lib/id.js"
-import { isOrgFeatureOn, setOrgFeature } from "./org-features.js"
+import { isBillingFeatureOn, setOrgFeature } from "./org-features.js"
 
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const orgA = generateObjectId("org")
@@ -51,15 +51,15 @@ describe("org features (Postgres)", () => {
   })
 
   it("has billing off with no row, and turns it on and off for one org only", async () => {
-    expect(await isOrgFeatureOn(orgA, "billing")).toBe(false)
+    expect(await isBillingFeatureOn(orgA)).toBe(false)
     expect(await setOrgFeature(orgA, "billing", "on")).toMatchObject({
       previous: "off",
       changed: true,
     })
-    expect(await isOrgFeatureOn(orgA, "billing")).toBe(true)
-    expect(await isOrgFeatureOn(orgB, "billing")).toBe(false)
+    expect(await isBillingFeatureOn(orgA)).toBe(true)
+    expect(await isBillingFeatureOn(orgB)).toBe(false)
     await setOrgFeature(orgA, "billing", "off")
-    expect(await isOrgFeatureOn(orgA, "billing")).toBe(false)
+    expect(await isBillingFeatureOn(orgA)).toBe(false)
     await expect(setOrgFeature(orgA, "billing", "yes")).rejects.toThrow(
       "is not a permitted value",
     )

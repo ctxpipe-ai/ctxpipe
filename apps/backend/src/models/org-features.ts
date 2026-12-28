@@ -20,11 +20,8 @@ export function isKnownOrgFeature(feature: string): boolean {
   return Object.hasOwn(FEATURE_VALUES, feature)
 }
 
-/** Whether a feature with the values `off` and `on` is `on` for an org. */
-export async function isOrgFeatureOn(
-  orgId: string,
-  feature: "billing",
-): Promise<boolean> {
+/** Whether the feature `billing` is `on` for an org. */
+export async function isBillingFeatureOn(orgId: string): Promise<boolean> {
   const [row] = await withOrgDbContext(orgId, (db) =>
     db
       .select({ value: orgFeatures.value })
@@ -32,7 +29,7 @@ export async function isOrgFeatureOn(
       .where(
         and(
           eq(orgFeatures.organizationId, orgId),
-          eq(orgFeatures.feature, feature),
+          eq(orgFeatures.feature, "billing"),
         ),
       ),
   )
