@@ -312,22 +312,36 @@ describe("Jira install event (Postgres)", () => {
     expect((await jira(orgA, jiraId)).status).toBe("pending")
   })
 
-  it("binds one of two pending setups in two organizations", async () => {
-    const person = await addPerson()
-    const a = await addPending(orgA, person)
-    const b = await addPending(orgB, person)
+  it.each([
+    ["the first organization", true],
+    ["the second organization", false],
+  ])(
+    "binds only the setup that the person opened last, in %s",
+    async (_name, firstIsLast) => {
+      const person = await addPerson()
+      const openedAt = (isLast: boolean) => ({
+        installOpenedAt: isLast
+          ? "2026-12-02T00:00:00.000Z"
+          : "2026-12-01T00:00:00.000Z",
+      })
+      const a = await addPending(orgA, person, "jira", openedAt(firstIsLast))
+      const b = await addPending(orgB, person, "jira", openedAt(!firstIsLast))
+      const site = newSite()
 
-    expect(await install(newSite(), person.accountId)).toBe(204)
+      expect(await install(site, person.accountId)).toBe(204)
 
-    const rows = [await jira(orgA, a), await jira(orgB, b)]
-    expect(rows.map((row) => row.status).sort()).toEqual([
-      "installed",
-      "pending",
-    ])
-    const pending = rows.find((row) => row.status === "pending")
-    expect(pending?.appSystemTokenEnc ?? null).toBeNull()
-    expect(pending?.cloudId ?? null).toBeNull()
-  })
+      const rows = [await jira(orgA, a), await jira(orgB, b)]
+      const [last, other] = firstIsLast ? rows : rows.toReversed()
+      expect(last).toMatchObject({
+        status: "installed",
+        installationId: site.installationId,
+      })
+      expect(last && tokenOf(last)).toBe("token-1")
+      expect(other?.status).toBe("pending")
+      expect(other?.appSystemTokenEnc ?? null).toBeNull()
+      expect(other?.cloudId ?? null).toBeNull()
+    },
+  )
 
   it("binds the setup that names the signed app before a setup that only trusts it", async () => {
     const person = await addPerson()
