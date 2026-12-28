@@ -97,6 +97,8 @@ updated_at: "2026-10-20T16:45:00.000Z"
       "teams.microsoft.com/l/meetup-join/1",
       "https://whereby.com/meetup-join",
       "https://gotomeet.me/meetup-join",
+      "https://tel.meet/abc-defg-hij?pin=123",
+      "https://8x8.vc/meetup-join",
       "https://app.goto.com/meeting/99999",
       "https://g.co/meet/abc-defg-hij",
       "https://teams.cloud.microsoft/l/meetup-join/1",
@@ -178,6 +180,16 @@ updated_at: "2026-10-20T16:45:00.000Z"
     const cut = content(list(20_000))
     expect(cut.length).toBeLessThan(250_000)
     expect(cut.match(/The rest is in Granola\./g)).toHaveLength(2)
+  })
+
+  it("cuts a very long summary of one line between two words", () => {
+    const text = content({
+      summary: `Decided: ship it. ${"word ".repeat(30_000)}`,
+    })
+    expect(text).toContain("Decided: ship it.")
+    expect(text).toContain("The rest of this summary is in Granola.")
+    expect(text).not.toMatch(/\bwor?\b/)
+    expect(text.length).toBeLessThan(110_000)
   })
 
   it("does not let a title or a folder name add front matter or a heading", () => {

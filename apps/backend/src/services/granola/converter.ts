@@ -69,7 +69,7 @@ const emailsShown = (text: string) =>
  */
 const withoutCallLinks = (text: string) =>
   text.replace(
-    /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]{1,63}\.){0,5}(?:zoom\.us|zoom\.com|zoomgov\.com|meet\.google\.com|g\.co\/meet|teams\.microsoft\.com|teams\.microsoft\.us|teams\.cloud\.microsoft|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si|chime\.aws|gotomeeting\.com|gotomeet\.me|gotomeet\.com|(?:meet|app)\.goto\.com)(?::\d{1,5})?[/?#][^\s<>()[\]"]*/gi,
+    /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]{1,63}\.){0,5}(?:zoom\.us|zoom\.com|zoom\.com\.cn|zoomgov\.com|meet\.google\.com|hangouts\.google\.com|tel\.meet|meet\.app\.goo\.gl|g\.co\/meet|teams\.microsoft\.com|teams\.microsoft\.us|teams\.cloud\.microsoft|teams\.microsoftonline\.cn|teams\.live\.com|webex\.com|webex\.com\.cn|whereby\.com|appear\.in|meet\.jit\.si|8x8\.vc|chime\.aws|gotomeeting\.com|gotomeet\.me|gotomeet\.com|gotowebinar\.com|join\.me|(?:meet|app)\.goto\.com)(?::\d{1,5})?[/?#][^\s<>()[\]"]*/gi,
     "(call link)",
   )
 
@@ -101,9 +101,12 @@ function linkHref(url: string): string | null {
 function summaryBody(markdown: string): string {
   const limit = 100_000
   const cut = markdown.length > limit
-  const head = cut
-    ? markdown.slice(0, Math.max(markdown.lastIndexOf("\n", limit), 0))
-    : markdown
+  const start = markdown.slice(0, limit)
+  // Cut at a line end, else between two words: a cut in a word could hide an
+  // address from the redaction.
+  const lineEnd = start.lastIndexOf("\n")
+  const end = lineEnd > limit / 2 ? lineEnd : start.search(/\s\S*$/)
+  const head = cut ? start.slice(0, Math.max(end, 0)) : markdown
   const body = articleText(
     withoutCallLinks(
       emailsShown(head)
