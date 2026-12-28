@@ -368,6 +368,11 @@ export const BillingForAdmin = meta.story({
  * a billing service, but only an owner or an admin gets the Billing link.
  */
 export const BillingHiddenForMember = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as ApiKeysEmpty.",
+    },
+  },
   beforeEach: ({ msw }) => {
     msw.use(...billingHandlers({ billing: true, role: "member" }))
   },
@@ -379,6 +384,11 @@ export const BillingHiddenForMember = meta.story({
  * no billing service, as each self-hosted one, so there is no Billing link.
  */
 export const BillingOff = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as ApiKeysEmpty.",
+    },
+  },
   beforeEach: ({ msw }) => {
     msw.use(...billingHandlers({ billing: false, role: "owner" }))
   },

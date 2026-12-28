@@ -266,6 +266,13 @@ describe("the console role on workflow_runs", () => {
         "stage",
         "cost_usd",
       ],
+      organization_plans: [
+        "organization_id",
+        "name",
+        "source_limit",
+        "state",
+        "as_of",
+      ],
       organizations: [
         "id",
         "name",
