@@ -73,8 +73,9 @@ through IAM Identity Center.
 - **Preview environments.** We test some changes in short-lived environments that
   use a full copy of the production database. The copy is not anonymized, and
   code that is still in review can read it. Connector credentials in the copy
-  stay encrypted with a key that the environment does not have. Only our own
-  devices can open these environments. We delete each one when its pull request
+  stay encrypted with a key that the environment does not have. This encryption
+  does not protect the sign-in sessions and the OAuth tokens of users, which are
+  also in the copy. Only our own devices can open these environments. We delete each one when its pull request
   closes, or three days after its last deployment.
 
 The permissions that you grant to a connector set the most that ctxpipe can
@@ -104,7 +105,8 @@ and the [code search token checks](https://github.com/ctxpipe-ai/ctxpipe/blob/ma
 Each code index run, Workspace chat, and knowledge extraction runs in a virtual
 machine of its own, which AWS Nitro isolates. The sandbox has its own kernel and
 no AWS credentials. Its subnet has **no route to the internet**, and network
-rules block connections to private addresses.
+rules block connections to private addresses. The one exception is the proxy for
+chat and extraction.
 
 | Sandbox | What it can reach |
 | --- | --- |
