@@ -305,16 +305,12 @@ export async function syncConnectionSources(input: {
         ),
       ]),
     ].sort()
+    const wants =
+      existing?.filters.get(workspaceId) ??
+      adapter.fileFilter?.([]) ??
+      (() => true)
     const fetchedFiles = all
-      .filter(
-        (file) =>
-          underAny(file.path, ownedPrefixes) &&
-          (adapter.wantsFile?.({
-            path: file.path,
-            existing: existing?.paths.get(workspaceId) ?? [],
-          }) ??
-            true),
-      )
+      .filter((file) => underAny(file.path, ownedPrefixes) && wants(file.path))
       .map((file) => stampFile(file, stampOwnerOf(entry.owners, file.path)))
     const deletePaths = result.deletePaths?.filter(
       (path) => underAny(path, ownedPrefixes) && !underAny(path, keepPrefixes),
@@ -399,7 +395,7 @@ async function heldPrefixes(
 /**
  * The managed files of the Workspaces. A path has its sha only when each
  * Workspace that owns the path, and wants its file, has the same blob there.
- * Also the managed paths of each Workspace, and its files that need a new
+ * Also the file filter of each Workspace, and its files that need a new
  * `sources` stamp.
  */
 async function readExistingManaged(
@@ -414,19 +410,20 @@ async function readExistingManaged(
   adapter: SourceAdapter,
 ): Promise<{
   files: Array<{ path: string; sha: string | null }>
-  paths: Map<string, string[]>
+  filters: Map<string, (path: string) => boolean>
   restamps: Map<string, GitFileChange[]>
 }> {
   const restamps = new Map<string, GitFileChange[]>()
   const shas = new Map<string, string | null>()
   const seen = new Map<string, number>()
-  const trees: Array<{ prefixes: string[]; existing: string[] }> = []
-  const paths = new Map<string, string[]>()
+  const trees: Array<{
+    prefixes: string[]
+    wants: (path: string) => boolean
+  }> = []
+  const filters = new Map<string, (path: string) => boolean>()
   for (const [workspaceId, entry] of byWorkspace) {
     const prefixes = [...entry.prefixes]
     const own: string[] = []
-    trees.push({ prefixes, existing: own })
-    paths.set(workspaceId, own)
     const restamped: GitFileChange[] = []
     for (const blob of await read(workspaceId, entry.owners)) {
       if (!underAny(blob.path, prefixes)) continue
@@ -440,6 +437,9 @@ async function readExistingManaged(
       if (blob.restamped !== undefined)
         restamped.push({ path: blob.path, content: blob.restamped })
     }
+    const wants = adapter.fileFilter?.(own) ?? (() => true)
+    trees.push({ prefixes, wants })
+    filters.set(workspaceId, wants)
     restamps.set(workspaceId, restamped)
   }
   const files = [...shas].map(([path, sha]) => ({
@@ -447,14 +447,12 @@ async function readExistingManaged(
     sha:
       seen.get(path) ===
       trees.filter(
-        ({ prefixes, existing }) =>
-          underAny(path, prefixes) &&
-          (adapter.wantsFile?.({ path, existing }) ?? true),
+        ({ prefixes, wants }) => underAny(path, prefixes) && wants(path),
       ).length
         ? sha
         : null,
   }))
-  return { files, paths, restamps }
+  return { files, filters, restamps }
 }
 
 /**

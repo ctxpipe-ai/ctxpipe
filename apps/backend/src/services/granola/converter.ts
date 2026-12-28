@@ -44,9 +44,12 @@ export function granolaNotePath(
   folderId: string,
   note: GranolaListedNote,
 ): string {
-  const title = customerPlainLine(withoutCallLinks(note.title ?? ""), {
-    maxChars: 200,
-  })
+  const title = customerPlainLine(
+    withoutCallLinks(emailsShown(note.title ?? "")),
+    {
+      maxChars: 200,
+    },
+  )
   const slug = slugify(title).slice(0, 80).replace(/-+$/, "") || "untitled-note"
   return `${granolaFolderRoot(folderId)}${note.createdAt.slice(0, 10)}-${slug}--${note.id}.md`
 }

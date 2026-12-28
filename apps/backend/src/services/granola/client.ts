@@ -25,10 +25,22 @@ export class GranolaUnauthorizedError extends GranolaStatusError {
   }
 }
 
+/** The next free start of each API key in this process. */
+const nextStart = new Map<string, number>()
+
+/** Wait until a request of a sync can start: Granola takes 5 a second. */
+async function waitForTurn(apiKey: string): Promise<void> {
+  const now = performance.now()
+  const wait = (nextStart.get(apiKey) ?? now) - now
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+  for (const [key, time] of nextStart) if (time <= now) nextStart.delete(key)
+  nextStart.set(apiKey, performance.now() + 200)
+}
+
 /**
  * One GET request. On a rate limit, wait and send the same request again, so
- * that the sync still succeeds. A sync sends one request at a time, and the
- * answer 429 gives its pace: other clients of the workspace use the same limit. An `interactive` request (an admin waits for
+ * that the sync still succeeds. The requests of a sync have a pace, but other
+ * clients of the workspace use the same limit. An `interactive` request (an admin waits for
  * it) retries one time and waits at most 5 seconds. No error holds a value of
  * the answer: an answer can hold the text of a meeting.
  */
@@ -50,6 +62,8 @@ async function granolaGet<T extends z.ZodTypeAny>(
   const url = new URL(request.path, "https://public-api.granola.ai")
   for (const [key, value] of Object.entries(request.query ?? {}))
     url.searchParams.set(key, value)
+  // An admin uses the burst that Granola allows.
+  if (!request.interactive) await waitForTurn(apiKey)
   for (let attempt = 0; ; attempt += 1) {
     const response = await fetch(url, {
       signal: AbortSignal.timeout(30_000),

@@ -51,12 +51,14 @@ export type SourceAdapter<
    */
   managedPaths(scope: S): string[]
   /**
-   * Optional. False for a file that a Workspace does not get, although its
-   * scope owns the path: for example a note from before the first import of
-   * this Workspace, which another Workspace has. `existing` are the managed
-   * paths that the Workspace has now. Default: each Workspace gets each file.
+   * Optional. The file filter of one Workspace. It gives false for a file that
+   * the Workspace does not get, although its scope owns the path: for example
+   * a note from before the first import of this Workspace, which another
+   * Workspace has. `existing` are the managed paths that the Workspace has
+   * now. The sync calls this one time for each Workspace, and the filter for
+   * each path. Default: each Workspace gets each file.
    */
-  wantsFile?(input: { path: string; existing: readonly string[] }): boolean
+  fileFilter?(existing: readonly string[]): (path: string) => boolean
   /**
    * Optional. True when the files cannot be fetched again (captures): a
    * removed or narrowed scope keeps its files, and the cleanup deletes none.

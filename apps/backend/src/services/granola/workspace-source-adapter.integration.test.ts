@@ -38,6 +38,7 @@ import {
   granolaApiListedNote,
   granolaApiNote,
   granolaNoteId,
+  withoutGranolaPace,
 } from "../../test/granola-fixture.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { granolaSourceAdapter } from "./workspace-source-adapter.js"
@@ -226,6 +227,7 @@ describe("Granola source adapter (Postgres + msw)", () => {
     env = parseEnv(process.env)
   })
   beforeEach(() => {
+    withoutGranolaPace()
     vi.useFakeTimers({
       toFake: ["Date"],
       now: new Date("2026-11-01T12:00:00Z"),
@@ -245,6 +247,7 @@ describe("Granola source adapter (Postgres + msw)", () => {
   })
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
   })
   afterAll(async () => {
     server.close()
@@ -483,10 +486,15 @@ describe("Granola source adapter (Postgres + msw)", () => {
   it("syncs with a file in the folder that ctxpipe did not write", async () => {
     const connection = await addConnection()
     const one = await addSource(connection)
+    // Its date does not move the start of the first sync.
+    granola.notes.push(note(4, { created_at: "2026-01-10T00:00:00Z" }))
     const files = await synced(
       connection,
       one,
-      new Map([[`${ROOT}9999-99-99-x.md`, "x"]]),
+      new Map([
+        [`${ROOT}9999-99-99-x.md`, "x"],
+        [`${ROOT}2026-01-01-x.md`, "x"],
+      ]),
     )
     expect(names(files)).toEqual([pathOf(1), pathOf(2)])
   })
@@ -528,6 +536,43 @@ describe("Granola source adapter (Postgres + msw)", () => {
     expect(noteReads()).toBe(520)
     expect(after.size).toBe(2_020)
     expect((await health(connection))?.syncProblem).toBeNull()
+  })
+
+  it("keeps the start of each folder when its notes wait for the next day", async () => {
+    const connection = await addConnection()
+    const one = await addSource(connection, [
+      GRANOLA_FOLDER,
+      GRANOLA_OTHER_FOLDER,
+    ])
+    // 2026-08-03 is the first day of the first sync, not of the next one.
+    const firstDay = { created_at: "2026-08-03T10:00:00Z" }
+    granola.notes = [
+      ...Array.from({ length: 1_600 }, (_, index) => note(index + 1)),
+      ...[2_001, 2_002].map((n) => note(n, firstDay)),
+      ...[3_001, 3_002].map((n) => note(n, firstDay, [GRANOLA_OTHER_FOLDER])),
+    ]
+    const files = await synced(connection, one)
+    expect(noteReads()).toBe(1_500)
+    expect(files.size).toBe(1_500)
+
+    vi.setSystemTime(new Date("2026-11-04T12:00:00Z"))
+    expect((await synced(connection, one, files)).size).toBe(1_604)
+    expect((await health(connection))?.syncProblem).toBeNull()
+  })
+
+  it("does not let notes with no summary use the reads of the other notes", async () => {
+    const connection = await addConnection()
+    const one = await addSource(connection)
+    granola.notes = Array.from({ length: 120 }, (_, index) =>
+      note(index + 1, { summary_markdown: null, summary_text: null }),
+    )
+    expect((await synced(connection, one)).size).toBe(0)
+    expect(noteReads()).toBe(120)
+    expect((await health(connection))?.syncProblem).toBeNull()
+
+    granola.notes.push(note(500))
+    expect(names(await synced(connection, one))).toEqual([pathOf(500)])
+    expect(noteReads()).toBe(101)
   })
 
   it("goes on after a rate limit in the middle of a sync", async () => {
@@ -677,6 +722,19 @@ describe("Granola source adapter (Postgres + msw)", () => {
     await sync(connection, files)
     expect(await sourceStatus(connection)).toBeNull()
   })
+
+  it.each([
+    [403, "access"],
+    [500, undefined],
+  ])(
+    "does not stop the other sources when the check of a source gets %i",
+    async (code, problem) => {
+      const connection = await addConnection()
+      granola.failures.set("/v1/folders", status(code))
+      expect(await checkAccess(connection)).toBeNull()
+      expect((await health(connection))?.syncProblem ?? undefined).toBe(problem)
+    },
+  )
 
   it("names a folder that the key cannot read when the source is checked", async () => {
     const connection = await addConnection()

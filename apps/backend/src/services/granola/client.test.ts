@@ -17,6 +17,7 @@ import {
   granolaApiListedNote,
   granolaApiNote,
   granolaNoteId,
+  withoutGranolaPace,
 } from "../../test/granola-fixture.js"
 import {
   getGranolaNote,
@@ -32,6 +33,7 @@ const requests: URL[] = []
 const server = setupServer()
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
   server.resetHandlers()
   requests.length = 0
@@ -147,7 +149,16 @@ describe("lists", () => {
     },
   )
 
+  it("starts at most 5 requests a second", async () => {
+    serve("/v1/notes", notes([], "a"), notes([], "b"), notes([]))
+    const started = performance.now()
+    await list()
+    expect(requests).toHaveLength(3)
+    expect(performance.now() - started).toBeGreaterThan(390)
+  })
+
   it("stops at the page cap", async () => {
+    withoutGranolaPace()
     let page = 0
     serve("/v1/notes", () => notes([], `page-${(page += 1)}`)())
     await expect(list()).rejects.toThrow("more than 2000 pages")

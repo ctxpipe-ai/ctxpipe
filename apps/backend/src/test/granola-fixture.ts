@@ -1,3 +1,5 @@
+import { vi } from "vitest"
+
 /**
  * Answers of the Granola API with made-up data. The shapes come from the
  * OpenAPI document of Granola:
@@ -93,3 +95,15 @@ export const granolaApiNote = (overrides: Row = {}): Row => ({
   ],
   ...overrides,
 })
+
+/**
+ * Let the requests of a sync start without their pace of 200 ms, so that a
+ * test with many requests ends in time.
+ */
+export function withoutGranolaPace() {
+  const wait = globalThis.setTimeout
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+    run: () => void,
+    ms = 0,
+  ) => wait(run, ms <= 200 ? 0 : ms)) as typeof setTimeout)
+}

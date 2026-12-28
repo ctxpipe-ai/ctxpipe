@@ -131,6 +131,11 @@ updated_at: "2026-10-20T16:45:00.000Z"
     expect(
       granolaNotePath(folder.id, note({ title: "oat@example.com" })),
     ).not.toContain("oat")
+    const encoded = granolaNoteFile(
+      folder,
+      note({ title: "Call with oat%40example%2Ecom" }),
+    )
+    expect(`${encoded.path}\n${encoded.content}`).not.toMatch(/oat|example-com/)
   })
 
   it("keeps an image as text, and makes HTML inert", () => {
