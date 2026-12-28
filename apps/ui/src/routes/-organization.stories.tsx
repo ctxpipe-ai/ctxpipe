@@ -314,3 +314,76 @@ export const InvitationEmailLimit = meta.story({
     )
   },
 })
+
+/** The config and role requests that the mocks of the billing stories answered. */
+let billingAnswers: string[] = []
+
+function billingHandlers(config: { billing: boolean; role: string }) {
+  billingAnswers = []
+  return [
+    ...subPageHandlers,
+    http.get("*/.auth/api/config", () => {
+      billingAnswers.push("config")
+      return HttpResponse.json({ providers: [], billing: config.billing })
+    }),
+    http.get("*/.auth/api/v1/auth/organization/get-active-member-role", () => {
+      billingAnswers.push("role")
+      return HttpResponse.json({ role: config.role })
+    }),
+  ]
+}
+
+/** The sub-menu has no Billing link after the `answer` had time to show it. */
+async function expectNoBilling(canvasElement: HTMLElement, answer: string) {
+  const nav = within(
+    await within(canvasElement).findByRole("navigation", {
+      name: "Organization settings",
+    }),
+  )
+  await waitFor(() => expect(billingAnswers).toContain(answer))
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  await expect(nav.getByRole("link", { name: "API Keys" })).toBeVisible()
+  await expect(nav.queryByRole("link", { name: "Billing" })).toBeNull()
+}
+
+/**
+ * Sub-menu of the organization settings page, where an admin opens the billing
+ * page: the deployment has a billing service, so the sub-menu ends with
+ * Billing.
+ */
+export const BillingForAdmin = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(...billingHandlers({ billing: true, role: "admin" }))
+  },
+  play: async ({ canvasElement }) => {
+    const billing = await within(canvasElement).findByRole("link", {
+      name: "Billing",
+    })
+    await expect(billing).toHaveAttribute("href", "/acme/api/v1/billing")
+  },
+})
+
+/**
+ * Sub-menu of the organization settings page, for a member: the deployment has
+ * a billing service, but only an owner or an admin gets the Billing link.
+ */
+export const BillingHiddenForMember = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(...billingHandlers({ billing: true, role: "member" }))
+  },
+  play: ({ canvasElement }) => expectNoBilling(canvasElement, "role"),
+})
+
+/**
+ * Sub-menu of the organization settings page, for an owner: the deployment has
+ * no billing service, as each self-hosted one, so there is no Billing link.
+ */
+export const BillingOff = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(...billingHandlers({ billing: false, role: "owner" }))
+  },
+  play: async ({ canvasElement }) => {
+    await expectNoBilling(canvasElement, "config")
+    await expect(billingAnswers).not.toContain("role")
+  },
+})
