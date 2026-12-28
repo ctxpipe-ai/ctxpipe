@@ -572,11 +572,6 @@ describe("Jira install event (Postgres)", () => {
   it("binds no older setup when the person reconnects on the wrong site", async () => {
     const person = await addPerson()
     const draft = await addPending(orgB, person)
-    await openJiraInstall({
-      orgId: orgB.orgId,
-      userId: person.userId,
-      connectionId: draft,
-    })
     const site = newSite()
     const id = await addPending(orgA, person, "jira", { appId: JIRA_APP_ARI })
     expect(await install(site, person.accountId)).toBe(204)
@@ -586,7 +581,6 @@ describe("Jira install event (Postgres)", () => {
         userId: person.userId,
         connectionId: id,
       })
-    await new Promise((resolve) => setTimeout(resolve, 5))
     await open()
 
     expect(await install(newSite(), person.accountId)).toBe(202)

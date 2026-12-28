@@ -18,7 +18,7 @@ supported.
 | ctxpipe reads | ctxpipe leaves out |
 | --- | --- |
 | Project: key, name, and the name of the lead | Projects that you do not select, and service projects of Jira Service Management |
-| Issue: summary, description, type, status, resolution, priority, labels, components, fix versions, sprints, parent, linked issues (by key), and dates | Each issue with a security level |
+| Issue: summary, description, type, status, resolution, priority, labels, components, fix versions, sprints, parent, linked issues (by key), and dates | Each issue with a security level, and each issue that is restricted to a role in a team-managed project |
 | The names of the reporter and the assignee | Email addresses, watchers, votes, and worklogs |
 | Comments that each person with access to the issue can see, in order | Comments that are limited to a role or a group, and internal notes |
 | Attachments | Attachments over the [size limits](#limits), and images from other sites. The issue file names them. |
@@ -31,7 +31,7 @@ ctxpipe replaces an email address in an issue or a comment with
   The app reads each project that it can access, not only the projects that you
   can see in Jira. Git also keeps every version of a file. Select only projects
   that each reader of the Workspace repository may read. When an issue gets a
-  security level later, ctxpipe deletes its file, but the git history keeps the
+  security level or a restriction later, ctxpipe deletes its file, but the git history keeps the
   earlier versions.
   See [who can read mirrored content](/docs/connections#who-can-read-mirrored-content).
 </Callout>
@@ -226,7 +226,7 @@ Open the **Settings** of the Workspace and read the reason of the source:
 
 </summary>
 
-The issue can have a security level, or its project has more text than the
+The issue can have a security level or a restriction, or its project has more text than the
 [limit](#limits). Then `jira/projects/<KEY>/project.md` names the oldest issue
 that ctxpipe keeps.
 

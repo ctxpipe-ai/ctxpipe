@@ -176,6 +176,8 @@ const issueSchema = z.object({
       duedate: time,
       /** The security level. An issue with one stays out of the mirror. */
       security: z.unknown().optional(),
+      /** The roles that can see an issue of a team-managed project. */
+      issuerestriction: z.unknown().optional(),
       comment: commentPageSchema.nullish(),
       attachment: z
         .array(
@@ -390,9 +392,22 @@ async function withAllComments(
   return complete
 }
 
+/**
+ * True when a restriction names a role. Jira also gives the field for an issue
+ * with no restriction, with an empty list. No Atlassian page documents the
+ * shape, so each list with an entry counts, at any depth.
+ */
+const namesRole = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.length > 0
+    : typeof value === "object" && value !== null
+      ? Object.values(value).some(namesRole)
+      : false
+
 /** An issue that only some people can see stays out of the mirror. */
-const isRestrictedJiraIssue = (issue: JiraIssue) =>
-  issue.fields.security !== null && issue.fields.security !== undefined
+const isRestrictedJiraIssue = ({ fields }: JiraIssue) =>
+  (fields.security !== null && fields.security !== undefined) ||
+  namesRole(fields.issuerestriction)
 
 /**
  * The newest issues of a project, one page at a time, with their comments. The

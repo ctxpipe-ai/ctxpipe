@@ -92,12 +92,51 @@ describe("Jira issue search", () => {
         "summary",
         "comment",
         "security",
+        "issuerestriction",
         "customfield_10020",
         "customfield_10031",
       ]),
     )
     // A person has more fields than the display name; they never get in.
     expect(JSON.stringify(pages)).not.toContain("emailAddress")
+  })
+
+  it("leaves out an issue that is restricted to a role, and keeps one with an empty restriction", async () => {
+    const issues = [
+      jiraIssue(
+        { issuerestriction: { issuerestrictions: {}, shouldDisplay: true } },
+        { id: "1", key: "ENG-1" },
+      ),
+      jiraIssue(
+        {
+          issuerestriction: {
+            issuerestrictions: { projectrole: [{ restrictionValue: "10002" }] },
+            shouldDisplay: true,
+          },
+        },
+        { id: "2", key: "ENG-2" },
+      ),
+      jiraIssue(
+        { issuerestriction: { projectrole: [{ restrictionValue: "10002" }] } },
+        { id: "3", key: "ENG-3" },
+      ),
+    ]
+    server.use(
+      http.post(`${REST}/search/jql`, () => HttpResponse.json({ issues })),
+      http.post(`${REST}/issue/bulkfetch`, () => HttpResponse.json({ issues })),
+    )
+    const keys = (pages: Array<Array<{ key: string }>>) =>
+      pages.flat().map((issue) => issue.key)
+    expect(keys(await readAll())).toEqual(["ENG-1"])
+    const bulk = []
+    for await (const read of getJiraIssues({
+      api: api(),
+      issueIds: ["1", "2", "3"],
+      fields,
+      customFields: [],
+    }))
+      bulk.push(read)
+    expect(keys(bulk)).toEqual(["ENG-1"])
   })
 
   it("leaves out an issue with a security level, also in a bulk read", async () => {
