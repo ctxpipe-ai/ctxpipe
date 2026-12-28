@@ -131,12 +131,14 @@ const addPending = (
   org: Seed,
   person: { userId: string },
   type: ConnectionType = "jira",
-  config: { appId?: string } = {},
+  config: { appId?: string; installOpenedAt?: string | null } = {},
 ) =>
   org.addConnection(type, {
     status: "pending",
     provisionStatus: "idle",
     installedByUserId: person.userId,
+    // The person opened the install, before each other step of a test.
+    installOpenedAt: new Date(Date.now() - 1_000).toISOString(),
     ...config,
   })
 
@@ -599,6 +601,21 @@ describe("Jira install event (Postgres)", () => {
     expect(await install(newSite(site.cloudId), person.accountId)).toBe(202)
     expect((await jira(orgB, draft)).status).toBe("pending")
     expect((await jira(orgA, id)).installationId).toBe(site.installationId)
+  })
+
+  it("binds the connection of the site, not a setup whose install nobody opened", async () => {
+    const person = await addPerson()
+    const id = await addPending(orgA, person)
+    const site = newSite()
+    await install(site, person.accountId)
+    const draft = await addPending(orgB, person, "jira", {
+      installOpenedAt: null,
+    })
+    expect(await install(newSite(), person.accountId)).toBe(202)
+    const again = newSite(site.cloudId)
+    expect(await install(again, person.accountId)).toBe(204)
+    expect((await jira(orgA, id)).installationId).toBe(again.installationId)
+    expect((await jira(orgB, draft)).status).toBe("pending")
   })
 
   it("binds no setup to an upgrade of an installation that it does not know", async () => {

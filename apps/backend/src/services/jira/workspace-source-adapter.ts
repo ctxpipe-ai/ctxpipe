@@ -348,6 +348,7 @@ export const jiraSourceAdapter: SourceAdapter<JiraSourceScope> = {
       items: keys.map((key) => ({
         key: `project:${key}`,
         root: jiraProjectRoot(key),
+        logKey: "project",
         projectKey: key,
       })),
       sourceSync: connection.sourceSync,
@@ -379,10 +380,7 @@ export const jiraSourceAdapter: SourceAdapter<JiraSourceScope> = {
             // issues first. The project file tells where the mirror stops.
             if (textBytes > 64 * 1024 * 1024) {
               cut = { after: oldestKey }
-              getLogger().warn("jira_project_text_limit", {
-                connectionId,
-                projectKey,
-              })
+              getLogger().warn("jira_project_text_limit", { connectionId })
               break pages
             }
             oldestKey = issue.key

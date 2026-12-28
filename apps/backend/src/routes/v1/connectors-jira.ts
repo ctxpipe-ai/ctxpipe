@@ -255,7 +255,15 @@ export const jiraConnectorRoutes = new OpenAPIHono<AppEnv>()
     if (!connection) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     const access = jiraApiOf(connection, c.var.env, 10_000)
     if (!access)
-      return c.json({ error: "The Jira app is not installed yet." }, 400)
+      return c.json(
+        {
+          error:
+            connection.status === "revoked"
+              ? JIRA_RECONNECT_DETAIL
+              : "The Jira app is not installed yet.",
+        },
+        400,
+      )
     try {
       const [projects, customFields] = await Promise.all([
         listJiraProjects(access.api),

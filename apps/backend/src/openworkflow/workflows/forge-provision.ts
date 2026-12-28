@@ -138,15 +138,18 @@ function forgeEcosystemBasicAuthorization(
   return `Basic ${b64}`
 }
 
-/** Text of Atlassian for a log or a connection, without the operator's login. */
-function withoutLogin(
+/**
+ * Text of Atlassian or of its CLI for a log or a connection, without the
+ * values that name the customer or let someone log in.
+ */
+export function withoutForgeSecrets(
   text: string,
-  operatorEmail: string,
-  apiToken: string,
+  values: { operatorEmail: string; apiToken: string; site?: string },
 ): string {
-  return text
-    .replaceAll(apiToken, "[token removed]")
-    .replaceAll(operatorEmail, "[email removed]")
+  const clean = text
+    .replaceAll(values.apiToken, "[token removed]")
+    .replaceAll(values.operatorEmail, "[email removed]")
+  return values.site ? clean.replaceAll(values.site, "[site removed]") : clean
 }
 
 async function forgeDevSpaceGraphql<D>(
@@ -181,16 +184,15 @@ async function forgeDevSpaceGraphql<D>(
   }
   if (!res.ok) {
     throw new Error(
-      `Forge GraphQL HTTP ${res.status}: ${withoutLogin(text, operatorEmail, apiToken).slice(0, 800)}`,
+      `Forge GraphQL HTTP ${res.status}: ${withoutForgeSecrets(text, { operatorEmail, apiToken }).slice(0, 800)}`,
     )
   }
   if (body.errors?.length) {
     throw new Error(
-      withoutLogin(
-        body.errors.map((e) => e.message).join("; "),
+      withoutForgeSecrets(body.errors.map((e) => e.message).join("; "), {
         operatorEmail,
         apiToken,
-      ),
+      }),
     )
   }
   if (body.data === undefined || body.data === null) {
@@ -289,7 +291,7 @@ async function createForgeDeveloperSpace(
       .filter(Boolean)
       .join("; ") ?? ""
   throw new Error(
-    withoutLogin(gqlErr, operatorEmail, apiToken) ||
+    withoutForgeSecrets(gqlErr, { operatorEmail, apiToken }) ||
       "Forge createDeveloperSpace: success=false or missing devSpace",
   )
 }
@@ -368,6 +370,8 @@ function runProvisionCli(
         FORGE_PROVISION_LOG: join(workdir, "out.log"),
       },
       maxBuffer: 8 * 1024 * 1024,
+      // Without this, Node also writes the error output to the worker's own.
+      stdio: "pipe",
     })
     return { exit: 0, out: "ok" }
   } catch (e: unknown) {
@@ -678,7 +682,11 @@ export const forgeProvision = defineWorkflow(
         })
       }
       // The output goes to the log and to the connection.
-      const out = withoutLogin(r.out, operatorEmail, token)
+      const out = withoutForgeSecrets(r.out, {
+        operatorEmail,
+        apiToken: token,
+        site,
+      })
       return { exit: r.exit, out, elapsedMs }
     })
 

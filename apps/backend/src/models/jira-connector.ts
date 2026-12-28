@@ -260,8 +260,8 @@ export async function deleteJiraConnection(
  * the best one first. Only rows of the person who installed the app count.
  * The signed app id decides first: `isTrustedApp` refuses a row of another
  * app. Then the last install that the person opened in ctxpipe decides, for a
- * new setup and for a reconnect of the same site. Without that time, a pending
- * setup comes before a connection of the site. When the last install that the
+ * new setup and for a reconnect of the same site. A setup whose install nobody
+ * opened binds nothing. When the last install that the
  * person opened cannot take this one (another site, or another app), nothing
  * binds: an older setup can be in another organization.
  */
@@ -301,18 +301,17 @@ export async function listJiraInstallCandidates(input: {
     connection.status === "pending" && connection.appId ? 0 : 1
   const opened = (connection: JiraConnection) =>
     connection.installOpenedAt ?? ""
-  const pending = (connection: JiraConnection) =>
-    connection.status === "pending" ? 0 : 1
   const canBind = (connection: JiraConnection) =>
     input.isTrustedApp(connection) &&
-    (connection.status === "pending" || connection.cloudId === input.cloudId)
+    (connection.status === "pending"
+      ? Boolean(connection.installOpenedAt)
+      : connection.cloudId === input.cloudId)
   const candidates = found
     .filter(canBind)
     .sort(
       (a, b) =>
         rank(a) - rank(b) ||
         opened(b).localeCompare(opened(a)) ||
-        pending(a) - pending(b) ||
         b.updatedAt.getTime() - a.updatedAt.getTime(),
     )
   const best = candidates[0]
@@ -442,12 +441,17 @@ export async function markJiraConnectionRevoked(
   )
 }
 
-/** The API access of an installed connection, or null before the install. */
+/**
+ * The API access of an installed connection. Null before the install, and for a
+ * connection that Jira refused or that another one replaced.
+ */
 export function jiraApiAccess(
   connection: JiraConnection,
   env: Env,
 ): { baseUrl: string; token: string } | null {
-  return connection.apiBaseUrl && connection.appSystemTokenEnc
+  return connection.status === "installed" &&
+    connection.apiBaseUrl &&
+    connection.appSystemTokenEnc
     ? {
         baseUrl: connection.apiBaseUrl,
         token: decryptConnectionSecret(connection.appSystemTokenEnc, env),

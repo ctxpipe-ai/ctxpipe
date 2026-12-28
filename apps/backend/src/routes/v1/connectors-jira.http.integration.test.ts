@@ -37,8 +37,11 @@ vi.hoisted(() => {
 })
 
 const REST = "https://api.atlassian.com/ex/jira/cloud-1/rest/api/3"
-const authorized = (request: Request) =>
-  request.headers.get("authorization") === "Bearer token-1"
+let catalogReads = 0
+const authorized = (request: Request) => {
+  catalogReads += 1
+  return request.headers.get("authorization") === "Bearer token-1"
+}
 useMswServer(
   http.get(`${REST}/project/search`, ({ request }) =>
     authorized(request)
@@ -267,6 +270,16 @@ describe("Jira connector routes (Postgres + msw)", () => {
     expect(refused.status).toBe(400)
     expect(JSON.stringify(await refused.json())).not.toContain("expired")
     expect((await read(id)).status).toBe("revoked")
+
+    // Jira can still accept the token of a replaced connection.
+    await install(id)
+    await patchJiraConnection(seed.orgId, id, {
+      status: "revoked",
+      replacedAt: new Date().toISOString(),
+    })
+    const before = catalogReads
+    expect((await catalog()).status).toBe(400)
+    expect(catalogReads).toBe(before)
     await removeAll()
   })
 
