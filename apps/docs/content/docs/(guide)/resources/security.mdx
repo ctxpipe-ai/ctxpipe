@@ -73,10 +73,11 @@ through IAM Identity Center.
 - **Preview environments.** We test some changes in short-lived environments that
   use a full copy of the production database. The copy is not anonymized, and
   code that is still in review can read it. Connector credentials in the copy
-  stay encrypted with a key that the environment does not have. This encryption
-  does not protect the sign-in sessions and the OAuth tokens of users, which are
-  also in the copy. Only our own devices can open these environments. We delete each one when its pull request
-  closes, or three days after its last deployment.
+  stay encrypted with a key that the environment does not have. The sign-in
+  sessions and OAuth tokens of users are also in the copy, without this
+  protection. Code in review could use them to act as the user, in ctxpipe or at
+  the OAuth provider. Only our own devices can open these environments. We delete
+  each one when its pull request closes, or three days after its last deployment.
 
 The permissions that you grant to a connector set the most that ctxpipe can
 fetch. The source that you add to a Workspace selects what ctxpipe copies.
@@ -210,7 +211,8 @@ As of December 2026, ctxpipe has no SOC 2 report and no ISO/IEC 27001
 certification. We plan to pursue both.
 
 If you remove a source, ctxpipe stops the sync and deletes the mirrored files.
-Your Git history keeps the earlier versions, and
+Captured Slack threads stay in the repository until you delete them. Your Git
+history keeps the earlier versions, and
 [indexed data can stay](/docs/resources/data-processing#what-you-control) until
 we complete a deletion request. For a data processing agreement, an
 export, or a deletion request,
