@@ -66,11 +66,11 @@ export const SelectProjectsAndFields = meta.story({
 
 /**
  * Jira scope editor of a source with a project that Jira no longer lists: the
- * project shows by its key while the user filters, and the user can clear it.
+ * project shows by its key while the user filters.
  */
-export const RemovedProjectCanBeCleared = meta.story({
+export const RemovedProjectStaysListed = meta.story({
   args: { initialScope: { projects: ["OLD", "ENG"] } },
-  play: async ({ args, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await userEvent.type(
       await canvas.findByRole("searchbox", {
@@ -83,8 +83,25 @@ export const RemovedProjectCanBeCleared = meta.story({
     await expect(
       canvas.queryByRole("checkbox", { name: "Operations (OPS)" }),
     ).toBeNull()
-    await userEvent.click(old)
+  },
+})
+
+/**
+ * Jira scope editor of a source with a project that Jira no longer lists: the
+ * user clears the project, and it leaves the list.
+ */
+export const RemovedProjectCanBeCleared = meta.story({
+  args: { initialScope: { projects: ["OLD", "ENG"] } },
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends with the usual list of projects.",
+    },
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body)
+    await userEvent.click(await canvas.findByRole("checkbox", { name: "OLD" }))
     await expect(args.onChange).toHaveBeenLastCalledWith({ projects: ["ENG"] })
+    await expect(canvas.queryByRole("checkbox", { name: "OLD" })).toBeNull()
   },
 })
 

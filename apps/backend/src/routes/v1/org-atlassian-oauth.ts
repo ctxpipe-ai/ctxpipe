@@ -5,6 +5,7 @@ import { and, eq, inArray } from "drizzle-orm"
 import { SignJWT } from "jose"
 
 import type { AppEnv } from "../../app/env.js"
+import { getAuth } from "../../auth/config.js"
 import { requireOrgAdminOrOwner } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { getOrgDb, withOrgDbContext } from "../../db/client.js"
@@ -90,6 +91,31 @@ function globalAtlassianOAuthConfiguredFromEnv(): boolean {
   return Boolean(
     env.ATLASSIAN_CLIENT_ID?.trim() && env.ATLASSIAN_CLIENT_SECRET?.trim(),
   )
+}
+
+/**
+ * The account link of Better Auth with the Atlassian app of the deployment,
+ * for a Jira connection. The shared provider always asks for the scopes of
+ * Confluence, and a caller can only add scopes. So this function starts the
+ * link, and then asks Atlassian for the identity only.
+ */
+async function linkForJiraWithGlobalApp(
+  requestHeaders: Headers,
+  callbackURL: string,
+): Promise<Response> {
+  const { headers, response } = await getAuth().api.linkSocialAccount({
+    body: { provider: "atlassian", callbackURL, disableRedirect: true },
+    headers: requestHeaders,
+    returnHeaders: true,
+  })
+  if (!response.url) throw new Error("Better Auth gave no Atlassian URL")
+  const target = new URL(response.url)
+  target.searchParams.set("scope", JIRA_OAUTH_SCOPES.join(" "))
+  const redirect = new Headers({ location: target.toString() })
+  // The state cookie, which the callback of Better Auth checks.
+  for (const cookie of headers.getSetCookie())
+    redirect.append("set-cookie", cookie)
+  return new Response(null, { status: 302, headers: redirect })
 }
 
 const OrgAtlassianOauthGetResponse = z
@@ -254,6 +280,13 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
       return c.json({ error: "connectionId is required" }, 400)
     }
 
+    const isJira = Boolean(await getJiraConnection(orgId, connectionId))
+    if (isJira && globalAtlassianOAuthConfiguredFromEnv())
+      return linkForJiraWithGlobalApp(
+        c.req.raw.headers,
+        safeReturnPath(c.req.query("returnTo"), orgSlug),
+      )
+
     const creds = await getAtlassianOauthCredsForConnection(orgId, connectionId)
     if (!creds) {
       return c.json(
@@ -283,9 +316,7 @@ const orgAtlassianOauthAdminHandlers = new OpenAPIHono<AppEnv>()
     const u = new URL(ATLASSIAN_AUTH)
     u.searchParams.set("audience", "api.atlassian.com")
     u.searchParams.set("client_id", creds.clientId)
-    const scopes = (await getJiraConnection(orgId, connectionId))
-      ? JIRA_OAUTH_SCOPES
-      : ATLASSIAN_OAUTH_SCOPES
+    const scopes = isJira ? JIRA_OAUTH_SCOPES : ATLASSIAN_OAUTH_SCOPES
     u.searchParams.set("scope", scopes.join(" "))
     u.searchParams.set("redirect_uri", oauthCallbackUrlValue())
     u.searchParams.set("response_type", "code")

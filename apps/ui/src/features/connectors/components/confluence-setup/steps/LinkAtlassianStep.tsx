@@ -72,6 +72,16 @@ export function LinkAtlassianStep({
       product,
     )
 
+  const openAuthorize = () => {
+    const u = new URL(
+      `/${orgSlug}/api/v1/org/atlassian-oauth/authorize`,
+      window.location.origin,
+    )
+    u.searchParams.set("connectionId", atlassianConnectionId)
+    u.searchParams.set("returnTo", returnPath())
+    window.location.assign(u.toString())
+  }
+
   return (
     <div className="space-y-related">
       <TitleBlock
@@ -106,6 +116,9 @@ export function LinkAtlassianStep({
             className="rounded-md"
             isPending={meta.isPending}
             onPress={async () => {
+              // Better Auth asks for the scopes of Confluence. The route of
+              // ctxpipe asks for the identity only.
+              if (product === "Jira") return openAuthorize()
               await authClient.linkSocial({
                 provider: "atlassian",
                 callbackURL: returnPath(),
@@ -135,16 +148,7 @@ export function LinkAtlassianStep({
           <Button
             variant="primary"
             className="rounded-md"
-            onPress={() => {
-              const returnTo = returnPath()
-              const u = new URL(
-                `/${orgSlug}/api/v1/org/atlassian-oauth/authorize`,
-                window.location.origin,
-              )
-              u.searchParams.set("connectionId", atlassianConnectionId)
-              u.searchParams.set("returnTo", returnTo)
-              window.location.assign(u.toString())
-            }}
+            onPress={openAuthorize}
           >
             Link Atlassian account
           </Button>

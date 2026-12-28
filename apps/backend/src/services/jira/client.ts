@@ -77,6 +77,15 @@ async function jiraRequest(
       ...(body ? { body: JSON.stringify(body) } : {}),
       redirect: "error",
       signal: AbortSignal.timeout(Math.min(60_000, maxWaitMs)),
+    }).catch((error: unknown) => {
+      // The cause can name the host of the site, and a log shows each cause.
+      const { name, cause } = error as {
+        name?: string
+        cause?: { code?: unknown }
+      }
+      throw new Error(
+        `Jira did not answer (${typeof cause?.code === "string" ? cause.code : (name ?? "unknown error")})`,
+      )
     })
     if (response.status === 401) {
       if (!reloaded && (await api.reloadToken())) {

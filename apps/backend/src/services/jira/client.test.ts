@@ -55,6 +55,17 @@ const page = (count: number, start = 0) =>
     ),
   )
 
+it("gives a network failure without its cause, which can name the site", async () => {
+  server.use(http.get(`${REST}/serverInfo`, () => HttpResponse.error()))
+  const error: unknown = await readJiraSiteUrl(api()).catch(
+    (caught: unknown) => caught,
+  )
+  expect(error).toMatchObject({
+    message: expect.stringMatching(/^Jira did not answer \([\w ]+\)$/),
+  })
+  expect((error as Error).cause).toBeUndefined()
+})
+
 describe("Jira issue search", () => {
   it("reads a project in pages of 100, newest first, with only the needed fields", async () => {
     const bodies: Array<Record<string, unknown>> = []

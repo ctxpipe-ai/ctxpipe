@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
 import { useMswServer } from "../../../test/msw.js"
 import type { AppEnv } from "../../app/env.js"
+import { resetBetterAuthForTests } from "../../auth/config.js"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb, initDb, withOrgDbContext } from "../../db/client.js"
 import { accounts, members } from "../../db/schema/auth.js"
@@ -353,6 +354,31 @@ describe("Jira connector routes (Postgres + msw)", () => {
     expect(target.searchParams.get("client_id")).toBe("client-1")
     expect(target.searchParams.get("scope")).toBe("read:me")
     await removeAll()
+  })
+
+  it("links with the app of the deployment, and asks for the identity only", async () => {
+    vi.stubEnv("ATLASSIAN_CLIENT_ID", "global-client")
+    vi.stubEnv("ATLASSIAN_CLIENT_SECRET", "global-secret")
+    resetBetterAuthForTests()
+    try {
+      const id = await setup()
+      const returnTo = `/${seed.orgSlug}/connectors?jiraConnectionId=${id}`
+      const res = await request(
+        `/org/atlassian-oauth/authorize?${new URLSearchParams({ connectionId: id, returnTo })}`,
+      )
+      expect(res.status).toBe(302)
+      const target = new URL(res.headers.get("location") ?? "")
+      expect(target.origin).toBe("https://auth.atlassian.com")
+      expect(target.searchParams.get("client_id")).toBe("global-client")
+      expect(target.searchParams.get("scope")).toBe("read:me")
+      expect(target.searchParams.get("state")).toBeTruthy()
+      expect(res.headers.getSetCookie().join()).toContain("state")
+      await removeAll()
+    } finally {
+      vi.stubEnv("ATLASSIAN_CLIENT_ID", undefined)
+      vi.stubEnv("ATLASSIAN_CLIENT_SECRET", undefined)
+      resetBetterAuthForTests()
+    }
   })
 
   it("removes the connection, and is closed to a member and to another organization", async () => {
