@@ -29,6 +29,7 @@ import {
 import { applyMcpScopeRules } from "../auth/oauth-scope-request.js"
 import { getSystemDb } from "../db/client.js"
 import { invitations, organizations } from "../db/schema/auth.js"
+import { billingSettings } from "../domain/billing.js"
 
 function authorizationServersForProtectedResourceMetadata(
   env: AppEnv["Variables"]["env"],
@@ -87,6 +88,8 @@ export function registerAuthRoutes(app: Hono<AppEnv>) {
       providers: socialProviders,
       // The UI sends a user only to this GitHub authorize page.
       githubAuthorizeUrl: githubOAuthUrls(c.var.env).authorizeUrl,
+      // The UI shows the Billing link only when this is true (ADR-083).
+      billing: billingSettings(c.var.env) !== null,
     })
   })
 

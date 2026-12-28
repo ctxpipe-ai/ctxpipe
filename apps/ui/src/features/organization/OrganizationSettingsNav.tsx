@@ -1,6 +1,9 @@
 import { Link } from "@tanstack/react-router"
 
 import { organizationViewClassNames } from "@/features/organization/organizationViewTheme"
+import { useOrgMemberRole } from "@/lib/org-member-role"
+import { isAdminRole } from "@/lib/session-user"
+import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
 import { cn } from "@/lib/utils"
 
 const NAV_ITEMS = [
@@ -9,15 +12,23 @@ const NAV_ITEMS = [
   { view: "api-keys", label: "API Keys" },
 ] as const
 
+const itemClassName = cn(
+  "flex w-full justify-start px-3 py-2 text-sm font-normal tracking-normal transition-colors hover:bg-white/[0.05]",
+  organizationViewClassNames.sidebar?.button,
+)
+
 /**
  * The side navigation of the settings pages of one organization. It marks the
- * `current` view. For the settings of the account, use `AccountSettingsNav`.
+ * `current` view. An owner or an admin also gets the Billing link, when the
+ * deployment has a billing service. For the settings of the account, use `AccountSettingsNav`.
  */
 export function OrganizationSettingsNav(props: {
   orgSlug: string
   current: string
 }) {
   const { orgSlug, current } = props
+  const billing = useGetAuthConfig().data?.billing === true
+  const role = useOrgMemberRole(orgSlug, { enabled: billing })
 
   return (
     <nav
@@ -37,8 +48,7 @@ export function OrganizationSettingsNav(props: {
           >
             <span
               className={cn(
-                "flex w-full justify-start px-3 py-2 text-sm font-normal tracking-normal transition-colors hover:bg-white/[0.05]",
-                organizationViewClassNames.sidebar?.button,
+                itemClassName,
                 isActive ? "font-medium text-teal-400" : "text-foreground/70",
                 isActive && organizationViewClassNames.sidebar?.buttonActive,
               )}
@@ -48,6 +58,16 @@ export function OrganizationSettingsNav(props: {
           </Link>
         )
       })}
+      {billing && isAdminRole(role.data?.role) ? (
+        // A plain anchor: `Link` navigates in the client router, and this
+        // path is a backend route that redirects to the billing service. That
+        // service checks the Referer, so keep `noreferrer` off this link.
+        <a href={`/${orgSlug}/api/v1/billing`}>
+          <span className={cn(itemClassName, "text-foreground/70")}>
+            Billing
+          </span>
+        </a>
+      ) : null}
     </nav>
   )
 }

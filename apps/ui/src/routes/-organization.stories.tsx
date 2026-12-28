@@ -1,9 +1,12 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { useParams } from "@tanstack/react-router"
 import { HttpResponse, http } from "msw"
+import { type ReactNode, useState } from "react"
 import { Toaster } from "sonner"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
+import { authConfigQuery } from "@/lib/useGetAuthConfig"
 import {
   orgApiKeysListEmptyHandler,
   orgApiKeysListForbiddenHandler,
@@ -17,6 +20,7 @@ import {
 } from "@/mocks/handlers"
 import { sideNavHandlers } from "@/mocks/workspace-handlers"
 import { workspaceIngestionHandlers } from "@/mocks/workspace-ingestion-handlers"
+import { activeMemberRoleHandler } from "@/mocks/workspace-sources-handlers"
 
 import { INVITATION_EMAIL_LIMIT_MESSAGE } from "../../../../shared/invitation-email-limit.js"
 import type { StoryRouteParams } from "../../.storybook/decorators/with-story-route"
@@ -313,4 +317,102 @@ export const InvitationEmailLimit = meta.story({
       expect(body.getByText(INVITATION_EMAIL_LIMIT_MESSAGE)).toBeVisible(),
     )
   },
+})
+
+const billingConfigHandler = http.get("*/.auth/api/config", () =>
+  HttpResponse.json({ providers: [], billing: true }),
+)
+
+/**
+ * Sub-menu of the organization settings page, where an admin opens the billing
+ * page: the deployment has a billing service, so the sub-menu ends with
+ * Billing.
+ */
+export const BillingForAdmin = meta.story({
+  beforeEach: ({ msw }) => {
+    msw.use(
+      ...subPageHandlers,
+      billingConfigHandler,
+      activeMemberRoleHandler("admin"),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const billing = await within(canvasElement).findByRole("link", {
+      name: "Billing",
+    })
+    await expect(billing).toHaveAttribute("href", "/acme/api/v1/billing")
+    // The billing service refuses a visit with no Referer of the app.
+    await expect(billing).not.toHaveAttribute("rel")
+    await expect(billing).not.toHaveAttribute("referrerpolicy")
+    await expect(document.querySelector('meta[name="referrer"]')).toBeNull()
+  },
+})
+
+/**
+ * A story whose config and member role are in the query cache from the first
+ * render, so the absence of the Billing link does not depend on a request.
+ */
+const withBillingState = (state: { billing: boolean; role: string }) =>
+  function BillingState(Story: () => ReactNode) {
+    const [client] = useState(() => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
+      })
+      client.setQueryData(authConfigQuery.queryKey, {
+        billing: state.billing,
+      })
+      client.setQueryData(["organization-member-role", "acme"], {
+        role: state.role,
+      })
+      return client
+    })
+    return (
+      <QueryClientProvider client={client}>
+        <Story />
+      </QueryClientProvider>
+    )
+  }
+
+async function expectNoBilling(canvasElement: HTMLElement) {
+  const nav = within(
+    await within(canvasElement).findByRole("navigation", {
+      name: "Organization settings",
+    }),
+  )
+  await expect(nav.getByRole("link", { name: "API Keys" })).toBeVisible()
+  await expect(nav.queryByRole("link", { name: "Billing" })).toBeNull()
+}
+
+/**
+ * Sub-menu of the organization settings page, for a member: the deployment has
+ * a billing service, but only an owner or an admin gets the Billing link.
+ */
+export const BillingHiddenForMember = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as ApiKeysEmpty.",
+    },
+  },
+  decorators: [withBillingState({ billing: true, role: "member" })],
+  beforeEach: ({ msw }) => {
+    msw.use(...subPageHandlers)
+  },
+  play: ({ canvasElement }) => expectNoBilling(canvasElement),
+})
+
+/**
+ * Sub-menu of the organization settings page, for an owner: the deployment has
+ * no billing service, as each self-hosted one, so there is no Billing link.
+ */
+export const BillingOff = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as ApiKeysEmpty.",
+    },
+  },
+  decorators: [withBillingState({ billing: false, role: "owner" })],
+  beforeEach: ({ msw }) => {
+    msw.use(...subPageHandlers)
+  },
+  play: ({ canvasElement }) => expectNoBilling(canvasElement),
 })
