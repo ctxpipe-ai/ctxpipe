@@ -15,6 +15,7 @@ import { billingRoutes } from "./billing.js"
 import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
+import { granolaConnectorRoutes } from "./connectors-granola.js"
 import {
   linearConnectorRoutes,
   linearOauthCallbackRoutes,
@@ -113,6 +114,10 @@ const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
 
+const granolaConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", granolaConnectorRoutes)
+
 const billingScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", billingRoutes)
@@ -150,6 +155,7 @@ function createOrgScopedV1<BasePath extends string>(
     .route("/connectors/pagerduty", pagerdutyConnectorScoped)
     .route("/connectors/buildkite", buildkiteConnectorScoped)
     .route("/connectors/plain", plainConnectorScoped)
+    .route("/connectors/granola", granolaConnectorScoped)
     .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
     .route("/connectors/slack", slackConnectorScoped)
     .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)

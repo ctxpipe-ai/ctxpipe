@@ -236,8 +236,21 @@ export async function syncConnectionSources(input: {
     rows.map((row) => [JSON.stringify(row.scope), row.scope]),
   )
   const scopes = [...scopesByKey.values()]
+  const wants =
+    (await adapter.fileFilter?.({
+      orgId: input.orgId,
+      connectionId: input.connectionId,
+      workspaces: new Map(
+        [...byWorkspace.keys()].map((workspaceId) => [
+          workspaceId,
+          rows
+            .filter((row) => row.workspaceId === workspaceId)
+            .map((row) => row.scope),
+        ]),
+      ),
+    })) ?? (() => true)
   const existing = input.readExisting
-    ? await readExistingManaged(byWorkspace, input.readExisting)
+    ? await readExistingManaged(byWorkspace, input.readExisting, wants)
     : undefined
   const fetchInput = {
     orgId: input.orgId,
@@ -247,6 +260,11 @@ export async function syncConnectionSources(input: {
     event: input.event,
     countFailures: !input.manual,
     existing: existing?.files,
+    isWanted: (path: string) =>
+      [...byWorkspace].some(
+        ([workspaceId, { prefixes }]) =>
+          underAny(path, [...prefixes]) && wants(workspaceId, path),
+      ),
   }
   const fetched = await adapter.fetch(fetchInput)
   const result: SourceFetchResult = Array.isArray(fetched)
@@ -306,7 +324,10 @@ export async function syncConnectionSources(input: {
       ]),
     ].sort()
     const fetchedFiles = all
-      .filter((file) => underAny(file.path, ownedPrefixes))
+      .filter(
+        (file) =>
+          underAny(file.path, ownedPrefixes) && wants(workspaceId, file.path),
+      )
       .map((file) => stampFile(file, stampOwnerOf(entry.owners, file.path)))
     const deletePaths = result.deletePaths?.filter(
       (path) => underAny(path, ownedPrefixes) && !underAny(path, keepPrefixes),
@@ -390,8 +411,8 @@ async function heldPrefixes(
 
 /**
  * The managed files of the Workspaces. A path has its sha only when each
- * Workspace that owns the path has the same blob there. Also the files of
- * each Workspace that need a new `sources` stamp.
+ * Workspace that owns the path, and wants its file, has the same blob there.
+ * Also the files of each Workspace that need a new `sources` stamp.
  */
 async function readExistingManaged(
   byWorkspace: ReadonlyMap<
@@ -402,6 +423,7 @@ async function readExistingManaged(
     workspaceId: string,
     owners: readonly StampOwner[],
   ) => Promise<ReadonlyArray<ExistingBlob>>,
+  wants: (workspaceId: string, path: string) => boolean,
 ): Promise<{
   files: Array<{ path: string; sha: string | null }>
   restamps: Map<string, GitFileChange[]>
@@ -409,10 +431,10 @@ async function readExistingManaged(
   const restamps = new Map<string, GitFileChange[]>()
   const shas = new Map<string, string | null>()
   const seen = new Map<string, number>()
-  const trees: string[][] = []
+  const trees: Array<{ workspaceId: string; prefixes: string[] }> = []
   for (const [workspaceId, entry] of byWorkspace) {
     const prefixes = [...entry.prefixes]
-    trees.push(prefixes)
+    trees.push({ workspaceId, prefixes })
     const restamped: GitFileChange[] = []
     for (const blob of await read(workspaceId, entry.owners)) {
       if (!underAny(blob.path, prefixes)) continue
@@ -431,7 +453,10 @@ async function readExistingManaged(
     path,
     sha:
       seen.get(path) ===
-      trees.filter((prefixes) => underAny(path, prefixes)).length
+      trees.filter(
+        ({ workspaceId, prefixes }) =>
+          underAny(path, prefixes) && wants(workspaceId, path),
+      ).length
         ? sha
         : null,
   }))

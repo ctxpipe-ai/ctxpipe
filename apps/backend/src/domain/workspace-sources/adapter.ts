@@ -2,6 +2,7 @@ import type { Env } from "../../config/env.js"
 import { buildkiteSourceAdapter } from "../../services/buildkite/workspace-source-adapter.js"
 import { confluenceSourceAdapter } from "../../services/confluence/workspace-source-adapter.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
+import { granolaSourceAdapter } from "../../services/granola/workspace-source-adapter.js"
 import { linearSourceAdapter } from "../../services/linear/source-adapter.js"
 import { notionSourceAdapter } from "../../services/notion/workspace-source-adapter.js"
 import { pagerdutySourceAdapter } from "../../services/pagerduty/workspace-source-adapter.js"
@@ -33,6 +34,8 @@ type SourceFetchInput<S> = {
    * has the same blob.
    */
   existing?: ReadonlyArray<{ path: string; sha: string | null }>
+  /** True when a Workspace of this sync gets the file at this path. */
+  isWanted: (path: string) => boolean
 }
 
 /** A provider whose sources sync files. A plain git source syncs none. */
@@ -49,6 +52,18 @@ export type SourceAdapter<
    * them when the scope goes away.
    */
   managedPaths(scope: S): string[]
+  /**
+   * Optional. Tell which Workspace gets a file that its scopes own. False, for
+   * example, for a note from before the first import of this Workspace, which
+   * another Workspace has. The sync calls this one time, before the fetch.
+   * Default: each Workspace gets each file.
+   */
+  fileFilter?(input: {
+    orgId: string
+    connectionId: string
+    /** The scopes of each Workspace in this sync, by Workspace id. */
+    workspaces: ReadonlyMap<string, readonly S[]>
+  }): Promise<(workspaceId: string, path: string) => boolean>
   /**
    * Optional. True when the files cannot be fetched again (captures): a
    * removed or narrowed scope keeps its files, and the cleanup deletes none.
@@ -144,4 +159,5 @@ export const SOURCE_ADAPTERS: Partial<Record<SourceProvider, SourceAdapter>> = {
   plain: plainSourceAdapter as SourceAdapter,
   slack: slackSourceAdapter,
   buildkite: buildkiteSourceAdapter as SourceAdapter,
+  granola: granolaSourceAdapter as SourceAdapter,
 }

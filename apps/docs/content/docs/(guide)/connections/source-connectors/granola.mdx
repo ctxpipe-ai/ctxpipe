@@ -1,0 +1,146 @@
+---
+title: Granola connector
+description: Connect Granola with a workspace API key, and sync the meeting summaries of selected folders into a Workspace. Transcripts and private notes never sync.
+---
+
+The **Granola connector** writes the meeting summaries of
+[Granola](https://www.granola.ai) into a [Workspace's](/docs/workspaces) GitHub
+repository. ctxpipe then indexes them like other knowledge files, so an agent
+can read what a team decided in a meeting. A source file in the Workspace holds
+the scope. A pull request adds it, so a person reviews the scope before content
+syncs.
+
+ctxpipe only reads from Granola. It does not change notes, folders, or settings.
+
+<Callout type="warn" title="Who can read the summaries">
+  Each member of your ctxpipe organization, and each person who can read the
+  Workspace repository, can read the summaries in the folders that you select,
+  also people with no access to these folders in Granola. Select only folders that
+  both groups may read, and keep the repository private. See
+  [who can read mirrored content](/docs/connections#who-can-read-mirrored-content).
+</Callout>
+
+## What is mirrored
+
+You select folders for each Workspace. There is no choice for all folders.
+ctxpipe copies the notes of each selected folder and of its subfolders. In
+Granola, a subfolder has the sharing settings of its parent. A subfolder that
+someone adds later syncs too.
+
+Each note is one file with:
+
+- the title, the date, and the name of the folder;
+- the AI summary;
+- the names of the people who attended;
+- the links of the note, for example to a ticket, a document, or a pull request.
+
+These items never sync:
+
+- **transcripts**: ctxpipe does not ask Granola for them;
+- **private notes**: see [Use a workspace API key](#use-a-workspace-api-key);
+- photos, and snapshots of a shared screen;
+- calendar details, and links to join a call in Zoom, Google Meet, Microsoft
+  Teams, Webex, Whereby, Jitsi Meet, Chime, and GoTo;
+- notes that have no summary yet;
+- notes in the other folders.
+
+In text, ctxpipe removes email addresses, phone numbers in common formats, and
+links that carry a credential. Other personal data in a summary can remain.
+
+The first sync copies the notes of the last 90 days. ctxpipe keeps a copy when it
+gets older, while its note stays in the folder. Each Workspace
+has its own 90 days.
+
+When a note is deleted, or leaves the selected folders, the next sync deletes its
+file. Git keeps every version of a file, so the old text stays in the history of
+the repository.
+
+### Use a workspace API key
+
+Granola has two kinds of API keys. With a **personal** key, Granola adds the
+private notes of the owner of the key to its answers, and a client cannot turn
+this off. ctxpipe drops them before it reads the rest of the note. With a
+**workspace** key, Granola never sends private notes. Use a workspace key.
+
+## Connect Granola
+
+On your own deployment, [check the operator requirements](/docs/self-hosting/granola) first.
+You need a Granola workspace on the Business or Enterprise plan, and a Granola
+workspace admin.
+
+Follow [Add a tool to a Workspace](/docs/connections#add-a-tool-to-a-workspace).
+For Granola:
+
+1. In Granola, open the space that holds your folders, and select
+   **Integrations → Granola API**. Make sure that **Allow access with a workspace
+   API key** is on.
+2. Open
+   [**Connect → Workspace API keys**](https://grano.la/app?path=%2Fsettings%2Fintegrations%2Fworkspace-api-keys),
+   and select **Create new key**. For **Spaces**, select only the spaces that hold
+   the folders for ctxpipe. Generate the key and copy it.
+3. On **Connectors**, select **Add connection**, then select **Connect** on the
+   **Granola** row. Type the name of your Granola workspace, paste the key, and
+   select **Connect Granola**. ctxpipe asks for the name because Granola does not
+   give it to an API key.
+4. In Granola, open **Connect → Webhooks**, and select **Set up a webhook**. Use
+   the URL and the events that the dialog shows. Paste its signing secret in
+   ctxpipe and select **Save signing secret**. Without the webhook, notes sync
+   once a day.
+5. In **Add to Workspaces**, select the Workspaces, then the folders.
+6. Merge the pull request that adds `sources/granola/<name>.md`.
+
+## Source file
+
+```markdown
+---
+provider: granola
+connection: con_example
+folders: [fol_4y6LduVdwSKC27, fol_a74g2hvl98iUHG]
+---
+
+Product decisions for the platform Workspace.
+```
+
+`folders` holds the ids of 1 to 20 folders. The dialog writes them for you.
+
+## Files in the repository
+
+```text
+granola/folders/<folder-id>/<date>-<title>--<note-id>.md
+```
+
+A note in two selected folders has one file in each folder. When the title of a
+note changes, its file gets a new name.
+
+One sync reads at most 1,500 new or changed notes, which takes about 5 minutes.
+The card tells you when notes wait. The next sync copies them, and **Sync now**
+starts it at once.
+
+Granola sends no event for a note that is deleted, renamed, or moved. The next
+sync finds the change: after the next event of another note, on **Sync now**, or
+once a day.
+
+## Check the setup
+
+1. The name of your Granola workspace shows on **Connectors**.
+2. After the merge, the Workspace repository has files under `granola/`.
+3. When you edit a summary in a selected folder, its file changes after about 10
+   minutes. This step tests the webhook.
+
+## Troubleshooting
+
+For problems that all tools share, see
+[Troubleshooting](/docs/connections#troubleshooting).
+
+| Problem | What to do |
+| --- | --- |
+| The setup does not accept the key | Paste the full key. It starts with `grn_`. A revoked key cannot come back: create a new one. |
+| A folder is not in the list | The key can read only the folders of its spaces. Check that the space allows Granola API access, and that the key includes the space. To change the spaces of a key, create a new key. |
+| A note is missing | Check that the note has a summary, is in a selected folder, and is not from more than 90 days before the first sync. |
+| The card says that Granola refuses the requests | Check that the Granola plan is active, that the owner of the key is not suspended, and that the IP allowlist of the Granola workspace allows ctxpipe. The last copy stays. |
+| Changes do not arrive | In Granola, open **Connect → Webhooks** and check that the webhook is on. Granola turns off a webhook that fails for four days. If the signing secret is not correct, select **Replace the signing secret** on the card and paste it again. |
+| The card shows **Needs reconnect** | Granola refused the saved key. ctxpipe keeps the files. Select **Reconnect Granola** and paste a new key of the same workspace. ctxpipe then syncs at once. |
+| A reconnect says that the key can read none of the folders | The key is from another Granola workspace, or it does not include the spaces of the selected folders. Use another key, or add a new connection. |
+
+When you remove the connector, also revoke the API key and delete the webhook in
+Granola.

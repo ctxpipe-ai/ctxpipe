@@ -43,7 +43,7 @@ const LINEAR_KINDS: Record<string, string> = {
  * `pagerduty/incidents/…`, `github/pulls/<owner>/<repo>/<file>.md`,
  * `github/issues/<owner>/<repo>/<number>.md`,
  * `buildkite/pipelines/<slug>/…`, `plain/help-centers/<id>/…`,
- * `plain/threads/labels/<id>/…`.
+ * `plain/threads/labels/<id>/…`, `granola/folders/<id>/<note>.md`.
  */
 export function mirrorUnitKind(path: string): string | null {
   const parts = path.split("/")
@@ -83,6 +83,8 @@ export function mirrorUnitKind(path: string): string | null {
         parts.length === 5
         ? "Ticket"
         : null
+    case "granola":
+      return parts[1] === "folders" && parts.length === 4 ? "Document" : null
     default:
       return null
   }

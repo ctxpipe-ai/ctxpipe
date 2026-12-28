@@ -34,6 +34,7 @@ const DISPLAY_NAME_KEYS: Record<ConnectionType, readonly string[]> = {
   pagerduty: ["accountName", "accountSubdomain"],
   buildkite: ["organizationSlug"],
   plain: ["workspaceName"],
+  granola: ["workspaceName"],
 }
 
 /** Read only the non-secret name keys of a connection config. */

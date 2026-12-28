@@ -40,12 +40,15 @@ export function staleSourcePaths(
   paths: readonly string[],
   read: SourceItemFiles,
 ): string[] {
-  const desired = new Set(read.files.map((file) => file.path))
+  const preserve = read.preserve ?? []
+  const stays = new Set([...read.files.map((file) => file.path), ...preserve])
+  // An item can preserve each of its files, so only a prefix needs a search.
+  const prefixes = preserve.filter((path) => /(?:\/|--)$/.test(path))
   return paths.filter(
     (path) =>
-      !desired.has(path) &&
-      !read.preserve?.some((preserve) =>
-        connectorPathMatchesPreservation(path, preserve),
+      !stays.has(path) &&
+      !prefixes.some((prefix) =>
+        connectorPathMatchesPreservation(path, prefix),
       ),
   )
 }

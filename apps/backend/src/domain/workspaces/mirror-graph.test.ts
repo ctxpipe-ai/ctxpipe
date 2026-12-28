@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { buildkitePipelineFiles } from "../../services/buildkite/converter.js"
 import { toConfluenceMarkdownFile } from "../../services/confluence/converter.js"
+import { granolaNoteFile } from "../../services/granola/converter.js"
 import {
   type LinearIssueForMirror,
   renderLinearEntity,
@@ -520,5 +521,49 @@ describe("Plain mirror units", () => {
     const { unit } = hydrate([article, thread])
     expect(unit(article.path).kind).toBe("Article")
     expect(unit(thread.path).kind).toBe("Ticket")
+  })
+})
+
+describe("Granola mirror units", () => {
+  const note = granolaNoteFile(
+    { id: "fol_AAAAAAAAAAAAAA", name: "Product decisions" },
+    {
+      id: "not_00000000000001",
+      title: "Checkout retry review",
+      createdAt: "2026-10-20T15:30:00.000Z",
+      updatedAt: "2026-10-20T16:45:00.000Z",
+      url: "https://notes.granola.ai/d/f3e45e0f",
+      attendees: ["Oat Benson"],
+      folderIds: [],
+      summary:
+        "### Decisions\n\n- Retry three times: [the change](https://github.com/acme/checkout-api/pull/12?tab=files)\n- Tracked in ENG-1",
+      links: [
+        {
+          url: "https://www.notion.so/acme/Retry-plan-1f2e3d4c5b6a49788695a4b3c2d1e0f9",
+          label: "Retry plan",
+        },
+        {
+          url: "https://acme.atlassian.net/wiki/spaces/ENG/pages/102/Payments+design",
+          label: "Payments design",
+        },
+      ],
+    },
+  )
+  const pull = {
+    path: "github/pulls/acme/checkout-api/12.md",
+    content:
+      "---\nurl: https://github.com/acme/checkout-api/pull/12\n---\n\n# Retry\n",
+  }
+  const page = {
+    path: "notion/pages/retry-plan--1f2e3d4c/index.md",
+    content:
+      "---\nnotion_id: 1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9\n---\n\n# Retry plan\n",
+  }
+
+  it("links a note to the ticket, the documents, and the pull request that it names", () => {
+    const { fixture, unit, edges } = hydrate([note, pull, page])
+    expect(unit(note.path).kind).toBe("Document")
+    for (const target of [pull, page, fixture.eng1, fixture.design])
+      expect(edges).toContainEqual({ from: note.path, to: target.path })
   })
 })

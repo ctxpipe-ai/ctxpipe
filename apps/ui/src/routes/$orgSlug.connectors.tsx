@@ -18,6 +18,8 @@ import {
   ConnectorSetupDialog,
   ConnectorsEmptyState,
   GithubConnectionCard,
+  GranolaConnectionCard,
+  GranolaSetupDialog,
   LinearConnectionCard,
   LinearSetupWizard,
   NotionConnectionCard,
@@ -122,7 +124,7 @@ function ConnectorsPageGate() {
  */
 type PageSetup = SetupRequest & {
   isOpen: boolean
-  /** Buildkite: replace the webhook. */
+  /** Buildkite and Granola: replace the webhook secret. */
   replaceWebhook?: boolean
   /** Plain: save a new key for a revoked connection. */
   reconnect?: boolean
@@ -198,6 +200,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const notion = setupOf("notion")
   const pagerduty = setupOf("pagerduty")
   const buildkite = setupOf("buildkite")
+  const granola = setupOf("granola")
   const plain = setupOf("plain")
 
   // The catalog Fix marks a card for a moment.
@@ -374,6 +377,23 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                   onOpenSetup={(options) =>
                     openSetup({
                       type: "buildkite",
+                      connectionId: row.id,
+                      replaceWebhook: Boolean(options?.replaceWebhook),
+                    })
+                  }
+                />
+              )
+            }
+            if (row.type === "granola") {
+              return (
+                <GranolaConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connectionId={row.id}
+                  marked={marked}
+                  onOpenSetup={(options) =>
+                    openSetup({
+                      type: "granola",
                       connectionId: row.id,
                       replaceWebhook: Boolean(options?.replaceWebhook),
                     })
@@ -573,6 +593,18 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         connectionId={buildkite?.connectionId}
         replaceWebhook={Boolean(buildkite?.replaceWebhook)}
         isOpen={buildkite?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+
+      <GranolaSetupDialog
+        key={granola?.connectionId ?? "granola-setup"}
+        orgSlug={orgSlug}
+        connectionId={granola?.connectionId}
+        replaceWebhook={Boolean(granola?.replaceWebhook)}
+        isOpen={granola?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()
