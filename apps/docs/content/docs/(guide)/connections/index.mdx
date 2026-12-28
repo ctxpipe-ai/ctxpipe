@@ -87,8 +87,9 @@ Before you start, make sure that:
     ### Merge the pull requests
 
     ctxpipe opens one pull request for each Workspace. Each pull request adds the
-    source file. Review the scope and who can read the repository, then merge.
-    The source does not sync before the merge.
+    source file. Review the scope and
+    [who can read the mirrored content](#who-can-read-mirrored-content), then
+    merge. The source does not sync before the merge.
   </Step>
 
   <Step>
@@ -137,9 +138,16 @@ without that review.
   that has the channel. The mention in the thread is the approval, and git
   history records it.
 
-Each person who can read the Workspace repository can read its mirrored
-content. Use separate Workspaces when different sources need different
-audiences.
+## Who can read mirrored content
+
+Two groups can read the mirrored content of a Workspace:
+
+- **In ctxpipe:** each member of the organization, because each member can open
+  each Workspace. A separate Workspace does not limit this. The
+  [organization](/docs/managing-organization) is the access boundary.
+- **In git:** each person who can read the Workspace repository.
+
+Add only sources that both groups may read.
 
 ## Scope limits
 

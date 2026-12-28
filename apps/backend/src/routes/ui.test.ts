@@ -3,10 +3,14 @@ import { createServer } from "node:http"
 import { context, propagation, trace } from "@opentelemetry/api"
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { initLogger } from "evlog"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { HttpResponse, http, ws } from "msw"
+import { setupServer } from "msw/node"
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
+import { parseEnv } from "../config/env.js"
 import { createLogger, withLogger } from "../observability/logger.js"
 import {
+  handleWebSocketProxy,
   isViteHmrWebSocketRequest,
   proxyUiRequest,
   UI_PROXY_TIMEOUT_MS,
@@ -61,6 +65,75 @@ describe("UI websocket proxy helpers", () => {
 
     expect(isViteHmrWebSocketRequest(request, "production")).toBe(false)
   })
+})
+
+describe("UI proxy upstream origin", () => {
+  // Answers for every host, so a request that leaves the UI origin is
+  // recorded and never reaches the network.
+  const reached: string[] = []
+  const server = setupServer(
+    http.all("*", ({ request }) => {
+      reached.push(request.url)
+      return new HttpResponse("ok")
+    }),
+    ws.link("*").addEventListener("connection", ({ client }) => {
+      reached.push(client.url.href)
+    }),
+  )
+  beforeAll(() => server.listen())
+  afterEach(() => {
+    reached.length = 0
+  })
+  afterAll(() => server.close())
+
+  const paths = [
+    ["//attacker.example/x?q=1", "//attacker.example/x?q=1"],
+    ["//127.0.0.1:3001/x", "//127.0.0.1:3001/x"],
+    ["/\\attacker.example/x", "//attacker.example/x"],
+    ["/%2F%2Fhost/x", "/%2F%2Fhost/x"],
+    ["/acme?q=1", "/acme?q=1"],
+  ]
+
+  it.each(paths)("sends HTTP %s to the UI origin", async (path, upstream) => {
+    const response = await proxyUiRequest(
+      new Request(`http://localhost:3000${path}`),
+      "http://ui.test:3002",
+      1_000,
+      { publicOrigin: "http://localhost:3000" },
+    )
+    expect(response.status).toBe(200)
+    expect(reached).toEqual([`http://ui.test:3002${upstream}`])
+  })
+
+  it.each(paths)(
+    "opens WebSocket %s on the UI origin",
+    async (path, upstream) => {
+      let socket: WebSocket | undefined
+      handleWebSocketProxy(
+        new Request(`http://localhost:3000${path}`, {
+          headers: {
+            connection: "Upgrade",
+            upgrade: "websocket",
+            "sec-websocket-protocol": "vite-hmr",
+          },
+        }),
+        {
+          upgrade: (_request, { data }) => {
+            socket = data.upstream
+            return true
+          },
+        },
+        parseEnv({
+          NODE_ENV: "development",
+          AUTH_SECRET: "test-only-auth-secret-with-at-least-32-characters",
+          DATABASE_URL: "postgresql://ctxpipe:ctxpipe@127.0.0.1:5433/ctxpipe",
+          UI_PROXY_URL: "http://ui.test:3002",
+        }),
+      )
+      await expect.poll(() => reached).toEqual([`ws://ui.test:3002${upstream}`])
+      socket?.close()
+    },
+  )
 })
 
 describe("UI HTTP proxy budget", () => {
