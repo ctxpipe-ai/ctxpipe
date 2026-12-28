@@ -15,6 +15,7 @@ import {
   parseLinearEntityUrl,
   parseLinearIssueUrl,
   parseSlackPermalink,
+  sentryIssueUrlDedupKey,
   threadDedupKey,
   withoutUrls,
 } from "../domain/codeIngestion/referenceResolver.js"
@@ -24,6 +25,7 @@ import {
   githubBlobOf,
   mirrorUnitKeys,
   parseNotionPageUrl,
+  withoutOwnSentryId,
 } from "../domain/workspaces/mirror-units.js"
 import {
   changeTargetOf,
@@ -94,6 +96,8 @@ export function referenceKeysOfUrl(url: string): string[] {
   if (notion) keys.push(notion)
   const github = githubIssueOrPullDedupKey(url)
   if (github) keys.push(github)
+  const sentryIssue = sentryIssueUrlDedupKey(url)
+  if (sentryIssue) keys.push(sentryIssue)
   return keys
 }
 
@@ -377,7 +381,7 @@ function* linearReferencesOf(text: string): Generator<TextReference> {
 export function textReferences(prose: string, path: string): TextReference[] {
   return [
     ...githubReferencesOf(prose, githubRepositoryOfPath(path)),
-    ...linearReferencesOf(prose),
+    ...linearReferencesOf(withoutOwnSentryId(path, prose)),
   ].sort((a, b) => a.index - b.index)
 }
 
@@ -403,6 +407,9 @@ export function textsOfKey(key: string, path: string): string[] {
   // A permalink of a reply names the time of its thread in `thread_ts`.
   const thread = /^thr:slack:[^:]+:(\d+)\.(\d+)$/.exec(key)
   if (thread) return [`p${thread[1]}${thread[2]}`, `${thread[1]}.${thread[2]}`]
+  // Each Sentry URL of an issue holds this, before an event or a query.
+  const sentryIssue = /^iss:sentry:[^/]+\/(.+)$/.exec(key)?.[1]
+  if (sentryIssue) return [`issues/${sentryIssue}`]
   const id = key.slice(key.lastIndexOf(":") + 1).replace(/@.*$/, "")
   const uuid = /^notion:(.{8})(.{4})(.{4})(.{4})(.{12})$/.exec(key)
   return uuid ? [id, uuid.slice(1).join("-")] : [id]
@@ -652,7 +659,8 @@ export function fileReferences(input: {
     if (!URL.canParse(url)) continue
     for (const key of referenceKeysOfUrl(url)) linkTo(key, url)
   }
-  // An identifier in a URL or in a Linear link is part of that link. The
+  // An identifier in a URL, or in a Linear or Sentry link, is part of that
+  // link (the short id of a Sentry issue looks like a Linear one). The
   // longest URL goes first, so that no URL leaves the tail of a longer one
   // (`#41` of `…/docs#41` after `…/docs`).
   const text = [...urls]
@@ -660,13 +668,15 @@ export function fileReferences(input: {
     .reduce(
       (body, url) => body.replaceAll(url, " "),
       input.body.replace(
-        /\[[^\]]*\]\((https?:\/\/linear\.app\/[^)\s]*)\)/gi,
+        /\[[^\]]*\]\((https?:\/\/(?:linear\.app|(?:[a-z0-9-]+\.)?sentry\.io)\/[^)\s]*)\)/gi,
         " ",
       ),
     )
   // An identifier that names no file (for example `SHA-256`) is a `missing`
   // target when it is read, and it stores no placeholder row.
-  for (const { text: identifier, key } of linearReferencesOf(text))
+  for (const { text: identifier, key } of linearReferencesOf(
+    withoutOwnSentryId(path, text),
+  ))
     linkTo(key, identifier)
   // The repository of a GitHub mirror file names the repository of a bare
   // `#N` (CTX-1900).

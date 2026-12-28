@@ -623,6 +623,8 @@ describe("knowledgeRows", () => {
     ["linear/issues/ENG-1.md", "Issue.\n", "issue"],
     ["plain/threads/t1.md", "Thread.\n", "issue"],
     ["pagerduty/incidents/p1.md", "Incident.\n", "issue"],
+    ["sentry/projects/shop/issues/SHOP-1.md", "Error.\n", "issue"],
+    ["sentry/projects/shop/project.md", "Project.\n", "other"],
     ["slack/channels/general/2026-11-19.md", "Hello.\n", "chat"],
     ["buildkite/builds/b1.md", "Build.\n", "other"],
     ["github/discussions/acme/app/1.md", "Body.\n", "other"],

@@ -334,7 +334,7 @@ function sourceTypeOf(file: {
   kind?: string | null
   merged?: boolean
 }): (typeof SOURCE_TYPES)[number] {
-  const [, folder] = file.path.split("/")
+  const [, folder, , subfolder] = file.path.split("/")
   switch (connectorMirrorRoot(file.path)) {
     case null: {
       const name = file.path.slice(file.path.lastIndexOf("/") + 1)
@@ -352,6 +352,8 @@ function sourceTypeOf(file: {
     case "plain":
     case "pagerduty":
       return "issue"
+    case "sentry":
+      return subfolder === "issues" ? "issue" : "other"
     case "slack":
       return "chat"
     default:

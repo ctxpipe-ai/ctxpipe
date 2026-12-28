@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { stringify } from "yaml"
 
+import { sentryIssueDedupKey } from "../domain/codeIngestion/referenceResolver.js"
+import { withoutOwnSentryId } from "../domain/workspaces/mirror-units.js"
+import { sentryProjectFiles } from "../services/sentry/converter.js"
 import { shopIssue as issue, SHOP_SOURCE_PATH } from "../test/github-issue.js"
 import { parseKnowledgeFile, workspaceBlobPath } from "./parse-file.js"
+import { textsOfKey } from "./reference-keys.js"
 
 const SHOP = "https://github.com/acme/shop"
 
@@ -442,5 +446,105 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
         "# Thread\n\nSee [zulip/zulip#24044](https://chat.example.com/a).\n",
       ),
     ).toEqual([])
+  })
+})
+
+describe("Sentry issue files (CTX-2291)", () => {
+  const input: Parameters<typeof sentryProjectFiles>[0] = {
+    organizationSlug: "acme",
+    project: {
+      id: "1",
+      slug: "web-app",
+      name: "Web App",
+      platform: null,
+      teams: [],
+    },
+    issues: [
+      {
+        id: "4501",
+        shortId: "WEB-APP-12",
+        title: "TypeError: cart is undefined, see ENG-7 and APP-123",
+        culprit: null,
+        url: "https://acme.sentry.io/issues/4501/",
+        level: "error",
+        status: "resolved",
+        substatus: null,
+        firstSeen: null,
+        lastSeen: null,
+        count: 1,
+        file: null,
+        function: null,
+        assignee: null,
+        fix: {
+          release: null,
+          nextRelease: false,
+          commit: {
+            sha: "abc1234def5678",
+            repositoryUrl: "https://github.com/acme/shop",
+            pullRequest: {
+              number: "17",
+              title: null,
+              url: "https://github.com/acme/shop/pull/17",
+            },
+          },
+        },
+        tickets: [],
+      },
+    ],
+  }
+  const [, file] = sentryProjectFiles(input)
+
+  it("states the keys of its number and its short id, and links its pull request", () => {
+    if (!file) throw new Error("no Sentry file")
+    const { keys, links } = referencesOf(file.path, file.content)
+    expect(keys).toEqual(["iss:sentry:acme/4501", "iss:sentry:acme/WEB-APP-12"])
+    const linked = links.map((link) => link.key)
+    expect(linked).toContain("ghn:acme/shop#17")
+    // `APP-12` in the short id is no Linear issue. `ENG-7` and `APP-123` in
+    // the title are.
+    expect(linked.filter((key) => key.startsWith("iss:linear:"))).toEqual([
+      expect.stringContaining("ENG-7"),
+      expect.stringContaining("APP-123"),
+    ])
+  })
+
+  it("states the key of its number when Sentry gives no URL", () => {
+    const [, noUrl] = sentryProjectFiles({
+      ...input,
+      issues: input.issues.map((issue) => ({ ...issue, url: null })),
+    })
+    if (!noUrl) throw new Error("no Sentry file")
+    expect(referencesOf(noUrl.path, noUrl.content).keys.toSorted()).toEqual([
+      "iss:sentry:acme/4501",
+      "iss:sentry:acme/WEB-APP-12",
+    ])
+  })
+
+  it.each(["4501", "WEB-APP-12"])(
+    "gives a text that a link to the issue %s holds",
+    (id) => {
+      const url = `https://acme.sentry.io/issues/${id}/events/1/`
+      const [text] = textsOfKey(sentryIssueDedupKey("acme", id), "a.md")
+      expect(url).toContain(text)
+    },
+  )
+
+  it("reads the label of a Sentry link as a part of the link", () => {
+    const { links } = referencesOf(
+      "github/pulls/acme/shop/18.md",
+      "Fixes [SHOP-12](https://acme.sentry.io/issues/4501/) and ENG-7.\n",
+    )
+    const linked = links.map((link) => link.key)
+    expect(linked).toContain("iss:sentry:acme/4501")
+    expect(linked.filter((key) => key.startsWith("iss:linear:"))).toEqual([
+      expect.stringContaining("ENG-7"),
+    ])
+  })
+
+  it("keeps a longer Linear identifier that starts with the short id", () => {
+    const path = "sentry/projects/shop/issues/SHOP-12.md"
+    expect(withoutOwnSentryId(path, "SHOP-12: see SHOP-123")).toBe(
+      "       : see SHOP-123",
+    )
   })
 })

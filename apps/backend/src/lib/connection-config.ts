@@ -862,3 +862,33 @@ export const plainConnectionConfigStoredSchema = z.object({
 export type PlainConnectionConfigStored = z.infer<
   typeof plainConnectionConfigStoredSchema
 >
+
+/**
+ * The hosts that the Sentry connector calls (ADR-084). `sentry.io` checks the
+ * token and gives the region of an organization. The reads go to the host of
+ * the region. No user types a host.
+ */
+export const sentryApiHostSchema = z.enum([
+  "sentry.io",
+  "us.sentry.io",
+  "de.sentry.io",
+])
+export type SentryApiHost = z.infer<typeof sentryApiHostSchema>
+
+/**
+ * Stored in `connections.config` for `type === "sentry"` (ADR-084). The token
+ * and the client secret of the internal integration are encrypted. The client
+ * secret is the key of the webhook signature.
+ */
+export const sentryConnectionConfigStoredSchema = z.object({
+  organizationSlug: z.string().min(1),
+  apiHost: sentryApiHostSchema,
+  apiTokenEnc: z.string().min(1),
+  clientSecretEnc: z.string().min(1),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+})
+
+export type SentryConnectionConfigStored = z.infer<
+  typeof sentryConnectionConfigStoredSchema
+>

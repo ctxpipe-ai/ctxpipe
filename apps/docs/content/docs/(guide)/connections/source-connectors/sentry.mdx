@@ -1,0 +1,184 @@
+---
+title: Sentry connector
+description: Connect a Sentry organization with an internal integration, and sync the error issues of selected projects into a Workspace.
+---
+
+The **Sentry connector** writes the error issues of selected projects into a
+[Workspace's](/docs/workspaces) GitHub repository. An agent then knows which
+code fails in production, who the issue is assigned to, and which release,
+commit, pull request, or ticket is linked to it.
+
+ctxpipe only reads from Sentry. It does not resolve, assign, or change issues.
+
+## What is mirrored
+
+For each project, ctxpipe writes:
+
+- `project.md`: the name, platform, teams, and link.
+- One file for each error issue with an event in the last 90 days, at most the
+  500 issues with the newest events.
+
+An issue file has:
+
+- the title, level, status, and link
+- the file, the function, and the culprit that Sentry shows for the error
+- the user or team that the issue is assigned to
+- the date and time of the first event, and the date of the last event
+- the number of events as a range: fewer than 10, 10+, 100+, or 1,000+
+- for a resolved issue, the release, or the commit and its pull request
+- the linked tickets, for example a Linear or Jira issue
+
+ctxpipe leaves out:
+
+- events, stack traces, request bodies, headers, breadcrumbs, tags, and replays
+- data about your end users
+- logs, traces, and performance issues
+- the first and last release, the environments, the comments, and the Seer root
+  cause of an issue. Sentry does not give them in its list of issues.
+
+<Callout type="warn" title="An error title can hold personal data">
+  Your code writes the title of an error, and it can hold data of an end user.
+  ctxpipe removes email addresses, phone numbers, and credentials that have a
+  name, for example `password: …`, from the text that it writes. Other personal
+  data, for example a name, and a credential with no name can remain. Git
+  keeps every version of a file, so keep the repository private. Each member of
+  your ctxpipe organization, and each person who can read the Workspace
+  repository, can read the mirrored files: see
+  [who can read mirrored content](/docs/connections#who-can-read-mirrored-content).
+</Callout>
+
+## Connect Sentry
+
+On your own deployment, [check the operator requirements](/docs/self-hosting/sentry)
+first. The shared steps are in [Connections](/docs/connections). These steps are
+only for Sentry.
+
+You need a Sentry **Manager** or **Owner**: only these roles can see the token
+and the client secret of an integration.
+
+<Steps>
+  <Step>
+    ### Create an internal integration
+
+    1. In Sentry, open **Organization Settings → Integrations →
+       [Custom Integrations](https://sentry.io/orgredirect/organizations/:orgslug/settings/developer-settings/)**,
+       and create an internal integration. Leave the webhook fields empty for
+       now.
+    2. In **Permissions**, set **Project**, **Issue & Event**, and
+       **Organization** to **Read**. Leave all others at **No Access**. ctxpipe
+       refuses a token with more permissions.
+    3. Save the integration. Copy the token and the **Client Secret**. Sentry
+       shows them for a short time only.
+  </Step>
+
+  <Step>
+    ### Paste the credentials
+
+    In ctxpipe, type the organization slug (`acme` in `acme.sentry.io`). Paste
+    the token and the client secret. ctxpipe checks the token with Sentry, and
+    keeps both values encrypted.
+  </Step>
+
+  <Step>
+    ### Add the webhook
+
+    1. In Sentry, open the integration again. Paste the URL that ctxpipe shows
+       into **Webhook URL**.
+    2. In **Webhooks**, select **Issues** only. Then save the integration.
+
+    Without the webhook, issues sync once a day and on **Sync now**. To see
+    these steps again, expand the connector card and choose **Show the webhook
+    steps**.
+  </Step>
+</Steps>
+
+ctxpipe works with Sentry organizations on `sentry.io`, in the United States and
+in the European Union. It does not work with a self-hosted Sentry.
+
+## Replace the token
+
+When Sentry does not accept the token any more, the card shows **Needs
+reconnect**, and the files stay. Create a new token in the internal integration,
+choose **Reconnect Sentry**, and paste it. Leave the client secret empty to keep
+the saved one. ctxpipe then syncs at once.
+
+## Source file
+
+The scope is in `sources/sentry/<name>.md` in each Workspace. One source holds at
+most 50 projects.
+
+```markdown
+---
+provider: sentry
+connection: con_example
+projects: [web-app, checkout-api]
+---
+```
+
+## Files in the repository
+
+```text
+sentry/projects/<project-slug>/project.md
+sentry/projects/<project-slug>/issues/<SHORT-ID>.md
+```
+
+Do not edit these files. ctxpipe writes them again on each sync. When an issue is
+outside the limits, or someone deletes it in Sentry, ctxpipe deletes its file in
+the same commit.
+
+A new event does not change a file, except when the date of the last event or the
+range of the event count changes.
+
+## Check the setup
+
+1. Merge the pull request that adds `sources/sentry/<name>.md`. Confirm that the
+   Workspace repository has files under `sentry/projects/`.
+2. Resolve an issue of a selected project in Sentry. Confirm that its file shows
+   the new status after the 10-minute window.
+
+Step 1 tests the token and the first sync. Step 2 tests the webhook.
+
+## Troubleshooting
+
+<details>
+<summary>
+
+### Sentry refuses the token
+
+</summary>
+
+The setup shows the reason. When it names permissions, change them in the
+integration, then try again. If the setup still names them, create a new token
+and paste it.
+
+</details>
+
+<details>
+<summary>
+
+### A changed issue does not arrive
+
+</summary>
+
+A change arrives at the end of a 10-minute window. When it does not arrive, make
+sure that the integration has the webhook URL and that **Issues** is selected.
+If the client secret in ctxpipe is not the one of the integration, ctxpipe answers
+`401`. Rotate the client secret in Sentry, choose **Replace the credentials** on
+the connector card, and paste a token and the new client secret.
+
+</details>
+
+<details>
+<summary>
+
+### A source shows “Out of access”
+
+</summary>
+
+A selected project was deleted, or it has a new slug, or the integration cannot
+read it. ctxpipe tries the project in three sync cycles and keeps its files. Then
+it marks the source. Remove the project from the source, or select it again.
+
+</details>
+
+For other problems, see [Troubleshooting](/docs/connections#troubleshooting).

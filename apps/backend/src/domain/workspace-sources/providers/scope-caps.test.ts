@@ -17,6 +17,7 @@ import {
 } from "./notion.js"
 import { PAGERDUTY_SOURCE_MAX_SERVICES } from "./pagerduty.js"
 import { PLAIN_SOURCE_MAX_ITEMS } from "./plain.js"
+import { SENTRY_SOURCE_MAX_PROJECTS } from "./sentry.js"
 import { SLACK_SOURCE_MAX_CHANNELS } from "./slack.js"
 
 const ids = (count: number, make: (i: number) => string) =>
@@ -41,6 +42,12 @@ const lists = [
     max: BUILDKITE_SOURCE_MAX_PIPELINES,
     scope: (n: number) => ({ pipelines: ids(n, (i) => `pipeline-${i}`) }),
     message: `pipelines: Select at most ${BUILDKITE_SOURCE_MAX_PIPELINES} Buildkite pipelines`,
+  },
+  {
+    provider: "sentry",
+    max: SENTRY_SOURCE_MAX_PROJECTS,
+    scope: (n: number) => ({ projects: ids(n, (i) => `project-${i}`) }),
+    message: `projects: Select at most ${SENTRY_SOURCE_MAX_PROJECTS} Sentry projects`,
   },
   {
     provider: "plain",

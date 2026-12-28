@@ -34,6 +34,35 @@ export function githubIssueOrPullDedupKey(rawUrl: string): string | null {
   return `ghn:${owner.toLowerCase()}/${repo.toLowerCase()}#${Number(number)}`
 }
 
+/**
+ * `iss:sentry:<organization>/<id>` for a Sentry issue. A Sentry URL names an
+ * issue by its number or by its short id (`WEB-APP-1A`), so an issue has one
+ * key for each. Slugs and short ids are case-insensitive.
+ */
+export function sentryIssueDedupKey(organization: string, id: string): string {
+  return `iss:sentry:${organization.toLowerCase()}/${id.toUpperCase()}`
+}
+
+/**
+ * The key of the issue that `https://<organization>.sentry.io/issues/<id>/` or
+ * `https://sentry.io/organizations/<organization>/issues/<id>/` names. A
+ * longer path (an event of the issue) names the same issue.
+ */
+export function sentryIssueUrlDedupKey(rawUrl: string): string | null {
+  if (!URL.canParse(rawUrl.trim())) return null
+  const url = new URL(rawUrl.trim())
+  const parts = url.pathname.split("/").filter(Boolean)
+  const host = url.hostname.toLowerCase()
+  const organization = /^([a-z0-9-]+)\.sentry\.io$/.exec(host)?.[1]
+  const [org, kind, id] =
+    parts[0] === "organizations" && (host === "sentry.io" || organization)
+      ? parts.slice(1)
+      : [organization, ...parts]
+  return org && kind === "issues" && id && /^[A-Za-z0-9_-]+$/.test(id)
+    ? sentryIssueDedupKey(org, id)
+    : null
+}
+
 /** `prq:${sourceRepositoryId}:${number}`; falls back to the GitHub name when unresolved. */
 export function pullRequestDedupKey(input: {
   sourceRepositoryId?: string | null

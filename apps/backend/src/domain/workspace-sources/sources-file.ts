@@ -12,6 +12,7 @@ import { notionSourceScope } from "./providers/notion.js"
 import { pagerdutySourceScope } from "./providers/pagerduty.js"
 import { plainSourceScope } from "./providers/plain.js"
 import type { SourceScopeDefinition } from "./providers/scope.js"
+import { sentrySourceScope } from "./providers/sentry.js"
 import { slackSourceScope } from "./providers/slack.js"
 
 /**
@@ -36,6 +37,7 @@ const PROVIDER_SCOPES = {
   pagerduty: pagerdutySourceScope,
   buildkite: buildkiteSourceScope,
   plain: plainSourceScope,
+  sentry: sentrySourceScope,
   git: gitSourceScope,
 }
 

@@ -13,6 +13,7 @@ import { ConfluenceMark } from "../components/ConfluenceMark"
 import { LinearMark } from "../components/LinearMark"
 import { PagerdutyMark } from "../components/PagerdutyMark"
 import { PlainMark } from "../components/PlainMark"
+import { SentryMark } from "../components/SentryMark"
 import { ZendeskMark } from "../components/ZendeskMark"
 import { registerAtlassianInstallIntent } from "../queries/atlassian-connector"
 import {
@@ -217,6 +218,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
     group: "support",
     Mark: ZendeskMark,
     availability: "coming_soon",
+  },
+  {
+    id: "sentry",
+    name: "Sentry",
+    description: "Sync the error issues of selected projects.",
+    group: "operations",
+    Mark: SentryMark,
+    availability: "available",
+    start: openSetup,
   },
   {
     id: "pagerduty",

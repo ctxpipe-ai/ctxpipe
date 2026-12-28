@@ -66,7 +66,7 @@ The Compose deploy profile binds `ui` (`3002`) and `codesearch` (`3001`) to
 
 The backend refuses a webhook body above its limit with `413`. The limits are
 25 MiB for GitHub, 5 MiB for Linear, Buildkite, and Plain, and 1 MiB for Slack,
-Notion, PagerDuty, and Atlassian. If your proxy has a lower body limit, set it
+Notion, PagerDuty, Sentry, and Atlassian. If your proxy has a lower body limit, set it
 to at least 25 MiB for `/api/v1/webhook/github`. Set it to 5 MiB for
 `/api/v1/webhook/linear`, `/api/v1/webhook/buildkite/*`, and
 `/api/v1/webhook/plain/*`.
@@ -93,6 +93,7 @@ Register callback and webhook URLs against your public origin.
 | PagerDuty webhook | `{AUTH_BASE_URL}/api/v1/webhook/pagerduty` |
 | Buildkite webhook | `{AUTH_BASE_URL}/api/v1/webhook/buildkite/<connectionId>` |
 | Plain webhook (ctxpipe creates the target) | `{AUTH_BASE_URL}/api/v1/webhook/plain/<connectionId>` |
+| Sentry webhook | `{AUTH_BASE_URL}/api/v1/webhook/sentry/<connectionId>` |
 | MCP | `{AUTH_BASE_URL}/mcp` |
 | App auth | `/.auth/*` routes under `AUTH_BASE_URL` |
 
@@ -199,6 +200,8 @@ Before inviting users:
 - If you use Buildkite, confirm that the backend and worker can reach
   `api.buildkite.com`. Confirm that the backend can reach
   `graphql.buildkite.com`, which the connect check uses.
+- If you use Sentry, confirm that the backend and the worker can reach
+  `sentry.io`, `us.sentry.io`, and `de.sentry.io`.
 - Confirm that the backend and the worker can reach `identity.pagerduty.com` and
   `api.pagerduty.com` or `api.eu.pagerduty.com`.
 - If you use Plain, confirm that the backend and the worker can reach
@@ -221,4 +224,5 @@ Before inviting users:
   <Card title="Notion" href="/docs/self-hosting/notion" description="Notion OAuth, webhook signing, and end-to-end verification." />
   <Card title="PagerDuty" href="/docs/self-hosting/pagerduty" description="PagerDuty OAuth, automatic webhooks, and end-to-end verification." />
   <Card title="Buildkite" href="/docs/self-hosting/buildkite" description="API access token, the webhook of each connection, and end-to-end verification." />
+  <Card title="Sentry" href="/docs/self-hosting/sentry" description="Internal integration, the webhook of each connection, and end-to-end verification." />
 </Cards>
