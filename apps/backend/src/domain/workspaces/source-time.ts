@@ -38,7 +38,7 @@ export type DocumentTimes<T = string> = {
  *   the RFC, the PEP or the ADR.
  *
  * `updatedAt`, of a connector mirror file only: its `updatedAt` (GitHub,
- * Linear, Plain, PagerDuty, Confluence), `lastEditedTime` (Notion) or `finishedAt`
+ * Linear, Plain, PagerDuty, Confluence, Claude), `lastEditedTime` (Notion) or `finishedAt`
  * (Buildkite), or the `latest` ts of a Slack thread (its last reply). The
  * source of an authored file is the Workspace Git, so the last commit gives
  * its time (`withGitTimes`).

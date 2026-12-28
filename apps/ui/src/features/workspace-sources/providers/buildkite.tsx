@@ -6,11 +6,7 @@ import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { BuildkiteMark } from "@/features/connectors/components/BuildkiteMark"
 import {
@@ -24,6 +20,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopePickerList, ScopePickerSkeleton } from "./ScopePickerList"
 
 /**
  * Select the Buildkite pipelines of a source. ctxpipe syncs each pipeline with
@@ -79,20 +76,9 @@ export function BuildkiteScopeEditor(props: SourceScopeEditorProps) {
         value={filter}
         onChange={setFilter}
       />
-      <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
+      <ScopePickerList>
         {loading ? (
-          <div className="flex flex-col gap-2" aria-busy>
-            <span className="sr-only">Loading Buildkite pipelines</span>
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex h-5 items-center gap-2">
-                <Skeleton className="size-4.5 shrink-0" />
-                <SkeletonText
-                  className="min-w-0 flex-1 text-sm"
-                  boneClassName="h-3.5 w-48"
-                />
-              </div>
-            ))}
-          </div>
+          <ScopePickerSkeleton label="Loading Buildkite pipelines" />
         ) : pipelinesQuery.isError ? (
           <InlineAlert variant="error">
             {pipelinesQuery.error instanceof Error
@@ -123,7 +109,7 @@ export function BuildkiteScopeEditor(props: SourceScopeEditorProps) {
             ))}
           </CheckboxGroup>
         )}
-      </div>
+      </ScopePickerList>
       {pipelinesQuery.data?.truncated ? (
         <p className="type-body text-muted-foreground">
           The organization has more pipelines than this list shows.

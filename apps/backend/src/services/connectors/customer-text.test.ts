@@ -11,6 +11,7 @@ import {
   customerText,
   isUnsafeMarkdown,
   safeHref,
+  withSafeLinks,
 } from "./customer-text.js"
 
 const body = (text: string) => customerText(text, { maxChars: 20_000 }).text
@@ -1882,4 +1883,40 @@ describe("time", () => {
       expect(out.replace(/\\[!-/:-@[-`{-~]/g, "")).not.toMatch(/[!-/:-@[-`{-~]/)
     }
   }, 120_000)
+})
+
+describe("safe links of converted Markdown", () => {
+  const safe = (markdown: string) => withSafeLinks(markdown)
+
+  it("keeps an https link, and makes each other link its text", () => {
+    expect(
+      safe(
+        "[a *b*](https://example.com/x?q=1 'title') [c](/d) [e](http://example.com) [f](javascript:x) [](https://example.com) <https://example.com/y>",
+      ),
+    ).toBe(
+      "[a *b*](https://example.com/x) c e f  [https://example.com/y](https://example.com/y)",
+    )
+  })
+
+  it("replaces an image with its text, also in a link", () => {
+    expect(safe("![A [b]](x.png) ![](y.png)")).toBe("\\[Image: A \\[b\\]\\] ")
+    expect(safe("[![logo](x.png) home](https://example.com/)")).toBe(
+      "[\\[Image: logo\\] home](https://example.com/)",
+    )
+  })
+
+  it("gives a link with a reference the target of its first definition", () => {
+    expect(
+      safe(
+        "See [the *PR*][1], [Notes], ![Map][m] and [x][no].\n\n[1]: https://example.com/pull/1?w=1\n[1]: https://example.com/other\n[notes]: /local\n[m]: map.png\n",
+      ).trim(),
+    ).toBe(
+      "See [the *PR*](https://example.com/pull/1), Notes, \\[Image: Map\\] and [x][no].",
+    )
+  })
+
+  it("leaves code and text without links as they are", () => {
+    const text = "# T\n\n`[a](/b)`\n\n```\n![a](b)\n```\n"
+    expect(safe(text)).toBe(text)
+  })
 })

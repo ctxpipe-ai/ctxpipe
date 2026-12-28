@@ -311,6 +311,18 @@ const seeds: {
     },
     status: "needs_reconnect",
   },
+  {
+    name: "claude_installed",
+    type: "claude",
+    config: { apiKeyEnc: SECRET, status: "installed" },
+    status: "connected",
+  },
+  {
+    name: "claude_revoked",
+    type: "claude",
+    config: { apiKeyEnc: SECRET, status: "revoked" },
+    status: "needs_reconnect",
+  },
 ]
 
 /** Empty drafts that only a setup first screen made: the list hides them. */

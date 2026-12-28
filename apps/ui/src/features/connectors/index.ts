@@ -1,6 +1,8 @@
 export { BuildkiteConnectionCard } from "./components/BuildkiteConnectionCard"
 export { BuildkiteSetupDialog } from "./components/BuildkiteSetupDialog"
 export { ConfluenceConnectionCard } from "./components/ConfluenceConnectionCard"
+export { ClaudeConnectionCard } from "./components/ClaudeConnectionCard"
+export { ClaudeSetupDialog } from "./components/ClaudeSetupDialog"
 export { ConnectorSetupDialog } from "./components/ConnectorSetupDialog"
 
 export { ConnectorsEmptyState } from "./components/ConnectorsEmptyState"

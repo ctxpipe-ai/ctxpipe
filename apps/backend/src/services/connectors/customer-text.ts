@@ -508,8 +508,11 @@ function cutAt(text: string, maxChars: number): { text: string; cut: boolean } {
 
 /** A node of a Markdown tree, with the fields that the checks read. */
 type MarkdownNode = {
+  /** The normal form of the label of a definition or a reference. */
+  identifier?: string
   type: string
   url?: string
+  alt?: string | null
   value?: string
   children?: MarkdownNode[]
   position?: { start: { offset?: number }; end: { offset?: number } }
@@ -878,6 +881,59 @@ function withTextTags(markdown: string): string {
     copied = Math.max(copied, end)
   }
   return out
+}
+
+/**
+ * Article Markdown in which each link has a target that `safeHref` accepts
+ * with the policy `full`, and each other link is only its text. A link with a
+ * reference (`[text][1]`) becomes a link with its target. An image becomes its alternative
+ * text, so that a reader loads nothing. Use it before `articleText` when the
+ * converter has no hook for a link: one relative link would else make the
+ * whole article inert. Text that is slow to parse stays as it is, because
+ * `articleText` makes it inert.
+ */
+export function withSafeLinks(markdown: string): string {
+  const tree = isParseable(markdown) ? parsed(markdown) : null
+  if (!tree) return markdown
+  const edits: Array<{ start: number; end: number; text: string }> = []
+  const edit = (start?: number, end?: number, text = "") => {
+    if (start !== undefined && end !== undefined)
+      edits.push({ start, end, text })
+  }
+  const nodes = [...nodesOf(tree)]
+  // CommonMark: the first definition of a label is the one that counts. The
+  // nodes come from the end of the text to its start, so it is the last here.
+  const definitions = new Map<string, string>()
+  for (const { type, identifier, url } of nodes)
+    if (type === "definition" && identifier)
+      definitions.set(identifier, url ?? "")
+  for (const node of nodes) {
+    const start = node.position?.start.offset
+    const end = node.position?.end.offset
+    if (node.type === "image" || node.type === "imageReference") {
+      const alt = customerLine(node.alt ?? "", { maxChars: 1_000 })
+      edit(start, end, alt ? `\\[Image: ${alt}\\]` : "")
+    } else if (node.type === "definition") edit(start, end)
+    else if (node.type === "link" || node.type === "linkReference") {
+      const first = node.children?.[0]?.position?.start.offset
+      const last = node.children?.at(-1)?.position?.end.offset
+      const url = node.url ?? definitions.get(node.identifier ?? "") ?? ""
+      const href = safeHref(url, "full")
+      if (first === undefined || last === undefined) edit(start, end)
+      else {
+        edit(start, first, href ? "[" : "")
+        edit(last, end, href ? `](${href})` : "")
+      }
+    }
+  }
+  edits.sort((a, b) => a.start - b.start || a.end - b.end)
+  let out = ""
+  let copied = 0
+  for (const { start, end, text } of edits) {
+    out += markdown.slice(copied, start) + text
+    copied = end
+  }
+  return out + markdown.slice(copied)
 }
 
 /**

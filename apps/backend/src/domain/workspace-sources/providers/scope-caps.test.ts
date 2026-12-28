@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { parseSourceEntry } from "../sources-file.js"
 import { BUILDKITE_SOURCE_MAX_PIPELINES } from "./buildkite.js"
+import { CLAUDE_SOURCE_MAX_ARTIFACTS } from "./claude.js"
 import {
   CONFLUENCE_SOURCE_MAX_PAGES_PER_SPACE,
   CONFLUENCE_SOURCE_MAX_SPACES,
@@ -41,6 +42,15 @@ const lists = [
     max: BUILDKITE_SOURCE_MAX_PIPELINES,
     scope: (n: number) => ({ pipelines: ids(n, (i) => `pipeline-${i}`) }),
     message: `pipelines: Select at most ${BUILDKITE_SOURCE_MAX_PIPELINES} Buildkite pipelines`,
+  },
+  {
+    provider: "claude",
+    max: CLAUDE_SOURCE_MAX_ARTIFACTS,
+    scope: (n: number) => ({
+      organization: "a1b2c3d4-e5f6-4789-a012-3456789abcde",
+      artifacts: ids(n, (i) => `cart_${i}`),
+    }),
+    message: `artifacts: Select at most ${CLAUDE_SOURCE_MAX_ARTIFACTS} artifacts`,
   },
   {
     provider: "plain",

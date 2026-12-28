@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import { buildkiteSourceScope } from "./providers/buildkite.js"
+import { claudeSourceScope } from "./providers/claude.js"
 import { confluenceSourceScope } from "./providers/confluence.js"
 import { gitSourceScope } from "./providers/git.js"
 import {
@@ -36,6 +37,7 @@ const PROVIDER_SCOPES = {
   pagerduty: pagerdutySourceScope,
   buildkite: buildkiteSourceScope,
   plain: plainSourceScope,
+  claude: claudeSourceScope,
   git: gitSourceScope,
 }
 

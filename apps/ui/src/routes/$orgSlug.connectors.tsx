@@ -14,6 +14,8 @@ import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   BuildkiteConnectionCard,
   BuildkiteSetupDialog,
+  ClaudeConnectionCard,
+  ClaudeSetupDialog,
   ConfluenceConnectionCard,
   ConnectorSetupDialog,
   ConnectorsEmptyState,
@@ -124,7 +126,7 @@ type PageSetup = SetupRequest & {
   isOpen: boolean
   /** Buildkite: replace the webhook. */
   replaceWebhook?: boolean
-  /** Plain: save a new key for a revoked connection. */
+  /** Plain and Claude: open an existing connection at its key. */
   reconnect?: boolean
 }
 
@@ -199,6 +201,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const pagerduty = setupOf("pagerduty")
   const buildkite = setupOf("buildkite")
   const plain = setupOf("plain")
+  const claude = setupOf("claude")
 
   // The catalog Fix marks a card for a moment.
   useEffect(() => {
@@ -398,6 +401,23 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 />
               )
             }
+            if (row.type === "claude") {
+              return (
+                <ClaudeConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connection={row}
+                  marked={marked}
+                  onOpenSetup={(options) =>
+                    openSetup({
+                      type: "claude",
+                      connectionId: row.id,
+                      reconnect: Boolean(options?.reconnect),
+                    })
+                  }
+                />
+              )
+            }
             if (row.type === "pagerduty") {
               return (
                 <PagerdutyConnectionCard
@@ -585,6 +605,22 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         connectionId={plain?.connectionId}
         reconnect={Boolean(plain?.reconnect)}
         isOpen={plain?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+
+      <ClaudeSetupDialog
+        key={claude?.connectionId ?? "claude-setup"}
+        orgSlug={orgSlug}
+        connectionId={claude?.connectionId}
+        revoked={items.some(
+          ({ id, status }) =>
+            id === claude?.connectionId && status !== "connected",
+        )}
+        reconnect={Boolean(claude?.reconnect)}
+        isOpen={claude?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()

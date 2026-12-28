@@ -862,3 +862,35 @@ export const plainConnectionConfigStoredSchema = z.object({
 export type PlainConnectionConfigStored = z.infer<
   typeof plainConnectionConfigStoredSchema
 >
+
+/**
+ * Stored in `connections.config` for `type === "claude"` (ADR-093). The
+ * Compliance Access Key is encrypted.
+ */
+export const claudeConnectionConfigStoredSchema = z.object({
+  apiKeyEnc: z.string().min(1),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+  /**
+   * What the last sync wrote for each artifact id: the version that it read,
+   * and the blob id of the file. The next sync reads the content of an
+   * artifact again only when one of them is different.
+   */
+  artifacts: z
+    .record(z.string(), z.object({ version: z.string(), sha: z.string() }))
+    .optional(),
+  /**
+   * The Claude organizations that gave an artifact to the current key. The
+   * organizations of a key cannot change, so an empty list of one of these
+   * means that its artifacts are deleted, not that the key is wrong. `empty`:
+   * the last sync found its artifacts deleted. A new key cannot prove that it
+   * covers such an organization, so a reconnect does not ask for that.
+   */
+  organizations: z
+    .record(z.string(), z.enum(["artifacts", "empty"]))
+    .optional(),
+})
+
+export type ClaudeConnectionConfigStored = z.infer<
+  typeof claudeConnectionConfigStoredSchema
+>
