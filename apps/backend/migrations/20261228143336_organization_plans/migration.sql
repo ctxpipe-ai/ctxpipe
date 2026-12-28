@@ -2,7 +2,7 @@ CREATE TABLE "organization_plans" (
 	"organization_id" text PRIMARY KEY,
 	"billing_ref" text,
 	"name" text,
-	"source_limit" integer,
+	"source_limit" bigint,
 	"state" text,
 	"as_of" timestamp with time zone NOT NULL
 );

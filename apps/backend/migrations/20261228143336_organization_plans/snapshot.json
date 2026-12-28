@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "4aa18d2d-229e-45de-999d-eea99a728aec",
+  "id": "30c23323-ddbc-4c91-bd84-a6ad38f96328",
   "prevIds": ["3a5d9e86-91cd-4ce0-92d4-0eed19933630"],
   "ddl": [
     {
@@ -6059,7 +6059,7 @@
       "table": "organization_plans"
     },
     {
-      "type": "integer",
+      "type": "bigint",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,

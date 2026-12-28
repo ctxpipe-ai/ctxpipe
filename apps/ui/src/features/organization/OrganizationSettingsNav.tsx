@@ -59,8 +59,9 @@ export function OrganizationSettingsNav(props: {
         )
       })}
       {billing && isAdminRole(role.data?.role) ? (
-        // The backend sends the browser on to the billing service, which
-        // checks the Referer: keep `noreferrer` off this link.
+        // A plain anchor: `Link` navigates in the client router, and this
+        // path is a backend route that redirects to the billing service. That
+        // service checks the Referer, so keep `noreferrer` off this link.
         <a href={`/${orgSlug}/api/v1/billing`}>
           <span className={cn(itemClassName, "text-foreground/70")}>
             Billing

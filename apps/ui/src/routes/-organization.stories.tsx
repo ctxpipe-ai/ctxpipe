@@ -1,9 +1,12 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { useParams } from "@tanstack/react-router"
 import { HttpResponse, http } from "msw"
+import { type ReactNode, useState } from "react"
 import { Toaster } from "sonner"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
+import { authConfigQuery } from "@/lib/useGetAuthConfig"
 import {
   orgApiKeysListEmptyHandler,
   orgApiKeysListForbiddenHandler,
@@ -17,6 +20,7 @@ import {
 } from "@/mocks/handlers"
 import { sideNavHandlers } from "@/mocks/workspace-handlers"
 import { workspaceIngestionHandlers } from "@/mocks/workspace-ingestion-handlers"
+import { activeMemberRoleHandler } from "@/mocks/workspace-sources-handlers"
 
 import { INVITATION_EMAIL_LIMIT_MESSAGE } from "../../../../shared/invitation-email-limit.js"
 import type { StoryRouteParams } from "../../.storybook/decorators/with-story-route"
@@ -315,36 +319,9 @@ export const InvitationEmailLimit = meta.story({
   },
 })
 
-/** The config and role requests that the mocks of the billing stories answered. */
-let billingAnswers: string[] = []
-
-function billingHandlers(config: { billing: boolean; role: string }) {
-  billingAnswers = []
-  return [
-    ...subPageHandlers,
-    http.get("*/.auth/api/config", () => {
-      billingAnswers.push("config")
-      return HttpResponse.json({ providers: [], billing: config.billing })
-    }),
-    http.get("*/.auth/api/v1/auth/organization/get-active-member-role", () => {
-      billingAnswers.push("role")
-      return HttpResponse.json({ role: config.role })
-    }),
-  ]
-}
-
-/** The sub-menu has no Billing link after the `answer` had time to show it. */
-async function expectNoBilling(canvasElement: HTMLElement, answer: string) {
-  const nav = within(
-    await within(canvasElement).findByRole("navigation", {
-      name: "Organization settings",
-    }),
-  )
-  await waitFor(() => expect(billingAnswers).toContain(answer))
-  await new Promise((resolve) => setTimeout(resolve, 200))
-  await expect(nav.getByRole("link", { name: "API Keys" })).toBeVisible()
-  await expect(nav.queryByRole("link", { name: "Billing" })).toBeNull()
-}
+const billingConfigHandler = http.get("*/.auth/api/config", () =>
+  HttpResponse.json({ providers: [], billing: true }),
+)
 
 /**
  * Sub-menu of the organization settings page, where an admin opens the billing
@@ -353,7 +330,11 @@ async function expectNoBilling(canvasElement: HTMLElement, answer: string) {
  */
 export const BillingForAdmin = meta.story({
   beforeEach: ({ msw }) => {
-    msw.use(...billingHandlers({ billing: true, role: "admin" }))
+    msw.use(
+      ...subPageHandlers,
+      billingConfigHandler,
+      activeMemberRoleHandler("admin"),
+    )
   },
   play: async ({ canvasElement }) => {
     const billing = await within(canvasElement).findByRole("link", {
@@ -368,6 +349,41 @@ export const BillingForAdmin = meta.story({
 })
 
 /**
+ * A story whose config and member role are in the query cache from the first
+ * render, so the absence of the Billing link does not depend on a request.
+ */
+const withBillingState = (state: { billing: boolean; role: string }) =>
+  function BillingState(Story: () => ReactNode) {
+    const [client] = useState(() => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { staleTime: Number.POSITIVE_INFINITY } },
+      })
+      client.setQueryData(authConfigQuery.queryKey, {
+        billing: state.billing,
+      })
+      client.setQueryData(["organization-member-role", "acme"], {
+        role: state.role,
+      })
+      return client
+    })
+    return (
+      <QueryClientProvider client={client}>
+        <Story />
+      </QueryClientProvider>
+    )
+  }
+
+async function expectNoBilling(canvasElement: HTMLElement) {
+  const nav = within(
+    await within(canvasElement).findByRole("navigation", {
+      name: "Organization settings",
+    }),
+  )
+  await expect(nav.getByRole("link", { name: "API Keys" })).toBeVisible()
+  await expect(nav.queryByRole("link", { name: "Billing" })).toBeNull()
+}
+
+/**
  * Sub-menu of the organization settings page, for a member: the deployment has
  * a billing service, but only an owner or an admin gets the Billing link.
  */
@@ -377,10 +393,11 @@ export const BillingHiddenForMember = meta.story({
       skip: "Behavior test: it ends in the same state as ApiKeysEmpty.",
     },
   },
+  decorators: [withBillingState({ billing: true, role: "member" })],
   beforeEach: ({ msw }) => {
-    msw.use(...billingHandlers({ billing: true, role: "member" }))
+    msw.use(...subPageHandlers)
   },
-  play: ({ canvasElement }) => expectNoBilling(canvasElement, "role"),
+  play: ({ canvasElement }) => expectNoBilling(canvasElement),
 })
 
 /**
@@ -393,11 +410,9 @@ export const BillingOff = meta.story({
       skip: "Behavior test: it ends in the same state as ApiKeysEmpty.",
     },
   },
+  decorators: [withBillingState({ billing: false, role: "owner" })],
   beforeEach: ({ msw }) => {
-    msw.use(...billingHandlers({ billing: false, role: "owner" }))
+    msw.use(...subPageHandlers)
   },
-  play: async ({ canvasElement }) => {
-    await expectNoBilling(canvasElement, "config")
-    await expect(billingAnswers).not.toContain("role")
-  },
+  play: ({ canvasElement }) => expectNoBilling(canvasElement),
 })

@@ -15,7 +15,6 @@ import { organizations } from "../../../db/schema/auth.js"
 import { organizationPlans } from "../../../db/schema/organization-plans.js"
 import { billingPlanSignature } from "../../../domain/billing.js"
 import { generateObjectId } from "../../../lib/id.js"
-import { getStoredOrganizationPlan } from "../../../models/organization-plan.js"
 import { createTestLogger } from "../../../test/hono-test-logger.js"
 
 const secret = "0123456789abcdef".repeat(4)
@@ -106,6 +105,12 @@ async function put(
   return { status: response.status, body: await response.json() }
 }
 
+/** The stored row of the organization, or undefined. */
+const storedRow = async () =>
+  (
+    await withOrgDbContext(orgId, (db) => db.select().from(organizationPlans))
+  )[0]
+
 const request = (over: Record<string, unknown> = {}) => ({
   v: 1,
   asOf: early,
@@ -120,7 +125,20 @@ describe("PUT /api/v1/webhook/billing/organizations/:id (Postgres)", () => {
       status: 404,
       body: { code: "billing_off" },
     })
-    expect(await getStoredOrganizationPlan(orgId)).toBeNull()
+    expect(await storedRow()).toBeUndefined()
+  })
+
+  it("answers 404 billing_off also for a body over the limit", async () => {
+    const ref = "r".repeat(1024 * 1024)
+    expect((await put(request({ ref }), { billing: false })).status).toBe(404)
+    expect((await put(request({ ref }))).status).toBe(413)
+  })
+
+  it("takes a source limit above 32 bits, and no limit", async () => {
+    for (const sourceLimit of [2 ** 31, Number.MAX_SAFE_INTEGER, null])
+      expect(
+        await put(request({ plan: { ...plan, sourceLimit } })),
+      ).toMatchObject({ status: 200, body: { plan: { sourceLimit } } })
   })
 
   it("stores the plan and answers with it", async () => {
@@ -128,9 +146,10 @@ describe("PUT /api/v1/webhook/billing/organizations/:id (Postgres)", () => {
       status: 200,
       body: { ref: "ref_1", plan, asOf: early },
     })
-    expect(await getStoredOrganizationPlan(orgId)).toEqual({
-      ref: "ref_1",
-      plan,
+    expect(await storedRow()).toEqual({
+      organizationId: orgId,
+      billingRef: "ref_1",
+      ...plan,
       asOf: new Date(early),
     })
   })
@@ -141,13 +160,14 @@ describe("PUT /api/v1/webhook/billing/organizations/:id (Postgres)", () => {
     )
     const timestamp = Math.floor(Date.now() / 1000) - 310
     expect((await put(request(), { timestamp })).status).toBe(401)
-    expect(await getStoredOrganizationPlan(orgId)).toBeNull()
+    expect(await storedRow()).toBeUndefined()
   })
 
   it("refuses a signed body of another form", async () => {
     for (const over of [
       { v: 2 },
       { asOf: "yesterday" },
+      { asOf: "2026-01-01T00:00:00.000100Z" },
       { plan: { ...plan, sourceLimit: -1 } },
       { plan: { ...plan, sourceLimit: 1.5 } },
       { plan: { ...plan, state: "other" } },
@@ -197,7 +217,7 @@ describe("PUT /api/v1/webhook/billing/organizations/:id (Postgres)", () => {
     const refs = new Set(answers.map((answer) => answer.body.ref))
     expect(answers.map((answer) => answer.status)).toEqual(Array(8).fill(200))
     expect(refs.size).toBe(1)
-    expect([...refs]).toEqual([(await getStoredOrganizationPlan(orgId))?.ref])
+    expect([...refs]).toEqual([(await storedRow())?.billingRef])
   })
 
   it("keeps the row from another organization, and deletes it with its own", async () => {
@@ -210,6 +230,6 @@ describe("PUT /api/v1/webhook/billing/organizations/:id (Postgres)", () => {
       ),
     ).toEqual([])
     await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
-    expect(await getStoredOrganizationPlan(orgId)).toBeNull()
+    expect(await storedRow()).toBeUndefined()
   })
 })

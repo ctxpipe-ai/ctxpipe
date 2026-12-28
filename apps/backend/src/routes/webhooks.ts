@@ -43,8 +43,6 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
     ["/api/v1/webhook/plain/*", 5 * MiB],
     // Forge reads only the event envelope; token refresh reads only headers.
     ["/api/v1/webhook/atlassian/*", 1 * MiB],
-    // The billing service sends one plan of an organization.
-    ["/api/v1/webhook/billing/*", 1 * MiB],
   ] as const)
     app.use(
       path,

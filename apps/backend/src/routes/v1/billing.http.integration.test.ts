@@ -1,23 +1,13 @@
-import { OpenAPIHono } from "@hono/zod-openapi"
 import { and, eq } from "drizzle-orm"
-import { evlog } from "evlog/hono"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
-import type { AppEnv } from "../../app/env.js"
-import { parseEnv } from "../../config/env.js"
 import { getSystemDb } from "../../db/client.js"
 import { members } from "../../db/schema/auth.js"
 import { storeOrganizationPlan } from "../../models/organization-plan.js"
-import {
-  contextStorage,
-  withTestRequestLogger,
-} from "../../test/hono-test-logger.js"
-import { registerAuthRoutes } from "../auth.js"
-import { registerV1Routes } from "./index.js"
+import { withTestLogger } from "../../test/with-test-logger.js"
 
-// registerV1Routes loads the conversation graph, which builds its model at
-// import time. The OpenWorkflow client reads its namespace on import: keep
+// The app loads the conversation graph, which builds its model at import time. The OpenWorkflow client reads its namespace on import: keep
 // these runs apart from other files.
 vi.hoisted(() => {
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
@@ -28,38 +18,25 @@ vi.hoisted(() => {
 describe("the Billing link (Postgres)", () => {
   let seed: SeededOrg
 
-  function request(
+  async function request(
     path: string,
     options: { billing: boolean; headers?: Record<string, string> },
   ) {
-    const env = parseEnv({
-      ...process.env,
-      BILLING_URL: options.billing ? "https://billing.example.test" : undefined,
-      BILLING_SECRET: options.billing
-        ? "0123456789abcdef".repeat(4)
-        : undefined,
-    })
-    const app = new OpenAPIHono<AppEnv>()
-    app.use(contextStorage())
-    app.use(evlog())
-    app.use(withTestRequestLogger)
-    app.use("*", async (c, next) => {
-      c.set("env", env)
-      c.set("user", null)
-      c.set("session", null)
-      c.set("oauthReferenceId", null)
-      c.set("oauthClientId", null)
-      c.set("orgApiKey", null)
-      c.set("personalApiKeyId", null)
-      c.set("orgSlug", null)
-      c.set("orgId", null)
-      await next()
-    })
-    registerAuthRoutes(app)
-    registerV1Routes(app)
-    return app.request(`http://backend.test${path}`, {
-      headers: options.headers ?? { cookie: seed.cookie },
-    })
+    const { createApp } = await import("../../app/app.js")
+    vi.stubEnv(
+      "BILLING_URL",
+      options.billing ? "https://billing.example.test" : "",
+    )
+    vi.stubEnv(
+      "BILLING_SECRET",
+      options.billing ? "0123456789abcdef".repeat(4) : "",
+    )
+    const app = createApp()
+    return withTestLogger(async () =>
+      app.request(`http://backend.test${path}`, {
+        headers: options.headers ?? { cookie: seed.cookie },
+      }),
+    )
   }
 
   const link = (options: Parameters<typeof request>[1]) =>

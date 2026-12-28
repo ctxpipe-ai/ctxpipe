@@ -4,42 +4,16 @@ import { withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
 import { organizationPlans } from "../db/schema/organization-plans.js"
 
-type OrganizationPlan = {
-  name: string
-  sourceLimit: number | null
-  state: "active" | "ingestion_paused"
-}
+type OrganizationPlanRow = typeof organizationPlans.$inferSelect
 
-export type StoredOrganizationPlan = {
+type StoredOrganizationPlan = {
   ref: string | null
-  plan: OrganizationPlan | null
+  plan: {
+    name: string
+    sourceLimit: number | null
+    state: NonNullable<OrganizationPlanRow["state"]>
+  } | null
   asOf: Date
-}
-
-function toStored(
-  row: typeof organizationPlans.$inferSelect,
-): StoredOrganizationPlan {
-  return {
-    ref: row.billingRef,
-    plan:
-      row.name !== null && row.state !== null
-        ? { name: row.name, sourceLimit: row.sourceLimit, state: row.state }
-        : null,
-    asOf: row.asOf,
-  }
-}
-
-/** What the billing service stored for the organization, or null. */
-export async function getStoredOrganizationPlan(
-  organizationId: string,
-): Promise<StoredOrganizationPlan | null> {
-  const [row] = await withOrgDbContext(organizationId, (db) =>
-    db
-      .select()
-      .from(organizationPlans)
-      .where(eq(organizationPlans.organizationId, organizationId)),
-  )
-  return row ? toStored(row) : null
 }
 
 /**
@@ -60,10 +34,8 @@ export async function storeOrganizationPlan(
       | typeof t.sourceLimit
       | typeof t.state
       | typeof t.asOf,
-  ) => {
-    const given = sql`excluded.${sql.identifier(column.name)}`
-    return sql`CASE WHEN excluded."as_of" >= ${t.asOf} THEN ${given} ELSE ${column} END`
-  }
+  ) =>
+    sql`CASE WHEN excluded."as_of" >= ${t.asOf} THEN excluded.${sql.identifier(column.name)} ELSE ${column} END`
   const row = await withOrgDbContext(organizationId, async (db) => {
     // The lock keeps the organization until the row is in.
     const [organization] = await db
@@ -95,5 +67,13 @@ export async function storeOrganizationPlan(
       .returning()
     return stored
   })
-  return row ? toStored(row) : null
+  if (!row) return null
+  return {
+    ref: row.billingRef,
+    plan:
+      row.name !== null && row.state !== null
+        ? { name: row.name, sourceLimit: row.sourceLimit, state: row.state }
+        : null,
+    asOf: row.asOf,
+  }
 }

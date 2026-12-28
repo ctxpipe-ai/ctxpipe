@@ -9,7 +9,7 @@ import type { Env } from "../config/env.js"
  */
 type BillingKeyUse = "ctxpipe-billing-link-v1" | "ctxpipe-billing-plan-v1"
 
-export type BillingSettings = { url: string; secret: string }
+type BillingSettings = { url: string; secret: string }
 
 /** The billing service of the deployment, or null when billing is off. */
 export function billingSettings(
@@ -70,7 +70,7 @@ export function billingPlanSignature(
  * from now.
  */
 export function isSignedPlanRequest(
-  secret: string,
+  secret: string | undefined,
   request: {
     timestamp: string | undefined
     signature: string | undefined
@@ -80,7 +80,8 @@ export function isSignedPlanRequest(
   },
 ): boolean {
   const { timestamp, signature } = request
-  if (!timestamp || !/^\d{1,12}$/.test(timestamp) || !signature) return false
+  if (!secret || !timestamp || !/^\d{1,12}$/.test(timestamp) || !signature)
+    return false
   const age = Math.abs(Date.now() / 1000 - Number(timestamp))
   if (age > 300) return false
   const expected = Buffer.from(

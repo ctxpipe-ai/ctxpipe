@@ -37,6 +37,7 @@ describe("billing settings", () => {
     { BILLING_URL: url },
     { BILLING_SECRET: secret },
     { BILLING_URL: url, BILLING_SECRET: "short" },
+    { BILLING_URL: url, BILLING_SECRET: "🔑".repeat(31) },
   ])("stops the start with %o", (settings) => {
     expect(() => parseEnv({ ...base, ...settings })).toThrow(/BILLING_SECRET/)
   })

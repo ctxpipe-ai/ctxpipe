@@ -1,4 +1,4 @@
-import { integer, pgTable, text, timestamp } from "drizzle-orm/pg-core"
+import { bigint, pgTable, text, timestamp } from "drizzle-orm/pg-core"
 
 import { organizations } from "./auth.js"
 import { orgIsolationPolicy } from "./org-rls.js"
@@ -18,7 +18,7 @@ export const organizationPlans = pgTable.withRLS(
     billingRef: text("billing_ref"),
     name: text("name"),
     /** The number of sources, or null for no limit. */
-    sourceLimit: integer("source_limit"),
+    sourceLimit: bigint("source_limit", { mode: "number" }),
     state: text("state", { enum: ["active", "ingestion_paused"] }),
     /** When the billing service read the plan. The newest one stays. */
     asOf: timestamp("as_of", { withTimezone: true, mode: "date" }).notNull(),

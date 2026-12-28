@@ -167,7 +167,8 @@ const envSchema = z
     BILLING_URL: z.string().url().optional(),
     BILLING_SECRET: z
       .string()
-      .min(32, "BILLING_SECRET must be at least 32 characters")
+      // Code points: `length` counts some characters twice.
+      .regex(/^.{32,}$/su, "BILLING_SECRET must be at least 32 characters")
       .optional(),
 
     /**
