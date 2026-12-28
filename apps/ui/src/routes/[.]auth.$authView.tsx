@@ -376,7 +376,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
 export function EarlyAccessWaitlistPage() {
   return (
     <AuthNotice
-      title="ctxpipe is in early access"
+      title="ctxpipe is in public beta"
       description="New accounts need an invite. If you don't have an account yet, you're on the waitlist, and we'll email you an invite."
     >
       <div className="grid gap-related type-body text-muted-foreground">
