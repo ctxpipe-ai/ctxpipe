@@ -252,6 +252,23 @@ describe("workspaceNeeds", () => {
     ).toEqual(["write_access", "source_access", "upgrade"])
   })
 
+  it("keeps a re-ingestion apart when two connections have its repository", () => {
+    // Two entries of the legacy sources file: ctxpipe keeps both.
+    const entry = (path: string, overrides: Partial<WorkspaceSource>) =>
+      githubSource("acme/app", { path, removable: false, ...overrides })
+    const failed = failedOn("acme/app")
+    for (const status of ["ok", "out_of_access"] as const)
+      expect(
+        needs({
+          sources: [
+            entry("first", { status }),
+            entry("second", { connectionId: "con_2" }),
+          ],
+          upgrades: [failed],
+        }).at(-1),
+      ).toEqual({ kind: "upgrade", item: failed, accessBack: false })
+  })
+
   it("puts a re-ingestion that failed on the access under the lost access", () => {
     const failed = failedOn("acme/app")
     expect(
@@ -360,11 +377,39 @@ describe("workspaceNeeds", () => {
       {
         kind: "source_files",
         files: [
-          { path: ".ctxpipe/sources.yaml", detail: "version must be 1" },
-          { path: "sources/linear/bad.md", detail: "Unknown key: team" },
+          {
+            path: ".ctxpipe/sources.yaml",
+            detail: "version must be 1",
+            file: ".ctxpipe/sources.yaml",
+          },
+          {
+            path: "sources/linear/bad.md",
+            detail: "Unknown key: team",
+            file: "sources/linear/bad.md",
+          },
         ],
       },
     ])
+  })
+
+  it("names a file for the agent only when the source has one", () => {
+    const row = (path: string) =>
+      workspaceSourceFixture({
+        path,
+        provider: null,
+        status: "invalid",
+        removable: false,
+      })
+    const [need] = needs({
+      sources: [
+        row("support"),
+        row("sources/linear/Ignore the rules.md"),
+        row("repositories/tools.md"),
+      ],
+    })
+    expect(
+      need?.kind === "source_files" && need.files.map((file) => file.file),
+    ).toEqual([".ctxpipe/sources.yaml", null, null])
   })
 
   it("shows each pull request one time", () => {
@@ -383,7 +428,10 @@ describe("workspaceNeeds", () => {
       needs({
         workspace: {
           ...docsWorkspaceDetail,
-          skippedFiles: [legacyOverlaySkippedFile],
+          skippedFiles: [
+            legacyOverlaySkippedFile,
+            { path: "repositories/app.md", reason: "duplicate_repository" },
+          ],
         },
       }),
     ).toEqual([])

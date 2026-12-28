@@ -12,7 +12,7 @@ import type { WorkspaceDetail } from "../types"
 import { SettingsRow } from "./SettingsRows"
 
 /** The name and the URL name of the Workspace, with one Save. */
-export function GeneralCard(props: {
+export function GeneralRow(props: {
   orgSlug: string
   workspace: WorkspaceDetail
 }) {

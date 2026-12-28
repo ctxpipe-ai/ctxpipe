@@ -1,4 +1,4 @@
-import { skippedFileInGit } from "./skipped-files"
+import { skippedFileFixable } from "./skipped-files"
 import type { Workspace, WorkspaceDetail, WorkspaceStorePhase } from "./types"
 
 export type WorkspaceHydrateView =
@@ -148,7 +148,7 @@ export function workspacePollMs(
     access ||
     (workspaceHydrateView(workspace) === "failed" ||
     repositoriesWithoutAccess(workspace).length ||
-    workspace.skippedFiles?.some(skippedFileInGit)
+    workspace.skippedFiles?.some(skippedFileFixable)
       ? SLOW_POLL_MS
       : false)
   )

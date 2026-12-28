@@ -20,7 +20,7 @@ import { workspaceDeleteNameMatches } from "../workspaceDeleteNameMatches"
 import { SettingsRow } from "./SettingsRows"
 
 /** Delete the Workspace: the user types its name to confirm. */
-export function DangerCard(props: {
+export function DangerRow(props: {
   orgSlug: string
   workspace: WorkspaceDetail
 }) {

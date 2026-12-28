@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button"
 import { warningSurface } from "@/components/ui/InlineAlert"
 import { githubRepoFullNameFromGitUrl } from "@/features/repositories/github-web-url"
 import { sourceProviderLabel } from "@/features/workspace-sources/source-provider-ui"
+import { plural } from "@/lib/format"
 
 import { GiveAccessOnGithub } from "../GiveAccessOnGithub"
 import {
@@ -98,9 +99,6 @@ function needKey(need: WorkspaceNeed): string {
       return need.kind
   }
 }
-
-const count = (total: number, word: string) =>
-  `${total} ${word}${total === 1 ? "" : "s"}`
 
 function Need(
   props: NeedsYouProps & {
@@ -275,7 +273,9 @@ function Need(
         </NeedItem>
       )
     }
-    case "source_files":
+    case "source_files": {
+      const files = [...new Set(need.files.flatMap(({ file }) => file ?? []))]
+      const byHand = need.files.filter(({ file }) => file === null)
       return (
         <NeedItem
           title={
@@ -283,20 +283,33 @@ function Need(
               ? "1 source file is not valid"
               : `${need.files.length} source files are not valid`
           }
-          action={agentButton(
-            sourceFilesFixPrompt(need.files.map((file) => file.path)),
-          )}
-          onShowDetails={details("sources")}
+          action={
+            (files.length
+              ? agentButton(sourceFilesFixPrompt(files))
+              : null) ?? (
+              <Button variant={variant} size="sm" onPress={details("sources")}>
+                Show the files
+              </Button>
+            )
+          }
+          onShowDetails={files.length ? details("sources") : undefined}
         >
           <p>ctxpipe does not read these sources until you fix the files.</p>
           <NeedFiles files={need.files} />
+          {byHand.length ? (
+            <p>
+              The agent cannot fix {shortList(byHand.map(({ path }) => path))}.
+              Change {byHand.length === 1 ? "this file" : "these files"} in Git.
+            </p>
+          ) : null}
         </NeedItem>
       )
+    }
     case "source_merges": {
       const [url, ...more] = need.urls
       return (
         <NeedItem
-          title={`Merge ${count(need.changes, "source change")}`}
+          title={`Merge ${plural(need.changes, "source change")}`}
           action={
             url && !more.length ? (
               <Button
@@ -324,21 +337,14 @@ function Need(
         </NeedItem>
       )
     }
-    case "skipped_files": {
-      const fixable = need.files.filter(skippedFileFixable)
+    case "skipped_files":
       return (
         <NeedItem
-          title={`ctxpipe skipped ${count(need.files.length, "file")}`}
-          action={
-            fixable.length ? (
-              agentButton(skippedFilesFixPrompt(fixable))
-            ) : (
-              <Button variant={variant} size="sm" onPress={details("graph")}>
-                Show the files
-              </Button>
-            )
-          }
-          onShowDetails={fixable.length ? details("graph") : undefined}
+          title={`ctxpipe skipped ${plural(need.files.length, "file")}`}
+          action={agentButton(
+            skippedFilesFixPrompt(need.files.filter(skippedFileFixable)),
+          )}
+          onShowDetails={details("graph")}
         >
           <p>Chat, MCP, search, and the graph do not use them.</p>
           <NeedFiles
@@ -349,7 +355,6 @@ function Need(
           />
         </NeedItem>
       )
-    }
     case "read_failed":
       return (
         <NeedItem

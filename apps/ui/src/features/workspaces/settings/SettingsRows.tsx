@@ -26,15 +26,6 @@ export type SettingsPart =
   | "general"
   | "danger"
 
-const settingsPartTitle: Record<SettingsPart, string> = {
-  upgrades: "Upgrades",
-  sources: "Sources",
-  graph: "Knowledge graph",
-  repository: "Repository",
-  general: "Workspace",
-  danger: "Danger zone",
-}
-
 const settingsRowId = (part: SettingsPart) => `workspace-settings-${part}`
 
 /** Moves the view and the focus to a row. */
@@ -50,14 +41,6 @@ export function jumpToSettingsRow(part: SettingsPart) {
 export type SettingsState = {
   label: string
   tone: "ok" | "neutral" | "working" | "attention" | "error"
-}
-
-const stateDot: Record<SettingsState["tone"], string> = {
-  ok: "bg-teal-400",
-  neutral: "bg-zinc-500",
-  working: "ctx-status-pulse bg-teal-400",
-  attention: "bg-amber-400",
-  error: "bg-red-400",
 }
 
 /**
@@ -97,6 +80,21 @@ export function SettingsRow(props: {
   footer?: ReactNode
 }) {
   const id = settingsRowId(props.part)
+  const title: Record<SettingsPart, string> = {
+    upgrades: "Upgrades",
+    sources: "Sources",
+    graph: "Knowledge graph",
+    repository: "Repository",
+    general: "Workspace",
+    danger: "Danger zone",
+  }
+  const dot: Record<SettingsState["tone"], string> = {
+    ok: "bg-teal-400",
+    neutral: "bg-zinc-500",
+    working: "ctx-status-pulse bg-teal-400",
+    attention: "bg-amber-400",
+    error: "bg-red-400",
+  }
   return (
     <section
       id={id}
@@ -125,7 +123,7 @@ export function SettingsRow(props: {
             />
             <span className="flex min-w-0 flex-1 flex-col gap-pair">
               <span id={`${id}-title`} className="type-label text-foreground">
-                {settingsPartTitle[props.part]}
+                {title[props.part]}
               </span>
               <span className="type-meta text-muted-foreground">
                 {props.description}
@@ -137,7 +135,7 @@ export function SettingsRow(props: {
                   aria-hidden
                   className={cn(
                     "size-1.5 shrink-0 rounded-full",
-                    stateDot[props.state.tone],
+                    dot[props.state.tone],
                   )}
                 />
                 {props.state.label}

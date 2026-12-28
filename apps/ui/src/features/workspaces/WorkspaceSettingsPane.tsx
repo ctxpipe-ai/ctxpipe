@@ -10,17 +10,17 @@ import { WORKSPACE_UPGRADES_HASH } from "@/features/workspace-upgrades/queries"
 import { WorkspaceUpgrades } from "@/features/workspace-upgrades/WorkspaceUpgrades"
 
 import { ContextRepositoryDialog } from "./settings/ContextRepositoryDialog"
-import { DangerCard } from "./settings/DangerCard"
-import { GeneralCard } from "./settings/GeneralCard"
-import { GraphCard } from "./settings/GraphCard"
+import { DangerRow } from "./settings/DangerRow"
+import { GeneralRow } from "./settings/GeneralRow"
+import { GraphRow } from "./settings/GraphRow"
 import { NeedsYou } from "./settings/NeedsYou"
-import { RepositoryCard } from "./settings/RepositoryCard"
+import { RepositoryRow } from "./settings/RepositoryRow"
 import {
   jumpToSettingsRow,
   type SettingsPart,
   SettingsRows,
 } from "./settings/SettingsRows"
-import { SourcesCard, useWorkspaceActivity } from "./settings/SourcesCard"
+import { SourcesRow, useWorkspaceActivity } from "./settings/SourcesRow"
 import { useWorkspaceNeeds } from "./settings/use-workspace-needs"
 import type { WorkspaceDetail } from "./types"
 
@@ -114,24 +114,24 @@ export function WorkspaceSettingsPane(props: {
             accessBack={needs.accessBack}
             {...(onFixWithAgent ? { onFixWithAgent } : {})}
           />
-          <SourcesCard
+          <SourcesRow
             orgSlug={orgSlug}
             workspace={workspace}
             activity={activity}
           />
-          <GraphCard
+          <GraphRow
             workspace={workspace}
             hydrate={activity.hydrate}
             onOpenFile={props.onOpenFile}
             onFixWithAgent={onFixWithAgent}
           />
-          <RepositoryCard
+          <RepositoryRow
             orgSlug={orgSlug}
             workspace={workspace}
             onChangeRepository={() => setRepositoryOpen(true)}
           />
-          <GeneralCard orgSlug={orgSlug} workspace={workspace} />
-          <DangerCard orgSlug={orgSlug} workspace={workspace} />
+          <GeneralRow orgSlug={orgSlug} workspace={workspace} />
+          <DangerRow orgSlug={orgSlug} workspace={workspace} />
         </SettingsRows>
       </div>
       <ContextRepositoryDialog

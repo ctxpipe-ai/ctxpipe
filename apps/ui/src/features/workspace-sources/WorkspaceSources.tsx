@@ -38,6 +38,7 @@ import { FormatUpgradeNotice } from "@/features/workspace-upgrades/FormatUpgrade
 import { workspaceUpgradesOptions } from "@/features/workspace-upgrades/queries"
 import type { WorkspaceLinkedRepository } from "@/features/workspaces/types"
 import { focusVisibleClassName } from "@/lib/focus-styles"
+import { plural } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 import {
@@ -117,10 +118,6 @@ const STATUS_TAG: Record<
     className: `${statusBase} text-amber-400`,
     dotClassName: "size-1.5 rounded-full bg-amber-400",
   },
-}
-
-function plural(count: number, noun: string) {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
 /**

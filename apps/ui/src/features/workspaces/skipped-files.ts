@@ -34,8 +34,9 @@ export function skippedFileCopy(file: WorkspaceSkippedFile): string {
 }
 
 /**
- * Only front matter or merge markers in a file of Git are for the agent to
- * fix.
+ * Does the skipped file need the user: front matter or merge markers in a file
+ * of Git. Only a result of an earlier version has the reason
+ * `duplicate_repository`: the next load of the graph removes it.
  */
 export function skippedFileFixable(file: WorkspaceSkippedFile): boolean {
   return fixInstruction[file.reason] !== undefined && skippedFileInGit(file)

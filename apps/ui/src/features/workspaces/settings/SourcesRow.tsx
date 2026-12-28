@@ -113,7 +113,7 @@ function liveStatusOf(source: SourceRuns | undefined): SourceLiveStatus | null {
  * own row: what ctxpipe does with it now, and for how long. No separate
  * "ingesting now" list repeats them.
  */
-export function SourcesCard(props: {
+export function SourcesRow(props: {
   orgSlug: string
   workspace: WorkspaceDetail
   activity: ReturnType<typeof useWorkspaceActivity>
@@ -164,7 +164,7 @@ export function SourcesCard(props: {
         </p>
       ) : activity.status === "error" ? (
         <div className="mb-related">
-          {/* A settings card shows a problem as one line: the icon, the
+          {/* A settings row shows a problem as one line: the icon, the
               text and the fix, without a second frame. */}
           <InlineAlert
             variant="warning"

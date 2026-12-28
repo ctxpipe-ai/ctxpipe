@@ -142,10 +142,9 @@ function noticesRegion(canvasElement: HTMLElement) {
  * returns it. Each play that shows a notice starts with this wait. A problem
  * toast waits for the Workspace list and then the detail reads, so a capture
  * container with little CPU needs more than the default bound of 1 s. The
- * 10 s bound is a ceiling, not a delay. ProblemLegacyOverlayAndFile and
- * ProblemToFixByHand failed this wait at the default bound. The play
- * stopped before the shot, so no diff image exists. The cause, the error and
- * the measurements are in
+ * 10 s bound is a ceiling, not a delay. ProblemLegacyOverlayAndFile failed
+ * this wait at the default bound. The play stopped before the shot, so no diff
+ * image exists. The cause, the error and the measurements are in
  * https://linear.app/ctxpipe/issue/CTX-1498#comment-30c1ed78.
  */
 async function findNotices(canvasElement: HTMLElement, count: number) {
@@ -775,12 +774,25 @@ const taxFile: WorkspaceSkippedFile = {
  * Org home page with upgrade and problem notices as toasts: a hydrate problem
  * shows as a warning toast, with no upgrade. The user pressed Fix using agent,
  * so the composer of that Workspace holds the fix prompt, and the problem
- * stays.
+ * stays. Another Workspace skipped only files that have no fix, so it has no
+ * toast.
  */
 export const ProblemOnly = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(
-      ...homeHandlers("owner", {}, { skippedFiles: { handbook: [taxFile] } }),
+      ...homeHandlers(
+        "owner",
+        {},
+        {
+          skippedFiles: {
+            docs: [
+              legacyOverlaySkippedFile,
+              { path: "repositories/web.md", reason: "duplicate_repository" },
+            ],
+            handbook: [taxFile],
+          },
+        },
+      ),
     )
   },
   play: async ({ canvasElement }) => {
@@ -869,49 +881,6 @@ export const ProblemLegacyOverlayAndFile = meta.story({
         "Hydrate skipped knowledge/billing/tax.md: Front matter is not valid. Fix the front matter of this file so that it is valid, then open the change.",
       ),
     )
-  },
-})
-
-/**
- * Org home page with upgrade and problem notices as toasts: a skipped file
- * repeats a linked repository. The agent does not know which one to keep, so
- * the toast offers Open settings in place of Fix using agent. Another Workspace
- * skipped only a file that is not in Git. No step of the user fixes that file,
- * so it has no toast.
- */
-export const ProblemToFixByHand = meta.story({
-  beforeEach: ({ msw }) => {
-    msw.use(
-      ...homeHandlers(
-        "owner",
-        {},
-        {
-          skippedFiles: {
-            docs: [legacyOverlaySkippedFile],
-            handbook: [
-              {
-                path: "sources/github/acme/web.md",
-                reason: "duplicate_repository",
-              },
-            ],
-          },
-        },
-      ),
-    )
-  },
-  play: async ({ canvasElement }) => {
-    const region = await findNotices(canvasElement, 1)
-    await waitFor(() =>
-      expect(
-        within(region).getByText("Handbook: ctxpipe skipped 1 file"),
-      ).toBeVisible(),
-    )
-    expect(
-      within(region).queryByRole("button", { name: /Fix using agent/ }),
-    ).toBeNull()
-    expect(
-      within(region).getByRole("link", { name: "Open settings: Handbook" }),
-    ).toHaveAttribute("href", "/acme/ws/handbook?pane=settings")
   },
 })
 

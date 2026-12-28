@@ -15,7 +15,7 @@ import {
   repositoriesWithoutAccess,
   workspaceHydrateView,
 } from "../projection"
-import { skippedFileInGit } from "../skipped-files"
+import { skippedFileFixable } from "../skipped-files"
 import type { WorkspaceDetail, WorkspaceSkippedFile } from "../types"
 
 /**
@@ -57,7 +57,15 @@ export type WorkspaceNeed =
       /** One provider and one status. */
       sources: [WorkspaceSource, ...WorkspaceSource[]]
     }
-  | { kind: "source_files"; files: { path: string; detail: string | null }[] }
+  | {
+      kind: "source_files"
+      files: {
+        path: string
+        detail: string | null
+        /** The file to edit. Null when only a person can name it. */
+        file: string | null
+      }[]
+    }
   | { kind: "source_merges"; changes: number; urls: string[] }
   | { kind: "skipped_files"; files: WorkspaceSkippedFile[] }
   | { kind: "read_failed"; part: "upgrades" | "sources" }
@@ -66,6 +74,19 @@ type AccessNeed = Extract<
   WorkspaceNeed,
   { kind: "write_access" | "source_access" }
 >
+
+const legacySourcesFile = ".ctxpipe/sources.yaml"
+
+/**
+ * The file that the agent can edit to fix a source that is not valid. The
+ * server checks the path of a `removable` source. The id of a legacy entry has
+ * no slash. Any other path does not have the form of a source file, so a
+ * person must look at it.
+ */
+function fileOfSource(source: WorkspaceSource): string | null {
+  if (source.removable) return source.path
+  return source.path.includes("/") ? null : legacySourcesFile
+}
 
 /**
  * The chat prompt that asks the agent to fix source files that are not valid.
@@ -111,8 +132,6 @@ export function workspaceNeeds(input: {
     if (!names.some((other) => sameRepository(other, name)))
       lost.set(connectionId, [...names, name])
   }
-  // Two valid sources never name one repository: ctxpipe makes the second one
-  // invalid. So a repository has one source here, and one connection.
   const github = items.filter(
     (source) => source.provider === "github" && source.status !== "invalid",
   )
@@ -165,6 +184,15 @@ export function workspaceNeeds(input: {
   }))
   needs.push(...access)
 
+  // Two entries of the legacy sources file can name one repository with two
+  // connections, and a failed run does not say which one it used.
+  const hasOneConnection = (repository: string) =>
+    new Set(
+      github
+        .filter((source) => sourceOfRepository([source], repository))
+        .map((source) => source.connectionId),
+    ).size <= 1
+
   for (const item of input.upgrades) {
     const { failure } = item
     const onWrite =
@@ -174,13 +202,15 @@ export function workspaceNeeds(input: {
     if (onWrite && input.writeAccess === "checking") continue
     const repository =
       failure?.code === "source_access" ? failure.repository : null
+    const lostAccess =
+      repository &&
+      [write, ...access].find((need) =>
+        need.repositories.some((name) => sameRepository(name, repository)),
+      )
     const cause =
       (onWrite
         ? writeBlocked && write
-        : repository &&
-          [write, ...access].find((need) =>
-            need.repositories.some((name) => sameRepository(name, repository)),
-          )) ||
+        : lostAccess && hasOneConnection(repository) && lostAccess) ||
       (item.kind === "reingest" && paused)
     if (cause)
       cause.stops.push(
@@ -194,7 +224,7 @@ export function workspaceNeeds(input: {
         // Workspace that ctxpipe can write has the access again.
         accessBack: onWrite
           ? workspace.writeStatus === "writable"
-          : Boolean(repository && sources),
+          : Boolean(repository && sources && !lostAccess),
       })
   }
 
@@ -229,11 +259,21 @@ export function workspaceNeeds(input: {
 
   const files = [
     ...(sources?.fileError
-      ? [{ path: ".ctxpipe/sources.yaml", detail: sources.fileError }]
+      ? [
+          {
+            path: legacySourcesFile,
+            detail: sources.fileError,
+            file: legacySourcesFile,
+          },
+        ]
       : []),
     ...items
       .filter((source) => source.status === "invalid")
-      .map(({ path, statusDetail }) => ({ path, detail: statusDetail })),
+      .map((source) => ({
+        path: source.path,
+        detail: source.statusDetail,
+        file: fileOfSource(source),
+      })),
   ]
   if (files.length) needs.push({ kind: "source_files", files })
 
@@ -245,10 +285,10 @@ export function workspaceNeeds(input: {
       urls: [...new Set(changes.map((change) => change.pullRequestUrl))],
     })
 
-  // The re-ingestion replaces a file that is not in Git, so that file alone is
-  // no item. The item still counts it, so each place has the same number.
+  // A file that has no fix is no item alone. The item still counts it, so each
+  // place has the same number.
   const skipped = workspace.skippedFiles ?? []
-  if (skipped.some(skippedFileInGit))
+  if (skipped.some(skippedFileFixable))
     needs.push({ kind: "skipped_files", files: skipped })
 
   for (const part of input.failedReads)

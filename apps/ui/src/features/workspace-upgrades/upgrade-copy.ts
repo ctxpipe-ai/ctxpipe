@@ -304,7 +304,7 @@ export const MEMBER_ASK_ADMIN = "Ask an admin"
 type UpgradeGroup = "needs_you" | "working" | "done"
 
 /**
- * The group of an item in the Upgrades card (CTX-980). `needs_you`: the item
+ * The group of an item in the Upgrades row (CTX-980). `needs_you`: the item
  * waits for a person (start, merge, a fix). `working`: ctxpipe works on it, or
  * waits for ctxpipe, and nobody must act. `done`: applied.
  */
@@ -330,7 +330,7 @@ export function upgradeGroup(
 }
 
 /**
- * The items of the Upgrades card in their groups, in one pass. A checking
+ * The items of the Upgrades row in their groups, in one pass. A checking
  * state in `expired` is older than a minute: it is blocked again. A
  * re-ingestion that waits for the format, while a format item is open, goes
  * in the group of that format item and does not count: the format item is

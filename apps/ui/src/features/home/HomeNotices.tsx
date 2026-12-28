@@ -38,6 +38,7 @@ import type {
   Workspace,
   WorkspaceSkippedFile,
 } from "@/features/workspaces/types"
+import { plural } from "@/lib/format"
 import { useIsOrgAdmin } from "@/lib/org-member-role"
 import {
   withDismissedUpgrade,
@@ -152,11 +153,7 @@ function UpgradeToast(props: {
             Always update
           </Button>
           {saveFailed ? (
-            <OpenSettingsButton
-              orgSlug={orgSlug}
-              workspace={workspace}
-              variant="secondary"
-            />
+            <OpenSettingsButton orgSlug={orgSlug} workspace={workspace} />
           ) : null}
           <Button
             variant="quiet"
@@ -222,12 +219,11 @@ function NoticeToast(props: {
 function OpenSettingsButton(props: {
   orgSlug: string
   workspace: Pick<Workspace, "slug" | "displayName">
-  variant: "primary" | "secondary"
 }) {
   const { orgSlug, workspace } = props
   return (
     <Button
-      variant={props.variant}
+      variant="secondary"
       size="sm"
       href={workspaceSettingsHref(orgSlug, workspace.slug)}
       aria-label={`Open settings: ${workspace.displayName}`}
@@ -282,11 +278,7 @@ function FailedUpgradeToast(props: {
         >
           Ask the agent
         </Button>
-        <OpenSettingsButton
-          orgSlug={orgSlug}
-          workspace={workspace}
-          variant="secondary"
-        />
+        <OpenSettingsButton orgSlug={orgSlug} workspace={workspace} />
         <Button
           variant="quiet"
           size="sm"
@@ -303,8 +295,7 @@ function FailedUpgradeToast(props: {
 /**
  * One hydrate problem of a Workspace: the files that hydrate skipped, as
  * Workspace settings lists them. "Fix using agent" puts a prompt into the
- * Home composer for that Workspace. A skipped file that is not front matter
- * gets "Open settings", so the toast is never a dead end.
+ * Home composer for that Workspace. At least one of the files has a fix.
  */
 function HydrateProblemToast(props: {
   orgSlug: string
@@ -317,7 +308,6 @@ function HydrateProblemToast(props: {
   const [first] = skippedFiles
   const count = skippedFiles.length
   const more = count - 1
-  const fixable = skippedFiles.filter(skippedFileFixable)
   // Hydrate lists files of Git first, so the first skip can hide the cause of
   // a legacy overlay file. Name that cause too.
   const overlay = skippedFiles.find((file) => !skippedFileInGit(file))
@@ -326,7 +316,7 @@ function HydrateProblemToast(props: {
       icon={IconAlertTriangle}
       iconClassName="text-amber-300"
       href={workspaceSettingsHref(orgSlug, workspace.slug)}
-      title={`${workspace.displayName}: ctxpipe skipped ${count} ${count === 1 ? "file" : "files"}`}
+      title={`${workspace.displayName}: ctxpipe skipped ${plural(count, "file")}`}
       description={
         <>
           {first ? (
@@ -350,24 +340,19 @@ function HydrateProblemToast(props: {
       }
     >
       <div className="flex flex-wrap gap-2 max-sm:w-full">
-        {fixable.length > 0 ? (
-          <Button
-            variant="primary"
-            size="sm"
-            onPress={() =>
-              onFixWithAgent(workspace.id, skippedFilesFixPrompt(fixable))
-            }
-            aria-label={`Fix using agent: ${workspace.displayName}, skipped files`}
-          >
-            Fix using agent
-          </Button>
-        ) : (
-          <OpenSettingsButton
-            orgSlug={orgSlug}
-            workspace={workspace}
-            variant="primary"
-          />
-        )}
+        <Button
+          variant="primary"
+          size="sm"
+          onPress={() =>
+            onFixWithAgent(
+              workspace.id,
+              skippedFilesFixPrompt(skippedFiles.filter(skippedFileFixable)),
+            )
+          }
+          aria-label={`Fix using agent: ${workspace.displayName}, skipped files`}
+        >
+          Fix using agent
+        </Button>
         <Button
           variant="quiet"
           size="sm"
@@ -449,10 +434,6 @@ export function HomeNoticeToasts(props: {
       toasts={toasts}
     />
   )
-}
-
-function plural(count: number, word: string) {
-  return `${count} ${word}${count === 1 ? "" : "s"}`
 }
 
 /**

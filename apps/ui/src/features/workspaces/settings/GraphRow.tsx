@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/Button"
 import { Link as TextLink } from "@/components/ui/Link"
 import { formatElapsed } from "@/features/workspace-upgrades/upgrade-progress"
+import { plural } from "@/lib/format"
 import { useNow } from "@/lib/useNow"
 
 import type { IngestionItem } from "../ingestion"
@@ -19,7 +20,7 @@ import { SettingsRow, type SettingsState } from "./SettingsRows"
  * newest commit, where do answers come from while a new repository loads,
  * and which files it skipped.
  */
-export function GraphCard(props: {
+export function GraphRow(props: {
   workspace: WorkspaceDetail
   /** The hydrate of the newest commit that runs now. */
   hydrate: IngestionItem | null
@@ -67,8 +68,7 @@ export function GraphCard(props: {
     },
   }
   const state = states[status]
-  // A file that is not in Git is not for the user to fix.
-  const inGit = skipped.some(skippedFileInGit)
+  const fixable = skipped.some(skippedFileFixable)
   const rowState: SettingsState =
     status !== "ready"
       ? state
@@ -76,8 +76,8 @@ export function GraphCard(props: {
         ? { label: "Indexing", tone: "working" }
         : skipped.length
           ? {
-              label: `${skipped.length} ${skipped.length === 1 ? "file" : "files"} skipped`,
-              tone: inGit ? "attention" : "neutral",
+              label: `${plural(skipped.length, "file")} skipped`,
+              tone: fixable ? "attention" : "neutral",
             }
           : state
   return (
@@ -113,12 +113,11 @@ export function GraphCard(props: {
           <div className="border-t border-white/[0.06] pt-related">
             <div role="alert" className="flex flex-col gap-pair">
               <h3 className="type-label text-foreground">
-                ctxpipe skipped {skipped.length}{" "}
-                {skipped.length === 1 ? "file" : "files"}
+                ctxpipe skipped {plural(skipped.length, "file")}
               </h3>
               <p className="max-w-prose type-meta text-muted-foreground">
                 Chat, MCP, search, and the graph do not use these files.
-                {inGit
+                {fixable
                   ? " Fix each file that is in Git and push the change to the default branch."
                   : ""}
               </p>
@@ -147,7 +146,6 @@ export function GraphCard(props: {
                       {skippedFileCopy(file)}
                     </p>
                   </div>
-                  {/* Only front matter in a file of Git is for the agent to fix. */}
                   {onFixWithAgent && skippedFileFixable(file) ? (
                     <Button
                       variant="secondary"

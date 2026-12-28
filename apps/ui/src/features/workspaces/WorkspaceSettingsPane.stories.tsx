@@ -920,7 +920,8 @@ export const OneCauseStopsManyParts = meta.story({
 /**
  * Settings pane of a Workspace with five causes that have nothing to do with
  * each other. The first item unblocks the most and has the white button. Each
- * other item has one quiet button, and a long file list is cut to three.
+ * other item has one quiet button, and a long file list is cut to three. The
+ * agent gets the source files, and the list names the file to change by hand.
  */
 export const SeveralThingsNeedYou = meta.story({
   args: { onFixWithAgent: fn() },
@@ -935,16 +936,21 @@ export const SeveralThingsNeedYou = meta.story({
       "ctxpipe cannot read partner/app",
       "The re-ingestion failed",
       "Linear is not connected",
-      "4 source files are not valid",
+      "5 source files are not valid",
       "Merge 2 source changes",
     ])
-    await expect(needs.getByText("And 1 more.")).toBeVisible()
+    await expect(needs.getByText("And 2 more.")).toBeVisible()
+    await expect(
+      needs.getByText(
+        "The agent cannot fix repositories/tools.md. Change this file in Git.",
+      ),
+    ).toBeVisible()
     await userEvent.click(
       needs.getByRole("button", { name: "Fix using agent" }),
     )
     await expect(args.onFixWithAgent).toHaveBeenCalledWith(
-      expect.stringContaining(
-        '"sources/slack/engineering.md","sources/slack/incidents.md"',
+      expect.stringMatching(
+        /\["sources\/slack\/engineering\.md",.*"sources\/slack\/support\.md"\]$/,
       ),
     )
     await waitFor(() =>
@@ -992,6 +998,16 @@ export const SeveralThingsNeedYou = meta.story({
                 statusDetail: "Unknown key: channel",
               }),
             ),
+            workspaceSourceFixture({
+              path: "repositories/tools.md",
+              provider: null,
+              connectionId: null,
+              connectionName: null,
+              status: "invalid",
+              statusDetail:
+                "ctxpipe links only GitHub repositories. Move the link into .ctxpipe/sources.yaml or remove the file.",
+              removable: false,
+            }),
           ],
           pendingChanges: [31, 32].map((number) => ({
             path: `sources/linear/team-${number}.md`,

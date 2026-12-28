@@ -29,7 +29,7 @@ import { useWriteAccess } from "./use-write-access"
  * The repository of the Workspace: which one, can ctxpipe push to it, and
  * the root folder. The context repository dialog changes the repository.
  */
-export function RepositoryCard(props: {
+export function RepositoryRow(props: {
   orgSlug: string
   workspace: WorkspaceDetail
   /** Opens the context repository dialog. */

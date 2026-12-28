@@ -86,6 +86,7 @@ describe("workspacePollMs", () => {
             reason: "malformed" as const,
             source: "legacy-overlay" as const,
           },
+          { path: "b.md", reason: "duplicate_repository" as const },
         ],
       },
       false,
