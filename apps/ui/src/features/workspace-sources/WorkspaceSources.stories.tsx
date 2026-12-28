@@ -38,7 +38,7 @@ import { WorkspaceSources } from "./WorkspaceSources"
 const meta = preview.meta({
   title: "Components/WorkspaceSources/Sources",
   component: WorkspaceSources,
-  // The width of the Sources card in the Workspace settings pane, and no
+  // The width of the Sources row in the Workspace settings pane, and no
   // fixed height: the shot holds the section, not an empty area below it.
   decorators: [
     (Story) => (
