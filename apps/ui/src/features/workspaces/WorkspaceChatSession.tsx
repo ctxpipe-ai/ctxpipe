@@ -412,6 +412,7 @@ export function WorkspaceChatSession(props: {
         />
       }
       headerExtra={props.headerExtra}
+      onOpenSettings={() => props.onOpenPane?.({ kind: "settings" })}
       branch={
         prepareQuery.isSuccess && gitStatus?.branch
           ? {

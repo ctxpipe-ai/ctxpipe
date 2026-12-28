@@ -140,7 +140,9 @@ export const readOnlyWorkspace: Workspace = {
   slug: "handbook",
   displayName: "Handbook",
   writeStatus: "read_only",
-  readOnlyReason: "The GitHub App cannot write to this repository.",
+  readOnlyReason:
+    "The GitHub App cannot write to this repository. An owner of the GitHub account can approve the permission Contents: Read and write.",
+  writeAccessFix: "github_access",
 }
 
 export const pendingWriteWorkspace: Workspace = {

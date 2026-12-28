@@ -37,7 +37,7 @@ import {
 import {
   WRITE_CHECK_POLL_CAP_MS,
   workspaceHydrateView,
-  workspacePrepareNeedsPoll,
+  workspacePollMs,
   workspaceProjectionReady,
   writeCheckInFlight,
 } from "./projection"
@@ -179,6 +179,10 @@ function WorkspacePrepareFailedLayout(props: {
               />
             )
           }
+          onOpenSettings={() => {
+            setPane({ kind: "settings" })
+            setPaneCollapsed(false)
+          }}
         >
           <div className="flex min-h-0 flex-1 items-center justify-center px-8 py-12">
             <WorkspaceHydrateFailedBody
@@ -247,12 +251,10 @@ function WorkspaceSurfaceReady(props: {
   const { data: workspace } = useSuspenseQuery({
     ...workspaceDetailOptions(orgSlug, workspaceSlug),
     refetchInterval: (query) => {
-      const interval = pollWhileOk(2000)(query)
-      if (interval === false) return false
       const data = query.state.data
-      if (!data) return false
-      if (stalledRef.current && writeCheckInFlight(data)) return false
-      return workspacePrepareNeedsPoll(data) ? interval : false
+      const ms =
+        data != null && workspacePollMs(data, { stalled: stalledRef.current })
+      return ms ? pollWhileOk(ms)(query) : false
     },
   })
   const stall = {
