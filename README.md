@@ -14,7 +14,7 @@
   <a href="#get-started"><strong>Get started</strong></a> ·
   <a href="https://docs.ctxpipe.ai">Docs</a> ·
   <a href="https://www.ctxpipe.ai/blog/orgbench">OrgBench</a> ·
-  <a href="https://www.ctxpipe.ai/early-access">Hosted access</a>
+  <a href="https://www.ctxpipe.ai/request-hosted-access">Hosted access</a>
 </p>
 
 To deploy ctxpipe to your own AWS account with an AI coding agent, give the
@@ -105,7 +105,7 @@ also showed no clear difference. All eight questions used GitHub alone.
   Your deployment sends model requests directly to the provider you choose.
   Check [production readiness](https://docs.ctxpipe.ai/docs/self-hosting/production-readiness)
   before you use it in production.
-- **Use hosted ctxpipe.** [Request early access](https://www.ctxpipe.ai/early-access)
+- **Use hosted ctxpipe.** [Request hosted access](https://www.ctxpipe.ai/request-hosted-access)
   or [book a demo](https://cal.com/ctxpipe/30min). See
   [what we read, store, and send to model providers](https://docs.ctxpipe.ai/docs/resources/data-processing).
 
