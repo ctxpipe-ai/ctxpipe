@@ -201,7 +201,7 @@ export function frontValue(yaml, key) {
 }
 
 /** A top-level list of a front matter block, in block or flow form. */
-function frontList(yaml, key) {
+export function frontList(yaml, key) {
   const lines = yaml.split("\n")
   const at = lines.findIndex((l) => l.startsWith(`${key}:`))
   if (at === -1) return []
@@ -804,18 +804,36 @@ export function writeStep(step, plans, skipped = [], options = {}) {
     if (!atBase.has(path)) atBase.set(path, baseBlob(step, path) !== null)
     return atBase.get(path)
   }
-  const place = (plan) => {
-    if (placed.has(plan.path)) return
-    placed.add(plan.path)
+  // The plans of this step that the claims of `plan` link to.
+  const linked = function* (plan) {
     for (const claim of plan.claims) {
       const path = posix.normalize(
         posix.join(posix.dirname(plan.path), claim.to),
       )
       const target = byPath.get(path)
       if (target && (options.claimOrder !== "created" || !existsAtBase(path)))
-        place(target)
+        yield target
     }
-    sorted.push(plan)
+  }
+  // A list and not a recursion: a source can give a chain of claims that is
+  // longer than the stack.
+  const place = (first) => {
+    const open = []
+    const enter = (plan) => {
+      if (placed.has(plan.path)) return
+      placed.add(plan.path)
+      open.push({ plan, targets: linked(plan) })
+    }
+    enter(first)
+    while (open.length) {
+      const { plan, targets } = open.at(-1)
+      const { value, done } = targets.next()
+      if (!done) enter(value)
+      else {
+        open.pop()
+        sorted.push(plan)
+      }
+    }
   }
   for (const plan of [...byPath.values()].sort((a, b) =>
     a.path < b.path ? -1 : 1,
@@ -826,6 +844,8 @@ export function writeStep(step, plans, skipped = [], options = {}) {
     return { ops: [], skipped, more: false }
   }
   let at = sorted.length
+  /** The plans that this page writes, by path, with the new text. */
+  const page = new Map()
   for (const [index, plan] of sorted.entries()) {
     const { text, before, skip } = planText(step, plan)
     if (skip) {
@@ -848,10 +868,30 @@ export function writeStep(step, plans, skipped = [], options = {}) {
     room.staged -= grows
     room.patch -= opSize
     if (earlier === undefined) room.ops -= 1
-    stagedBefore.set(plan.path, Buffer.byteLength(text))
-    const file = stagedFile(step, plan.path)
+    page.set(plan.path, { plan, text })
+  }
+  // A page can end inside a cycle of claims. A claim to a file of a later page
+  // then waits: that page adds it. Else the validator would refuse this file,
+  // and each file that links to it, on each page.
+  const waits = (from, claim) => {
+    const path = posix.normalize(posix.join(posix.dirname(from), claim.to))
+    return (
+      byPath.has(path) &&
+      !page.has(path) &&
+      !stagedBefore.has(path) &&
+      !existsAtBase(path)
+    )
+  }
+  for (const [path, { plan, text }] of page) {
+    const claims = plan.claims.filter((claim) => !waits(path, claim))
+    const next =
+      claims.length === plan.claims.length
+        ? { text }
+        : planText(step, { ...plan, claims })
+    if (next.text === next.before) continue
+    const file = stagedFile(step, path)
     ensureParent(file)
-    writeFileSync(file, text)
+    writeFileSync(file, next.text)
   }
   const ops = writePatch(step, {
     more,

@@ -21,6 +21,10 @@ export type CatalogRow =
       entry: Extract<ConnectorEntry, { availability: "coming_soon" }>
     }
   | {
+      kind: "in_repositories"
+      entry: Extract<ConnectorEntry, { availability: "in_repositories" }>
+    }
+  | {
       kind: "available"
       entry: AvailableConnectorEntry
       count: number
@@ -48,6 +52,8 @@ function catalogRow(
   switch (entry.availability) {
     case "coming_soon":
       return { kind: "coming_soon", entry }
+    case "in_repositories":
+      return { kind: "in_repositories", entry }
     case "available": {
       const own = connections.filter((row) => row.type === entry.id)
       const status =

@@ -1,0 +1,697 @@
+#!/usr/bin/env node
+// backstage: a repository-wide step on the assembled ref, after `ownership`
+// (CTX-72). It reads the Backstage catalog files of the source
+// (catalog-lib.mjs) and adds what they say to the knowledge files: who owns a
+// package, what it depends on, and which APIs it offers and uses. An entity
+// that has a file already (from classify-kind, ownership, or apis) gets no
+// second file. No model runs, and the script makes no request.
+//
+// Each line that the script writes names the source repository and the
+// catalog file, and a claim line names its claim. A later run finds the lines
+// that the catalog no longer gives, and removes them with their claims.
+//
+// node backstage.mjs --root /ctxpipe --source /ctxpipe/source/<handle> \
+//   --source-url <url> --source-path <path> --roots <root-to-file map>
+
+import { createHash } from "node:crypto"
+import { writeFileSync } from "node:fs"
+import { posix } from "node:path"
+
+import {
+  claimBytes,
+  existingClaims,
+  fileClaims,
+  frontList,
+  frontMatter,
+  frontValue,
+  isListPart,
+  nameKey,
+  relativeTo,
+  scriptStep,
+  writeStep,
+} from "../../bin/knowledge-lib.mjs"
+import {
+  DENIED_HEADINGS,
+  looksLikeInstruction,
+} from "../../bin/purpose-lib.mjs"
+import {
+  baseBlob,
+  blobContent,
+  ensureParent,
+  listBasePaths,
+  readBaseBlobs,
+  STEP_LIMITS,
+  stagedFile,
+  writeDeletes,
+} from "../../bin/stage-lib.mjs"
+import {
+  inTestFolder,
+  trackedFiles,
+} from "../../discover-roots/scripts/roots-lib.mjs"
+import { slug } from "../../ownership/scripts/owners-lib.mjs"
+import { readCatalog } from "./catalog-lib.mjs"
+
+const { step, source, sourcePath, repository, roots, skipped } = scriptStep()
+const skip = (path, reason) => skipped.push({ path, reason })
+
+const FOLDERS = {
+  Service: "services",
+  App: "apps",
+  Library: "libraries",
+  API: "apis",
+  Team: "teams",
+  Database: "databases",
+  Stream: "streams",
+  Infrastructure: "infrastructure",
+}
+const PACKAGE_KINDS = ["Service", "App", "Library"]
+
+/** The words of a `spec.type` that make its kind clear, in the order of the check. */
+const COMPONENT_KINDS = [
+  ["Library", ["library", "lib", "sdk", "package", "module", "plugin"]],
+  ["App", ["website", "web", "webapp", "app", "application", "frontend", "ui"]],
+  [
+    "Service",
+    ["service", "microservice", "backend", "api", "server", "worker"],
+  ],
+]
+const RESOURCE_KINDS = [
+  [
+    "Database",
+    [
+      ...["database", "db", "bucket", "cache", "postgres", "postgresql"],
+      ...["mysql", "mongodb", "redis", "dynamodb", "elasticsearch"],
+    ],
+  ],
+  ["Stream", ["topic", "queue", "stream"]],
+  ["Infrastructure", ["cluster", "infrastructure", "network", "vpc"]],
+]
+function kindOf(kinds, type) {
+  const words = (type ?? "").toLowerCase().split(/[^a-z0-9]+/)
+  return kinds.find(([, of]) => of.some((w) => words.includes(w)))?.[0] ?? null
+}
+
+/** The triples of allowedConnections.ts that a relation of the catalog can give. */
+const TRIPLES = new Set([
+  "Service EXPOSES_API API",
+  "Service CONSUMES_API API",
+  "Service DEPENDS_ON Service",
+  "Service DEPENDS_ON Library",
+  "Service DEPENDS_ON Database",
+  "App DEPENDS_ON Database",
+  ...PACKAGE_KINDS.map((kind) => `Team OWNS ${kind}`),
+  ...PACKAGE_KINDS.flatMap((a) =>
+    PACKAGE_KINDS.map((b) => `${a} PART_OF ${b}`),
+  ),
+])
+
+// --- the lines of this step -------------------------------------------------
+
+const line = (text, file) =>
+  `- Backstage: \`${repository}\` ${text} (\`${file}\`)`
+const LINE = /^- Backstage: `([^`]+)` (.*) \(`([^`]+)`\)$/
+const IDENTITY = /^describes it as `([^`]+)`/
+const CLAIM = /^gives ([A-Z_]+) `([^`]+)`/
+/** The sentence of each file that this step made for this source. */
+const MADE = `A script made this file from the Backstage catalog of \`${repository}\`.`
+
+/** The lines of this step in a text: `{ raw, repository, file, entity, claim }`. */
+const linesOf = (text) =>
+  text.split("\n").flatMap((raw) => {
+    const found = LINE.exec(raw.trim())
+    if (!found) return []
+    const claim = CLAIM.exec(found[2])
+    return [
+      {
+        raw: raw.trim(),
+        repository: found[1],
+        file: found[3],
+        entity: IDENTITY.exec(found[2])?.[1] ?? null,
+        claim: claim && `${claim[2]} ${claim[1]}`,
+      },
+    ]
+  })
+
+// --- the context files at the step base -------------------------------------
+// The step base and not the index: the index has a size limit, and a file that
+// it does not hold would get a second file.
+
+const paths = listBasePaths(step).filter(
+  (path) => /^knowledge\/.*\.md$/.test(path) && !isListPart(path),
+)
+readBaseBlobs(step, paths)
+const context = paths.flatMap((path) => {
+  const text = blobContent(step, baseBlob(step, path)).toString("utf8")
+  const yaml = frontMatter(text)
+  if (!yaml) return []
+  const generated = frontValue(yaml, "generated_by") === "ctxpipe-extract"
+  const sources = generated ? frontList(yaml, "sources") : []
+  return [
+    {
+      path,
+      text,
+      kind: frontValue(yaml, "kind"),
+      name: frontValue(yaml, "name") ?? "",
+      root: frontValue(yaml, "root"),
+      sources,
+      /** This source wrote the file, with or without another one. */
+      ours: sources.includes(sourcePath),
+      /** Only this source: the validator lets the step remove text. */
+      sole: sources.length > 0 && sources.every((s) => s === sourcePath),
+    },
+  ]
+})
+const contextByPath = new Map(context.map((file) => [file.path, file]))
+/** The file that has the identity line of an entity: `[reference, file]`. */
+const described = new Map()
+const lines = new Map()
+for (const file of context) {
+  const found = linesOf(file.text)
+  if (found.length) lines.set(file.path, found)
+  for (const { entity } of found) {
+    if (!entity) continue
+    // A reference with more than one file is not clear, so it links to none.
+    const known = described.get(entity)
+    described.set(entity, known === undefined || known === file ? file : null)
+  }
+}
+
+// --- the file of each entity -------------------------------------------------
+
+const { entities, skipped: unread } = readCatalog(source, trackedFiles(source))
+skipped.push(...unread)
+const byRef = new Map(entities.map((entity) => [entity.ref, entity]))
+const taken = new Set()
+const usedPaths = new Set(paths.map((path) => path.toLowerCase()))
+const hash = (text) =>
+  createHash("sha256").update(text).digest("hex").slice(0, 8)
+
+// A file that this step made does not count: when another step describes the
+// same thing later, that file takes the entity.
+const byName = new Map()
+for (const file of context.filter((f) => f.ours && !f.text.includes(MADE))) {
+  const key = nameKey(file.name)
+  byName.set(key, [...(byName.get(key) ?? []), file])
+}
+/** The one file of this source with the name of the entity and one of `kinds`, or null. */
+function sameName(entity, kinds) {
+  const found = (byName.get(nameKey(entity.name)) ?? []).filter(
+    (f) => kinds.includes(f.kind) && !taken.has(f.path),
+  )
+  return found.length === 1 ? found[0] : null
+}
+
+/** Use an existing context file for an entity. */
+function use(entity, file) {
+  taken.add(file.path)
+  entity.target = { path: file.path, kind: file.kind, write: true }
+}
+
+let samples = 0
+/** The file of an entity that no other step described: the file of an earlier run, or a new one. */
+function make(entity, kind, name = entity.name) {
+  // A test or an example folder holds a sample catalog. Its entity counts only
+  // when the folder is a root, because then it has a file already.
+  if (inTestFolder(posix.dirname(entity.file))) {
+    samples++
+    return
+  }
+  if (DENIED_HEADINGS.some((heading) => heading.test(name))) {
+    skip(
+      entity.file,
+      "An entity has a name that a knowledge file cannot have as its heading",
+    )
+    return
+  }
+  const known = described.get(entity.ref)
+  let path =
+    known?.sole && known.kind === kind && known.text.includes(MADE)
+      ? known.path
+      : null
+  const base = slug(name).slice(0, 80)
+  for (const option of [
+    base,
+    `${slug(repository.split("/")[1])}-${base}`,
+    `${base}-${hash(entity.ref)}`,
+  ]) {
+    if (path) break
+    const free = `knowledge/${FOLDERS[kind]}/${option}.md`
+    if (!usedPaths.has(free)) path = free
+  }
+  if (!path) {
+    skip(entity.file, "Another file has the path of the file of an entity")
+    return
+  }
+  usedPaths.add(path)
+  taken.add(path)
+  entity.target = { path, kind, write: true }
+  entity.create = {
+    kind,
+    name,
+    summary:
+      entity.description ??
+      `${kind === "Team" ? "Group" : kind} \`${entity.ref}\` of the Backstage catalog of ${repository}.`,
+    intro: [
+      MADE,
+      entity.description
+        ? `> ${entity.description}\n\nSource: ${entity.file}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  }
+}
+
+const ofKind = (kind) => entities.filter((entity) => entity.kind === kind)
+
+// Components: the package file of the folder of the catalog file.
+const rootFiles = new Map(
+  roots.flatMap((root) => {
+    const files = root.files.filter((f) => PACKAGE_KINDS.includes(f.kind))
+    const file = files.length === 1 && contextByPath.get(files[0].path)
+    return file ? [[root.path, file]] : []
+  }),
+)
+const sameRepository = (name) => name.toLowerCase() === repository.toLowerCase()
+const isForeign = (entity) =>
+  entity.repository !== null && !sameRepository(entity.repository)
+const folderOf = (entity) => entity.path ?? posix.dirname(entity.file)
+const components = ofKind("component")
+const own = components.filter((entity) => !isForeign(entity))
+const inFolder = new Map()
+for (const entity of own)
+  inFolder.set(folderOf(entity), (inFolder.get(folderOf(entity)) ?? 0) + 1)
+for (const entity of own) {
+  const file = rootFiles.get(folderOf(entity))
+  if (
+    file &&
+    (inFolder.get(folderOf(entity)) === 1 ||
+      nameKey(file.name) === nameKey(entity.name)) &&
+    !taken.has(file.path)
+  )
+    use(entity, file)
+}
+
+/**
+ * The package file of a Component of another repository (a central catalog).
+ * `linked` is true when the Workspace has that repository. Its files belong to
+ * another source, so the step only links to them.
+ */
+const repositories = new Map(
+  context
+    .filter((f) => f.kind === "Repository" && f.sources.length === 1)
+    .map((f) => [f.name.toLowerCase(), f.sources[0]]),
+)
+const packages = new Map()
+for (const file of context)
+  if (PACKAGE_KINDS.includes(file.kind) && file.sources.length === 1)
+    packages.set(file.sources[0], [
+      ...(packages.get(file.sources[0]) ?? []),
+      file,
+    ])
+function foreignFile(entity) {
+  const from = repositories.get(entity.repository.toLowerCase())
+  if (!from) return { linked: false }
+  const files = packages.get(from) ?? []
+  const found = entity.path
+    ? files.filter((f) => f.root === entity.path)
+    : files.length === 1
+      ? files
+      : files.filter((f) => nameKey(f.name) === nameKey(entity.name))
+  return { linked: true, file: found.length === 1 ? found[0] : null }
+}
+
+let foreignWithoutFile = 0
+const unclear = new Map()
+for (const entity of components) {
+  if (entity.target) continue
+  if (isForeign(entity)) {
+    const { linked, file } = foreignFile(entity)
+    if (file) entity.target = { path: file.path, kind: file.kind, write: false }
+    else if (linked) foreignWithoutFile++
+    if (linked) continue
+  }
+  const known = isForeign(entity) ? null : sameName(entity, PACKAGE_KINDS)
+  const kind = kindOf(COMPONENT_KINDS, entity.type)
+  if (known) use(entity, known)
+  else if (kind) make(entity, kind)
+  else unclear.set("Component", (unclear.get("Component") ?? 0) + 1)
+}
+
+// Groups: a group of a GitHub team is the Team file of `ownership`.
+const teams = new Map(
+  context
+    .filter((f) => f.kind === "Team" && f.path.startsWith("knowledge/teams/"))
+    .map((f) => [f.name.toLowerCase(), f]),
+)
+for (const entity of ofKind("group")) {
+  const name = entity.team ?? entity.ref
+  const known = teams.get(name.toLowerCase())
+  if (known) {
+    // A Team file is shared, as for `ownership`.
+    entity.target = { path: known.path, kind: "Team", write: true }
+    continue
+  }
+  make(entity, "Team", name)
+  if (entity.create) teams.set(name.toLowerCase(), entity.target)
+}
+const [repositoryOwner] = repository.split("/")
+/** The Team file of an owner reference, or null. */
+function teamOf(ref) {
+  const group = byRef.get(ref)
+  if (group) return group.target ?? null
+  const found = described.get(ref) ?? teams.get(ref)
+  if (found?.kind === "Team")
+    return { path: found.path, kind: "Team", write: true }
+  // The GitHub import of Backstage gives a group the slug of its team.
+  const name = /^group:default\/(.*)$/.exec(ref)?.[1]
+  const team = teams.get(`${repositoryOwner}/${name}`.toLowerCase())
+  return team ? { path: team.path, kind: "Team", write: true } : null
+}
+
+// APIs: the file of `apis` for the same definition file.
+const definedIn = new Map()
+for (const file of context.filter((f) => f.kind === "API" && f.ours))
+  for (const raw of file.text.split("\n")) {
+    const found = /^- `([^`]+)` defines it in `([^`]+)`$/.exec(raw.trim())
+    if (found?.[1] !== repository) continue
+    definedIn.set(found[2], [...(definedIn.get(found[2]) ?? []), file])
+  }
+for (const entity of ofKind("api")) {
+  const files = (definedIn.get(entity.definition) ?? []).filter(
+    (f) => !taken.has(f.path),
+  )
+  const known =
+    files.find((f) => nameKey(f.name) === nameKey(entity.name)) ??
+    files[0] ??
+    sameName(entity, ["API"])
+  if (known) use(entity, known)
+  else make(entity, "API")
+}
+
+for (const entity of ofKind("resource")) {
+  const kind = kindOf(RESOURCE_KINDS, entity.type)
+  const known = kind && sameName(entity, [kind])
+  if (known) use(entity, known)
+  else if (kind) make(entity, kind)
+  else unclear.set("Resource", (unclear.get("Resource") ?? 0) + 1)
+}
+for (const [kind, count] of unclear)
+  skip(
+    null,
+    `${count} entities of kind ${kind} have a spec.type that gives no clear kind, so the script made no file for them`,
+  )
+if (samples)
+  skip(
+    null,
+    `${samples} entities are in a test or an example folder, so the script made no file for them`,
+  )
+if (foreignWithoutFile)
+  skip(
+    null,
+    `${foreignWithoutFile} Components are in another linked repository that has no clear file for them`,
+  )
+
+// --- the lines and the claims of each file ------------------------------------
+
+/** Path to `{ create, items }`; an item is `{ text, claim? }`. */
+const planned = new Map()
+function add(target, item, create) {
+  const plan = planned.get(target.path) ?? { items: [] }
+  plan.create ??= create ?? null
+  plan.items.push(item)
+  planned.set(target.path, plan)
+}
+
+/** The file of a reference: an entity of this catalog, or a file that another catalog describes. */
+function targetOf(ref) {
+  const entity = byRef.get(ref)
+  return entity ? (entity.target ?? null) : (described.get(ref) ?? null)
+}
+
+let onOtherFiles = 0
+/** `from` has the relation `predicate` to `to`: a claim when the graph has it, else text. */
+function relate({ entity, from, predicate, to, ref, word }) {
+  if (!from?.write) {
+    if (from) onOtherFiles++
+    return
+  }
+  if (from.path === to?.path) return
+  if (!to || !TRIPLES.has(`${from.kind} ${predicate} ${to.kind}`)) {
+    add(from, { text: line(`says ${word} \`${ref}\``, entity.file) })
+    return
+  }
+  const claim = {
+    to: relativeTo(from.path, to.path),
+    predicate,
+    evidence: { path: entity.file, kind: "script" },
+  }
+  add(from, {
+    text: line(
+      `gives ${predicate} \`${claim.to}\` for \`${ref}\``,
+      entity.file,
+    ),
+    claim,
+  })
+}
+
+for (const entity of entities) {
+  const { target, ref, file } = entity
+  if (!target) continue
+  if (target.write) {
+    const system = entity.system
+    const facts = [
+      ["type", entity.type],
+      ["lifecycle", entity.lifecycle],
+      ["owner", entity.owner],
+      ["parent", entity.parent],
+      ["system", system],
+      ["domain", byRef.get(system)?.domain],
+      ...entity.annotations.map(({ key, text }) => [key, text]),
+    ]
+    add(
+      target,
+      {
+        text: line(
+          [
+            `describes it as \`${ref}\``,
+            ...facts.filter(([, v]) => v).map(([key, v]) => `${key} \`${v}\``),
+          ].join(", "),
+          file,
+        ),
+      },
+      entity.create,
+    )
+  }
+  const team =
+    PACKAGE_KINDS.includes(target.kind) && entity.owner && teamOf(entity.owner)
+  if (team)
+    relate({ entity, from: team, predicate: "OWNS", to: target, ref, word: "" })
+  for (const [field, predicate] of [
+    ["providesApis", "EXPOSES_API"],
+    ["consumesApis", "CONSUMES_API"],
+    ["dependsOn", "DEPENDS_ON"],
+  ])
+    for (const other of entity[field])
+      relate({
+        entity,
+        from: target,
+        predicate,
+        to: targetOf(other),
+        ref: other,
+        word: field,
+      })
+  if (entity.subcomponentOf)
+    relate({
+      entity,
+      from: target,
+      predicate: "PART_OF",
+      to: targetOf(entity.subcomponentOf),
+      ref: entity.subcomponentOf,
+      word: "subcomponentOf",
+    })
+  // The other entity depends on this one. The claim goes on its file, when
+  // this catalog describes it.
+  for (const other of entity.dependencyOf) {
+    const from = byRef.get(other)?.target
+    if (from)
+      relate({
+        entity,
+        from,
+        predicate: "DEPENDS_ON",
+        to: target,
+        ref,
+        word: "dependsOn",
+      })
+    else if (target.write)
+      add(target, { text: line(`says dependencyOf \`${other}\``, file) })
+  }
+}
+if (onOtherFiles)
+  skip(
+    null,
+    `${onOtherFiles} relations are of Components of another linked repository: their files belong to another source, so the script did not write them`,
+  )
+
+// --- what the catalog no longer gives -----------------------------------------
+
+/** `text` without the lines `stale`, and without the claims that only they name. */
+function withoutLines(text, stale) {
+  const gone = new Set(stale.map((l) => l.raw))
+  const kept = new Set(
+    linesOf(text)
+      .filter((l) => l.claim && !gone.has(l.raw))
+      .map((l) => `${l.claim} ${l.file}`),
+  )
+  const claims = new Set(
+    stale
+      .filter((l) => l.claim && !kept.has(`${l.claim} ${l.file}`))
+      .map((l) => `${l.claim} ${l.file}`),
+  )
+  const yaml = frontMatter(text)
+  const at = text.indexOf(yaml)
+  // The host writes each claim as a list item at two spaces.
+  const blocks = yaml.split(/^(?= {2}- |[^\s-])/m)
+  const next = blocks.filter((block) => {
+    if (!block.startsWith("  - ")) return true
+    const [key] = existingClaims(`claims:\n${block}`) ?? []
+    const path = frontValue(block.replace(/^ {4,6}/gm, ""), "path")
+    return !claims.has(`${key} ${path}`)
+  })
+  const list = next.indexOf("claims:\n")
+  if (list !== -1 && !next[list + 1]?.startsWith("  - ")) next.splice(list, 1)
+  const body = text
+    .slice(at + yaml.length)
+    .split("\n")
+    .filter((l) => !gone.has(l.trim()))
+    .join("\n")
+  return `${text.slice(0, at)}${next.join("")}${body}`
+}
+
+/** True when a file that this step made says nothing more. */
+const isEmpty = (text) =>
+  fileClaims(text)?.size === 0 && !/^[-*] \S/m.test(text)
+
+const cleaned = new Map()
+const empty = []
+for (const file of context) {
+  if (!file.sole) continue
+  const wanted = new Set(planned.get(file.path)?.items.map((i) => i.text))
+  const stale = (lines.get(file.path) ?? []).filter(
+    (l) => l.repository === repository && !wanted.has(l.raw),
+  )
+  const text = stale.length ? withoutLines(file.text, stale) : file.text
+  if (!wanted.size && text.includes(MADE) && isEmpty(text))
+    empty.push(file.path)
+  else if (stale.length) cleaned.set(file.path, text)
+}
+
+if (!process.argv.includes("--count")) {
+  // The validator lets a step delete at most 20% of the files of the source.
+  const limit = Math.floor(context.filter((f) => f.sole).length * 0.2)
+  if (empty.length)
+    writeDeletes(
+      step,
+      Object.fromEntries(
+        empty.slice(0, limit).map((path) => [
+          path,
+          {
+            baseBlob: baseBlob(step, path),
+            reason: "The Backstage catalog no longer has the entity",
+          },
+        ]),
+      ),
+    )
+  if (empty.length > limit)
+    skip(
+      null,
+      `${empty.length - limit} files of removed entities wait for the next run: a step deletes at most 20% of the files of the source`,
+    )
+  // The shared writer adds to a staged file, so the cleaned text goes there.
+  // Half of the step stays for the new text.
+  let room = STEP_LIMITS.stagedBytes / 2
+  let waiting = 0
+  for (const [path, text] of cleaned) {
+    const bytes = Buffer.byteLength(text)
+    if (bytes > room) {
+      waiting++
+      continue
+    }
+    room -= bytes
+    const file = stagedFile(step, path)
+    ensureParent(file)
+    writeFileSync(file, text)
+    contextByPath.get(path).text = text
+  }
+  if (waiting)
+    skip(null, `${waiting} files with old lines wait for the next run`)
+}
+
+// --- the plans ------------------------------------------------------------------
+
+/** Path to the items that go into the file. */
+const chosen = new Map()
+for (const [path, { create, items }] of planned) {
+  const file = contextByPath.get(path)
+  if (!file && !create) continue
+  // The items that fit, in a stable order. The rest goes to `skipped`, so a
+  // large team does not lose its file.
+  const claims = new Set(file ? fileClaims(file.text) : [])
+  const known = new Set(linesOf(file?.text ?? "").map((l) => l.raw))
+  let bytes = Buffer.byteLength(file?.text ?? JSON.stringify(create))
+  const kept = new Map()
+  let cut = 0
+  for (const item of items.sort((a, b) => (a.text < b.text ? -1 : 1))) {
+    if (kept.has(item.text)) continue
+    const key = item.claim && `${item.claim.to} ${item.claim.predicate}`
+    const more =
+      (known.has(item.text) ? 0 : Buffer.byteLength(item.text) + 1) +
+      (key && !claims.has(key) ? claimBytes(item.claim) : 0)
+    if (
+      more > 0 &&
+      (bytes + more > STEP_LIMITS.fileBytes - 4096 ||
+        (key && !claims.has(key) && claims.size >= STEP_LIMITS.claims - 10))
+    ) {
+      cut++
+      continue
+    }
+    bytes += more
+    if (key) claims.add(key)
+    kept.set(item.text, item)
+  }
+  if (cut) skip(path, `${cut} lines of the catalog did not fit in the file`)
+  const written = [...kept.values()]
+  const text = [
+    ...written.map((i) => i.text),
+    ...written.flatMap((i) =>
+      i.claim ? [i.claim.to, i.claim.evidence.path] : [],
+    ),
+  ].join(" ")
+  // Two harmless names can make a phrase that the validator refuses.
+  if (looksLikeInstruction(text)) {
+    skip(
+      path,
+      "The catalog text of the file looks like an instruction to an agent",
+    )
+    continue
+  }
+  chosen.set(path, written)
+}
+
+const plans = [...chosen].map(([path, items]) => {
+  // A claim to a file that the script does not write would make the validator
+  // refuse the whole file.
+  const written = items.filter(({ claim }) => {
+    if (!claim) return true
+    const to = posix.join(posix.dirname(path), claim.to)
+    return contextByPath.has(to) || chosen.has(to)
+  })
+  return {
+    path,
+    create: contextByPath.has(path) ? null : planned.get(path).create,
+    claims: written.flatMap((i) => (i.claim ? [i.claim] : [])),
+    related: written.map((i) => i.text),
+  }
+})
+
+writeStep(step, plans, skipped)

@@ -98,6 +98,14 @@ export const NewOrg = meta.story({
       dialog.getByRole("list", { name: "All" }),
     ).getAllByRole("listitem")
     await expect(github).toHaveTextContent(/^GitHub.*Connected/)
+    // Backstage comes from the linked repositories, so its row has no action.
+    const backstage = dialog
+      .getAllByRole("listitem")
+      .find((row) => row.textContent?.startsWith("Backstage"))
+    await expect(backstage).toHaveTextContent(/No setup needed$/)
+    await expect(
+      dialog.queryByRole("button", { name: /Backstage/ }),
+    ).not.toBeInTheDocument()
     await userEvent.click(
       dialog.getByRole("button", { name: "Connect Buildkite" }),
     )
@@ -238,11 +246,11 @@ export const AskForIt = meta.story({
       await body.findByRole("dialog", { name: "Add connection" }),
     )
     await userEvent.click(
-      dialog.getByRole("button", { name: "Ask for Backstage" }),
+      dialog.getByRole("button", { name: "Ask for Zendesk" }),
     )
     await waitFor(() =>
       expect(
-        body.getByText("Thanks. We noted that you want Backstage."),
+        body.getByText("Thanks. We noted that you want Zendesk."),
       ).toBeVisible(),
     )
   },
