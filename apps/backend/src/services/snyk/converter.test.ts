@@ -317,6 +317,11 @@ describe("the file of a Snyk project", () => {
   it.each([
     ["password: hunter2", "hunter2"],
     ["**Password:** hunter2", "hunter2"],
+    ["password:     hunter2", "hunter2"],
+    ["password     : hunter2", "hunter2"],
+    ["password:\n    hunter2", "hunter2"],
+    [`password:${" ".repeat(200)}hunter2`, "hunter2"],
+    ["Cookie:      session=example-value", "example-value"],
     ["access_token: Bearer abcdefghij0123456789", "abcdefghij"],
     ["api token: Basic shortone", "shortone"],
     ["Cookie: theme=dark; session=example-value", "example-value"],
@@ -477,6 +482,17 @@ describe("the file of a Snyk project", () => {
       }),
     )
     expect(content).toContain(`> ${reason}`)
+  })
+
+  it("reads a very long run of spaces after a credential name in a short time", () => {
+    const reason = `${"password ".repeat(2_000)}${" ".repeat(200_000)}end`
+    const start = performance.now()
+    page(
+      join({
+        ignores: new Map([["SNYK-JS-LODASH-590103", [ignore({ reason })]]]),
+      }),
+    )
+    expect(performance.now() - start).toBeLessThan(2_000)
   })
 
   it("makes the text of a person and of Snyk inert", () => {

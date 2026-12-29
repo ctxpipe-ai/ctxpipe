@@ -185,14 +185,13 @@ export function acceptedRisks(input: {
       incomplete += 1
       continue
     }
-    // Snyk gives no problem for some issues. Then the id of the ignore is
-    // the id that a reader can look up.
+    // Snyk gives no problem for some issues. Then the id of the ignore, or
+    // the key of the issue, is the id that a reader can look up.
     const named = issue.problems.some((id) => !id.startsWith("CVE-"))
     accepted.push({
-      issue:
-        named || !own.id
-          ? issue
-          : { ...issue, problems: [own.id, ...issue.problems] },
+      issue: named
+        ? issue
+        : { ...issue, problems: [own.id ?? issue.key, ...issue.problems] },
       ignores,
     })
   }

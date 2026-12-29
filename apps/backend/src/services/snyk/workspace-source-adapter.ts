@@ -7,7 +7,6 @@ import {
   markSnykConnectionRevoked,
   saveSnykSyncProblems,
 } from "../../models/snyk-connector.js"
-import { scrubForModel } from "../../retrieval/services/scrubForModel.js"
 import { acceptedRisks, needsPolicies } from "./accepted-risks.js"
 import {
   getSnykOrganization,
@@ -21,7 +20,7 @@ import {
   SnykReadError,
   SnykUnauthorizedError,
 } from "./client.js"
-import { snykProjectFiles, snykProjectRoot } from "./converter.js"
+import { scrubbed, snykProjectFiles, snykProjectRoot } from "./converter.js"
 
 /** The key of a project in the sync state. */
 const projectKey = (project: { organization: string; id: string }) =>
@@ -150,7 +149,7 @@ export const snykSourceAdapter: SourceAdapter<SnykSourceScope> = {
           // The scrubber reads each full text before the converter cuts it. It
           // finds secrets that the rules of the converter do not know. When it
           // fails, the project keeps its last copy.
-          const clean = await scrubForModel({ organization, project, accepted })
+          const clean = await scrubbed({ organization, project, accepted })
           return {
             files: snykProjectFiles({
               region: connection.region,

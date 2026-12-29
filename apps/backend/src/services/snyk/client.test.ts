@@ -451,6 +451,7 @@ describe("Snyk client: incomplete lists", () => {
           data: [
             project(PROJECT, `acme/web ${gitlab}`),
             project("p-2", `acme/${gitlab}:package.json`),
+            project("p-3", `${gitlab.slice(0, 3)}\u200B${gitlab.slice(3)}`),
           ],
         }),
       ),

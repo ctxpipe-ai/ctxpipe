@@ -417,10 +417,11 @@ describe("Snyk source adapter (Postgres + msw)", () => {
     // Made at run time, so that no scanner finds a secret in this file.
     const gitlab = `glpat-${randomBytes(10).toString("hex")}`
     const key = madeUpPrivateKey(2048)
-    snyk.projects.set(WEB, `acme/web ${gitlab}`)
+    const hidden = `${gitlab.slice(0, 3)}\u200B${gitlab.slice(3)}`
+    snyk.projects.set(WEB, `acme/web ${hidden}`)
     snyk.ignores.set(WEB, {
       "SNYK-JS-ACCEPTED-1": ignore(
-        `Checked with ${gitlab} by hand.\n${key}\nOnly in tests.`,
+        `Checked with ${gitlab} and ${hidden} by hand.\n${key}\nOnly in tests.`,
       ),
     })
     const connection = await connect()
@@ -663,6 +664,8 @@ describe("Snyk source adapter (Postgres + msw)", () => {
     expect(snyk.reads.filter((read) => read === "policies")).toHaveLength(1)
     expect(contentOf(write)).toContain("### Finding asset-1")
     expect(contentOf(write)).toContain("> Test code.")
+    // Snyk gives no other id for this finding.
+    expect(contentOf(write)).toContain("- Snyk id: asset-1:aa.bb:1")
     expect(contentOf(write)).not.toContain("asset-2")
     expect(contentOf(write)).toContain("Snyk ignores 1 more issue,")
     expect(contentOf(write, API_PROJECT)).toContain("### Finding asset-1")

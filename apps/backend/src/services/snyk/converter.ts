@@ -3,6 +3,7 @@ import {
   type SnykRegion,
 } from "../../domain/workspace-sources/providers/snyk.js"
 import { maskCredentials } from "../../domain/workspaces/mask-credentials.js"
+import { scrubForModel } from "../../retrieval/services/scrubForModel.js"
 import { githubRepositoryUrl } from "../buildkite/converter.js"
 import {
   customerLine,
@@ -56,6 +57,18 @@ export function snykProjectRoot(project: {
   return `snyk/projects/${connectorPathSegment(project.organization)}/${connectorPathSegment(project.id)}/`
 }
 
+/**
+ * Plain data of Snyk after the secret scrubber (ADR-072). The strip is first:
+ * a hidden character inside a token hides it from the scrubber, and a later
+ * strip would make the token whole again.
+ */
+export const scrubbed = <T>(value: T): Promise<T> =>
+  scrubForModel(
+    JSON.parse(JSON.stringify(value), (_key, item: unknown) =>
+      typeof item === "string" ? stripped(item) : item,
+    ) as T,
+  )
+
 /** The most accepted risks in one file. */
 const RISKS_PER_FILE = 100
 
@@ -63,19 +76,19 @@ const RISKS_PER_FILE = 100
  * Text without tokens of a known form, then without a value that a credential
  * name introduces (`password: x`, `"api_key": "x"`, `Cookie: sid=x`). A reason
  * is often about a token or a cookie ("The token is public: it only reads"),
- * so only the value goes away, and only when the name stands directly before
- * the separator. An authorization scheme or Markdown marks can come before
- * the value. The known forms are first: they need the scheme. The strip makes
+ * so only the value goes away, and only when no other word is between the name
+ * and the separator. Spaces, quotes, and Markdown marks can be on both sides of
+ * the separator, and an authorization scheme can come before the value. The known forms are first: they need the scheme. The strip makes
  * a full-width colon and a hidden mark visible to the rules.
  */
 function withoutCredentials(value: string): string {
   return maskCredentials(stripped(value))
     .replace(
-      /\b((?:set-)?cookie["'`*_]{0,3}\s{0,4}[:=]\s{0,4}["'`]?)[\w.-]{1,100}=[^\n]+/gi,
+      /(?<![a-z0-9])((?:set-)?cookie["'`”’*_~|\\\]\s]*[:=]["'`“”‘’*_~|>\\#\s-]*)[\w.-]{1,100}=[^\n]+/gi,
       "$1[removed]",
     )
     .replace(
-      /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|session[-_ ]?id|(?:api|access|private|client|session|secret|signing|encryption)[-_ ]?key)["'`*_\]]{0,3}\s{0,4}(?:=>|[:=])[*_]{0,3}\s{0,4}(?:(?:bearer|basic|token|digest)\s{1,4})?)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)/gi,
+      /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|authorization|session[-_ ]?id|(?:api|access|private|client|session|secret|signing|encryption)[-_ ]?key)["'`”’*_~|\\\]\s]*(?:=>|[:=])(?:["'`”’](?=\s))?[*_~|>\\#\s-]*(?:(?:bearer|basic|token|digest)\s+)?)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|“[^”\n]*”|‘[^’\n]*’|\S+)/gi,
       "$1[removed]",
     )
 }

@@ -5,10 +5,10 @@ import {
   SNYK_REGIONS,
   type SnykRegion,
 } from "../../domain/workspace-sources/providers/snyk.js"
-import { scrubForModel } from "../../retrieval/services/scrubForModel.js"
 import { readBoundedJson } from "../connectors/bounded-json.js"
 import type { SnykIgnore, SnykIgnoredIssue } from "./accepted-risks.js"
 import {
+  scrubbed,
   snykName,
   snykPlainText,
   type SnykProjectForMirror,
@@ -433,7 +433,7 @@ async function withSafeNames(
   clean: (name: string) => string,
 ): Promise<Array<{ id: string; name: string }>> {
   // The scrubber logs its own failure.
-  const names = await scrubForModel(
+  const names = await scrubbed(
     items.map(({ attributes }) => attributes.name),
   ).catch(() => [])
   return items.map(({ id }, index) => ({
