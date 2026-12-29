@@ -1,7 +1,7 @@
 import { usdAudRate } from "./fx"
 import { errorClass, httpClass, ProviderError, requiredEnv } from "./http"
 import {
-  creditRows as awsCreditRows,
+  credits as awsCredits,
   due as awsDue,
   rows as awsRows,
 } from "./providers/aws"
@@ -17,6 +17,7 @@ import {
   mapRowsToOtlp,
   utcDays,
   type CostRow,
+  type CreditDay,
   type OtlpMetricsRequest,
   type ProviderStatus,
 } from "./rows"
@@ -26,10 +27,10 @@ import { forgetProviderInputs, loadProviderInputs } from "./secrets"
 // a run is not called and sends no status point.
 const PROVIDERS: {
   name: string
-  rows: (days: string[]) => Promise<CostRow[]>
+  rows?: (days: string[]) => Promise<CostRow[]>
+  /** What credits paid (`billing.credit`): not a cost. */
+  credits?: (days: string[]) => Promise<CreditDay[]>
   due?: (now: Date) => boolean
-  /** Its rows are what credits paid (`billing.credit`), not a cost. */
-  credits?: true
 }[] = [
   { name: "openrouter", rows: openRouterRows },
   { name: "github", rows: githubRows },
@@ -39,7 +40,7 @@ const PROVIDERS: {
   { name: "cloudflare", rows: cloudflareRows },
   { name: "aws", rows: awsRows, due: awsDue },
   // Its own entry: when this query fails, the AWS costs still arrive.
-  { name: "aws-credits", rows: awsCreditRows, due: awsDue, credits: true },
+  { name: "aws-credits", credits: awsCredits, due: awsDue },
   { name: "linear", rows: linearRows },
 ]
 
@@ -55,16 +56,22 @@ export async function run(): Promise<number> {
   const inputFailures = await loadProviderInputs()
   const [[fxResult], results] = await Promise.all([
     Promise.allSettled([usdAudRate()]),
-    Promise.allSettled(entries.map((provider) => provider.rows(days))),
+    Promise.allSettled(
+      entries.map(async (provider) => ({
+        rows: (await provider.rows?.(days)) ?? [],
+        credits: (await provider.credits?.(days)) ?? [],
+      })),
+    ),
   ]).finally(forgetProviderInputs)
 
   const rows: CostRow[] = []
-  const credits: CostRow[] = []
+  const credits: CreditDay[] = []
   const statuses: ProviderStatus[] = []
   for (const [index, provider] of entries.entries()) {
     const result = results[index]
     if (result?.status === "fulfilled") {
-      ;(provider.credits ? credits : rows).push(...result.value)
+      rows.push(...result.value.rows)
+      credits.push(...result.value.credits)
       statuses.push({ provider: provider.name })
     } else {
       statuses.push({

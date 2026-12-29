@@ -18,6 +18,9 @@ export type CostRow = {
   account?: string
 }
 
+/** What credits paid on one day, in USD. */
+export type CreditDay = { day: string; usd: number }
+
 type FxSample = { rate: number; timeUnixNano: string }
 /** The result of one provider entry of a run: `error` is the class of its failure, absent on success. */
 export type ProviderStatus = { provider: string; error?: string }
@@ -98,16 +101,18 @@ export function utcDays(nowMs: number, count: number): string[] {
 
 /**
  * `observedAtMs` is the time of the run: the observed_at of each point and the time of each status point. The
- * `credits` go into their own metric, so a sum of `billing.cost` does not change.
+ * `credits` go into their own metric, so a sum of `billing.cost` does not change. Each of their points has the time
+ * of the run, and its day in `billing.day` (README, "Metrics").
  */
 export function mapRowsToOtlp(
   rows: CostRow[],
   fx?: FxSample,
   statuses: ProviderStatus[] = [],
   observedAtMs = Date.now(),
-  credits: CostRow[] = [],
+  credits: CreditDay[] = [],
 ): OtlpMetricsRequest {
   const observedAtUnixMs = String(observedAtMs)
+  const runUnixNano = (BigInt(observedAtUnixMs) * 1_000_000n).toString()
   const metrics: OtlpMetric[] = []
   if (rows.length > 0) {
     metrics.push({
@@ -134,9 +139,15 @@ export function mapRowsToOtlp(
       name: "billing.credit",
       unit: "USD",
       gauge: {
-        dataPoints: credits.map((row) =>
-          dataPoint(row, row.costUsd, observedAtUnixMs),
-        ),
+        dataPoints: credits.map((credit) => ({
+          asDouble: credit.usd,
+          timeUnixNano: runUnixNano,
+          attributes: [
+            attr("billing.provider", "aws"),
+            attr("billing.day", credit.day),
+            attr("billing.observed_at_unix_ms", observedAtUnixMs),
+          ],
+        })),
       },
     })
   }
@@ -156,14 +167,13 @@ export function mapRowsToOtlp(
     })
   }
   if (statuses.length > 0) {
-    const timeUnixNano = (BigInt(observedAtUnixMs) * 1_000_000n).toString()
     metrics.push({
       name: "billing.provider_status",
       unit: "1",
       gauge: {
         dataPoints: statuses.map((status) => ({
           asDouble: status.error === undefined ? 1 : 0,
-          timeUnixNano,
+          timeUnixNano: runUnixNano,
           attributes: [
             attr("billing.provider", status.provider),
             attr("billing.observed_at_unix_ms", observedAtUnixMs),

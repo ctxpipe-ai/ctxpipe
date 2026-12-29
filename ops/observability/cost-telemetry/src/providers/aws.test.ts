@@ -13,7 +13,7 @@ import { HttpResponse, http } from "msw"
 import type { CostRow } from "../rows"
 import { useEnv } from "../test-env"
 import { setupFetchMocks } from "../test-msw"
-import { creditRows, due, rows } from "./aws"
+import { credits, due, rows } from "./aws"
 
 const DAYS = ["2026-09-24", "2026-09-25", "2026-09-26"]
 const FETCH_AT = new Date("2026-09-26T12:17:00.000Z")
@@ -311,18 +311,14 @@ describe("aws credit rows", () => {
         )
       }),
     )
-    const credit = {
-      provider: "aws" as const,
-      sku: "Credit",
-      scope: "all accounts",
-      usage: 0,
-      unit: "",
-      source: "reported" as const,
-    }
-    await expect(creditRows(DAYS)).resolves.toEqual([
-      { ...credit, day: "2026-08-01", costUsd: 1.25 },
-      { ...credit, day: "2026-09-25", costUsd: 0 },
-      { ...credit, day: "2026-09-26", costUsd: -0.5 },
+    const sent = await credits(DAYS)
+    // All days of August, and September up to the last day.
+    expect(sent).toHaveLength(31 + 26)
+    expect(new Set(sent.map(({ day }) => day)).size).toBe(31 + 26)
+    // The days that Cost Explorer did not return are 0 too.
+    expect(sent.filter(({ usd }) => usd !== 0)).toEqual([
+      { day: "2026-08-01", usd: 1.25 },
+      { day: "2026-09-26", usd: -0.5 },
     ])
     const request = {
       TimePeriod: { Start: "2026-08-01", End: "2026-09-27" },
@@ -339,19 +335,36 @@ describe("aws credit rows", () => {
       http.post(STS, () => assumeRoleXml()),
       http.post(CE, async ({ request }) => {
         start = ((await request.json()) as CeBody).TimePeriod.Start
-        return ceJson({ ResultsByTime: [] })
+        return ceJson({
+          ResultsByTime: [total("2026-12-01", { NetUnblendedCost: "0" })],
+        })
       }),
     )
-    await expect(creditRows(["2027-01-31"])).resolves.toEqual([])
+    await expect(credits(["2027-01-31"])).resolves.toHaveLength(62)
     expect(start).toBe("2026-12-01")
   })
 
-  test("throws on a day with no total, so that it is not sent as 0", async () => {
+  // Failure states, made by hand.
+  test.each([
+    ["no days", { ResultsByTime: [] }],
+    ["a day with no total", { ResultsByTime: [total("2026-09-25", {})] }],
+    [
+      "a day outside the window",
+      { ResultsByTime: [total("2026-07-31", { NetUnblendedCost: "0" })] },
+    ],
+    [
+      "a page token that repeats",
+      {
+        NextPageToken: "again",
+        ResultsByTime: [total("2026-09-25", { NetUnblendedCost: "0" })],
+      },
+    ],
+  ])("throws on %s, so that nothing is sent as 0", async (_, answer) => {
     server.use(
       http.post(STS, () => assumeRoleXml()),
-      http.post(CE, () => ceJson({ ResultsByTime: [total("2026-09-25", {})] })),
+      http.post(CE, () => ceJson(answer)),
     )
-    await expect(creditRows(DAYS)).rejects.toThrow("missing its day")
+    await expect(credits(DAYS)).rejects.toThrow("Cost Explorer")
   })
 })
 
@@ -420,7 +433,7 @@ function result(start: string, groups: unknown[]) {
   }
 }
 
-/** One day of a query without groups. */
+/** One day of a query without groups, by hand from the response syntax of the GetCostAndUsage reference. */
 function total(start: string, amounts: Record<string, string>) {
   return {
     TimePeriod: { Start: start, End: exclusiveNext(start) },

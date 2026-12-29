@@ -36,8 +36,6 @@ const ALL = [
   "fx",
 ]
 
-const CE = /https:\/\/ce\.us-east-1\.amazonaws\.com\/?$/
-
 const server = setupFetchMocks()
 useEnv({
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.test:4318",
@@ -147,13 +145,20 @@ describe("run", () => {
   test("sends the AWS credits as billing.credit, not as a cost, and a failure of them keeps the AWS costs", async () => {
     setSystemTime(AWS_SLOT)
     expect(await run()).toBe(0)
-    expect(points("billing.credit")).toEqual([["aws", "Credit", 0.4]])
+    // One point per day of August and of September up to the 26th. Only the last day has a credit.
+    const credits = metric("billing.credit")?.gauge.dataPoints ?? []
+    expect(credits).toHaveLength(31 + 26)
+    const paid = credits.filter((point) => point.asDouble !== 0)
+    expect(paid).toHaveLength(1)
+    expect(paid[0]?.asDouble).toBe(0.4)
+    expect(attr(paid[0]?.attributes, "billing.day")).toBe("2026-09-26")
+    // The time of the run, not the day.
+    expect(new Set(credits.map((point) => point.timeUnixNano))).toEqual(
+      new Set([`${BigInt(AWS_SLOT.getTime()) * 1_000_000n}`]),
+    )
     const costs = points("billing.cost")
     expect(costs).toContainEqual(["aws", "AWS Lambda", 1])
-    expect(costs.map(([, sku]) => sku)).not.toContain("Credit")
-    expect(points("billing.usage").map(([, sku]) => sku)).not.toContain(
-      "Credit",
-    )
+    expect(points("billing.usage")).toHaveLength(costs.length)
 
     exports = []
     server.use(...providers({ creditsFail: true }))
@@ -420,37 +425,40 @@ function providers({ creditsFail = false } = {}) {
         `<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIAASSUMED</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>2026-09-26T13:17:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>`,
       ),
     ),
-    http.post(CE, async ({ request }) => {
-      const credits = isCreditQuery(await request.json())
-      if (credits && creditsFail)
-        return HttpResponse.text("unavailable", { status: 503 })
-      return HttpResponse.json(
-        {
-          ResultsByTime: [
-            {
-              TimePeriod: { Start: "2026-09-26", End: "2026-09-27" },
-              ...(credits
-                ? {
-                    Groups: [],
-                    Total: {
-                      NetUnblendedCost: { Amount: "-0.4", Unit: "USD" },
-                    },
-                  }
-                : {
-                    Groups: [
-                      {
-                        Keys: ["213102790567", "AWS Lambda"],
-                        Metrics: {
-                          NetUnblendedCost: { Amount: "1", Unit: "USD" },
-                        },
+    http.post(
+      /https:\/\/ce\.us-east-1\.amazonaws\.com\/?$/,
+      async ({ request }) => {
+        const credits = isCreditQuery(await request.json())
+        if (credits && creditsFail)
+          return HttpResponse.text("unavailable", { status: 503 })
+        return HttpResponse.json(
+          {
+            ResultsByTime: [
+              {
+                TimePeriod: { Start: "2026-09-26", End: "2026-09-27" },
+                ...(credits
+                  ? {
+                      Groups: [],
+                      Total: {
+                        NetUnblendedCost: { Amount: "-0.4", Unit: "USD" },
                       },
-                    ],
-                  }),
-            },
-          ],
-        },
-        { headers: { "Content-Type": "application/x-amz-json-1.1" } },
-      )
-    }),
+                    }
+                  : {
+                      Groups: [
+                        {
+                          Keys: ["213102790567", "AWS Lambda"],
+                          Metrics: {
+                            NetUnblendedCost: { Amount: "1", Unit: "USD" },
+                          },
+                        },
+                      ],
+                    }),
+              },
+            ],
+          },
+          { headers: { "Content-Type": "application/x-amz-json-1.1" } },
+        )
+      },
+    ),
   ]
 }
