@@ -5,11 +5,10 @@
 
 ## A change of a model or an ingestion prompt names its eval result
 
-The description of a pull request has one line `Eval:` when it changes one of these files:
+When a pull request changes a model of the product, the tier or the effort of a model call, or a text that tells a model what ingestion writes, its description has one line `Eval:`. The files are examples, not the limit of the rule:
 
-- a file that names the models: `src/retrieval/services/modelTierSpecs.ts`, `src/retrieval/embeddings/textEmbeddings.ts`, `src/retrieval/jev/decision-model.ts`, or `packages/aws-cdk/src/internal/knowledge-plane-settings.ts`;
-- an ingestion prompt: a `SKILL.md` or a schema in `ingest-skills/`;
-- a [version marker](../ingest-skills/versions/README.md), because it says that ingestion writes other knowledge.
+- **Models:** `src/retrieval/services/modelTierSpecs.ts`, `src/retrieval/embeddings/textEmbeddings.ts`, `src/retrieval/jev/decision-model.ts`, `packages/aws-cdk/src/internal/knowledge-plane-settings.ts`, and the tiers in `src/domain/ingestion/ingestion-plan.ts`.
+- **Ingestion prompts:** a `SKILL.md`, a schema or a [version marker](../ingest-skills/versions/README.md) in `ingest-skills/`, and the prompts in `src/domain/ingestion/ingest-opencode.ts` and `src/domain/ingestion/ingest-shard-ops.ts`.
 
 Write the line in one of these forms. The text after the comma is necessary.
 
@@ -20,11 +19,12 @@ Eval: no effect, <why no answer and no written file can change>
 Eval: not measured, <why, and the issue that measures it>
 ```
 
-`pass` has a threshold:
+Use `pass` only when the change has a measure in this table and meets its limit:
 
-| Change | Measure | Threshold |
+| Change | Measure | Limit of `pass` |
 | --- | --- | --- |
-| An embedding model, the decision model, or the vision model | A [knowledge eval](knowledge/README.md) against the kept run. For the vision model, the [comparison of the vision models](knowledge/README.md#compare-the-vision-models) | The hold-out set improves or stays the same, and no guard gets worse ([ADR-069](../../../.ai/memory/decisions/ADR-069-knowledge-plane-evals-and-rollout.md) decision 7) |
-| An ingestion prompt, or the model of an ingestion step | The changed skills on the frozen sources of the eval corpora, before and after the change | The new output has at least 90% of the units and of the claims of the old output, and the validator rejects less than 5% of the ops. A unit or a claim that the change removes on purpose does not count: name it |
+| The embedding model or the decision model | A [knowledge eval](knowledge/README.md) against the kept run | The keep rule of [ADR-069](../../../.ai/memory/decisions/ADR-069-knowledge-plane-evals-and-rollout.md) decision 7, with its amendment of 2026-11-25 for a change that an agent can feel |
+| The vision model | The [comparison of the vision models](knowledge/README.md#compare-the-vision-models) | Node F1 and edge F1 are not below those of the current model |
+| An ingestion prompt, or the model, tier or effort of an ingestion step | The new output against the output before the change, for the same sources at the same commits | Each exit criterion in [`ingestion-compare.ts`](../src/domain/ingestion/ingestion-compare.ts) passes, the finished injection scan too. `unknown` is not a pass |
 
-A replacement of a model for another reason, for example its provider, can keep the hold-out set the same. A change that tunes the retrieval must improve it.
+The other uses of a model, for example Workspace chat, have no measure yet: write `not measured`. The script `ingestion-compare` reads the files of the earlier pipeline as the old output. For two versions of the current pipeline, apply its criteria to both outputs, or write `not measured`.
