@@ -60,9 +60,9 @@ export async function writeWorkspaceSlice(
       env,
       refresh: true,
     })
-    if (!resolved) return null
-    if (write.generation && resolved.revision.generation !== write.generation)
+    if (write.generation && resolved?.revision.generation !== write.generation)
       throw new Error("The Workspace changed during the sync of its sources")
+    if (!resolved) return null
     return readSliceTarget({
       url: resolved.revision.remote.url,
       token: resolved.token,
@@ -111,6 +111,9 @@ export async function writeWorkspaceSlice(
       },
     ),
   )
+  // A paused write is admitted. A sync must not count a refused one as written.
+  if (write.generation && !admitted.started)
+    throw new Error("The write of the sources was not admitted")
   return { queued: admitted.started }
 }
 

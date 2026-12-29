@@ -1,8 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq, type SQL, sql } from "drizzle-orm"
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core"
+import { http, HttpResponse } from "msw"
 import { beforeAll, expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
@@ -713,6 +714,38 @@ it(
           expect(await connectorMirrorJobs(f)).toEqual([])
           await change(linked)
         }
+        // A relink after the read of the head, while the write is admitted.
+        await expect(
+          sync(async () => {
+            f.server.use(
+              http.get(
+                "https://api.github.com/repos/fixture/:repo",
+                async () => {
+                  await change(next)
+                  return HttpResponse.json({ message: "Bad" }, { status: 502 })
+                },
+              ),
+            )
+          }),
+        ).rejects.toThrow("The write of the sources was not admitted")
+        f.server.resetHandlers()
+        expect(await connectorMirrorJobs(f)).toEqual([])
+        await change(linked)
+        // The Workspace has no readable revision.
+        const lost = {
+          orgId: f.org.id,
+          workspaceId: generateObjectId("ws"),
+          provider: "linear" as const,
+          connectionId,
+          files: [{ path: "linear/teams/ENG/total.md", content: page }],
+          ownedPrefixes: ["linear/teams/ENG/"],
+          keepPrefixes: [],
+          sourcesRevision: projected,
+        }
+        await expect(
+          writeWorkspaceSlice({ ...lost, generation: 1 }, env),
+        ).rejects.toThrow("The Workspace changed during the sync")
+        expect(await writeWorkspaceSlice(lost, env)).toEqual({ queued: false })
         writeFileSync(join(f.directory, "notes.md"), "Notes\n")
         f.git("add", "notes.md")
         f.git(
@@ -756,23 +789,34 @@ it(
             .set({ state: {} })
             .where(eq(workspaceSources.workspaceId, f.workspaceId)),
         )
-        for (let run = 0; run < 2; run++)
-          expect(await sync()).toEqual({ fetchedScopes: 0, workspaces: [] })
-        const queued = await getSystemDb().execute<{
-          input: {
-            orgId: string
-            workspaceId: string
-            revision: WorkspaceRevision
-            reproject?: true
-          }
-        }>(
-          sql`select input from openworkflow.workflow_runs
-            where namespace_id = ${openWorkflowNamespaceId()}
-              and workflow_name = ${workspaceHydrate.spec.name}
-              and idempotency_key like ${`source-generation:${f.workspaceId}:%`}`,
-        )
-        expect(queued.rows).toHaveLength(1)
-        const [hydrate] = queued.rows
+        const queued = () =>
+          getSystemDb().execute<{
+            input: {
+              orgId: string
+              workspaceId: string
+              revision: WorkspaceRevision
+              reproject?: true
+            }
+          }>(
+            sql`select input from openworkflow.workflow_runs
+              where starts_with(idempotency_key, ${`source-generation:${f.workspaceId}:`})`,
+          )
+        const skipped = { fetchedScopes: 0, workspaces: [] }
+        const setRun = (values: SQL) =>
+          getSystemDb().execute(
+            sql`update openworkflow.workflow_runs set ${values}
+              where starts_with(idempotency_key, ${`source-generation:${f.workspaceId}:`})`,
+          )
+        expect(await sync()).toEqual(skipped)
+        // One hour later, the first hydrate is still open.
+        await setRun(sql`idempotency_key = idempotency_key || '-earlier'`)
+        expect(await sync()).toEqual(skipped)
+        expect((await queued()).rows).toHaveLength(1)
+        // A hydrate that failed gets one more try.
+        await setRun(sql`status = 'failed'`)
+        expect(await sync()).toEqual(skipped)
+        expect((await queued()).rows).toHaveLength(2)
+        const [hydrate] = (await queued()).rows
         if (!hydrate) throw new Error("Expected a queued hydrate")
         const handle = await f.runner.runWorkflow(
           workspaceHydrate.spec,

@@ -1,3 +1,5 @@
+import { sql } from "drizzle-orm"
+
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import type { Env } from "../../config/env.js"
 import { getSystemDb } from "../../db/client.js"
@@ -11,6 +13,7 @@ import {
   setWorkspaceSourceStatus,
 } from "../../models/workspace-sources.js"
 import { log } from "../../observability/logger.js"
+import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
 import { repositoryFilePathSchema } from "../../services/git/file-change.js"
 import type {
@@ -391,7 +394,8 @@ async function coveredRows(
   listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
 ) {
   const answers = new Map<string, "covers" | "foreign">()
-  const unknown = new Set<string>()
+  /** The covered Workspaces whose rows have no generation, by id. */
+  const toProject = new Map<string, number>()
   const rows: Array<
     (typeof listed)[number]["source"] & { generation: number }
   > = []
@@ -415,19 +419,19 @@ async function coveredRows(
         })
     }
     if (coverage === "foreign") continue
-    if (sourceGeneration === null) unknown.add(workspaceId)
+    if (sourceGeneration === null) toProject.set(workspaceId, generation)
     else rows.push({ ...source, generation })
   }
-  if (unknown.size) await queueProjections(input.orgId, unknown)
+  if (toProject.size) await queueProjections(input.orgId, toProject)
   return rows
 }
 
 /**
  * Project covered Workspaces again, because their rows do not have their
- * generation. The hour in the key gives a projection that failed one more try
- * each hour.
+ * generation. A Workspace has one such run at a time. The hour in the key gives
+ * a projection that failed one more try each hour.
  */
-async function queueProjections(orgId: string, workspaceIds: Set<string>) {
+async function queueProjections(orgId: string, toProject: Map<string, number>) {
   const org = await getSystemDb().query.organizations.findFirst({
     where: { id: { eq: orgId } },
   })
@@ -437,18 +441,28 @@ async function queueProjections(orgId: string, workspaceIds: Set<string>) {
     await import("../../openworkflow/enqueue-workspace-hydrate.js")
   const hour = new Date().toISOString().slice(0, 13)
   // Nothing is written yet, so a failure here makes the step run again.
-  const log = {
+  const rethrow = {
     error: (error: Error) => {
       throw error
     },
   }
   await withOrgIdContext(org, async () => {
-    for (const workspaceId of workspaceIds)
-      await enqueueWorkspaceHydrate({ orgId, workspaceId }, log, {
+    for (const [workspaceId, generation] of toProject) {
+      const key = `source-generation:${workspaceId}:${generation}:`
+      const open = await getSystemDb().execute(sql`
+        select 1 from openworkflow.workflow_runs
+        where namespace_id = ${openWorkflowNamespaceId()}
+          and workflow_name = 'workspace-hydrate'
+          and status in ('pending', 'running', 'sleeping')
+          and starts_with(idempotency_key, ${key})
+        limit 1
+      `)
+      if (open.rows.length) continue
+      await enqueueWorkspaceHydrate({ orgId, workspaceId }, rethrow, {
         reproject: true,
-        idempotencyKey: ({ generation, sha }) =>
-          `source-generation:${workspaceId}:${generation}:${sha}:${hour}`,
+        idempotencyKey: ({ sha }) => `${key}${sha}:${hour}`,
       })
+    }
   })
 }
 
