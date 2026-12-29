@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { and, eq, inArray, notInArray, type SQL, sql } from "drizzle-orm"
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm"
 import type { AnyPgColumn } from "drizzle-orm/pg-core"
 import { z } from "zod"
 
@@ -156,33 +156,13 @@ function providerState(state: unknown): unknown {
 
 /**
  * The generation of the Workspace that a connector row came from. A row from
- * before CTX-2441 has none. The active revision of its Workspace tells it, when
- * the row is of that revision.
+ * before CTX-2441 has none. Then only generation 1 is certain, because nobody
+ * linked that Workspace again. Null: not known, until the next projection.
  */
 export const sourceGenerationSql = sql<number | null>`coalesce(
   (${workspaceSources.state}->>'generation')::int,
-  (select (${workspaces.activeRevision}->>'generation')::int from ${workspaces} where ${workspaces.id} = ${workspaceSources.workspaceId}
-    and ${workspaces.activeRevision}->>'sha' = ${workspaceSources.revision})
+  (select 1 from ${workspaces} where ${workspaces.id} = ${workspaceSources.workspaceId} and ${workspaces.desiredGeneration} = 1)
 )`
-
-/** Write `generation` in the connector rows of a Workspace that have none. */
-export async function stampSourceGeneration(
-  tx: Tx,
-  input: { workspaceId: string; generation: number },
-): Promise<void> {
-  await tx
-    .update(workspaceSources)
-    .set({
-      state: sql`${workspaceSources.state} || jsonb_build_object('generation', ${input.generation}::int)`,
-    })
-    .where(
-      and(
-        eq(workspaceSources.workspaceId, input.workspaceId),
-        notInArray(workspaceSources.provider, [...LINKING_PROVIDERS]),
-        sql`${workspaceSources.state}->'generation' is null`,
-      ),
-    )
-}
 
 /** The `lastGoodTarget` key of a stored state as stored, or null. */
 function storedTarget(state: unknown): unknown {

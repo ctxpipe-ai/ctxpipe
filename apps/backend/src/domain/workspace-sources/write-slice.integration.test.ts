@@ -1,14 +1,15 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { and, eq } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core"
 import { beforeAll, expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
-import { withOrgDbContext } from "../../db/client.js"
+import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
+import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { workspaces, workspaceWriteJobs } from "../../db/schema/workspaces.js"
 import { generateObjectId } from "../../lib/id.js"
 import {
@@ -17,8 +18,10 @@ import {
 } from "../../models/workspace-sources.js"
 import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
+import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { nextRelinkFields } from "../workspaces/relink.js"
+import type { WorkspaceRevision } from "../workspaces/revision.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
 import { stampSources } from "./stamp-sources.js"
 import { cleanupRemovedSources, syncConnectionSources } from "./sync.js"
@@ -734,6 +737,55 @@ it(
           workspaces: [f.workspaceId],
         })
         expect(await connectorMirrorJobs(f)).toHaveLength(1)
+
+        // Before the upgrade: a new root folder at the same commit, and the
+        // projection of its sources failed. The old rows have no generation.
+        const moved = {
+          ...linked.activeRevision,
+          generation: 2,
+          rootPath: "docs",
+        }
+        await change({
+          rootPath: "docs",
+          desiredGeneration: 2,
+          activeRevision: moved,
+        })
+        await withOrgDbContext(f.org.id, (db) =>
+          db
+            .update(workspaceSources)
+            .set({ state: {} })
+            .where(eq(workspaceSources.workspaceId, f.workspaceId)),
+        )
+        for (let run = 0; run < 2; run++)
+          expect(await sync()).toEqual({ fetchedScopes: 0, workspaces: [] })
+        const queued = await getSystemDb().execute<{
+          input: {
+            orgId: string
+            workspaceId: string
+            revision: WorkspaceRevision
+            reproject?: true
+          }
+        }>(
+          sql`select input from openworkflow.workflow_runs
+            where namespace_id = ${openWorkflowNamespaceId()}
+              and workflow_name = ${workspaceHydrate.spec.name}
+              and idempotency_key like ${`source-generation:${f.workspaceId}:%`}`,
+        )
+        expect(queued.rows).toHaveLength(1)
+        const [hydrate] = queued.rows
+        if (!hydrate) throw new Error("Expected a queued hydrate")
+        const handle = await f.runner.runWorkflow(
+          workspaceHydrate.spec,
+          hydrate.input,
+        )
+        await handle.result({ timeoutMs: 60_000 })
+        expect(await rows()).toMatchObject([
+          { scope: { teams: ["HR"] }, state: { generation: 2 } },
+        ])
+        expect(await sync()).toEqual({
+          fetchedScopes: 1,
+          workspaces: [f.workspaceId],
+        })
       },
     )
   },

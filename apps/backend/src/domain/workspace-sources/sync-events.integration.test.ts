@@ -67,7 +67,6 @@ async function addSource(connectionId: string): Promise<void> {
     orgId: seed.orgId,
     workspaceId,
     revision: "e".repeat(40),
-    generation: 1,
     rows: [
       {
         sourceKey: `ops-${connectionId}`,

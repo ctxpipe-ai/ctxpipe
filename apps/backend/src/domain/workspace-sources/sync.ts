@@ -1,4 +1,6 @@
+import { withOrgIdContext } from "../../auth/withAuth.js"
 import type { Env } from "../../config/env.js"
+import { getSystemDb } from "../../db/client.js"
 import {
   lastGoodTarget,
   type SourceTarget,
@@ -381,19 +383,22 @@ export async function syncConnectionSources(input: {
  * The rows of the covered Workspaces, each with the generation of its
  * Workspace. It asks GitHub one time for each Workspace. From a relink or a new
  * root folder to the next projection of the sources, the rows come from an
- * earlier generation, and they do not count.
+ * earlier generation, and they do not count. A row whose generation is not
+ * known does not count, and its Workspace gets a new projection.
  */
 async function coveredRows(
   input: { orgId: string; env: Env },
   listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
 ) {
   const answers = new Map<string, "covers" | "foreign">()
+  const unknown = new Set<string>()
   const rows: Array<
     (typeof listed)[number]["source"] & { generation: number }
   > = []
   for (const { source, generation, sourceGeneration, ...workspace } of listed) {
-    if (sourceGeneration !== generation) continue
     const { workspaceId } = source
+    if (sourceGeneration === null) unknown.add(workspaceId)
+    if (sourceGeneration !== generation) continue
     let coverage = answers.get(workspaceId)
     if (!coverage) {
       coverage = await workspaceCoverage({
@@ -412,7 +417,42 @@ async function coveredRows(
     }
     if (coverage === "covers") rows.push({ ...source, generation })
   }
+  for (const workspaceId of unknown)
+    await queueProjection({ orgId: input.orgId, workspaceId })
   return rows
+}
+
+/**
+ * Project a Workspace again, because its rows do not have their generation. The
+ * hour in the key gives a projection that failed one more try each hour.
+ */
+async function queueProjection(input: { orgId: string; workspaceId: string }) {
+  const org = await getSystemDb().query.organizations.findFirst({
+    where: { id: { eq: input.orgId } },
+  })
+  if (!org) throw new Error("Organization not found")
+  // The hydrate imports the adapters, and they import this file.
+  const { enqueueWorkspaceHydrate } =
+    await import("../../openworkflow/enqueue-workspace-hydrate.js")
+  const hour = new Date().toISOString().slice(0, 13)
+  await withOrgIdContext(org, () =>
+    enqueueWorkspaceHydrate(
+      input,
+      {
+        error: (error) =>
+          log.error({
+            step: "workspace_sources.queue_projection",
+            workspaceId: input.workspaceId,
+            message: error.message,
+          }),
+      },
+      {
+        reproject: true,
+        idempotencyKey: ({ generation, sha }) =>
+          `source-generation:${input.workspaceId}:${generation}:${sha}:${hour}`,
+      },
+    ),
+  )
 }
 
 /**

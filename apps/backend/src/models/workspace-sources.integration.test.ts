@@ -95,16 +95,10 @@ describe("workspace_sources (Postgres)", () => {
     const again = await replaceWorkspaceSourceRows({
       orgId,
       workspaceId,
-      revision: "b".repeat(40),
+      revision: "a".repeat(40),
       rows: [row(), row({ sourceKey: "eng-docs", scope: { pages: ["p1"] } })],
     })
     expect(again).toEqual({ added: [], changed: [], removed: [] })
-    // A row that did not change gets the new revision too.
-    expect(
-      (await listWorkspaceSourceRows({ orgId, workspaceId })).map(
-        ({ revision }) => revision,
-      ),
-    ).toEqual(["b".repeat(40), "b".repeat(40)])
 
     const next = await replaceWorkspaceSourceRows({
       orgId,

@@ -9,7 +9,6 @@ import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
-import { commitHydrateProjection } from "../../models/workspaces.js"
 import { slackSourceAdapter } from "../../services/slack/source-adapter.js"
 import { fakeSourceAdapter } from "../../test/fake-source-adapter.js"
 import { commitGitTree, removeGitTrees } from "../../test/git-tree.js"
@@ -44,6 +43,9 @@ describe("Workspace source sync frame (Postgres)", () => {
     seed = await seedSourcesOrg("wsrc_sync", { covered: true })
   })
   afterAll(async () => {
+    const { closeOpenWorkflowClient } =
+      await import("../../openworkflow/client.js")
+    await closeOpenWorkflowClient()
     await seed.cleanup()
     removeGitTrees()
   })
@@ -56,14 +58,12 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId: docs,
       revision: "a".repeat(40),
-      generation: 1,
       rows: [source("all-docs", forge, ["ENG", "HR"])],
     })
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: eng,
       revision: "b".repeat(40),
-      generation: 1,
       rows: [
         source("eng-docs", forge, ["ENG"]),
         { ...source("broken", forge, ["OPS"]), status: "invalid" },
@@ -129,7 +129,6 @@ describe("Workspace source sync frame (Postgres)", () => {
         orgId: seed.orgId,
         workspaceId,
         revision: "a".repeat(40),
-        generation: 1,
         rows: [
           source("eng-docs", forge, ["ENG"]),
           source("hr-docs", forge, [workspaceId === covered ? "HR" : "OPS"]),
@@ -184,29 +183,8 @@ describe("Workspace source sync frame (Postgres)", () => {
       withOrgDbContext(seed.orgId, (db) =>
         db.update(workspaces).set(values).where(eq(workspaces.id, workspaceId)),
       )
-    /** A relink, and the commit of its hydrate before it projects the sources. */
-    const hydrate = async (generation: number) => {
-      await change({ desiredGeneration: generation, desiredSha: sha })
-      const committed = await withOrgDbContext(seed.orgId, () =>
-        commitHydrateProjection({
-          orgId: seed.orgId,
-          revision: {
-            workspaceId,
-            generation,
-            remote,
-            defaultBranch: "main",
-            sha,
-            access: "read",
-          },
-          displayName: null,
-          formatVersion: null,
-          legacyKnowledgeFiles: 0,
-          units: [],
-          skipped: [],
-        }),
-      )
-      expect(committed).not.toBeNull()
-    }
+    const relink = (desiredGeneration: number) =>
+      change({ desiredGeneration, desiredSha: sha })
     const project = (generation: number) =>
       projectWorkspaceSources({
         orgId: seed.orgId,
@@ -235,7 +213,7 @@ describe("Workspace source sync frame (Postgres)", () => {
 
     /** A sync between two attempts of the projection after a relink. */
     const syncBeforeRetry = async (generation: number) => {
-      await hydrate(generation)
+      await relink(generation)
       github.refusal = { status: 502, message: "Bad gateway" }
       await expect(project(generation)).rejects.toThrow("Bad gateway")
       github.refusal = null
@@ -251,24 +229,7 @@ describe("Workspace source sync frame (Postgres)", () => {
         rows: [source("sources/confluence/eng.md", forge, ["ENG"])],
       })
     await projectWithoutGeneration()
-    await change({ activeRevision: null })
-    expect(await sync()).toEqual(skipped)
-    // Its Workspace got another revision, and the projection of it failed.
-    await change({
-      activeRevision: {
-        workspaceId,
-        generation: 1,
-        remote,
-        defaultBranch: "main",
-        sha: "b".repeat(40),
-        access: "read",
-      },
-    })
-    expect(await sync()).toEqual(skipped)
-    await hydrate(1)
     expect(await sync()).toEqual(synced)
-    await change({ desiredGeneration: 2 })
-    expect(await sync()).toEqual(skipped)
     expect(await syncBeforeRetry(2)).toEqual(skipped)
     await project(2)
     expect(await sync()).toEqual(synced)
@@ -302,17 +263,18 @@ describe("Workspace source sync frame (Postgres)", () => {
         ({ status }) => status,
       )
     await sync(async () => {
-      await hydrate(4)
+      await relink(4)
       await project(4)
       return lost()
     })
     expect(await statuses()).toEqual(["ok"])
     await sync(async () => {
-      await hydrate(5)
+      await relink(5)
       await projectWithoutGeneration()
       return lost()
     })
     expect(await statuses()).toEqual(["ok"])
+    await project(5)
     await sync(lost)
     expect(await statuses()).toEqual(["out_of_access"])
   })
@@ -325,7 +287,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId: docs,
       revision: "a".repeat(40),
-      generation: 1,
       rows: [
         source("sources/confluence/all-docs.md", forge, ["ENG"]),
         source("sources/confluence/hr.md", forge, ["HR"]),
@@ -337,7 +298,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId: eng,
       revision: "b".repeat(40),
-      generation: 1,
       rows: [source("sources/confluence/team/eng.md", forge, ["ENG"])],
     })
     const writes: WorkspaceSliceWrite[] = []
@@ -393,7 +353,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId: docs,
       revision: "c".repeat(40),
-      generation: 1,
       rows: [source("sources/confluence/renamed.md", forge, ["ENG"])],
     })
     const page = (title: string) => `---\nsource: confluence\n---\n# ${title}\n`
@@ -463,7 +422,6 @@ describe("Workspace source sync frame (Postgres)", () => {
         orgId: seed.orgId,
         workspaceId: docs,
         revision: "d".repeat(40),
-        generation: 1,
         rows: [
           {
             sourceKey,
@@ -522,14 +480,12 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId: all,
       revision: "d".repeat(40),
-      generation: 1,
       rows: [source("docs", forge, ["ENG"])],
     })
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: some,
       revision: "e".repeat(40),
-      generation: 1,
       rows: [source("docs", forge, ["ENG", "one-page"])],
     })
     const fetched: Array<readonly Record<string, unknown>[]> = []
@@ -579,14 +535,12 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId: ok,
       revision: "d".repeat(40),
-      generation: 1,
       rows: [source("docs", forge, ["ENG"])],
     })
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: failed,
       revision: "e".repeat(40),
-      generation: 1,
       rows: [source("docs", forge, ["ENG", "broken"])],
     })
     const writes: WorkspaceSliceWrite[] = []
@@ -621,7 +575,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId,
       revision: "c".repeat(40),
-      generation: 1,
       rows: [source("eng-docs", forge, ["ENG"])],
     })
     const { adapter } = fakeSourceAdapter({})
@@ -671,7 +624,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId,
       revision: "d".repeat(40),
-      generation: 1,
       rows: [source("eng-docs", forge, ["ENG"])],
     })
     const { adapter } = fakeSourceAdapter({})
@@ -709,7 +661,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId,
       revision: "a".repeat(40),
-      generation: 1,
       rows: [source("eng-docs", forge, ["ENG"])],
     })
     // An entry without a readable id can be `eng-docs`, so its row stays as
@@ -718,7 +669,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId,
       revision: "b".repeat(40),
-      generation: 1,
       rows: [
         {
           ...source(".entry-1", forge, []),
@@ -756,7 +706,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId,
       revision: "a".repeat(40),
-      generation: 1,
       rows: [source("eng-docs", forge, ["ENG"])],
     })
     // `eng-docs` is held as `invalid`; a new `all` source owns every space.
@@ -764,7 +713,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId,
       revision: "b".repeat(40),
-      generation: 1,
       rows: [
         source("all", forge, ["*"]),
         {
@@ -798,7 +746,6 @@ describe("Workspace source sync frame (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId,
       revision: "e".repeat(40),
-      generation: 1,
       rows: [source("eng-docs", forge, ["ENG"])],
     })
     for (const bad of [
@@ -841,7 +788,6 @@ describe("Workspace source sync frame (Postgres)", () => {
         orgId: seed.orgId,
         workspaceId,
         revision: "f".repeat(40),
-        generation: 1,
         rows: [source("eng-docs", forge, ["ENG"])],
       })
       const writes: WorkspaceSliceWrite[] = []

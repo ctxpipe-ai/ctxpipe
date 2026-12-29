@@ -157,21 +157,18 @@ describe("Linear source adapter on the sync frame (Postgres, msw)", () => {
       orgId: seed.orgId,
       workspaceId: docsWorkspace,
       revision: at(1),
-      generation: 1,
       rows: [row("issues", { teams: ["ENG"] })],
     })
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: engWorkspace,
       revision: at(2),
-      generation: 1,
       rows: [row("eng-issues", { teams: ["eng"] })],
     })
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: opsWorkspace,
       revision: at(3),
-      generation: 1,
       rows: [row("ops-issues", ops)],
     })
   }
