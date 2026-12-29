@@ -14,7 +14,10 @@ import { ownerUrlForMigrate } from "../../db/owner-migrate-url.js"
 import { connections } from "../../db/schema/connections.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { upsertConnectionDirectory } from "../../models/connection-directory.js"
-import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import {
+  listWorkspaceSourceRows,
+  replaceWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
 import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
 import { listOrgLinkedRepositories } from "../../models/workspaces.js"
 import { enqueueWorkspaceTipCheck } from "../../openworkflow/enqueue-workspace-tip-check.js"
@@ -1341,6 +1344,74 @@ it(
             .data)
             if (!["completed", "failed", "canceled"].includes(run.status))
               await cancelWorkflowRunIfOpen(f.backend, run.id)
+          await worker.stop()
+        }
+      },
+    )
+  },
+)
+
+it(
+  "reads GitHub no more when the source of a repair goes away before a retry (CTX-1104)",
+  { timeout: 120_000 },
+  async () => {
+    await withNativeHydrationFixture(
+      { ...backfillFixture, units: 1 },
+      async (f) => {
+        await f.publish()
+        let reads = 0
+        f.server.use(
+          http.post("https://api.github.com/graphql", async ({ request }) => {
+            // The backfill of the same source reads with a different query.
+            if ((await request.text()).includes("PullRequestsByNumber")) reads++
+            // The source goes away during the read, and the read fails.
+            await replaceWorkspaceSourceRows({
+              orgId: f.org.id,
+              workspaceId: f.workspaceId,
+              revision: f.sha,
+              rows: [],
+            })
+            return HttpResponse.json({
+              errors: [{ message: "Fixture outage" }],
+            })
+          }),
+        )
+        const runner = new OpenWorkflow({ backend: f.backend })
+        runner.implementWorkflow(
+          githubSyncPullRequest.spec,
+          githubSyncPullRequest.fn,
+        )
+        const worker = runner.newWorker({ concurrency: 1 })
+        const run = await runner.runWorkflow(githubSyncPullRequest.spec, {
+          orgId: f.org.id,
+          workspaceId: f.workspaceId,
+          gitUrl: SOURCE_URL,
+          numbers: [7],
+          repair: true,
+        })
+        try {
+          await worker.start()
+          await expect
+            .poll(
+              async () =>
+                (
+                  await f.backend.listStepAttempts({
+                    workflowRunId: run.workflowRun.id,
+                    limit: 100,
+                  })
+                ).data.filter(
+                  (step) =>
+                    step.stepName === "mirror-github-pull-requests" &&
+                    step.status === "failed",
+                ).length,
+              { timeout: 60_000, interval: 250 },
+            )
+            .toBeGreaterThan(1)
+          expect(reads).toBe(1)
+        } finally {
+          await cancelWorkflowRunIfOpen(f.backend, run.workflowRun.id)
+          for (const backfill of await backfillRunsOf(f))
+            await cancelWorkflowRunIfOpen(f.backend, backfill.id)
           await worker.stop()
         }
       },

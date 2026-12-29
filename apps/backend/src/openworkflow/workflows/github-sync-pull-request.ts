@@ -19,6 +19,7 @@ import { defineWorkflow } from "../defineObservedWorkflow.js"
 import {
   captureGithubMirrorTarget,
   commitGithubMirror,
+  githubMirrorReadConnection,
   readGithubMirrorFiles,
 } from "../github-mirror-steps.js"
 import { waitWhileIngestionPaused } from "../ingestion-pause.js"
@@ -85,7 +86,12 @@ export const githubSyncPullRequest = defineWorkflow(
       const numbers = input.numbers
       const captured = await step.run(
         { name: "mirror-github-pull-requests" },
-        () => captureGithubPullRequests({ ...source, numbers }),
+        async () =>
+          captureGithubPullRequests({
+            ...source,
+            connectionId: await githubMirrorReadConnection(input, target),
+            numbers,
+          }),
       )
       files.push(...captured.files)
     } else {

@@ -13,6 +13,7 @@ import { defineWorkflow } from "../defineObservedWorkflow.js"
 import {
   captureGithubMirrorTarget,
   commitGithubMirror,
+  githubMirrorReadConnection,
 } from "../github-mirror-steps.js"
 import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 
@@ -62,8 +63,14 @@ export const githubSyncIssue = defineWorkflow(
     let deletePaths: string[] = []
     if (input.number) {
       const number = input.number
-      const captured = await step.run({ name: "mirror-github-issue" }, () =>
-        captureGithubIssue({ ...source, number }),
+      const captured = await step.run(
+        { name: "mirror-github-issue" },
+        async () =>
+          captureGithubIssue({
+            ...source,
+            connectionId: await githubMirrorReadConnection(input, target),
+            number,
+          }),
       )
       if ("skipped" in captured)
         return { written: 0, skipped: captured.skipped }

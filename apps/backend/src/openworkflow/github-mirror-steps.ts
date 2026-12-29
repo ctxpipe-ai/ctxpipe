@@ -52,6 +52,40 @@ async function withWorkspaceHead<T>(
   )
 }
 
+/** The connection of the active GitHub source of the repository, if any. */
+function activeSourceConnection(
+  sources: Awaited<ReturnType<typeof listWorkspaceSourceRows>>,
+  gitUrl: string,
+) {
+  return sources.find(
+    (row) => row.status === "ok" && githubRepositoryUrls(row).includes(gitUrl),
+  )?.connectionId
+}
+
+/**
+ * The connection for a read of GitHub. Call it in the step of the read: a
+ * repair then checks its source again on each attempt, and not only when the
+ * target was captured.
+ */
+export async function githubMirrorReadConnection(
+  input: {
+    orgId: string
+    workspaceId: string
+    gitUrl: string
+    repair?: true
+  },
+  target: { connectionId: string },
+): Promise<string> {
+  if (!input.repair) return target.connectionId
+  const connectionId = activeSourceConnection(
+    await listWorkspaceSourceRows(input),
+    normalizeWorkspaceRepositoryUrl(input.gitUrl),
+  )
+  if (!connectionId)
+    throw new Error("The repository has no active source in this Workspace")
+  return connectionId
+}
+
 /** Revision to write, the connection that reads the repository, and the row to re-index. */
 export async function captureGithubMirrorTarget(input: {
   orgId: string
@@ -70,10 +104,7 @@ export async function captureGithubMirrorTarget(input: {
     })
     const gitUrl = normalizeWorkspaceRepositoryUrl(input.gitUrl)
     const connectionId = input.repair
-      ? sources.find(
-          (row) =>
-            row.status === "ok" && githubRepositoryUrls(row).includes(gitUrl),
-        )?.connectionId
+      ? activeSourceConnection(sources, gitUrl)
       : (input.connectionId ?? revision.remote.connectionId)
     const repository = githubRepoFullNameFromWorkspaceUrl(input.gitUrl)
     if (!connectionId || !repository) {
