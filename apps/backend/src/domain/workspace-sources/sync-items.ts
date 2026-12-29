@@ -94,7 +94,7 @@ export async function syncSourceItems<I extends SourceItem>(input: {
   let bytes = input.heldBytes ?? 0
   let revoked = false
   let stopped = false
-  for (const item of input.items.toSorted((a, b) => place(a) - place(b))) {
+  for (const item of [...input.items].sort((a, b) => place(a) - place(b))) {
     if (revoked || input.skip?.(item)) {
       keepPaths.push(item.root)
       continue
