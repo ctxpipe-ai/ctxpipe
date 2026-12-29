@@ -46,6 +46,8 @@ type Issue = {
   ignored?: boolean
   type?: string
   assetKey?: string
+  /** The package and its version. */
+  dependency?: [string, string]
 }
 
 /** The Snyk organization that msw serves. */
@@ -143,6 +145,18 @@ useMswServer(
             status: "open",
             ignored: issue.ignored,
             effective_severity_level: "critical",
+            coordinates: issue.dependency && [
+              {
+                representations: [
+                  {
+                    dependency: {
+                      package_name: issue.dependency[0],
+                      package_version: issue.dependency[1],
+                    },
+                  },
+                ],
+              },
+            ],
             description: `Details of ${issue.title}`,
           },
           relationships: {
@@ -415,6 +429,120 @@ describe("Snyk source adapter (Postgres + msw)", () => {
     expect(last?.files).toHaveLength(1)
     expect(contentOf(last)).not.toMatch(/Accepted XSS|SNYK-JS-ACCEPTED-1/)
     expect(contentOf(last)).toContain("No risk is accepted.")
+  })
+
+  describe("an ignore for each path and for one path", () => {
+    const ID = "SNYK-JS-LODASH-1"
+    const lodash = (version: string): Issue => ({
+      key: `${ID}:lodash:${version}`,
+      title: `Lodash ${version}`,
+      ignored: true,
+      dependency: ["lodash", version],
+    })
+    const forPath = (path: string, reason: string) => ({
+      [path]: { reason, created: "2026-01-01T00:00:00.000Z" },
+    })
+    const viaApp = "web@1.0.0 > app@2.0.0 > lodash@4.17.15"
+    const viaCli = "web@1.0.0 > cli@3.0.0 > lodash@4.17.15"
+    const viaOld = "web@1.0.0 > old@1.0.0 > lodash@3.10.1"
+
+    /** The section of each accepted issue, by its title, and the rest. */
+    async function sections(slug: string, issues: Issue[], ignores: unknown) {
+      snyk.issues = new Map([[WEB, issues]])
+      snyk.ignores = new Map([[WEB, { [ID]: ignores }]])
+      const connection = await connect()
+      const workspace = await addSource(connection, slug, scopeOf(WEB))
+      const content = contentOf((await sync(connection)).get(workspace))
+      // The names of the packages on a path are a dependency tree.
+      expect(content).not.toMatch(/app@2|cli@3|old@1/)
+      return {
+        content,
+        accepted: Object.fromEntries(
+          content
+            .split(/^### /m)
+            .slice(1)
+            .map((section) => [
+              section.split("\n")[0],
+              {
+                reasons: [...section.matchAll(/^> (.+)$/gm)].map(
+                  ([, reason]) => reason,
+                ),
+                somePaths: section.includes("some dependency paths"),
+              },
+            ]),
+        ),
+      }
+    }
+
+    it("accepts each version when the ignore is for all paths", async () => {
+      const { accepted, content } = await sections(
+        "snyk-all-paths",
+        [lodash("4.17.15"), lodash("3.10.1")],
+        [forPath("*", "Not reachable.")],
+      )
+      expect(accepted).toEqual({
+        "Lodash 4.17.15": { reasons: ["Not reachable."], somePaths: false },
+        "Lodash 3.10.1": { reasons: ["Not reachable."], somePaths: false },
+      })
+      expect(content).not.toContain("Snyk ignores")
+    })
+
+    it("accepts the one version of a package when the ignore is for one path", async () => {
+      const { accepted, content } = await sections(
+        "snyk-one-path",
+        [lodash("4.17.15")],
+        [forPath(viaApp, "Only in the app.")],
+      )
+      expect(accepted).toEqual({
+        "Lodash 4.17.15": { reasons: ["Only in the app."], somePaths: true },
+      })
+      expect(content).not.toContain("Snyk ignores")
+    })
+
+    // Snyk documents a list of objects with a path as the key, so two paths
+    // can be in two objects or in one.
+    it.each([
+      ["two objects", (one: object, two: object): unknown[] => [one, two]],
+      ["one object", (one: object, two: object) => [{ ...one, ...two }]],
+    ])(
+      "gives both reasons of two paths to one version, from %s",
+      async (name, shape) => {
+        const { accepted } = await sections(
+          `snyk-two-${name.replace(" ", "-")}`,
+          [lodash("4.17.15")],
+          shape(forPath(viaApp, "App."), forPath(viaCli, "Command line.")),
+        )
+        expect(accepted).toEqual({
+          "Lodash 4.17.15": {
+            reasons: ["App.", "Command line."],
+            somePaths: true,
+          },
+        })
+      },
+    )
+
+    it("gives each version only the reason of its own path", async () => {
+      const { accepted } = await sections(
+        "snyk-two-versions",
+        [lodash("4.17.15"), lodash("3.10.1")],
+        [forPath(viaApp, "New one."), forPath(viaOld, "Old one.")],
+      )
+      expect(accepted).toEqual({
+        "Lodash 4.17.15": { reasons: ["New one."], somePaths: true },
+        "Lodash 3.10.1": { reasons: ["Old one."], somePaths: true },
+      })
+    })
+
+    it("only counts the version that no path names", async () => {
+      const { accepted, content } = await sections(
+        "snyk-other-version",
+        [lodash("4.17.15"), lodash("3.10.1")],
+        [forPath(viaApp, "New one.")],
+      )
+      expect(Object.keys(accepted)).toEqual(["Lodash 4.17.15"])
+      expect(content).not.toContain("3.10.1")
+      expect(content).toContain("Snyk ignores 1 more issue,")
+    })
   })
 
   it("writes nothing when nothing changed, and follows a rename at the same path", async () => {
