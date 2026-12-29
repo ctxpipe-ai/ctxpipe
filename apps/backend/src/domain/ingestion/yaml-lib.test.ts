@@ -13,8 +13,7 @@ import {
 import { readIngestSkillBundle } from "./skill-bundle.js"
 
 const MIB = 1024 * 1024
-const read = (text: string, maxAliases?: number) =>
-  readYamlDocuments(text, { maxBytes: MIB, maxAliases })
+const read = (text: string) => readYamlDocuments(text, { maxBytes: MIB })
 const error = (name: keyof typeof YAML_ERRORS) => [{ error: YAML_ERRORS[name] }]
 
 describe("readYamlDocuments", () => {
@@ -68,6 +67,7 @@ describe("readYamlDocuments", () => {
     ["tag", "a: !!js/function 'function () {}'"],
     ["tag", "!t a: 1"],
     ["alias", "a: &x 1\nb: *x"],
+    ["alias", "a: &a [*a]"],
     ["depth", `${"[".repeat(65)}${"]".repeat(65)}`],
   ] as const)("refuses a document: %s", (name, text) => {
     expect(read(text)).toEqual(error(name))
@@ -77,37 +77,6 @@ describe("readYamlDocuments", () => {
     expect(read(`${"[".repeat(64)}${"]".repeat(64)}`)[0]).toHaveProperty(
       "value",
     )
-  })
-
-  it("takes aliases up to the limit of the caller, and refuses aliases that multiply", () => {
-    expect(read("a: &x {b: 1}\nc: *x", 10)).toEqual([
-      { value: { a: { b: 1 }, c: { b: 1 } } },
-    ])
-    const laughs = Array.from(
-      { length: 9 },
-      (_, i) =>
-        `a${i}: &a${i} [${Array(9)
-          .fill(i ? `*a${i - 1}` : "x")
-          .join(", ")}]`,
-    ).join("\n")
-    expect(read(laughs, 100)).toEqual(error("alias"))
-    expect(read("a: &a [*a]", 100)).toEqual(error("alias"))
-  })
-
-  it("counts the aliases of the whole document", () => {
-    const pairs = (n: number) =>
-      Array.from({ length: n }, (_, i) => `- &a${i} x\n- *a${i}`).join("\n")
-    expect(read(pairs(10), 10)[0]).toHaveProperty("value")
-    expect(read(pairs(11), 10)).toEqual(error("alias"))
-  })
-
-  it("counts the depth of a value behind an alias", () => {
-    const nested = (depth: number, inner: string) =>
-      `${"[".repeat(depth)}${inner}${"]".repeat(depth)}`
-    const text = (depth: number) =>
-      `a: &a ${nested(40, "x")}\nb: ${nested(depth, "*a")}`
-    expect(read(text(23), 10)[0]).toHaveProperty("value")
-    expect(read(text(24), 10)).toEqual(error("depth"))
   })
 
   it("gives no date, and a `__proto__` key is data", () => {

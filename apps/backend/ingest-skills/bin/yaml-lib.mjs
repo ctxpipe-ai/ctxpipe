@@ -18,18 +18,17 @@ export const YAML_ERRORS = {
   duplicate: "The YAML has a map with a duplicate key",
   key: "The YAML has a merge key, or a key that is not a scalar",
   tag: "The YAML has a tag",
-  alias:
-    "The YAML has more aliases than the limit, or an alias to a value around it",
+  alias: "The YAML has an alias",
 }
 
 /**
  * Each document of `text`, in order: `{ value }`, or `{ error }` with a text
  * of `YAML_ERRORS`. A document with an error does not change the others. A
  * text of more than `maxBytes` is one error, and an empty text gives no
- * document. `maxAliases` limits the aliases of a document, and also how far
- * they multiply; the default refuses each alias.
+ * document. It refuses each alias: a few aliases can multiply to a very large
+ * value.
  */
-export function readYamlDocuments(text, { maxBytes, maxAliases = 0 }) {
+export function readYamlDocuments(text, { maxBytes }) {
   if (Buffer.byteLength(text) > maxBytes) return [{ error: YAML_ERRORS.size }]
   let documents
   try {
@@ -48,42 +47,26 @@ export function readYamlDocuments(text, { maxBytes, maxAliases = 0 }) {
   return [...documents].map((document) => {
     const problem = document.errors.length
       ? "invalid"
-      : problemOf(document.contents, maxAliases)
-    if (problem) return { error: YAML_ERRORS[problem] }
-    try {
-      const value = document.toJS({ maxAliasCount: maxAliases })
-      return height(value) > MAX_DEPTH
-        ? { error: YAML_ERRORS.depth }
-        : { value }
-    } catch {
-      return { error: YAML_ERRORS.alias }
-    }
+      : problemOf(document.contents)
+    return problem
+      ? { error: YAML_ERRORS[problem] }
+      : { value: document.toJS() }
   })
 }
 
 /** The name of the first thing in the tree that the reader refuses, or null. */
-function problemOf(root, maxAliases) {
-  let aliases = 0
+function problemOf(root) {
   // A list and not a recursion, so that a deep tree cannot use all the stack.
-  const open = [{ node: root, depth: 0, anchors: [] }]
+  const open = [{ node: root, depth: 0 }]
   while (open.length) {
-    const { node, depth, anchors } = open.pop()
+    const { node, depth } = open.pop()
     if (!node) continue
-    if (isAlias(node)) {
-      // An alias to a node around it gives a value that holds itself.
-      if (++aliases > maxAliases || anchors.includes(node.source))
-        return "alias"
-      continue
-    }
+    if (isAlias(node)) return "alias"
     if (node.tag) return "tag"
     if (isScalar(node)) continue
     if (depth >= MAX_DEPTH) return "depth"
-    const below = {
-      depth: depth + 1,
-      anchors: node.anchor ? [...anchors, node.anchor] : anchors,
-    }
     if (isSeq(node)) {
-      for (const item of node.items) open.push({ node: item, ...below })
+      for (const item of node.items) open.push({ node: item, depth: depth + 1 })
     } else if (isMap(node)) {
       const keys = new Set()
       for (const { key, value } of node.items) {
@@ -93,26 +76,9 @@ function problemOf(root, maxAliases) {
         const name = String(key.value)
         if (keys.has(name)) return "duplicate"
         keys.add(name)
-        open.push({ node: value, ...below })
+        open.push({ node: value, depth: depth + 1 })
       }
     }
   }
   return null
-}
-
-/**
- * The levels of a value, with each alias in place: an alias to a deep value
- * makes the tree deeper than its text. It is `Infinity` below MAX_DEPTH, so
- * the recursion has a limit. `known` keeps the levels of a value that more
- * than one alias shares, so the time is linear.
- */
-function height(value, depth = 0, known = new Map()) {
-  if (value === null || typeof value !== "object") return 0
-  if (known.has(value)) return known.get(value)
-  if (depth >= MAX_DEPTH) return Number.POSITIVE_INFINITY
-  let below = 0
-  for (const item of Object.values(value))
-    below = Math.max(below, height(item, depth + 1, known))
-  known.set(value, below + 1)
-  return below + 1
 }

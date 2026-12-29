@@ -1317,6 +1317,7 @@ describe("dependencies apply", { timeout: 60_000 }, () => {
       "knowledge/streams/orders.related-2.md",
       "knowledge/databases/postgresql.related-2.md",
       "knowledge/infrastructure/docker.related-3.md",
+      "knowledge/teams/payments.related-2.md",
     ])
       expect(isListPart(path), path).toBe(true)
     expect(isListPart("knowledge/streams/orders.md")).toBe(false)

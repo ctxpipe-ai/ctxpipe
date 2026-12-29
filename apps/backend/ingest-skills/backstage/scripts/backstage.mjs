@@ -25,6 +25,7 @@ import {
   frontMatter,
   frontValue,
   isListPart,
+  listTexts,
   nameKey,
   relativeTo,
   scriptStep,
@@ -42,6 +43,7 @@ import {
   readBaseBlobs,
   STEP_LIMITS,
   stagedFile,
+  stepTexts,
   writeDeletes,
 } from "../../bin/stage-lib.mjs"
 import {
@@ -122,7 +124,9 @@ const linesOf = (text) =>
 // it does not hold would get a second file.
 
 const paths = listBasePaths(step).filter(
-  (path) => /^knowledge\/.*\.md$/.test(path) && !isListPart(path),
+  (path) =>
+    /^knowledge\/.*\.md$/.test(path) &&
+    (path.startsWith("knowledge/teams/") || !isListPart(path)),
 )
 readBaseBlobs(step, paths)
 const context = paths.flatMap((path) => {
@@ -147,6 +151,19 @@ const context = paths.flatMap((path) => {
   ]
 })
 const contextByPath = new Map(context.map((file) => [file.path, file]))
+/** The path that a claim key (`<to> <predicate>`) of a file links to. */
+const linkOf = (path, key) =>
+  posix.join(posix.dirname(path), key.slice(0, key.lastIndexOf(" ")))
+// The claims of a large team continue in the parts of its file (`listPlans`).
+const partsOf = new Map()
+for (const file of context.filter((f) => isListPart(f.path))) {
+  const key = [...(fileClaims(file.text) ?? [])].find((k) =>
+    k.endsWith(" PART_OF"),
+  )
+  file.main = key && contextByPath.get(linkOf(file.path, key))
+  if (file.main)
+    partsOf.set(file.main, [...(partsOf.get(file.main) ?? []), file])
+}
 
 // --- the file of each entity -------------------------------------------------
 
@@ -163,9 +180,10 @@ const described = new Map()
 /** A reference to the file that an earlier run of this step made for it. */
 const earlier = new Map()
 const lines = new Map()
-for (const file of context) {
-  const found = linesOf(file.text)
-  if (found.length) lines.set(file.path, found)
+for (const read of context) {
+  const found = linesOf(read.text)
+  if (found.length) lines.set(read.path, found)
+  const file = read.main ?? read
   for (const l of found) {
     if (!l.entity) continue
     if (l.repository === repository) {
@@ -533,19 +551,17 @@ if (onOtherFiles)
 
 // --- what the catalog no longer gives -----------------------------------------
 
-/** `text` without the lines `stale`, and without the claims that only they name. */
-function withoutLines(text, stale) {
-  const gone = new Set(stale.map((l) => l.raw))
-  const kept = new Set(
-    linesOf(text)
-      .filter((l) => l.claim && !gone.has(l.raw))
-      .map((l) => `${l.claim} ${l.file}`),
-  )
-  const claims = new Set(
-    stale
-      .filter((l) => l.claim && !kept.has(`${l.claim} ${l.file}`))
-      .map((l) => `${l.claim} ${l.file}`),
-  )
+/** The claims that only the lines `stale` of `all` name. */
+function claimsOf(stale, all) {
+  const keys = (of) =>
+    of.filter((l) => l.claim).map((l) => `${l.claim} ${l.file}`)
+  const gone = new Set(stale)
+  const kept = new Set(keys(all.filter((l) => !gone.has(l))))
+  return new Set(keys(stale).filter((key) => !kept.has(key)))
+}
+
+/** `text` without the lines `gone` and without `claims`. */
+function withoutLines(text, gone, claims) {
   const yaml = frontMatter(text)
   const at = text.indexOf(yaml)
   // The host writes each claim as a list item at two spaces.
@@ -566,9 +582,22 @@ function withoutLines(text, stale) {
   return `${text.slice(0, at)}${next.join("")}${body}`
 }
 
-/** True when a file that this step made says nothing more. */
-const isEmpty = (text) =>
-  fileClaims(text)?.size === 0 && !/^[-*] \S/m.test(text)
+/**
+ * True when a file has no claim but the one of a part, and its body is only
+ * what a script wrote. A file to which a person added text is not empty.
+ */
+function isEmpty(text, name, intro, claims) {
+  const yaml = frontMatter(text)
+  const words = (t) => t.split(/\s+/).filter(Boolean).join(" ")
+  return (
+    fileClaims(text)?.size === claims &&
+    words(text.slice(text.indexOf(yaml) + yaml.length)) ===
+      words(`--- # ${name} ${intro} ## Related`)
+  )
+}
+/** The intro of a part (`listPlans`). */
+const partIntro = (stem) =>
+  `This file continues the Related list of [${stem}](${stem}.md). A script writes it when the list does not fit in one file.`
 
 /** The quote is of the entity description: `> <description>` and its source file. */
 const INTRO = new RegExp(
@@ -594,46 +623,117 @@ function withDescription(text, { summary, intro }) {
 /** The description of a file that stays because another file claims it. */
 const GONE = { summary: `Not in ${CATALOG}`, intro: MADE }
 
+/**
+ * The place of each list (a file and its parts) in the order of the files, to
+ * its new text when it has old lines: `[place, [{ path, text }]]`.
+ */
+const cleanups = []
+const empty = new Set()
 const cleaned = new Map()
-const empty = []
-for (const file of context) {
-  if (!file.sole) continue
+const lists = context.filter((f) => f.sole && !f.main)
+for (const [place, file] of lists.entries()) {
   const plan = planned.get(file.path)
   const wanted = new Set(plan?.items.map((i) => i.text))
-  const stale = (lines.get(file.path) ?? []).filter(
+  // The parts go first, so that a delete of the file leaves no claim to it.
+  const files = [...(partsOf.get(file) ?? []).filter((f) => f.sole), file]
+  const all = files.flatMap((f) => lines.get(f.path) ?? [])
+  const stale = all.filter(
     (l) => l.repository === repository && !wanted.has(l.raw) && !keepsLine(l),
   )
-  let text = stale.length ? withoutLines(file.text, stale) : file.text
-  if (text.includes(MADE)) {
-    const hasIdentity = linesOf(text).some(
-      (l) => l.entity && l.repository === repository,
+  const gone = new Set(stale.map((l) => l.raw))
+  const claims = claimsOf(stale, all)
+  const hasIdentity = all.some(
+    (l) => l.entity && l.repository === repository && !gone.has(l.raw),
+  )
+  const changed = []
+  for (const { path, name, text: before } of files) {
+    let text = gone.size ? withoutLines(before, gone, claims) : before
+    if (text.includes(MADE)) {
+      if (plan?.create) text = withDescription(text, plan.create)
+      else if (!hasIdentity) text = withDescription(text, GONE)
+    }
+    if (
+      !plan &&
+      (path === file.path
+        ? isEmpty(text, name, MADE, 0)
+        : isEmpty(text, name, partIntro(posix.basename(file.path, ".md")), 1))
     )
-    if (plan?.create) text = withDescription(text, plan.create)
-    else if (!hasIdentity) text = withDescription(text, GONE)
+      empty.add(path)
+    if (text !== before) {
+      changed.push({ path, text })
+      cleaned.set(path, text)
+    }
   }
-  if (!wanted.size && text.includes(MADE) && isEmpty(text))
-    empty.push(file.path)
-  if (text !== file.text) cleaned.set(file.path, text)
+  if (changed.length) cleanups.push([place, changed])
 }
 
 /** The files that a claim of another file still links to: a claim to a deleted file would break that file. */
 const linked = new Set()
-if (empty.length)
+if (empty.size)
   for (const { path, text } of context)
-    for (const claim of fileClaims(cleaned.get(path) ?? text) ?? [])
-      linked.add(
-        posix.join(posix.dirname(path), claim.slice(0, claim.lastIndexOf(" "))),
-      )
-const removable = empty.filter((path) => !linked.has(path))
+    if (!empty.has(path))
+      for (const key of fileClaims(cleaned.get(path) ?? text) ?? [])
+        linked.add(linkOf(path, key))
+const removable = [...empty].filter((path) => !linked.has(path))
+// The validator lets a step delete at most 20% of the files of the source. A
+// delete takes less than 512 bytes of patch.json, which holds 1 MiB.
+const deletable = new Set(
+  removable.slice(
+    0,
+    Math.min(
+      Math.floor(context.filter((f) => f.sole).length * 0.2),
+      STEP_LIMITS.patchBytes / 2 / 512,
+    ),
+  ),
+)
 
-if (!process.argv.includes("--count")) {
-  // The validator lets a step delete at most 20% of the files of the source.
-  const limit = Math.floor(context.filter((f) => f.sole).length * 0.2)
-  if (removable.length)
+// The cursor: first the place of a list in the cleanup, and then
+// `OLD_FILES` + the plans that are done. The host counts the inputs again on
+// each page, and the count must not change when a page makes or deletes a
+// file. So the first part is fixed: more than the files of a Workspace.
+const OLD_FILES = 1_000_000
+if (process.argv.includes("--count")) {
+  process.stdout.write(
+    `${JSON.stringify({ count: OLD_FILES + planned.size })}\n`,
+  )
+  process.exit(0)
+}
+/** The place of the first list that did not fit in the page, or null after the cleanup. */
+let next = null
+if (step.cursorAt < OLD_FILES) {
+  // The shared writer adds to a staged file, so the cleaned text goes there.
+  // A file counts as 1 KiB or more, so that patch.json has room for its op.
+  let room = STEP_LIMITS.stagedBytes
+  for (const [place, changed] of cleanups) {
+    if (place < step.cursorAt) continue
+    const files = changed.filter(({ path }) => !deletable.has(path))
+    const sizes = files.map(({ text }) => Buffer.byteLength(text))
+    const bytes = sizes.reduce((sum, size) => sum + Math.max(size, 1024), 0)
+    if (
+      bytes > STEP_LIMITS.stagedBytes ||
+      sizes.some((size) => size > STEP_LIMITS.fileBytes)
+    ) {
+      skip(lists[place].path, "The file is too large to remove its old lines")
+      continue
+    }
+    if (bytes > room) {
+      next = place
+      break
+    }
+    room -= bytes
+    for (const { path, text } of files) {
+      const file = stagedFile(step, path)
+      ensureParent(file)
+      writeFileSync(file, text)
+      contextByPath.get(path).text = text
+    }
+  }
+  // Only the last page of the cleanup deletes, so that no place changes.
+  if (next === null) {
     writeDeletes(
       step,
       Object.fromEntries(
-        removable.slice(0, limit).map((path) => [
+        [...deletable].map((path) => [
           path,
           {
             baseBlob: baseBlob(step, path),
@@ -642,31 +742,12 @@ if (!process.argv.includes("--count")) {
         ]),
       ),
     )
-  if (removable.length > limit)
-    skip(
-      null,
-      `${removable.length - limit} files of removed entities wait for the next run: a step deletes at most 20% of the files of the source`,
-    )
-  // The shared writer adds to a staged file, so the cleaned text goes there.
-  // Half of the step stays for the new text, if there is any.
-  let room = STEP_LIMITS.stagedBytes / (planned.size ? 2 : 1)
-  let waiting = 0
-  const deleted = new Set(removable.slice(0, limit))
-  for (const [path, text] of cleaned) {
-    if (deleted.has(path)) continue
-    const bytes = Buffer.byteLength(text)
-    if (bytes > room) {
-      waiting++
-      continue
-    }
-    room -= bytes
-    const file = stagedFile(step, path)
-    ensureParent(file)
-    writeFileSync(file, text)
-    contextByPath.get(path).text = text
+    if (removable.length > deletable.size)
+      skip(
+        null,
+        `${removable.length - deletable.size} files of removed entities wait for the next run: a step deletes at most 20% of the files of the source`,
+      )
   }
-  if (waiting)
-    skip(null, `${waiting} files with old lines wait for the next run`)
 }
 
 // --- the plans ------------------------------------------------------------------
@@ -677,7 +758,9 @@ for (const [path, { create, items }] of planned) {
   const file = contextByPath.get(path)
   if (!file && !create) continue
   // The items that fit, in a stable order. The rest goes to `skipped`, so a
-  // large team does not lose its file.
+  // large file is not lost.
+  // A team continues in parts, so nothing of it is cut.
+  const isTeam = (file ?? create).kind === "Team"
   const claims = new Set(file ? fileClaims(file.text) : [])
   const known = new Set(linesOf(file?.text ?? "").map((l) => l.raw))
   let bytes = Buffer.byteLength(file?.text ?? JSON.stringify(create))
@@ -690,6 +773,7 @@ for (const [path, { create, items }] of planned) {
       (known.has(item.text) ? 0 : Buffer.byteLength(item.text) + 1) +
       (key && !claims.has(key) ? claimBytes(item.claim) : 0)
     if (
+      !isTeam &&
       more > 0 &&
       (bytes + more > STEP_LIMITS.fileBytes - 4096 ||
         (key && !claims.has(key) && claims.size >= STEP_LIMITS.claims - 10))
@@ -728,12 +812,38 @@ const plans = [...chosen].map(([path, items]) => {
     const to = posix.join(posix.dirname(path), claim.to)
     return contextByPath.has(to) || chosen.has(to)
   })
+  const claims = written.flatMap((i) => (i.claim ? [i.claim] : []))
   return {
     path,
     create: contextByPath.has(path) ? null : planned.get(path).create,
-    claims: written.flatMap((i) => (i.claim ? [i.claim] : [])),
+    claims,
     related: written.map((i) => i.text),
+    // The first file keeps room for the claims of `ownership`.
+    ...(path.startsWith("knowledge/teams/") && claims.length
+      ? {
+          list: {
+            evidence: claims[0].evidence.path,
+            claims: { bytes: STEP_LIMITS.fileBytes - 8192, claims: 150 },
+          },
+        }
+      : {}),
   }
 })
 
-writeStep(step, plans, skipped)
+/** True when the file of a plan, with its parts, has each line and each claim. */
+function isDone({ path, claims, related, list }) {
+  const texts = list
+    ? listTexts(step, path).map((f) => f.text)
+    : [...stepTexts(step, [path]).values()]
+  const keys = new Set(texts.flatMap((text) => [...(fileClaims(text) ?? [])]))
+  const known = new Set(texts.flatMap((text) => text.split("\n")))
+  return (
+    related.every((line) => known.has(line)) &&
+    claims.every((c) => keys.has(`${c.to} ${c.predicate}`))
+  )
+}
+
+writeStep(step, next === null ? plans : [], skipped, {
+  more: next !== null,
+  cursorAt: () => next ?? OLD_FILES + plans.filter(isDone).length,
+})

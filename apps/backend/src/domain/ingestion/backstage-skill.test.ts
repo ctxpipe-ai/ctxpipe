@@ -91,12 +91,16 @@ function workspace(context: Files = {}) {
         })),
       }),
     )
-    const script = (...args: string[]) => {
+    const script = (cursorAt: number, ...args: string[]) => {
       rmSync(out, { recursive: true, force: true })
       mkdirSync(join(out, "files"), { recursive: true })
       writeFileSync(
         join(root, "step.json"),
-        JSON.stringify({ workspaceId: "ws_fixture", baseCommit: base }),
+        JSON.stringify({
+          workspaceId: "ws_fixture",
+          baseCommit: base,
+          cursorAt,
+        }),
       )
       const result = spawnSync(
         process.execPath,
@@ -112,8 +116,11 @@ function workspace(context: Files = {}) {
     }
     return { script, sourceDir, sha }
   }
-  const count = (source: Files): number =>
-    prepare(source, {}, URL, SOURCE).script("--count").count
+  const firstPage = (source: Files) =>
+    prepare(source, {}, URL, SOURCE).script(0) as {
+      ops: unknown[]
+      more: boolean
+    }
 
   /** One run of the step, with all its pages. */
   const run = async (
@@ -124,9 +131,14 @@ function workspace(context: Files = {}) {
     const { script, sourceDir, sha } = prepare(source, roots, url, sourcePath)
     const ops: Array<{ op: string; path: string }> = []
     const rejections: unknown[] = []
+    let at = 0
+    let of: number | undefined
     for (let pages = 1; ; pages++) {
-      const { count } = script("--count") as { count: number }
-      const result = script() as {
+      // As `runSkillPages`: the count does not change, and `at` moves forward.
+      const { count } = script(at, "--count") as { count: number }
+      of ??= count
+      expect(count).toBe(of)
+      const result = script(at) as {
         ops: Array<{ op: string; path: string }>
         skipped: Array<{ path: string | null; reason: string }>
         more: boolean
@@ -149,7 +161,9 @@ function workspace(context: Files = {}) {
       ops.push(...result.ops)
       rejections.push(...checked.rejections)
       if (result.more) {
+        expect(checked.cursorAt).toBeGreaterThan(at)
         expect(checked.cursorAt).toBeLessThan(count)
+        at = checked.cursorAt ?? 0
         continue
       }
       expect(checked.cursorAt).toBe(count)
@@ -171,7 +185,15 @@ function workspace(context: Files = {}) {
         evidence: { path: string }
       }>
     ).map((c) => `${c.predicate} ${c.to} ${c.evidence.path}`)
-  return { run, count, show, files, claims }
+  /** A person changes a file of the Workspace. */
+  const edit = (path: string, change: (text: string) => string) => {
+    const text = `${change(show(path))}\n`
+    git(contextDir, "reset", "-q", "--hard", base)
+    writeFileSync(join(contextDir, path), text)
+    git(contextDir, "commit", "-qam", "edit")
+    base = git(contextDir, "rev-parse", "HEAD")
+  }
+  return { run, edit, firstPage, show, files, claims }
 }
 
 /** One catalog document. */
@@ -937,6 +959,21 @@ describe("backstage skill: a later run", () => {
     expect((await s.run(mail)).ops).toEqual([])
   })
 
+  it("keeps a file of a removed entity when a person added a sentence", async () => {
+    const files = {
+      "catalog-info.yaml": entity("Component", "ledger", { type: "service" }),
+    }
+    const path = "knowledge/services/ledger.md"
+    const s = workspace(start)
+    await s.run(files)
+    s.edit(path, (text) =>
+      text.replace("## Related", "Ask Finance first.\n\n## Related"),
+    )
+    await s.run({ "README.md": "# Shop\n" })
+    expect(s.show(path)).toContain("Ask Finance first.")
+    expect(s.show(path)).not.toContain("- Backstage")
+  })
+
   it("removes the claim to an entity that is gone, although a Component still names it", async () => {
     const s = workspace(start)
     const files = catalog("payments", ["resource:orders-db"])
@@ -1099,16 +1136,49 @@ describe("backstage skill: hostile files", () => {
         (_, i) =>
           `apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: s${from + i}}\nspec: {type: service, dependsOn: [s${from + i + 1}]}\n`,
       ).join("---\n")
-    expect(
-      s.count({
-        "a/catalog-info.yaml": chain(0),
-        "b/catalog-info.yaml": chain(6000),
-        "c/catalog-info.yaml": chain(12_000),
-      }),
-    ).toBe(18_000)
+    const { ops, more } = s.firstPage({
+      "a/catalog-info.yaml": chain(0),
+      "b/catalog-info.yaml": chain(6000),
+      "c/catalog-info.yaml": chain(12_000),
+    })
+    expect(more).toBe(true)
+    expect(ops.length).toBeGreaterThan(1000)
   }, 60_000)
 
-  it("pages a large catalog, cuts a Team file at its limits, and then writes nothing", async () => {
+  it("pages the cleanup, then deletes one time, and then writes the plans", async () => {
+    const old = (i: number) =>
+      `- Backstage: \`example-org/shop\` describes it as \`component:default/l${i}\`, type \`library\` (\`old/catalog-info.yaml\`)`
+    const text = `- ${"x".repeat(50_000)}`
+    const paths = Array.from(
+      { length: 90 },
+      (_, i) => `knowledge/libraries/l${i}.md`,
+    )
+    const s = workspace({
+      ...Object.fromEntries(
+        paths.map((path, i) => [
+          path,
+          known("Library", `l${i}`, { related: [old(i), text] }),
+        ]),
+      ),
+    })
+    await s.run({
+      "catalog-info.yaml": entity("Resource", "db", { type: "db" }),
+    })
+    // The run above cleaned the old lines. Add them again, and remove the database.
+    for (const [i, path] of paths.entries())
+      s.edit(path, (now) => `${now}\n${old(i)}`)
+    const files = { "catalog-info.yaml": good }
+    const { pages } = await s.run(files)
+    expect(pages).toBe(3)
+    expect(s.files()).toEqual([...paths, "knowledge/services/good.md"].sort())
+    for (const path of paths) {
+      expect(s.show(path)).not.toContain("- Backstage")
+      expect(s.show(path)).toContain(text)
+    }
+    expect((await s.run(files)).ops).toEqual([])
+  }, 60_000)
+
+  it("pages a large catalog, and continues a Team file in parts", async () => {
     const s = workspace()
     const count = 2200
     const description = "Keeps the orders of one shop. ".repeat(9)
@@ -1130,16 +1200,25 @@ describe("backstage skill: hostile files", () => {
         ),
       ),
     }
-    const { skipped, pages } = await s.run(files)
+    const { pages } = await s.run(files)
     expect(pages).toBeGreaterThan(1)
-    expect(s.files()).toHaveLength(count + 1)
-    expect(s.claims("knowledge/teams/group-default-payments.md")).toHaveLength(
-      190,
-    )
-    expect(reasons(skipped)).toContain(
-      `${count - 190} lines of the catalog did not fit in the file`,
-    )
+    const owned = () =>
+      s
+        .files()
+        .filter((f) => f.includes("/teams/"))
+        .flatMap(s.claims)
+        .filter((claim) => claim.startsWith("OWNS "))
+    expect(new Set(owned()).size).toBe(count)
+    expect(owned()).toHaveLength(count)
+    const before = s.files()
     expect((await s.run(files)).ops).toEqual([])
+    await s.run({ "README.md": "# Shop\n" })
+    expect(owned()).toEqual([])
+    const kept = s.files()
+    expect(before.length - kept.length).toBe(Math.floor(before.length * 0.2))
+    expect(kept.map(s.show).join("\n")).not.toMatch(
+      /- Backstage|DEPENDS_ON|Keeps the orders/,
+    )
   }, 240_000)
 })
 

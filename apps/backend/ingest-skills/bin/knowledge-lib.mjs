@@ -896,7 +896,9 @@ export function writeStep(step, plans, skipped = [], options = {}) {
   const ops = writePatch(step, {
     more,
     stats: options.stats,
-    cursor: { at: options.cursorAt ? options.cursorAt() : at },
+    cursor: {
+      at: options.cursorAt ? options.cursorAt() : at,
+    },
   }).map(({ op, path }) => ({ op, path }))
   const result = { ops, skipped, more }
   process.stdout.write(`${JSON.stringify(result)}\n`)
@@ -1114,13 +1116,13 @@ export function fileClaims(text) {
 /**
  * The label of the parts of a list file, from its folder: `dependencies`
  * for the dependency list of a Service file, `related` for the Related lines
- * of a Stream file or a store file, and null for a file of another folder,
+ * of a Stream, a store, or a Team file, and null for a file of another folder,
  * which has no parts.
  */
 function listLabel(path) {
   const folder = /^knowledge\/([a-z]+)\/./.exec(path)?.[1]
   if (folder === "services") return "dependencies"
-  return ["streams", "databases", "infrastructure"].includes(folder)
+  return ["streams", "databases", "infrastructure", "teams"].includes(folder)
     ? "related"
     : null
 }
