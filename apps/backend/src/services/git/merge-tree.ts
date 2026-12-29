@@ -175,6 +175,33 @@ export async function prepareGitMerge(input: {
   )
 }
 
+/** The names of the two sides of a conflict that `markGitConflict` keeps. */
+const CONFLICT_LABELS = {
+  current: "default branch",
+  incoming:
+    "ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)",
+}
+
+/**
+ * True when `markGitConflict` damaged the front matter of a connector mirror
+ * file. Two versions of an item differ in their update time, so the first
+ * conflict is there. No text of a provider can look like this: the front
+ * matter quotes or indents each value, so a person cannot start a line with
+ * the label. The same label in the body can be text that a person wrote.
+ */
+export function hasMergeDamage(text: string): boolean {
+  const lines = text.split(/\r?\n/)
+  const start = lines.indexOf(`<<<<<<< ${CONFLICT_LABELS.current}`)
+  const end = lines.indexOf(`>>>>>>> ${CONFLICT_LABELS.incoming}`)
+  const close = lines.indexOf("---", 1)
+  return (
+    lines[0] === "---" &&
+    start > 0 &&
+    start < end &&
+    (close < 0 || start < close)
+  )
+}
+
 /**
  * Keep both versions of a conflicting file when no resolution is available
  * (CTX-958). Git marks each overlapping hunk with conflict markers and merges
@@ -198,11 +225,11 @@ export async function markGitConflict(
       "merge-file",
       "-p",
       "-L",
-      "default branch",
+      CONFLICT_LABELS.current,
       "-L",
       "base",
       "-L",
-      "ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)",
+      CONFLICT_LABELS.incoming,
       "current",
       "base",
       "incoming",

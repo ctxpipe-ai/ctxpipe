@@ -805,10 +805,12 @@ export function defineWorkspaceHydrateWorkflow() {
             )
             limitEffect = projected
             await step.run({ name: "enqueue-source-follow-ups" }, async () => {
-              const { formatFile } = await readTree()
+              const { files, formatFile } = await readTree()
               // Import at the admission boundary, like the other enqueue steps.
               const { enqueueSourceProjectionFollowUps } =
                 await import("../../domain/workspace-sources/enqueue.js")
+              const { enqueueGithubMirrorRepairs } =
+                await import("./github-mirror-repair.js")
               await enqueueSourceProjectionFollowUps({
                 orgId: input.orgId,
                 workspaceId: workspace.id,
@@ -817,6 +819,12 @@ export function defineWorkspaceHydrateWorkflow() {
                 format: workspaceFormatCacheValue(
                   readWorkspaceFormat(formatFile),
                 ),
+              })
+              // After the projection: the repair reads the source rows.
+              await enqueueGithubMirrorRepairs({
+                orgId: input.orgId,
+                workspaceId: workspace.id,
+                files,
               })
               // A source that left can give its place to another one.
               if (limitCountChanged(projected)) {

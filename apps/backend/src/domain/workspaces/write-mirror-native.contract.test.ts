@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { http } from "msw"
+import { OpenWorkflow } from "openworkflow"
 import { expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
@@ -700,6 +702,157 @@ it(
               await cancelWorkflowRunIfOpen(f.backend, run.id)
           await worker.stop()
         }
+      },
+    )
+  },
+)
+
+/** A Notion page file at one version of the page. */
+const notionPage = (lastEditedTime: string, text: string) =>
+  `---\nsource: notion\ntype: page\nlastEditedTime: ${lastEditedTime}\n---\n\n# Page\n\n${text}\n`
+
+/** Run `use` with a worker for mirror writes and their merge children. */
+async function withNotionMirrorWorker(
+  files: Array<{ path: string; body: string }>,
+  use: (
+    f: NativeHydrationFixture,
+    write: (
+      name: string,
+      files: Array<{ path: string; content: string }>,
+    ) => Promise<unknown>,
+  ) => Promise<void>,
+) {
+  await withNativeHydrationFixture(
+    {
+      // The release of the merge lease goes to the production namespace.
+      namespaceId: openWorkflowNamespaceId(),
+      github: true,
+      githubWriteView: "writable",
+      writeStatus: "writable",
+      files,
+    },
+    async (f) => {
+      await f.runner.cancelWorkflowRun(f.handle.workflowRun.id)
+      const mirror = await createNotionMirrorBinding(f)
+      const { workspaceConnectorMirror } =
+        await import("../../openworkflow/workflows/workspace-connector-mirror.js")
+      const { workspaceSemanticMerge } =
+        await import("../../openworkflow/workflows/workspace-semantic-merge.js")
+      const runner = new OpenWorkflow({ backend: f.backend })
+      const retryPolicy = { maximumAttempts: 1 }
+      runner.implementWorkflow(
+        { ...workspaceConnectorMirror.spec, retryPolicy },
+        workspaceConnectorMirror.fn,
+      )
+      runner.implementWorkflow(
+        { ...workspaceSemanticMerge.spec, retryPolicy },
+        workspaceSemanticMerge.fn,
+      )
+      const worker = runner.newWorker({ concurrency: 12 })
+      try {
+        await worker.start()
+        await use(f, async (name, changed) => {
+          const handle = await runner.runWorkflow(
+            workspaceConnectorMirror.spec,
+            {
+              orgId: f.org.id,
+              workspaceId: f.workspaceId,
+              jobId: `wjob_${f.id}_${name}`,
+              revision: { ...f.revision, access: "write-default" },
+              mirror,
+              files: changed,
+              deletePaths: [],
+            },
+          )
+          return handle.result({ timeoutMs: 150_000 })
+        })
+      } finally {
+        for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
+          .data)
+          if (!["completed", "failed", "canceled"].includes(run.status))
+            await cancelWorkflowRunIfOpen(f.backend, run.id)
+        await worker.stop()
+      }
+    },
+  )
+}
+
+it.each([
+  ["older", "2026-03-03T00:00:00.000Z", "2026-03-04T00:00:00.000Z"],
+  ["newer", "2026-03-04T00:00:00.000Z", "2026-03-03T00:00:00.000Z"],
+])(
+  "keeps the newer Notion page whole when the %s copy lands second, with no merge model",
+  { timeout: 120_000 },
+  async (_order, second, first) => {
+    const path = "notion/pages/page--1/index.md"
+    await withNotionMirrorWorker(
+      [{ path, body: notionPage("2026-03-02T00:00:00.000Z", "Base.") }],
+      async (f, write) => {
+        // The other copy lands while this write asks for its commit subject,
+        // so this write loses the push race.
+        let raced = false
+        f.server.use(
+          http.post(
+            "https://hydrate-model.test/v1/chat/completions",
+            async () => {
+              if (raced) return undefined
+              raced = true
+              await write("first", [
+                { path, content: notionPage(first, `Copy of ${first}.`) },
+              ])
+              return undefined
+            },
+          ),
+        )
+        await write("second", [
+          { path, content: notionPage(second, `Copy of ${second}.`) },
+        ])
+        const newer = "2026-03-04T00:00:00.000Z"
+        expect(f.git("--git-dir", f.remote, "show", `main:${path}`)).toBe(
+          notionPage(newer, `Copy of ${newer}.`).trim(),
+        )
+        expect(f.semanticRequests).toEqual([])
+        // The second write lost the race: its merge child decided the file.
+        expect(
+          (await f.backend.listWorkflowRuns({ limit: 200 })).data.filter(
+            (run) => run.workflowName === "workspace-write-semantic-merge",
+          ),
+        ).toHaveLength(1)
+      },
+    )
+  },
+)
+
+it(
+  "lands each write of a burst from one connector, also when all change one file with no time",
+  { timeout: 180_000 },
+  async () => {
+    const table = "notion/databases/db--1/table.csv"
+    const page = (index: number) => `notion/pages/page--${index}/index.md`
+    await withNotionMirrorWorker(
+      [{ path: table, body: "name\nbase\n" }],
+      async (f, write) => {
+        const indexes = Array.from({ length: 12 }, (_, index) => index)
+        await Promise.all(
+          indexes.map((index) =>
+            write(`burst_${index}`, [
+              {
+                path: page(index),
+                content: notionPage("2026-03-04T00:00:00.000Z", `P${index}.`),
+              },
+              { path: table, content: `name\nrow ${index}\n` },
+            ]),
+          ),
+        )
+        for (const index of indexes)
+          expect(
+            f.git("--git-dir", f.remote, "show", `main:${page(index)}`),
+          ).toContain(`P${index}.`)
+        // One whole file of one write, not a mix of two.
+        expect(f.git("--git-dir", f.remote, "show", `main:${table}`)).toMatch(
+          /^name\nrow \d+$/,
+        )
+        expect(f.semanticRequests).toEqual([])
       },
     )
   },
