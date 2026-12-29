@@ -1302,6 +1302,9 @@ it(
         try {
           await f.worker.start()
           await f.handle.result({ timeoutMs: 60_000 })
+          // The hydrate worker has no mirror workflow: when it claims a
+          // mirror run, the run waits for more than a minute.
+          await f.worker.stop()
           const queued = await repairs()
           expect(queued).toHaveLength(4)
           expect(queued.map((run) => run.input)).toEqual(
@@ -1359,6 +1362,8 @@ it(
       { ...backfillFixture, units: 1 },
       async (f) => {
         await f.publish()
+        // Only the worker of this test can claim the second attempt.
+        await f.worker.stop()
         let reads = 0
         f.server.use(
           http.post("https://api.github.com/graphql", async ({ request }) => {
