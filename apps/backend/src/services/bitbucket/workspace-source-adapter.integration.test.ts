@@ -359,6 +359,29 @@ describe("the first import", () => {
     expect(tree.size).toBe(10)
   })
 
+  it("counts the decline reasons of the pull requests that wait, so that the lists stop at half of the 64 MiB", async () => {
+    const names = Array.from({ length: 5 }, (_, index) => `acme/long-${index}`)
+    fake.tokens.set("token-1", names)
+    for (const name of names)
+      fake.repositories.set(name, [
+        {
+          id: 1,
+          updatedAt: daysAgo(10),
+          state: "DECLINED",
+          reason: "x".repeat(9 * 1024 * 1024),
+        },
+      ])
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-reasons", names)
+    const trees = new Trees()
+    expect(await trees.sync(connectionId)).toMatchObject({
+      continueLater: true,
+    })
+    expect(trees.tree(workspaceId).size).toBe(4)
+    expect((await trees.sync(connectionId)).continueLater).toBeUndefined()
+    expect(trees.tree(workspaceId).size).toBe(5)
+  })
+
   it("needs 205 requests for 200 pull requests, reads no older one, and then one request a day", async () => {
     fake.repositories.set("acme/api", pullRequests(230, { commented: true }))
     const connectionId = await addConnection()

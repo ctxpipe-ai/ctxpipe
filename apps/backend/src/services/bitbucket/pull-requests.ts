@@ -532,7 +532,7 @@ class Walk {
       const fresh = list.values.filter(({ id }) => !this.seen.has(id))
       for (const { id } of fresh) this.seen.add(id)
       this.queue = fresh
-      this.pass.bytes -= bytesOf(fresh.map(({ description }) => description))
+      this.pass.bytes -= queueBytes(fresh)
       this.page = fresh.length ? 1 : this.page + 1
       if (!list.next && !fresh.length && this.state) this.state.left = 0
     }
@@ -555,7 +555,7 @@ class Walk {
       await this.readItem(item)
     if (this.pass.stopped) return
     this.queue.shift()
-    this.pass.bytes += bytesOf([item.description])
+    this.pass.bytes += queueBytes([item])
     if (!counted) state.left -= 1
     state.before = item.updatedAt
     if (state.left <= 0) this.dropQueue()
@@ -563,7 +563,7 @@ class Walk {
   }
 
   dropQueue(): void {
-    this.pass.bytes += bytesOf(this.queue.map(({ description }) => description))
+    this.pass.bytes += queueBytes(this.queue)
     this.queue = []
   }
 
@@ -615,13 +615,15 @@ const textBytes = ({
   item,
   comments,
 }: {
-  item: PullRequest
+  item: ListedPullRequest
   comments: readonly BitbucketComment[]
 }) =>
   bytesOf([
     item.title,
     item.description,
     item.reason,
+    String(item.sourceBranch),
+    String(item.targetBranch),
     ...[item.author, item.closedBy, ...item.approvedBy].map(String),
     ...item.reviewers.map(({ name }) => String(name)),
     ...comments.flatMap(({ author, body, file }) => [
@@ -630,6 +632,10 @@ const textBytes = ({
       String(file),
     ]),
   ])
+
+/** The bytes of the texts of the pull requests that wait in a queue. */
+const queueBytes = (items: readonly ListedPullRequest[]) =>
+  items.reduce((sum, item) => sum + textBytes({ item, comments: [] }), 0)
 
 /** A time as the filter of the API takes it. */
 const apiTime = (time: number) =>
