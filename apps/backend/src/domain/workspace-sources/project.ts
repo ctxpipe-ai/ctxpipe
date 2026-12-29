@@ -85,10 +85,7 @@ export async function projectWorkspaceSources(input: {
       env: input.env,
       ...input.remote,
     })
-    const answer = await coverage
-    if (answer === "foreign") return WORKSPACE_NOT_COVERED
-    // Each sync asks GitHub again before it reads, so no answer blocks nothing.
-    if (answer === "unknown") return null
+    if ((await coverage) === "foreign") return WORKSPACE_NOT_COVERED
     return adapter.checkAccess?.({ ...source, env: input.env }) ?? null
   }
   const renames = await listGithubRepositoryRenames(input)

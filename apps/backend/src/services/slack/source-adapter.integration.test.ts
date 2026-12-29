@@ -256,10 +256,10 @@ describe("Slack mention capture through Workspace sources (Postgres, msw, git)",
   })
 
   it("fails while GitHub does not answer, so that the step of the capture tries again", async () => {
-    github.down = true
-    await expect(capture(ENG)).rejects.toThrow("GitHub did not confirm")
+    github.refusal = { status: 503, message: "Service unavailable" }
+    await expect(capture(ENG)).rejects.toThrow("Service unavailable")
     expect(await commits(engWorkspace)).toBe(0)
-    github.down = false
+    github.refusal = null
     expect(await capture(ENG)).toMatchObject({ kind: "captured" })
     expect(await commits(engWorkspace)).toBe(1)
     expect(await commits(bothWorkspace)).toBe(1)

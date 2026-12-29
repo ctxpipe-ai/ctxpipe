@@ -116,7 +116,6 @@ export const plainSourceAdapter: SourceAdapter<PlainSourceScope> = {
     event,
     existing,
     countFailures,
-    partial,
   }) {
     const all = items(scopes)
     const roots = all.map((item) => item.root)
@@ -134,7 +133,6 @@ export const plainSourceAdapter: SourceAdapter<PlainSourceScope> = {
       skip: (item) => threadsOnly && item.kind === "helpCenter",
       sourceSync: connection.sourceSync,
       countFailures,
-      partial,
       existing,
       read: async (item) => {
         const files = await readItem(connection.apiKey, item)

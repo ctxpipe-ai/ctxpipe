@@ -289,22 +289,6 @@ describe("Buildkite source adapter (Postgres + msw)", () => {
     expect(webRow?.status).toBe("ok")
   })
 
-  it("keeps the failure counts of a Workspace that GitHub does not confirm", async () => {
-    const connection = await seed.addConnection("buildkite", installed())
-    await addSource(connection, "bk-counts-web", ["web-app"])
-    await addSource(connection, "bk-counts-gone", ["gone"])
-    const tries = async () =>
-      Object.values(
-        (await storedConfig(connection)).sourceSync?.failures ?? {},
-      ).map((failure) => failure.tries)
-    bk.pipelineStatus.set("gone", 404)
-    await sync(connection)
-    expect(await tries()).toEqual([1])
-    github.unanswered.add(`acme/bk-counts-gone-${seed.suffix}`)
-    expect([...(await sync(connection)).keys()]).toHaveLength(1)
-    expect(await tries()).toEqual([1])
-  })
-
   it("names a missing pipeline in the access check", async () => {
     const connection = await seed.addConnection("buildkite", installed())
     bk.pipelineStatus.set("gone", 404)

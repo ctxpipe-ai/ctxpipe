@@ -303,11 +303,12 @@ Each connector on Workspace sources needs the same check of the Workspace reposi
 
 ### Decision
 
-1. **Each source uses its connection only for a Workspace that the GitHub App of the organization covers.** GitHub must confirm that the connection of the Workspace reads its repository. The projection asks before it checks the scopes, for the repository that the source files came from. Each sync asks before it reads the provider, one time for each repository. After a relink, a sync skips the rows of the earlier repository until the next hydrate projects its sources. The writer compares the sources at the revision of the rows with the sources at the head, as before.
+1. **Each source uses its connection only for a Workspace that the GitHub App of the organization covers.** GitHub must confirm that the connection of the Workspace reads its repository. The projection asks before it checks the scopes, for the repository that the source files came from. Each sync asks before it reads the provider, one time for each repository. After a relink, a sync skips the rows of the earlier repository, and the commit of the next hydrate deletes its connector rows, so that the projection cleans up no path of the new repository for them. The writer compares the sources at the revision of the rows with the sources at the head, as before.
 2. **GitHub and plain git sources are not in this rule.** They write no connector files, and a Workspace that ctxpipe can only read uses them for search and chat.
-3. **No answer from GitHub adds no state and no schedule.** The hydrate ends, and the source has the status that it has before its first sync. A sync leaves the Workspace out, and the next normal sync reads it; the failure counts of its items stay. A Slack capture fails its step, which tries again, because no later sync reads a thread.
+3. **GitHub gives one of two answers.** The App covers the repository, or it does not. A lasting cause, for example a suspended installation or missing App credentials, means that it does not. When GitHub is not available for the moment (network, 5xx, a rate limit), the step fails and tries again with its usual retries. A sync asks for all its Workspaces before it reads the provider, so nothing is half done. There is no third state: it would make rows that nobody checked, and partial syncs.
 4. **The legacy handover does not change.** ctxpipe writes a legacy mirror only through a GitHub connection, so the GitHub App covers that repository.
 
 ### Consequences
 
 - Each sync makes two more requests to GitHub for each Workspace. The requests to the provider do not change.
+- A source that is not covered is checked again at the next commit of the Workspace repository.

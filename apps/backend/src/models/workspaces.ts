@@ -1469,16 +1469,18 @@ export async function commitHydrateProjection(input: {
         )
         .returning({ id: workspaces.id })
       if (!updated) return null
-      // The source rows of the earlier repository stay until the projection
-      // of this revision. Without a revision, no sync uses them.
+      // After a relink, no connector source of the earlier repository counts
+      // for the new one. GitHub and git rows hold the pins of the linked
+      // repositories, so they stay for the projection.
       if (current?.activeUrl && current.activeUrl !== input.revision.remote.url)
         await tx
-          .update(workspaceSources)
-          .set({ revision: "" })
+          .delete(workspaceSources)
           .where(
             and(
               eq(workspaceSources.orgId, input.orgId),
               eq(workspaceSources.workspaceId, input.revision.workspaceId),
+              sql`${workspaceSources.provider} is distinct from 'github'`,
+              sql`${workspaceSources.provider} is distinct from 'git'`,
             ),
           )
 

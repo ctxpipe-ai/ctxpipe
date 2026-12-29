@@ -14,6 +14,7 @@ import {
 } from "../../models/workspace-sources.js"
 import { turnBillingOn } from "../../test/billing-plan.js"
 import { githubCoverage } from "../../test/github-coverage.js"
+import { stubGithubApp } from "../../test/ingest-github.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
 import type { SourceProvider } from "./sources-file.js"
@@ -176,6 +177,7 @@ describe("Scheduled full sync of Workspace sources (Postgres)", () => {
       expect(await queuedSyncs([linear])).toHaveLength(1)
     } finally {
       vi.unstubAllEnvs()
+      stubGithubApp()
     }
   })
 

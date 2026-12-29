@@ -216,7 +216,7 @@ the merge, the row updates in a few seconds.
 | **Connected** | The file, the connection, and the scope work. The source syncs. The Workspace creation form shows **OK** for this status. |
 | **Not valid** | The file does not parse, has a wrong shape, or breaks a rule. The sync skips it. The reason names the problem. |
 | **Connection missing** | The connection of the source was removed. The file stays. |
-| **Out of access** | The connection cannot reach the scope, for example a repository that is not in the GitHub App installation. A source of another tool also shows this when the GitHub App cannot read the Workspace repository. ctxpipe checks again later. |
+| **Out of access** | The connection cannot reach the scope, for example a repository that is not in the GitHub App installation. ctxpipe checks again later. A source of another tool also shows this when the GitHub App cannot read the Workspace repository. ctxpipe checks that again at the next commit of the Workspace repository. |
 | **Over the limit** | The plan of your organization has no room for the source. ctxpipe does not sync it, and it keeps what it read before. Remove a source, or ask an owner or admin to open **Billing**. A self-hosted deployment has no limit. |
 
 These rules apply across files:

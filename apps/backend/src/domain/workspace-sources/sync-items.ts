@@ -60,13 +60,12 @@ export async function syncSourceItems<I extends SourceItem>(input: {
   provider: ItemSyncConnectionType
   orgId: string
   connectionId: string
-  /** Each item that the sources select. The counts of other items go away in a sync that is not `partial`. */
+  /** Each item that the sources select. The counts of other items go away. */
   items: readonly I[]
   /** The items that this sync does not read. They keep files and counts. */
   skip?: (item: I) => boolean
   sourceSync: SourceSyncState | undefined
   countFailures: boolean
-  partial?: boolean
   existing: ReadonlyArray<{ path: string; sha: string | null }> | undefined
   /** The files of one item, or why the provider does not give the item. */
   read: (item: I) => Promise<SourceItemFiles | { missing: string }>
@@ -145,9 +144,7 @@ export async function syncSourceItems<I extends SourceItem>(input: {
     connectionId,
     sourceSync: {
       failures: Object.fromEntries(
-        Object.entries(failures).filter(
-          ([key]) => input.partial || selected.has(key),
-        ),
+        Object.entries(failures).filter(([key]) => selected.has(key)),
       ),
     },
   })

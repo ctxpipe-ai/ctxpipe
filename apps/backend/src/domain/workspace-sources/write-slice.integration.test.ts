@@ -1,12 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { and, eq } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import { beforeAll, expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
-import { withOrgDbContext } from "../../db/client.js"
+import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
 import { workspaces, workspaceWriteJobs } from "../../db/schema/workspaces.js"
 import {
@@ -620,7 +620,7 @@ it(
 )
 
 it(
-  "ends the hydrate while GitHub confirms no access, and syncs before the source rows have the new revision",
+  "syncs before the source rows have the new revision",
   { timeout: 90_000 },
   async () => {
     const sourcePath = "sources/linear/eng.md"
@@ -672,19 +672,10 @@ it(
           })
         const projected = f.git("rev-parse", "HEAD")
 
-        f.onWriteProbe(async () => {
-          throw new Error("GitHub does not answer")
-        })
         await f.publish()
         expect(await rows()).toMatchObject([
           { sourceKey: sourcePath, status: "ok", revision: projected },
         ])
-        expect(await sync()).toMatchObject({
-          workspaces: [],
-          unconfirmed: true,
-        })
-
-        f.onWriteProbe(async () => undefined)
         writeFileSync(join(f.directory, "notes.md"), "Notes\n")
         f.git("add", "notes.md")
         f.git(
@@ -710,6 +701,53 @@ it(
           workspaces: [f.workspaceId],
         })
         expect(await connectorMirrorJobs(f)).toHaveLength(1)
+      },
+    )
+  },
+)
+
+it(
+  "keeps a file of the new repository below a path of a source of the earlier repository after a relink",
+  { timeout: 90_000 },
+  async () => {
+    const path = "linear/teams/ENG/notes.md"
+    await withNativeHydrationFixture(
+      {
+        github: true,
+        githubWriteView: "writable",
+        writeStatus: "writable",
+        files: [{ path, body: "# Notes\n" }],
+      },
+      async (f) => {
+        const scope = { orgId: f.org.id, workspaceId: f.workspaceId }
+        await replaceWorkspaceSourceRows({
+          ...scope,
+          revision: "a".repeat(40),
+          rows: [
+            {
+              sourceKey: "sources/linear/eng.md",
+              provider: "linear",
+              connectionId: "con_linear_earlier",
+              scope: { teams: ["ENG"] },
+              status: "ok",
+              statusDetail: null,
+            },
+          ],
+        })
+        await withOrgDbContext(f.org.id, (db) =>
+          db
+            .update(workspaces)
+            .set({ activeProjectionUrl: "https://github.com/acme/earlier" })
+            .where(eq(workspaces.id, f.workspaceId)),
+        )
+        await f.publish()
+        expect(await listWorkspaceSourceRows(scope)).toEqual([])
+        const cleanups = await getSystemDb().execute(sql`
+          select id from openworkflow.workflow_runs
+          where workflow_name = 'workspace-sources-sync'
+            and input->>'orgId' = ${f.org.id}
+        `)
+        expect(cleanups.rows).toEqual([])
       },
     )
   },

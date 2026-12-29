@@ -6,7 +6,10 @@ import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
-import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import {
+  listWorkspaceSourceRows,
+  replaceWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
 import { commitHydrateProjection } from "../../models/workspaces.js"
 import { slackSourceAdapter } from "../../services/slack/source-adapter.js"
 import { fakeSourceAdapter } from "../../test/fake-source-adapter.js"
@@ -151,14 +154,10 @@ describe("Workspace source sync frame (Postgres)", () => {
       `acme/app-foreign-${seed.suffix}`,
     ])
 
-    github.down = true
-    expect(await sync()).toEqual({
-      fetchedScopes: 0,
-      workspaces: [],
-      unconfirmed: true,
-    })
+    github.refusal = { status: 503, message: "Service unavailable" }
+    await expect(sync()).rejects.toThrow("Service unavailable")
     expect(fetches).toHaveLength(1)
-    github.down = false
+    github.refusal = null
   })
 
   it("skips the rows of the earlier repository after a relink, until the projection of the new one", async () => {
@@ -221,6 +220,9 @@ describe("Workspace source sync frame (Postgres)", () => {
         }),
     )
     expect(committed).not.toBeNull()
+    expect(
+      await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId }),
+    ).toEqual([])
     expect(await sync()).toEqual(skipped)
     expect(fetches).toEqual([])
 

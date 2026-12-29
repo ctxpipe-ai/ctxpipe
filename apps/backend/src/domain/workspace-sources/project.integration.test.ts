@@ -316,17 +316,14 @@ sources:
     const forge = await seed.addConnection("forge")
     const workspaceId = await seed.addWorkspace("coverage")
     let checks = 0
-    const project = async (
-      remote: typeof seed.remote,
-      names = ["eng", "hr"],
-    ) => {
+    const project = async (remote: typeof seed.remote) => {
       await projectWorkspaceSources({
         orgId: seed.orgId,
         workspaceId,
         revision: "c".repeat(40),
         remote,
         text: null,
-        files: names.map((name) => ({
+        files: ["eng", "hr"].map((name) => ({
           path: `sources/confluence/${name}.md`,
           text: `---\nprovider: confluence\nconnection: ${forge}\nspaces: [{ key: ${name.toUpperCase()}, pages: all }]\n---\n`,
         })),
@@ -364,10 +361,24 @@ sources:
     expect(checks).toBe(2)
     expect(github.asked).toHaveLength(1)
 
-    // Without an answer, a source projects as before its first sync.
-    github.down = true
-    expect(await project(seed.remote, ["eng", "ops"])).toEqual([ok, ok])
+    // A lasting refusal is an answer. A short outage is not: the step retries.
+    for (const [status, message] of [
+      [401, "A JSON web token could not be decoded"],
+      [403, "This installation has been suspended"],
+      [422, "There is at least one repository that does not exist"],
+    ] as const) {
+      github.refusal = { status, message }
+      expect(await project(seed.remote)).toEqual([notCovered, notCovered])
+    }
+    for (const [status, message] of [
+      [403, "API rate limit exceeded for installation"],
+      [429, "Too many requests"],
+      [502, "Bad gateway"],
+    ] as const) {
+      github.refusal = { status, message }
+      await expect(project(seed.remote)).rejects.toThrow(message)
+    }
+    github.refusal = null
     expect(checks).toBe(2)
-    github.down = false
   })
 })

@@ -1,27 +1,19 @@
-import { generateKeyPairSync } from "node:crypto"
-
 import { HttpResponse, http, type RequestHandler } from "msw"
+
+import { stubGithubApp } from "./ingest-github.js"
 
 /**
  * GitHub answers for the coverage check of a repository. The App covers each
- * repository, but not the ones in `foreign`. It gives no answer while `down`
- * is true, or for the ones in `unanswered`. `minted` and `asked` list the
- * repositories of the token requests and of the repository reads. Call it
- * before the file reads the environment: it sets the App credentials that sign
- * the request. They are no `vi.stubEnv`, because `turnBillingOn` ends with
- * `vi.unstubAllEnvs`, which removes the stubs of the whole file.
+ * repository, but not the ones in `foreign`. While `refusal` is set, GitHub
+ * refuses each token with it. `minted` and `asked` list the repositories of the
+ * token requests and of the repository reads. Call it before the file reads
+ * the environment: it stubs the App credentials that sign the request.
  */
 export function githubCoverage() {
-  process.env.GITHUB_APP_ID = "12345"
-  process.env.GITHUB_PRIVATE_KEY = generateKeyPairSync("rsa", {
-    modulusLength: 2048,
-    privateKeyEncoding: { type: "pkcs8", format: "pem" },
-    publicKeyEncoding: { type: "spki", format: "pem" },
-  }).privateKey
+  stubGithubApp()
   const github = {
     foreign: new Set<string>(),
-    unanswered: new Set<string>(),
-    down: false,
+    refusal: null as { status: number; message: string } | null,
     minted: [] as string[],
     asked: [] as string[],
     handlers: [] as RequestHandler[],
@@ -32,6 +24,11 @@ export function githubCoverage() {
       async ({ request }) => {
         const body = (await request.json()) as { repositories: string[] }
         github.minted.push(...body.repositories)
+        if (github.refusal)
+          return HttpResponse.json(
+            { message: github.refusal.message },
+            { status: github.refusal.status },
+          )
         return HttpResponse.json(
           {
             token: "fixture-only-coverage-token",
@@ -46,9 +43,7 @@ export function githubCoverage() {
     http.get("https://api.github.com/repos/:owner/:repo", ({ params }) => {
       const name = `${params.owner}/${params.repo}`
       github.asked.push(name)
-      return github.down || github.unanswered.has(name)
-        ? HttpResponse.json({}, { status: 502 })
-        : HttpResponse.json({ id: github.foreign.has(name) ? 2 : 1 })
+      return HttpResponse.json({ id: github.foreign.has(name) ? 2 : 1 })
     }),
   ]
   return github

@@ -1,26 +1,43 @@
+import { RequestError } from "octokit"
+
 import type { Env } from "../../config/env.js"
-import { resolveRepoReadCoverage } from "../../models/github-installation.js"
-import { githubRepoFullNameFromWorkspaceUrl } from "../workspaces/write-status.js"
+import { readRepoCoverage } from "../../models/github-installation.js"
+import {
+  githubRepoFullNameFromWorkspaceUrl,
+  isGithubRateLimitError,
+} from "../workspaces/write-status.js"
 
 /** The detail of a source whose Workspace repository is not covered. */
 export const WORKSPACE_NOT_COVERED =
-  "ctxpipe uses this connection only for a Workspace whose repository the GitHub App of your organization covers. Give the App access to the Workspace repository."
+  "ctxpipe uses this connection only for a Workspace whose repository the GitHub App of your organization covers. Give the App access to the Workspace repository. ctxpipe checks again at the next commit there."
 
 /**
  * Whether a GitHub connection of the org reads the Workspace repository `url`.
  * GitHub decides this now, because a stored binding can outlive the access.
- * `unknown`: GitHub gave no answer.
+ * A lasting cause, for example a suspended installation, is `foreign`. While
+ * GitHub is not available, it throws, so that the step of the caller retries.
  */
 export async function workspaceCoverage(input: {
   orgId: string
   env: Env
   url: string
   connectionId: string | null
-}): Promise<"covers" | "foreign" | "unknown"> {
+}): Promise<"covers" | "foreign"> {
   const repoFullName = githubRepoFullNameFromWorkspaceUrl(input.url)
   if (!input.connectionId || !repoFullName) return "foreign"
-  return resolveRepoReadCoverage(input.orgId, input.env, {
-    githubConnectionId: input.connectionId,
-    repoFullName,
-  })
+  try {
+    const coverage = await readRepoCoverage(input.orgId, input.env, {
+      githubConnectionId: input.connectionId,
+      repoFullName,
+    })
+    return coverage === "covers" ? "covers" : "foreign"
+  } catch (error) {
+    if (
+      error instanceof RequestError &&
+      error.status < 500 &&
+      !isGithubRateLimitError(error)
+    )
+      return "foreign"
+    throw error
+  }
 }

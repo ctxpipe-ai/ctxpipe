@@ -170,13 +170,6 @@ function assertFetchedPaths(
   }
 }
 
-type ConnectionSourcesSync = {
-  fetchedScopes: number
-  workspaces: string[]
-  /** GitHub did not confirm its access for a Workspace, so the sync left it out. */
-  unconfirmed?: true
-}
-
 /**
  * Sync one connection: fetch the union of its `ok` source scopes one time,
  * then write each Workspace's slice in one commit. It leaves out a Workspace
@@ -202,7 +195,7 @@ export async function syncConnectionSources(input: {
     workspaceId: string,
     owners: readonly StampOwner[],
   ) => Promise<ReadonlyArray<ExistingBlob>>
-}): Promise<ConnectionSourcesSync> {
+}): Promise<{ fetchedScopes: number; workspaces: string[] }> {
   const { adapter } = input
   const listed = (
     await listConnectionSourceRows({
@@ -218,8 +211,8 @@ export async function syncConnectionSources(input: {
         (adapter.matchesEvent?.({ event: input.event, scope: source.scope }) ??
           true),
     )
-  const { rows, unconfirmed } = await coveredRows(input, listed)
-  if (!rows.length) return { fetchedScopes: 0, workspaces: [], unconfirmed }
+  const rows = await coveredRows(input, listed)
+  if (!rows.length) return { fetchedScopes: 0, workspaces: [] }
 
   // Check every managed path before the provider fetch.
   const byWorkspace = new Map<
@@ -263,7 +256,6 @@ export async function syncConnectionSources(input: {
     env: input.env,
     event: input.event,
     countFailures: !input.manual,
-    partial: unconfirmed,
     existing: existing?.files,
   }
   const fetched = await adapter.fetch(fetchInput)
@@ -373,33 +365,27 @@ export async function syncConnectionSources(input: {
     })
     written.push(workspaceId)
   }
-  return { fetchedScopes: scopes.length, workspaces: written, unconfirmed }
+  return { fetchedScopes: scopes.length, workspaces: written }
 }
 
 /**
  * The rows of the covered Workspaces. It asks GitHub one time for each
  * repository. After a relink, the rows come from the earlier repository until
- * the next hydrate, and they do not count, also when that hydrate is active and
- * did not project its sources yet (no revision).
+ * the next hydrate, and they do not count.
  */
 async function coveredRows(
   input: { orgId: string; env: Env },
   listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
 ) {
-  const answers = new Map<
-    string,
-    Awaited<ReturnType<typeof workspaceCoverage>>
-  >()
+  const answers = new Map<string, "covers" | "foreign">()
   const rows: (typeof listed)[number]["source"][] = []
-  let unconfirmed: true | undefined
   for (const { source, ...workspace } of listed) {
     const { workspaceRepositoryUrl: url, githubConnectionId } = workspace
     const { activeUrl } = workspace
     if (
-      !source.revision ||
-      (activeUrl &&
-        normalizeWorkspaceRepositoryUrl(activeUrl) !==
-          normalizeWorkspaceRepositoryUrl(url))
+      activeUrl &&
+      normalizeWorkspaceRepositoryUrl(activeUrl) !==
+        normalizeWorkspaceRepositoryUrl(url)
     )
       continue
     const key = `${githubConnectionId} ${url}`
@@ -420,9 +406,8 @@ async function coveredRows(
         })
     }
     if (coverage === "covers") rows.push(source)
-    if (coverage === "unknown") unconfirmed = true
   }
-  return { rows, unconfirmed }
+  return rows
 }
 
 /**
