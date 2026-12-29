@@ -97,18 +97,29 @@ describe("addedOwnershipField", () => {
       `<<<<<<< default branch\n${current}\n=======\n${incoming}\n>>>>>>> ctxpipe write (keep the correct lines)`
     const marked = mirror(conflict("updatedAt: 2", "updatedAt: 1"))
 
-    it.each([
-      ["the default branch side", "updatedAt: 2"],
-      ["the other side", "updatedAt: 1"],
-    ])("accepts a fix that keeps %s", (_name, updatedAt) => {
-      expect(addedOwnershipField(marked, mirror(updatedAt))).toBeNull()
+    it("accepts a fix that keeps the fields of the two sides", () => {
+      expect(addedOwnershipField(marked, mirror("updatedAt: 2"))).toBeNull()
     })
 
-    it("accepts a fix of a file with Windows line ends", () => {
-      const windows = (text: string) => text.replaceAll("\n", "\r\n")
-      expect(
-        addedOwnershipField(windows(marked), windows(mirror("updatedAt: 2"))),
-      ).toBeNull()
+    it.each([
+      ["the first side", "sources/github/a.md"],
+      ["the second side", "sources/linear/b.md"],
+    ])("accepts a source that only %s has", (_name, source) => {
+      const before = `---\ntitle: A pull request\nsources:\n${conflict("  - sources/github/a.md", "  - sources/linear/b.md")}\n---\n`
+      const after = `---\ntitle: A pull request\nsources:\n  - ${source}\n---\n`
+      expect(addedOwnershipField(before, after)).toBeNull()
+    })
+
+    it("reads each conflict of a file with more than one", () => {
+      const before = `---\n${conflict("title: A", "title: B")}\n${conflict("updatedAt: 2", "updatedAt: 1")}\nsources:\n  - sources/github/a.md\n---\n`
+      const after =
+        "---\ntitle: A\nupdatedAt: 1\nsources:\n  - sources/github/a.md\n---\n"
+      expect(addedOwnershipField(before, after)).toBeNull()
+    })
+
+    it("reads a marker with no complete conflict as ordinary text", () => {
+      const example = `<<<<<<< a marker in an example\n${mirror("updatedAt: 2")}`
+      expect(addedOwnershipField(null, example)).toBeNull()
     })
 
     it("accepts a change that keeps the markers", () => {

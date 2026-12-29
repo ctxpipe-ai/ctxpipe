@@ -57,22 +57,37 @@ type OwnershipField = Extract<
  * The text as it is, and each side of its Git conflicts with the lines that
  * the two sides share. Conflict markers in front matter make its YAML not
  * valid, so the fields of the file can be read only from its sides (CTX-1105).
+ * A marker with no complete conflict is ordinary text.
  */
 function conflictVersions(text: string): string[] {
-  if (!/^<{7} /m.test(text)) return [text]
-  const current: string[] = []
-  const incoming: string[] = []
-  let side: "both" | "current" | "incoming" = "both"
-  for (const line of text.split("\n")) {
-    if (side === "both" && /^<{7} /.test(line)) side = "current"
-    else if (side === "current" && /^={7}\r?$/.test(line)) side = "incoming"
-    else if (side === "incoming" && /^>{7} /.test(line)) side = "both"
-    else {
-      if (side !== "incoming") current.push(line)
-      if (side !== "current") incoming.push(line)
+  const lines = text.split("\n")
+  const current: string[][] = []
+  const incoming: string[][] = []
+  /** The first line after the last complete conflict. */
+  let rest = 0
+  let open = -1
+  let middle = -1
+  for (const [index, line] of lines.entries()) {
+    if (open < 0) {
+      if (/^<{7} /.test(line)) open = index
+    } else if (middle < 0) {
+      if (line === "=======") middle = index
+    } else if (/^>{7} /.test(line)) {
+      const shared = lines.slice(rest, open)
+      current.push(shared, lines.slice(open + 1, middle))
+      incoming.push(shared, lines.slice(middle + 1, index))
+      rest = index + 1
+      open = -1
+      middle = -1
     }
   }
-  return [text, current.join("\n"), incoming.join("\n")]
+  if (rest === 0) return [text]
+  return [
+    text,
+    ...[current, incoming].map((side) =>
+      [...side, lines.slice(rest)].flat().join("\n"),
+    ),
+  ]
 }
 
 /** The front matter of each version of `text` that has valid front matter. */
