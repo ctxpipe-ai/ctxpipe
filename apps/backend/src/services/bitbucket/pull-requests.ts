@@ -617,7 +617,19 @@ const textBytes = ({
 }: {
   item: PullRequest
   comments: readonly BitbucketComment[]
-}) => bytesOf([item.description, ...comments.map(({ body }) => body)])
+}) =>
+  bytesOf([
+    item.title,
+    item.description,
+    item.reason,
+    ...[item.author, item.closedBy, ...item.approvedBy].map(String),
+    ...item.reviewers.map(({ name }) => String(name)),
+    ...comments.flatMap(({ author, body, file }) => [
+      String(author),
+      body,
+      String(file),
+    ]),
+  ])
 
 /** A time as the filter of the API takes it. */
 const apiTime = (time: number) =>

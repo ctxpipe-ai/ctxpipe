@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, beforeAll, expect, it } from "vitest"
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest"
 
 import { usePlainGitNetwork } from "../git/plain-git-remote.js"
 import { withBitbucketHistory } from "./changed-files.js"
@@ -84,6 +84,42 @@ it("gives the paths of a merged and of a declined pull request", async () => {
 
 it("gives null for commits that the repository does not have", async () => {
   expect(await read({}, "a".repeat(12))).toEqual([null, null])
+})
+
+it("gives null for a declined branch that shares no commit with its target", async () => {
+  git(["checkout", "-q", "--orphan", "other"])
+  git(["commit", "-q", "--allow-empty", "-m", "Other"])
+  const head = git(["rev-parse", "HEAD"])
+  const files = await read({}, head)
+  git(["checkout", "-q", "-f", "main"])
+  git(["branch", "-D", "other"])
+  expect(files[1]).toBeNull()
+})
+
+it("fails when the compare breaks for another reason, so that a later sync reads the paths", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "bitbucket-broken-"))
+  onTestFinished(() => {
+    vi.unstubAllEnvs()
+    rmSync(folder, { recursive: true, force: true })
+  })
+  vi.stubEnv("TMPDIR", folder)
+  const { base, head } = change
+  const merged = { id: 1, state: "MERGED", base, merge: head } as const
+  await withBitbucketHistory(
+    { accessToken: "token-1", repository: "acme/web" },
+    async (pathsOf) => {
+      expect(await pathsOf(merged)).toEqual(all)
+      const [copy = ""] = readdirSync(folder)
+      git([
+        "-C",
+        join(folder, copy),
+        "config",
+        "core.repositoryformatversion",
+        "99",
+      ])
+      await expect(pathsOf(merged)).rejects.toThrow("git")
+    },
+  )
 })
 
 it("gives no path, and does not fail, over a limit of the history or of one compare", async () => {

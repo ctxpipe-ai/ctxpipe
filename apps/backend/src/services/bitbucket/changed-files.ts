@@ -148,12 +148,36 @@ export async function withBitbucketHistory(
           ),
         )
       } catch (error) {
-        // No branch of the repository holds the commits.
         if (
           !(error instanceof GitOutputTooLargeError) &&
           !(error instanceof GitTimeoutError)
-        )
-          return null
+        ) {
+          // Only git tells that a commit is missing. Another failure goes to
+          // the caller, which reads the pull request again later.
+          const ask = async (args: string[], input = "") =>
+            String(
+              await withGitProcessSlot(() =>
+                runGit(dir, ["--no-lazy-fetch", ...args], {
+                  cleanEnv: env,
+                  input,
+                  timeoutMs: diffTimeoutMs,
+                }),
+              ),
+            )
+          const commits = await ask(
+            ["cat-file", "--batch-check"],
+            `${base}^{commit}\n${head}^{commit}\n`,
+          )
+          if (/ missing$/m.test(commits)) return null
+          // A declined branch can share no commit with its target. Git lists a
+          // common one with a "^".
+          if (
+            !merged &&
+            !/^\^/m.test(await ask(["rev-parse", `${base}...${head}`]))
+          )
+            return null
+          throw error
+        }
         log.warn({
           step: "bitbucket.changed_files.too_large",
           message: "A Bitbucket pull request syncs without its changed files",
