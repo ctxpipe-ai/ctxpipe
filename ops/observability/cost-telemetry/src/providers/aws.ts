@@ -8,7 +8,7 @@ import {
 import { fromTemporaryCredentials } from "@aws-sdk/credential-providers"
 
 import { fetchHandler, ProviderError } from "../http"
-import type { CostRow, CreditDay } from "../rows"
+import { sumRows, type CostRow, type CreditDay } from "../rows"
 
 /** The name of each account of the organization (billing.account). An account that is not here keeps its id as its name. Each account here gets a tax of 0 when it has none (`withZeroTax`). */
 const ACCOUNT_NAMES: Record<string, string> = {
@@ -81,7 +81,10 @@ export async function rows(days: string[]): Promise<CostRow[]> {
         "parse",
         "Cost Explorer did not return the first day of a month, which has its tax",
       )
-    return withZeroTax([...rowsOf(usage), ...rowsOf(others)], monthStarts)
+    return withZeroTax(
+      [...rowsOf(usage), ...sumRows(rowsOf(others))],
+      monthStarts,
+    )
   } finally {
     client.destroy()
   }
@@ -164,19 +167,21 @@ function costExplorer(): CostExplorerClient {
 /** From the day `start` until the day before `end`. */
 type Window = { start: string; end: string }
 
+/** The account of the tax of all accounts that are not in ACCOUNT_NAMES. */
+const UNMAPPED = "unmapped"
+
 /**
- * The rows, and a tax of 0 for each account that has no tax on a day of `monthStarts`. When AWS takes a tax back, Cost
- * Explorer can have no group for it, and the row that an earlier run sent would keep its value. The accounts are those
- * of ACCOUNT_NAMES and of the rows.
+ * The rows, and a tax of 0 for each account of ACCOUNT_NAMES and for UNMAPPED that has no tax on a day of
+ * `monthStarts`. When AWS takes a tax back, Cost Explorer can have no group for it, and the row that an earlier run
+ * sent would keep its value. The job does not know which accounts an earlier run had, so the tax of the accounts
+ * without a name is one row, which each run can replace.
  */
 function withZeroTax(rows: CostRow[], monthStarts: string[]): CostRow[] {
   const sent = new Set(rows.map((row) => `${row.day} ${row.scope}`))
-  const accounts = new Set([
-    ...Object.keys(ACCOUNT_NAMES),
-    ...rows.map((row) => row.scope.slice(0, row.scope.indexOf("/"))),
-  ])
   const zeros = monthStarts.flatMap((day) =>
-    [...accounts].map((account) => costRow(day, account, "Tax", 0)),
+    [...Object.keys(ACCOUNT_NAMES), UNMAPPED].map((account) =>
+      costRow(day, account, "Tax", 0),
+    ),
   )
   return [
     ...rows,
@@ -216,7 +221,7 @@ function groupedResults(
   ])
 }
 
-/** One row per group and day. The sku is the second key of the group. */
+/** One row per group and day, and one for the tax of all UNMAPPED accounts. The sku is the second key of the group. */
 function rowsOf(results: DayResult[]): CostRow[] {
   return results.flatMap(({ day, result }) =>
     (result.Groups ?? []).map((group) => {
@@ -233,7 +238,8 @@ function rowsOf(results: DayResult[]): CostRow[] {
           "parse",
           `Cost Explorer group ${account}/${sku} on ${day} was missing NetUnblendedCost and UnblendedCost`,
         )
-      return costRow(day, account, sku, costUsd)
+      const own = sku !== "Tax" || account in ACCOUNT_NAMES
+      return costRow(day, own ? account : UNMAPPED, sku, costUsd)
     }),
   )
 }

@@ -185,11 +185,16 @@ describe("aws rows", () => {
               ? [result("2026-09-25", [group("333333333333", "AWS Glue", "1")])]
               : [
                   result("2026-08-01", [
-                    group("111111111111", "Tax", "0"),
-                    group("222222222222", "Tax", "1.23"),
+                    group("213102790567", "Tax", "0"),
+                    group("134416647419", "Tax", "1.25"),
+                    group("111111111111", "Tax", "2"),
+                    group("222222222222", "Tax", "0.5"),
                   ]),
                   total("2026-08-02", "0"),
-                  result("2026-09-01", [group("222222222222", "Tax", "4.56")]),
+                  result("2026-09-01", [
+                    group("134416647419", "Tax", "4.5"),
+                    group("111111111111", "Refund", "-1"),
+                  ]),
                 ],
         }),
       ),
@@ -199,16 +204,22 @@ describe("aws rows", () => {
       tax
         .filter((row) => row.scope === `${account}/Tax`)
         .map((row) => [row.day, row.costUsd])
-    // An account with a tax, one that has it on one day only, one with usage and no tax, and one of ACCOUNT_NAMES.
-    expect(of("222222222222")).toEqual([
-      ["2026-08-01", 1.23],
-      ["2026-09-01", 4.56],
+    expect(of("134416647419")).toEqual([
+      ["2026-08-01", 1.25],
+      ["2026-09-01", 4.5],
     ])
-    for (const account of ["111111111111", "333333333333", "213102790567"])
+    // One account with "0" and then no group, and one that is in no answer.
+    for (const account of ["213102790567", "573018602187"])
       expect(of(account)).toEqual([
         ["2026-08-01", 0],
         ["2026-09-01", 0],
       ])
+    // The accounts without a name have one row, so their tax of August is gone in September.
+    expect(of("unmapped")).toEqual([
+      ["2026-08-01", 2.5],
+      ["2026-09-01", 0],
+    ])
+    expect(of("111111111111")).toEqual([])
   })
 
   // A failure state, made by hand: Cost Explorer returns each day of the period.
