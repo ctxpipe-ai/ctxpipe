@@ -147,7 +147,7 @@ export type HydrateSkip = {
  * True when the text has a Git conflict, outside fenced code blocks: a
  * `<<<<<<< ` line, then a `=======` line, then a `>>>>>>> ` line.
  */
-function hasConflictMarkers(content: string): boolean {
+export function hasConflictMarkers(content: string): boolean {
   let fence: { char: string; length: number } | null = null
   let stage = 0
   for (const line of content.split("\n")) {

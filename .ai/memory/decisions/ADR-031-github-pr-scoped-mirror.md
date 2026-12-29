@@ -17,7 +17,9 @@ seldom changes. A person had to repair the file
   host jobs keep their path.
 - **Rule** (`domain/workspaces/mirror-order.ts`): rules 1, 3 and 6 of the
   revision of 2026-12-22 apply to each connector. The time of a file is its
-  `documentTimes` update time (CTX-1710).
+  `documentTimes` update time (CTX-1710), and for a Slack thread its full
+  `latest` ts. A source sync first reads the paths of the Workspace, then the
+  provider. A file that another writer removes between the two stays removed.
 - **No known order:** a GitHub pull request or issue write stops, as before.
   A write of another connector does not stop: the incoming file replaces a
   damaged file and a file with no time, a render with no time replaces the
@@ -29,12 +31,12 @@ seldom changes. A person had to repair the file
   each write of a burst lands. A replay with no wait lost writes in the first
   attempt (#567, reverted by #568).
 - **Repair:** after a hydrate reads a new commit, it starts one sync for each
-  pull request and issue file with the label `>>>>>>> ctxpipe write`. Rule 4
-  then replaces the damaged file. Only a repository that a source of the
-  Workspace names is read, because a path in the Workspace repository is text
-  that a person can choose. The idempotency key names the Workspace and the
-  path, so a file that GitHub does not give any more starts at most one sync
-  in 24 hours. The other connectors need no repair step: their daily sync
+  pull request and issue file that it skips for a conflict with the two labels
+  of ctxpipe. Rule 4 then replaces the damaged file. A path in the Workspace
+  repository is text that a person can choose. Thus the file name must be
+  exact, and only a repository of an `ok` GitHub source is read, through the
+  connection of that source. The idempotency key names the item, so an item
+  that GitHub does not give any more starts at most one sync in 24 hours. The other connectors need no repair step: their daily sync
   writes the damaged file again.
 - **Known limits:** a repair needs a new commit in the Workspace repository.
   A Slack thread and a connector with its earlier binding have no daily sync,
@@ -59,7 +61,7 @@ CTO (2026-12-22): fix this for the pull request and issue mirrors only.
   render or delete, byte for byte. No model and no Git text merge change a
   mirror file. The merge child keeps its lease and its backoff (ADR-047), so
   a burst of writes still merges one at a time.
-- **Rule** (`domain/workspaces/github-mirror-order.ts`). B is the file at the
+- **Rule** (`domain/workspaces/mirror-order.ts`). B is the file at the
   revision that the run read before it asked GitHub; in the merge child it is
   the parent's revision. T is the file on the tip. The time of a file is its
   front matter `updatedAt`. T has no time when its front matter does not
@@ -85,7 +87,7 @@ CTO (2026-12-22): fix this for the pull request and issue mirrors only.
   merge lease is free at once, and the run fails. The next sync of the item
   writes it again.
 - **Where:** the `prepare-commit` step of the mirror (also the write on a
-  moved tip after a no-op check; its acquire step is `acquire-revision-v3`,
+  moved tip after a no-op check; its acquire step is `acquire-revision-v4`,
   because it also reads B) and the `prepare-merge-commit` step of the merge
   child.
 - **Known limits:** one stopped path stops the whole write,

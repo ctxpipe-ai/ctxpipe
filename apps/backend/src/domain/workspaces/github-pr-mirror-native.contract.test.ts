@@ -1238,21 +1238,42 @@ it(
       {
         ...backfillFixture,
         files: [
-          ...FILES,
+          {
+            path: ".ctxpipe/sources.yaml",
+            body: `${SOURCES}  - id: no-connection\n    provider: github\n    connection: con_missing\n    repositories: [fixture/no-connection]\n`,
+          },
           { path: pullPath(7), body: damaged("Pull request") },
           {
             path: "github/issues/fixture/source-app/8.md",
             body: damaged("Issue"),
           },
-          // A person wrote this conflict on GitHub: it is not damage.
+          // A person wrote these conflicts on GitHub: they are not damage.
           {
             path: pullPath(6),
-            body: "# Pull request\n\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature\n",
+            body: "# Pull request\n\n<<<<<<< default branch\nmine\n=======\ntheirs\n>>>>>>> ctxpipe writer\n",
+          },
+          {
+            path: pullPath(5),
+            body: `# Pull request\n\n\`\`\`\n${damaged("In a code block")}\`\`\`\n`,
+          },
+          // Not a file name of the mirror.
+          {
+            path: "github/pulls/fixture/source-app/7--notes.md",
+            body: damaged("Notes"),
+          },
+          {
+            path: "github/issues/fixture/source-app/8.notes.md",
+            body: damaged("Notes"),
           },
           // No source of the Workspace has this repository.
           {
             path: "github/pulls/fixture/unlinked-app/9--90.md",
             body: damaged("Unlinked"),
+          },
+          // The connection of this source does not exist.
+          {
+            path: "github/pulls/fixture/no-connection/9--90.md",
+            body: damaged("No connection"),
           },
         ],
       },
@@ -1273,6 +1294,7 @@ it(
           orgId: f.org.id,
           workspaceId: f.workspaceId,
           gitUrl: SOURCE_URL,
+          connectionId: f.connectionId,
         }
         try {
           await f.worker.start()

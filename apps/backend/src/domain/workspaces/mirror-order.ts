@@ -9,9 +9,13 @@ import type { ConnectorMirrorSource } from "./connector-mirror-input.js"
 import { parseSimpleFrontMatter } from "./layout.js"
 import { documentTimes } from "./source-time.js"
 
-/** The provider update time of a mirror file, as an ISO time, or null. */
+/** The provider update time of a mirror file, as text that sorts, or null. */
 function updatedAt(path: string, bytes: Buffer) {
   const parsed = parseSimpleFrontMatter(bytes.toString("utf8"))
+  const { latest } = parsed.attributes
+  // `documentTimes` cuts a Slack ts to milliseconds, and the digits after
+  // them give the order of two replies. Each ts has the same length.
+  if (path.startsWith("slack/") && typeof latest === "string") return latest
   return documentTimes({ path, ...parsed }).updatedAt
 }
 

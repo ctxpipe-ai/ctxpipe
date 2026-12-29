@@ -19,10 +19,11 @@ const render = (updatedAt: string, text: string, stamp = "sources/a.md") =>
   `---\nsource: github\ntype: pull_request\nsources: [${stamp}]\nupdatedAt: ${updatedAt}\n---\n\n# Title\n\n${text}\n`
 const OLD = render("2026-03-02T00:00:00.000Z", "Old.")
 const NEW = render("2026-03-04T00:00:00.000Z", "New.")
-const MARKERS = `${render("2026-03-02T00:00:00.000Z", "Old.")}<<<<<<< default branch\nA\n=======\nB\n>>>>>>> ctxpipe write\n`
+const MARKERS = `${render("2026-03-02T00:00:00.000Z", "Old.")}<<<<<<< default branch\nA\n=======\nB\n>>>>>>> ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)\n`
 const NO_TIME = "# Title\n\nA person removed the front matter.\n"
 /** A Git conflict that a person pasted into a pull request on GitHub. */
-const AUTHORED_BLOCK = "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature"
+const AUTHORED_BLOCK =
+  "<<<<<<< default branch\nmine\n=======\ntheirs\n>>>>>>> ctxpipe writer"
 
 const directories: string[] = []
 afterEach(() => {
@@ -291,4 +292,28 @@ it("another connector: a delete removes a file that another writer changed", asy
       deletePaths: [LINEAR_ISSUE, "linear/teams/ENG/issues/gone--2.md"],
     }),
   ).resolves.toEqual({ files: [], deletePaths: [LINEAR_ISSUE] })
+})
+
+it("keeps the later of two Slack captures that end in one millisecond", async () => {
+  const path = "slack/channels/C1/threads/2026/03/1.md"
+  const thread = (latest: string) =>
+    `---\nsource: slack\nlatest: "${latest}"\n---\n\n# Thread\n`
+  const [first, second, third] = [
+    thread("1772600000.000100"),
+    thread("1772600000.000200"),
+    thread("1772600000.000300"),
+  ] as const
+  const git = repository({ [path]: first }, { [path]: second })
+  const order = (content: string) =>
+    orderMirrorChange({
+      ...git,
+      mirror: { ...LINEAR, provider: "slack" },
+      files: [{ path, content }],
+      deletePaths: [],
+    })
+  await expect(order(first)).resolves.toEqual({ files: [], deletePaths: [] })
+  await expect(order(third)).resolves.toEqual({
+    files: [{ path, content: third }],
+    deletePaths: [],
+  })
 })

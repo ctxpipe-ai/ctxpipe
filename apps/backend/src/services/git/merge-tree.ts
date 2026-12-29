@@ -175,12 +175,23 @@ export async function prepareGitMerge(input: {
   )
 }
 
+/** The names of the two sides of a conflict that `markGitConflict` keeps. */
+const CONFLICT_LABELS = {
+  current: "default branch",
+  incoming:
+    "ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)",
+}
+
 /**
- * True when the text has the label that `markGitConflict` gives a ctxpipe
- * write. Another conflict marker can be text that a person wrote.
+ * True when the text has a complete conflict that `markGitConflict` wrote.
+ * Another conflict can be text that a person wrote.
  */
 export function hasMergeDamage(text: string): boolean {
-  return /^>{7} ctxpipe write/m.test(text)
+  const lines = text.split(/\r?\n/)
+  const start = lines.indexOf(`<<<<<<< ${CONFLICT_LABELS.current}`)
+  const middle = lines.indexOf("=======", start + 1)
+  const end = lines.indexOf(`>>>>>>> ${CONFLICT_LABELS.incoming}`, middle + 1)
+  return start >= 0 && middle > start && end > middle
 }
 
 /**
@@ -206,11 +217,11 @@ export async function markGitConflict(
       "merge-file",
       "-p",
       "-L",
-      "default branch",
+      CONFLICT_LABELS.current,
       "-L",
       "base",
       "-L",
-      "ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)",
+      CONFLICT_LABELS.incoming,
       "current",
       "base",
       "incoming",

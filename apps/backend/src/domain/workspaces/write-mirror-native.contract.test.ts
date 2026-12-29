@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { HttpResponse, http } from "msw"
+import { http } from "msw"
 import { OpenWorkflow } from "openworkflow"
 import { expect, it } from "vitest"
 
@@ -711,36 +711,6 @@ it(
 const notionPage = (lastEditedTime: string, text: string) =>
   `---\nsource: notion\ntype: page\nlastEditedTime: ${lastEditedTime}\n---\n\n# Page\n\n${text}\n`
 
-/**
- * Answers each request to the merge model with an error, and counts them.
- * `onSubject` runs once, while the first write asks for its commit subject.
- */
-function refuseMergeModel(
-  f: NativeHydrationFixture,
-  onSubject?: () => Promise<unknown>,
-) {
-  const merge = { requests: 0 }
-  let interleave = onSubject
-  f.server.use(
-    http.post(
-      "https://hydrate-model.test/v1/chat/completions",
-      async ({ request }) => {
-        const body = await request.clone().text()
-        if (body.includes("three-way Git file conflicts")) {
-          merge.requests++
-          return HttpResponse.json({ error: "no merge" }, { status: 400 })
-        }
-        const run = interleave
-        interleave = undefined
-        await run?.()
-        // The fixture answers the commit subject.
-        return undefined
-      },
-    ),
-  )
-  return merge
-}
-
 /** Run `use` with a worker for mirror writes and their merge children. */
 async function withNotionMirrorWorker(
   files: Array<{ path: string; body: string }>,
@@ -818,12 +788,21 @@ it.each([
     await withNotionMirrorWorker(
       [{ path, body: notionPage("2026-03-02T00:00:00.000Z", "Base.") }],
       async (f, write) => {
-        // The other copy lands while this write makes its commit, so this
-        // write loses the push race.
-        const merge = refuseMergeModel(f, () =>
-          write("first", [
-            { path, content: notionPage(first, `Copy of ${first}.`) },
-          ]),
+        // The other copy lands while this write asks for its commit subject,
+        // so this write loses the push race.
+        let raced = false
+        f.server.use(
+          http.post(
+            "https://hydrate-model.test/v1/chat/completions",
+            async () => {
+              if (raced) return undefined
+              raced = true
+              await write("first", [
+                { path, content: notionPage(first, `Copy of ${first}.`) },
+              ])
+              return undefined
+            },
+          ),
         )
         await write("second", [
           { path, content: notionPage(second, `Copy of ${second}.`) },
@@ -832,7 +811,7 @@ it.each([
         expect(f.git("--git-dir", f.remote, "show", `main:${path}`)).toBe(
           notionPage(newer, `Copy of ${newer}.`).trim(),
         )
-        expect(merge.requests).toBe(0)
+        expect(f.semanticRequests).toEqual([])
         // The second write lost the race: its merge child decided the file.
         expect(
           (await f.backend.listWorkflowRuns({ limit: 200 })).data.filter(
@@ -853,7 +832,6 @@ it(
     await withNotionMirrorWorker(
       [{ path: table, body: "name\nbase\n" }],
       async (f, write) => {
-        const merge = refuseMergeModel(f)
         const indexes = Array.from({ length: 12 }, (_, index) => index)
         await Promise.all(
           indexes.map((index) =>
@@ -874,7 +852,7 @@ it(
         expect(f.git("--git-dir", f.remote, "show", `main:${table}`)).toMatch(
           /^name\nrow \d+$/,
         )
-        expect(merge.requests).toBe(0)
+        expect(f.semanticRequests).toEqual([])
       },
     )
   },
