@@ -911,6 +911,34 @@ describe("backstage skill: a later run", () => {
     expect(s.show(BILLING)).toContain("owner `group:default/pay`")
   })
 
+  it.each([
+    "sources:\n  - S\n  # the tax repository\n\n  - T",
+    "sources: [S,\n  T]",
+    "sources: !!seq [S]",
+  ])(
+    "does not take a file as its own when its sources are: %s",
+    async (sources) => {
+      const team = "knowledge/teams/example-org-payments.md"
+      const text = known("Team", "example-org/payments").replace(
+        `sources:\n  - ${SOURCE}`,
+        sources
+          .replace("S", SOURCE)
+          .replace("T", "sources/github/example-org/tax.md"),
+      )
+      const s = workspace({ ...start, [team]: text })
+      await s.run(
+        {
+          "apps/billing/catalog-info.yaml": entity("Component", "billing", {
+            type: "service",
+            owner: "payments",
+          }),
+        },
+        roots,
+      )
+      expect(s.show(team)).toBe(text.trim())
+    },
+  )
+
   it("keeps its files when another repository describes the same entity", async () => {
     const s = workspace()
     const other = {

@@ -21,12 +21,13 @@ import {
   claimBytes,
   existingClaims,
   fileClaims,
-  frontList,
   frontMatter,
+  frontSources,
   frontValue,
   isListPart,
   listTexts,
   nameKey,
+  ownedAlone,
   relativeTo,
   scriptStep,
   writeStep,
@@ -134,7 +135,7 @@ const context = paths.flatMap((path) => {
   const yaml = frontMatter(text)
   if (!yaml) return []
   const generated = frontValue(yaml, "generated_by") === "ctxpipe-extract"
-  const sources = generated ? frontList(yaml, "sources") : []
+  const sources = generated ? frontSources(yaml) : []
   return [
     {
       path,
@@ -146,7 +147,7 @@ const context = paths.flatMap((path) => {
       /** This source wrote the file, with or without another one. */
       ours: sources.includes(sourcePath),
       /** Only this source: the validator lets the step remove text. */
-      sole: sources.length > 0 && sources.every((s) => s === sourcePath),
+      sole: ownedAlone(text, sourcePath),
     },
   ]
 })

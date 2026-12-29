@@ -35,6 +35,7 @@ import {
   stepTexts,
   writePatch,
 } from "./stage-lib.mjs"
+import { readYamlDocuments } from "./yaml-lib.mjs"
 
 /**
  * The one argument parser of the skill scripts (ADR-052 section 6): the host
@@ -181,7 +182,7 @@ function sourceFile(step, path, sourcePath) {
     return null
   const text = baseText(step, path)
   const yaml = text && frontMatter(text)
-  if (!yaml || !frontList(yaml, "sources").includes(sourcePath)) return null
+  if (!yaml || !frontSources(yaml).includes(sourcePath)) return null
   return { path, kind: frontValue(yaml, "kind") }
 }
 
@@ -200,21 +201,37 @@ export function frontValue(yaml, key) {
   return line ? unquote(line.slice(key.length + 1)) || null : null
 }
 
-/** A top-level list of a front matter block, in block or flow form. */
-export function frontList(yaml, key) {
+/**
+ * The `sources` of a front matter block. The YAML reader reads them, so a
+ * comment or a blank line between two sources hides none. A list that it
+ * cannot read gives no source, so no step takes the file as its own.
+ */
+export function frontSources(yaml) {
   const lines = yaml.split("\n")
-  const at = lines.findIndex((l) => l.startsWith(`${key}:`))
+  const at = lines.findIndex((l) => l.startsWith("sources:"))
   if (at === -1) return []
-  const rest = lines[at].slice(key.length + 1).trim()
-  if (rest.startsWith("["))
-    return rest.slice(1, rest.lastIndexOf("]")).split(",").map(unquote)
-  const items = []
-  for (const line of lines.slice(at + 1)) {
-    const item = /^\s*-\s+(.*)$/.exec(line)
-    if (!item) break
-    items.push(unquote(item[1]))
-  }
-  return items
+  const end = lines.findIndex((l, i) => i > at && /^[^\s#-]/.test(l))
+  const text = lines.slice(at, end === -1 ? undefined : end).join("\n")
+  const [{ value }] = readYamlDocuments(text, {
+    maxBytes: STEP_LIMITS.fileBytes,
+  })
+  const sources = value?.sources
+  return Array.isArray(sources) && sources.every((s) => typeof s === "string")
+    ? sources.map((s) => s.trim())
+    : []
+}
+
+/**
+ * This source owns the file alone (`generated_by: ctxpipe-extract`, and
+ * `sources` holds only `sourcePath`), so a step can change and remove its
+ * text (ADR-052 section 3).
+ */
+export function ownedAlone(text, sourcePath) {
+  const yaml = frontMatter(text)
+  if (!yaml || frontValue(yaml, "generated_by") !== "ctxpipe-extract")
+    return false
+  const sources = frontSources(yaml)
+  return sources.length > 0 && sources.every((s) => s === sourcePath)
 }
 
 /** `owner/repository` of a source URL, or null. */
@@ -988,7 +1005,7 @@ function listPlans(step, plan) {
   const closed = (path) =>
     plan.list.sourcePath !== undefined &&
     bases.has(path) &&
-    ownSummary(step, path, plan.list.sourcePath) === undefined
+    !ownedAlone(bases.get(path), plan.list.sourcePath)
   /** The first file of the list with room, else a new part. */
   const fileFor = (key, bytes) => {
     const at = list.findIndex(
@@ -1251,18 +1268,13 @@ export function listTexts(step, path) {
 
 /**
  * The summary of the base file at `path` when this source owns the file
- * alone (`generated_by: ctxpipe-extract`, and `sources` holds only
- * `sourcePath`), else undefined. Only such a file can take a new summary
- * (ADR-052 section 3).
+ * alone (`ownedAlone`), else undefined. Only such a file can take a new
+ * summary.
  */
 export function ownSummary(step, path, sourcePath) {
   const text = baseText(step, path)
-  const yaml = text && frontMatter(text)
-  if (!yaml || frontValue(yaml, "generated_by") !== "ctxpipe-extract")
-    return undefined
-  const sources = frontList(yaml, "sources")
-  if (!sources.length || sources.some((s) => s !== sourcePath)) return undefined
-  return frontValue(yaml, "summary") ?? ""
+  if (!text || !ownedAlone(text, sourcePath)) return undefined
+  return frontValue(frontMatter(text), "summary") ?? ""
 }
 
 /** Relative link from one context file to another. */
