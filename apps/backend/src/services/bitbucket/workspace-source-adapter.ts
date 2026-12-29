@@ -83,7 +83,9 @@ export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
       return { files: [], keepPaths: all.map((item) => item.root) }
 
     const changes = bitbucketEventChanges(event)
-    const ids = changes && Map.groupBy(changes, ({ repository }) => repository)
+    const ids = changes && new Map<string, number[]>()
+    for (const { repository, id } of changes ?? [])
+      ids?.set(repository, [...(ids.get(repository) ?? []), id])
     const selected = all.filter(({ repository }) => !ids || ids.has(repository))
     let granted = 0
     let read: BitbucketRead | undefined
@@ -92,14 +94,7 @@ export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
       read = await readBitbucketPullRequests({
         accessToken: connection.accessToken,
         repositories: selected.map(({ repository }) => repository),
-        ids:
-          ids &&
-          new Map(
-            [...ids].map(([repository, list]) => [
-              repository,
-              list.map(({ id }) => id),
-            ]),
-          ),
+        ids,
         existing,
         states: connection.reads,
         left: bitbucketRequestsLeft(connection),

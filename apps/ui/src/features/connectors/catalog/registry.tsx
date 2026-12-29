@@ -1,6 +1,7 @@
 import {
   IconBrandFigma,
   IconBrandGithub,
+  IconBrandBitbucket,
   IconBrandGitlab,
   IconBrandGoogleDrive,
   IconBrandNotion,
@@ -127,6 +128,15 @@ export const CONNECTOR_REGISTRY: readonly ConnectorEntry[] = [
     description: "Sync private repositories, merge requests, and issues.",
     group: "code",
     Mark: IconBrandGitlab,
+    availability: "available",
+    start: openSetup,
+  },
+  {
+    id: "bitbucket",
+    name: "Bitbucket",
+    description: "Sync private repositories and pull requests.",
+    group: "code",
+    Mark: IconBrandBitbucket,
     availability: "available",
     start: openSetup,
   },

@@ -1094,8 +1094,8 @@ export const AddSeveralSendsOneBatch = meta.story({
 
 /**
  * Sources section of the Workspace settings: the Paste URL tab of the Add
- * repositories dialog, for an organization with a GitLab connection. The field
- * also takes a private repository on gitlab.com.
+ * repositories dialog, for an organization with a GitLab and a Bitbucket
+ * connection. The field also takes a private repository on these hosts.
  */
 export const AddByUrlWithGitlab = meta.story({
   beforeEach: ({ msw }) => {
@@ -1104,6 +1104,7 @@ export const AddByUrlWithGitlab = meta.story({
       orgConnectionsHandler([
         { id: "con_gh1", type: "github", displayName: "acme-gh" },
         { id: "con_gl1", type: "gitlab" },
+        { id: "con_bb1", type: "bitbucket" },
       ]),
       githubInstallationReposHandler([]),
     )
@@ -1117,7 +1118,9 @@ export const AddByUrlWithGitlab = meta.story({
     const dialog = within(await within(document.body).findByRole("dialog"))
     await userEvent.click(await dialog.findByRole("tab", { name: "Paste URL" }))
     await waitFor(() =>
-      expect(dialog.getByText(/a private one on gitlab.com/)).toBeVisible(),
+      expect(
+        dialog.getByText(/a private one on gitlab.com or bitbucket.org/),
+      ).toBeVisible(),
     )
   },
 })

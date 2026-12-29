@@ -37,12 +37,12 @@ function plainGitUrlProblem(raw: string): string | null {
 export function AddRepositoryByUrlForm(props: {
   orgSlug: string
   workspaceSlug: string
-  /** The org has a GitLab connection, which reads private repositories. */
-  hasGitlab: boolean | undefined
+  /** The connected hosts whose private repositories ctxpipe can read. */
+  privateHosts: readonly string[]
   onAdded: (result: WorkspaceSourceChangeResult) => void
   onCancel: () => void
 }) {
-  const { orgSlug, workspaceSlug, hasGitlab, onAdded, onCancel } = props
+  const { orgSlug, workspaceSlug, privateHosts, onAdded, onCancel } = props
   const [url, setUrl] = useState("")
   // Check the URL after the user leaves the field or submits, not while they type.
   const [checked, setChecked] = useState(false)
@@ -84,8 +84,8 @@ export function AddRepositoryByUrlForm(props: {
         errorMessage={error ?? undefined}
         isDisabled={addMutation.isPending}
         description={
-          hasGitlab
-            ? "Use a public repository, or a private one on gitlab.com that your GitLab connection can read."
+          privateHosts.length
+            ? `Use a public repository, or a private one on ${privateHosts.join(" or ")} that your connection can read.`
             : "Use a public repository. ctxpipe reads it over HTTPS with no credential."
         }
         autoComplete="off"
