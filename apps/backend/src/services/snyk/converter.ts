@@ -172,7 +172,7 @@ function decisionLines(ignore: SnykIgnore): string[] {
   const endsAt = timeOf(ignore.expires)
   const lines = [
     `- Decision: ${DECISIONS.get(ignore.type ?? "") ?? "Ignored"}`,
-    // Snyk does not require these, so the file says when one is not there.
+    // Snyk can leave these out, so the file says when one is not there.
     `- Accepted by: ${ignore.by ? text(ignore.by) : "not given"}`,
     `- Accepted at: ${acceptedAt ?? "not given"}`,
     ...(endsAt
@@ -188,8 +188,7 @@ function decisionLines(ignore: SnykIgnore): string[] {
       ? []
       : ["- Applies to: some dependency paths of the project only"]),
   ]
-  if (!ignore.reason?.trim()) return [...lines, "- Reason: none given"]
-  const reason = customerText(withoutCredentials(ignore.reason), {
+  const reason = customerText(withoutCredentials(ignore.reason ?? ""), {
     maxChars: 4_000,
   })
   return [
@@ -258,10 +257,12 @@ export function snykProjectFiles(input: {
   organization: { id: string; name: string; slug: string }
   project: SnykProjectForMirror
   accepted: readonly SnykAcceptedRisk[]
+  /** The number of issues with an active decision that has no reason. */
+  withoutReason: number
   /** The number of ignored issues with no active decision that ctxpipe can read. */
   unexplained: number
 }): GitFileChange[] {
-  const { organization, project, unexplained } = input
+  const { organization, project, withoutReason, unexplained } = input
   const root = snykProjectRoot({
     organization: organization.id,
     id: project.id,
@@ -346,7 +347,14 @@ export function snykProjectFiles(input: {
           : []),
         "## Accepted risks",
         "",
-        ...(risks.length ? RISKS_INTRO : ["No risk is accepted.", ""]),
+        ...(risks.length
+          ? RISKS_INTRO
+          : [
+              withoutReason
+                ? "No accepted risk has a reason."
+                : "No risk is accepted.",
+              "",
+            ]),
         ...risks.flatMap(riskSection),
         ...(pages.length > 1
           ? [
@@ -358,6 +366,14 @@ export function snykProjectFiles(input: {
                   (_, at) =>
                     `- [Accepted risks, part ${at + 2}](${pageName(at + 1)})`,
                 ),
+              "",
+            ]
+          : []),
+        ...(withoutReason
+          ? [
+              "## Active ignores with no reason",
+              "",
+              `In Snyk, ${withoutReason} more ${withoutReason === 1 ? "issue has an active ignore" : "issues have an active ignore"} with no reason. A person must look at ${withoutReason === 1 ? "it" : "them"} in Snyk before somebody fixes ${withoutReason === 1 ? "it" : "them"} or accepts ${withoutReason === 1 ? "it" : "them"} again.`,
               "",
             ]
           : []),

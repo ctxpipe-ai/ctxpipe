@@ -191,7 +191,11 @@ describe("the join of an ignored issue with the decision of a person", () => {
     expect(page(joined(true)).content).toContain(
       "- Ends when Snyk has a fix for the issue.",
     )
-    expect(joined(false)).toEqual({ accepted: [], unexplained: 1 })
+    expect(joined(false)).toEqual({
+      accepted: [],
+      withoutReason: 0,
+      unexplained: 1,
+    })
     expect(joined(false, false).accepted).toHaveLength(1)
   })
 
@@ -202,7 +206,7 @@ describe("the join of an ignored issue with the decision of a person", () => {
         ["SNYK-JS-LODASH-590103", [ignore({ expires: "soon" })]],
       ]),
     })
-    expect(joined).toEqual({ accepted: [], unexplained: 2 })
+    expect(joined).toEqual({ accepted: [], withoutReason: 0, unexplained: 2 })
   })
 
   it("keeps the active one of two ignores", () => {
@@ -337,13 +341,63 @@ describe("the file of a Snyk project", () => {
     expect(content).toMatch(/removed|masked|https:\/\/example\.com\/x/)
   })
 
-  it("shows an active decision with no reason, person, or date, and says what is not there", () => {
+  it.each([
+    ["nothing", null, null],
+    ["an empty text", "not-vulnerable", " \u200B\n"],
+    ["only a type", "wont-fix", null],
+  ])(
+    "only counts an active ignore whose reason is %s, and asks for a person",
+    (_name, type, reason) => {
+      const joined = join({
+        ignores: new Map([
+          ["SNYK-JS-LODASH-590103", [ignore({ type, reason })]],
+        ]),
+      })
+      expect(joined).toEqual({ accepted: [], withoutReason: 1, unexplained: 0 })
+      const { content } = page(joined)
+      expect(content).not.toMatch(/Prototype|LODASH|CVE-|lodash|Ada Example/)
+      expect(content).not.toContain("No risk is accepted.")
+      expect(content).toContain(
+        "In Snyk, 1 more issue has an active ignore with no reason. A person must look at it in Snyk before somebody fixes it or accepts it again.",
+      )
+      expect(content).not.toContain("Do not read these issues as accepted")
+    },
+  )
+
+  it("counts each issue one time, and lists only the ignore that has a reason", () => {
+    const joined = join({
+      issues: [
+        issue(),
+        issue({ key: "SNYK-JS-A-1", problems: [] }),
+        issue({ key: "SNYK-JS-B-1", problems: [] }),
+        issue({ key: "SNYK-JS-C-1", problems: [] }),
+      ],
+      ignores: new Map([
+        [
+          "SNYK-JS-LODASH-590103",
+          [ignore(), ignore({ reason: null, by: "Bo Example" })],
+        ],
+        ["SNYK-JS-A-1", [ignore({ reason: null })]],
+        ["SNYK-JS-B-1", [ignore({ reason: "" })]],
+        // It ended, so it is not an active ignore with no reason.
+        ["SNYK-JS-C-1", [ignore({ reason: null, expires: "2026-01-01" })]],
+      ]),
+    })
+    expect(joined).toMatchObject({ withoutReason: 2, unexplained: 1 })
+    const { content } = page(joined)
+    expect(content.match(/^### /gm)).toHaveLength(1)
+    expect(content).not.toMatch(/Bo Example|SNYK-JS-[ABC]/)
+    expect(content).toContain("In Snyk, 2 more issues have an active ignore")
+    expect(content).toContain("Snyk ignores 1 more issue,")
+  })
+
+  it("says when Snyk gives no person or no date for a decision", () => {
     const { content } = page(
       join({
         ignores: new Map([
           [
             "SNYK-JS-LODASH-590103",
-            [ignore({ type: null, reason: null, by: null, createdAt: null })],
+            [ignore({ type: null, by: null, createdAt: null })],
           ],
         ]),
       }),
@@ -352,7 +406,6 @@ describe("the file of a Snyk project", () => {
       "- Decision: Ignored",
       "- Accepted by: not given",
       "- Accepted at: not given",
-      "- Reason: none given",
     ])
       expect(content.split("\n")).toContain(line)
   })

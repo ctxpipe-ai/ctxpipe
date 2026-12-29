@@ -19,7 +19,7 @@ You select Snyk projects for each Workspace. ctxpipe writes for each project:
   criticality, and tags;
 - the number of issues in the latest scan for each severity, as a range, for
   example "10 to 99";
-- each accepted risk: the issue, its Snyk, CVE, and CWE ids, the severity, the
+- each accepted risk that has a reason: the issue, its Snyk, CVE, and CWE ids, the severity, the
   package or the file, the reason, the name of the person, and the end date.
 
 **ctxpipe never writes a list of open issues.** It does not write the title, the
@@ -48,6 +48,13 @@ it at once.
 
 An acceptance can also be only until a fix exists. Then ctxpipe removes the risk
 when Snyk has an upgrade or a patch for it.
+
+## When ctxpipe only counts an ignore
+
+Snyk lets a person ignore an issue with no reason. ctxpipe does not name such an
+issue, also when the person selected a type such as "Won't fix". The file gives
+only their number, and says that a person must look at them in Snyk before
+somebody fixes them or accepts them again. To list a risk, add a reason in Snyk.
 
 Some ignored issues have no decision that ctxpipe can read, for example an
 ignore from a policy of the Snyk group, from a `.snyk` file, or for the

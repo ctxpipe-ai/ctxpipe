@@ -497,6 +497,7 @@ describe("a Snyk project file (ADR-096)", () => {
         ],
       },
     ],
+    withoutReason: 0,
     unexplained: 0,
   })
 

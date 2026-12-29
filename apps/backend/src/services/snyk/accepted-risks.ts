@@ -1,3 +1,5 @@
+import { stripped } from "../connectors/customer-text.js"
+
 /** One issue that Snyk ignores in one project. */
 export type SnykIgnoredIssue = {
   /** The id of the issue across the tests of one project. */
@@ -37,7 +39,7 @@ export type SnykIgnore = {
 
 export type SnykAcceptedRisk = {
   issue: SnykIgnoredIssue
-  /** At least one. More than one when dependency paths have their own. */
+  /** At least one, each with a reason. More than one when dependency paths have their own. */
   ignores: SnykIgnore[]
 }
 
@@ -125,6 +127,9 @@ export const needsPolicies = (
  * `ignored` after the end. An issue with no active decision here (it ended,
  * or a policy of the group or a `.snyk` file ignores it) can be an open hole,
  * so it only counts in `unexplained`.
+ *
+ * An active decision with no reason text only counts in `withoutReason`, also
+ * when it has a reason type: the type does not say why.
  */
 export function acceptedRisks(input: {
   issues: readonly SnykIgnoredIssue[]
@@ -132,16 +137,26 @@ export function acceptedRisks(input: {
   /** The ignores of Snyk Code findings, by the `assetKey` of the finding. */
   policies: ReadonlyMap<string, SnykIgnore[]>
   now: Date
-}): { accepted: SnykAcceptedRisk[]; unexplained: number } {
+}): {
+  accepted: SnykAcceptedRisk[]
+  withoutReason: number
+  unexplained: number
+} {
   const accepted: SnykAcceptedRisk[] = []
+  let withoutReason = 0
   for (const issue of input.issues) {
     const project = projectIgnoresOf(issue, input.ignores, input.now)
-    const ignores = needsPolicies(issue, input.ignores, input.now)
+    const active = needsPolicies(issue, input.ignores, input.now)
       ? (input.policies.get(issue.assetKey ?? "") ?? []).filter((ignore) =>
           isActive(ignore, issue, input.now),
         )
       : project.ignores
-    if (!ignores.length) continue
+    if (!active.length) continue
+    const ignores = active.filter(({ reason }) => stripped(reason ?? "").trim())
+    if (!ignores.length) {
+      withoutReason += 1
+      continue
+    }
     // Snyk gives no problem for some issues. Then the id of the ignore is
     // the id that a reader can look up.
     const named = issue.problems.some((id) => !id.startsWith("CVE-"))
@@ -153,5 +168,9 @@ export function acceptedRisks(input: {
       ignores,
     })
   }
-  return { accepted, unexplained: input.issues.length - accepted.length }
+  return {
+    accepted,
+    withoutReason,
+    unexplained: input.issues.length - accepted.length - withoutReason,
+  }
 }
