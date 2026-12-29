@@ -314,6 +314,7 @@ export async function syncConnectionSources(input: {
   ]
   const syncing = new Set(rows.map((row) => row.id))
   const written: string[] = []
+  const failures: unknown[] = []
   for (const [workspaceId, entry] of byWorkspace) {
     const all = filesOf(entry.scopeKeys)
     if (!all) continue
@@ -364,21 +365,27 @@ export async function syncConnectionSources(input: {
     )
     if (allKept && !files.length) continue
     if (deletePaths && !files.length && !deletePaths.length) continue
-    await input.write({
-      orgId: input.orgId,
-      workspaceId,
-      provider: adapter.provider,
-      connectionId: input.connectionId,
-      files,
-      ownedPrefixes,
-      keepPrefixes,
-      ...(deletePaths ? { deletePaths } : {}),
-      pathsBefore: existing?.paths.get(workspaceId),
-      sourcesRevision: entry.revision,
-      generation: entry.generation,
-    })
-    written.push(workspaceId)
+    try {
+      await input.write({
+        orgId: input.orgId,
+        workspaceId,
+        provider: adapter.provider,
+        connectionId: input.connectionId,
+        files,
+        ownedPrefixes,
+        keepPrefixes,
+        ...(deletePaths ? { deletePaths } : {}),
+        pathsBefore: existing?.paths.get(workspaceId),
+        sourcesRevision: entry.revision,
+        generation: entry.generation,
+      })
+      written.push(workspaceId)
+    } catch (error) {
+      // The other Workspaces get their files. The error fails the step below.
+      failures.push(error)
+    }
   }
+  if (failures.length) throw failures[0]
   return { fetchedScopes: scopes.length, workspaces: written }
 }
 

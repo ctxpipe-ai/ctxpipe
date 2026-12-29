@@ -163,6 +163,41 @@ describe("Workspace source sync frame (Postgres)", () => {
     github.refusal = null
   })
 
+  it("writes the other Workspaces when one refuses its write, and then fails", async () => {
+    const forge = await seed.addConnection("forge")
+    // The rows come in the order of the Workspace slugs.
+    const refused = await seed.addWorkspace("refuse-a")
+    const other = await seed.addWorkspace("refuse-b")
+    for (const workspaceId of [refused, other])
+      await replaceWorkspaceSourceRows({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: "a".repeat(40),
+        rows: [source("eng-docs", forge, ["ENG"])],
+      })
+    const { adapter } = fakeSourceAdapter({ ENG: { home: "# ENG" } })
+    const tried: string[] = []
+    const files: string[] = []
+    const sync = () =>
+      syncConnectionSources({
+        orgId: seed.orgId,
+        connectionId: forge,
+        env: parseEnv(process.env),
+        adapter,
+        write: async (write) => {
+          tried.push(write.workspaceId)
+          if (write.workspaceId === refused) throw new Error("Write refused")
+          files.push(...write.files.map((file) => file.path))
+        },
+      })
+    // The step runs again, and the Workspace refuses each time.
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      await expect(sync()).rejects.toThrow("Write refused")
+      expect(tried.splice(0)).toEqual([refused, other])
+      expect(files.splice(0)).toEqual(["confluence/ENG/home.md"])
+    }
+  })
+
   it("uses only the rows of the generation that the Workspace wants", async () => {
     const env = parseEnv(process.env)
     const forge = await seed.addConnection("forge")
