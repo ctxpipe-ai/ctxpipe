@@ -37,7 +37,7 @@ export async function workspaceCoverage(input: {
     if (
       error instanceof RequestError &&
       error.status < 500 &&
-      (error.status !== 401 || error.request.url.endsWith("/access_tokens")) &&
+      (error.status !== 401 || error.request.method === "POST") &&
       !isGithubRateLimitError(error)
     )
       return "foreign"

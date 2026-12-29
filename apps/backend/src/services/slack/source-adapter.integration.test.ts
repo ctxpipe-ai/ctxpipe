@@ -445,6 +445,7 @@ describe("Slack mention capture through Workspace sources (Postgres, msw, git)",
       orgId: seed.orgId,
       workspaceId: engWorkspace,
       revision: "e".repeat(40),
+      generation: 1,
       remote: seed.remote,
       text: `version: 1
 sources:

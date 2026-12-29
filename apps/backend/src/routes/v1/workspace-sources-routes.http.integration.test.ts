@@ -82,6 +82,7 @@ sources:
       orgId: seed.orgId,
       workspaceId,
       revision: sha,
+      generation: 1,
       remote: seed.remote,
       text: await repo.sourcesText(sha),
       env: parseEnv(process.env),

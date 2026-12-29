@@ -86,7 +86,22 @@ export async function seedSourcesOrg(
           displayName: slug,
           workspaceRepositoryUrl: repositoryUrl,
           desiredDefaultBranch: "main",
-          ...(options.covered ? { githubConnectionId } : {}),
+          ...(options.covered
+            ? {
+                githubConnectionId,
+                activeRevision: {
+                  workspaceId: id,
+                  generation: 1,
+                  remote: {
+                    url: repositoryUrl,
+                    connectionId: githubConnectionId,
+                  },
+                  defaultBranch: "main",
+                  sha: "a".repeat(40),
+                  access: "read" as const,
+                },
+              }
+            : {}),
         }),
       )
       return id

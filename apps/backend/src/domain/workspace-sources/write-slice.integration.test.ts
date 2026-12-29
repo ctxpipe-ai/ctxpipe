@@ -699,7 +699,11 @@ it(
         const next = nextRelinkFields(linked.desiredGeneration)
         // The same repository again: only the generation shows the relink.
         for (const values of [next, { ...next, rootPath: "docs" }]) {
-          await sync(() => change(values))
+          await expect(sync(() => change(values))).rejects.toThrow(
+            "The Workspace changed during the sync",
+          )
+          // The step runs again, and the rows do not count.
+          expect(await sync()).toEqual({ fetchedScopes: 0, workspaces: [] })
           expect(await connectorMirrorJobs(f)).toEqual([])
           await change(linked)
         }
@@ -716,12 +720,11 @@ it(
         )
         f.git("push", f.remote, "HEAD:refs/heads/main")
         const active = f.git("rev-parse", "HEAD")
-        await withOrgDbContext(f.org.id, (db) =>
-          db
-            .update(workspaces)
-            .set({ activeProjectionSha: active })
-            .where(eq(workspaces.id, f.workspaceId)),
-        )
+        if (!linked.activeRevision) throw new Error("No active revision")
+        await change({
+          activeProjectionSha: active,
+          activeRevision: { ...linked.activeRevision, sha: active },
+        })
         expect(await rows()).toMatchObject([{ revision: projected }])
         expect(await sync()).toEqual({
           fetchedScopes: 1,

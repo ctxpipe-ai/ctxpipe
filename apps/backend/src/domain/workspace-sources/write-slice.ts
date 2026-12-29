@@ -19,8 +19,7 @@ import type { ExistingBlob, StampOwner, WorkspaceSliceWrite } from "./sync.js"
 
 /**
  * The production slice writer: read the Workspace head, drop the write when
- * the sources changed after the rows' revision or the generation of the
- * Workspace changed, and queue one connector
+ * the sources changed after the rows' revision, and queue one connector
  * mirror commit fenced by the sources fence id (`sourcesFenceAt`: the
  * `sources/` tree and `.ctxpipe/sources.yaml`). A cleanup is fenced only on
  * its removed targets: the head sources must not have them.
@@ -63,7 +62,7 @@ export async function writeWorkspaceSlice(
     })
     if (!resolved) return null
     if (write.generation && resolved.revision.generation !== write.generation)
-      return null
+      throw new Error("The Workspace changed during the sync of its sources")
     return readSliceTarget({
       url: resolved.revision.remote.url,
       token: resolved.token,

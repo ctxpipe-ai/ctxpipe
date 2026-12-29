@@ -2,6 +2,7 @@ import type { Env } from "../../config/env.js"
 import {
   lastGoodTarget,
   type SourceTarget,
+  sourceGeneration,
 } from "../../models/workspace-source-state.js"
 import {
   listConnectionSourceRows,
@@ -59,8 +60,8 @@ export type WorkspaceSliceWrite = {
   sourcesRevision: string
   /**
    * The generation of the Workspace (repository, connection and root folder)
-   * that the sync checked. The writer drops the write when it changed. A
-   * cleanup has none.
+   * that the sync checked. The writer throws when it changed, so that the
+   * sync runs again without this Workspace. A cleanup has none.
    */
   generation?: number
   /**
@@ -299,6 +300,7 @@ export async function syncConnectionSources(input: {
         await setWorkspaceSourceStatus({
           orgId: input.orgId,
           id: row.id,
+          generation: row.generation,
           status: lost.status,
           statusDetail: lost.detail,
         })
@@ -379,9 +381,9 @@ export async function syncConnectionSources(input: {
 /**
  * The rows of the covered Workspaces, each with the generation of its
  * Workspace. It asks GitHub one time for each Workspace. From a relink or a new
- * root folder to the next hydrate, the rows come from an earlier generation, and
- * they do not count. A Workspace without `activeRevision` was hydrated before
- * that column, so its generation is not known, and its rows count.
+ * root folder to the next projection of the sources, the rows come from an
+ * earlier generation, and they do not count. For a row that does not have its
+ * generation yet, the active revision tells it.
  */
 async function coveredRows(
   input: { orgId: string; env: Env },
@@ -392,7 +394,9 @@ async function coveredRows(
     (typeof listed)[number]["source"] & { generation: number }
   > = []
   for (const { source, generation, activeRevision, ...workspace } of listed) {
-    if (activeRevision && activeRevision.generation !== generation) continue
+    const rowGeneration =
+      sourceGeneration(source.state) ?? activeRevision?.generation
+    if (rowGeneration !== generation) continue
     const { workspaceId } = source
     let coverage = answers.get(workspaceId)
     if (!coverage) {

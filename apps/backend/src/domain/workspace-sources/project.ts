@@ -37,6 +37,8 @@ export async function projectWorkspaceSources(input: {
   orgId: string
   workspaceId: string
   revision: string
+  /** The generation of the Workspace at the revision. */
+  generation: number
   /** The repository that `text` and `files` came from. */
   remote: { url: string; connectionId: string | null }
   /** The text of `.ctxpipe/sources.yaml`, or null when it is absent. */
@@ -105,6 +107,7 @@ export async function projectWorkspaceSources(input: {
     orgId: input.orgId,
     workspaceId: input.workspaceId,
     revision: input.revision,
+    generation: input.generation,
     rows,
     movedFrom: unconvertedEntryIds(input.files ?? []),
     renames,

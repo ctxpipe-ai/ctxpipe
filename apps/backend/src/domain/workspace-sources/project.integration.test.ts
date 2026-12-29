@@ -37,6 +37,7 @@ describe("projectWorkspaceSources (Postgres + git)", () => {
         orgId: seed.orgId,
         workspaceId,
         revision: sha,
+        generation: 1,
         remote: seed.remote,
         text: await repo.sourcesText(sha),
         env,
@@ -164,6 +165,7 @@ sources:
           orgId: seed.orgId,
           workspaceId,
           revision: sha,
+          generation: 1,
           remote: seed.remote,
           text: tree.sourcesFile,
           files: tree.sourceFiles,
@@ -321,6 +323,7 @@ sources:
         orgId: seed.orgId,
         workspaceId,
         revision: "c".repeat(40),
+        generation: 1,
         remote,
         text: null,
         files: ["eng", "hr"].map((name) => ({
@@ -374,11 +377,12 @@ sources:
       [403, "API rate limit exceeded for installation"],
       [429, "Too many requests"],
       [502, "Bad gateway"],
-      // GitHub does not know the new token yet.
+      // GitHub does not know the new token yet, for a repository with any name.
       [401, "Bad credentials", true],
     ] as const) {
       github.refusal = { status, message, read }
-      await expect(project(seed.remote)).rejects.toThrow(message)
+      const url = "https://github.com/acme/access_tokens"
+      await expect(project({ ...seed.remote, url })).rejects.toThrow(message)
     }
     github.refusal = null
     expect(checks).toBe(2)

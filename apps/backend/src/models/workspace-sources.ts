@@ -28,6 +28,7 @@ import {
   holdsTarget,
   isRepositoryRename,
   lastGoodTarget,
+  ofSourceGeneration,
   listLinkedRepositoryPins,
   planSourceStates,
   sameSourceState,
@@ -356,6 +357,8 @@ export async function replaceWorkspaceSourceRows(input: {
   orgId: string
   workspaceId: string
   revision: string
+  /** The generation of the Workspace that `rows` came from. */
+  generation?: number
   rows: readonly PlannedSourceRow[]
   /**
    * The old key of a row whose source moved to a new key, by new key: the
@@ -411,6 +414,7 @@ export async function replaceWorkspaceSourceRows(input: {
         existing,
         planned: plan,
         workspaceUrl: workspace?.url ?? null,
+        generation: input.generation,
         movedFrom: input.movedFrom,
         renames: input.renames,
       })
@@ -579,6 +583,8 @@ export async function hasDailySourcesSyncRun(day: string): Promise<boolean> {
 export async function setWorkspaceSourceStatus(input: {
   orgId: string
   id: string
+  /** A projection of another generation since the read wins. */
+  generation: number
   status: WorkspaceSourceRow["status"]
   statusDetail: string
 }): Promise<void> {
@@ -590,7 +596,12 @@ export async function setWorkspaceSourceStatus(input: {
         statusDetail: input.statusDetail,
         updatedAt: new Date(),
       })
-      .where(eq(workspaceSources.id, input.id)),
+      .where(
+        and(
+          eq(workspaceSources.id, input.id),
+          ofSourceGeneration(input.generation),
+        ),
+      ),
   )
 }
 
