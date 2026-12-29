@@ -142,10 +142,9 @@ function noticesRegion(canvasElement: HTMLElement) {
  * returns it. Each play that shows a notice starts with this wait. A problem
  * toast waits for the Workspace list and then the detail reads, so a capture
  * container with little CPU needs more than the default bound of 1 s. The
- * 10 s bound is a ceiling, not a delay. ProblemLegacyOverlayAndFile and
- * ProblemLegacyOverlayOnly failed this wait at the default bound. The play
- * stopped before the shot, so no diff image exists. The cause, the error and
- * the measurements are in
+ * 10 s bound is a ceiling, not a delay. ProblemLegacyOverlayAndFile failed
+ * this wait at the default bound. The play stopped before the shot, so no diff
+ * image exists. The cause, the error and the measurements are in
  * https://linear.app/ctxpipe/issue/CTX-1498#comment-30c1ed78.
  */
 async function findNotices(canvasElement: HTMLElement, count: number) {
@@ -176,11 +175,11 @@ function toastItems(canvasElement: HTMLElement) {
   return within(noticesRegion(canvasElement)).getAllByRole("listitem")
 }
 
-/** The title of the front toast. Two toasts of one Workspace share a title. */
+/** The title of the front toast. */
 function frontTitle(canvasElement: HTMLElement) {
   const [front] = toastItems(canvasElement)
   if (!front) throw new Error("No toast")
-  return within(front).getByText("Docs upgrade available")
+  return within(front).getByText("Docs: Upgrade to format 3")
 }
 
 /**
@@ -202,7 +201,9 @@ export const SingleToast = meta.story({
     const canvas = within(canvasElement)
     const region = await findNotices(canvasElement, 1)
     await waitFor(() =>
-      expect(within(region).getByText("Docs upgrade available")).toBeVisible(),
+      expect(
+        within(region).getByText("Docs: Upgrade to format 3"),
+      ).toBeVisible(),
     )
     await waitFor(() =>
       expect(
@@ -222,7 +223,7 @@ export const SingleToast = meta.story({
         ).toBeVisible(),
       )
     expect(toastItems(canvasElement)).toHaveLength(1)
-    expect(canvas.queryByText(/Handbook upgrade/)).toBeNull()
+    expect(canvas.queryByText(/Handbook: Upgrade/)).toBeNull()
     // One read for the org, and no read for each Workspace.
     expect(answered).not.toHaveLength(0)
     expect(perWorkspaceReads).toEqual([])
@@ -247,7 +248,9 @@ export const ToastTakesNoSpaceAfterItGoes = meta.story({
         .getByRole("button", { name: "Select workspace" })
         .getBoundingClientRect().top
     await waitFor(() =>
-      expect(within(region).getByText("Docs upgrade available")).toBeVisible(),
+      expect(
+        within(region).getByText("Docs: Upgrade to format 3"),
+      ).toBeVisible(),
     )
     const toast = region.getBoundingClientRect()
     // The toast ends above the composer, and its text is short.
@@ -428,10 +431,8 @@ export const AlwaysUpdateSaveFails = meta.story({
     )
     expect(canvas.getByText(/stdout maxBuffer length exceeded/)).toBeVisible()
     expect(
-      canvas.getByRole("link", {
-        name: "Review upgrade: Docs, Upgrade to format 3",
-      }),
-    ).toHaveAttribute("href", "/acme/ws/docs?pane=settings#upgrades")
+      canvas.getByRole("link", { name: "Open settings: Docs" }),
+    ).toHaveAttribute("href", "/acme/ws/docs?pane=settings")
     // Update once is still a way to go on.
     await waitFor(() =>
       expect(
@@ -468,7 +469,9 @@ export const FailedUpgrade = meta.story({
     const canvas = within(canvasElement)
     const region = await findNotices(canvasElement, 1)
     await waitFor(() =>
-      expect(within(region).getByText("Docs upgrade failed")).toBeVisible(),
+      expect(
+        within(region).getByText("Docs: The upgrade failed"),
+      ).toBeVisible(),
     )
     expect(within(region).getByText(/maxBuffer length exceeded/)).toBeVisible()
     expect(
@@ -477,11 +480,12 @@ export const FailedUpgrade = meta.story({
     expect(
       within(region).queryByRole("button", { name: /Always update/ }),
     ).toBeNull()
-    expect(
-      within(region).getByRole("link", {
-        name: "Review upgrade: Docs, Upgrade to format 3",
-      }),
-    ).toHaveAttribute("href", "/acme/ws/docs?pane=settings#upgrades")
+    // The title and the button open the list of Workspace settings.
+    for (const name of ["Docs: The upgrade failed", "Open settings: Docs"])
+      expect(within(region).getByRole("link", { name })).toHaveAttribute(
+        "href",
+        "/acme/ws/docs?pane=settings",
+      )
     await userEvent.click(
       within(region).getByRole("button", {
         name: "Ask the agent: Docs, Upgrade to format 3",
@@ -510,7 +514,9 @@ export const FailedUpgradeMember = meta.story({
   play: async ({ canvasElement }) => {
     const region = await findNotices(canvasElement, 1)
     await waitFor(() =>
-      expect(within(region).getByText("Docs upgrade failed")).toBeVisible(),
+      expect(
+        within(region).getByText("Docs: The upgrade failed"),
+      ).toBeVisible(),
     )
     expect(
       within(region).getByRole("button", {
@@ -559,7 +565,7 @@ export const Dismiss = meta.story({
     expect(show.textContent).toBe("1")
     await userEvent.click(show)
     await waitFor(() =>
-      expect(canvas.getByText("Docs upgrade available")).toBeVisible(),
+      expect(canvas.getByText("Docs: Upgrade to format 3")).toBeVisible(),
     )
     await waitFor(() =>
       expect(canvas.queryByRole("button", { name: /Show notices/ })).toBeNull(),
@@ -600,7 +606,7 @@ export const DismissedCollapseToIcon = meta.story({
     })
     // The Handbook toast stays in the stack.
     await waitFor(() =>
-      expect(canvas.getByText("Handbook upgrade available")).toBeVisible(),
+      expect(canvas.getByText("Handbook: Upgrade to format 3")).toBeVisible(),
     )
     await userEvent.click(canvas.getByRole("button", { name: showName }))
     await waitFor(() => expect(toastItems(canvasElement)).toHaveLength(3))
@@ -626,12 +632,14 @@ export const StackOfThree = meta.story({
     await waitFor(() => expect(frontTitle(canvasElement)).toBeVisible())
     // Closed: the toasts behind the front one hide their text.
     await waitFor(() =>
-      expect(canvas.getByText("Handbook upgrade available")).not.toBeVisible(),
+      expect(
+        canvas.getByText("Handbook: Upgrade to format 3"),
+      ).not.toBeVisible(),
     )
     await document.fonts.ready
     await userEvent.hover(frontTitle(canvasElement))
     await waitFor(() =>
-      expect(canvas.getByText("Handbook upgrade available")).toBeVisible(),
+      expect(canvas.getByText("Handbook: Upgrade to format 3")).toBeVisible(),
     )
     // Open: each toast sits below the one in front of it, with no overlap.
     await waitFor(() => {
@@ -643,12 +651,22 @@ export const StackOfThree = meta.story({
     })
     await userEvent.unhover(frontTitle(canvasElement))
     await waitFor(() =>
-      expect(canvas.getByText("Handbook upgrade available")).not.toBeVisible(),
+      expect(
+        canvas.getByText("Handbook: Upgrade to format 3"),
+      ).not.toBeVisible(),
     )
     // The keyboard reaches a toast behind the front one, and focus opens it.
     canvas
       .getByRole("button", { name: "Dismiss: Docs, Upgrade to format 3" })
       .focus()
+    await userEvent.tab()
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("link", {
+          name: "Docs: Fresh re-ingestion of the source repositories",
+        }),
+      ).toHaveFocus(),
+    )
     await userEvent.tab()
     await waitFor(() =>
       expect(document.activeElement?.getAttribute("aria-label")).toBe(
@@ -663,7 +681,7 @@ export const StackOfThree = meta.story({
       ).toBeVisible(),
     )
     await waitFor(() =>
-      expect(canvas.getByText("Handbook upgrade available")).toBeVisible(),
+      expect(canvas.getByText("Handbook: Upgrade to format 3")).toBeVisible(),
     )
   },
 })
@@ -705,7 +723,7 @@ export const ReducedMotion = meta.story({
       ).toBeLessThan(0.001)
     await userEvent.hover(frontTitle(canvasElement))
     await waitFor(() =>
-      expect(canvas.getByText("Handbook upgrade available")).toBeVisible(),
+      expect(canvas.getByText("Handbook: Upgrade to format 3")).toBeVisible(),
     )
   },
 })
@@ -756,12 +774,25 @@ const taxFile: WorkspaceSkippedFile = {
  * Org home page with upgrade and problem notices as toasts: a hydrate problem
  * shows as a warning toast, with no upgrade. The user pressed Fix using agent,
  * so the composer of that Workspace holds the fix prompt, and the problem
- * stays.
+ * stays. Another Workspace skipped only files that have no fix, so it has no
+ * toast.
  */
 export const ProblemOnly = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(
-      ...homeHandlers("owner", {}, { skippedFiles: { handbook: [taxFile] } }),
+      ...homeHandlers(
+        "owner",
+        {},
+        {
+          skippedFiles: {
+            docs: [
+              legacyOverlaySkippedFile,
+              { path: "repositories/web.md", reason: "duplicate_repository" },
+            ],
+            handbook: [taxFile],
+          },
+        },
+      ),
     )
   },
   play: async ({ canvasElement }) => {
@@ -769,7 +800,7 @@ export const ProblemOnly = meta.story({
     const region = await findNotices(canvasElement, 1)
     await waitFor(() =>
       expect(
-        within(region).getByText("Handbook: hydrate skipped 1 file"),
+        within(region).getByText("Handbook: ctxpipe skipped 1 file"),
       ).toBeVisible(),
     )
     await waitFor(() =>
@@ -796,7 +827,7 @@ export const ProblemOnly = meta.story({
       ).toHaveTextContent("Handbook"),
     )
     // The problem stays until hydrate reads the file.
-    expect(canvas.getByText("Handbook: hydrate skipped 1 file")).toBeVisible()
+    expect(canvas.getByText("Handbook: ctxpipe skipped 1 file")).toBeVisible()
   },
 })
 
@@ -821,7 +852,7 @@ export const ProblemLegacyOverlayAndFile = meta.story({
     const region = await findNotices(canvasElement, 1)
     await waitFor(() =>
       expect(
-        within(region).getByText("Handbook: hydrate skipped 2 files"),
+        within(region).getByText("Handbook: ctxpipe skipped 2 files"),
       ).toBeVisible(),
     )
     await waitFor(() =>
@@ -854,33 +885,6 @@ export const ProblemLegacyOverlayAndFile = meta.story({
 })
 
 /**
- * Org home page with upgrade and problem notices as toasts: only a legacy
- * overlay file has a problem, so no fix exists and the toast offers Open
- * settings in place of Fix using agent.
- */
-export const ProblemLegacyOverlayOnly = meta.story({
-  beforeEach: ({ msw }) => {
-    msw.use(
-      ...homeHandlers(
-        "owner",
-        {},
-        { skippedFiles: { handbook: [legacyOverlaySkippedFile] } },
-      ),
-    )
-  },
-  play: async ({ canvasElement }) => {
-    const region = await findNotices(canvasElement, 1)
-    await within(region).findByText("Handbook: hydrate skipped 1 file")
-    expect(
-      within(region).queryByRole("button", { name: /Fix using agent/ }),
-    ).toBeNull()
-    expect(
-      within(region).getByRole("button", { name: "Open settings: Handbook" }),
-    ).toBeVisible()
-  },
-})
-
-/**
  * Home with two notices in one toast stack, a skipped-files problem in front of
  * an upgrade: the user moved the pointer onto the stack, so it opened and shows
  * both.
@@ -909,18 +913,18 @@ export const MixedStack = meta.story({
     if (!front) throw new Error("No toast")
     await waitFor(() =>
       expect(
-        within(front).getByText("Handbook: hydrate skipped 2 files"),
+        within(front).getByText("Handbook: ctxpipe skipped 2 files"),
       ).toBeVisible(),
     )
     await waitFor(() =>
       expect(canvas.getByText(/and 1 more file/)).toBeVisible(),
     )
     await waitFor(() =>
-      expect(canvas.getByText("Docs upgrade available")).not.toBeVisible(),
+      expect(canvas.getByText("Docs: Upgrade to format 3")).not.toBeVisible(),
     )
-    await userEvent.hover(canvas.getByText("Handbook: hydrate skipped 2 files"))
+    await userEvent.hover(canvas.getByText("Handbook: ctxpipe skipped 2 files"))
     await waitFor(() =>
-      expect(canvas.getByText("Docs upgrade available")).toBeVisible(),
+      expect(canvas.getByText("Docs: Upgrade to format 3")).toBeVisible(),
     )
   },
 })

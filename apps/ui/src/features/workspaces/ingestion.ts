@@ -167,8 +167,8 @@ export type SourceRuns = {
 /**
  * The ingestion work of each source, for the source list of Workspace
  * settings. A push makes a run, so one repository can have several. A
- * hydrate is not a source: the Knowledge graph card shows it. A paid
- * re-ingestion is an upgrade: the Upgrades card shows it.
+ * hydrate is not a source: the Knowledge graph row shows it. A paid
+ * re-ingestion is an upgrade: the Upgrades row shows it.
  */
 export function groupSourceRuns(items: IngestionItem[]): SourceRuns[] {
   const groups = new Map<string, IngestionItem[]>()

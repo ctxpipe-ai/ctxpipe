@@ -97,12 +97,25 @@ function scopeItems(source: WorkspaceSource): ScopeItem[] {
     : []
 }
 
-function scopeRepositories(source: WorkspaceSource): string[] {
+export function scopeRepositories(source: WorkspaceSource): string[] {
   return scopeItems(source).map(itemName)
 }
 
-function sameName(a: string, b: string): boolean {
+/** GitHub names have no case. */
+export function sameRepository(a: string, b: string): boolean {
   return a.toLowerCase() === b.toLowerCase()
+}
+
+/** The GitHub source that has a repository in its scope. */
+export function sourceOfRepository(
+  sources: readonly WorkspaceSource[],
+  name: string,
+): WorkspaceSource | null {
+  return (
+    sources.find((source) =>
+      scopeRepositories(source).some((item) => sameRepository(item, name)),
+    ) ?? null
+  )
 }
 
 type StatusTag = {
@@ -133,7 +146,7 @@ const attentionTagStyle = {
   dotClassName: "size-1.5 rounded-full bg-amber-300",
 }
 
-/** The notice above the list gives the cause and the fix. */
+/** The plan notice gives the cause and the fix. */
 const overLimitTag: StatusTag = {
   label: "Over the limit",
   hint: "Your plan has no room for this repository. ctxpipe reads no new commits of it, and it keeps what it read before.",
@@ -162,9 +175,10 @@ function linkedStatus(item: WorkspaceLinkedRepository): StatusTag {
   if (indexed && item.indexingStatus === "complete_with_issues") {
     return {
       label: "Indexed with issues",
-      hint: "ctxpipe indexed the latest commit that it knows, but some parts of the index are incomplete.",
-      tone: "attention",
-      ...attentionTagStyle,
+      hint: "ctxpipe indexed the latest commit that it knows, but some parts of the index are incomplete. You do not have to do anything.",
+      tone: "neutral",
+      className: pendingTag.className,
+      dotClassName: pendingTag.dotClassName,
     }
   }
   if (indexed) {
@@ -209,11 +223,19 @@ function indexNote(linked: WorkspaceLinkedRepository | null): string | null {
     : null
 }
 
-/** A row needs attention when its index failed or has issues, or its source is not ok. */
+/** Only a failed index is a warning: an index with gaps works. */
+const indexNoteClassName = (linked: WorkspaceLinkedRepository | null) =>
+  linked?.indexingStatus === "failed"
+    ? "text-amber-200/80"
+    : "text-muted-foreground"
+
+/**
+ * A row needs attention when its index failed, or its source is not ok. An
+ * index with gaps works, and no step of the user closes the gaps.
+ */
 export function repositoryNeedsAttention(row: RepositoryRow): boolean {
   return (
     row.linked?.indexingStatus === "failed" ||
-    row.linked?.indexingStatus === "complete_with_issues" ||
     (row.source != null && row.source.status !== "ok")
   )
 }
@@ -223,12 +245,6 @@ export function repositoryRows(
   linked: WorkspaceLinkedRepository[],
   sources: WorkspaceSource[],
 ): RepositoryRow[] {
-  const sourceOf = (name: string | null) =>
-    name == null
-      ? null
-      : (sources.find((source) =>
-          scopeRepositories(source).some((item) => sameName(item, name)),
-        ) ?? null)
   const rows: RepositoryRow[] = linked.map((item) => {
     const name = githubRepoFullNameFromGitUrl(item.gitUrl)
     return {
@@ -236,12 +252,12 @@ export function repositoryRows(
       title: name ?? item.gitUrl,
       gitUrl: item.gitUrl,
       linked: item,
-      source: sourceOf(name),
+      source: name === null ? null : sourceOfRepository(sources, name),
     }
   })
   for (const source of sources) {
     for (const name of scopeRepositories(source)) {
-      if (rows.some((row) => sameName(row.title, name))) continue
+      if (rows.some((row) => sameRepository(row.title, name))) continue
       rows.push({
         key: `${source.path}:${name}`,
         title: name,
@@ -393,7 +409,10 @@ export function GithubSourceRepositories(props: {
                       </p>
                     ) : null,
                     indexNote(row.linked) ? (
-                      <p key="issues" className="text-amber-200/80">
+                      <p
+                        key="issues"
+                        className={indexNoteClassName(row.linked)}
+                      >
                         {indexNote(row.linked)}
                       </p>
                     ) : null,
@@ -544,7 +563,7 @@ export function GithubSourceRepositories(props: {
                       <p
                         className={cn(
                           sourceRowNoteClassName,
-                          "text-amber-200/80",
+                          indexNoteClassName(row.linked),
                         )}
                       >
                         {indexNote(row.linked)}

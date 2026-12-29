@@ -103,6 +103,11 @@ const workspaceTipCheckInputSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}T\d{2}$/)
     .optional(),
+  /**
+   * A person or a GitHub event requested the check, so it also reads again
+   * each GitHub source that has no access.
+   */
+  requested: z.boolean().optional(),
 })
 
 export const workspaceTipCheck = defineWorkflow(
@@ -437,6 +442,7 @@ export const workspaceTipCheck = defineWorkflow(
         orgId: input.orgId,
         env,
         now: startedAt,
+        requested: input.requested ?? false,
       })
       await applySourceLimit(input.orgId)
       const ingestionPaused = await isIngestionPaused(input.orgId)

@@ -1,6 +1,6 @@
 ---
 name: preview-env-workspaces
-description: Open, create, rename, link repositories to, and delete Workspaces; panes and settings chips (preview-env).
+description: Open, create, rename, link repositories to, and delete Workspaces; panes and settings rows (preview-env).
 disable-model-invocation: true
 ---
 
@@ -21,14 +21,14 @@ Workspace identity and lifecycle. [Harness](../harness.md) is `PASS`; Workspace 
 **Budget** 3 s / 10 s to compose; 1 s / 3 s per pane switch.
 **Evidence** `WS-1-1.png`; trace of the workspace detail request.
 
-### WS-2 Read the settings chips
+### WS-2 Read the settings list and rows
 **Requires** WS-1.
 **Steps**
 1. Open **Settings**.
 
-**Expect (UI)** write chip **Writable**, **Read-only**, or **Checking write access**; hydrate chip **Hydrate ready**, **Hydrating**, **Hydrate pending**, or **Hydrate failed**; display name and slug fields; the **Linked repositories** section (possibly empty). Record `writeStatus` and `hydrateStatus` for later flows.
+**Expect (UI)** **Nothing needs you.**, or the list **N things need you** with one button for each item; six closed rows with their state: **Upgrades**, **Sources**, **Knowledge graph** (**Loaded**, **Loading**, **Waiting to load**, or **Did not load**), **Repository** (**Writable**, **Read-only**, or **Checking write access**), **Workspace**, **Danger zone**; the **Workspace** row opens to the name and URL name fields. Record `writeStatus` and `hydrateStatus` for later flows.
 **Expect (backend)** `GET /{orgSlug}/api/v1/workspaces/{slug}` returns the same `writeStatus` and `hydrateStatus`.
-**Budget** 3 s / 10 s, **Settings** click to chips visible.
+**Budget** 3 s / 10 s, **Settings** click to row states visible.
 **Evidence** `WS-2-1.png`; JSON status fields.
 
 ### WS-3 Add Workspace from the sidebar +

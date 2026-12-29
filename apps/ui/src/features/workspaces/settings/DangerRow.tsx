@@ -17,10 +17,10 @@ import {
 } from "../queries"
 import type { WorkspaceDetail } from "../types"
 import { workspaceDeleteNameMatches } from "../workspaceDeleteNameMatches"
-import { SettingsCard } from "./SettingsCard"
+import { SettingsRow } from "./SettingsRows"
 
 /** Delete the Workspace: the user types its name to confirm. */
-export function DangerCard(props: {
+export function DangerRow(props: {
   orgSlug: string
   workspace: WorkspaceDetail
 }) {
@@ -34,7 +34,7 @@ export function DangerCard(props: {
     workspace.displayName,
   )
 
-  // Remove the caches of a deleted Workspace only after this card unmounts.
+  // Remove the caches of a deleted Workspace only after this row unmounts.
   // While the Workspace is on screen, a removed query would read again, get a
   // 404, and replace the page with an error.
   const deletedRef = useRef(false)
@@ -75,7 +75,7 @@ export function DangerCard(props: {
   })
 
   return (
-    <SettingsCard part="danger" danger>
+    <SettingsRow part="danger" description="Delete this Workspace.">
       <section className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-pair">
           <h3 className="type-label text-foreground">Delete this Workspace</h3>
@@ -165,6 +165,6 @@ export function DangerCard(props: {
           )}
         </Dialog>
       </Modal>
-    </SettingsCard>
+    </SettingsRow>
   )
 }

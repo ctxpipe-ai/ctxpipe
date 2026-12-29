@@ -109,18 +109,19 @@ deployments.
 
 #### Where to find the upgrades
 
-- **Workspace settings:** open the Workspace, then **Settings**. The
-  **Status** group lists each open item. It also shows the format of the
-  repository, the format that ctxpipe reads, and the automatic-upgrades
-  setting.
+- **Workspace settings:** open the Workspace, then **Settings**. The list at
+  the top has each item that needs a person. The **Upgrades** row has each open
+  item, the format of the repository, the format that ctxpipe reads, and the
+  automatic-upgrades setting.
 - **Home alert:** the organization home page shows one alert for each
-  Workspace that has an item to finish. Click **Review upgrade** to open the
+  Workspace that has an item to finish. Click its title to open the
   Workspace settings. The alert shows nothing when no item is pending.
 
 #### Who can start an item
 
-An organization owner or admin can click **Start**. A member sees the
-upgrades but gets **Ask an admin** in place of the button.
+An organization owner or admin can click **Start the upgrade** or **Start the
+re-ingestion**. A member sees the upgrades but gets **Ask an admin** in place
+of the button.
 
 #### Item status
 
@@ -129,11 +130,12 @@ and the reasons for a blocked item, see
 [Upgrades](/docs/workspaces/settings#upgrades) in Workspace settings.
 
 If someone closes the pull request without a merge, the item goes back to
-**Ready to start** with a note. Click **Start** to open a new pull request.
+**Ready to start** with a note. Click **Start the upgrade** to open a new pull
+request.
 
 #### Step 1 to 3: the git upgrade
 
-1. Click **Start** on the git upgrade. ctxpipe opens one pull request for the
+1. Click **Start the upgrade**. ctxpipe opens one pull request for the
    Workspace on the branch `ctxpipe/upgrade/format-<target>`. ctxpipe never
    pushes to the default branch.
 2. The pull request holds one commit for each step that changes a file. The
@@ -165,8 +167,8 @@ request description is the report. It lists each item that a step kept, added,
 or could not move, for example a connection that maps to no Workspace. Read
 the report before you merge.
 
-**A merge is a second approval.** The click on **Start** approves the pull
-request. The merge approves the change to your repository. Without a merge,
+**A merge is a second approval.** The click on **Start the upgrade** approves
+the pull request. The merge approves the change to your repository. Without a merge,
 the format stays the same.
 
 #### Re-ingestion
@@ -262,7 +264,7 @@ re-ingestion did yet. Since 4.0.0, the knowledge tools read only the knowledge
 store, which reads only the Workspace repository. So MCP and chat do not find
 this knowledge until you do these steps for each Workspace:
 
-1. Open the Workspace, then **Settings**. On the **Upgrades** card, a warning
+1. Open the Workspace, then **Settings**. In the **Upgrades** row, a warning
    shows the count of knowledge files that are not in the repository.
 2. If the Workspace is below format 3, start the format upgrade. Then merge
    its pull request.

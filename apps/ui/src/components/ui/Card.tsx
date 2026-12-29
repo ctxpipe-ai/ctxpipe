@@ -8,7 +8,7 @@ import { twMerge } from "@/lib/utils"
  * A tile on a page that holds one subject, such as the API keys of an
  * organization: a lighter surface with a hairline edge. Compose it from
  * `CardHeader`, `CardContent` and `CardFooter`. In the Workspace settings, use
- * `SettingsCard`, which adds the state edge and the status word.
+ * `SettingsRow`, a row that opens, with its state in a word.
  */
 function Card({ className, children, ...props }: ComponentProps<"div">) {
   return (
