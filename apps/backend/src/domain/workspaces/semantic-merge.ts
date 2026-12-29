@@ -187,8 +187,9 @@ export async function resolveSemanticConflicts(
   // host or extraction origin), never when an agent controls that side. Then
   // the output can keep the values of both sides: two sources that create
   // the same shared file give a file with both sources (CTX-1471).
-  // Conflict markers can hide a field from this check, so a flagged file
-  // must also pass it with the whole `incoming` content.
+  // A side of a flagged file can have front matter that is not valid, which
+  // hides a field from this check. So a flagged file must also pass it with
+  // the whole `incoming` content.
   for (const { file, flagged } of results) {
     const conflict = conflicts.find(({ path }) => path === file.path)
     if (!conflict) continue
