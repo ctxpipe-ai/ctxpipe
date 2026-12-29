@@ -332,18 +332,14 @@ describe("aws credit rows", () => {
       http.post(CE, async ({ request }) => {
         const body = (await request.json()) as CeBody
         bodies.push(body)
+        const days = period("2026-08-01", {
+          "2026-08-01": "-1.25",
+          "2026-09-26": "0.5",
+        })
         return ceJson(
           body.NextPageToken
-            ? {
-                ResultsByTime: [
-                  total("2026-09-25", "0"),
-                  total("2026-09-26", "0.5"),
-                ],
-              }
-            : {
-                NextPageToken: "page-2",
-                ResultsByTime: [total("2026-08-01", "-1.25")],
-              },
+            ? { ResultsByTime: days.slice(31) }
+            : { NextPageToken: "page-2", ResultsByTime: days.slice(0, 31) },
         )
       }),
     )
@@ -351,7 +347,7 @@ describe("aws credit rows", () => {
     // All days of August, and September up to the last day.
     expect(sent).toHaveLength(31 + 26)
     expect(new Set(sent.map(({ day }) => day)).size).toBe(31 + 26)
-    // The days that Cost Explorer did not return are 0 too.
+    // A day without credits is 0.
     expect(sent.filter(({ usd }) => usd !== 0)).toEqual([
       { day: "2026-08-01", usd: 1.25 },
       { day: "2026-09-26", usd: -0.5 },
@@ -365,17 +361,6 @@ describe("aws credit rows", () => {
     expect(bodies).toEqual([request, { ...request, NextPageToken: "page-2" }])
   })
 
-  // A failure state, made by hand: Cost Explorer returns each day of the period.
-  test("sends each day as 0 when Cost Explorer returns no days", async () => {
-    server.use(
-      http.post(STS, () => assumeRoleXml()),
-      http.post(CE, () => ceJson({ ResultsByTime: [] })),
-    )
-    const sent = await credits(DAYS)
-    expect(sent).toHaveLength(31 + 26)
-    expect(sent.every(({ usd }) => usd === 0)).toBe(true)
-  })
-
   test("starts in December for a day in January", async () => {
     let start: string | undefined
     server.use(
@@ -383,7 +368,7 @@ describe("aws credit rows", () => {
       http.post(CE, async ({ request }) => {
         start = ((await request.json()) as CeBody).TimePeriod.Start
         return ceJson({
-          ResultsByTime: [total("2026-12-01", "0")],
+          ResultsByTime: period("2026-12-01", {}, "2027-01-31"),
         })
       }),
     )
@@ -393,17 +378,19 @@ describe("aws credit rows", () => {
 
   // Failure states, made by hand.
   test.each([
+    ["no days", { ResultsByTime: [] }],
+    ["a missing day", { ResultsByTime: period("2026-08-02", {}) }],
     [
       "a day with no total",
-      { ResultsByTime: [{ ...total("2026-09-25", "0"), Total: {} }] },
+      {
+        ResultsByTime: period("2026-08-01", {}).map((day, i) =>
+          i ? day : { ...day, Total: {} },
+        ),
+      },
     ],
-    ["a day outside the window", { ResultsByTime: [total("2026-07-31", "0")] }],
     [
       "a page token that repeats",
-      {
-        NextPageToken: "again",
-        ResultsByTime: [total("2026-09-25", "0")],
-      },
+      { NextPageToken: "again", ResultsByTime: period("2026-08-01", {}) },
     ],
   ])("throws on %s, so that nothing is sent as 0", async (_, answer) => {
     server.use(
@@ -517,6 +504,18 @@ function total(start: string, amount: string) {
     Groups: [],
     Estimated: false,
   }
+}
+
+/** Each day from `start` to `last`, with the amounts of some of them and "0" for the others. */
+function period(
+  start: string,
+  amounts: Record<string, string>,
+  last = "2026-09-26",
+) {
+  const days = []
+  for (let day = start; day <= last; day = exclusiveNext(day))
+    days.push(total(day, amounts[day] ?? "0"))
+  return days
 }
 
 function exclusiveNext(day: string): string {

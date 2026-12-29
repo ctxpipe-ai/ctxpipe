@@ -81,8 +81,9 @@ export async function rows(days: string[]): Promise<CostRow[]> {
 /**
  * What credits paid on each day: the records of RECORD_TYPE Credit of all accounts, which `rows` leaves out. The days
  * are the month of the last day and the month before it, not the shared window: until AWS closes a month, it can
- * still change what credits paid on each of its days. Each day has an entry, and a day without credits is 0: a
- * credit that AWS takes back must replace the value that an earlier run sent.
+ * still change what credits paid on each of its days. Cost Explorer returns each day, one without credits with
+ * the total 0, so a credit that AWS takes back replaces the value that an earlier run sent. A day that it does not
+ * return is a wrong answer and fails the entry: a 0 would say that nothing was credited.
  *
  * Cost Explorer reports a credit as a negative cost. Here `usd` has the opposite sign, so the cost of a day less its
  * credits is what remains to pay.
@@ -99,19 +100,25 @@ export async function credits(days: string[]): Promise<CreditDay[]> {
       { start, end },
       { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit"] } },
     )
-    const byDay = new Map(
-      daysBetween(start, end).map((day) => [day, 0] as [string, number]),
-    )
+    const byDay = new Map<string, number>()
     for (const { day, result } of results) {
       const cost = netCost(result.Total)
-      if (!byDay.has(day) || cost === undefined)
+      if (cost === undefined)
         throw new ProviderError(
           "parse",
-          "Cost Explorer credit result had a wrong day or no total",
+          "Cost Explorer credit result had no total",
         )
       byDay.set(day, 0 - cost)
     }
-    return [...byDay].map(([day, usd]) => ({ day, usd }))
+    return daysBetween(start, end).map((day) => {
+      const usd = byDay.get(day)
+      if (usd === undefined)
+        throw new ProviderError(
+          "parse",
+          "Cost Explorer did not return each day of the credits",
+        )
+      return { day, usd }
+    })
   } finally {
     client.destroy()
   }
