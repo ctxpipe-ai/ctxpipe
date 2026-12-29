@@ -118,6 +118,7 @@ it.each([
             orgId: f.org.id,
             workspaceId: f.workspaceId,
             revision: f.sha,
+            generation: 1,
             rows: [
               {
                 sourceKey: "slack-engineering",
