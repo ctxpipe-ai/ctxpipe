@@ -49,7 +49,7 @@ import {
   trackedFiles,
 } from "../../discover-roots/scripts/roots-lib.mjs"
 import { slug } from "../../ownership/scripts/owners-lib.mjs"
-import { readCatalog } from "./catalog-lib.mjs"
+import { PACKAGE_KINDS, readCatalog, TRIPLES } from "./catalog-lib.mjs"
 
 const { step, source, sourcePath, repository, roots, skipped } = scriptStep()
 const skip = (path, reason) => skipped.push({ path, reason })
@@ -64,7 +64,6 @@ const FOLDERS = {
   Stream: "streams",
   Infrastructure: "infrastructure",
 }
-const PACKAGE_KINDS = ["Service", "App", "Library"]
 
 /** The words of a `spec.type` that make its kind clear, in the order of the check. */
 const COMPONENT_KINDS = [
@@ -90,20 +89,6 @@ function kindOf(kinds, type) {
   const words = (type ?? "").toLowerCase().split(/[^a-z0-9]+/)
   return kinds.find(([, of]) => of.some((w) => words.includes(w)))?.[0] ?? null
 }
-
-/** The triples of allowedConnections.ts that a relation of the catalog can give. */
-const TRIPLES = new Set([
-  "Service EXPOSES_API API",
-  "Service CONSUMES_API API",
-  "Service DEPENDS_ON Service",
-  "Service DEPENDS_ON Library",
-  "Service DEPENDS_ON Database",
-  "App DEPENDS_ON Database",
-  ...PACKAGE_KINDS.map((kind) => `Team OWNS ${kind}`),
-  ...PACKAGE_KINDS.flatMap((a) =>
-    PACKAGE_KINDS.map((b) => `${a} PART_OF ${b}`),
-  ),
-])
 
 // --- the lines of this step -------------------------------------------------
 
@@ -162,19 +147,6 @@ const context = paths.flatMap((path) => {
   ]
 })
 const contextByPath = new Map(context.map((file) => [file.path, file]))
-/** The file that has the identity line of an entity: `[reference, file]`. */
-const described = new Map()
-const lines = new Map()
-for (const file of context) {
-  const found = linesOf(file.text)
-  if (found.length) lines.set(file.path, found)
-  for (const { entity } of found) {
-    if (!entity) continue
-    // A reference with more than one file is not clear, so it links to none.
-    const known = described.get(entity)
-    described.set(entity, known === undefined || known === file ? file : null)
-  }
-}
 
 // --- the file of each entity -------------------------------------------------
 
@@ -182,6 +154,32 @@ const tracked = trackedFiles(source)
 const { entities, skipped: notRead, unread } = readCatalog(source, tracked)
 skipped.push(...notRead)
 const byRef = new Map(entities.map((entity) => [entity.ref, entity]))
+const present = new Set(tracked)
+/** A catalog file that is still there but that the script could not read keeps what it said. */
+const keepsLine = (l) => present.has(l.file) && unread(l.file)
+
+/** A reference to the file that another catalog, or an unread file, describes it in. */
+const described = new Map()
+/** A reference to the file that an earlier run of this step made for it. */
+const earlier = new Map()
+const lines = new Map()
+for (const file of context) {
+  const found = linesOf(file.text)
+  if (found.length) lines.set(file.path, found)
+  for (const l of found) {
+    if (!l.entity) continue
+    if (l.repository === repository) {
+      if (file.text.includes(MADE) && !earlier.has(l.entity))
+        earlier.set(l.entity, file)
+      // The catalog that this run reads says what the entity is now.
+      if (!keepsLine(l)) continue
+    }
+    // A reference with more than one file is not clear, so it links to none.
+    const known = described.get(l.entity)
+    described.set(l.entity, known === undefined || known === file ? file : null)
+  }
+}
+
 const taken = new Set()
 const usedPaths = new Set(paths.map((path) => path.toLowerCase()))
 const hash = (text) =>
@@ -189,11 +187,10 @@ const hash = (text) =>
 
 // A file that this step made does not count: when another step describes the
 // same thing later, that file takes the entity.
-const byName = new Map()
-for (const file of context.filter((f) => f.ours && !f.text.includes(MADE))) {
-  const key = nameKey(file.name)
-  byName.set(key, [...(byName.get(key) ?? []), file])
-}
+const byName = Map.groupBy(
+  context.filter((f) => f.ours && !f.text.includes(MADE)),
+  (file) => nameKey(file.name),
+)
 /** The one file of this source with the name of the entity and one of `kinds`, or null. */
 function sameName(entity, kinds) {
   const found = (byName.get(nameKey(entity.name)) ?? []).filter(
@@ -202,10 +199,16 @@ function sameName(entity, kinds) {
   return found.length === 1 ? found[0] : null
 }
 
+/**
+ * An existing context file as a target. The step writes only on a file that
+ * this source owns alone: it could not remove a line or a claim from another one.
+ */
+const targetFile = ({ path, kind, sole }) => ({ path, kind, write: sole })
+
 /** Use an existing context file for an entity. */
 function use(entity, file) {
   taken.add(file.path)
-  entity.target = { path: file.path, kind: file.kind, write: true }
+  entity.target = targetFile(file)
 }
 
 let samples = 0
@@ -224,11 +227,10 @@ function make(entity, kind, name = entity.name) {
     )
     return
   }
-  const known = described.get(entity.ref)
-  let path =
-    known?.sole && known.kind === kind && known.text.includes(MADE)
-      ? known.path
-      : null
+  const known = earlier.get(entity.ref)
+  // Another source added to the file, so this step cannot change it.
+  if (known?.kind === kind && !known.sole) return use(entity, known)
+  let path = known?.kind === kind ? known.path : null
   const base = slug(name).slice(0, 80)
   for (const option of [
     base,
@@ -293,45 +295,41 @@ for (const entity of own) {
     use(entity, file)
 }
 
-/**
- * The package file of a Component of another repository (a central catalog).
- * `linked` is true when the Workspace has that repository. Its files belong to
- * another source, so the step only links to them.
- */
 const repositories = new Map(
   context
     .filter((f) => f.kind === "Repository" && f.sources.length === 1)
     .map((f) => [f.name.toLowerCase(), f.sources[0]]),
 )
-const packages = new Map()
-for (const file of context)
-  if (PACKAGE_KINDS.includes(file.kind) && file.sources.length === 1)
-    packages.set(file.sources[0], [
-      ...(packages.get(file.sources[0]) ?? []),
-      file,
-    ])
-function foreignFile(entity) {
-  const from = repositories.get(entity.repository.toLowerCase())
-  if (!from) return { linked: false }
-  const files = packages.get(from) ?? []
-  const found = entity.path
-    ? files.filter((f) => f.root === entity.path)
-    : files.length === 1
-      ? files
-      : files.filter((f) => nameKey(f.name) === nameKey(entity.name))
-  return { linked: true, file: found.length === 1 ? found[0] : null }
+const bySource = Map.groupBy(
+  context.filter((f) => f.sources.length === 1),
+  (file) => file.sources[0],
+)
+/**
+ * True when the entity is of another repository that the Workspace links (a
+ * central catalog). Its file belongs to that source, so the step only links
+ * to it, and makes no second one.
+ */
+function inLinkedRepository(entity, kinds) {
+  const from =
+    isForeign(entity) && repositories.get(entity.repository.toLowerCase())
+  if (!from) return false
+  const files = (bySource.get(from) ?? []).filter((f) => kinds.includes(f.kind))
+  const isPackage = kinds === PACKAGE_KINDS
+  const found =
+    isPackage && entity.path
+      ? files.filter((f) => f.root === entity.path)
+      : isPackage && files.length === 1
+        ? files
+        : files.filter((f) => nameKey(f.name) === nameKey(entity.name))
+  if (found.length === 1) entity.target = targetFile(found[0])
+  else foreignWithoutFile++
+  return true
 }
 
 let foreignWithoutFile = 0
 const unclear = new Map()
 for (const entity of components) {
-  if (entity.target) continue
-  if (isForeign(entity)) {
-    const { linked, file } = foreignFile(entity)
-    if (file) entity.target = { path: file.path, kind: file.kind, write: false }
-    else if (linked) foreignWithoutFile++
-    if (linked) continue
-  }
+  if (entity.target || inLinkedRepository(entity, PACKAGE_KINDS)) continue
   const known = isForeign(entity) ? null : sameName(entity, PACKAGE_KINDS)
   const kind = kindOf(COMPONENT_KINDS, entity.type)
   if (known) use(entity, known)
@@ -342,56 +340,55 @@ for (const entity of components) {
 // Groups: a group of a GitHub team is the Team file of `ownership`.
 const teams = new Map(
   context
-    .filter((f) => f.kind === "Team" && f.path.startsWith("knowledge/teams/"))
-    .map((f) => [f.name.toLowerCase(), f]),
+    .filter((f) => f.kind === "Team" && !f.text.includes(MADE))
+    .map((f) => [f.name.toLowerCase(), targetFile(f)]),
 )
 for (const entity of ofKind("group")) {
   const name = entity.team ?? entity.ref
   const known = teams.get(name.toLowerCase())
-  if (known) {
-    // A Team file is shared, as for `ownership`.
-    entity.target = { path: known.path, kind: "Team", write: true }
-    continue
-  }
-  make(entity, "Team", name)
-  if (entity.create) teams.set(name.toLowerCase(), entity.target)
+  if (known) entity.target = known
+  else make(entity, "Team", name)
+  if (entity.target) teams.set(name.toLowerCase(), entity.target)
 }
 const [repositoryOwner] = repository.split("/")
 /** The Team file of an owner reference, or null. */
 function teamOf(ref) {
   const group = byRef.get(ref)
   if (group) return group.target ?? null
-  const found = described.get(ref) ?? teams.get(ref)
-  if (found?.kind === "Team")
-    return { path: found.path, kind: "Team", write: true }
   // The GitHub import of Backstage gives a group the slug of its team.
   const name = /^group:default\/(.*)$/.exec(ref)?.[1]
-  const team = teams.get(`${repositoryOwner}/${name}`.toLowerCase())
-  return team ? { path: team.path, kind: "Team", write: true } : null
+  return teams.get(`${repositoryOwner}/${name}`.toLowerCase()) ?? null
 }
 
-// APIs: the file of `apis` for the same definition file.
+// APIs: the file of `apis` for the same definition file. More than one entity
+// can name one definition file. These go first, so that a name does not take
+// the file of another definition.
 const definedIn = new Map()
 for (const file of context.filter((f) => f.kind === "API" && f.ours))
   for (const raw of file.text.split("\n")) {
     const found = /^- `([^`]+)` defines it in `([^`]+)`$/.exec(raw.trim())
     if (found?.[1] !== repository) continue
-    definedIn.set(found[2], [...(definedIn.get(found[2]) ?? []), file])
+    const files = definedIn.get(found[2])
+    if (files) files.push(file)
+    else definedIn.set(found[2], [file])
   }
-for (const entity of ofKind("api")) {
-  const files = (definedIn.get(entity.definition) ?? []).filter(
-    (f) => !taken.has(f.path),
-  )
+const apis = ofKind("api")
+for (const entity of apis) {
+  const files = definedIn.get(entity.definition) ?? []
   const known =
-    files.find((f) => nameKey(f.name) === nameKey(entity.name)) ??
-    files[0] ??
-    sameName(entity, ["API"])
+    files.find((f) => nameKey(f.name) === nameKey(entity.name)) ?? files[0]
+  if (known) use(entity, known)
+}
+for (const entity of apis) {
+  if (entity.target || inLinkedRepository(entity, ["API"])) continue
+  const known = sameName(entity, ["API"])
   if (known) use(entity, known)
   else make(entity, "API")
 }
 
 for (const entity of ofKind("resource")) {
   const kind = kindOf(RESOURCE_KINDS, entity.type)
+  if (kind && inLinkedRepository(entity, [kind])) continue
   const known = kind && sameName(entity, [kind])
   if (known) use(entity, known)
   else if (kind) make(entity, kind)
@@ -410,7 +407,7 @@ if (samples)
 if (foreignWithoutFile)
   skip(
     null,
-    `${foreignWithoutFile} Components are in another linked repository that has no clear file for them`,
+    `${foreignWithoutFile} entities are in another linked repository that has no clear file for them`,
   )
 
 // --- the lines and the claims of each file ------------------------------------
@@ -424,7 +421,7 @@ function add(target, item, create) {
   planned.set(target.path, plan)
 }
 
-/** The file of a reference: an entity of this catalog, or a file that another catalog describes. */
+/** The file of a reference: an entity of this catalog, or the file of `described`. */
 function targetOf(ref) {
   const entity = byRef.get(ref)
   return entity ? (entity.target ?? null) : (described.get(ref) ?? null)
@@ -531,7 +528,7 @@ for (const entity of entities) {
 if (onOtherFiles)
   skip(
     null,
-    `${onOtherFiles} relations are of Components of another linked repository: their files belong to another source, so the script did not write them`,
+    `${onOtherFiles} relations go on a file that this source does not own alone, so the script did not write them`,
   )
 
 // --- what the catalog no longer gives -----------------------------------------
@@ -573,24 +570,50 @@ function withoutLines(text, stale) {
 const isEmpty = (text) =>
   fileClaims(text)?.size === 0 && !/^[-*] \S/m.test(text)
 
-const present = new Set(tracked)
+/** The quote is of the entity description: `> <description>` and its source file. */
+const INTRO = new RegExp(
+  `${RegExp.escape(MADE)}(?:\\n\\n> ([^\\n]*)\\n\\nSource: [^\\n]*)?`,
+)
+const CATALOG = `the Backstage catalog of ${repository}.`
+/**
+ * The text of a file that this step made, with the summary and the intro of
+ * `create`. A summary that another step wrote stays.
+ */
+function withDescription(text, { summary, intro }) {
+  const [old, quote] = INTRO.exec(text)
+  const next = text.replace(old, () => intro)
+  const current = frontValue(frontMatter(text), "summary")
+  return current !== summary &&
+    (current === quote || current?.endsWith(CATALOG))
+    ? next.replace(
+        /^summary: .*$/m,
+        () => `summary: ${JSON.stringify(summary)}`,
+      )
+    : next
+}
+/** The description of a file that stays because another file claims it. */
+const GONE = { summary: `Not in ${CATALOG}`, intro: MADE }
+
 const cleaned = new Map()
 const empty = []
 for (const file of context) {
   if (!file.sole) continue
-  const wanted = new Set(planned.get(file.path)?.items.map((i) => i.text))
+  const plan = planned.get(file.path)
+  const wanted = new Set(plan?.items.map((i) => i.text))
   const stale = (lines.get(file.path) ?? []).filter(
-    (l) =>
-      l.repository === repository &&
-      !wanted.has(l.raw) &&
-      // A file that is still there but that the script could not read keeps
-      // what it said.
-      !(present.has(l.file) && unread(l.file)),
+    (l) => l.repository === repository && !wanted.has(l.raw) && !keepsLine(l),
   )
-  const text = stale.length ? withoutLines(file.text, stale) : file.text
+  let text = stale.length ? withoutLines(file.text, stale) : file.text
+  if (text.includes(MADE)) {
+    const hasIdentity = linesOf(text).some(
+      (l) => l.entity && l.repository === repository,
+    )
+    if (plan?.create) text = withDescription(text, plan.create)
+    else if (!hasIdentity) text = withDescription(text, GONE)
+  }
   if (!wanted.size && text.includes(MADE) && isEmpty(text))
     empty.push(file.path)
-  if (stale.length) cleaned.set(file.path, text)
+  if (text !== file.text) cleaned.set(file.path, text)
 }
 
 /** The files that a claim of another file still links to: a claim to a deleted file would break that file. */
@@ -625,8 +648,8 @@ if (!process.argv.includes("--count")) {
       `${removable.length - limit} files of removed entities wait for the next run: a step deletes at most 20% of the files of the source`,
     )
   // The shared writer adds to a staged file, so the cleaned text goes there.
-  // Half of the step stays for the new text.
-  let room = STEP_LIMITS.stagedBytes / 2
+  // Half of the step stays for the new text, if there is any.
+  let room = STEP_LIMITS.stagedBytes / (planned.size ? 2 : 1)
   let waiting = 0
   const deleted = new Set(removable.slice(0, limit))
   for (const [path, text] of cleaned) {

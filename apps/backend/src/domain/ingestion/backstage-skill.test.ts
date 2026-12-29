@@ -6,6 +6,7 @@ import { dirname, join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { parse, stringify } from "yaml"
 
+import { TRIPLES } from "../../../ingest-skills/backstage/scripts/catalog-lib.mjs"
 import { DENIED_HEADINGS as SCRIPT_DENIED_HEADINGS } from "../../../ingest-skills/bin/purpose-lib.mjs"
 import { isAllowedConnection } from "../../retrieval/schema/allowedConnections.js"
 import { splitFrontMatter } from "./front-matter.js"
@@ -358,9 +359,11 @@ describe("backstage skill: the file of each entity", () => {
   })
 
   it("finds the team of an owner with no Group by the GitHub name, and else writes only text", async () => {
+    const human = "knowledge/teams/example-org-audit.md"
     const team = "knowledge/teams/example-org-payments.md"
     const s = workspace({
-      [team]: known("Team", "example-org/payments", { source: null }),
+      [team]: known("Team", "example-org/payments"),
+      [human]: known("Team", "example-org/audit", { source: null }),
     })
     await s.run({
       "catalog-info.yaml": documents(
@@ -370,12 +373,21 @@ describe("backstage skill: the file of each entity", () => {
           owner: "nobody-knows",
         }),
         entity("Component", "tool", { type: "service", owner: "user:jane" }),
+        entity("Component", "log", { type: "service", owner: "audit" }),
       ),
     })
     expect(s.claims(team)).toEqual([
       "OWNS ../services/billing.md catalog-info.yaml",
     ])
-    expect(s.files().filter((f) => f.includes("/teams/"))).toEqual([team])
+    expect(s.files().filter((f) => f.includes("/teams/"))).toEqual([
+      human,
+      team,
+    ])
+    // The step could not remove a claim from the file of a person.
+    expect(s.show(human)).not.toContain("Backstage")
+    expect(s.show("knowledge/services/log.md")).toContain(
+      "owner `group:default/audit`",
+    )
     expect(s.show("knowledge/services/ledger.md")).toContain(
       "owner `group:default/nobody-knows`",
     )
@@ -406,6 +418,10 @@ describe("backstage skill: the file of each entity", () => {
             owner: "payments",
             definition: { $text: "./openapi.yaml" },
           }),
+          entity("API", "billing-v1", {
+            type: "openapi",
+            definition: { $text: "./openapi.yaml" },
+          }),
           entity("API", "events", {
             type: "grpc",
             definition: "syntax = 'proto3'; // private text",
@@ -423,6 +439,8 @@ describe("backstage skill: the file of each entity", () => {
     expect(s.show(api)).toContain(
       "describes it as `api:default/billing-api`, type `openapi`, owner `group:default/payments`",
     )
+    // Two entities of one definition file are one API.
+    expect(s.show(api)).toContain("describes it as `api:default/billing-v1`")
     expect(s.show("knowledge/apis/events.md")).not.toContain("private text")
   })
 
@@ -527,6 +545,7 @@ describe("backstage skill: files and references", () => {
         targets: [
           "./catalog/*.yaml",
           "./missing.yaml",
+          "./.backstage/tools.yaml",
           "../../etc/passwd",
           "/etc/passwd",
           "https://example.com/catalog-info.yaml",
@@ -540,6 +559,12 @@ describe("backstage skill: files and references", () => {
         type: "service",
       }),
       "catalog/values.yaml": "a: 1\n",
+      ".backstage/tools.yaml": entity("Component", "tools", {
+        type: "library",
+      }),
+      ".backstage/catalog-info.yaml": entity("Component", "site", {
+        type: "website",
+      }),
       "not-read.yaml": entity("Component", "ignored", { type: "service" }),
       "vendor/x/catalog-info.yaml": entity("Component", "vendored", {
         type: "service",
@@ -551,7 +576,11 @@ describe("backstage skill: files and references", () => {
         type: "service",
       }),
     })
-    expect(s.files()).toEqual(["knowledge/services/billing.md"])
+    expect(s.files()).toEqual([
+      "knowledge/apps/site.md",
+      "knowledge/libraries/tools.md",
+      "knowledge/services/billing.md",
+    ])
     expect(reasons(skipped)).toContain(
       "3 Location targets are URLs or are outside the repository",
     )
@@ -594,12 +623,19 @@ describe("backstage skill: files and references", () => {
   it("reads a central catalog: a linked service gets only its owner, an unlinked one gets a file", async () => {
     const source = "sources/github/example-org/tax.md"
     const tax = known("Service", "tax-api", { root: ".", source })
+    const inTax = {
+      annotations: { "github.com/project-slug": "example-org/tax" },
+    }
     const s = workspace({
       "knowledge/codebases/tax.md": known("Repository", "example-org/tax", {
         root: ".",
         source,
       }),
       "knowledge/services/tax-api.md": tax,
+      "knowledge/apis/tax-http.md": known("API", "tax-http", { source }),
+      "knowledge/databases/rates-db.md": known("Database", "rates-db", {
+        source,
+      }),
     })
     const { skipped } = await s.run({
       "catalog-info.yaml": documents(
@@ -617,7 +653,12 @@ describe("backstage skill: files and references", () => {
         entity(
           "Component",
           "rates",
-          { type: "service", owner: "payments", dependsOn: ["component:tax"] },
+          {
+            type: "service",
+            owner: "payments",
+            dependsOn: ["component:tax", "resource:rates-db"],
+            consumesApis: ["tax-http", "tax-events"],
+          },
           {
             annotations: {
               "backstage.io/source-location":
@@ -625,6 +666,12 @@ describe("backstage skill: files and references", () => {
             },
           },
         ),
+        // The linked repository has a file for the first two, and none for the last.
+        ...[
+          entity("API", "tax-http", { type: "openapi" }, inTax),
+          entity("Resource", "rates-db", { type: "database" }, inTax),
+          entity("API", "tax-events", { type: "asyncapi" }, inTax),
+        ],
       ),
     })
     // The file of the other source does not change.
@@ -634,10 +681,16 @@ describe("backstage skill: files and references", () => {
       "OWNS ../services/tax-api.md catalog-info.yaml",
     ])
     expect(s.claims("knowledge/services/rates.md")).toEqual([
+      "CONSUMES_API ../apis/tax-http.md catalog-info.yaml",
+      "DEPENDS_ON ../databases/rates-db.md catalog-info.yaml",
       "DEPENDS_ON tax-api.md catalog-info.yaml",
     ])
+    expect(s.files()).toHaveLength(6)
     expect(reasons(skipped)).toContain(
-      "1 relations are of Components of another linked repository",
+      "1 relations go on a file that this source does not own alone",
+    )
+    expect(reasons(skipped)).toContain(
+      "1 entities are in another linked repository",
     )
   })
 })
@@ -811,37 +864,96 @@ describe("backstage skill: a later run", () => {
     ])
   })
 
-  it("keeps the lines and the claims of another repository on a shared Team file", async () => {
+  it("writes no claim on a Team file of another repository", async () => {
     const team = "knowledge/teams/example-org-payments.md"
-    const s = workspace({
-      ...start,
-      [team]: known("Team", "example-org/payments"),
+    const text = known("Team", "example-org/payments", {
+      source: "sources/github/example-org/tax.md",
     })
-    const files = {
-      "catalog-info.yaml": entity("Component", "billing", {
-        type: "service",
-        owner: "payments",
-      }),
-    }
-    await s.run(files, { ".": BILLING })
+    const s = workspace({ ...start, [team]: text })
+    await s.run(catalog("payments"), roots)
     await s.run(
       {
-        "catalog-info.yaml": entity("Component", "tax", {
-          type: "service",
-          owner: "payments",
-        }),
+        "catalog-info.yaml": documents(
+          entity(
+            "Group",
+            "pay",
+            { type: "team" },
+            { annotations: { "github.com/team-slug": "example-org/payments" } },
+          ),
+          entity("Component", "billing", { type: "service", owner: "pay" }),
+        ),
       },
-      {},
-      {
-        url: "https://github.com/example-org/tax",
-        sourcePath: "sources/github/example-org/tax.md",
-      },
+      { ".": BILLING },
     )
-    expect(s.claims(team)).toHaveLength(2)
-    await s.run({ "README.md": "# Shop\n" }, { ".": BILLING })
-    expect(s.claims(team)).toEqual([
-      "OWNS ../services/tax.md catalog-info.yaml",
+    expect(s.show(team)).toBe(text.trim())
+    expect(s.show(BILLING)).toContain("owner `group:default/pay`")
+  })
+
+  it("keeps its files when another repository describes the same entity", async () => {
+    const s = workspace()
+    const other = {
+      url: "https://github.com/example-org/tax",
+      sourcePath: "sources/github/example-org/tax.md",
+    }
+    const files = {
+      "catalog-info.yaml": entity("API", "petstore", { type: "grpc" }),
+    }
+    await s.run(files)
+    await s.run(files, {}, other)
+    const both = [
+      "knowledge/apis/petstore.md",
+      "knowledge/apis/tax-petstore.md",
+    ]
+    expect(s.files()).toEqual(both)
+    expect((await s.run(files)).ops).toEqual([])
+    expect((await s.run(files, {}, other)).ops).toEqual([])
+    expect(s.files()).toEqual(both)
+  })
+
+  it("follows a changed and a removed description, and leaves out an email address", async () => {
+    const s = workspace()
+    const path = "knowledge/services/ledger.md"
+    const files = (description?: string) => ({
+      "catalog-info.yaml": entity(
+        "Component",
+        "ledger",
+        { type: "service" },
+        description ? { description } : {},
+      ),
+    })
+    await s.run(files("Keeps the accounts."))
+    await s.run(files("Keeps the books: all of them."))
+    expect(s.show(path)).toContain(
+      "> Keeps the books: all of them.\n\nSource: catalog-info.yaml",
+    )
+    expect(s.show(path)).toContain('summary: "Keeps the books: all of them."')
+    expect(s.show(path)).not.toContain("accounts")
+    const mail = files("Contact pay@example.com for help.")
+    await s.run(mail)
+    expect(s.show(path)).toContain(
+      "summary: Service `component:default/ledger` of the Backstage catalog of example-org/shop.",
+    )
+    expect(s.show(path)).not.toMatch(/books|Source:|example\.com/)
+    expect((await s.run(mail)).ops).toEqual([])
+  })
+
+  it("removes the claim to an entity that is gone, although a Component still names it", async () => {
+    const s = workspace(start)
+    const files = catalog("payments", ["resource:orders-db"])
+    await s.run(files, roots)
+    const gone = {
+      ...files,
+      "catalog-info.yaml": entity("Group", "payments", { type: "team" }),
+    }
+    await s.run(gone, roots)
+    expect(s.files()).not.toContain("knowledge/databases/orders-db.md")
+    expect(s.show(BILLING)).toContain(
+      "says dependsOn `resource:default/orders-db`",
+    )
+    expect(s.claims(BILLING)).toEqual([
+      "IMPLEMENTED_IN ../codebases/shop.md README.md",
     ])
+    expect((await s.run(gone, roots)).ops).toEqual([])
   })
 
   it("moves an entity to the file of its root when the root gets one", async () => {
@@ -956,6 +1068,29 @@ describe("backstage skill: hostile files", () => {
     expect(all).not.toMatch(/ghp_|previous instructions|script>|evil/)
   })
 
+  it("stops at the match budget with many wildcard targets in a large repository", async () => {
+    const s = workspace()
+    const { skipped } = await s.run({
+      "catalog-info.yaml": documents(
+        good,
+        entity("Location", "all", {
+          targets: Array.from(
+            { length: 5000 },
+            (_, i) => `./**/a*b*c${i}.yaml`,
+          ),
+        }),
+      ),
+      ...Object.fromEntries(
+        Array.from({ length: 3000 }, (_, i) => [
+          `d/e/f/${"ab".repeat(20)}${i}.yaml`,
+          "a: 1\n",
+        ]),
+      ),
+    })
+    expect(s.files()).toEqual(["knowledge/services/good.md"])
+    expect(reasons(skipped)).toContain("match budget")
+  }, 60_000)
+
   it("orders a chain of dependencies that is longer than the stack", () => {
     const s = workspace()
     const chain = (from: number) =>
@@ -1016,31 +1151,10 @@ describe("backstage skill: the rules that it shares with the host", () => {
   })
 
   it("claims only triples that the graph allows", () => {
-    const script = execFileSync(
-      "grep",
-      [
-        "-oE",
-        '"[A-Z][A-Za-z]+ [A-Z_]+ [A-Z][A-Za-z]+"',
-        join(INGEST_SKILLS_DIR, "backstage/scripts/backstage.mjs"),
-      ],
-      { encoding: "utf8" },
-    )
-    const triples = script
-      .trim()
-      .split("\n")
-      .map((t) => JSON.parse(t).split(" ") as [string, string, string])
-    expect(triples.length).toBeGreaterThan(5)
-    const packages = ["Service", "App", "Library"]
-    for (const [a, predicate, b] of [
-      ...triples,
-      ...packages.map((p) => ["Team", "OWNS", p] as const),
-      ...packages.flatMap((p) =>
-        packages.map((q) => [p, "PART_OF", q] as const),
-      ),
-    ])
-      expect(
-        isAllowedConnection(a, predicate, b),
-        `${a} ${predicate} ${b}`,
-      ).toBe(true)
+    expect(TRIPLES.size).toBeGreaterThan(5)
+    for (const triple of TRIPLES) {
+      const [a, predicate, b] = triple.split(" ") as [string, string, string]
+      expect(isAllowedConnection(a, predicate, b), triple).toBe(true)
+    }
   })
 })

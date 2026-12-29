@@ -43,14 +43,29 @@ const KEPT_ANNOTATIONS = [
   "backstage.io/source-location",
   "datadoghq.com/service-name",
   "github.com/project-slug",
-  "github.com/team-slug",
   "jira.com/project-key",
   "jira/project-key",
   "pagerduty.com/service-id",
   "sentry.io/project-slug",
 ]
 
-/** The start of a known token shape (`SECRET_TOKENS` of secret-scan.ts). */
+export const PACKAGE_KINDS = ["Service", "App", "Library"]
+
+/** The triples of allowedConnections.ts that a relation of the catalog can give. */
+export const TRIPLES = new Set([
+  "Service EXPOSES_API API",
+  "Service CONSUMES_API API",
+  "Service DEPENDS_ON Service",
+  "Service DEPENDS_ON Library",
+  "Service DEPENDS_ON Database",
+  "App DEPENDS_ON Database",
+  ...PACKAGE_KINDS.map((kind) => `Team OWNS ${kind}`),
+  ...PACKAGE_KINDS.flatMap((a) =>
+    PACKAGE_KINDS.map((b) => `${a} PART_OF ${b}`),
+  ),
+])
+
+/** The start of a known token shape (`TOKEN_START` of secret-scan.ts). */
 const TOKEN_START =
   /gh[pousr]_|github_pat_|AKIA|ASIA|xox[abprs]-|[rs]k_live_|\bsk-|AIza|npm_|glpat-|eyJ/
 
@@ -80,12 +95,15 @@ function value(raw, max = 100) {
     : null
 }
 
-/** A description as one plain sentence line, or null. */
+/** A description as one plain sentence line, or null. One with an email address is left out. */
 function description(raw) {
   const text = cleanPurpose(raw)
     ?.replace(/[[\]`|]/g, "")
     .replace(/^[^\p{L}\p{N}]+/u, "")
-  return text && !looksLikeInstruction(text) && !looksLikeSecret(text)
+  return text &&
+    !/\S@\S/.test(raw) &&
+    !looksLikeInstruction(text) &&
+    !looksLikeSecret(text)
     ? text
     : null
 }
@@ -164,6 +182,15 @@ function definitionFile(file, raw) {
   return target ? relativeTarget(file, target[1]) : null
 }
 
+/** True for a vendored or a test fixture folder. A dot folder can hold a catalog (`.backstage`). */
+const leftOut = (folder) =>
+  ignoredFolder(
+    folder
+      .split("/")
+      .filter((segment) => !segment.startsWith("."))
+      .join("/") || ".",
+  )
+
 /** The entity of one document, or `{ problem }`. */
 function entityOf(file, document) {
   const metadata = map(document.metadata)
@@ -182,7 +209,7 @@ function entityOf(file, document) {
         .filter(Boolean),
     ),
   ]
-  const one = (raw, defaultKind) => refs([raw], defaultKind)[0] ?? null
+  const one = (raw, defaultKind) => reference(raw, defaultKind, namespace)
   const given = map(metadata.annotations)
   const location = sourceLocation(given["backstage.io/source-location"])
   const slug = value(given["github.com/project-slug"])
@@ -236,6 +263,7 @@ export function readCatalog(source, files) {
   const entities = new Map()
   const seen = new Set()
   const catalog = files.filter((f) => CATALOG_FILE.test(f)).sort()
+  const yamlFiles = files.filter((f) => /\.ya?ml$/.test(f))
   for (const { path, reason } of testFixtureSkips(catalog)) skip(path, reason)
   // The files that the script read in full. `failed`: a file or a target that
   // it could not read, so the catalog can say more than the entities.
@@ -257,7 +285,7 @@ export function readCatalog(source, files) {
     if (next !== queue) samples.clear()
     const round = [...next].sort().filter((file) => {
       const folder = posix.dirname(file)
-      if (seen.has(file) || ignoredFolder(folder)) return false
+      if (seen.has(file) || leftOut(folder)) return false
       if (next === queue && inTestFolder(folder)) {
         samples.add(file)
         return false
@@ -318,9 +346,11 @@ export function readCatalog(source, files) {
             if (!path) urls++
             else if (!path.includes("*")) queue.add(path)
             else {
-              const glob = globMatcher(path)
-              for (const f of glob.skip ? [] : files)
-                if (/\.ya?ml$/.test(f) && glob.matches(f)) queue.add(f)
+              const glob = matchBudgetLeft() ? globMatcher(path) : {}
+              for (const f of glob.matches ? yamlFiles : []) {
+                if (!matchBudgetLeft()) break
+                if (glob.matches(f)) queue.add(f)
+              }
               if (glob.skip || !matchBudgetLeft()) {
                 failed = true
                 problems.add(
