@@ -13,7 +13,7 @@ import { HttpResponse, http } from "msw"
 import type { CostRow } from "../rows"
 import { useEnv } from "../test-env"
 import { setupFetchMocks } from "../test-msw"
-import { due, rows } from "./aws"
+import { credits, due, rows } from "./aws"
 
 const DAYS = ["2026-09-24", "2026-09-25", "2026-09-26"]
 const FETCH_AT = new Date("2026-09-26T12:17:00.000Z")
@@ -285,6 +285,97 @@ describe("aws rows", () => {
   })
 })
 
+describe("aws credit rows", () => {
+  test("reports what credits paid on each day of this month and the month before, also when it is 0", async () => {
+    setSystemTime(FETCH_AT)
+    const bodies: unknown[] = []
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, async ({ request }) => {
+        const body = (await request.json()) as CeBody
+        bodies.push(body)
+        return ceJson(
+          body.NextPageToken
+            ? {
+                ResultsByTime: [
+                  total("2026-09-25", "0"),
+                  total("2026-09-26", "0.5"),
+                ],
+              }
+            : {
+                NextPageToken: "page-2",
+                ResultsByTime: [total("2026-08-01", "-1.25")],
+              },
+        )
+      }),
+    )
+    const sent = await credits(DAYS)
+    // All days of August, and September up to the last day.
+    expect(sent).toHaveLength(31 + 26)
+    expect(new Set(sent.map(({ day }) => day)).size).toBe(31 + 26)
+    // The days that Cost Explorer did not return are 0 too.
+    expect(sent.filter(({ usd }) => usd !== 0)).toEqual([
+      { day: "2026-08-01", usd: 1.25 },
+      { day: "2026-09-26", usd: -0.5 },
+    ])
+    const request = {
+      TimePeriod: { Start: "2026-08-01", End: "2026-09-27" },
+      Granularity: "DAILY",
+      Metrics: ["NetUnblendedCost", "UnblendedCost"],
+      Filter: { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit"] } },
+    }
+    expect(bodies).toEqual([request, { ...request, NextPageToken: "page-2" }])
+  })
+
+  // A failure state, made by hand: Cost Explorer returns each day of the period.
+  test("sends each day as 0 when Cost Explorer returns no days", async () => {
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, () => ceJson({ ResultsByTime: [] })),
+    )
+    const sent = await credits(DAYS)
+    expect(sent).toHaveLength(31 + 26)
+    expect(sent.every(({ usd }) => usd === 0)).toBe(true)
+  })
+
+  test("starts in December for a day in January", async () => {
+    let start: string | undefined
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, async ({ request }) => {
+        start = ((await request.json()) as CeBody).TimePeriod.Start
+        return ceJson({
+          ResultsByTime: [total("2026-12-01", "0")],
+        })
+      }),
+    )
+    await expect(credits(["2027-01-31"])).resolves.toHaveLength(62)
+    expect(start).toBe("2026-12-01")
+  })
+
+  // Failure states, made by hand.
+  test.each([
+    [
+      "a day with no total",
+      { ResultsByTime: [{ ...total("2026-09-25", "0"), Total: {} }] },
+    ],
+    ["a day outside the window", { ResultsByTime: [total("2026-07-31", "0")] }],
+    [
+      "a page token that repeats",
+      {
+        NextPageToken: "again",
+        ResultsByTime: [total("2026-09-25", "0")],
+      },
+    ],
+  ])("throws on %s, so that nothing is sent as 0", async (_, answer) => {
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, () => ceJson(answer)),
+    )
+    await expect(credits(DAYS)).rejects.toThrow("Cost Explorer")
+  })
+})
+
 function assumeRoleXml() {
   return HttpResponse.xml(`<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
   <AssumeRoleResult>
@@ -303,7 +394,11 @@ function assumeRoleXml() {
 </AssumeRoleResponse>`)
 }
 
-type CeBody = { GroupBy: { Key: string }[]; NextPageToken?: string }
+type CeBody = {
+  TimePeriod: { Start: string }
+  GroupBy: { Key: string }[]
+  NextPageToken?: string
+}
 
 /** The second GroupBy key: SERVICE for the usage query, RECORD_TYPE for the query of the other record types. */
 function groupKey(body: CeBody): string | undefined {
@@ -343,6 +438,22 @@ function result(start: string, groups: unknown[]) {
     Estimated: true,
     Groups: groups,
     Total: {},
+  }
+}
+
+/**
+ * One day of a query without groups, in the shape of a recorded answer: a day without credits has a full Total with
+ * the amount "0". The days and the amounts are made up.
+ */
+function total(start: string, amount: string) {
+  return {
+    TimePeriod: { Start: start, End: exclusiveNext(start) },
+    Total: {
+      NetUnblendedCost: { Amount: amount, Unit: "USD" },
+      UnblendedCost: { Amount: amount, Unit: "USD" },
+    },
+    Groups: [],
+    Estimated: false,
   }
 }
 

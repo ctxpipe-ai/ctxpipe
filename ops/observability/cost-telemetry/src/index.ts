@@ -1,6 +1,10 @@
 import { usdAudRate } from "./fx"
 import { errorClass, httpClass, ProviderError, requiredEnv } from "./http"
-import { due as awsDue, rows as awsRows } from "./providers/aws"
+import {
+  credits as awsCredits,
+  due as awsDue,
+  rows as awsRows,
+} from "./providers/aws"
 import { rows as blacksmithRows } from "./providers/blacksmith"
 import { rows as cloudflareRows } from "./providers/cloudflare"
 import {
@@ -13,6 +17,7 @@ import {
   mapRowsToOtlp,
   utcDays,
   type CostRow,
+  type CreditDay,
   type OtlpMetricsRequest,
   type ProviderStatus,
 } from "./rows"
@@ -22,7 +27,9 @@ import { forgetProviderInputs, loadProviderInputs } from "./secrets"
 // a run is not called and sends no status point.
 const PROVIDERS: {
   name: string
-  rows: (days: string[]) => Promise<CostRow[]>
+  rows?: (days: string[]) => Promise<CostRow[]>
+  /** What credits paid (`billing.credit`): not a cost. */
+  credits?: (days: string[]) => Promise<CreditDay[]>
   due?: (now: Date) => boolean
 }[] = [
   { name: "openrouter", rows: openRouterRows },
@@ -32,6 +39,8 @@ const PROVIDERS: {
   { name: "blacksmith", rows: blacksmithRows },
   { name: "cloudflare", rows: cloudflareRows },
   { name: "aws", rows: awsRows, due: awsDue },
+  // Its own entry: when this query fails, the AWS costs still arrive.
+  { name: "aws-credits", credits: awsCredits, due: awsDue },
   { name: "linear", rows: linearRows },
 ]
 
@@ -47,15 +56,22 @@ export async function run(): Promise<number> {
   const inputFailures = await loadProviderInputs()
   const [[fxResult], results] = await Promise.all([
     Promise.allSettled([usdAudRate()]),
-    Promise.allSettled(entries.map((provider) => provider.rows(days))),
+    Promise.allSettled(
+      entries.map(async (provider) => ({
+        rows: (await provider.rows?.(days)) ?? [],
+        credits: (await provider.credits?.(days)) ?? [],
+      })),
+    ),
   ]).finally(forgetProviderInputs)
 
   const rows: CostRow[] = []
+  const credits: CreditDay[] = []
   const statuses: ProviderStatus[] = []
   for (const [index, provider] of entries.entries()) {
     const result = results[index]
     if (result?.status === "fulfilled") {
-      rows.push(...result.value)
+      rows.push(...result.value.rows)
+      credits.push(...result.value.credits)
       statuses.push({ provider: provider.name })
     } else {
       statuses.push({
@@ -88,7 +104,7 @@ export async function run(): Promise<number> {
     // In the VPC the collector takes no headers; a collector behind Cloudflare Access takes them from this variable.
     await postOtlp(
       endpoint,
-      mapRowsToOtlp(rows, fx, statuses, now.getTime()),
+      mapRowsToOtlp(rows, fx, statuses, now.getTime(), credits),
       otlpHeaders(process.env.OTEL_EXPORTER_OTLP_HEADERS ?? ""),
     )
   } catch (err) {
