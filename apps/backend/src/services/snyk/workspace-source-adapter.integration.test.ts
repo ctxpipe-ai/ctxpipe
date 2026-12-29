@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto"
+import { execFileSync } from "node:child_process"
+import { createHash, randomBytes } from "node:crypto"
 
 import { eq } from "drizzle-orm"
 import { initLogger } from "evlog"
@@ -13,6 +14,7 @@ import {
   vi,
 } from "vitest"
 
+import { madeUpPrivateKey } from "../../../test/made-up-key.js"
 import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
@@ -409,6 +411,62 @@ describe("Snyk source adapter (Postgres + msw)", () => {
       "The Snyk answer for the ignored issues has a wrong shape",
     )
     expect(everything).not.toMatch(/ada@example\.com|snyk-token-fixture/)
+  })
+
+  it("writes no secret of a reason or a name, also one that is alone or over more lines", async () => {
+    // Made at run time, so that no scanner finds a secret in this file.
+    const gitlab = `glpat-${randomBytes(10).toString("hex")}`
+    const key = madeUpPrivateKey(2048)
+    snyk.projects.set(WEB, `acme/web ${gitlab}`)
+    snyk.ignores.set(WEB, {
+      "SNYK-JS-ACCEPTED-1": ignore(
+        `Checked with ${gitlab} by hand.\n${key}\nOnly in tests.`,
+      ),
+    })
+    const connection = await connect()
+    const workspace = await addSource(connection, "snyk-secret", scopeOf(WEB))
+
+    const content = contentOf((await sync(connection)).get(workspace))
+
+    expect(content).toContain("Checked with")
+    expect(content).toContain("Only in tests.")
+    expect(content).toContain("REDACTED")
+    for (const secret of [gitlab, ...key.split("\n")])
+      expect(content).not.toContain(secret)
+  })
+
+  it("keeps the last copy and says so when the secret scrubber fails, and reads the project again later", async () => {
+    const connection = await connect()
+    const scope = scopeOf(WEB)
+    const workspace = await addSource(connection, "snyk-scrubber", scope)
+    const first = (await sync(connection)).get(workspace)
+    snyk.ignores.set(WEB, { "SNYK-JS-ACCEPTED-1": ignore("A new reason.") })
+    // Stop the scrubber of this test file. A new one cannot start.
+    vi.stubEnv("CTXPIPE_CONVERT", "/nonexistent/ctxpipe-convert")
+    const pid = execFileSync("pgrep", [
+      "-P",
+      String(process.pid),
+      "-f",
+      "--",
+      "--scrub",
+    ])
+    process.kill(Number(pid.toString().trim()), "SIGKILL")
+    try {
+      const write = (await sync(connection, first)).get(workspace)
+      expect(write?.files ?? []).toEqual([])
+      expect(write?.deletePaths ?? []).toEqual([])
+      expect(await statusOf(connection, scope)).toEqual({
+        status: "out_of_access",
+        detail:
+          "web: The sync of this project failed. ctxpipe keeps the last copy and tries again at the next sync.",
+      })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+
+    const later = (await sync(connection, first)).get(workspace)
+    expect(contentOf(later)).toContain("> A new reason.")
+    expect(await statusOf(connection, scope)).toBeNull()
   })
 
   it("removes an acceptance on the day it ends, with no change at Snyk", async () => {

@@ -14,7 +14,11 @@ import {
 } from "../connectors/customer-text.js"
 import { connectorPathSegment } from "../connectors/path-segment.js"
 import type { GitFileChange } from "../git/file-change.js"
-import type { SnykAcceptedRisk, SnykDecision } from "./accepted-risks.js"
+import {
+  SNYK_DECISIONS,
+  type SnykAcceptedRisk,
+  type SnykDecision,
+} from "./accepted-risks.js"
 
 export type SnykProjectForMirror = {
   id: string
@@ -93,10 +97,10 @@ const text = (value: string) =>
  * address, a URL, or a parameter.
  */
 function idText(value: string): string {
-  const masked = maskCredentials(stripped(value))
-  return /@[^\s/@]+[.。]|:\/\/|=/.test(masked)
-    ? snykPlainText(masked)
-    : masked.replace(/\s+/g, " ").trim().slice(0, MAX_LINE)
+  const line = stripped(value)
+  return /@[^\s/@]+[.。]|:\/\/|=/.test(line)
+    ? snykPlainText(line)
+    : line.replace(/\s+/g, " ").trim().slice(0, MAX_LINE)
 }
 
 /**
@@ -114,7 +118,11 @@ const REPOSITORY_PROJECT =
  * example `acme/csrf-token:package.json`.
  */
 export const snykName = (value: string) =>
-  idText(REPOSITORY_PROJECT.test(value) ? value : withoutCredentials(value))
+  idText(
+    REPOSITORY_PROJECT.test(value)
+      ? maskCredentials(value)
+      : withoutCredentials(value),
+  )
 
 /** An id or a name, made safe already, as inline Markdown. */
 function inline(safe: string): string {
@@ -149,12 +157,6 @@ function countBand(count: number): string {
   return count >= 1 ? "1 to 9" : "none"
 }
 
-const DECISIONS = new Map([
-  ["not-vulnerable", "Not vulnerable"],
-  ["wont-fix", "Will not fix"],
-  ["temporary-ignore", "Ignored for a limited time"],
-])
-
 /** Distinct values, at most ten, so that a large image does not fill a file. */
 function listOf(values: readonly string[]): string {
   const distinct = [...new Set(values)].sort()
@@ -168,7 +170,7 @@ function decisionLines(ignore: SnykDecision): string[] {
   const acceptedAt = timeOf(ignore.createdAt)
   const endsAt = timeOf(ignore.expires)
   const lines = [
-    `- Decision: ${DECISIONS.get(ignore.type) ?? "Ignored"}`,
+    `- Decision: ${SNYK_DECISIONS[ignore.type]}`,
     `- Accepted by: ${text(ignore.by)}`,
     `- Accepted at: ${acceptedAt}`,
     ...(endsAt
@@ -369,7 +371,7 @@ export function snykProjectFiles(input: {
           ? [
               "## Active ignores with no full decision",
               "",
-              `In Snyk, ${incomplete} more ${incomplete === 1 ? "issue has an active ignore" : "issues have an active ignore"} in which the reason, the type, the person, or the date is missing. A person must look at ${incomplete === 1 ? "it" : "them"} in Snyk before somebody fixes ${incomplete === 1 ? "it" : "them"} or accepts ${incomplete === 1 ? "it" : "them"} again.`,
+              `In Snyk, ${incomplete} more ${incomplete === 1 ? "issue has an active ignore" : "issues have an active ignore"} in which the reason, the type, the person, or the date is missing or not valid. A person must look at ${incomplete === 1 ? "it" : "them"} in Snyk before somebody fixes ${incomplete === 1 ? "it" : "them"} or accepts ${incomplete === 1 ? "it" : "them"} again.`,
               "",
             ]
           : []),

@@ -7,6 +7,7 @@ import {
   markSnykConnectionRevoked,
   saveSnykSyncProblems,
 } from "../../models/snyk-connector.js"
+import { scrubForModel } from "../../retrieval/services/scrubForModel.js"
 import { acceptedRisks, needsPolicies } from "./accepted-risks.js"
 import {
   getSnykOrganization,
@@ -140,12 +141,23 @@ export const snykSourceAdapter: SourceAdapter<SnykSourceScope> = {
           )
             ? await policiesOf(organizationId)
             : new Map<string, never>()
+          const { accepted, ...counts } = acceptedRisks({
+            issues,
+            ignores,
+            policies,
+            now,
+          })
+          // The scrubber reads each full text before the converter cuts it. It
+          // finds secrets that the rules of the converter do not know. When it
+          // fails, the project keeps its last copy.
+          const clean = await scrubForModel({ organization, project, accepted })
           return {
             files: snykProjectFiles({
               region: connection.region,
-              organization: { ...organization, id: organizationId },
-              project,
-              ...acceptedRisks({ issues, ignores, policies, now }),
+              organization: { ...clean.organization, id: organizationId },
+              project: { ...clean.project, id },
+              accepted: clean.accepted,
+              ...counts,
             }),
           }
         } catch (error) {

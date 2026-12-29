@@ -37,9 +37,20 @@ export type SnykIgnore = {
   onlyPackage: string | null
 }
 
+/**
+ * The types of a decision that Snyk documents, with the text of the file.
+ * https://docs.snyk.io/developer-tools/snyk-api/reference/ignores-v1/list-all-ignores
+ * https://docs.snyk.io/developer-tools/snyk-api/reference/policies/get-org-level-policies
+ */
+export const SNYK_DECISIONS = {
+  "not-vulnerable": "Not vulnerable",
+  "wont-fix": "Will not fix",
+  "temporary-ignore": "Ignored for a limited time",
+}
+
 /** An ignore that says why, how, who, and when. */
 export type SnykDecision = SnykIgnore & {
-  type: string
+  type: keyof typeof SNYK_DECISIONS
   reason: string
   by: string
   createdAt: string
@@ -49,7 +60,7 @@ const hasText = (value: string | null) => stripped(value ?? "").trim() !== ""
 
 const isFullDecision = (ignore: SnykIgnore): ignore is SnykDecision =>
   hasText(ignore.reason) &&
-  hasText(ignore.type) &&
+  Object.hasOwn(SNYK_DECISIONS, ignore.type ?? "") &&
   hasText(ignore.by) &&
   !Number.isNaN(Date.parse(ignore.createdAt ?? ""))
 
@@ -144,7 +155,7 @@ export const needsPolicies = (
  * or a policy of the group or a `.snyk` file ignores it) can be an open hole,
  * so it only counts in `unexplained`.
  *
- * An active ignore with no reason, type, person, or date is not a full
+ * An active ignore with no reason, known type, person, or date is not a full
  * decision, so it only counts in `incomplete`.
  */
 export function acceptedRisks(input: {

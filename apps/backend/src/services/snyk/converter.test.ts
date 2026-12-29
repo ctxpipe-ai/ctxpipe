@@ -349,6 +349,8 @@ describe("the file of a Snyk project", () => {
     ["no reason", { reason: null }],
     ["an empty reason", { reason: " \u200B\n" }],
     ["no type", { type: null }],
+    ["a type that Snyk does not document", { type: "accepted-by-robot" }],
+    ["the name of an object method as its type", { type: "toString" }],
     ["no person", { by: null }],
     ["an empty person", { by: " " }],
     ["no date", { createdAt: null }],
@@ -365,7 +367,7 @@ describe("the file of a Snyk project", () => {
       expect(content).not.toContain("No risk is accepted.")
       expect(content).toContain("## Active ignores with no full decision")
       expect(content).toContain(
-        "In Snyk, 1 more issue has an active ignore in which the reason, the type, the person, or the date is missing. A person must look at it in Snyk before somebody fixes it or accepts it again.",
+        "In Snyk, 1 more issue has an active ignore in which the reason, the type, the person, or the date is missing or not valid. A person must look at it in Snyk before somebody fixes it or accepts it again.",
       )
       expect(content).not.toContain("Do not read these issues as accepted")
     },
