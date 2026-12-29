@@ -14,7 +14,6 @@ import {
 import { applySourcesYamlChange } from "../../domain/workspace-sources/sources-yaml-edit.js"
 import { parseSourcesYaml } from "../../domain/workspace-sources/sources-yaml.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
-import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { parseNotionConfigYamlContent } from "./config-yaml.js"
 import { loadNotionStoredConfig } from "./connection-load.js"
@@ -39,7 +38,6 @@ let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 
 /** Notion now calls the Handbook root "Company handbook". */
 const server = setupServer(
-  ...githubCoverage().handlers,
   http.get("https://api.notion.com/v1/pages/:pageId", ({ params }) =>
     params.pageId === HANDBOOK
       ? HttpResponse.json({
@@ -60,7 +58,7 @@ const server = setupServer(
 describe("Notion source migration hook (Postgres)", () => {
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: "error" })
-    seed = await seedSourcesOrg("wsrc_notion_migrate", { covered: true })
+    seed = await seedSourcesOrg("wsrc_notion_migrate")
   })
   afterAll(async () => {
     server.close()

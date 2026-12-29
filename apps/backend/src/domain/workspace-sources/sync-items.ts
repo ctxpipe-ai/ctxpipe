@@ -9,8 +9,8 @@ import {
 } from "../../models/connection-source-sync.js"
 import { getLogger } from "../../observability/logger.js"
 import {
+  connectorCommitFileUnchanged,
   connectorPathMatchesPreservation,
-  withoutUnchanged,
 } from "../../services/connectors/assets.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
 import type { SourceFetchResult } from "./adapter.js"
@@ -60,12 +60,13 @@ export async function syncSourceItems<I extends SourceItem>(input: {
   provider: ItemSyncConnectionType
   orgId: string
   connectionId: string
-  /** Each item that the sources select. The counts of other items go away. */
+  /** Each item that the sources select. The counts of other items go away in a sync that is not `partial`. */
   items: readonly I[]
   /** The items that this sync does not read. They keep files and counts. */
   skip?: (item: I) => boolean
   sourceSync: SourceSyncState | undefined
   countFailures: boolean
+  partial?: boolean
   existing: ReadonlyArray<{ path: string; sha: string | null }> | undefined
   /** The files of one item, or why the provider does not give the item. */
   read: (item: I) => Promise<SourceItemFiles | { missing: string }>
@@ -75,6 +76,9 @@ export async function syncSourceItems<I extends SourceItem>(input: {
 }): Promise<SourceFetchResult> {
   const { provider, orgId, connectionId, existing = [] } = input
   const existingPaths = existing.map((file) => file.path)
+  const shas = new Map(
+    existing.flatMap(({ path, sha }) => (sha ? [[path, sha] as const] : [])),
+  )
   const failures = { ...input.sourceSync?.failures }
   const files: GitFileChange[] = []
   const deletePaths: string[] = []
@@ -107,7 +111,11 @@ export async function syncSourceItems<I extends SourceItem>(input: {
         continue
       }
       delete failures[item.key]
-      files.push(...withoutUnchanged(read.files, existing))
+      files.push(
+        ...read.files.filter(
+          (file) => !connectorCommitFileUnchanged(file, shas),
+        ),
+      )
       deletePaths.push(
         ...staleSourcePaths(
           existingPaths.filter((path) => path.startsWith(item.root)),
@@ -137,7 +145,9 @@ export async function syncSourceItems<I extends SourceItem>(input: {
     connectionId,
     sourceSync: {
       failures: Object.fromEntries(
-        Object.entries(failures).filter(([key]) => selected.has(key)),
+        Object.entries(failures).filter(
+          ([key]) => input.partial || selected.has(key),
+        ),
       ),
     },
   })

@@ -50,9 +50,9 @@ export type SourceMigrationHook = {
   }): Promise<LegacySourceBinding[]>
   /**
    * Optional. Turn off the legacy sync of a migrated connection, so only the
-   * Workspace sources sync writes its content. It runs when the first write of
-   * a source of the connection is accepted in the Workspace whose repository
-   * is {@link legacyRepositoryUrl}, after the migration PR merges.
+   * Workspace sources sync writes its content. It runs when a source of the
+   * connection first projects as `ok` in the Workspace whose repository is
+   * {@link legacyRepositoryUrl}, after the migration PR merges.
    */
   disableLegacy?(input: { orgId: string; connectionId: string }): Promise<void>
   /** The git URL of the old sync repository of a connection, or null. */

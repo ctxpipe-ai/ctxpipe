@@ -27,6 +27,8 @@ type SourceFetchInput<S> = {
    * scheduled and webhook syncs count toward the bounded tries.
    */
   countFailures: boolean
+  /** True when the sync left out a Workspace: keep the counts of its items. */
+  partial?: boolean
   /**
    * The managed files that the Workspaces of these scopes have now, when the
    * sync reads them. A path has a sha only when each Workspace that owns it

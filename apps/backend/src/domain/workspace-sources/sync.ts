@@ -174,7 +174,7 @@ type ConnectionSourcesSync = {
   fetchedScopes: number
   workspaces: string[]
   /** GitHub did not confirm its access for a Workspace, so the sync left it out. */
-  unconfirmed?: boolean
+  unconfirmed?: true
 }
 
 /**
@@ -218,8 +218,8 @@ export async function syncConnectionSources(input: {
         (adapter.matchesEvent?.({ event: input.event, scope: source.scope }) ??
           true),
     )
-  const { rows, ...left } = await coveredRows(input, listed)
-  if (!rows.length) return { fetchedScopes: 0, workspaces: [], ...left }
+  const { rows, unconfirmed } = await coveredRows(input, listed)
+  if (!rows.length) return { fetchedScopes: 0, workspaces: [], unconfirmed }
 
   // Check every managed path before the provider fetch.
   const byWorkspace = new Map<
@@ -263,6 +263,7 @@ export async function syncConnectionSources(input: {
     env: input.env,
     event: input.event,
     countFailures: !input.manual,
+    partial: unconfirmed,
     existing: existing?.files,
   }
   const fetched = await adapter.fetch(fetchInput)
@@ -372,7 +373,7 @@ export async function syncConnectionSources(input: {
     })
     written.push(workspaceId)
   }
-  return { fetchedScopes: scopes.length, workspaces: written, ...left }
+  return { fetchedScopes: scopes.length, workspaces: written, unconfirmed }
 }
 
 /**
@@ -390,7 +391,7 @@ async function coveredRows(
     Awaited<ReturnType<typeof workspaceCoverage>>
   >()
   const rows: (typeof listed)[number]["source"][] = []
-  let unconfirmed = false
+  let unconfirmed: true | undefined
   for (const { source, ...workspace } of listed) {
     const { workspaceRepositoryUrl: url, githubConnectionId } = workspace
     const { activeUrl } = workspace
@@ -419,9 +420,9 @@ async function coveredRows(
         })
     }
     if (coverage === "covers") rows.push(source)
-    unconfirmed ||= coverage === "unknown"
+    if (coverage === "unknown") unconfirmed = true
   }
-  return { rows, ...(unconfirmed ? { unconfirmed } : {}) }
+  return { rows, unconfirmed }
 }
 
 /**

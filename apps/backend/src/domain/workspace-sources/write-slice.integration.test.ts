@@ -16,9 +16,7 @@ import {
 import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
-import { ensureOrgRepositoryForGitUrl } from "../workspaces/ensure-org-repository.js"
-import { SOURCE_ADAPTERS, type SourceAdapter } from "./adapter.js"
-import { isLegacyBindingHandedOver } from "./legacy-handover.js"
+import { SOURCE_ADAPTERS } from "./adapter.js"
 import { stampSources } from "./stamp-sources.js"
 import { cleanupRemovedSources, syncConnectionSources } from "./sync.js"
 import { readWorkspaceBlobs, writeWorkspaceSlice } from "./write-slice.js"
@@ -712,105 +710,6 @@ it(
           workspaces: [f.workspaceId],
         })
         expect(await connectorMirrorJobs(f)).toHaveLength(1)
-      },
-    )
-  },
-)
-
-it(
-  "keeps the legacy sync until GitHub confirms the Workspace, and its connection on until a source write is accepted",
-  { timeout: 90_000 },
-  async () => {
-    const connectionId = "con_linear_handover"
-    await withNativeHydrationFixture(
-      {
-        github: true,
-        githubWriteView: "writable",
-        writeStatus: "writable",
-        files: [
-          {
-            path: "sources/linear/eng.md",
-            body: `---\nprovider: linear\nconnection: ${connectionId}\nteams: [ENG]\n---\n`,
-          },
-        ],
-      },
-      async (f) => {
-        const repository = await withOrgIdContext(f.org, () =>
-          ensureOrgRepositoryForGitUrl({
-            orgId: f.org.id,
-            gitUrl: f.workspaceUrl,
-            githubConnectionId: f.connectionId,
-          }),
-        )
-        await withOrgDbContext(f.org.id, (db) =>
-          db.insert(connections).values({
-            id: connectionId,
-            orgId: f.org.id,
-            type: "linear",
-            config: {
-              workspaceId: "linear-org-handover",
-              status: "installed",
-              repositoryId: repository?.id,
-              branch: "main",
-              enabled: true,
-              setupPhase: "live",
-            },
-          }),
-        )
-        const env = parseEnv(process.env)
-        const sync = (fetch: SourceAdapter["fetch"]) =>
-          syncConnectionSources({
-            orgId: f.org.id,
-            connectionId,
-            env,
-            adapter: {
-              provider: "linear",
-              managedPaths: () => ["linear/teams/ENG/"],
-              fetch,
-            },
-            write: async (write) => {
-              await writeWorkspaceSlice(write, env)
-            },
-          })
-        const files = async () => [
-          { path: "linear/teams/ENG/total.md", content: "# Total\n" },
-        ]
-        const legacy = async () => {
-          const [row] = await withOrgDbContext(f.org.id, (db) =>
-            db
-              .select()
-              .from(connections)
-              .where(eq(connections.id, connectionId)),
-          )
-          return {
-            stopped: await isLegacyBindingHandedOver("linear", {
-              orgId: f.org.id,
-              connectionId,
-              repositoryGitUrl: f.workspaceUrl,
-            }),
-            enabled: (row?.config as { enabled?: boolean } | undefined)
-              ?.enabled,
-          }
-        }
-
-        f.onWriteProbe(async () => {
-          throw new Error("GitHub does not answer")
-        })
-        await f.publish()
-        await sync(files)
-        expect(await legacy()).toEqual({ stopped: false, enabled: true })
-
-        f.onWriteProbe(async () => undefined)
-        await expect(
-          sync(async () => {
-            throw new Error("Linear is down")
-          }),
-        ).rejects.toThrow("Linear is down")
-        expect(await legacy()).toEqual({ stopped: true, enabled: true })
-
-        await sync(files)
-        expect(await connectorMirrorJobs(f)).toHaveLength(1)
-        expect(await legacy()).toEqual({ stopped: true, enabled: false })
       },
     )
   },

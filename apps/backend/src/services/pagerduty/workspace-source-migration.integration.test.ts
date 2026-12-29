@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
@@ -15,7 +14,6 @@ import { parseSourcesYaml } from "../../domain/workspace-sources/sources-yaml.js
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
 import { getPagerdutyConnectionByConnectionId } from "../../models/pagerduty-connector.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
-import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { parsePagerdutyConfigYamlContent } from "./config-yaml.js"
 import { createPagerdutySourceMigrationHook } from "./workspace-source-migration.js"
@@ -37,8 +35,6 @@ scope:
       name: billing-worker
 `
 
-useMswServer(...githubCoverage().handlers)
-
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 let env: ReturnType<typeof parseEnv>
 
@@ -54,7 +50,7 @@ const account = () => ({
 
 describe("PagerDuty source migration hook (Postgres)", () => {
   beforeAll(async () => {
-    seed = await seedSourcesOrg("wsrc_pagerduty_migrate", { covered: true })
+    seed = await seedSourcesOrg("wsrc_pagerduty_migrate")
     env = parseEnv(process.env)
   })
   afterAll(async () => {

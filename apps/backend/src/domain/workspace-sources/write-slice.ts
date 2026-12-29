@@ -12,7 +12,6 @@ import {
 import { resolveWorkspaceReadRevision } from "../workspaces/resolve-revision.js"
 import { workspaceRootPath } from "../workspaces/root-path.js"
 import { listExistingBlobs } from "./existing-blobs.js"
-import { handOverLegacyBinding } from "./legacy-handover.js"
 import { refusedSliceFile, refuseMirrorPath } from "./mirror-path.js"
 import { diffSlice } from "./slice-diff.js"
 import { readSliceTarget } from "./slice-target.js"
@@ -109,7 +108,6 @@ export async function writeWorkspaceSlice(
       },
     ),
   )
-  if (admitted.started && !write.removed) await handOverLegacyBinding(write)
   return { queued: admitted.started }
 }
 

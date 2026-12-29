@@ -228,7 +228,12 @@ describe("Slack mention capture through Workspace sources (Postgres, msw, git)",
   })
 
   it("writes the thread into each Workspace that lists the channel, one commit each", async () => {
+    github.minted.length = 0
+    github.asked.length = 0
     const result = await capture(ENG)
+    // Two requests to GitHub for each Workspace: a token and the repository.
+    expect(github.minted).toHaveLength(2)
+    expect(github.asked).toHaveLength(2)
     expect(result).toMatchObject({
       kind: "captured",
       capture: { status: "completed", messageCount: 2, threadPath },

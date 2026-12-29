@@ -8,7 +8,6 @@ import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
-import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { pagerdutySyncContent } from "./pagerduty-sync-content.js"
 import { pagerdutySyncEntity } from "./pagerduty-sync-entity.js"
@@ -18,7 +17,7 @@ import { pagerdutySyncEntity } from "./pagerduty-sync-entity.js"
  * legacy PagerDuty workflows must then stop before they read PagerDuty or
  * GitHub: msw rejects each outbound request.
  */
-const server = setupServer(...githubCoverage().handlers)
+const server = setupServer()
 
 describe("PagerDuty legacy workflows after the handover (Postgres)", () => {
   let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
@@ -76,7 +75,7 @@ describe("PagerDuty legacy workflows after the handover (Postgres)", () => {
 
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: "error" })
-    seed = await seedSourcesOrg("pd_legacy_handover", { covered: true })
+    seed = await seedSourcesOrg("pd_legacy_handover")
     backend = await BackendPostgres.connect(process.env.DATABASE_URL ?? "", {
       runMigrations: false,
       namespaceId: `pd_legacy_handover_${seed.suffix}`,

@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { confluenceSpaces } from "../../db/schema/confluenceSpaces.js"
@@ -16,18 +15,15 @@ import { applySourcesYamlChange } from "../../domain/workspace-sources/sources-y
 import { parseSourcesYaml } from "../../domain/workspace-sources/sources-yaml.js"
 import { getConfluenceSyncTargetWithRepoByConnectionId } from "../../models/confluence-sync-target.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
-import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { handleForgeConfluenceContentEvent } from "./forge-confluence-webhook.js"
 import { confluenceSourceMigrationHook } from "./workspace-source-migration.js"
-
-useMswServer(...githubCoverage().handlers)
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 
 describe("Confluence source migration hook (Postgres)", () => {
   beforeAll(async () => {
-    seed = await seedSourcesOrg("wsrc_conf_migrate", { covered: true })
+    seed = await seedSourcesOrg("wsrc_conf_migrate")
   })
   afterAll(async () => {
     await seed.cleanup()

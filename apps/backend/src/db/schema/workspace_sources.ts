@@ -57,6 +57,7 @@ export const workspaceSources = pgTable.withRLS(
      * `models/workspace-source-state.ts`, which types it per provider.
      */
     state: jsonb("state").$type<unknown>().notNull().default({}),
+    /** Empty after a relink, until the first projection of the new repository. */
     revision: text("revision").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
       .notNull()

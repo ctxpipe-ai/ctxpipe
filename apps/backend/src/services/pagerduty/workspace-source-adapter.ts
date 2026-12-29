@@ -170,6 +170,7 @@ export const pagerdutySourceAdapter: SourceAdapter<PagerdutySourceScope> = {
     event,
     existing,
     countFailures,
+    partial,
   }) {
     const serviceIds = [...new Set(scopes.flatMap((scope) => scope.services))]
     const roots = serviceIds.map(pagerdutyServiceIncidentsRoot)
@@ -247,6 +248,7 @@ export const pagerdutySourceAdapter: SourceAdapter<PagerdutySourceScope> = {
       })),
       sourceSync: state.sourceSync,
       countFailures,
+      partial,
       existing,
       read: async ({ serviceId }) => {
         const request = { accessToken, region: connection.region }

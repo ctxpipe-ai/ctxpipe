@@ -265,10 +265,15 @@ describe("Linear source adapter on the sync frame (Postgres, msw)", () => {
       projects: ["project-launch"],
       customerRequests: "exclude",
     })
+    github.minted.length = 0
+    github.asked.length = 0
     const { result, byWorkspace, paths } = await sync()
     expect(result.workspaces.sort()).toEqual(
       [docsWorkspace, engWorkspace, opsWorkspace].sort(),
     )
+    // Two requests to GitHub for each Workspace: a token and the repository.
+    expect(github.minted).toHaveLength(3)
+    expect(github.asked).toHaveLength(3)
     // Two Workspaces sync ENG, but the walk reads it one time.
     expect(teamCalls()).toEqual(["team-eng", "team-ops"])
     // The same team under two spellings of its key: one walk, two roots.
