@@ -373,14 +373,16 @@ sources:
       github.refusal = { status, message }
       expect(await project(seed.remote)).toEqual([notCovered, notCovered])
     }
-    for (const [status, message, read] of [
+    for (const [status, message, read, headers] of [
       [403, "API rate limit exceeded for installation"],
+      [403, "Forbidden", false, { "retry-after": "60" }],
+      [403, "Forbidden", true, { "x-ratelimit-remaining": "0" }],
       [429, "Too many requests"],
       [502, "Bad gateway"],
       // GitHub does not know the new token yet, for a repository with any name.
       [401, "Bad credentials", true],
     ] as const) {
-      github.refusal = { status, message, read }
+      github.refusal = { status, message, read, headers }
       const url = "https://github.com/acme/access_tokens"
       await expect(project({ ...seed.remote, url })).rejects.toThrow(message)
     }

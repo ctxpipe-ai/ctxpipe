@@ -129,11 +129,15 @@ export function isProtectedDefaultBranchGithubError(error: {
 export function isGithubRateLimitError(error: {
   status?: number
   message?: string
+  response?: { headers: Record<string, unknown> }
 }): boolean {
   if (error.status === 429) return true
+  const headers = error.response?.headers
   return (
     error.status === 403 &&
-    (error.message ?? "").toLowerCase().includes("rate limit")
+    ((error.message ?? "").toLowerCase().includes("rate limit") ||
+      headers?.["retry-after"] !== undefined ||
+      String(headers?.["x-ratelimit-remaining"]) === "0")
   )
 }
 
@@ -162,6 +166,7 @@ export function isNoGithubAccessError(error: {
 export function writeStatusFromGithubProbeError(error: {
   status?: number
   message?: string
+  response?: { headers: Record<string, unknown> }
 }): WorkspaceWriteProbe {
   if (isNoGithubAccessError(error)) {
     return {

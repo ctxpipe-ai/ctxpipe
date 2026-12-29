@@ -2,7 +2,6 @@ import type { Env } from "../../config/env.js"
 import {
   lastGoodTarget,
   type SourceTarget,
-  sourceGeneration,
 } from "../../models/workspace-source-state.js"
 import {
   listConnectionSourceRows,
@@ -382,8 +381,7 @@ export async function syncConnectionSources(input: {
  * The rows of the covered Workspaces, each with the generation of its
  * Workspace. It asks GitHub one time for each Workspace. From a relink or a new
  * root folder to the next projection of the sources, the rows come from an
- * earlier generation, and they do not count. For a row that does not have its
- * generation yet, the active revision tells it. A row with neither does not count.
+ * earlier generation, and they do not count.
  */
 async function coveredRows(
   input: { orgId: string; env: Env },
@@ -393,10 +391,8 @@ async function coveredRows(
   const rows: Array<
     (typeof listed)[number]["source"] & { generation: number }
   > = []
-  for (const { source, generation, activeRevision, ...workspace } of listed) {
-    const rowGeneration =
-      sourceGeneration(source.state) ?? activeRevision?.generation
-    if (rowGeneration !== generation) continue
+  for (const { source, generation, sourceGeneration, ...workspace } of listed) {
+    if (sourceGeneration !== generation) continue
     const { workspaceId } = source
     let coverage = answers.get(workspaceId)
     if (!coverage) {

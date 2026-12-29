@@ -13,13 +13,22 @@ export function githubCoverage() {
   stubGithubApp()
   const github = {
     foreign: new Set<string>(),
-    refusal: null as { status: number; message: string; read?: true } | null,
+    refusal: null as {
+      status: number
+      message: string
+      read?: boolean
+      headers?: Record<string, string>
+    } | null,
     minted: 0,
     asked: [] as string[],
     handlers: [] as RequestHandler[],
   }
-  const refuse = ({ status, message }: { status: number; message: string }) =>
-    HttpResponse.json({ message }, { status })
+  const refuse = ({
+    status,
+    message,
+    headers,
+  }: NonNullable<typeof github.refusal>) =>
+    HttpResponse.json({ message }, { status, headers })
   github.handlers = [
     http.post(
       "https://api.github.com/app/installations/:id/access_tokens",

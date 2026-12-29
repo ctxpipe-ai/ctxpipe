@@ -1,5 +1,5 @@
-import { eq } from "drizzle-orm"
-import { afterAll, beforeAll, expect, it } from "vitest"
+import { eq, sql } from "drizzle-orm"
+import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
 import { withUserIdContext } from "../auth/context.js"
 import { withOrgIdContext } from "../auth/withAuth.js"
@@ -116,4 +116,48 @@ it("refuses an unsafe root folder", async () => {
       }),
     ),
   ).rejects.toThrow()
+})
+
+it("gives two relinks that read the same row two generations", async () => {
+  const created = await inOrg(() =>
+    createWorkspace({
+      gitUrl: `https://github.com/example-org/raced-${org.id}`,
+      write,
+    }),
+  )
+  const lock = Promise.withResolvers<null>()
+  // Both updates read the row, and then wait for this lock.
+  const holder = withOrgDbContext(org.id, (db) =>
+    db.transaction(async (tx) => {
+      await tx
+        .select()
+        .from(workspaces)
+        .where(eq(workspaces.id, created.id))
+        .for("update")
+      lock.resolve(null)
+      await vi.waitFor(
+        async () => {
+          const waiting = await tx.execute(sql`
+            with recursive waiting as (
+              select pid from pg_locks
+              where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+              union
+              select l.pid from pg_locks l
+              join waiting w on w.pid = any(pg_blocking_pids(l.pid))
+              where not l.granted
+            ) select pid from waiting`)
+          expect(waiting.rows).toHaveLength(2)
+        },
+        { timeout: 10_000 },
+      )
+    }),
+  )
+  await Promise.race([lock.promise, holder])
+  const moved = ["docs/one", "docs/two"].map((rootPath) =>
+    inOrg(() => updateWorkspace(created.slug, { rootPath })),
+  )
+  await holder
+  expect(
+    (await Promise.all(moved)).map((row) => row?.desiredGeneration).sort(),
+  ).toEqual([created.desiredGeneration + 1, created.desiredGeneration + 2])
 })

@@ -657,9 +657,7 @@ export async function createWorkspace(input: {
                 .update(workspaces)
                 .set({
                   ...write,
-                  ...(connectionChanged
-                    ? nextRelinkFields(row.desiredGeneration, write)
-                    : {}),
+                  ...(connectionChanged ? nextRelinkFields(write) : {}),
                   ...(input.githubConnectionId !== undefined
                     ? { githubConnectionId: input.githubConnectionId }
                     : {}),
@@ -837,7 +835,6 @@ export async function updateWorkspace(
         Object.assign(
           patch,
           nextRelinkFields(
-            existing.desiredGeneration,
             input.write ??
               writeStatusFromClassification({
                 workspaceRepositoryUrl: nextUrl,
@@ -860,7 +857,6 @@ export async function updateWorkspace(
         Object.assign(
           patch,
           nextRelinkFields(
-            existing.desiredGeneration,
             input.write ??
               writeStatusFromClassification({
                 workspaceRepositoryUrl:
@@ -881,10 +877,7 @@ export async function updateWorkspace(
       if (rootPath !== workspaceRootPath(existing)) {
         patch.rootPath = rootPath
         if (patch.desiredGeneration === undefined)
-          Object.assign(
-            patch,
-            nextRelinkFields(existing.desiredGeneration, input.write),
-          )
+          Object.assign(patch, nextRelinkFields(input.write))
       }
     }
 
@@ -1613,11 +1606,10 @@ export async function detachWorkspaceConnection(
     await getOrgDb()
       .update(workspaces)
       .set({
-        ...nextRelinkFields(0, {
+        ...nextRelinkFields({
           writeStatus: WORKSPACE_WRITE_STATUSES.read_only,
           readOnlyReason: WRITE_STATUS_REASONS.githubNotConnected,
         }),
-        desiredGeneration: sql`${workspaces.desiredGeneration} + 1`,
         githubConnectionId: null,
         hydrateStatus: "failed",
         hydrateError:
@@ -1654,7 +1646,6 @@ export async function bindUnboundWorkspace(input: {
       .update(workspaces)
       .set({
         ...nextRelinkFields(
-          input.workspace.desiredGeneration,
           writeStatusFromClassification({
             workspaceRepositoryUrl: input.workspace.workspaceRepositoryUrl,
             githubConnectionId: input.githubConnectionId,

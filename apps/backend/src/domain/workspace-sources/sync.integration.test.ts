@@ -239,13 +239,15 @@ describe("Workspace source sync frame (Postgres)", () => {
       return sync()
     }
 
-    // A row from before the generation was in its state.
-    await replaceWorkspaceSourceRows({
-      orgId: seed.orgId,
-      workspaceId,
-      revision: sha,
-      rows: [source("sources/confluence/eng.md", forge, ["ENG"])],
-    })
+    /** A row from before the generation was in its state. */
+    const projectWithoutGeneration = () =>
+      replaceWorkspaceSourceRows({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: sha,
+        rows: [source("sources/confluence/eng.md", forge, ["ENG"])],
+      })
+    await projectWithoutGeneration()
     await change({ activeRevision: null })
     expect(await sync()).toEqual(skipped)
     await hydrate(1)
@@ -287,6 +289,12 @@ describe("Workspace source sync frame (Postgres)", () => {
     await sync(async () => {
       await hydrate(4)
       await project(4)
+      return lost()
+    })
+    expect(await statuses()).toEqual(["ok"])
+    await sync(async () => {
+      await hydrate(5)
+      await projectWithoutGeneration()
       return lost()
     })
     expect(await statuses()).toEqual(["ok"])

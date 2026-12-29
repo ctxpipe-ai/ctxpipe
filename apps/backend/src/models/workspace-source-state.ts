@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { and, eq, inArray, type SQL, sql } from "drizzle-orm"
+import { and, eq, inArray, notInArray, type SQL, sql } from "drizzle-orm"
 import type { AnyPgColumn } from "drizzle-orm/pg-core"
 import { z } from "zod"
 
 import type { Db } from "../db/client.js"
 import { workspaceSources } from "../db/schema/workspace_sources.js"
+import { workspaces } from "../db/schema/workspaces.js"
 import { linkingOrder } from "../domain/workspace-sources/github-sources.js"
 import { sourcesHaveNoRepository } from "../domain/workspace-sources/projection-plan.js"
 import type { SourceFileBlob } from "../domain/workspace-sources/projection-plan.js"
@@ -153,14 +154,16 @@ function providerState(state: unknown): unknown {
   return rest
 }
 
-/** Null: a projection before CTX-2441 wrote the row. */
-export function sourceGeneration(state: unknown): number | null {
-  return isRecord(state) && typeof state.generation === "number"
-    ? state.generation
-    : null
-}
+/**
+ * The generation of the Workspace that a connector row came from. A row from
+ * before CTX-2441 has none, and the active revision of its Workspace tells it.
+ */
+export const sourceGenerationSql = sql<number | null>`coalesce(
+  (${workspaceSources.state}->>'generation')::int,
+  (select (${workspaces.activeRevision}->>'generation')::int from ${workspaces} where ${workspaces.id} = ${workspaceSources.workspaceId})
+)`
 
-/** Write `generation` in the rows of a Workspace that have none. */
+/** Write `generation` in the connector rows of a Workspace that have none. */
 export async function stampSourceGeneration(
   tx: Tx,
   input: { workspaceId: string; generation: number },
@@ -173,14 +176,10 @@ export async function stampSourceGeneration(
     .where(
       and(
         eq(workspaceSources.workspaceId, input.workspaceId),
+        notInArray(workspaceSources.provider, [...LINKING_PROVIDERS]),
         sql`${workspaceSources.state}->'generation' is null`,
       ),
     )
-}
-
-/** A condition: the row is of `generation`, or it has none. */
-export function ofSourceGeneration(generation: number): SQL {
-  return sql`coalesce((${workspaceSources.state}->>'generation')::int, ${generation}) = ${generation}`
 }
 
 /** The `lastGoodTarget` key of a stored state as stored, or null. */

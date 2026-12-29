@@ -28,7 +28,7 @@ import {
   holdsTarget,
   isRepositoryRename,
   lastGoodTarget,
-  ofSourceGeneration,
+  sourceGenerationSql,
   listLinkedRepositoryPins,
   planSourceStates,
   sameSourceState,
@@ -509,7 +509,7 @@ export async function listConnectionSourceRows(input: {
         workspaceRepositoryUrl: workspaces.workspaceRepositoryUrl,
         githubConnectionId: workspaces.githubConnectionId,
         generation: workspaces.desiredGeneration,
-        activeRevision: workspaces.activeRevision,
+        sourceGeneration: sourceGenerationSql,
       })
       .from(workspaceSources)
       .innerJoin(workspaces, eq(workspaces.id, workspaceSources.workspaceId))
@@ -607,7 +607,7 @@ export async function setWorkspaceSourceStatus(input: {
       .where(
         and(
           eq(workspaceSources.id, input.id),
-          ofSourceGeneration(input.generation),
+          eq(sourceGenerationSql, input.generation),
         ),
       ),
   )

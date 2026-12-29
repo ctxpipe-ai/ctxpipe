@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { and, eq } from "drizzle-orm"
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core"
 import { beforeAll, expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
@@ -691,14 +692,14 @@ it(
           db.select().from(workspaces).where(eq(workspaces.id, f.workspaceId)),
         )
         if (!linked) throw new Error("The Workspace is missing")
-        const change = (values: Partial<typeof linked>) =>
+        const change = (values: PgUpdateSetSource<typeof workspaces>) =>
           withOrgDbContext(f.org.id, (db) =>
             db
               .update(workspaces)
               .set(values)
               .where(eq(workspaces.id, f.workspaceId)),
           )
-        const next = nextRelinkFields(linked.desiredGeneration)
+        const next = nextRelinkFields()
         // The same repository again: only the generation shows the relink.
         for (const values of [next, { ...next, rootPath: "docs" }]) {
           await expect(sync(() => change(values))).rejects.toThrow(
