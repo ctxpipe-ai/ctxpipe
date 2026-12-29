@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { and, eq, type SQL, sql } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core"
 import { http, HttpResponse } from "msw"
 import { beforeAll, expect, it } from "vitest"
@@ -802,20 +802,24 @@ it(
               where starts_with(idempotency_key, ${`source-generation:${f.workspaceId}:`})`,
           )
         const skipped = { fetchedScopes: 0, workspaces: [] }
-        const setRun = (values: SQL) =>
-          getSystemDb().execute(
-            sql`update openworkflow.workflow_runs set ${values}
-              where starts_with(idempotency_key, ${`source-generation:${f.workspaceId}:`})`,
-          )
-        expect(await sync()).toEqual(skipped)
-        // One hour later, the first hydrate is still open.
-        await setRun(sql`idempotency_key = idempotency_key || '-earlier'`)
-        expect(await sync()).toEqual(skipped)
-        expect((await queued()).rows).toHaveLength(1)
-        // A hydrate that failed gets one more try.
-        await setRun(sql`status = 'failed'`)
-        expect(await sync()).toEqual(skipped)
-        expect((await queued()).rows).toHaveLength(2)
+        // One open hydrate, also for two syncs at the same moment. Each one that
+        // ended without a projection gives one more.
+        const ended = ["failed", "canceled"]
+        for (let runs = 1; runs <= 3; runs++) {
+          expect(await Promise.all([sync(), sync()])).toEqual([
+            skipped,
+            skipped,
+          ])
+          expect(await sync()).toEqual(skipped)
+          expect((await queued()).rows).toHaveLength(runs)
+          const status = ended[runs - 1]
+          if (status)
+            await getSystemDb().execute(
+              sql`update openworkflow.workflow_runs set status = ${status}
+                where starts_with(idempotency_key, ${`source-generation:${f.workspaceId}:`})
+                  and status = 'pending'`,
+            )
+        }
         const [hydrate] = (await queued()).rows
         if (!hydrate) throw new Error("Expected a queued hydrate")
         const handle = await f.runner.runWorkflow(

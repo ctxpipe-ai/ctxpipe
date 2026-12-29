@@ -428,8 +428,8 @@ async function coveredRows(
 
 /**
  * Project covered Workspaces again, because their rows do not have their
- * generation. A Workspace has one such run at a time. The hour in the key gives
- * a projection that failed one more try each hour.
+ * generation. The key counts the runs that failed. So all syncs share one run,
+ * also at the same moment, and a run that failed gets one more try.
  */
 async function queueProjections(orgId: string, toProject: Map<string, number>) {
   const org = await getSystemDb().query.organizations.findFirst({
@@ -439,7 +439,6 @@ async function queueProjections(orgId: string, toProject: Map<string, number>) {
   // The hydrate imports the adapters, and they import this file.
   const { enqueueWorkspaceHydrate } =
     await import("../../openworkflow/enqueue-workspace-hydrate.js")
-  const hour = new Date().toISOString().slice(0, 13)
   // Nothing is written yet, so a failure here makes the step run again.
   const rethrow = {
     error: (error: Error) => {
@@ -449,18 +448,16 @@ async function queueProjections(orgId: string, toProject: Map<string, number>) {
   await withOrgIdContext(org, async () => {
     for (const [workspaceId, generation] of toProject) {
       const key = `source-generation:${workspaceId}:${generation}:`
-      const open = await getSystemDb().execute(sql`
+      const failed = await getSystemDb().execute(sql`
         select 1 from openworkflow.workflow_runs
         where namespace_id = ${openWorkflowNamespaceId()}
           and workflow_name = 'workspace-hydrate'
-          and status in ('pending', 'running', 'sleeping')
+          and status in ('failed', 'canceled')
           and starts_with(idempotency_key, ${key})
-        limit 1
       `)
-      if (open.rows.length) continue
       await enqueueWorkspaceHydrate({ orgId, workspaceId }, rethrow, {
         reproject: true,
-        idempotencyKey: ({ sha }) => `${key}${sha}:${hour}`,
+        idempotencyKey: ({ sha }) => `${key}${sha}:${failed.rows.length}`,
       })
     }
   })
