@@ -6,23 +6,16 @@ import { pathToFileURL } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
-import { INGEST_SKILLS_DIR, readIngestSkillBundle } from "./skill-bundle.js"
-
-type Result = { value?: unknown; error?: string }
-const { readYamlDocuments, YAML_ERRORS } = (await import(
-  pathToFileURL(join(INGEST_SKILLS_DIR, "bin/yaml-lib.mjs")).href
-)) as {
-  readYamlDocuments: (
-    text: string,
-    options: { maxBytes: number; maxAliases?: number },
-  ) => Result[]
-  YAML_ERRORS: Record<string, string>
-}
+import {
+  readYamlDocuments,
+  YAML_ERRORS,
+} from "../../../ingest-skills/bin/yaml-lib.mjs"
+import { readIngestSkillBundle } from "./skill-bundle.js"
 
 const MIB = 1024 * 1024
 const read = (text: string, maxAliases?: number) =>
   readYamlDocuments(text, { maxBytes: MIB, maxAliases })
-const error = (name: string) => [{ error: YAML_ERRORS[name] }]
+const error = (name: keyof typeof YAML_ERRORS) => [{ error: YAML_ERRORS[name] }]
 
 describe("readYamlDocuments", () => {
   it("reads block and flow collections, scalars, and more than one document", () => {
@@ -76,7 +69,7 @@ describe("readYamlDocuments", () => {
     ["tag", "!t a: 1"],
     ["alias", "a: &x 1\nb: *x"],
     ["depth", `${"[".repeat(65)}${"]".repeat(65)}`],
-  ])("refuses a document: %s", (name, text) => {
+  ] as const)("refuses a document: %s", (name, text) => {
     expect(read(text)).toEqual(error(name))
   })
 
