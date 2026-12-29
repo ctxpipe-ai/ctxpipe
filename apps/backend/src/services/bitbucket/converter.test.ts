@@ -115,6 +115,7 @@ it.each([
   "[Sam](mailto:sam@example.com)",
   "jos\u00e9@example.com",
   "legit@example.com:notes",
+  "sam_git@example.com:notes",
 ])("writes no email address from %s", (text) => {
   const content = described(`Ask ${text} first`)
   expect(content).toContain("[email address]")
