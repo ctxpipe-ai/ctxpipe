@@ -8,7 +8,7 @@ export const bitbucketStoryStatus = (
   status: "installed",
   repository: "acme/web",
   webhookUrl:
-    "https://app.example.com/api/v1/webhook/bitbucket/con_story_bitbucket",
+    "https://app.example.com/api/v1/webhook/bitbucket/con_7hq2mz9tk4wd",
   webhookConfigured: false,
   ...overrides,
 })

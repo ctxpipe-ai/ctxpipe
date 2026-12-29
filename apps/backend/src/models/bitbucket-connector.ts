@@ -85,6 +85,8 @@ export async function saveBitbucketConnection(input: {
   accessToken: string
   /** The repository of the setup check: `<workspace>/<name>`. */
   repository: string
+  /** The API requests that the check of a new connection used. */
+  requests: number
 }): Promise<string | undefined> {
   const token = {
     repository: input.repository.toLowerCase(),
@@ -110,7 +112,9 @@ export async function saveBitbucketConnection(input: {
             type: CONNECTION_TYPE_BITBUCKET,
             config: {
               ...token,
-              requests: [],
+              requests: [
+                { at: new Date().toISOString(), count: input.requests },
+              ],
               reads: {},
             } satisfies BitbucketConnectionConfigStored,
           })
@@ -197,7 +201,7 @@ const MINUTE_MS = 60 * 1000
  * Take one API request of the connection, just before you send it. False when
  * the hour has none left. The row lock makes all reads of the connection share
  * the one limit: each source, each Workspace, the webhook reads, the access
- * checks and the list of the setup.
+ * checks, and the token check and the list of the setup.
  */
 export async function takeBitbucketRequest(input: {
   orgId: string

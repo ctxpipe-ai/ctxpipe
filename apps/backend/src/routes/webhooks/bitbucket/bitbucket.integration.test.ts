@@ -40,6 +40,7 @@ const connect = (orgId: string) =>
     env: parseEnv(process.env),
     accessToken: "token-1",
     repository: "acme/web",
+    requests: 0,
   })
 
 async function addRepository(orgId: string, gitUrl: string) {

@@ -85,6 +85,9 @@ async function probe(
   return response
 }
 
+/** Take one API request of the connection. False when the hour has none left. */
+type TakeRequest = () => Promise<boolean>
+
 const branchesPath = (repository: string) =>
   `/repositories/${repository}/refs/branches`
 
@@ -97,6 +100,7 @@ const branchesPath = (repository: string) =>
 export async function verifyBitbucketToken(
   accessToken: string,
   repository: string,
+  take: TakeRequest,
 ): Promise<string | null> {
   const search = [
     ["pagelen", "1"],
@@ -105,7 +109,9 @@ export async function verifyBitbucketToken(
   let code: Response
   let pullRequests: Response
   try {
+    if (!(await take())) throw new BitbucketRateLimitError()
     code = await probe(accessToken, branchesPath(repository), search)
+    if (!(await take())) throw new BitbucketRateLimitError()
     pullRequests = await probe(
       accessToken,
       `/repositories/${repository}/pullrequests`,
@@ -115,7 +121,7 @@ export async function verifyBitbucketToken(
     if (error instanceof BitbucketUnauthorizedError)
       return "Bitbucket does not accept this access token. Check that you copied all of it, and that it is not expired or revoked."
     if (error instanceof BitbucketRateLimitError)
-      return "This access token has no request left in this hour. Try again later."
+      return "Bitbucket has no request left for ctxpipe in this hour. Try again later."
     throw error
   }
   // The docs of Bitbucket do not describe this header. Without it, ctxpipe
@@ -147,9 +153,6 @@ export async function verifyBitbucketToken(
     )
   return null
 }
-
-/** Take one API request of the connection. False when the hour has none left. */
-type TakeRequest = () => Promise<boolean>
 
 /**
  * True when the token can clone `repository`. Git over HTTPS has its own limit

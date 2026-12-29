@@ -253,7 +253,8 @@ function WebhookStep(props: {
           <li>
             <strong className="font-medium text-foreground">Secret</strong>:
             paste the secret of your first webhook. If you do not have it, make
-            a new one, and put it in each webhook.
+            a new one. ctxpipe then refuses the old one, so put the new one in
+            each webhook that you have.
           </li>
         )}
         <li>
@@ -273,30 +274,41 @@ function WebhookStep(props: {
       ) : null}
       <div className="flex flex-wrap gap-3">
         {secret ? (
-          <Button
-            variant="primary"
-            className="rounded-md"
-            isPending={save.isPending}
-            onPress={() => save.mutate(secret)}
-          >
-            Save webhook secret
-          </Button>
+          <>
+            <Button
+              variant="primary"
+              className="rounded-md"
+              isPending={save.isPending}
+              onPress={() => save.mutate(secret)}
+            >
+              Save webhook secret
+            </Button>
+            <Button
+              variant="secondary"
+              className="rounded-md"
+              onPress={props.onSkip}
+            >
+              Skip
+            </Button>
+          </>
         ) : (
-          <Button
-            variant="secondary"
-            className="rounded-md"
-            onPress={() => setSecret(newSecret())}
-          >
-            Make a new secret
-          </Button>
+          <>
+            <Button
+              variant="primary"
+              className="rounded-md"
+              onPress={props.onSkip}
+            >
+              Continue to repositories
+            </Button>
+            <Button
+              variant="secondary"
+              className="rounded-md"
+              onPress={() => setSecret(newSecret())}
+            >
+              Make a new secret
+            </Button>
+          </>
         )}
-        <Button
-          variant="secondary"
-          className="rounded-md"
-          onPress={props.onSkip}
-        >
-          {secret ? "Skip" : "Done"}
-        </Button>
         <Button
           variant="secondary"
           className="rounded-md"

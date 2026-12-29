@@ -155,8 +155,10 @@ async function readComments(
 ): Promise<{ comments: BitbucketComment[]; moreComments: boolean }> {
   const comments: BitbucketComment[] = []
   let next = true
-  // At most 2,000 comments, as in the GitHub mirror.
-  for (let page = 1; next && page <= 20; page += 1) {
+  // At most 2,000 comments, as in the GitHub mirror. Deleted and pending ones
+  // do not count.
+  const limit = 2000
+  for (let page = 1; next && comments.length < limit; page += 1) {
     const read = await readBitbucketJson(
       await get(`/repositories/${repository}/pullrequests/${id}/comments`, [
         ["pagelen", "100"],
@@ -202,7 +204,10 @@ async function readComments(
         })
     next = read.next !== undefined
   }
-  return { comments: comments.reverse(), moreComments: next }
+  return {
+    comments: comments.slice(0, limit).reverse(),
+    moreComments: next || comments.length > limit,
+  }
 }
 
 /** The read of one repository, and its position. */

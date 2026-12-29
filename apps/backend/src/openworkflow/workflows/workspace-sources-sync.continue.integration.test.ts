@@ -29,6 +29,7 @@ it(
         env: parseEnv(process.env),
         accessToken: "token-1",
         repository: "acme/web",
+        requests: 0,
       })
       if (!connectionId) throw new Error("No connection")
       await withOrgDbContext(orgId, (db) =>

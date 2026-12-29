@@ -162,13 +162,18 @@ export const AddWebhook = meta.story({
     msw.use(bitbucketStatusHandler(() => bitbucketStoryStatus()))
     // The screenshot needs the same secret each time.
     const random = spyOn(crypto, "getRandomValues").mockImplementation(
-      (bytes) => bytes,
+      (bytes) => {
+        const view = bytes as Uint8Array
+        for (let index = 0; index < view.length; index += 1)
+          view[index] = (index * 89 + 47) % 256
+        return bytes
+      },
     )
     return () => random.mockRestore()
   },
   play: async ({ canvasElement }) => {
     const body = await stepHeading(canvasElement, "Add the Bitbucket webhook")
-    await expect(body.getByText("0".repeat(64))).toBeVisible()
+    await expect(body.getByText(/^2f88e1[0-9a-f]{58}$/)).toBeVisible()
     await expect(
       body.getByRole("button", { name: "Save webhook secret" }),
     ).toBeEnabled()
@@ -201,7 +206,13 @@ export const AddAnotherWebhook = meta.story({
       body.queryByRole("button", { name: "Save webhook secret" }),
     ).toBeNull()
     await expect(
+      body.getByText(/ctxpipe then refuses the old one/),
+    ).toBeVisible()
+    await expect(
       body.getByRole("button", { name: "Make a new secret" }),
+    ).toBeVisible()
+    await expect(
+      body.getByRole("button", { name: "Continue to repositories" }),
     ).toBeVisible()
   },
 })

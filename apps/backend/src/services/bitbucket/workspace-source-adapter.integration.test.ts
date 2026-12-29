@@ -293,6 +293,39 @@ describe("the first import", () => {
     expect(file).not.toContain("Taken back")
   })
 
+  it("reads the newest 2,000 published comments, and counts no deleted one", async () => {
+    const texts = (count: number, body: string, options = {}) =>
+      Array.from({ length: count }, () => ({ body, ...options }))
+    fake.repositories.set("acme/api", [
+      {
+        id: 1,
+        updatedAt: daysAgo(3),
+        comments: [
+          { body: "The first thought" },
+          ...texts(2100, "Taken back", { deleted: true }),
+        ],
+      },
+      {
+        id: 2,
+        updatedAt: daysAgo(4),
+        comments: [
+          { body: "Too old" },
+          { body: "The oldest one to keep" },
+          ...texts(1999, "Looks good"),
+          ...texts(50, "Taken back", { deleted: true }),
+        ],
+      },
+    ])
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-many", ["acme/api"])
+    const trees = new Trees()
+    await trees.sync(connectionId)
+    const tree = trees.tree(workspaceId)
+    expect(tree.get(`${API}1.md`)).toContain("The first thought")
+    expect(tree.get(`${API}2.md`)).toContain("The oldest one to keep")
+    expect(tree.get(`${API}2.md`)).not.toContain("Too old")
+  })
+
   it("reads an empty repository as complete", async () => {
     const connectionId = await addConnection()
     await addSource(connectionId, "bb-empty", ["acme/api"])
@@ -395,6 +428,31 @@ describe("the request limit", () => {
     expect(commentReads()).toHaveLength(100)
     expect(tree.size).toBe(120)
     expect(await status(connectionId, ["acme/web", "acme/api"])).toBeNull()
+  })
+
+  it("reads each one time when many changed at the same time and the import stops between them", async () => {
+    const updatedAt = daysAgo(10)
+    fake.repositories.set(
+      "acme/api",
+      pullRequests(120, { commented: true }).map((item) => ({
+        ...item,
+        updatedAt,
+      })),
+    )
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-equal", ["acme/api"])
+    const trees = new Trees()
+    const reads: string[] = []
+    // Each part has 30 requests, and the last part has less to read.
+    for (let part = 0; part < 5; part += 1) {
+      fake.left = 30
+      await trees.sync(connectionId)
+      reads.push(...commentReads().slice(0, 30))
+      if (fake.left > 0) break
+    }
+    expect(trees.tree(workspaceId).size).toBe(120)
+    expect(await status(connectionId, ["acme/api"])).toBeNull()
+    expect(new Set(reads).size).toBe(120)
   })
 
   it("stops when Bitbucket says that the limit is near", async () => {

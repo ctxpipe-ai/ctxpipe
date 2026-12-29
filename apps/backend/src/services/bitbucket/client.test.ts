@@ -34,27 +34,29 @@ beforeEach(() => {
 })
 
 describe("verifyBitbucketToken", () => {
+  const take = async () => true
+
   it("accepts a token that reads the code and the pull requests, with two requests and no list", async () => {
-    expect(await verifyBitbucketToken("good", "acme/web")).toBeNull()
+    expect(await verifyBitbucketToken("good", "acme/web", take)).toBeNull()
     expect(fake.requests).toEqual(["branches acme/web", "list acme/web 1"])
   })
 
   it("refuses a wrong token, a repository out of reach, and a used-up hour", async () => {
-    expect(await verifyBitbucketToken("wrong", "acme/web")).toContain(
+    expect(await verifyBitbucketToken("wrong", "acme/web", take)).toContain(
       "does not accept this access token",
     )
-    expect(await verifyBitbucketToken("good", "globex/web")).toContain(
+    expect(await verifyBitbucketToken("good", "globex/web", take)).toContain(
       "cannot read globex/web",
     )
     fake.left = 0
-    expect(await verifyBitbucketToken("good", "acme/web")).toContain(
-      "no request left in this hour",
+    expect(await verifyBitbucketToken("good", "acme/web", take)).toContain(
+      "no request left for ctxpipe in this hour",
     )
   })
 
   it("names the missing scope", async () => {
     fake.withoutPullRequests.add("good")
-    expect(await verifyBitbucketToken("good", "acme/web")).toContain(
+    expect(await verifyBitbucketToken("good", "acme/web", take)).toContain(
       "scope to read pull requests",
     )
   })
@@ -73,7 +75,7 @@ describe("verifyBitbucketToken", () => {
     "refuses the scopes %s when Bitbucket shows them",
     async (scopes, extra) => {
       fake.scopes = scopes
-      expect(await verifyBitbucketToken("good", "acme/web")).toContain(
+      expect(await verifyBitbucketToken("good", "acme/web", take)).toContain(
         `Remove these scopes from the token: ${extra}.`,
       )
     },
@@ -84,7 +86,7 @@ describe("verifyBitbucketToken", () => {
     "read:repository:bitbucket, read:pullrequest:bitbucket",
   ])("accepts the scopes %s", async (scopes) => {
     fake.scopes = scopes
-    expect(await verifyBitbucketToken("good", "acme/web")).toBeNull()
+    expect(await verifyBitbucketToken("good", "acme/web", take)).toBeNull()
   })
 })
 

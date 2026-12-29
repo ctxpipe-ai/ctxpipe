@@ -224,6 +224,43 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
     })
   })
 
+  it("counts the requests of the token check, and sends none when the hour is used up", async () => {
+    const connectionId = await connect()
+    const requests = async () => {
+      const row = (await rows()).find(({ id }) => id === connectionId)
+      const counts = (row?.config.requests ?? []) as { count: number }[]
+      return counts.reduce((sum, { count }) => sum + count, 0)
+    }
+    const reconnect = () =>
+      post("/bitbucket", {
+        accessToken: GOOD_TOKEN,
+        repository: "acme/web",
+        connectionId,
+      })
+    expect(await requests()).toBe(2)
+    expect((await reconnect()).status).toBe(200)
+    expect(await requests()).toBe(4)
+
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(connections)
+        .set({
+          config: sql`${connections.config} || ${JSON.stringify({
+            requests: [{ at: new Date().toISOString(), count: 599 }],
+          })}::jsonb`,
+        })
+        .where(eq(connections.id, connectionId)),
+    )
+    fake.requests.length = 0
+    for (const sent of [["branches acme/web"], []]) {
+      const res = await reconnect()
+      expect(res.status).toBe(400)
+      expect(await res.text()).toContain("no request left")
+      expect(fake.requests.splice(0)).toEqual(sent)
+    }
+    expect(await requests()).toBe(600)
+  })
+
   it("reads a failed repository and an unreadable source again after a reconnect", async () => {
     const connectionId = await connect()
     const failed = generateObjectId("repo")

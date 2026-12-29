@@ -43,6 +43,7 @@ const connect = (org: Org, accessToken: string) =>
     env: parseEnv(process.env),
     accessToken,
     repository: "shared/lib",
+    requests: 0,
   })
 
 async function selectRepositories(org: Org, names: string[]) {
@@ -172,6 +173,7 @@ it("does not read the connection of one organization for another one", async () 
       connectionId: id,
       accessToken: "token-alpha",
       repository: "shared/lib",
+      requests: 0,
     }),
   ).toBeUndefined()
 })

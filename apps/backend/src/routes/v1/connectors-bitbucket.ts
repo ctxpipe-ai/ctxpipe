@@ -195,7 +195,22 @@ export const bitbucketConnectorRoutes = new OpenAPIHono<AppEnv>({
     const orgId = c.get("orgId")
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
     const { accessToken, repository, connectionId } = c.req.valid("json")
-    const fault = await verifyBitbucketToken(accessToken, repository)
+    if (
+      connectionId &&
+      !(await getBitbucketConnectionConfig(orgId, connectionId))
+    )
+      return c.json({ error: UNKNOWN_CONNECTION }, 404)
+    // A new connection has no count yet: it starts with these requests.
+    let checks = 0
+    const fault = await verifyBitbucketToken(
+      accessToken,
+      repository,
+      async () => {
+        if (connectionId) return takeBitbucketRequest({ orgId, connectionId })
+        checks += 1
+        return true
+      },
+    )
     if (fault) return c.json({ error: fault }, 400)
     const savedId = await saveBitbucketConnection({
       orgId,
@@ -203,6 +218,7 @@ export const bitbucketConnectorRoutes = new OpenAPIHono<AppEnv>({
       connectionId,
       accessToken,
       repository,
+      requests: checks,
     })
     if (!savedId) return c.json({ error: UNKNOWN_CONNECTION }, 404)
     // The connection is saved: a failed start must not fail the request. The
