@@ -39,8 +39,8 @@ The webhook step of the setup shows the full URL. ctxpipe verifies the
 is older than five minutes, and a webhook that sends only the plain
 `X-Gitlab-Token`.
 
-All traffic stays on your deployment. GitLab sends the webhook to your
-`AUTH_BASE_URL`, and your services call `gitlab.com`.
+GitLab sends the webhook directly to your `AUTH_BASE_URL`, and your services call
+`gitlab.com` directly. No traffic goes through the hosted ctxpipe service.
 
 ## Verify the connector
 

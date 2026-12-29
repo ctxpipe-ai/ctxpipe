@@ -7,7 +7,7 @@ description: Use the Bitbucket connector on a self-hosted ctxpipe. It needs no e
 
 A self-hosted ctxpipe uses the same Bitbucket connector flow as hosted ctxpipe. An
 organization owner or admin pastes a Bitbucket access token in the setup. The token
-and the secrets of the webhooks belong to one connection. ctxpipe encrypts them
+and the secret of the webhooks belong to one connection. ctxpipe encrypts them
 with the connection secret key of the deployment.
 
 There is no `BITBUCKET_*` environment variable. You do not need to change Compose or
@@ -36,7 +36,7 @@ Each connection has its own webhook URL:
 
 The webhook step of the setup shows the full URL. ctxpipe verifies the
 `X-Hub-Signature` header: an HMAC-SHA256 of the raw request body with the secret of
-the webhook. It refuses a webhook that has no secret.
+the connection. It refuses a webhook that has no secret.
 
 All traffic stays on your deployment. Bitbucket sends the webhook to your
 `AUTH_BASE_URL`, and your services call Bitbucket.
@@ -60,9 +60,7 @@ All traffic stays on your deployment. Bitbucket sends the webhook to your
 
 ## Troubleshooting
 
-- A `401` answer to the webhook means that the secret in the setup is not the
-  secret of this webhook.
-- A `403` answer means that the secret is saved for another repository or
-  workspace. Save it again with the name of this one.
+- A `401` answer to the webhook means that the secret of this webhook is not the
+  one of the connection.
 - A `503` answer means that ctxpipe could not queue the work. Bitbucket sends the
   event again. If it fails each time, read the backend logs.

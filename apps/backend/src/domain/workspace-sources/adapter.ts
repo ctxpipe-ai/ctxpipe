@@ -142,6 +142,11 @@ export type SourceFetchResult = (
    * workflow starts one more full sync of the connection in an hour.
    */
   continueLater?: boolean
+  /**
+   * Save the position of the read. The sync calls it after each Workspace took
+   * its write, so a crash or a dropped write reads the same content again.
+   */
+  onWritten?: () => Promise<void>
 }
 
 /**

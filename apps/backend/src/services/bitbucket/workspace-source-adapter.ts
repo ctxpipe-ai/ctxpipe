@@ -7,16 +7,16 @@ import {
 } from "../../domain/workspace-sources/sync-items.js"
 import {
   type BitbucketConnection,
-  bitbucketRequestsLeft,
   getBitbucketConnection,
   getBitbucketConnectionConfig,
   markBitbucketConnectionRevoked,
   saveBitbucketReads,
-  takeBitbucketRequests,
+  takeBitbucketRequest,
 } from "../../models/bitbucket-connector.js"
 import {
   BitbucketUnauthorizedError,
-  bitbucketTokenReadsCode,
+  bitbucketGitReads,
+  checkBitbucketToken,
 } from "./client.js"
 import { bitbucketPullRequestsRoot } from "./converter.js"
 import {
@@ -87,7 +87,6 @@ export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
     for (const { repository, id } of changes ?? [])
       ids?.set(repository, [...(ids.get(repository) ?? []), id])
     const selected = all.filter(({ repository }) => !ids || ids.has(repository))
-    let granted = 0
     let read: BitbucketRead | undefined
     let failure: unknown
     try {
@@ -97,18 +96,7 @@ export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
         ids,
         existing,
         states: connection.reads,
-        left: bitbucketRequestsLeft(connection),
-        take: async () => {
-          if (granted === 0)
-            granted = await takeBitbucketRequests({
-              orgId,
-              connectionId,
-              count: 5,
-            })
-          if (granted === 0) return false
-          granted -= 1
-          return true
-        },
+        take: () => takeBitbucketRequest({ orgId, connectionId }),
       })
     } catch (error) {
       failure = error
@@ -140,27 +128,38 @@ export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
           accessTokenEnc: connection.accessTokenEnc,
         }),
     })
-    if (read)
-      await saveBitbucketReads({ orgId, connectionId, reads: read.states })
-    return { ...result, ...(read?.stopped ? { continueLater: true } : {}) }
+    const reads = read?.states ?? {}
+    return {
+      ...result,
+      ...(read?.stopped ? { continueLater: true } : {}),
+      ...(Object.keys(reads).length
+        ? {
+            onWritten: () => saveBitbucketReads({ orgId, connectionId, reads }),
+          }
+        : {}),
+    }
   },
-  /** It asks the git endpoint, which does not use the requests of the API. */
+  /** Git has its own limit. One request of the API tells if the token works. */
   async checkAccess({ orgId, connectionId, scope, env }) {
     const connection = await loadConnection(orgId, connectionId, env)
     if (connection.status === "revoked") return RECONNECT_DETAIL
+    const { accessToken, accessTokenEnc } = connection
     const unreadable: string[] = []
+    for (const { repository } of items([scope]))
+      if (!(await bitbucketGitReads(accessToken, repository)))
+        unreadable.push(repository)
+    const [first] = unreadable
     try {
-      for (const { repository } of items([scope]))
-        if (
-          !(await bitbucketTokenReadsCode(connection.accessToken, repository))
+      if (first)
+        await checkBitbucketToken(accessToken, first, () =>
+          takeBitbucketRequest({ orgId, connectionId }),
         )
-          unreadable.push(repository)
     } catch (error) {
       if (!(error instanceof BitbucketUnauthorizedError)) throw error
       await markBitbucketConnectionRevoked({
         orgId,
         connectionId,
-        accessTokenEnc: connection.accessTokenEnc,
+        accessTokenEnc,
       })
       return RECONNECT_DETAIL
     }
@@ -184,23 +183,29 @@ export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
     const names = items([scope]).map(({ repository }) => repository)
     const states = names.flatMap((name) => config.reads[name] ?? [])
     const waiting = names.length - states.length
-    const read = states.reduce(
-      (sum, state) => sum + Math.min(state.read, state.total),
-      0,
-    )
-    const total = states.reduce((sum, state) => sum + state.total, 0)
-    if (!waiting && read >= total) return null
-    return {
-      status: "ok",
-      detail: [
-        `The first import is not complete: ${read} of ${total} pull requests are here.`,
-        ...(waiting
-          ? [
-              `${waiting} ${waiting === 1 ? "repository waits" : "repositories wait"}.`,
-            ]
-          : []),
-        "The rest follows, the newest first, at the speed that the request limit of Bitbucket allows.",
-      ].join(" "),
-    }
+    const sum = (count: (state: (typeof states)[number]) => number) =>
+      states.reduce((total, state) => total + count(state), 0)
+    const total = sum((state) => state.total)
+    const left = sum((state) => state.left)
+    const speed = "at the speed that the request limit of Bitbucket allows."
+    if (waiting || left > 0)
+      return {
+        status: "ok",
+        detail: [
+          `The first import is not complete: ${total - left} of ${total} pull requests are read.`,
+          ...(waiting
+            ? [
+                `${waiting} ${waiting === 1 ? "repository waits" : "repositories wait"}.`,
+              ]
+            : []),
+          `The rest follows, the newest first, ${speed}`,
+        ].join(" "),
+      }
+    return states.some(({ stopped, retry }) => stopped || retry.length)
+      ? {
+          status: "ok",
+          detail: `Some changed pull requests are not read yet. They follow ${speed}`,
+        }
+      : null
   },
 }

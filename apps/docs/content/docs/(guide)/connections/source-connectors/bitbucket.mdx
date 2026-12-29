@@ -24,10 +24,11 @@ repository. The repository of a Workspace itself must be on GitHub.
   setup.
 - The 200 merged and declined pull requests of each selected repository that
   changed last, and each later one: the title, the description, the reviewers and
-  their decisions, the branches, the newest 100 comments, the reason of a decline,
-  and the paths of the changed files.
+  their decisions, the branches, the comments, the reason of a decline, and the
+  paths of the changed files. A declined pull request has the paths only while
+  its branch is in Bitbucket.
 
-Each file holds the display names of the people and the dates. ctxpipe replaces
+Each file holds at most the newest 2,000 comments, the display names of the people, and the dates. ctxpipe replaces
 each email address and each mention in the text.
 
 ctxpipe leaves out open pull requests, drafts, deleted comments, comments that
@@ -83,20 +84,18 @@ You must be an owner or an admin of the ctxpipe organization.
     select **Add webhook**. You must be an admin of the repository.
 
     1. **URL:** paste the URL that the setup shows.
-    2. **Secret:** select **Generate secret**, and copy it. Bitbucket does not show
-       it again after you save the webhook. ctxpipe refuses a webhook with no
-       secret.
+    2. **Secret:** paste the secret that the setup shows. ctxpipe refuses a webhook
+       with no secret.
     3. **Triggers:** select **Push** for the repository. For the pull request,
        select **Merged**, **Declined**, and the comment events. Then save the
        webhook.
-    4. In the setup, give the repository of this webhook, for example `acme/web`.
-       Then paste the secret.
+    4. In the setup, select **Save webhook secret**.
 
-    A secret counts only for the repository or the workspace that you save it
-    with. For the webhook of one more repository, select **Manage** on the
-    connector card, then **Add another webhook**. ctxpipe keeps the newest 50
-    secrets of a connection. To replace a secret, save the new one with the same
-    name. The old one stops at once.
+    Each webhook of the connection has the same URL and the same secret. ctxpipe
+    shows the secret one time, so keep it in your password manager. For the webhook
+    of one more repository, select **Manage** on the connector card, then **Add
+    another webhook**. If you do not have the secret any more, select **Make a new
+    secret**. Then put the new one in each webhook, because the old one stops.
   </Step>
 
   <Step>
@@ -149,11 +148,21 @@ You must be an owner or an admin of the ctxpipe organization.
   </Step>
 </Steps>
 
+## Check the setup
+
+1. In **Settings → Sources** of the Workspace, confirm that the repository shows a
+   finished indexing.
+2. In the Workspace repository, confirm that files appear under
+   `bitbucket/pull-requests/`.
+3. Add a comment to a merged pull request. Confirm that its file has the comment
+   after about 10 minutes.
+
 ## How long the first import takes
 
 Bitbucket allows about 1,000 API requests an hour for one token. ctxpipe uses at
 most 600 of them, for all the sources and webhooks of the connection together.
-The first import of one repository needs at most about 200 requests.
+The first import of one repository needs about 200 requests, and one more for each
+100 more comments on a pull request.
 
 | Repositories | Time of the first import |
 | --- | --- |
@@ -198,13 +207,13 @@ request.
 | --- | --- |
 | **Needs reconnect** on the card | The token expired, or someone revoked it. Make a new token and select **Reconnect Bitbucket**. The repositories, the sources, and the webhooks stay. ctxpipe then reads the failed repositories again, and syncs the pull requests. |
 | "The token cannot read the code" or "The token cannot read the pull requests" | The token does not have the permission. Make a new one with **Repositories: Read** and **Pull requests: Read**. |
-| "Remove these scopes from the token" | The token can write. Make a new one that can only read. |
+| "Remove these scopes from the token" | The token can do more than ctxpipe needs. Make a new one with only the two permissions. |
 | A source shows that a part of the pull requests is read | The hour has no request left. ctxpipe goes on by itself. If another tool uses the same token, make a token only for ctxpipe. |
-| You renamed or moved a repository in Bitbucket | Change the `url` in the file under `sources/git/`, and the name in `repositories`. Save the secret again with the new name. |
+| You renamed or moved a repository in Bitbucket | Change the `url` in the file under `sources/git/`, and the name in `repositories`. |
 | "The repository has no commit yet" | Push a first commit to the repository. |
 | A very large repository does not finish its indexing | Each file that git downloads must be smaller than 2 GiB, and each download must finish in 10 minutes. Link a smaller repository. |
 | The files of a very large repository name no changed file | ctxpipe reads the changed paths from the git history, for at most 3 minutes and 1 GiB. Over this limit, it writes the pull requests without the paths. |
-| A push does not start the indexing | Open the webhook in Bitbucket, and read its requests. A `401` means that the setup does not have the secret of this webhook. A `403` means that you saved the secret for another repository or workspace: save it again with the correct name. |
+| A push does not start the indexing | Open the webhook in Bitbucket, and read its requests. A `401` means that the secret of this webhook is not the one of the connection. Paste the correct one, or make a new secret for all webhooks. |
 
 To remove the connection, open the menu of the connector card. Then delete the
 webhooks and the access token in Bitbucket. The Workspaces keep their source files

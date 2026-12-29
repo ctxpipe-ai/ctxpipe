@@ -1,6 +1,6 @@
 import { HttpResponse, http } from "msw"
 import { useState } from "react"
-import { expect, userEvent, waitFor, within } from "storybook/test"
+import { expect, spyOn, userEvent, waitFor, within } from "storybook/test"
 
 import {
   bitbucketCatalogHandler,
@@ -94,15 +94,16 @@ export const ConnectWithToken = meta.story({
   play: async ({ canvasElement }) => {
     calls.length = 0
     const body = await stepHeading(canvasElement, "Connect Bitbucket")
-    const connect = body.getByRole("button", { name: "Connect Bitbucket" })
-    await expect(connect).toBeDisabled()
+    const connect = () =>
+      body.getByRole("button", { name: "Connect Bitbucket" })
+    await expect(connect()).toBeDisabled()
     // Only the two read scopes.
     await expect(body.getByText("Repositories: Read")).toBeVisible()
     await expect(body.getByText("Pull requests: Read")).toBeVisible()
     await userEvent.type(body.getByLabelText("Access token"), "token-fixture")
-    await expect(connect).toBeDisabled()
+    await waitFor(() => expect(connect()).toBeDisabled())
     await userEvent.type(body.getByLabelText("Repository"), "acme/web")
-    await userEvent.click(connect)
+    await userEvent.click(connect())
     await stepHeading(canvasElement, "Add the Bitbucket webhook")
     await expect(
       body.getByText(bitbucketStoryStatus().webhookUrl),
@@ -152,27 +153,91 @@ export const TokenRefused = meta.story({
 })
 
 /**
- * Bitbucket setup dialog at the webhook step: the user gives the name of the
- * repository and its secret, and can now save them.
+ * Bitbucket setup dialog at the webhook step: the browser made one secret for
+ * the webhooks of all repositories, and the user copies it with the URL.
  */
 export const AddWebhook = meta.story({
   args: { connectionId },
   beforeEach: ({ msw }) => {
     msw.use(bitbucketStatusHandler(() => bitbucketStoryStatus()))
+    // The screenshot needs the same secret each time.
+    const random = spyOn(crypto, "getRandomValues").mockImplementation(
+      (bytes) => bytes,
+    )
+    return () => random.mockRestore()
   },
   play: async ({ canvasElement }) => {
     const body = await stepHeading(canvasElement, "Add the Bitbucket webhook")
-    const save = () => body.getByRole("button", { name: "Save webhook secret" })
-    await userEvent.type(
-      body.getByLabelText("Webhook secret"),
-      "webhook-secret-fixture",
+    await expect(body.getByText("0".repeat(64))).toBeVisible()
+    await expect(
+      body.getByRole("button", { name: "Save webhook secret" }),
+    ).toBeEnabled()
+  },
+})
+
+/**
+ * Bitbucket setup dialog, for the webhook of one more repository: the user
+ * takes the secret of the first webhook, and can make a new one that stops it.
+ */
+export const AddAnotherWebhook = meta.story({
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      bitbucketStatusHandler(() =>
+        bitbucketStoryStatus({ webhookConfigured: true }),
+      ),
     )
-    await waitFor(() => expect(save()).toBeDisabled())
-    await userEvent.type(
-      body.getByLabelText("Repository or workspace"),
-      "acme/web",
+  },
+  play: async ({ canvasElement }) => {
+    const body = await stepHeading(canvasElement, "Add repositories")
+    await userEvent.click(
+      body.getByRole("button", { name: "Add another webhook" }),
     )
-    await waitFor(() => expect(save()).toBeEnabled())
+    await stepHeading(canvasElement, "Add the Bitbucket webhook")
+    await expect(
+      body.getByText(/paste the secret of your first webhook/),
+    ).toBeVisible()
+    await expect(
+      body.queryByRole("button", { name: "Save webhook secret" }),
+    ).toBeNull()
+    await expect(
+      body.getByRole("button", { name: "Make a new secret" }),
+    ).toBeVisible()
+  },
+})
+
+/**
+ * Bitbucket setup dialog of a connection with a webhook: the user lost the
+ * secret and makes a new one, and reads that the old one stops.
+ */
+export const NewWebhookSecret = meta.story({
+  parameters: {
+    visual: {
+      skip: "Behavior test: the secret is random, and AddWebhook shows the step.",
+    },
+  },
+  args: { connectionId },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      bitbucketStatusHandler(() =>
+        bitbucketStoryStatus({ webhookConfigured: true }),
+      ),
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const body = await stepHeading(canvasElement, "Add repositories")
+    await userEvent.click(
+      body.getByRole("button", { name: "Add another webhook" }),
+    )
+    await stepHeading(canvasElement, "Add the Bitbucket webhook")
+    await userEvent.click(
+      body.getByRole("button", { name: "Make a new secret" }),
+    )
+    await waitFor(() =>
+      expect(
+        body.getByText(/refuses each webhook that still has the old one/),
+      ).toBeVisible(),
+    )
   },
 })
 
@@ -227,7 +292,7 @@ export const AddRepositories = meta.story({
     let webhookConfigured = false
     msw.use(
       bitbucketStatusHandler(() => bitbucketStoryStatus({ webhookConfigured })),
-      recordPost("/api/v1/connectors/bitbucket/webhook-secrets", () => {
+      recordPost("/api/v1/connectors/bitbucket/webhook-secret", () => {
         webhookConfigured = true
         return new HttpResponse(null, { status: 204 })
       }),
@@ -236,25 +301,17 @@ export const AddRepositories = meta.story({
   play: async ({ canvasElement }) => {
     calls.length = 0
     const body = await stepHeading(canvasElement, "Add the Bitbucket webhook")
-    await userEvent.type(
-      body.getByLabelText("Repository or workspace"),
-      "acme/web",
-    )
-    await userEvent.type(
-      body.getByLabelText("Webhook secret"),
-      "webhook-secret-fixture",
-    )
     await userEvent.click(
       body.getByRole("button", { name: "Save webhook secret" }),
     )
     await stepHeading(canvasElement, "Add repositories")
     await expect(calls).toEqual([
       {
-        path: `/${orgSlug}/api/v1/connectors/bitbucket/webhook-secrets`,
+        path: `/${orgSlug}/api/v1/connectors/bitbucket/webhook-secret`,
         body: {
           connectionId,
-          path: "acme/web",
-          secret: "webhook-secret-fixture",
+          // The 32 random bytes that the dialog shows.
+          secret: expect.stringMatching(/^[0-9a-f]{64}$/),
         },
       },
     ])
@@ -289,7 +346,7 @@ export const ReplaceTokenWithNoWebhook = meta.story({
 
 /**
  * Bitbucket setup dialog of a working connection: before the last day of the
- * token, the user replaces it, and the webhook secrets stay.
+ * token, the user replaces it, and the webhook secret stays.
  */
 export const ReplaceToken = meta.story({
   args: { connectionId },
@@ -386,7 +443,7 @@ export const Reconnect = meta.story({
 
 /**
  * Bitbucket setup dialog of a revoked connection: the user pastes a new token for
- * the same connection, and the webhook secrets stay.
+ * the same connection, and the webhook secret stays.
  */
 export const ReconnectWithToken = meta.story({
   parameters: {

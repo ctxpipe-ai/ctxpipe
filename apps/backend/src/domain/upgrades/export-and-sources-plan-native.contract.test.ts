@@ -188,6 +188,9 @@ it(
           // A GitHub repository with no connection: main read it as a
           // public repository, so it becomes a plain git source (CTX-815).
           const lost = await repository(f, "https://github.com/team-b/lost.git")
+          // The merge of its source file approves the use of a GitLab token.
+          await repository(f, "https://gitlab.com/team-c/web.git")
+          await repository(f, "https://bitbucket.org/team-d/web")
           // A port that is not the default: no source links it.
           const gitlab = await repository(
             f,
@@ -260,6 +263,12 @@ it(
         )
         expect(report).toContain(
           "Linked https://github.com/team-b/lost as a plain git source in `sources/git/github.com/team-b-lost.md`. Fresh ingestion reads it over HTTPS with no credential.",
+        )
+        expect(report).toContain(
+          "Linked https://bitbucket.org/team-d/web as a plain git source in `sources/git/bitbucket.org/team-d-web.md`. Fresh ingestion reads it over HTTPS with the Bitbucket access token of the organization, if one can read it. The merge of this file approves that use of the token, and each member of the organization can then read what ctxpipe indexes from the repository.",
+        )
+        expect(report).toContain(
+          "Linked https://gitlab.com/team-c/web.git as a plain git source in `sources/git/gitlab.com/team-c-web.md`. Fresh ingestion reads it over HTTPS with the GitLab access token of the organization, if one can read it. The merge of this file approves that use of the token, and each member of the organization can then read what ctxpipe indexes from the repository.",
         )
         expect(report).toContain(
           "Not linked: https://gitlab.com:8443/team-c/tools. ctxpipe does not read it as a plain git source: A plain git URL must use the default HTTPS port. Plain git sources must use an https:// URL. ssh (git@… or ssh://), git:// and file:// are not supported. ctxpipe keeps its knowledge and exports it.",

@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 
 import type { Env } from "../config/env.js"
 import { withOrgDbContext } from "../db/client.js"
@@ -17,12 +17,15 @@ import {
 } from "../lib/connection-secrets.js"
 import { generateObjectId } from "../lib/id.js"
 import { log } from "../observability/logger.js"
-import type { BitbucketWebhookSecret } from "../services/bitbucket/signature.js"
 import {
   deleteConnectionDirectory,
   loadConnectionViaDirectory,
   upsertConnectionDirectory,
 } from "./connection-directory.js"
+import {
+  listInstalledTokenConnections,
+  markTokenConnectionRevoked,
+} from "./token-connection.js"
 
 const bitbucketRowWhere = (orgId: string, connectionId: string) =>
   and(
@@ -67,35 +70,12 @@ export async function getBitbucketConnection(
   )
 }
 
-/**
- * The connections of the organization whose token Bitbucket still accepts, the
- * oldest first, each with its access token still encrypted.
- */
-export async function listInstalledBitbucketConnections(
-  orgId: string,
-): Promise<Array<{ id: string; accessTokenEnc: string }>> {
-  const rows = await withOrgDbContext(orgId, (db) =>
-    db
-      .select({ id: connections.id, config: connections.config })
-      .from(connections)
-      .where(
-        and(
-          eq(connections.orgId, orgId),
-          eq(connections.type, CONNECTION_TYPE_BITBUCKET),
-        ),
-      )
-      .orderBy(asc(connections.createdAt), asc(connections.id)),
-  )
-  return rows.flatMap(({ id, config }) => {
-    const { status, accessTokenEnc } =
-      bitbucketConnectionConfigStoredSchema.parse(config)
-    return status === "installed" ? [{ id, accessTokenEnc }] : []
-  })
-}
+export const listInstalledBitbucketConnections = (orgId: string) =>
+  listInstalledTokenConnections(CONNECTION_TYPE_BITBUCKET, orgId)
 
 /**
  * Create a connection with a checked access token, or replace the token of
- * `connectionId` (a reconnect). A reconnect keeps the webhook secrets.
+ * `connectionId` (a reconnect). A reconnect keeps the webhook secret.
  * Gives the connection id, or undefined for an unknown connection.
  */
 export async function saveBitbucketConnection(input: {
@@ -130,7 +110,6 @@ export async function saveBitbucketConnection(input: {
             type: CONNECTION_TYPE_BITBUCKET,
             config: {
               ...token,
-              webhookSecrets: [],
               requests: [],
               reads: {},
             } satisfies BitbucketConnectionConfigStored,
@@ -142,66 +121,32 @@ export async function saveBitbucketConnection(input: {
   return row.id
 }
 
-/**
- * Save the secret of the webhook of one workspace or repository. It replaces
- * the earlier one of the same path, which stops at once. A connection keeps
- * the newest 50: one for each repository of a team without a workspace webhook.
- */
-export async function addBitbucketWebhookSecret(input: {
+/** Save the secret of the webhooks. It replaces the earlier one at once. */
+export async function saveBitbucketWebhookSecret(input: {
   orgId: string
   connectionId: string
   env: Env
-  path: string
   secret: string
 }): Promise<boolean> {
-  const path = input.path.toLowerCase()
-  const secretEnc = encryptConnectionSecret(input.secret, input.env)
-  return withOrgDbContext(input.orgId, async (db) => {
-    const where = bitbucketRowWhere(input.orgId, input.connectionId)
-    const [row] = await db
-      .select({ config: connections.config })
-      .from(connections)
-      .where(where)
-      .for("update")
-    if (!row) return false
-    const config = bitbucketConnectionConfigStoredSchema.parse(row.config)
-    const webhookSecrets = [
-      ...config.webhookSecrets.filter((saved) => saved.path !== path),
-      { path, secretEnc },
-    ].slice(-50)
-    await db
-      .update(connections)
-      .set({ config: { ...config, webhookSecrets }, updatedAt: new Date() })
-      .where(where)
-    return true
-  })
-}
-
-/**
- * Mark the connection revoked after Bitbucket refused its token. The update
- * applies only while the row still has that token, so a reconnect that
- * saved a new token stays installed.
- */
-export async function markBitbucketConnectionRevoked(input: {
-  orgId: string
-  connectionId: string
-  accessTokenEnc: string
-}): Promise<void> {
-  await withOrgDbContext(input.orgId, (db) =>
+  const secret = {
+    webhookSecretEnc: encryptConnectionSecret(input.secret, input.env),
+  }
+  const saved = await withOrgDbContext(input.orgId, (db) =>
     db
       .update(connections)
       .set({
-        config: sql`jsonb_set(${connections.config}, '{status}', '"revoked"'::jsonb)`,
+        config: sql`${connections.config} || ${JSON.stringify(secret)}::jsonb`,
         updatedAt: new Date(),
       })
-      .where(
-        and(
-          bitbucketRowWhere(input.orgId, input.connectionId),
-          sql`${connections.config}->>'accessTokenEnc' = ${input.accessTokenEnc}`,
-        ),
-      ),
+      .where(bitbucketRowWhere(input.orgId, input.connectionId))
+      .returning({ id: connections.id }),
   )
+  return saved.length > 0
 }
+
+export const markBitbucketConnectionRevoked = (
+  input: Parameters<typeof markTokenConnectionRevoked>[1],
+) => markTokenConnectionRevoked(CONNECTION_TYPE_BITBUCKET, input)
 
 export async function deleteBitbucketConnection(
   orgId: string,
@@ -224,20 +169,15 @@ export async function deleteBitbucketConnection(
 export async function getBitbucketWebhookTarget(
   connectionId: string,
   env: Env,
-): Promise<
-  { orgId: string; webhookSecrets: BitbucketWebhookSecret[] } | undefined
-> {
+): Promise<{ orgId: string; webhookSecret: string } | undefined> {
   const row = await loadConnectionViaDirectory(connectionId)
   if (row?.type !== CONNECTION_TYPE_BITBUCKET) return undefined
   const parsed = bitbucketConnectionConfigStoredSchema.safeParse(row.config)
-  if (!parsed.success) return undefined
+  if (!parsed.data?.webhookSecretEnc) return undefined
   try {
     return {
       orgId: row.orgId,
-      webhookSecrets: parsed.data.webhookSecrets.map(({ path, secretEnc }) => ({
-        path,
-        secret: decryptConnectionSecret(secretEnc, env),
-      })),
+      webhookSecret: decryptConnectionSecret(parsed.data.webhookSecretEnc, env),
     }
   } catch {
     // A secret that does not decrypt (a changed key) gets the same answer as
@@ -251,44 +191,18 @@ export async function getBitbucketWebhookTarget(
   }
 }
 
-/**
- * The API requests that the mirror of one connection can send in one hour.
- * Bitbucket gives each token 1,000 an hour, so the other tools of the customer
- * keep the rest (ADR-095).
- */
-export const BITBUCKET_REQUESTS_PER_HOUR = 600
-
-const HOUR_MS = 60 * 60 * 1000
-
-function requestsOfLastHour(
-  requests: BitbucketConnectionConfigStored["requests"],
-  now: Date,
-) {
-  return requests.filter(({ at }) => now.getTime() - Date.parse(at) < HOUR_MS)
-}
-
-/** The requests that the connection can still send in this hour. */
-export function bitbucketRequestsLeft(
-  config: BitbucketConnectionConfigStored,
-  now = new Date(),
-): number {
-  const used = requestsOfLastHour(config.requests, now).reduce(
-    (sum, { count }) => sum + count,
-    0,
-  )
-  return Math.max(0, BITBUCKET_REQUESTS_PER_HOUR - used)
-}
+const MINUTE_MS = 60 * 1000
 
 /**
- * Take up to `count` requests from the hour of the connection, and give the
- * number that it got. The row lock makes all syncs of the connection share the
- * one limit: each source, each Workspace, and the webhook reads.
+ * Take one API request of the connection, just before you send it. False when
+ * the hour has none left. The row lock makes all reads of the connection share
+ * the one limit: each source, each Workspace, the webhook reads, the access
+ * checks and the list of the setup.
  */
-export async function takeBitbucketRequests(input: {
+export async function takeBitbucketRequest(input: {
   orgId: string
   connectionId: string
-  count: number
-}): Promise<number> {
+}): Promise<boolean> {
   return withOrgDbContext(input.orgId, async (db) => {
     const where = bitbucketRowWhere(input.orgId, input.connectionId)
     const [row] = await db
@@ -296,14 +210,23 @@ export async function takeBitbucketRequests(input: {
       .from(connections)
       .where(where)
       .for("update")
-    if (!row) return 0
+    if (!row) return false
     const now = new Date()
-    const config = bitbucketConnectionConfigStoredSchema.parse(row.config)
-    const count = Math.min(input.count, bitbucketRequestsLeft(config, now))
-    if (count === 0) return 0
+    const minute = (time: number) => Math.floor(time / MINUTE_MS)
+    const recent = bitbucketConnectionConfigStoredSchema
+      .parse(row.config)
+      .requests.filter(
+        ({ at }) => now.getTime() - Date.parse(at) < 60 * MINUTE_MS,
+      )
+    const used = recent.reduce((sum, { count }) => sum + count, 0)
+    // Bitbucket gives each token 1,000 an hour. The other tools of the customer
+    // keep the rest (ADR-095).
+    if (used >= 600) return false
+    const last = recent.at(-1)
+    const same = last && minute(Date.parse(last.at)) === minute(now.getTime())
     const requests = [
-      ...requestsOfLastHour(config.requests, now),
-      { at: now.toISOString(), count },
+      ...(same ? recent.slice(0, -1) : recent),
+      { at: now.toISOString(), count: (same ? last.count : 0) + 1 },
     ]
     await db
       .update(connections)
@@ -311,11 +234,11 @@ export async function takeBitbucketRequests(input: {
         config: sql`jsonb_set(${connections.config}, '{requests}', ${JSON.stringify(requests)}::jsonb)`,
       })
       .where(where)
-    return count
+    return true
   })
 }
 
-/** Save how far the mirror read each of these repositories. */
+/** Save the position of the mirror in each of these repositories. */
 export async function saveBitbucketReads(input: {
   orgId: string
   connectionId: string

@@ -5,6 +5,7 @@ import {
 import {
   listInstalledBitbucketConnections,
   markBitbucketConnectionRevoked,
+  takeBitbucketRequest,
 } from "../../models/bitbucket-connector.js"
 import {
   listInstalledGitlabConnections,
@@ -21,15 +22,19 @@ import {
 } from "../gitlab/client.js"
 
 /** A host whose private repositories a connection of an organization reads. */
-type PlainGitHost = {
+export type PlainGitHost = {
   /** The user name that git sends with an access token of the host. */
   username: string
   /** The connections whose token the host still accepts, the oldest first. */
   connections(
     orgId: string,
   ): Promise<Array<{ id: string; accessTokenEnc: string }>>
-  /** True when the token can clone the repository at `path`. */
-  readsCode(accessToken: string, path: string): Promise<boolean>
+  /** True when the token of the connection can clone the repository at `path`. */
+  readsCode(
+    accessToken: string,
+    path: string,
+    connection: { orgId: string; connectionId: string },
+  ): Promise<boolean>
   /** True when the host does not accept the token any more. */
   isUnauthorized(error: unknown): boolean
   markRevoked(input: {
@@ -56,7 +61,10 @@ const HOSTS = new Map<string, PlainGitHost>([
     {
       username: BITBUCKET_GIT_USERNAME,
       connections: listInstalledBitbucketConnections,
-      readsCode: bitbucketTokenReadsCode,
+      readsCode: (accessToken, path, connection) =>
+        bitbucketTokenReadsCode(accessToken, path, () =>
+          takeBitbucketRequest(connection),
+        ),
       isUnauthorized: (error) => error instanceof BitbucketUnauthorizedError,
       markRevoked: markBitbucketConnectionRevoked,
     },

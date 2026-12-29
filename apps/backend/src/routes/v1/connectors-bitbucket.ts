@@ -5,15 +5,17 @@ import { bitbucketRepositorySchema } from "../../domain/workspace-sources/provid
 import { BITBUCKET_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
 import { resumeConnectionSources } from "../../domain/workspace-sources/resume-sources.js"
 import {
-  addBitbucketWebhookSecret,
+  saveBitbucketWebhookSecret,
   deleteBitbucketConnection,
   getBitbucketConnection,
   getBitbucketConnectionConfig,
   markBitbucketConnectionRevoked,
   saveBitbucketConnection,
+  takeBitbucketRequest,
 } from "../../models/bitbucket-connector.js"
 import { getLogger } from "../../observability/logger.js"
 import {
+  BitbucketRateLimitError,
   BitbucketUnauthorizedError,
   listBitbucketRepositories,
   verifyBitbucketToken,
@@ -22,15 +24,16 @@ import { bitbucketSourceAdapter } from "../../services/bitbucket/workspace-sourc
 import { retryFailedHostRepositories } from "../../services/git/host-repositories.js"
 
 const ConnectionIdQuerySchema = z.object({ connectionId: z.string().min(1) })
-/** The path of a Bitbucket URL, or the value, in lowercase. */
-const bitbucketPath = (value: string) =>
-  value
-    .replace(/^https:\/\/([^@/]*@)?bitbucket\.org\//i, "")
-    .replace(/[?#].*$/, "")
-    .replace(/\/(src|pull-requests|branches|commits)(\/.*)?$/i, "")
-    .replace(/\/+$/, "")
-    .replace(/\.git$/i, "")
-    .toLowerCase()
+/** The repository of a pasted Bitbucket URL, or the value. */
+const bitbucketPath = (value: string) => {
+  const path = value.replace(/^https:\/\/([^@/]*@)?bitbucket\.org\//i, "")
+  // Only a URL has a page after the repository, for example `/src/main/`.
+  const name =
+    path === value
+      ? path
+      : path.split(/[?#]/)[0]?.split("/").slice(0, 2).join("/")
+  return (name ?? "").replace(/\.git$/i, "").toLowerCase()
+}
 
 const errorResponse = (description: string) => ({
   content: {
@@ -127,7 +130,9 @@ const catalogRoute = createRoute({
       },
       description: "The repositories of the workspace that the token reads",
     },
-    400: errorResponse("Bitbucket does not accept the saved token"),
+    400: errorResponse(
+      "Bitbucket does not accept the saved token, or the hour has no request left",
+    ),
     401: errorResponse("Unauthorized"),
     404: errorResponse(UNKNOWN_CONNECTION),
   },
@@ -135,23 +140,13 @@ const catalogRoute = createRoute({
 
 const webhookSecretRoute = createRoute({
   method: "post",
-  path: "/webhook-secrets",
+  path: "/webhook-secret",
   request: {
     body: {
       content: {
         "application/json": {
           schema: z.object({
             connectionId: z.string().min(1),
-            /** The workspace or repository of the webhook, as a name or a URL. */
-            path: z
-              .string()
-              .trim()
-              .max(500)
-              .transform(bitbucketPath)
-              .refine(
-                (value) => /^[\w-]+(\/[\w.-]+)?$/.test(value),
-                "Give the workspace or the repository in Bitbucket, for example acme/web.",
-              ),
             secret: z
               .string()
               .trim()
@@ -163,8 +158,8 @@ const webhookSecretRoute = createRoute({
     },
   },
   responses: {
-    204: { description: "The secret is added" },
-    400: errorResponse("The value is not a path, or the secret is too short"),
+    204: { description: "The secret is saved, and the earlier one stops" },
+    400: errorResponse("The secret is too short"),
     401: errorResponse("Unauthorized"),
     404: errorResponse(UNKNOWN_CONNECTION),
   },
@@ -241,7 +236,7 @@ export const bitbucketConnectorRoutes = new OpenAPIHono<AppEnv>({
         status: config.status,
         repository: config.repository,
         webhookUrl: `${c.var.env.AUTH_BASE_URL.replace(/\/$/, "")}/api/v1/webhook/bitbucket/${connectionId}`,
-        webhookConfigured: config.webhookSecrets.length > 0,
+        webhookConfigured: config.webhookSecretEnc !== undefined,
       },
       200,
     )
@@ -262,11 +257,20 @@ export const bitbucketConnectorRoutes = new OpenAPIHono<AppEnv>({
           repositories: await listBitbucketRepositories(
             connection.accessToken,
             connection.repository,
+            () => takeBitbucketRequest({ orgId, connectionId }),
           ),
         },
         200,
       )
     } catch (error) {
+      if (error instanceof BitbucketRateLimitError)
+        return c.json(
+          {
+            error:
+              "Bitbucket gives no more requests in this hour. Try again later, or write the repositories in the source file.",
+          },
+          400,
+        )
       if (!(error instanceof BitbucketUnauthorizedError)) throw error
       await markBitbucketConnectionRevoked({
         orgId,
@@ -285,12 +289,12 @@ export const bitbucketConnectorRoutes = new OpenAPIHono<AppEnv>({
   .openapi(webhookSecretRoute, async (c) => {
     const orgId = c.get("orgId")
     if (!orgId) return c.json({ error: "Unauthorized" }, 401)
-    const added = await addBitbucketWebhookSecret({
+    const saved = await saveBitbucketWebhookSecret({
       orgId,
       env: c.var.env,
       ...c.req.valid("json"),
     })
-    return added
+    return saved
       ? c.body(null, 204)
       : c.json({ error: UNKNOWN_CONNECTION }, 404)
   })

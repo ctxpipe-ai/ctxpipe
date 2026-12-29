@@ -13,18 +13,11 @@ const sign = (key: string, content = body) =>
   `sha256=${createHmac("sha256", key).update(content).digest("hex")}`
 const verify = (header: string, content = body) => {
   const signature = readBitbucketSignature(header)
-  return (
-    signature &&
-    verifyBitbucketSignature(signature, content, [
-      { path: "acme/web", secret },
-      { path: "acme/api", secret: "another-webhook-secret" },
-    ])
-  )
+  return signature && verifyBitbucketSignature(signature, content, secret)
 }
 
-it("gives the paths of the secret that signed the raw body", () => {
-  expect(verify(sign(secret))).toEqual(["acme/web"])
-  expect(verify(sign("another-webhook-secret"))).toEqual(["acme/api"])
+it("accepts the raw body that the secret signed", () => {
+  expect(verify(sign(secret))).toBe(true)
 })
 
 it("accepts the example of the Bitbucket docs", () => {
@@ -37,14 +30,14 @@ it("accepts the example of the Bitbucket docs", () => {
       verifyBitbucketSignature(
         signature,
         Buffer.from('{"hello":"world","webhook":"secret"}'),
-        [{ path: "acme", secret: "It's a Secret to Everybody" }],
+        "It's a Secret to Everybody",
       ),
-  ).toEqual(["acme"])
+  ).toBe(true)
 })
 
 it("refuses a wrong secret and a changed body", () => {
-  expect(verify(sign("wrong"))).toEqual([])
-  expect(verify(sign(secret), Buffer.from("{}"))).toEqual([])
+  expect(verify(sign("wrong"))).toBe(false)
+  expect(verify(sign(secret), Buffer.from("{}"))).toBe(false)
 })
 
 it.each(["", "sha256=", "sha1=abcd", `sha256=${"0".repeat(63)}`, "abc"])(

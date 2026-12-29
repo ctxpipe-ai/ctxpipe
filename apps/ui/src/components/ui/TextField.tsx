@@ -33,6 +33,8 @@ interface TextFieldProps extends AriaTextFieldProps {
   errorMessage?: string | ((validation: ValidationResult) => string)
   /** Render a text area with this many rows instead of a one-line input. */
   rows?: number
+  /** Mono text, for a path or an identifier. */
+  mono?: boolean
 }
 
 /**
@@ -45,6 +47,7 @@ export function TextField({
   description,
   errorMessage,
   rows,
+  mono,
   ...props
 }: TextFieldProps) {
   return (
@@ -68,7 +71,14 @@ export function TextField({
           }
         />
       ) : (
-        <Input className={inputStyles} />
+        <Input
+          className={(renderProps) =>
+            inputStyles({
+              ...renderProps,
+              className: mono ? "font-mono" : undefined,
+            })
+          }
+        />
       )}
       {description && <Description>{description}</Description>}
       <FieldError>{errorMessage}</FieldError>

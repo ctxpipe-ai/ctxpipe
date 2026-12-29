@@ -432,8 +432,8 @@ const fileVariant = (
   knowledge: {
     remoteUrl: string
     sourceRepositories: ReadonlyMap<string, string>
-    gitlabSource: boolean
-    bitbucketSource: boolean
+    /** The late providers that have a source in the tree. */
+    lateSources: readonly string[]
   } | null,
   rebuildId: string | null,
 ) =>
@@ -444,8 +444,7 @@ const fileVariant = (
         knowledge && [
           knowledge.remoteUrl,
           [...knowledge.sourceRepositories].sort(),
-          ...(knowledge.gitlabSource ? ["gitlab"] : []),
-          ...(knowledge.bitbucketSource ? ["bitbucket"] : []),
+          ...knowledge.lateSources,
         ],
         ...(rebuildId ? [rebuildId] : []),
       ]),
@@ -519,11 +518,10 @@ async function applyChangeSet(input: {
       {
         remoteUrl: input.remote.url,
         sourceRepositories,
-        gitlabSource: [...tree.keys()].some((path) =>
-          path.startsWith(`${SOURCES_FOLDER_PREFIX}gitlab/`),
-        ),
-        bitbucketSource: [...tree.keys()].some((path) =>
-          path.startsWith(`${SOURCES_FOLDER_PREFIX}bitbucket/`),
+        lateSources: ["gitlab", "bitbucket"].filter((provider) =>
+          [...tree.keys()].some((path) =>
+            path.startsWith(`${SOURCES_FOLDER_PREFIX}${provider}/`),
+          ),
         ),
       },
       input.rebuildId,

@@ -59,7 +59,10 @@ export type WorkspaceSliceWrite = {
   removed?: ConnectedSourceTarget[]
 }
 
-export type SliceWriter = (write: WorkspaceSliceWrite) => Promise<void>
+/** `dropped`: the writer did not take the write. */
+export type SliceWriter = (
+  write: WorkspaceSliceWrite,
+) => Promise<{ dropped?: true } | undefined>
 
 function underAny(path: string, prefixes: readonly string[]): boolean {
   return prefixes.some((prefix) => path.startsWith(prefix))
@@ -296,6 +299,7 @@ export async function syncConnectionSources(input: {
   ]
   const syncing = new Set(rows.map((row) => row.id))
   const written: string[] = []
+  let dropped = false
   for (const [workspaceId, entry] of byWorkspace) {
     const all = filesOf(entry.scopeKeys)
     if (!all) continue
@@ -346,7 +350,7 @@ export async function syncConnectionSources(input: {
     )
     if (allKept && !files.length) continue
     if (deletePaths && !files.length && !deletePaths.length) continue
-    await input.write({
+    const outcome = await input.write({
       orgId: input.orgId,
       workspaceId,
       provider: adapter.provider,
@@ -357,8 +361,10 @@ export async function syncConnectionSources(input: {
       ...(deletePaths ? { deletePaths } : {}),
       sourcesRevision: entry.revision,
     })
+    dropped ||= outcome?.dropped === true
     written.push(workspaceId)
   }
+  if (!dropped) await result.onWritten?.()
   return {
     fetchedScopes: scopes.length,
     workspaces: written,

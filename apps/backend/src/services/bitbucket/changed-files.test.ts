@@ -10,7 +10,7 @@ import { usePlainGitNetwork } from "../git/plain-git-remote.js"
 import { readChangedFiles } from "./changed-files.js"
 
 let remote: string
-let merge: { id: number; base: string; merge: string }
+let change: { id: number; base: string; head: string; merged: boolean }
 let restoreNetwork: () => void
 
 const git = (args: string[], input?: string) =>
@@ -39,7 +39,7 @@ beforeAll(() => {
     ["commit", "-q", "-F", "-"],
     `Add the cart\n\n${randomBytes(3 * 1024 * 1024).toString("base64")}`,
   )
-  merge = { id: 1, base, merge: git(["rev-parse", "HEAD"]) }
+  change = { id: 1, base, head: git(["rev-parse", "HEAD"]), merged: true }
   restoreNetwork = usePlainGitNetwork({
     lookup: async () => [{ address: "104.192.142.24" }],
     gitConfig: [
@@ -57,12 +57,17 @@ const read = (limits?: { timeoutMs: number; maxFileBytes: number }) =>
   readChangedFiles({
     accessToken: "token-1",
     repository: "acme/web",
-    merges: [merge],
+    changes: [change, { ...change, id: 2, merged: false }],
     ...(limits ? { limits } : {}),
   })
 
-it("gives the paths of a merge", async () => {
-  expect(await read()).toEqual(new Map([[1, ["src/cart.ts"]]]))
+it("gives the paths of a merged and of a declined pull request", async () => {
+  expect(await read()).toEqual(
+    new Map([
+      [1, ["src/cart.ts"]],
+      [2, ["src/cart.ts"]],
+    ]),
+  )
 })
 
 it("gives no path, and does not fail, when the history is larger than a limit", async () => {

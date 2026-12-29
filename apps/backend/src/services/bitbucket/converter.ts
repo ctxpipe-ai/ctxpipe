@@ -54,7 +54,7 @@ export function bitbucketPullRequestFile(
     /** The newest comments, the oldest first. */
     comments: BitbucketComment[]
     moreComments: boolean
-    /** The paths of the changed files of a merged pull request. */
+    /** The paths of the changed files that git still has. */
     files: string[]
   },
 ): GitFileChange {
@@ -84,7 +84,9 @@ export function bitbucketPullRequestFile(
       decision: decision ?? "none",
     })),
     approvedBy: item.approvedBy.map(person),
-    ...(merged ? { files: read.files.map(withoutEmails) } : {}),
+    ...(merged || read.files.length
+      ? { files: read.files.map(withoutEmails) }
+      : {}),
   }
   const reason = clean(item.reason)
   const branch = (name: string | null) =>

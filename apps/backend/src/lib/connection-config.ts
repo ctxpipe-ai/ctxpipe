@@ -893,42 +893,41 @@ export type GitlabConnectionConfigStored = z.infer<
 
 /**
  * Stored in `connections.config` for `type === "bitbucket"` (ADR-095). An
- * organization owner or admin pastes the access token. Each webhook of
- * Bitbucket has its own secret, which counts only for its workspace or
- * repository.
+ * organization owner or admin pastes the access token. Each webhook of the
+ * connection has the same secret.
  */
 export const bitbucketConnectionConfigStoredSchema = z.object({
   /** The repository of the setup check, in lowercase: `<workspace>/<name>`. */
   repository: z.string().min(1),
   accessTokenEnc: z.string().min(1),
-  webhookSecrets: z.array(
-    z.object({
-      /** `<workspace>` or `<workspace>/<repository>`, in lowercase. */
-      path: z.string().min(1),
-      secretEnc: z.string().min(1),
-    }),
-  ),
+  webhookSecretEnc: z.string().min(1).optional(),
   status: z.enum(["installed", "revoked"]),
   sourceSync: sourceSyncStateSchema.optional(),
-  /** The API requests of the mirror in the last hour, by the time of each block. */
+  /**
+   * The API requests of the last hour, one entry for each minute with the time
+   * of its last request.
+   */
   requests: z
     .array(z.object({ at: z.string(), count: z.number() }))
     .default([]),
-  /** How far the mirror read the pull requests of each repository. */
+  /** The position of the mirror in the pull requests of each repository. */
   reads: z
     .record(
       z.string(),
       z.object({
-        /** The start of the last sync that read each change until then. */
+        /** Each change until this time is read. */
         at: z.string(),
-        /**
-         * Pull requests that last changed at this time or before are not all
-         * read yet. Null when the first import is complete.
-         */
-        downTo: z.string().nullable(),
-        /** The mirrored pull requests, and the ones that the import reads. */
-        read: z.number(),
+        /** A sync stopped before it read each change after `at`. */
+        stopped: z.boolean(),
+        /** The import goes on at this time and goes back in time. */
+        before: z.string().nullable(),
+        /** The pull requests of the import, and the ones that it did not read. */
         total: z.number(),
+        left: z.number(),
+        /** Pull requests whose read failed. The next sync reads them again. */
+        retry: z.array(z.number()),
+        /** The files at the end of the last sync. With fewer, some were lost. */
+        files: z.number(),
       }),
     )
     .default({}),

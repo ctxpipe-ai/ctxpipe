@@ -162,6 +162,22 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
     expect(await rows()).toHaveLength(before)
   })
 
+  it.each([
+    ["https://bitbucket.org/acme/src/src/main/README.md", "acme/src"],
+    ["https://bitbucket.org/Acme/web/pull-requests/?state=OPEN", "acme/web"],
+    ["acme/src", "acme/src"],
+  ])("reads the repository of %s", async (repository, name) => {
+    fake.tokens.set("names-token", ["acme/src", "acme/web"])
+    const res = await post("/bitbucket", {
+      accessToken: "names-token",
+      repository,
+    })
+    const { connectionId } = (await res.json()) as { connectionId: string }
+    expect(await (await status(connectionId)).json()).toMatchObject({
+      repository: name,
+    })
+  })
+
   it("takes the token out of a pasted clone URL, and does not store it", async () => {
     const res = await post("/bitbucket", {
       accessToken: GOOD_TOKEN,
@@ -171,17 +187,13 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
     expect(JSON.stringify(await rows())).not.toContain("in-the-url")
   })
 
-  it("keeps the webhook secrets after a reconnect, and one for each path", async () => {
+  it("replaces the webhook secret, and keeps it after a reconnect", async () => {
     const connectionId = await connect()
-    const save = (path: string, secret: string) =>
-      post("/bitbucket/webhook-secrets", { connectionId, path, secret })
-    expect((await save("acme/web", "short")).status).toBe(400)
-    expect((await save("acme", "a-first-webhook-secret")).status).toBe(204)
-    expect(
-      (await save("https://bitbucket.org/Acme/web/", "an-old-webhook-secret"))
-        .status,
-    ).toBe(204)
-    expect((await save("acme/web", "a-new-webhook-secret")).status).toBe(204)
+    const save = (secret: string) =>
+      post("/bitbucket/webhook-secret", { connectionId, secret })
+    expect((await save("short")).status).toBe(400)
+    expect((await save("an-old-webhook-secret")).status).toBe(204)
+    expect((await save("a-new-webhook-secret")).status).toBe(204)
     expect(JSON.stringify(await rows())).not.toContain("webhook-secret")
 
     const stored = (await rows()).find((row) => row.id === connectionId)
@@ -208,10 +220,7 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
     })
     expect(await getBitbucketWebhookTarget(connectionId, env)).toEqual({
       orgId: seed.orgId,
-      webhookSecrets: [
-        { path: "acme", secret: "a-first-webhook-secret" },
-        { path: "acme/web", secret: "a-new-webhook-secret" },
-      ],
+      webhookSecret: "a-new-webhook-secret",
     })
   })
 
@@ -280,6 +289,11 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
     expect(await (await catalog()).json()).toEqual({
       repositories: ["acme/web", "acme/api"],
     })
+    fake.left = 0
+    const limited = await catalog()
+    expect(limited.status).toBe(400)
+    expect(await limited.text()).toContain("no more requests in this hour")
+    fake.left = Number.POSITIVE_INFINITY
     fake.tokens.delete(GOOD_TOKEN)
     expect((await catalog()).status).toBe(400)
     fake.tokens.set(GOOD_TOKEN, ["acme/web", "acme/api"])
@@ -306,8 +320,8 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
         otherSeed,
       ),
       await post(
-        "/bitbucket/webhook-secrets",
-        { connectionId, path: "acme", secret: "a-foreign-webhook-secret" },
+        "/bitbucket/webhook-secret",
+        { connectionId, secret: "a-foreign-webhook-secret" },
         otherSeed,
       ),
     ])

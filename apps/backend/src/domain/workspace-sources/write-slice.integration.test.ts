@@ -272,7 +272,7 @@ it(
 
         expect(
           await writeWorkspaceSlice({ ...write, sourcesRevision }, env),
-        ).toEqual({ queued: false })
+        ).toEqual({ queued: false, dropped: true })
         const jobs = await withOrgDbContext(f.org.id, (db) =>
           db
             .select({ kind: workspaceWriteJobs.kind })

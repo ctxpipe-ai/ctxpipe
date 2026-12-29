@@ -2,7 +2,11 @@ import { mkdtemp, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { runGit } from "../../domain/ingestion/run-git.js"
+import {
+  GitOutputTooLargeError,
+  GitTimeoutError,
+  runGit,
+} from "../../domain/ingestion/run-git.js"
 import { BITBUCKET_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
 import { log } from "../../observability/logger.js"
 import { measuredGitFetch } from "../git/fetch-bytes.js"
@@ -11,33 +15,34 @@ import { withGitProcessSlot } from "../git/process-slot.js"
 import { GITHUB_PR_LIST_MAX } from "../github/pull-request-mirror/types.js"
 import { BITBUCKET_GIT_USERNAME } from "./client.js"
 
-/** A merged pull request: the target branch before the merge, and after it. */
-type Merge = { id: number; base: string; merge: string }
+/** A pull request: its target branch, and its merge or its declined source. */
+type Change = { id: number; base: string; head: string; merged: boolean }
 
 const COMMIT = /^[0-9a-f]{7,40}$/
 
 /**
- * The changed paths of merged pull requests, by their id. They come from one
+ * The changed paths of pull requests, by their id. They come from one
  * git fetch of the commits and the trees, with no file content. A diffstat of
  * the API would cost one request for each pull request, and git has its own
  * limit of 60,000 requests an hour (ADR-095).
  *
- * A pull request whose commits are gone has no entry. A history that is too
+ * A pull request whose commits are gone has no entry, for example a declined
+ * one whose branch was deleted. A history that is too
  * large for the limits gives no entry at all, so that the pull requests still
  * sync. Another git failure throws.
  */
 export async function readChangedFiles(input: {
   accessToken: string
   repository: string
-  merges: readonly Merge[]
-  /** The limits of the fetch. */
+  changes: readonly Change[]
+  /** The limits of the fetch. Only a test gives them. */
   limits?: { timeoutMs: number; maxFileBytes: number }
 }): Promise<Map<number, string[]>> {
   const files = new Map<number, string[]>()
-  const merges = input.merges.filter(
-    ({ base, merge }) => COMMIT.test(base) && COMMIT.test(merge),
+  const changes = input.changes.filter(
+    ({ base, head }) => COMMIT.test(base) && COMMIT.test(head),
   )
-  if (!merges.length) return files
+  if (!changes.length) return files
   const limits = input.limits ?? {
     timeoutMs: 3 * 60_000,
     maxFileBytes: 1024 * 1024 * 1024,
@@ -72,11 +77,7 @@ export async function readChangedFiles(input: {
           )
           return true
         } catch (error) {
-          if (
-            error instanceof Error &&
-            error.message.includes("did not finish in")
-          )
-            return false
+          if (error instanceof GitTimeoutError) return false
           // The copy of the pack is the first file that gets to the limit. The
           // text of the error depends on which git process stops first.
           const pack = await stat(trace.GIT_TRACE_PACKFILE).catch(() => null)
@@ -93,36 +94,45 @@ export async function readChangedFiles(input: {
       })
       return files
     }
-    for (const { id, base, merge } of merges) {
+    for (const { id, base, head, merged } of changes) {
+      let out: Buffer
       try {
-        // Trees only: `diff-tree` compares the blob ids, so it reads no blob.
-        const out = await withGitProcessSlot(() =>
+        // Trees only: the compare of the blob ids reads no blob. A declined
+        // branch compares with the point where it left the target.
+        out = await withGitProcessSlot(() =>
           runGit(
             dir,
             [
               "--no-lazy-fetch",
-              "diff-tree",
-              "-r",
+              "diff",
               "-z",
               "--no-renames",
               "--name-only",
-              base,
-              merge,
+              ...(merged ? [base, head] : [`${base}...${head}`]),
             ],
-            { cleanEnv: remote.env, maxOutputBytes: 4 * 1024 * 1024 },
+            { cleanEnv: remote.env, maxOutputBytes: 64 * 1024 * 1024 },
           ),
         )
-        files.set(
-          id,
-          out
-            .toString("utf8")
-            .split("\0")
-            .filter(Boolean)
-            .slice(0, GITHUB_PR_LIST_MAX),
-        )
-      } catch {
-        // No branch holds the commits any more, or the diff is too large.
+      } catch (error) {
+        // No branch holds the commits any more.
+        if (!(error instanceof GitOutputTooLargeError)) continue
+        out = Buffer.alloc(0)
+        log.warn({
+          step: "bitbucket.changed_files.too_large",
+          message: "A Bitbucket pull request syncs without its changed files",
+          pullRequest: id,
+        })
       }
+      const paths = out.toString("utf8").split("\0").filter(Boolean)
+      if (paths.length > GITHUB_PR_LIST_MAX)
+        log.warn({
+          step: "bitbucket.changed_files.cut",
+          message:
+            "A Bitbucket pull request keeps only its first changed files",
+          pullRequest: id,
+          files: paths.length,
+        })
+      files.set(id, paths.slice(0, GITHUB_PR_LIST_MAX))
     }
     return files
   } finally {

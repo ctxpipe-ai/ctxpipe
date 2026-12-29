@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process"
-import { createHash } from "node:crypto"
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { eq, sql } from "drizzle-orm"
 import {
   afterAll,
   afterEach,
@@ -16,6 +16,9 @@ import {
 
 import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
+import { initDb, withOrgDbContext } from "../../db/client.js"
+import { connections } from "../../db/schema/connections.js"
+import { gitBlobSha } from "../../domain/workspace-sources/stamp-sources.js"
 import {
   syncConnectionSources,
   type WorkspaceSliceWrite,
@@ -23,9 +26,8 @@ import {
 } from "../../domain/workspace-sources/sync.js"
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
 import {
-  BITBUCKET_REQUESTS_PER_HOUR,
   getBitbucketConnectionConfig,
-  takeBitbucketRequests,
+  takeBitbucketRequest,
 } from "../../models/bitbucket-connector.js"
 import {
   listWorkspaceSourceRows,
@@ -112,7 +114,6 @@ const addConnection = (token = "token-1") =>
   seed.addConnection("bitbucket", {
     repository: "acme/web",
     accessTokenEnc: encryptConnectionSecret(token, env),
-    webhookSecrets: [],
     status: "installed",
   })
 
@@ -144,6 +145,8 @@ async function addSource(
 class Trees {
   readonly byWorkspace = new Map<string, Map<string, string>>()
   writes: WorkspaceSliceWrite[] = []
+  /** The next write fails, or the writer drops it. */
+  next: "crash" | "drop" | undefined
   tree(id: string) {
     const tree = this.byWorkspace.get(id) ?? new Map<string, string>()
     this.byWorkspace.set(id, tree)
@@ -162,16 +165,18 @@ class Trees {
         readExisting: async (id) =>
           [...this.tree(id)].map(([path, content]) => ({
             path,
-            sha: createHash("sha1")
-              .update(`blob ${Buffer.byteLength(content)}\0`)
-              .update(content)
-              .digest("hex"),
+            sha: gitBlobSha(content),
           })),
         write: async (write) => {
+          const { next } = this
+          this.next = undefined
+          if (next === "crash") throw new Error("The worker stopped")
+          if (next === "drop") return { dropped: true }
           this.writes.push(write)
           const tree = this.tree(write.workspaceId)
           for (const file of write.files) tree.set(file.path, file.content)
           for (const path of write.deletePaths ?? []) tree.delete(path)
+          return {}
         },
       }),
     )
@@ -186,17 +191,15 @@ const status = async (connectionId: string, repositories: string[]) =>
   })
 
 /** `count` merged pull requests, the first one changed last. */
-const pullRequests = (
-  count: number,
-  options: { from?: number; day?: number; comments?: number } = {},
-) =>
+const pullRequests = (count: number, options: { commented?: true } = {}) =>
   Array.from({ length: count }, (_, index) => ({
-    id: (options.from ?? 1) + index,
-    updatedAt: daysAgo((options.day ?? 10) + index / 100),
-    comments: Array.from({ length: options.comments ?? 0 }, () => ({
-      body: "Looks good",
-    })),
+    id: index + 1,
+    updatedAt: daysAgo(10 + index / 100),
+    comments: options.commented ? [{ body: "Looks good" }] : [],
   }))
+
+const commentReads = () =>
+  fake.requests.filter((request) => request.startsWith("comments"))
 
 describe("the first import", () => {
   it("writes merged and declined pull requests with their published comments and the changed files of git", async () => {
@@ -215,7 +218,14 @@ describe("the first import", () => {
           { body: "Taken back", deleted: true },
         ],
       },
-      { id: 2, state: "DECLINED", updatedAt: daysAgo(4), reason: "Not needed" },
+      {
+        id: 2,
+        state: "DECLINED",
+        updatedAt: daysAgo(4),
+        reason: "Not needed",
+        base: commits[0],
+        source: commits[1],
+      },
       { id: 4, state: "OPEN", updatedAt: daysAgo(1), description: "Open text" },
       { id: 5, draft: true, updatedAt: daysAgo(1), description: "Draft text" },
       { id: 6, state: "SUPERSEDED", updatedAt: daysAgo(1) },
@@ -231,6 +241,7 @@ describe("the first import", () => {
     expect(merged).toContain("`src/cart.ts:4`\n\nRound the total")
     expect(merged).not.toMatch(/Not published|Taken back/)
     expect(tree.get(`${WEB}2.md`)).toContain("Not needed")
+    expect(tree.get(`${WEB}2.md`)).toContain("files:\n  - src/cart.ts\n")
     // One list page, and comments only where there are some.
     expect(fake.requests).toEqual(["list acme/web 1", "comments acme/web 3"])
     expect(await status(connectionId, ["acme/web"])).toBeNull()
@@ -242,17 +253,44 @@ describe("the first import", () => {
     ).toEqual([])
   })
 
-  it("needs at most 204 requests for 200 pull requests, reads no older one, and then one request a day", async () => {
-    fake.repositories.set("acme/api", pullRequests(230, { comments: 1 }))
+  it("needs 205 requests for 200 pull requests, reads no older one, and then one request a day", async () => {
+    fake.repositories.set("acme/api", pullRequests(230, { commented: true }))
     const connectionId = await addConnection()
     const workspaceId = await addSource(connectionId, "bb-budget", ["acme/api"])
     const trees = new Trees()
     await trees.sync(connectionId)
     expect(trees.tree(workspaceId).size).toBe(200)
-    expect(fake.requests).toHaveLength(204)
+    expect(fake.requests).toHaveLength(205)
     await trees.sync(connectionId)
-    expect(fake.requests).toEqual(["list acme/api 1"])
+    expect(fake.requests).toEqual(["changes acme/api 1"])
     expect(trees.writes).toEqual([])
+  })
+
+  it("reads all pages of the comments, so that deleted ones hide no other", async () => {
+    fake.repositories.set("acme/api", [
+      {
+        id: 1,
+        updatedAt: daysAgo(3),
+        comments: [
+          { body: "The first thought" },
+          ...Array.from({ length: 100 }, () => ({
+            body: "Taken back",
+            deleted: true,
+          })),
+        ],
+      },
+    ])
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-pages", ["acme/api"])
+    const trees = new Trees()
+    await trees.sync(connectionId)
+    expect(commentReads()).toEqual([
+      "comments acme/api 1",
+      "comments acme/api 1 2",
+    ])
+    const file = trees.tree(workspaceId).get(`${API}1.md`)
+    expect(file).toContain("The first thought")
+    expect(file).not.toContain("Taken back")
   })
 
   it("reads an empty repository as complete", async () => {
@@ -269,15 +307,38 @@ describe("the request limit", () => {
   it("is one limit for all sources, Workspaces and webhook reads of a connection, and gives parallel syncs no more", async () => {
     const connectionId = await addConnection()
     const other = await addConnection()
-    const take = (id: string, count: number) =>
-      takeBitbucketRequests({ orgId: seed.orgId, connectionId: id, count })
+    // 595 requests in the last hour, and more of them before it.
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000).toISOString()
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(connections)
+        .set({
+          config: sql`${connections.config} || ${JSON.stringify({
+            requests: [
+              { at: minutesAgo(61), count: 300 },
+              { at: minutesAgo(59), count: 595 },
+            ],
+          })}::jsonb`,
+        })
+        .where(eq(connections.id, connectionId)),
+    )
+    const take = (id: string) =>
+      takeBitbucketRequest({ orgId: seed.orgId, connectionId: id })
     const taken = await Promise.all(
-      Array.from({ length: 10 }, () => take(connectionId, 100)),
+      Array.from({ length: 10 }, () => take(connectionId)),
     )
-    expect(taken.reduce((sum, count) => sum + count, 0)).toBe(
-      BITBUCKET_REQUESTS_PER_HOUR,
-    )
-    expect(await take(other, 5)).toBe(5)
+    expect(taken.filter(Boolean)).toHaveLength(5)
+    expect(await take(other)).toBe(true)
+    // The check of the access uses the same hour.
+    await expect(
+      bitbucketSourceAdapter.checkAccess?.({
+        orgId: seed.orgId,
+        connectionId,
+        scope: { repositories: ["globex/one", "globex/two"] },
+        env,
+      }),
+    ).rejects.toThrow("hourly limit")
 
     // Two sources of the first connection, in two Workspaces, and a webhook.
     fake.repositories.set("acme/web", pullRequests(1))
@@ -299,16 +360,16 @@ describe("the request limit", () => {
 
   it("reads the last changed pull requests of all repositories first, keeps them after a stop, and goes on where it stopped", async () => {
     // The two repositories have their changes at the same days.
-    fake.repositories.set("acme/web", pullRequests(60, { comments: 1 }))
-    fake.repositories.set("acme/api", pullRequests(60, { comments: 1 }))
+    fake.repositories.set("acme/web", pullRequests(60, { commented: true }))
+    fake.repositories.set("acme/api", pullRequests(60, { commented: true }))
     const connectionId = await addConnection()
     const workspaceId = await addSource(connectionId, "bb-order", [
       "acme/web",
       "acme/api",
     ])
     const trees = new Trees()
-    // The four list pages, and then the comments of 20 pull requests.
-    fake.left = 24
+    // The first list of each one, and then the comments of 20 pull requests.
+    fake.left = 22
     expect(await trees.sync(connectionId)).toMatchObject({
       continueLater: true,
     })
@@ -324,22 +385,20 @@ describe("the request limit", () => {
     expect(await status(connectionId, ["acme/web", "acme/api"])).toMatchObject({
       status: "ok",
       detail: expect.stringContaining(
-        "The first import is not complete: 20 of 120 pull requests are here.",
+        "The first import is not complete: 20 of 120 pull requests are read.",
       ),
     })
 
     fake.left = Number.POSITIVE_INFINITY
     expect((await trees.sync(connectionId)).continueLater).toBeUndefined()
     // Not one comments request for a pull request that the first part read.
-    expect(
-      fake.requests.filter((request) => request.startsWith("comments")),
-    ).toHaveLength(100)
+    expect(commentReads()).toHaveLength(100)
     expect(tree.size).toBe(120)
     expect(await status(connectionId, ["acme/web", "acme/api"])).toBeNull()
   })
 
   it("stops when Bitbucket says that the limit is near", async () => {
-    fake.repositories.set("acme/api", pullRequests(3, { comments: 1 }))
+    fake.repositories.set("acme/api", pullRequests(3, { commented: true }))
     fake.nearLimit = true
     const connectionId = await addConnection()
     const workspaceId = await addSource(connectionId, "bb-near", ["acme/api"])
@@ -375,8 +434,111 @@ describe("the request limit", () => {
 })
 
 describe("later syncs", () => {
+  it("continues a catch-up of many changes after a stop, a crash and a restart, and never shows it as complete", async () => {
+    const items = pullRequests(230, { commented: true })
+    fake.repositories.set("acme/api", items)
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-catch", ["acme/api"])
+    const trees = new Trees()
+    await trees.sync(connectionId)
+    expect(trees.tree(workspaceId).size).toBe(200)
+    expect(await status(connectionId, ["acme/api"])).toBeNull()
+
+    // The last sync was three weeks ago, and each pull request changed since.
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(connections)
+        .set({
+          config: sql`jsonb_set(${connections.config}, '{reads,acme/api,at}', ${JSON.stringify(daysAgo(21))}::jsonb)`,
+        })
+        .where(eq(connections.id, connectionId)),
+    )
+    items.forEach((item, index) => {
+      item.updatedAt = daysAgo(3 + index / 100)
+      item.comments = [{ body: "Changed later" }]
+    })
+    const changed = () =>
+      [...trees.tree(workspaceId).values()].filter((text) =>
+        text.includes("Changed later"),
+      ).length
+    const incomplete = {
+      status: "ok",
+      detail: expect.stringContaining("Some changed pull requests"),
+    }
+
+    fake.left = 100
+    expect(await trees.sync(connectionId)).toMatchObject({
+      continueLater: true,
+    })
+    // Bitbucket refuses the last request of each part.
+    const first = commentReads().slice(0, -1)
+    expect(changed()).toBe(first.length)
+    expect(first.length).toBeGreaterThan(90)
+    expect(await status(connectionId, ["acme/api"])).toMatchObject(incomplete)
+
+    // The worker stops before the write: the position does not move.
+    fake.left = 100
+    trees.next = "crash"
+    await expect(trees.sync(connectionId)).rejects.toThrow("The worker stopped")
+    const lost = commentReads().slice(0, -1)
+    expect(await status(connectionId, ["acme/api"])).toMatchObject(incomplete)
+
+    // A new process has only the position in Postgres.
+    initDb(process.env.DATABASE_URL ?? "")
+    fake.left = 100
+    await trees.sync(connectionId)
+    const second = commentReads().slice(0, -1)
+    expect(second).toEqual(lost)
+    // Only the one at the position is read again: another can have its time.
+    expect(second.filter((read) => first.includes(read))).toHaveLength(1)
+    expect(await status(connectionId, ["acme/api"])).toMatchObject(incomplete)
+
+    fake.left = Number.POSITIVE_INFINITY
+    expect((await trees.sync(connectionId)).continueLater).toBeUndefined()
+    expect(changed()).toBe(230)
+    expect(await status(connectionId, ["acme/api"])).toBeNull()
+  })
+
+  it("reads a change again when the writer dropped it", async () => {
+    fake.repositories.set("acme/api", pullRequests(1))
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-drop", ["acme/api"])
+    const trees = new Trees()
+    trees.next = "drop"
+    await trees.sync(connectionId)
+    expect(trees.tree(workspaceId).size).toBe(0)
+    await trees.sync(connectionId)
+    expect(trees.tree(workspaceId).size).toBe(1)
+  })
+
+  it("shows a stopped webhook read until a full sync reads the change", async () => {
+    const items = pullRequests(1, { commented: true })
+    fake.repositories.set("acme/api", items)
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-hook", ["acme/api"])
+    const trees = new Trees()
+    await trees.sync(connectionId)
+    Object.assign(items[0] ?? {}, {
+      updatedAt: daysAgo(0),
+      comments: [{ body: "One more thought" }],
+    })
+    fake.left = 1
+    expect(
+      await trees.sync(connectionId, {
+        changes: [{ repository: "acme/api", id: 1 }],
+      }),
+    ).toMatchObject({ continueLater: true })
+    expect(await status(connectionId, ["acme/api"])).not.toBeNull()
+    fake.left = Number.POSITIVE_INFINITY
+    await trees.sync(connectionId)
+    expect(trees.tree(workspaceId).get(`${API}1.md`)).toContain(
+      "One more thought",
+    )
+    expect(await status(connectionId, ["acme/api"])).toBeNull()
+  })
+
   it("reads only the pull request that changed, and one whose write was lost", async () => {
-    fake.repositories.set("acme/api", pullRequests(3, { comments: 1 }))
+    fake.repositories.set("acme/api", pullRequests(3, { commented: true }))
     const connectionId = await addConnection()
     const workspaceId = await addSource(connectionId, "bb-later", ["acme/api"])
     const trees = new Trees()
@@ -388,8 +550,9 @@ describe("later syncs", () => {
     trees.tree(workspaceId).delete(`${API}3.md`)
     await trees.sync(connectionId)
     expect(fake.requests).toEqual([
-      "list acme/api 1",
+      "changes acme/api 1",
       "comments acme/api 1",
+      "list acme/api 1",
       "comments acme/api 3",
     ])
     expect(trees.tree(workspaceId).get(`${API}1.md`)).toContain(
@@ -410,7 +573,7 @@ describe("later syncs", () => {
   })
 
   it("reads the others when the comments of one fail, and that one the next time", async () => {
-    fake.repositories.set("acme/api", pullRequests(3, { comments: 1 }))
+    fake.repositories.set("acme/api", pullRequests(3, { commented: true }))
     fake.broken.add(2)
     const connectionId = await addConnection()
     const workspaceId = await addSource(connectionId, "bb-broken", ["acme/api"])
@@ -421,7 +584,9 @@ describe("later syncs", () => {
       `${API}3.md`,
     ])
     expect(await status(connectionId, ["acme/api"])).toMatchObject({
-      detail: expect.stringContaining("2 of 3 pull requests"),
+      detail: expect.stringContaining(
+        "Some changed pull requests are not read yet.",
+      ),
     })
     fake.broken.clear()
     await trees.sync(connectionId)

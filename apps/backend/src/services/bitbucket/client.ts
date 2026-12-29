@@ -4,8 +4,6 @@ import { assertNotInOrgDbContext } from "../../db/client.js"
 import { BITBUCKET_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
 import { readBoundedJson } from "../connectors/bounded-json.js"
 
-const BITBUCKET_API = "https://api.bitbucket.org/2.0"
-
 /** The user name that git sends with each kind of token (ADR-095). */
 export const BITBUCKET_GIT_USERNAME = "x-token-auth"
 
@@ -26,7 +24,10 @@ export class BitbucketRateLimitError extends Error {
 }
 
 /**
- * One GET on the API. Bitbucket gives no time to wait with a 429, so the
+ * One GET on the API. Bitbucket accepts each kind of token as a Bearer token,
+ * also an API token, which then needs no email address:
+ * https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/
+ * ("Using Bearer authentication"). Bitbucket gives no time to wait with a 429, so the
  * client does not wait: the sync stops and goes on in a later run.
  */
 export async function bitbucketGet(
@@ -35,7 +36,7 @@ export async function bitbucketGet(
   search: ReadonlyArray<readonly [string, string]> = [],
 ): Promise<Response> {
   assertNotInOrgDbContext()
-  const url = new URL(`${BITBUCKET_API}${path}`)
+  const url = new URL(`https://api.bitbucket.org/2.0${path}`)
   url.search = new URLSearchParams(
     search.map(([name, value]) => [name, value]),
   ).toString()
@@ -117,15 +118,23 @@ export async function verifyBitbucketToken(
       return "This access token has no request left in this hour. Try again later."
     throw error
   }
-  // Bitbucket sends this header, but its docs do not describe it. Without it,
-  // ctxpipe cannot see the scopes.
-  const writes = (code.headers.get("x-oauth-scopes") ?? "")
-    .split(/[\s,]+/)
-    .filter((scope) =>
-      /^(?:write|admin|delete):|:(?:write|admin|delete)$/.test(scope),
-    )
-  if (writes.length)
-    return `Remove these scopes from the token: ${writes.join(", ")}. ctxpipe only reads.`
+  // The docs of Bitbucket do not describe this header. Without it, ctxpipe
+  // cannot see the scopes. A scope with no `write` in its name can write too,
+  // for example `webhook`, so only the scopes that read are good.
+  const extra = [
+    ...new Set(
+      [code, pullRequests].flatMap(({ headers }) =>
+        (headers.get("x-oauth-scopes") ?? "").split(/[\s,]+/).filter(Boolean),
+      ),
+    ),
+  ].filter(
+    (scope) =>
+      !/^(read:[\w-]+:[\w-]+|account|email|project|pullrequest|repository)$/.test(
+        scope,
+      ),
+  )
+  if (extra.length)
+    return `Remove these scopes from the token: ${extra.join(", ")}. ctxpipe only reads.`
   if (code.status === 403)
     return "The token cannot read the code. Give it the scope to read repositories."
   if (pullRequests.status === 403)
@@ -139,13 +148,15 @@ export async function verifyBitbucketToken(
   return null
 }
 
+/** Take one API request of the connection. False when the hour has none left. */
+type TakeRequest = () => Promise<boolean>
+
 /**
  * True when the token can clone `repository`. Git over HTTPS has its own limit
- * of 60,000 requests an hour, so the function asks the git endpoint first. It
- * gives a 401 for a wrong token and for a repository out of reach alike, and
- * then the API tells which one it is.
+ * of 60,000 requests an hour. It gives a 401 for a wrong token and for a
+ * repository out of reach alike.
  */
-export async function bitbucketTokenReadsCode(
+export async function bitbucketGitReads(
   accessToken: string,
   repository: string,
 ): Promise<boolean> {
@@ -164,14 +175,38 @@ export async function bitbucketTokenReadsCode(
   )
   git.body?.cancel().catch(() => {})
   if (git.ok) return true
+  if (git.status >= 500 || git.status === 429)
+    throw new Error(`Bitbucket git check failed (${git.status})`)
+  return false
+}
+
+/** Throws {@link BitbucketUnauthorizedError} when the token ended. */
+export async function checkBitbucketToken(
+  accessToken: string,
+  repository: string,
+  take: TakeRequest,
+): Promise<void> {
+  if (!(await take())) throw new BitbucketRateLimitError()
   const response = await probe(accessToken, branchesPath(repository), [
     ["pagelen", "1"],
     ["fields", "size"],
   ])
-  if (isBitbucketNotFound(response)) return false
-  throw new Error(
-    `Bitbucket repository check failed (git ${git.status}, API ${response.status})`,
-  )
+  if (!response.ok && !isBitbucketNotFound(response))
+    throw new Error(`Bitbucket token check failed (${response.status})`)
+}
+
+/**
+ * True when the token can clone `repository`. When git refuses, one API request
+ * tells if the repository is out of reach or the token ended.
+ */
+export async function bitbucketTokenReadsCode(
+  accessToken: string,
+  repository: string,
+  take: TakeRequest,
+): Promise<boolean> {
+  if (await bitbucketGitReads(accessToken, repository)) return true
+  await checkBitbucketToken(accessToken, repository, take)
+  return false
 }
 
 /**
@@ -182,10 +217,12 @@ export async function bitbucketTokenReadsCode(
 export async function listBitbucketRepositories(
   accessToken: string,
   repository: string,
+  take: TakeRequest,
 ): Promise<string[]> {
   const names = new Set([repository])
   const [workspace] = repository.split("/")
   for (let page = 1; page <= 10; page += 1) {
+    if (!(await take())) throw new BitbucketRateLimitError()
     const response = await bitbucketGet(
       accessToken,
       `/repositories/${workspace}`,

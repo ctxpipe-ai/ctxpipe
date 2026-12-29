@@ -20,6 +20,7 @@ type FakePullRequest = {
   comments?: FakeComment[]
   base?: string
   merge?: string
+  source?: string
 }
 
 /**
@@ -110,7 +111,17 @@ export function bitbucketApi() {
       const search = new URL(request.url).searchParams
       const states = search.getAll("state")
       const q = search.get("q")
-      const ids = q?.split(" OR ").map((part) => Number(part.slice(3)))
+      const ids = q?.startsWith("id=")
+        ? q.split(" OR ").map((part) => Number(part.slice(3)))
+        : undefined
+      const [, order, limit = ""] =
+        /^updated_on ([<>]=) (.+)$/.exec(q ?? "") ?? []
+      const inRange = (time: string) =>
+        !order ||
+        (order === ">="
+          ? Date.parse(time) >= Date.parse(limit)
+          : Date.parse(time) <= Date.parse(limit))
+      const oldestFirst = search.get("sort") === "updated_on"
       const pagelen = Number(search.get("pagelen") ?? 10)
       if (pagelen > 50)
         return HttpResponse.json(
@@ -121,12 +132,17 @@ export function bitbucketApi() {
       return answer(
         request,
         name,
-        `list ${name} ${ids ? ids.join(",") : page}`,
+        `${oldestFirst ? "changes" : "list"} ${name} ${ids ? ids.join(",") : page}`,
         () => {
           const all = (fake.repositories.get(name) ?? [])
             .filter(({ state = "MERGED" }) => states.includes(state))
             .filter(({ id }) => !ids || ids.includes(id))
-            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .filter(({ updatedAt }) => inRange(updatedAt))
+            .sort(
+              (a, b) =>
+                (Date.parse(b.updatedAt) - Date.parse(a.updatedAt)) *
+                (oldestFirst ? -1 : 1),
+            )
           const values = all
             .slice((page - 1) * pagelen, page * pagelen)
             .map((item) => ({
@@ -146,7 +162,10 @@ export function bitbucketApi() {
                   user: { display_name: "Alex Kim" },
                 },
               ],
-              source: { branch: { name: `fix-${item.id}` } },
+              source: {
+                branch: { name: `fix-${item.id}` },
+                commit: item.source ? { hash: item.source } : null,
+              },
               destination: {
                 branch: { name: "main" },
                 commit: item.base ? { hash: item.base } : null,
@@ -178,21 +197,35 @@ export function bitbucketApi() {
           fake.requests.push(`comments ${name} ${id}`)
           return HttpResponse.json({ type: "error" }, { status: 500 })
         }
-        return answer(request, name, `comments ${name} ${id}`, () => ({
-          values: (
-            fake.repositories.get(name)?.find((item) => item.id === id)
-              ?.comments ?? []
-          )
-            .map((comment, index) => ({
-              deleted: comment.deleted ?? false,
-              pending: comment.pending ?? false,
-              content: { raw: comment.body },
-              user: { display_name: comment.author ?? "Alex Kim" },
-              created_on: `2026-12-02T00:00:0${index}.000000+00:00`,
-              ...(comment.inline ? { inline: comment.inline } : {}),
-            }))
-            .reverse(),
-        }))
+        const page = Number(new URL(request.url).searchParams.get("page") ?? 1)
+        return answer(
+          request,
+          name,
+          `comments ${name} ${id}${page > 1 ? ` ${page}` : ""}`,
+          () => {
+            const newestFirst = (
+              fake.repositories.get(name)?.find((item) => item.id === id)
+                ?.comments ?? []
+            )
+              .map((comment, index) => ({
+                deleted: comment.deleted ?? false,
+                pending: comment.pending ?? false,
+                content: { raw: comment.body },
+                user: { display_name: comment.author ?? "Alex Kim" },
+                created_on: new Date(Date.UTC(2026, 11, 2) + index * 1000)
+                  .toISOString()
+                  .replace("Z", "000+00:00"),
+                ...(comment.inline ? { inline: comment.inline } : {}),
+              }))
+              .reverse()
+            return {
+              values: newestFirst.slice((page - 1) * 100, page * 100),
+              ...(newestFirst.length > page * 100
+                ? { next: "https://api.example.test/never-followed" }
+                : {}),
+            }
+          },
+        )
       },
     ),
     http.get(

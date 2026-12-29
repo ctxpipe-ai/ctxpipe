@@ -64,7 +64,10 @@ import { log } from "../../observability/logger.js"
 import { planeEmbeddingConfig } from "../../retrieval/embeddings/textEmbeddings.js"
 import { getGithubRepoWriteView } from "../../routes/webhooks/github/github-workspace-tip.js"
 import { GitRemoteAccessError } from "../../services/git/clone-tree.js"
-import { plainGitHostOf } from "../../services/git/plain-git-hosts.js"
+import {
+  type PlainGitHost,
+  plainGitHostOf,
+} from "../../services/git/plain-git-hosts.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 import { enqueueRepositoryIngestionWorkflow } from "../enqueue-repository-ingestion.js"
@@ -453,6 +456,11 @@ export const workspaceTipCheck = defineWorkflow(
         : await withOrgDbContext(input.orgId, () =>
             listOrgLinkedRepositories(input.orgId),
           )
+      const connected = new Set<PlainGitHost>()
+      for (const host of new Set(
+        linked.flatMap((row) => plainGitHostOf(row.gitUrl) ?? []),
+      ))
+        if ((await host.connections(input.orgId)).length) connected.add(host)
       let linkedUpdated = 0
       for (const row of linked) {
         if (
@@ -503,9 +511,8 @@ export const workspaceTipCheck = defineWorkflow(
         // The Workspace index ingests only a repository with no index. The
         // webhook of a host is optional, so a push that it did not report starts
         // the ingestion here, for an org that connected the host.
-        if (
-          (await plainGitHostOf(row.gitUrl)?.connections(input.orgId))?.length
-        )
+        const host = plainGitHostOf(row.gitUrl)
+        if (host && connected.has(host))
           await enqueueRepositoryIngestionWorkflow(
             {
               orgId: input.orgId,

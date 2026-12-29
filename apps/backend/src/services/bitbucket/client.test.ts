@@ -15,7 +15,15 @@ import {
 const { fake, handlers } = bitbucketApi()
 const server = useMswServer(...handlers)
 
+let left = 0
+/** The requests that the connection still has. */
+const take = async () => {
+  left -= 1
+  return left >= 0
+}
+
 beforeEach(() => {
+  left = 5
   fake.tokens = new Map([["good", ["acme/web", "acme/api"]]])
   fake.withoutPullRequests.clear()
   fake.scopes = undefined
@@ -58,6 +66,9 @@ describe("verifyBitbucketToken", () => {
       "read:repository:bitbucket, write:repository:bitbucket",
       "write:repository:bitbucket",
     ],
+    // These two write, and their names do not say it.
+    ["repository, pullrequest, webhook", "webhook"],
+    ["repository, pullrequest, pipeline:variable", "pipeline:variable"],
   ])(
     "refuses the scopes %s when Bitbucket shows them",
     async (scopes, extra) => {
@@ -78,6 +89,20 @@ describe("verifyBitbucketToken", () => {
 })
 
 describe("bitbucketGet", () => {
+  // "Bearer authentication removes the need to provide the Atlassian email tied
+  // to the API token": https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/
+  it("sends an API token as a Bearer token, with no email address", async () => {
+    let authorization: string | null = null
+    server.use(
+      http.get("https://api.bitbucket.org/2.0/who", ({ request }) => {
+        authorization = request.headers.get("authorization")
+        return HttpResponse.json({})
+      }),
+    )
+    await bitbucketGet("ATATT-api-token", "/who")
+    expect(authorization).toBe("Bearer ATATT-api-token")
+  })
+
   it("follows no redirect, so the token stays on the API host", async () => {
     let elsewhere = 0
     server.use(
@@ -112,16 +137,33 @@ describe("bitbucketGet", () => {
 })
 
 describe("bitbucketTokenReadsCode", () => {
+  it("counts only the API request, and sends none when the hour is used up", async () => {
+    expect(await bitbucketTokenReadsCode("good", "acme/web", take)).toBe(true)
+    expect(left).toBe(5)
+    expect(await bitbucketTokenReadsCode("good", "globex/web", take)).toBe(
+      false,
+    )
+    expect(left).toBe(4)
+    left = 0
+    fake.requests.length = 0
+    await expect(
+      bitbucketTokenReadsCode("good", "globex/web", take),
+    ).rejects.toBeInstanceOf(BitbucketRateLimitError)
+    expect(fake.requests).toEqual([])
+  })
+
   it("asks only git when git gives the repository", async () => {
-    expect(await bitbucketTokenReadsCode("good", "acme/web")).toBe(true)
+    expect(await bitbucketTokenReadsCode("good", "acme/web", take)).toBe(true)
     expect(fake.gitChecks).toBe(1)
     expect(fake.requests).toEqual([])
   })
 
   it("asks the API why git refused: out of reach, or a token that ended", async () => {
-    expect(await bitbucketTokenReadsCode("good", "globex/web")).toBe(false)
+    expect(await bitbucketTokenReadsCode("good", "globex/web", take)).toBe(
+      false,
+    )
     await expect(
-      bitbucketTokenReadsCode("ended", "acme/web"),
+      bitbucketTokenReadsCode("ended", "acme/web", take),
     ).rejects.toBeInstanceOf(BitbucketUnauthorizedError)
   })
 
@@ -131,15 +173,15 @@ describe("bitbucketTokenReadsCode", () => {
         HttpResponse.text("", { status: 503 }),
       ),
     )
-    await expect(bitbucketTokenReadsCode("good", "acme/web")).rejects.toThrow(
-      "git 503",
-    )
+    await expect(
+      bitbucketTokenReadsCode("good", "acme/web", take),
+    ).rejects.toThrow("git check failed (503)")
   })
 })
 
 describe("listBitbucketRepositories", () => {
   it("lists the workspace, and always the repository of the setup", async () => {
-    expect(await listBitbucketRepositories("good", "acme/web")).toEqual([
+    expect(await listBitbucketRepositories("good", "acme/web", take)).toEqual([
       "acme/web",
       "acme/api",
     ])
@@ -148,14 +190,14 @@ describe("listBitbucketRepositories", () => {
         HttpResponse.json({ type: "error" }, { status: 403 }),
       ),
     )
-    expect(await listBitbucketRepositories("good", "acme/web")).toEqual([
+    expect(await listBitbucketRepositories("good", "acme/web", take)).toEqual([
       "acme/web",
     ])
   })
 
   it("gives only the repository of the setup for a workspace with no other one", async () => {
     fake.tokens.set("good", [])
-    expect(await listBitbucketRepositories("good", "acme/web")).toEqual([
+    expect(await listBitbucketRepositories("good", "acme/web", take)).toEqual([
       "acme/web",
     ])
   })

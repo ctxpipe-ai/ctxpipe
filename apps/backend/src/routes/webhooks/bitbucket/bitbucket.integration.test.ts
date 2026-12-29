@@ -13,7 +13,7 @@ import { repositories } from "../../../db/schema/repositories.js"
 import { sourceSyncEvents } from "../../../db/schema/workspace_sources.js"
 import { generateObjectId } from "../../../lib/id.js"
 import {
-  addBitbucketWebhookSecret,
+  saveBitbucketWebhookSecret,
   saveBitbucketConnection,
 } from "../../../models/bitbucket-connector.js"
 import { mergeBitbucketSourceEvents } from "../../../services/bitbucket/source-event.js"
@@ -138,11 +138,10 @@ beforeAll(async () => {
     ],
   })
   connectionId = (await connect(org.orgId)) ?? ""
-  await addBitbucketWebhookSecret({
+  await saveBitbucketWebhookSecret({
     orgId: org.orgId,
     connectionId,
     env: parseEnv(process.env),
-    path: "Acme/web",
     secret,
   })
   repositoryId = await addRepository(
@@ -193,27 +192,17 @@ it("refuses a wrong secret, a changed body, a missing signature and an unknown c
   // Each connection accepts only its own secret, for the same repository too.
   for (const { orgId } of [org, other]) {
     const to = (await connect(orgId)) ?? ""
+    expect(await deliver(merged, { to })).toBe(401)
     const own = `the-secret-of-${to}`
-    await addBitbucketWebhookSecret({
+    await saveBitbucketWebhookSecret({
       orgId,
       connectionId: to,
       env: parseEnv(process.env),
-      path: "acme/web",
       secret: own,
     })
     expect(await deliver(merged, { to, secret: own })).toBe(200)
     expect(await deliver(merged, { to })).toBe(401)
     expect(await deliver(merged, { secret: own })).toBe(401)
   }
-  expect(await queuedChanges()).toEqual([])
-})
-
-it("refuses an event of another repository than the one of the secret", async () => {
-  expect(
-    await deliver({
-      ...pullRequest("MERGED"),
-      repository: { full_name: "acme/web-admin" },
-    }),
-  ).toBe(403)
   expect(await queuedChanges()).toEqual([])
 })

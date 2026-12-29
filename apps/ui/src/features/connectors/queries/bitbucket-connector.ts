@@ -53,12 +53,12 @@ export async function fetchBitbucketCatalog(
   })
 }
 
-/** Save the secret of the webhook of one workspace or repository. */
-export async function addBitbucketWebhookSecret(
+/** Save the secret of the webhooks. It replaces the earlier one. */
+export async function saveBitbucketWebhookSecret(
   orgSlug: string,
-  body: { connectionId: string; path: string; secret: string },
+  body: { connectionId: string; secret: string },
 ): Promise<void> {
-  const res = await bitbucket()["webhook-secrets"].$post({
+  const res = await bitbucket()["webhook-secret"].$post({
     param: { orgSlug },
     json: body,
   })

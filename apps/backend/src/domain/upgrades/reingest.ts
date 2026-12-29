@@ -128,7 +128,7 @@ export type ReingestRepository = {
   /** `owner/name` for GitHub; `<host>/<path>` for plain git (`sourceRepositoryName`). */
   repository: string
   url: string
-  /** Null for a plain git repository, which ctxpipe reads with no credential. */
+  /** Null for a plain git repository. */
   githubConnectionId: string | null
 }
 

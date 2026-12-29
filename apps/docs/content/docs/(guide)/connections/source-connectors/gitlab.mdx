@@ -195,9 +195,11 @@ tags. The hourly check finds such a push.
 | "ctxpipe cannot read the merge requests of the GitLab project" | Check the path of the project in the source file, and the role of the token's user. ctxpipe keeps the files that it has, and marks the source after some failed syncs. To remove the files, remove the project from the source file. |
 | A push does not start the indexing | In GitLab, open the webhook and read **Recent events**. A `401` means that the setup does not have the signing token of this webhook. A `403` means that you saved the token for another project or group: save it again with the correct path. GitLab turns off a webhook that fails four times in a row. |
 
-To remove the connection, open the menu of the connector card. Then delete the
-webhook and the access token in GitLab. The Workspaces keep their source files
-and the files under `gitlab/`. ctxpipe can then read only the public repositories,
-and the merge requests and issues stop syncing.
+To remove the connection, open the menu of the connector card and select **Remove
+connector**. Then delete the webhook and the access token in GitLab. The
+Workspaces keep their source files and the files under `gitlab/`. The merge
+requests and issues of the connection stop syncing. ctxpipe can then read a
+private repository only if another GitLab connection of your organization can
+read it.
 
 On your own deployment, see [Self-host GitLab](/docs/self-hosting/gitlab).

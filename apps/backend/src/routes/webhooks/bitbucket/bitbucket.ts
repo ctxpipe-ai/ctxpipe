@@ -84,10 +84,12 @@ export function registerBitbucketWebhookRoute(app: OpenAPIHono<AppEnv>) {
     const signature = readBitbucketSignature(c.req.header("x-hub-signature"))
     const target =
       signature && (await getBitbucketWebhookTarget(connectionId, c.var.env))
-    const paths = target
-      ? verifyBitbucketSignature(signature, rawBody, target.webhookSecrets)
-      : []
-    if (!target || !paths.length) return c.json({ error: "Unauthorized" }, 401)
+    if (
+      !signature ||
+      !target ||
+      !verifyBitbucketSignature(signature, rawBody, target.webhookSecret)
+    )
+      return c.json({ error: "Unauthorized" }, 401)
     noteResolvedWebhookConnections([{ orgId: target.orgId, id: connectionId }])
 
     // The signature does not cover the `X-Event-Key` header, so the kind of the
@@ -97,16 +99,6 @@ export function registerBitbucketWebhookRoute(app: OpenAPIHono<AppEnv>) {
       .safeParse(payload)
       .data?.repository.full_name.toLowerCase()
     if (!repository) return c.body(null, 200)
-    // A secret counts only for the workspace or repository of its webhook.
-    if (
-      !paths.some(
-        (path) => repository === path || repository.startsWith(`${path}/`),
-      )
-    )
-      return c.json(
-        { error: "The secret is saved for another workspace or repository" },
-        403,
-      )
     const push = pushSchema.safeParse(payload).data?.push
     const change = bitbucketPullRequestChange(payload)
     try {

@@ -125,11 +125,8 @@ export const workspaceSourcesSync = defineWorkflow(
   async ({ input: queued, step, run }) => {
     const input = workspaceSourcesSyncInputSchema.parse(queued)
     const env = parseEnv(process.env as Record<string, string | undefined>)
-    const write = async (
-      slice: Parameters<typeof writeWorkspaceSlice>[0],
-    ): Promise<void> => {
-      await writeWorkspaceSlice(slice, env)
-    }
+    const write = (slice: Parameters<typeof writeWorkspaceSlice>[0]) =>
+      writeWorkspaceSlice(slice, env)
     if (input.kind === "cleanup")
       return step.run({ name: "cleanup-removed-sources" }, async () => ({
         writes: (

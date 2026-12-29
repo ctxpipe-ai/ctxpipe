@@ -45,7 +45,12 @@ export async function plainGitReadCredential(input: {
   for (const connection of connections) {
     const token = decryptConnectionSecret(connection.accessTokenEnc, env)
     try {
-      if (await host.readsCode(token, path))
+      if (
+        await host.readsCode(token, path, {
+          orgId: input.orgId,
+          connectionId: connection.id,
+        })
+      )
         return { username: host.username, token }
     } catch (error) {
       if (!host.isUnauthorized(error)) {

@@ -17,11 +17,7 @@ import {
   bitbucketPullRequestsRoot,
 } from "./converter.js"
 
-/** The first import reads this many pull requests of one repository. */
-const BITBUCKET_IMPORT_MAX = 200
-
 const PAGE = 50
-const DAY_MS = 24 * 60 * 60 * 1000
 
 const time = z.string().refine((value) => !Number.isNaN(Date.parse(value)), {
   message: "Use an ISO 8601 time",
@@ -68,7 +64,7 @@ const pullRequestSchema = z
   .transform((item) => ({
     id: item.id,
     title: item.title,
-    state: item.state as "MERGED" | "DECLINED",
+    state: item.state,
     draft: item.draft,
     description: item.summary?.raw ?? "",
     reason: item.reason ?? "",
@@ -86,6 +82,7 @@ const pullRequestSchema = z
     sourceBranch: item.source?.branch?.name ?? null,
     targetBranch: item.destination?.branch?.name ?? null,
     base: item.destination?.commit?.hash,
+    source: item.source?.commit?.hash,
     merge: item.merge_commit?.hash,
     commentCount: item.comment_count,
     createdAt: item.created_on,
@@ -93,58 +90,53 @@ const pullRequestSchema = z
     closedAt: item.closed_on ?? null,
   }))
 
-type PullRequest = z.infer<typeof pullRequestSchema>
+type ListedPullRequest = z.infer<typeof pullRequestSchema>
+type PullRequest = ListedPullRequest & { state: "MERGED" | "DECLINED" }
 
-const LIST_FIELDS = [
-  "next",
-  "size",
-  ...[
-    ...["id", "title", "state", "draft", "summary.raw", "reason"],
-    ...["author.display_name", "closed_by.display_name"],
-    ...["participants.role", "participants.approved", "participants.state"],
-    ...["participants.user.display_name", "source.branch.name"],
-    ...["destination.branch.name", "destination.commit.hash"],
-    ...["merge_commit.hash", "comment_count"],
-    ...["created_on", "updated_on", "closed_on"],
-  ].map((field) => `values.${field}`),
-].join(",")
-
-const COMMENT_FIELDS = [
-  "next",
-  ...[
-    ...["deleted", "pending", "content.raw", "user.display_name"],
-    ...["created_on", "inline.path", "inline.from", "inline.to"],
-  ].map((field) => `values.${field}`),
-].join(",")
+/** The query asks for no open one and no draft; this check does not trust it. */
+const isMirrored = (item: ListedPullRequest): item is PullRequest =>
+  (item.state === "MERGED" || item.state === "DECLINED") && !item.draft
 
 type Get = (
   path: string,
   search: ReadonlyArray<readonly [string, string]>,
 ) => Promise<Response>
 
-/** One page of merged and declined pull requests, the last changed first. */
+/** One page of merged and declined pull requests, or null without access. */
 async function listPage(
   get: Get,
   repository: string,
-  select: { page: number } | { ids: readonly number[] },
+  select:
+    | { ids: readonly number[] }
+    | { q: string; sort: string; page: number },
 ) {
+  const fields = [
+    ...["id", "title", "state", "draft", "summary.raw", "reason"],
+    ...["author.display_name", "closed_by.display_name"],
+    ...["participants.role", "participants.approved", "participants.state"],
+    ...["participants.user.display_name", "source.branch.name"],
+    ...["source.commit.hash", "destination.branch.name"],
+    ...["destination.commit.hash", "merge_commit.hash", "comment_count"],
+    ...["created_on", "updated_on", "closed_on"],
+  ].map((field) => `values.${field}`)
   const response = await get(`/repositories/${repository}/pullrequests`, [
     ["state", "MERGED"],
     ["state", "DECLINED"],
     ["pagelen", String(PAGE)],
-    ["fields", LIST_FIELDS],
-    ...("page" in select
-      ? ([
-          ["sort", "-updated_on"],
-          ["page", String(select.page)],
-        ] as const)
-      : ([["q", select.ids.map((id) => `id=${id}`).join(" OR ")]] as const)),
+    ["fields", ["next", "size", ...fields].join(",")],
+    ...("ids" in select
+      ? [["q", select.ids.map((id) => `id=${id}`).join(" OR ")] as const]
+      : [
+          ...(select.q ? [["q", select.q] as const] : []),
+          ["sort", select.sort] as const,
+          ["page", String(select.page)] as const,
+        ]),
   ])
   if (isBitbucketNotFound(response)) {
     response.body?.cancel().catch(() => {})
-    return "not_found" as const
+    return null
   }
-  const page = await readBitbucketJson(
+  return readBitbucketJson(
     response,
     z.object({
       next: z.string().optional(),
@@ -153,93 +145,91 @@ async function listPage(
     }),
     "pull request list",
   )
-  return {
-    listed: page.values,
-    // The query asks for no open one and no draft; this check does not trust it.
-    items: page.values.filter(
-      (item) => ["MERGED", "DECLINED"].includes(item.state) && !item.draft,
-    ),
-    next: page.next !== undefined,
-    size: page.size,
-  }
 }
 
-/** The newest 100 comments that are published and not deleted. */
+/** The comments that are published and not deleted, the oldest first. */
 async function readComments(
   get: Get,
   repository: string,
   id: number,
 ): Promise<{ comments: BitbucketComment[]; moreComments: boolean }> {
-  const page = await readBitbucketJson(
-    await get(`/repositories/${repository}/pullrequests/${id}/comments`, [
-      ["pagelen", "100"],
-      ["sort", "-created_on"],
-      ["fields", COMMENT_FIELDS],
-    ]),
-    z.object({
-      next: z.string().optional(),
-      values: z
-        .array(
-          z.object({
-            deleted: z.boolean(),
-            // A comment of a review that its author did not publish yet.
-            pending: z.boolean(),
-            content: z.object({ raw: z.string().nullish() }).nullish(),
-            user: person,
-            created_on: time,
-            inline: z
-              .object({
-                path: z.string(),
-                from: z.number().nullish(),
-                to: z.number().nullish(),
-              })
-              .nullish(),
-          }),
-        )
-        .default([]),
-    }),
-    "comment list",
-  )
-  return {
-    comments: page.values
-      .filter((comment) => !comment.deleted && !comment.pending)
-      .map((comment) => ({
-        author: comment.user,
-        createdAt: comment.created_on,
-        body: comment.content?.raw ?? "",
-        file: comment.inline?.path ?? null,
-        line: comment.inline?.to ?? comment.inline?.from ?? null,
-      }))
-      .reverse(),
-    moreComments: page.next !== undefined,
+  const comments: BitbucketComment[] = []
+  let next = true
+  // At most 2,000 comments, as in the GitHub mirror.
+  for (let page = 1; next && page <= 20; page += 1) {
+    const read = await readBitbucketJson(
+      await get(`/repositories/${repository}/pullrequests/${id}/comments`, [
+        ["pagelen", "100"],
+        ["page", String(page)],
+        ["sort", "-created_on"],
+        [
+          "fields",
+          "next,values.deleted,values.pending,values.content.raw,values.user.display_name,values.created_on,values.inline.path,values.inline.from,values.inline.to",
+        ],
+      ]),
+      z.object({
+        next: z.string().optional(),
+        values: z
+          .array(
+            z.object({
+              deleted: z.boolean(),
+              // A comment of a review that its author did not publish yet.
+              pending: z.boolean(),
+              content: z.object({ raw: z.string().nullish() }).nullish(),
+              user: person,
+              created_on: time,
+              inline: z
+                .object({
+                  path: z.string(),
+                  from: z.number().nullish(),
+                  to: z.number().nullish(),
+                })
+                .nullish(),
+            }),
+          )
+          .default([]),
+      }),
+      "comment list",
+    )
+    for (const comment of read.values)
+      if (!comment.deleted && !comment.pending)
+        comments.push({
+          author: comment.user,
+          createdAt: comment.created_on,
+          body: comment.content?.raw ?? "",
+          file: comment.inline?.path ?? null,
+          line: comment.inline?.to ?? comment.inline?.from ?? null,
+        })
+    next = read.next !== undefined
   }
+  return { comments: comments.reverse(), moreComments: next }
 }
 
-/** The read of one repository: its next pull requests, the last changed first. */
+/** The read of one repository, and its position. */
 class Walk {
   readonly root: string
-  readonly known: Set<string>
-  readonly written: GitFileChange[] = []
-  queue: PullRequest[] = []
-  /** The last change of the oldest pull request that Bitbucket listed. */
-  oldest: string | null = null
-  listed = 0
-  /** The listed ones that the mirror leaves out. */
-  private dropped = 0
-  total: number | null = null
-  done = false
+  readonly known: ReadonlySet<string>
+  readonly read = new Map<
+    number,
+    { item: PullRequest } & Awaited<ReturnType<typeof readComments>>
+  >()
+  /** Undefined until the first list of the import. */
+  state: BitbucketReadState | undefined
+  /** Some files were lost, or a new Workspace needs them: import again. */
+  readonly again: boolean
+  readonly resumedAt: string | null
+  queue: ListedPullRequest[] = []
+  private readonly seen = new Set<number>()
+  private page = 1
+  private listed = false
   missing = false
   error: unknown
-  /** A pull request that has a file could not be read again. */
-  failedUpdate = false
-  /** Read again what changed after this time. */
-  readonly since: number
 
   constructor(
     readonly repository: string,
     existing: ReadonlyArray<{ path: string; sha: string | null }>,
-    readonly state: BitbucketReadState | undefined,
-    now: Date,
+    state: BitbucketReadState | undefined,
+    readonly start: Date,
   ) {
     this.root = bitbucketPullRequestsRoot(repository)
     // A path with no sha is not in each Workspace that selects the repository.
@@ -248,86 +238,188 @@ class Walk {
         .filter(({ path, sha }) => sha !== null && path.startsWith(this.root))
         .map(({ path }) => path),
     )
-    const at = state ? Date.parse(state.at) : 0
-    // The files of an earlier sync can be lost before their commit, so a
-    // later sync reads the last two days again. The next part of an import
-    // does not: it would spend its requests on the same pull requests.
-    const again =
-      now.getTime() - at > 2 * 60 * 60 * 1000 ? 2 * DAY_MS : 5 * 60 * 1000
-    this.since = state ? at - again : Number.NEGATIVE_INFINITY
+    this.again = state !== undefined && this.known.size < state.files
+    this.state = state && { ...state, retry: [...state.retry] }
+    this.resumedAt = this.again ? null : (state?.before ?? null)
   }
 
-  pathOf(item: PullRequest): string {
-    return `${this.root}${item.id}.md`
+  get ended(): boolean {
+    return this.missing || this.error !== undefined
   }
 
-  private isDue(item: PullRequest): boolean {
-    const updated = Date.parse(item.updatedAt)
-    return (
-      !this.known.has(this.pathOf(item)) ||
-      updated > this.since ||
-      (this.state?.downTo != null && updated <= Date.parse(this.state.downTo))
+  pathOf({ id }: { id: number }): string {
+    return `${this.root}${id}.md`
+  }
+
+  /**
+   * The next sync starts two days back: the commit of a queued write can still
+   * fail, and then that sync writes the files again. The parts of an import
+   * follow each other each hour, so they start only some minutes back. Else
+   * the same changes could use up each hour.
+   */
+  private position(): string {
+    const importing = !this.state || this.state.left > 0
+    return apiTime(
+      this.start.getTime() - (importing ? 5 : 2 * 24 * 60) * 60 * 1000,
     )
   }
 
-  /** List pages until one pull request waits, or the repository is read. */
-  async fill(get: Get): Promise<void> {
-    while (!this.queue.length && !this.done) {
-      const page = await listPage(get, this.repository, {
-        page: Math.floor(this.listed / PAGE) + 1,
+  /** Read one pull request. A failure goes to the next sync. */
+  async readItem(get: Get, item: PullRequest): Promise<void> {
+    let failed = false
+    try {
+      this.read.set(item.id, {
+        item,
+        ...(item.commentCount > 0
+          ? await readComments(get, this.repository, item.id)
+          : { comments: [], moreComments: false }),
       })
-      if (page === "not_found") {
+    } catch (error) {
+      if (
+        error instanceof BitbucketRateLimitError ||
+        error instanceof BitbucketUnauthorizedError
+      )
+        throw error
+      failed = true
+      getLogger().warn("A Bitbucket pull request could not be read", {
+        step: "bitbucket.pull_request.read",
+        pullRequest: item.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+    if (this.state)
+      this.state.retry = [
+        ...this.state.retry.filter((id) => id !== item.id),
+        ...(failed ? [item.id] : []),
+      ].slice(-PAGE)
+  }
+
+  async readIds(get: Get, ids: readonly number[]): Promise<void> {
+    for (let index = 0; index < ids.length; index += PAGE) {
+      const page = await listPage(get, this.repository, {
+        ids: ids.slice(index, index + PAGE),
+      })
+      if (!page) {
         this.missing = true
-        this.done = true
         return
       }
-      this.listed += PAGE
-      this.oldest = page.listed.at(-1)?.updatedAt ?? this.oldest
-      this.dropped += page.listed.length - page.items.length
-      this.total =
-        Math.min(BITBUCKET_IMPORT_MAX, page.size ?? BITBUCKET_IMPORT_MAX) -
-        this.dropped
-      this.queue = page.items.filter((item) => this.isDue(item))
-      this.done =
-        !page.next ||
-        this.listed >= BITBUCKET_IMPORT_MAX ||
-        // Each older one has its file and did not change.
-        (this.state?.downTo === null &&
-          this.known.size >= this.total &&
-          Date.parse(this.oldest ?? "") <= this.since)
+      for (const item of page.values)
+        if (isMirrored(item)) await this.readItem(get, item)
+      // One that is gone needs no other try.
+      const given = new Set(page.values.map(({ id }) => id))
+      if (this.state)
+        this.state.retry = this.state.retry.filter(
+          (id) => !ids.includes(id) || given.has(id),
+        )
     }
   }
 
   /**
-   * How far this sync came. `unread` is the first pull request that it planned
-   * and did not read. Undefined when Bitbucket gave no list.
+   * Read each change after the position, the oldest first. The position moves
+   * with each one, so a stop continues there and reads none again.
    */
-  stateAfter(
-    unread: PullRequest | undefined,
-    start: Date,
-  ): BitbucketReadState | undefined {
-    if (this.missing || this.error || this.total === null) return undefined
-    const old = this.state
-    const stop =
-      unread?.updatedAt ??
-      this.queue[0]?.updatedAt ??
-      (this.done ? null : this.oldest)
-    const paths = new Set([
-      ...this.known,
-      ...this.written.map(({ path }) => path),
-    ])
-    const progress = { read: paths.size, total: this.total }
-    if (old && (this.failedUpdate || (stop && Date.parse(stop) > this.since)))
-      return { ...old, ...progress }
-    const downTo =
-      stop === null || old?.downTo === null
-        ? null
-        : old && Date.parse(old.downTo ?? "") < Date.parse(stop)
-          ? old.downTo
-          : stop
-    return { at: start.toISOString(), downTo, ...progress }
+  async readChanges(get: Get): Promise<void> {
+    const { state } = this
+    if (!state) return
+    if (state.retry.length) await this.readIds(get, state.retry)
+    const seen = new Set<number>()
+    for (let page = 1; !this.missing;) {
+      const list = await listPage(get, this.repository, {
+        q: `updated_on >= ${state.at}`,
+        sort: "updated_on",
+        page,
+      })
+      if (!list) {
+        this.missing = true
+        return
+      }
+      const fresh = list.values.filter(({ id }) => !seen.has(id))
+      for (const item of fresh) {
+        seen.add(item.id)
+        if (isMirrored(item)) await this.readItem(get, item)
+        state.at = item.updatedAt
+      }
+      if (!list.next) break
+      // A change during the read moves the pages, so the next list starts at
+      // the position. Only equal times need the next page.
+      page = fresh.length ? 1 : page + 1
+    }
+    state.stopped = false
+    state.at = this.position()
+  }
+
+  /** List the import, the last changed first, until one waits in the queue. */
+  async fill(get: Get): Promise<void> {
+    while (!this.queue.length && !this.ended) {
+      const { state } = this
+      const restart = !state || (this.again && !this.listed)
+      if (!restart && state.left <= 0) return
+      const before = restart ? null : state.before
+      const list = await listPage(get, this.repository, {
+        q: before ? `updated_on <= ${before}` : "",
+        sort: "-updated_on",
+        page: this.page,
+      })
+      if (!list) {
+        this.missing = true
+        return
+      }
+      if (restart) {
+        // The first import reads the 200 that changed last.
+        const total = Math.min(200, list.size ?? PAGE)
+        this.state = {
+          at: state?.at ?? this.position(),
+          stopped: false,
+          before: null,
+          total,
+          left: total,
+          retry: state?.retry ?? [],
+          files: 0,
+        }
+      }
+      this.listed = true
+      const fresh = list.values.filter(({ id }) => !this.seen.has(id))
+      for (const { id } of fresh) this.seen.add(id)
+      this.queue = fresh
+      this.page = fresh.length ? 1 : this.page + 1
+      if (!list.next && !fresh.length && this.state) this.state.left = 0
+    }
+  }
+
+  /** Read the first one of the queue, and move the position of the import. */
+  async readNext(get: Get): Promise<void> {
+    const [item] = this.queue
+    const { state } = this
+    if (!item || !state) return
+    const known = this.known.has(this.pathOf(item))
+    // The last part of the import read and counted the one at its end.
+    const counted = known && item.updatedAt === this.resumedAt
+    if (
+      isMirrored(item) &&
+      !counted &&
+      !(known && this.again) &&
+      !this.read.has(item.id)
+    )
+      await this.readItem(get, item)
+    this.queue.shift()
+    if (!counted) state.left -= 1
+    state.before = item.updatedAt
+    if (state.left <= 0) this.queue = []
+  }
+
+  /** The state to save, with the files that the Workspaces have now. */
+  stateAfter(ids: boolean): BitbucketReadState | undefined {
+    if (this.ended || !this.state) return undefined
+    if (ids) return this.state
+    const files = new Set(this.known)
+    for (const id of this.read.keys()) files.add(this.pathOf({ id }))
+    return { ...this.state, files: files.size }
   }
 }
+
+/** A time as the filter of the API takes it. */
+const apiTime = (time: number) =>
+  new Date(time).toISOString().replace("Z", "+00:00")
 
 export type BitbucketRead = {
   /** The files of each repository, or why there are none. */
@@ -341,12 +433,13 @@ export type BitbucketRead = {
 }
 
 /**
- * Read the pull requests of the repositories, the last changed of all of them
- * first, until the requests of the hour are used up. A list page gives 50 pull
- * requests with their description and reviewers. Only a new or changed pull
- * request with comments costs one request more (ADR-095). The read never says
- * that a file must go: Bitbucket opens no merged or declined pull request
- * again. With `ids`, it reads only these pull requests.
+ * Read the pull requests of the repositories until the requests of the hour
+ * are used up: first each change since the last sync, then the import, the
+ * last changed of all repositories first. A list page gives 50 pull requests
+ * with their description and reviewers. Only a new or changed pull request
+ * with comments costs one request more (ADR-095). The read never says that a
+ * file must go: Bitbucket opens no merged or declined pull request again. With
+ * `ids`, it reads only these pull requests.
  */
 export async function readBitbucketPullRequests(input: {
   accessToken: string
@@ -354,159 +447,95 @@ export async function readBitbucketPullRequests(input: {
   ids?: ReadonlyMap<string, readonly number[]> | undefined
   existing: ReadonlyArray<{ path: string; sha: string | null }>
   states: Readonly<Record<string, BitbucketReadState>>
-  /** The requests that the hour has at the start. */
-  left: number
   /** Take one request of the hour. False when there is none. */
   take: () => Promise<boolean>
 }): Promise<BitbucketRead> {
   const start = new Date()
-  let left = input.left
   let nearLimit = false
   let stopped = false
   const get: Get = async (path, search) => {
     if (nearLimit || !(await input.take())) throw new BitbucketRateLimitError()
-    left -= 1
     const response = await bitbucketGet(input.accessToken, path, search)
     nearLimit = response.headers.get("x-ratelimit-nearlimit") === "true"
     return response
   }
-  /** False when the read of all repositories must stop. */
-  const attempt = async (
-    read: () => Promise<void>,
-    failed: (error: unknown) => void,
-  ): Promise<boolean> => {
+  /** A failure ends only its repository, and the limit stops all of them. */
+  const attempt = async (walk: Walk, read: () => Promise<void>) => {
+    if (stopped || walk.ended) return
     try {
       await read()
-      return true
     } catch (error) {
       if (error instanceof BitbucketUnauthorizedError) throw error
-      if (!(error instanceof BitbucketRateLimitError)) {
-        failed(error)
-        return true
-      }
-      stopped = true
-      return false
+      if (error instanceof BitbucketRateLimitError) stopped = true
+      else walk.error = error
     }
   }
 
+  const { ids } = input
   const walks = input.repositories.map(
     (repository) =>
       new Walk(repository, input.existing, input.states[repository], start),
   )
-  const plan: Array<{ walk: Walk; item: PullRequest }> = []
-  const failWalk = (walk: Walk) => (error: unknown) => {
-    walk.error = error
-    walk.done = true
-    walk.queue = []
+  for (const walk of walks) {
+    // A stop below leaves the mark: the next full sync reads the rest.
+    const wasStopped = walk.state?.stopped ?? false
+    if (walk.state) walk.state.stopped = true
+    await attempt(walk, async () => {
+      if (!ids) return walk.readChanges(get)
+      await walk.readIds(get, ids.get(walk.repository) ?? [])
+      if (walk.state) walk.state.stopped = wasStopped
+    })
   }
-  if (input.ids) {
-    for (const walk of walks) {
-      const ids = input.ids.get(walk.repository) ?? []
-      for (let index = 0; index < ids.length && !stopped; index += PAGE)
-        await attempt(async () => {
-          const page = await listPage(get, walk.repository, {
-            ids: ids.slice(index, index + PAGE),
-          })
-          if (page === "not_found") walk.missing = true
-          else for (const item of page.items) plan.push({ walk, item })
-        }, failWalk(walk))
-    }
-  } else {
-    for (const walk of walks)
-      if (!(await attempt(() => walk.fill(get), failWalk(walk)))) break
-    let cost = 0
+  if (!ids) {
+    for (const walk of walks) await attempt(walk, () => walk.fill(get))
     while (!stopped) {
       const [walk] = walks
-        .filter(({ queue }) => queue.length > 0)
+        .filter(({ queue, ended }) => queue.length > 0 && !ended)
         .sort((a, b) => updatedAt(b.queue[0]) - updatedAt(a.queue[0]))
-      const item = walk?.queue[0]
-      if (!walk || !item) break
-      cost += item.commentCount > 0 ? 1 : 0
-      if (cost > left) {
-        stopped = true
-        break
-      }
-      walk.queue.shift()
-      plan.push({ walk, item })
-      await attempt(() => walk.fill(get), failWalk(walk))
+      if (!walk) break
+      await attempt(walk, async () => {
+        await walk.readNext(get)
+        await walk.fill(get)
+      })
     }
   }
 
-  const changedFiles = new Map<Walk, Map<number, string[]>>()
+  const repositories: BitbucketRead["repositories"] = new Map()
+  const states: BitbucketRead["states"] = {}
   for (const walk of walks) {
-    const merges = plan.flatMap(({ walk: owner, item }) =>
-      owner === walk && item.state === "MERGED" && item.base && item.merge
-        ? [{ id: item.id, base: item.base, merge: item.merge }]
-        : [],
-    )
-    if (!merges.length || walk.error) continue
-    try {
-      changedFiles.set(
-        walk,
-        await readChangedFiles({
+    const reads = [...walk.read.values()]
+    if (!walk.ended)
+      try {
+        const files = await readChangedFiles({
           accessToken: input.accessToken,
           repository: walk.repository,
-          merges,
-        }),
-      )
-    } catch (error) {
-      failWalk(walk)(error)
-    }
-  }
-
-  const unread = new Map<Walk, PullRequest>()
-  let outOfRequests = false
-  for (const { walk, item } of plan) {
-    if (walk.error) continue
-    if (!outOfRequests)
-      outOfRequests = !(await attempt(
-        async () => {
-          const read =
-            item.commentCount > 0
-              ? await readComments(get, walk.repository, item.id)
-              : { comments: [], moreComments: false }
-          walk.written.push(
+          changes: reads.flatMap(({ item }) => {
+            const merged = item.state === "MERGED"
+            const head = merged ? item.merge : item.source
+            return item.base && head
+              ? [{ id: item.id, base: item.base, head, merged }]
+              : []
+          }),
+        })
+        repositories.set(walk.repository, {
+          files: reads.map(({ item, ...read }) =>
             bitbucketPullRequestFile(walk.repository, item, {
               ...read,
-              files: changedFiles.get(walk)?.get(item.id) ?? [],
+              files: files.get(item.id) ?? [],
             }),
-          )
-        },
-        // One pull request that fails does not stop the others. A later sync
-        // reads it again.
-        (error) => {
-          walk.failedUpdate ||= walk.known.has(walk.pathOf(item))
-          getLogger().warn("A Bitbucket pull request could not be read", {
-            step: "bitbucket.pull_request.read",
-            pullRequest: item.id,
-            error: error instanceof Error ? error.message : String(error),
-          })
-        },
-      ))
-    if (outOfRequests && !unread.has(walk)) unread.set(walk, item)
+          ),
+        })
+      } catch (error) {
+        walk.error = error
+      }
+    if (walk.error !== undefined)
+      repositories.set(walk.repository, { error: walk.error })
+    else if (walk.missing) repositories.set(walk.repository, { missing: true })
+    const state = walk.stateAfter(ids !== undefined)
+    if (state) states[walk.repository] = state
   }
-
-  const states: Record<string, BitbucketReadState> = {}
-  if (!input.ids)
-    for (const walk of walks) {
-      const state = walk.stateAfter(unread.get(walk), start)
-      if (state) states[walk.repository] = state
-    }
-  return {
-    repositories: new Map(
-      walks.map((walk) => [
-        walk.repository,
-        walk.error
-          ? { error: walk.error }
-          : walk.missing
-            ? { missing: true }
-            : { files: walk.written },
-      ]),
-    ),
-    states,
-    stopped,
-  }
+  return { repositories, states, stopped }
 }
 
-const updatedAt = (item: PullRequest | undefined) =>
+const updatedAt = (item: ListedPullRequest | undefined) =>
   item ? Date.parse(item.updatedAt) : 0
