@@ -211,6 +211,7 @@ source also has `connection`. An unknown key makes the file **Not valid**.
 | Buildkite | `sources/buildkite/<name>.md` | `pipelines`: a list of pipeline slugs |
 | Plain | `sources/plain/<name>.md` | `helpCenters` (Help Center ids) and `labels` (label type ids). At least one of them. |
 | GitLab | `sources/gitlab/<name>.md` | `projects` (full project paths, for example `acme/platform/web`) and `groups` (full group paths, for their epics). At least one of them. |
+| Bitbucket | `sources/bitbucket/<name>.md` | `repositories` (workspace and repository, for example `acme/web`) for their pull requests. At least one. |
 | Plain git | `sources/git/<host>/<name>.md` | `url`, and optional `commit`: a full commit SHA that pins the repository |
 
 Each path segment after the provider folder matches

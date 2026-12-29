@@ -1,0 +1,214 @@
+---
+title: Bitbucket connector
+description: Connect bitbucket.org with an access token, so that ctxpipe can read your private repositories and pull requests.
+---
+
+The **Bitbucket connector** lets ctxpipe read Bitbucket Cloud (bitbucket.org). It
+does two things:
+
+- **Private repositories.** You link each repository to a
+  [Workspace](/docs/workspaces) with a source file. ctxpipe then indexes its code
+  and docs, as for a repository on GitHub.
+- **Pull requests.** You select repositories for a Workspace. ctxpipe writes each
+  merged or declined pull request as a Markdown file into the Workspace
+  repository, and links it to the code and to the other items.
+
+ctxpipe only reads from Bitbucket. It does not push, comment, or change a
+repository. The repository of a Workspace itself must be on GitHub.
+
+## What ctxpipe reads
+
+- The code and docs of each repository that you link: its default branch, or the
+  commit that the source file pins.
+- The names of the repositories in the workspace of the token, for the list in the
+  setup.
+- The 200 merged and declined pull requests of each selected repository that
+  changed last, and each later one: the title, the description, the reviewers and
+  their decisions, the branches, the newest 100 comments, the reason of a decline,
+  and the paths of the changed files.
+
+Each file holds the display names of the people and the dates. ctxpipe replaces
+each email address and each mention in the text.
+
+ctxpipe leaves out open pull requests, drafts, deleted comments, comments that
+their author did not publish yet, the diffs, builds, and uploaded files. Bitbucket
+has no issues and no wiki any more.
+
+Bitbucket Data Center works only for a repository that needs no credential. See
+[Plain git repositories](/docs/workspaces/linked-repositories#plain-git-repositories).
+
+## Select a token
+
+The token needs the permissions **Repositories: Read** and **Pull requests:
+Read**, and no other permission.
+
+| Token | Plan on Bitbucket | What it reads |
+| --- | --- | --- |
+| [Workspace access token](https://support.atlassian.com/bitbucket-cloud/docs/workspace-access-tokens/) (recommended) | Premium | Each repository of the workspace |
+| [Project access token](https://support.atlassian.com/bitbucket-cloud/docs/project-access-tokens/) | Premium | Each repository of the project |
+| [Repository access token](https://support.atlassian.com/bitbucket-cloud/docs/repository-access-tokens/) | See the Bitbucket docs | One repository |
+| [API token](https://support.atlassian.com/bitbucket-cloud/docs/api-tokens/) with the scopes `read:repository:bitbucket` and `read:pullrequest:bitbucket` | Each plan | Each repository that its user can read |
+
+An API token stops when its user leaves, and it reads all the repositories of that
+user. If you need one, make a Bitbucket user only for ctxpipe, give it read access
+to your repositories, and make the token as that user. An app password does not
+work.
+
+A token can have a last day. Bitbucket does not tell ctxpipe that day, so write it
+down. To replace the token before that day, select **Manage** on the connector
+card, then **Replace the access token**.
+
+## Setup flow
+
+You must be an owner or an admin of the ctxpipe organization.
+
+<Steps>
+  <Step>
+    ### Connect Bitbucket
+
+    Open **Connectors**, select **Add connection**, then select **Connect** on
+    the **Bitbucket** row. Paste the token, and give one repository that it can
+    read, for example `acme/web`. ctxpipe checks the token with this repository
+    before it saves it. ctxpipe keeps the token encrypted and never shows it again.
+
+    To read repositories that no single token can read, add one connection for each
+    token. For each repository, ctxpipe uses the token that can read it.
+  </Step>
+
+  <Step>
+    ### Add the webhook
+
+    The webhook tells ctxpipe about a push, and about a changed pull request. Add
+    one webhook in each repository: open **Repository settings → Webhooks**, and
+    select **Add webhook**. You must be an admin of the repository.
+
+    1. **URL:** paste the URL that the setup shows.
+    2. **Secret:** select **Generate secret**, and copy it. Bitbucket does not show
+       it again after you save the webhook. ctxpipe refuses a webhook with no
+       secret.
+    3. **Triggers:** select **Push** for the repository. For the pull request,
+       select **Merged**, **Declined**, and the comment events. Then save the
+       webhook.
+    4. In the setup, give the repository of this webhook, for example `acme/web`.
+       Then paste the secret.
+
+    A secret counts only for the repository or the workspace that you save it
+    with. For the webhook of one more repository, select **Manage** on the
+    connector card, then **Add another webhook**. ctxpipe keeps the newest 50
+    secrets of a connection. To replace a secret, save the new one with the same
+    name. The old one stops at once.
+  </Step>
+
+  <Step>
+    ### Add repositories
+
+    This step is for the code of a repository.
+
+    In the Workspace, open the **Settings** tab. Under **Sources**, choose **Add
+    repositories**, then **Paste URL**. Paste the HTTPS URL of the repository with
+    no user name, for example `https://bitbucket.org/acme/web.git`. Then merge the
+    pull request that ctxpipe opens.
+
+    The pull request adds a source file under `sources/git/`:
+
+    ```markdown
+    ---
+    provider: git
+    url: https://bitbucket.org/acme/web.git
+    ---
+    ```
+
+    The file holds no token and no connection.
+  </Step>
+
+  <Step>
+    ### Add pull requests
+
+    The webhook is not necessary for this step. In the setup, select **Add pull
+    requests**. Select the Workspaces, then the repositories for each. Merge the
+    pull request that ctxpipe opens. The list shows the 1,000 repositories of the
+    workspace that changed last. For another one, write its name in the source
+    file. The pull request adds a source file under `sources/bitbucket/`:
+
+    ```markdown
+    ---
+    provider: bitbucket
+    connection: con_example
+    repositories:
+      - acme/web
+    ---
+    ```
+
+    After the merge, ctxpipe writes the files as
+    `bitbucket/pull-requests/<workspace>/<repository>/<number>.md`.
+
+    In these files, `pull request #12` is a link to pull request 12 of the same
+    repository. A full Bitbucket URL is a link too. When the repository is also a
+    repository of the Workspace, a merged pull request links to the packages whose
+    files it changed.
+  </Step>
+</Steps>
+
+## How long the first import takes
+
+Bitbucket allows about 1,000 API requests an hour for one token. ctxpipe uses at
+most 600 of them, for all the sources and webhooks of the connection together.
+The first import of one repository needs at most about 200 requests.
+
+| Repositories | Time of the first import |
+| --- | --- |
+| 1 to 3 | Minutes |
+| 10 | 2 to 4 hours |
+| 50 | 11 to 17 hours |
+
+ctxpipe reads the newest pull requests of all the repositories first. When the
+hour has no request left, ctxpipe stops and goes on an hour later. It keeps each
+file that it has. Until the import ends, the source shows how many pull requests
+it has read. The code does not wait for this import: git has its own limit.
+
+## How content stays current
+
+After a push to the default branch, ctxpipe indexes the repository again.
+Without the webhook, ctxpipe looks for a new commit one time each hour, and
+indexes the repository when it finds one.
+
+After a merge, a decline, or a comment on a closed pull request, ctxpipe updates
+the one file. It joins the changes of 10 minutes into one commit. A full sync each
+day finds the changes that no webhook sent. ctxpipe keeps the file of an older pull
+request.
+
+## How ctxpipe protects the token
+
+- Only the connections of your organization give a token for your repositories.
+- ctxpipe uses the token only for a repository that a merged source file of a
+  Workspace names. The GitHub App of your organization must cover the Workspace
+  repository. So a member cannot use the token through a repository of their own.
+- Each member of your organization can read what ctxpipe indexed from the
+  repository, because each member can open each Workspace. See
+  [who can read the mirrored content](/docs/connections#who-can-read-mirrored-content).
+- ctxpipe sends the token only to `bitbucket.org` and `api.bitbucket.org`, over
+  HTTPS, and follows no redirect with it.
+- The token never enters a sandbox. A proxy outside the sandbox adds it to the
+  git requests of the one repository, only while the sandbox clones it, before a
+  model runs.
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| **Needs reconnect** on the card | The token expired, or someone revoked it. Make a new token and select **Reconnect Bitbucket**. The repositories, the sources, and the webhooks stay. ctxpipe then reads the failed repositories again, and syncs the pull requests. |
+| "The token cannot read the code" or "The token cannot read the pull requests" | The token does not have the permission. Make a new one with **Repositories: Read** and **Pull requests: Read**. |
+| "Remove these scopes from the token" | The token can write. Make a new one that can only read. |
+| A source shows that a part of the pull requests is read | The hour has no request left. ctxpipe goes on by itself. If another tool uses the same token, make a token only for ctxpipe. |
+| You renamed or moved a repository in Bitbucket | Change the `url` in the file under `sources/git/`, and the name in `repositories`. Save the secret again with the new name. |
+| "The repository has no commit yet" | Push a first commit to the repository. |
+| A very large repository does not finish its indexing | Each file that git downloads must be smaller than 2 GiB, and each download must finish in 10 minutes. Link a smaller repository. |
+| The files of a very large repository name no changed file | ctxpipe reads the changed paths from the git history, for at most 3 minutes and 1 GiB. Over this limit, it writes the pull requests without the paths. |
+| A push does not start the indexing | Open the webhook in Bitbucket, and read its requests. A `401` means that the setup does not have the secret of this webhook. A `403` means that you saved the secret for another repository or workspace: save it again with the correct name. |
+
+To remove the connection, open the menu of the connector card. Then delete the
+webhooks and the access token in Bitbucket. The Workspaces keep their source files
+and the files under `bitbucket/`. ctxpipe can then read only the public
+repositories, and the pull requests stop syncing.
+
+On your own deployment, see [Self-host Bitbucket](/docs/self-hosting/bitbucket).

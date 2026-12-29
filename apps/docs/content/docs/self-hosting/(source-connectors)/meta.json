@@ -3,6 +3,7 @@
   "pages": [
     "github",
     "gitlab",
+    "bitbucket",
     "buildkite",
     "confluence-atlassian",
     "linear",

@@ -18,7 +18,7 @@ import {
 } from "./converter.js"
 
 /** The first import reads this many pull requests of one repository. */
-export const BITBUCKET_IMPORT_MAX = 200
+const BITBUCKET_IMPORT_MAX = 200
 
 const PAGE = 50
 const DAY_MS = 24 * 60 * 60 * 1000
