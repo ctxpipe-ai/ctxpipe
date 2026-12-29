@@ -279,7 +279,10 @@ describe("planWorkspaceFileJob", () => {
         treePaths: hostTree,
         readBlob,
       })
-      expect(result).toMatchObject({ ok: false, error: /host-only/ })
+      expect(result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("is host-only"),
+      })
     }
   })
 
@@ -299,7 +302,7 @@ describe("planWorkspaceFileJob", () => {
         { op: "create", path: `${folder}/github/new.md`, kind: "file" },
         { op: "delete", path },
         { op: "delete", path: folder },
-        { op: "rename", from: "AGENTS.md", to: path.replace("web", "new") },
+        { op: "rename", from: "AGENTS.md", to: `${folder}/github/new.md` },
         { op: "rename", from: folder, to: "guides" },
         { op: "move", from: path, toDirectory: "knowledge" },
       ] as const) {
@@ -309,7 +312,10 @@ describe("planWorkspaceFileJob", () => {
           treePaths: [...tree, path],
           readBlob,
         })
-        expect(result).toMatchObject({ ok: false, error: /host-only/ })
+        expect(result).toMatchObject({
+          ok: false,
+          error: expect.stringContaining("is host-only"),
+        })
       }
     },
   )

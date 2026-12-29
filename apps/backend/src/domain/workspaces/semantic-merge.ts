@@ -58,14 +58,18 @@ export type WriteOrigin = z.output<typeof writeOriginSchema>
  */
 export function assertWriteOriginAllowed(input: {
   origin: WriteOrigin
+  /** The Workspace root folder; `""` is the repository root. */
+  rootPath: string
   files: readonly GitFileChange[]
   deletePaths: readonly string[]
   current: ReadonlyMap<string, string>
 }) {
   if (input.origin === "host") return
+  // Extraction writes only `knowledge/` files, under each root folder.
+  const rootPath = input.origin === "agent" ? input.rootPath : ""
   if (
     [...input.files.map((f) => f.path), ...input.deletePaths].some((path) =>
-      isHostOnlyPath(path),
+      isHostOnlyPath(path, rootPath),
     )
   )
     throw new Error("Agent write refused on a host-only path")
@@ -102,12 +106,15 @@ export async function resolveSemanticConflicts(
   conflicts: GitMergeConflict[],
   options: {
     origin: WriteOrigin
+    /** The Workspace root folder, for the origin `agent`. */
+    rootPath?: string
     flagUnresolved?: boolean
     deadlineMs?: number
   },
 ) {
   // Only the host writes these paths (CTX-722), so no model output can.
-  if (conflicts.some((conflict) => isHostOnlyPath(conflict.path)))
+  const rootPath = options.origin === "agent" ? (options.rootPath ?? "") : ""
+  if (conflicts.some((conflict) => isHostOnlyPath(conflict.path, rootPath)))
     throw new Error("Semantic merge refuses a conflict on a host-only path")
   if (Buffer.byteLength(JSON.stringify(conflicts)) > 8 * 1024 * 1024)
     throw new Error("Semantic merge conflict input exceeds the supported size")

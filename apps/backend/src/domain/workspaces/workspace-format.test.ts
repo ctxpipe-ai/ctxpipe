@@ -143,7 +143,7 @@ describe("the format write gate", () => {
 })
 
 it("keeps the format file host-only", () => {
-  expect(isHostOnlyPath(WORKSPACE_FORMAT_PATH)).toBe(true)
+  expect(isHostOnlyPath(WORKSPACE_FORMAT_PATH, "")).toBe(true)
 })
 
 describe("workspaceFormatAtLeast", () => {

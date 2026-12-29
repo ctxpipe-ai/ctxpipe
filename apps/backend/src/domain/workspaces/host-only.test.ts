@@ -19,7 +19,7 @@ describe("isHostOnlyPath", () => {
     "docs/sources/github/example-org/web.md",
     "docs/team/Sources/GIT/web.md",
   ])("finds the host-only path %s", (path) => {
-    expect(isHostOnlyPath(path)).toBe(true)
+    expect(isHostOnlyPath(path, "")).toBe(true)
   })
 
   it.each([
@@ -35,7 +35,7 @@ describe("isHostOnlyPath", () => {
     "sources-notes.md",
     "sourcesx/github/a.md",
   ])("lets the agent write %s", (path) => {
-    expect(isHostOnlyPath(path)).toBe(false)
+    expect(isHostOnlyPath(path, "")).toBe(false)
   })
 
   it.each([
@@ -48,7 +48,7 @@ describe("isHostOnlyPath", () => {
     "with the root folder %s and the path %s gives %s",
     (root, path, hostOnly) => {
       expect(isHostOnlyPath(path, root)).toBe(hostOnly)
-      expect(isHostOnlyPath(path)).toBe(false)
+      expect(isHostOnlyPath(path, "")).toBe(false)
     },
   )
 })

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
 
-import { hostOnlyRefusal } from "../domain/workspaces/host-only.js"
+import { isHostOnlyPath } from "../domain/workspaces/host-only.js"
 import {
   resolveHydrateLink,
   servingIdForKnowledgePath,
@@ -178,7 +178,7 @@ export async function findKnowledgeRepairs(input: {
         const folder = path.split("/").slice(0, -1).join("/")
         const linked = new Set<string>()
         // A Workspace write refuses a host-only file, so it gets no fix.
-        const writable = hostOnlyRefusal([path], input.root) === null
+        const writable = !isHostOnlyPath(path, input.root)
         const edits: { start: number; end: number; value: string }[] = []
         for (const link of markdownDestinations(body)) {
           // The raw destination, as the writer reads it.

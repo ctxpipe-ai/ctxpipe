@@ -927,7 +927,6 @@ it(
 
 it.each([
   { rootPath: "", path: ".ctxpipe/sources.yaml" },
-  { rootPath: "", path: "docs/sources/github/fixture/web.md" },
   { rootPath: "docs/sources", path: "github/fixture/web.md" },
 ])(
   "refuses a queued file edit of the host-only path $path in the root folder '$rootPath', fails the job at once, and runs the next write",

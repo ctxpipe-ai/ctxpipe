@@ -21,13 +21,14 @@ import { foldPath } from "./case-duplicates.js"
  * True when `path` is a host-only folder or a file in one. `path` is relative
  * to the Workspace root folder. The root folder can move, so `.ctxpipe/` and
  * `sources/<provider>/` are host-only at each depth. A `sources` folder below
- * the root folder that holds no provider folder is an ordinary folder. With
- * `rootPath`, the check reads the full repository path: the root folder can
- * itself be a part of such a folder. The match ignores case, so a checkout on
- * a case-insensitive file system cannot write the folder under another
- * spelling.
+ * the root folder that holds no provider folder is an ordinary folder. The
+ * check reads the full repository path, because `rootPath` can itself be a
+ * part of such a folder. A writer that writes only `knowledge/` or connector
+ * mirror files gives `""`: under each root folder, no path of it can be a
+ * source file. The match ignores case, so a checkout on a case-insensitive
+ * file system cannot write the folder under another spelling.
  */
-export function isHostOnlyPath(path: string, rootPath = ""): boolean {
+export function isHostOnlyPath(path: string, rootPath: string): boolean {
   if (foldPath(path).split("/")[0] === SOURCE_FILES_FOLDER) return true
   const segments = foldPath(rootPath ? `${rootPath}/${path}` : path).split("/")
   return segments.some(
