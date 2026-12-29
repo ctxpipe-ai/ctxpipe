@@ -10,7 +10,7 @@ import { fromTemporaryCredentials } from "@aws-sdk/credential-providers"
 import { fetchHandler, ProviderError } from "../http"
 import type { CostRow, CreditDay } from "../rows"
 
-/** The name of each account of the organization (billing.account). An account that is not here keeps its id as its name. */
+/** The name of each account of the organization (billing.account). An account that is not here keeps its id as its name. Each account here gets a tax of 0 when it has none (`withZeroTax`). */
 const ACCOUNT_NAMES: Record<string, string> = {
   "213102790567": "production",
   "134416647419": "factory",
@@ -58,26 +58,21 @@ export async function rows(days: string[]): Promise<CostRow[]> {
   const first = days[0]
   const last = days[days.length - 1]
   if (!first || !last) return []
-  const window: Window = {
-    start: first,
-    end: exclusiveEnd(last),
-    days: new Set(days),
-  }
+  const window: Window = { start: first, end: exclusiveEnd(last) }
   const client = costExplorer()
   try {
     const usage = await queryRows(client, window, "SERVICE", {
       Dimensions: { Key: "RECORD_TYPE", Values: ["Usage"] },
     })
     const start = monthBefore(last)
-    const months = {
-      start,
-      end: window.end,
-      days: new Set(daysBetween(start, window.end)),
-    }
+    const months = { start, end: window.end }
     const otherRecordTypes = await queryRows(client, months, "RECORD_TYPE", {
       Not: { Dimensions: { Key: "RECORD_TYPE", Values: ["Usage", "Credit"] } },
     })
-    return [...usage, ...withoutOldTax(otherRecordTypes, months.days)]
+    return withZeroTax(
+      [...usage, ...otherRecordTypes],
+      [start, `${last.slice(0, 7)}-01`],
+    )
   } finally {
     client.destroy()
   }
@@ -150,21 +145,23 @@ function costExplorer(): CostExplorerClient {
   })
 }
 
-type Window = { start: string; end: string; days: Set<string> }
+/** From the day `start` until the day before `end`. */
+type Window = { start: string; end: string }
 
 /**
- * The rows, and a tax of 0 for the first day of each month and each account that has no tax there. When AWS takes a tax
- * back, Cost Explorer has no group for it, and the row that an earlier run sent would keep its value.
+ * The rows, and a tax of 0 for each account that has no tax on a day of `firstDays`. When AWS takes a tax back, Cost
+ * Explorer can have no group for it, and the row that an earlier run sent would keep its value. The accounts are those
+ * of ACCOUNT_NAMES and of the rows.
  */
-function withoutOldTax(rows: CostRow[], days: Set<string>): CostRow[] {
+function withZeroTax(rows: CostRow[], firstDays: string[]): CostRow[] {
   const sent = new Set(rows.map((row) => `${row.day} ${row.scope}`))
-  const zeros = [...days]
-    .filter((day) => day.endsWith("-01"))
-    .flatMap((day) =>
-      Object.keys(ACCOUNT_NAMES).map((account) =>
-        costRow(day, account, "Tax", 0),
-      ),
-    )
+  const accounts = new Set([
+    ...Object.keys(ACCOUNT_NAMES),
+    ...rows.map((row) => row.scope.slice(0, row.scope.indexOf("/"))),
+  ])
+  const zeros = firstDays.flatMap((day) =>
+    [...accounts].map((account) => costRow(day, account, "Tax", 0)),
+  )
   return [
     ...rows,
     ...zeros.filter((row) => !sent.has(`${row.day} ${row.scope}`)),
@@ -203,7 +200,7 @@ async function queryRows(
     { Type: "DIMENSION", Key: key },
   ])
   for (const { day, result } of results) {
-    if (!window.days.has(day)) continue
+    if (day < window.start || day >= window.end) continue
     for (const group of result.Groups ?? []) {
       const account = group.Keys?.[0]
       const sku = group.Keys?.[1]
@@ -231,7 +228,7 @@ const MAX_PAGES = 50
 /** The days of every page of one daily query. A page token that repeats, or too many pages, is an error. */
 async function dailyResults(
   client: CostExplorerClient,
-  period: { start: string; end: string },
+  period: Window,
   filter: Expression,
   groupBy?: GroupDefinition[],
 ): Promise<{ day: string; result: ResultByTime }[]> {
