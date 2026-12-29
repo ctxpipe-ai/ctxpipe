@@ -94,6 +94,22 @@ describe("readYamlDocuments", () => {
     expect(read("a: &a [*a]", 100)).toEqual(error("alias"))
   })
 
+  it("counts the aliases of the whole document", () => {
+    const pairs = (n: number) =>
+      Array.from({ length: n }, (_, i) => `- &a${i} x\n- *a${i}`).join("\n")
+    expect(read(pairs(10), 10)[0]).toHaveProperty("value")
+    expect(read(pairs(11), 10)).toEqual(error("alias"))
+  })
+
+  it("counts the depth of a value behind an alias", () => {
+    const nested = (depth: number, inner: string) =>
+      `${"[".repeat(depth)}${inner}${"]".repeat(depth)}`
+    const text = (depth: number) =>
+      `a: &a ${nested(40, "x")}\nb: ${nested(depth, "*a")}`
+    expect(read(text(23), 10)[0]).toHaveProperty("value")
+    expect(read(text(24), 10)).toEqual(error("depth"))
+  })
+
   it("gives no date, and a `__proto__` key is data", () => {
     expect(read("%YAML 1.1\n---\nd: 2026-12-29\n")).toEqual([
       { value: { d: "2026-12-29" } },

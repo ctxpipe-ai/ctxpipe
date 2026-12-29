@@ -1,5 +1,5 @@
-// The one YAML reader of the skill scripts for files with nested lists, flow
-// collections, or more than one document. It uses the `yaml` package, which
+// The one YAML reader of the skill scripts for source files with nested
+// lists, flow collections, or more than one document. It uses the `yaml` package, which
 // the host adds to the bundle (`node_modules/yaml`, skill-bundle.ts).
 //
 // The files are hostile. The reader gives plain data only (strings, numbers,
@@ -26,8 +26,8 @@ export const YAML_ERRORS = {
  * Each document of `text`, in order: `{ value }`, or `{ error }` with a text
  * of `YAML_ERRORS`. A document with an error does not change the others. A
  * text of more than `maxBytes` is one error, and an empty text gives no
- * document. `maxAliases` limits the aliases, and also how far they multiply;
- * the default refuses each alias.
+ * document. `maxAliases` limits the aliases of a document, and also how far
+ * they multiply; the default refuses each alias.
  */
 export function readYamlDocuments(text, { maxBytes, maxAliases = 0 }) {
   if (Buffer.byteLength(text) > maxBytes) return [{ error: YAML_ERRORS.size }]
@@ -48,10 +48,13 @@ export function readYamlDocuments(text, { maxBytes, maxAliases = 0 }) {
   return [...documents].map((document) => {
     const problem = document.errors.length
       ? "invalid"
-      : problemOf(document.contents)
+      : problemOf(document.contents, maxAliases)
     if (problem) return { error: YAML_ERRORS[problem] }
     try {
-      return { value: document.toJS({ maxAliasCount: maxAliases }) }
+      const value = document.toJS({ maxAliasCount: maxAliases })
+      return height(value) > MAX_DEPTH
+        ? { error: YAML_ERRORS.depth }
+        : { value }
     } catch {
       return { error: YAML_ERRORS.alias }
     }
@@ -59,7 +62,8 @@ export function readYamlDocuments(text, { maxBytes, maxAliases = 0 }) {
 }
 
 /** The name of the first thing in the tree that the reader refuses, or null. */
-function problemOf(root) {
+function problemOf(root, maxAliases) {
+  let aliases = 0
   // A list and not a recursion, so that a deep tree cannot use all the stack.
   const open = [{ node: root, depth: 0, anchors: [] }]
   while (open.length) {
@@ -67,7 +71,8 @@ function problemOf(root) {
     if (!node) continue
     if (isAlias(node)) {
       // An alias to a node around it gives a value that holds itself.
-      if (anchors.includes(node.source)) return "alias"
+      if (++aliases > maxAliases || anchors.includes(node.source))
+        return "alias"
       continue
     }
     if (node.tag) return "tag"
@@ -93,4 +98,21 @@ function problemOf(root) {
     }
   }
   return null
+}
+
+/**
+ * The levels of a value, with each alias in place: an alias to a deep value
+ * makes the tree deeper than its text. It is `Infinity` below MAX_DEPTH, so
+ * the recursion has a limit. `known` keeps the levels of a value that more
+ * than one alias shares, so the time is linear.
+ */
+function height(value, depth = 0, known = new Map()) {
+  if (value === null || typeof value !== "object") return 0
+  if (known.has(value)) return known.get(value)
+  if (depth >= MAX_DEPTH) return Number.POSITIVE_INFINITY
+  let below = 0
+  for (const item of Object.values(value))
+    below = Math.max(below, height(item, depth + 1, known))
+  known.set(value, below + 1)
+  return below + 1
 }
