@@ -441,7 +441,10 @@ function providers({ creditsFail = false } = {}) {
           const day = new Date(Date.UTC(2026, 7, 1 + i))
           const amount = { Amount: i === 56 ? "-0.4" : "0", Unit: "USD" }
           return {
-            TimePeriod: { Start: day.toISOString().slice(0, 10) },
+            TimePeriod: {
+              Start: day.toISOString().slice(0, 10),
+              End: new Date(+day + 86_400_000).toISOString().slice(0, 10),
+            },
             Groups: [],
             Total: { NetUnblendedCost: amount, UnblendedCost: amount },
           }

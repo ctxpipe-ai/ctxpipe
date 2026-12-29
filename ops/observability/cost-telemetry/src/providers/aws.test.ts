@@ -183,12 +183,12 @@ describe("aws rows", () => {
             groupKey((await request.json()) as CeBody) === "SERVICE"
               ? [result("2026-09-25", [group("333333333333", "AWS Glue", "1")])]
               : [
-                  taxDay("2026-08-01", [
-                    ["111111111111", "0"],
-                    ["222222222222", "1.23"],
+                  result("2026-08-01", [
+                    group("111111111111", "Tax", "0"),
+                    group("222222222222", "Tax", "1.23"),
                   ]),
                   total("2026-08-02", "0"),
-                  taxDay("2026-09-01", [["222222222222", "4.56"]]),
+                  result("2026-09-01", [group("222222222222", "Tax", "4.56")]),
                 ],
         }),
       ),
@@ -208,6 +208,19 @@ describe("aws rows", () => {
         ["2026-08-01", 0],
         ["2026-09-01", 0],
       ])
+  })
+
+  // A failure state, made by hand: Cost Explorer returns each day of the period.
+  test("sends no tax of 0 for a day that Cost Explorer did not return", async () => {
+    setSystemTime(FETCH_AT)
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, () =>
+        ceJson({ ResultsByTime: [total("2026-08-01", "0")] }),
+      ),
+    )
+    const sent = await rows(DAYS)
+    expect(new Set(sent.map((row) => row.day))).toEqual(new Set(["2026-08-01"]))
   })
 
   test("is due only in the 12:17 UTC Cost Explorer slot", () => {
@@ -454,33 +467,20 @@ function withoutZeroTax(sent: CostRow[]): CostRow[] {
   return sent.filter((row) => row.sku !== "Tax" || row.costUsd !== 0)
 }
 
-/**
- * The first day of a month in the query by RECORD_TYPE, in the shape of a recorded answer: an empty Total, and a group
- * also for an account with the amount "0". A day without tax has no groups (`total`). The accounts, the days and the
- * amounts are made up.
- */
-function taxDay(start: string, taxes: [account: string, amount: string][]) {
-  return {
-    TimePeriod: { Start: start, End: exclusiveNext(start) },
-    Total: {},
-    Groups: taxes.map(([account, amount]) => ({
-      Keys: [account, "Tax"],
-      Metrics: {
-        NetUnblendedCost: { Amount: amount, Unit: "USD" },
-        UnblendedCost: { Amount: amount, Unit: "USD" },
-      },
-    })),
-    Estimated: true,
-  }
-}
-
 function group(account: string, key: string, cost: string) {
   return {
     Keys: [account, key],
-    Metrics: { NetUnblendedCost: { Amount: cost, Unit: "USD" } },
+    Metrics: {
+      NetUnblendedCost: { Amount: cost, Unit: "USD" },
+      UnblendedCost: { Amount: cost, Unit: "USD" },
+    },
   }
 }
 
+/**
+ * One day of a query with groups, in the shape of a recorded answer: the Total is empty. An account without an amount can
+ * have a group with "0". A day without any record has no groups and a full Total (`total`).
+ */
 function result(start: string, groups: unknown[]) {
   return {
     TimePeriod: { Start: start, End: exclusiveNext(start) },

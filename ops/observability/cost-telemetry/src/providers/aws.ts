@@ -34,9 +34,9 @@ const ACCOUNT_NAMES: Record<string, string> = {
  *      `{account}/{service}`.
  *   2. RECORD_TYPE is not Usage and not Credit (Tax, Support, Refund, Fee, and each other type), grouped by
  *      LINKED_ACCOUNT and RECORD_TYPE: sku is the record type, scope is `{account}/{record type}`.
+ *   On the days of both queries, the rows sum to the bill before credits.
  *   The second query reads the month of the last day and the month before it, not the shared window: Cost Explorer
  *   puts the tax of a month on its first day, and changes it until AWS closes the month.
- *   Together the rows sum to the bill before credits.
  * - billing.account is the account's name from ACCOUNT_NAMES.
  * - NetUnblendedCost is a documented metric (cost after discounts). UnblendedCost is
  *   requested too so a group that omits NetUnblendedCost still has a cost figure.
@@ -61,18 +61,25 @@ export async function rows(days: string[]): Promise<CostRow[]> {
   const window: Window = { start: first, end: exclusiveEnd(last) }
   const client = costExplorer()
   try {
-    const usage = await queryRows(client, window, "SERVICE", {
+    const usage = await groupedResults(client, window, "SERVICE", {
       Dimensions: { Key: "RECORD_TYPE", Values: ["Usage"] },
     })
     const start = monthBefore(last)
-    const months = { start, end: window.end }
-    const otherRecordTypes = await queryRows(client, months, "RECORD_TYPE", {
-      Not: { Dimensions: { Key: "RECORD_TYPE", Values: ["Usage", "Credit"] } },
-    })
-    return withZeroTax(
-      [...usage, ...otherRecordTypes],
-      [start, `${last.slice(0, 7)}-01`],
+    const others = await groupedResults(
+      client,
+      { start, end: window.end },
+      "RECORD_TYPE",
+      {
+        Not: {
+          Dimensions: { Key: "RECORD_TYPE", Values: ["Usage", "Credit"] },
+        },
+      },
     )
+    // Only a day that Cost Explorer returned says that there is no tax.
+    const firstDays = [start, `${last.slice(0, 7)}-01`].filter((first) =>
+      others.some(({ day }) => day === first),
+    )
+    return withZeroTax([...rowsOf(usage), ...rowsOf(others)], firstDays)
   } finally {
     client.destroy()
   }
@@ -156,7 +163,7 @@ function costExplorer(): CostExplorerClient {
 type Window = { start: string; end: string }
 
 /**
- * The rows, and a tax of 0 for each account that has no tax on a day of `firstDays`. When AWS takes a tax back, Cost
+ * The rows, and a tax of 0 for each account that has no tax on a day of `firstDays`, the first days of months. When AWS takes a tax back, Cost
  * Explorer can have no group for it, and the row that an earlier run sent would keep its value. The accounts are those
  * of ACCOUNT_NAMES and of the rows.
  */
@@ -194,40 +201,42 @@ function costRow(
   }
 }
 
-/** One daily query, grouped by LINKED_ACCOUNT and `key`: one row per group and day of the window. */
-async function queryRows(
+/** One daily query, grouped by LINKED_ACCOUNT and `key`. */
+function groupedResults(
   client: CostExplorerClient,
   window: Window,
   key: "SERVICE" | "RECORD_TYPE",
   filter: Expression,
-): Promise<CostRow[]> {
-  const mapped: CostRow[] = []
-  const results = await dailyResults(client, window, filter, [
+): Promise<DayResult[]> {
+  return dailyResults(client, window, filter, [
     { Type: "DIMENSION", Key: "LINKED_ACCOUNT" },
     { Type: "DIMENSION", Key: key },
   ])
-  for (const { day, result } of results) {
-    if (day < window.start || day >= window.end) continue
-    for (const group of result.Groups ?? []) {
+}
+
+/** One row per group and day. The sku is the second key of the group. */
+function rowsOf(results: DayResult[]): CostRow[] {
+  return results.flatMap(({ day, result }) =>
+    (result.Groups ?? []).map((group) => {
       const account = group.Keys?.[0]
       const sku = group.Keys?.[1]
       if (!account || !sku)
         throw new ProviderError(
           "parse",
-          `Cost Explorer group was missing LINKED_ACCOUNT or ${key}`,
+          "Cost Explorer group was missing one of its two keys",
         )
       const costUsd = netCost(group.Metrics)
-      if (costUsd === undefined) {
+      if (costUsd === undefined)
         throw new ProviderError(
           "parse",
           `Cost Explorer group ${account}/${sku} on ${day} was missing NetUnblendedCost and UnblendedCost`,
         )
-      }
-      mapped.push(costRow(day, account, sku, costUsd))
-    }
-  }
-  return mapped
+      return costRow(day, account, sku, costUsd)
+    }),
+  )
 }
+
+type DayResult = { day: string; result: ResultByTime }
 
 /** Far more pages than a query of two months needs. Each page costs $0.01. */
 const MAX_PAGES = 50
@@ -238,8 +247,8 @@ async function dailyResults(
   period: Window,
   filter: Expression,
   groupBy?: GroupDefinition[],
-): Promise<{ day: string; result: ResultByTime }[]> {
-  const results: { day: string; result: ResultByTime }[] = []
+): Promise<DayResult[]> {
+  const results: DayResult[] = []
   const seen = new Set<string>()
   let nextPageToken: string | undefined
   do {
