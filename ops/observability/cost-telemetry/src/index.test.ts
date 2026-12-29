@@ -361,10 +361,6 @@ function points(name: string) {
   ])
 }
 
-function isCreditQuery(body: unknown): boolean {
-  return !(body as { GroupBy?: unknown }).GroupBy
-}
-
 function statuses() {
   return (metric("billing.provider_status")?.gauge.dataPoints ?? []).map(
     (point) => ({
@@ -428,35 +424,34 @@ function providers({ creditsFail = false } = {}) {
     http.post(
       /https:\/\/ce\.us-east-1\.amazonaws\.com\/?$/,
       async ({ request }) => {
-        const credits = isCreditQuery(await request.json())
-        if (credits && creditsFail)
+        const body = (await request.json()) as { GroupBy?: unknown }
+        if (!body.GroupBy && creditsFail)
           return HttpResponse.text("unavailable", { status: 503 })
+        const usage = {
+          TimePeriod: { Start: "2026-09-26", End: "2026-09-27" },
+          Groups: [
+            {
+              Keys: ["213102790567", "AWS Lambda"],
+              Metrics: { NetUnblendedCost: { Amount: "1", Unit: "USD" } },
+            },
+          ],
+        }
+        // Each day of August, and of September up to the 26th, which has the one credit. A query with groups takes only
+        // their Groups, which are empty.
+        const credits = Array.from({ length: 31 + 26 }, (_, i) => {
+          const day = new Date(Date.UTC(2026, 7, 1 + i))
+          const amount = { Amount: i === 56 ? "-0.4" : "0", Unit: "USD" }
+          return {
+            TimePeriod: {
+              Start: day.toISOString().slice(0, 10),
+              End: new Date(+day + 86_400_000).toISOString().slice(0, 10),
+            },
+            Groups: [],
+            Total: { NetUnblendedCost: amount, UnblendedCost: amount },
+          }
+        })
         return HttpResponse.json(
-          {
-            ResultsByTime: [
-              {
-                TimePeriod: { Start: "2026-09-26", End: "2026-09-27" },
-                ...(credits
-                  ? {
-                      Groups: [],
-                      Total: {
-                        NetUnblendedCost: { Amount: "-0.4", Unit: "USD" },
-                        UnblendedCost: { Amount: "-0.4", Unit: "USD" },
-                      },
-                    }
-                  : {
-                      Groups: [
-                        {
-                          Keys: ["213102790567", "AWS Lambda"],
-                          Metrics: {
-                            NetUnblendedCost: { Amount: "1", Unit: "USD" },
-                          },
-                        },
-                      ],
-                    }),
-              },
-            ],
-          },
+          { ResultsByTime: body.GroupBy ? [...credits, usage] : credits },
           { headers: { "Content-Type": "application/x-amz-json-1.1" } },
         )
       },
