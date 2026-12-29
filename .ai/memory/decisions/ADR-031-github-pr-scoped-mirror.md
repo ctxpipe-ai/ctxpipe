@@ -37,14 +37,23 @@ seldom changes. A person had to repair the file
   repair. Two versions of an item differ in their update time, so the first
   conflict is in the front matter. Text of a provider cannot make a file look
   damaged, because the front matter quotes or indents each value.
-- **Repair:** after a hydrate reads a new commit, it starts one sync for each
-  damaged pull request and issue file. Rule 4 then replaces the file. A path
-  in the Workspace repository is text that a person can choose. Thus the file
-  name must be exact, and the run reads GitHub only through the connection of
-  an `ok` GitHub source of the repository, which it checks immediately before
-  the read. The idempotency key names the item, so an item that GitHub does
-  not give any more starts at most one sync in 24 hours. The other connectors
-  need no repair step: their daily sync writes the damaged file again.
+- **Repair** (workflow `github-mirror-repair`): after a hydrate reads a new
+  commit, it starts one run for each repository that has damaged pull request
+  or issue files. The run reads each item from GitHub again, and rule 4 then
+  replaces the file. An item that GitHub does not have does not stop the
+  other items. The other connectors need no repair: their daily sync writes
+  the damaged file again.
+- **Limits of a repair:** a path in the Workspace repository is text that a
+  person can choose. Thus the file name must be exact, and only the
+  repository of an `ok` GitHub source starts a run. A run has at most 20
+  items, and the idempotency key names the repository, so one push cannot
+  fill the queue that all organizations share. The other files wait for a
+  hydrate after 24 hours. Each read uses the connection of the source, and
+  each attempt of a read checks the source again.
+- **A workflow of its own:** a flag on the two sync workflows is not safe
+  during a release, because a worker of the earlier release ignores the flag
+  and reads GitHub without the check. That worker does not know the new name,
+  so it gives the run back.
 - **Known limits:** a repair needs a new commit in the Workspace repository.
   A Slack thread and a connector with its earlier binding have no daily sync,
   so a damaged file of theirs stays until the next capture or event.

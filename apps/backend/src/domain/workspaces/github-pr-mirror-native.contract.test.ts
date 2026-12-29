@@ -23,6 +23,11 @@ import { listOrgLinkedRepositories } from "../../models/workspaces.js"
 import { enqueueWorkspaceTipCheck } from "../../openworkflow/enqueue-workspace-tip-check.js"
 import { readGithubMirrorFiles } from "../../openworkflow/github-mirror-steps.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
+import {
+  enqueueGithubMirrorRepairs,
+  githubMirrorRepair,
+} from "../../openworkflow/workflows/github-mirror-repair.js"
+import { githubSyncIssue } from "../../openworkflow/workflows/github-sync-issue.js"
 import { githubSyncPullRequest } from "../../openworkflow/workflows/github-sync-pull-request.js"
 import { workspaceConnectorMirror } from "../../openworkflow/workflows/workspace-connector-mirror.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
@@ -151,6 +156,17 @@ function serveSourceGraphql(
     }),
   )
   return requests
+}
+
+/** Cancel each open run, then stop the worker. */
+async function stopAll(
+  f: NativeHydrationFixture,
+  worker: { stop: () => Promise<void> },
+) {
+  for (const run of (await f.backend.listWorkflowRuns({ limit: 200 })).data)
+    if (!["completed", "failed", "canceled"].includes(run.status))
+      await cancelWorkflowRunIfOpen(f.backend, run.id)
+  await worker.stop()
 }
 
 function mergedWebhook(number: number, repository = "fixture/source-app") {
@@ -428,12 +444,7 @@ it(
           expect(filesB).toContain(pullPath(7))
           expect(filesB).toContain(pullPath(8))
         } finally {
-          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-            .data) {
-            if (!["completed", "failed", "canceled"].includes(run.status))
-              await cancelWorkflowRunIfOpen(f.backend, run.id)
-          }
-          await worker.stop()
+          await stopAll(f, worker)
           await withOrgDbContext(f.org.id, (db) =>
             db.delete(workspaces).where(eq(workspaces.id, workspaceB)),
           )
@@ -509,12 +520,7 @@ it(
           const tree = filesIn(f, f.remote)
           for (const number of merged) expect(tree).toContain(pullPath(number))
         } finally {
-          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-            .data) {
-            if (!["completed", "failed", "canceled"].includes(run.status))
-              await cancelWorkflowRunIfOpen(f.backend, run.id)
-          }
-          await worker.stop()
+          await stopAll(f, worker)
         }
       },
     )
@@ -583,12 +589,7 @@ it(
           expect(mirrored).toContain("merged: false")
           expect(mirrored).toContain("mergedAt: null")
         } finally {
-          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-            .data) {
-            if (!["completed", "failed", "canceled"].includes(run.status))
-              await cancelWorkflowRunIfOpen(f.backend, run.id)
-          }
-          await worker.stop()
+          await stopAll(f, worker)
         }
       },
     )
@@ -700,12 +701,7 @@ it(
             read("https://github.com/fixture/unlinked-app"),
           ).rejects.toThrow("not linked to this Workspace")
         } finally {
-          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-            .data) {
-            if (!["completed", "failed", "canceled"].includes(run.status))
-              await cancelWorkflowRunIfOpen(f.backend, run.id)
-          }
-          await worker.stop()
+          await stopAll(f, worker)
         }
       },
     )
@@ -1056,11 +1052,7 @@ async function raceTwoSyncs(input: {
         ).toHaveLength(input.at === "fetch" ? 0 : 1)
         await input.check(f, { run, mergeRequests, sync })
       } finally {
-        for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-          .data)
-          if (!["completed", "failed", "canceled"].includes(run.status))
-            await cancelWorkflowRunIfOpen(f.backend, run.id)
-        await worker.stop()
+        await stopAll(f, worker)
       }
     },
   )
@@ -1230,13 +1222,20 @@ it(
   },
 )
 
+/** A file that a merge with no model answer left with markers. */
+const damaged = (title: string) =>
+  `---\nsource: github\n<<<<<<< default branch\nupdatedAt: 2026-03-02T00:00:00.000Z\n=======\nupdatedAt: 2026-03-01T00:00:00.000Z\n>>>>>>> ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)\n---\n\n# ${title}\n`
+
+const repairRunsOf = async (f: NativeHydrationFixture) =>
+  (await f.backend.listWorkflowRuns({ limit: 200 })).data.filter(
+    (run) => run.workflowName === "github-mirror-repair",
+  )
+
 it(
   "copies a damaged pull request and issue from GitHub again after a hydrate, with no action of a person (CTX-1104)",
-  { timeout: 120_000 },
+  { timeout: 180_000 },
   async () => {
-    // A merge with no model answer left its markers in the front matter.
-    const damaged = (title: string) =>
-      `---\nsource: github\n<<<<<<< default branch\nupdatedAt: 2026-03-02T00:00:00.000Z\n=======\nupdatedAt: 2026-03-01T00:00:00.000Z\n>>>>>>> ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)\n---\n\n# ${title}\n`
+    const issuePath = "github/issues/fixture/source-app/8.md"
     await withNativeHydrationFixture(
       {
         ...backfillFixture,
@@ -1246,10 +1245,9 @@ it(
             body: `${SOURCES}  - id: no-connection\n    provider: github\n    connection: con_missing\n    repositories: [fixture/no-connection]\n`,
           },
           { path: pullPath(7), body: damaged("Pull request") },
-          {
-            path: "github/issues/fixture/source-app/8.md",
-            body: damaged("Issue"),
-          },
+          { path: issuePath, body: damaged("Issue") },
+          // GitHub has no pull request with this number.
+          { path: pullPath(5), body: damaged("Missing") },
           // A person wrote this conflict on GitHub: it is not damage.
           {
             path: pullPath(6),
@@ -1277,77 +1275,147 @@ it(
         ],
       },
       async (f) => {
-        // The backfill of the new link finds no pull request.
-        const requests = serveSourceGraphql(f, { merged: [], pageSize: 20 })
-        const runner = new OpenWorkflow({ backend: f.backend })
-        runner.implementWorkflow(
-          githubSyncPullRequest.spec,
-          githubSyncPullRequest.fn,
+        /** The queries that read one item by its number. */
+        const reads: string[] = []
+        f.server.use(
+          http.post("https://api.github.com/graphql", async ({ request }) => {
+            const { query, variables } =
+              (await request.json()) as GraphqlRequest
+            const empty = { pageInfo: { hasNextPage: false }, nodes: [] }
+            // The backfills of the new link find nothing.
+            if (query.includes("ClosedPullRequests"))
+              return HttpResponse.json({
+                data: { repository: { pullRequests: empty } },
+              })
+            if (query.includes("GithubIssuePage"))
+              return HttpResponse.json({
+                data: { repository: { issues: empty } },
+              })
+            if (query.includes("query GithubIssue(")) {
+              reads.push(`issue ${variables.number}`)
+              return HttpResponse.json({
+                data: {
+                  repository: {
+                    issue: {
+                      id: "I_8",
+                      number: 8,
+                      url: `${SOURCE_URL}/issues/8`,
+                      title: "Problem 8",
+                      body: "Steps to see it.",
+                      state: "OPEN",
+                      stateReason: null,
+                      createdAt: "2026-03-01T00:00:00Z",
+                      updatedAt: "2026-03-02T00:00:00Z",
+                      closedAt: null,
+                      author: { login: "alice", __typename: "User" },
+                      labels: { nodes: [] },
+                      assignees: { nodes: [] },
+                      comments: empty,
+                      closedByPullRequestsReferences: { nodes: [] },
+                    },
+                  },
+                },
+              })
+            }
+            const number = Number(/pr(\d+): pullRequest/.exec(query)?.[1])
+            reads.push(`pull ${number}`)
+            return HttpResponse.json(
+              number === 7
+                ? { data: { repository: { pr7: graphqlPull(7) } } }
+                : {
+                    data: { repository: { [`pr${number}`]: null } },
+                    errors: [
+                      {
+                        type: "NOT_FOUND",
+                        path: ["repository", `pr${number}`],
+                        message: "Could not resolve to a PullRequest",
+                      },
+                    ],
+                  },
+            )
+          }),
         )
-        runner.implementWorkflow(
+        await f.worker.start()
+        await f.handle.result({ timeoutMs: 60_000 })
+        // The hydrate worker has no mirror workflow: each claim of a run by it
+        // doubles the delay of that run.
+        await f.worker.stop()
+
+        const [repair, ...others] = await repairRunsOf(f)
+        expect(others).toEqual([])
+        const input = repair?.input as { items: unknown[] }
+        expect(input).toMatchObject({
+          workspaceId: f.workspaceId,
+          gitUrl: SOURCE_URL,
+        })
+        expect(input.items).toHaveLength(3)
+        expect(input.items).toEqual(
+          expect.arrayContaining([
+            { folder: "pulls", number: 7 },
+            { folder: "pulls", number: 5 },
+            { folder: "issues", number: 8 },
+          ]),
+        )
+
+        // A worker of an earlier release has the two syncs and no repair. It
+        // gives the run back, and it reads no item.
+        const earlier = new OpenWorkflow({ backend: f.backend })
+        const current = new OpenWorkflow({ backend: f.backend })
+        for (const runner of [earlier, current]) {
+          runner.implementWorkflow(
+            githubSyncPullRequest.spec,
+            githubSyncPullRequest.fn,
+          )
+          runner.implementWorkflow(githubSyncIssue.spec, githubSyncIssue.fn)
+        }
+        current.implementWorkflow(
+          githubMirrorRepair.spec,
+          githubMirrorRepair.fn,
+        )
+        current.implementWorkflow(
           workspaceConnectorMirror.spec,
           workspaceConnectorMirror.fn,
         )
-        const worker = runner.newWorker({ concurrency: 2 })
-        const target = (repository: string) => ({
-          orgId: f.org.id,
-          workspaceId: f.workspaceId,
-          gitUrl: `https://github.com/fixture/${repository}`,
-          repair: true,
-        })
-        const repairs = async () =>
-          (await f.backend.listWorkflowRuns({ limit: 200 })).data.filter(
-            (run) => "repair" in (run.input as object),
-          )
+        const earlierWorker = earlier.newWorker({ concurrency: 1 })
+        await earlierWorker.start()
         try {
-          await f.worker.start()
-          await f.handle.result({ timeoutMs: 60_000 })
-          // The hydrate worker has no mirror workflow: when it claims a
-          // mirror run, the run waits for more than a minute.
-          await f.worker.stop()
-          const queued = await repairs()
-          expect(queued).toHaveLength(4)
-          expect(queued.map((run) => run.input)).toEqual(
-            expect.arrayContaining([
-              { ...target("source-app"), numbers: [7] },
-              { ...target("source-app"), number: 8 },
-              { ...target("unlinked-app"), numbers: [9] },
-              { ...target("no-connection"), numbers: [9] },
-            ]),
-          )
+          await expect
+            .poll(async () => (await repairRunsOf(f)).map((run) => run.error), {
+              timeout: 60_000,
+              interval: 250,
+            })
+            .toEqual([
+              { message: expect.stringContaining("is not registered") },
+            ])
+        } finally {
+          await earlierWorker.stop()
+        }
+        expect(reads).toEqual([])
+
+        const worker = current.newWorker({ concurrency: 2 })
+        try {
           await worker.start()
           await expect
-            .poll(() => showPull(f), { timeout: 60_000, interval: 250 })
-            .toContain("title: Ship change 7")
+            .poll(
+              async () => (await repairRunsOf(f)).map((run) => run.output),
+              { timeout: 90_000, interval: 250 },
+            )
+            .toEqual([{ written: 2 }])
+          expect(reads.sort()).toEqual(["issue 8", "pull 5", "pull 7"])
           expect(showPull(f)).not.toContain("<<<<<<<")
           expect(
             parseGithubPullRequestMarkdown(`${showPull(f)}\n`),
-          ).toMatchObject({ number: 7 })
-          // No active source has the two other repositories: their runs end
-          // before a request to GitHub.
-          await expect
-            .poll(
-              async () =>
-                (await repairs()).flatMap((run) =>
-                  run.output && "skipped" in (run.output as object)
-                    ? [run.output]
-                    : [],
-                ),
-              { timeout: 30_000, interval: 250 },
-            )
-            .toEqual([
-              { written: 0, skipped: "no_source" },
-              { written: 0, skipped: "no_source" },
-            ])
-          expect(
-            requests.filter((request) => request.query.includes("pr9:")),
-          ).toEqual([])
+          ).toMatchObject({ number: 7, title: "Ship change 7" })
+          const issue = f.git(
+            "--git-dir",
+            f.remote,
+            "show",
+            `refs/heads/main:${issuePath}`,
+          )
+          expect(issue).not.toContain("<<<<<<<")
+          expect(issue).toContain("Problem 8")
         } finally {
-          for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
-            .data)
-            if (!["completed", "failed", "canceled"].includes(run.status))
-              await cancelWorkflowRunIfOpen(f.backend, run.id)
-          await worker.stop()
+          await stopAll(f, worker)
         }
       },
     )
@@ -1355,7 +1423,7 @@ it(
 )
 
 it(
-  "reads GitHub no more when the source of a repair goes away before a retry (CTX-1104)",
+  "starts one bounded repair for a day, and reads GitHub no more when the source goes away before a retry (CTX-1104)",
   { timeout: 120_000 },
   async () => {
     await withNativeHydrationFixture(
@@ -1364,6 +1432,27 @@ it(
         await f.publish()
         // Only the worker of this test can claim the second attempt.
         await f.worker.stop()
+        // Many made-up files: items of the source, and other repositories.
+        const files = Array.from(
+          { length: 30 },
+          (_, index) => index + 1,
+        ).flatMap((number) => [
+          { path: pullPath(number), content: damaged("Made up") },
+          {
+            path: `github/issues/fixture/unlinked-${number}/1.md`,
+            content: damaged("Made up"),
+          },
+        ])
+        const target = { orgId: f.org.id, workspaceId: f.workspaceId }
+        await enqueueGithubMirrorRepairs({ ...target, files })
+        await enqueueGithubMirrorRepairs({
+          ...target,
+          files: files.slice(-10),
+        })
+        const [repair, ...others] = await repairRunsOf(f)
+        expect(others).toEqual([])
+        expect(repair?.input).toHaveProperty("items.length", 20)
+
         let reads = 0
         f.server.use(
           http.post("https://api.github.com/graphql", async ({ request }) => {
@@ -1371,8 +1460,7 @@ it(
             if ((await request.text()).includes("PullRequestsByNumber")) reads++
             // The source goes away during the read, and the read fails.
             await replaceWorkspaceSourceRows({
-              orgId: f.org.id,
-              workspaceId: f.workspaceId,
+              ...target,
               revision: f.sha,
               rows: [],
             })
@@ -1382,42 +1470,19 @@ it(
           }),
         )
         const runner = new OpenWorkflow({ backend: f.backend })
-        runner.implementWorkflow(
-          githubSyncPullRequest.spec,
-          githubSyncPullRequest.fn,
-        )
+        runner.implementWorkflow(githubMirrorRepair.spec, githubMirrorRepair.fn)
         const worker = runner.newWorker({ concurrency: 1 })
-        const run = await runner.runWorkflow(githubSyncPullRequest.spec, {
-          orgId: f.org.id,
-          workspaceId: f.workspaceId,
-          gitUrl: SOURCE_URL,
-          numbers: [7],
-          repair: true,
-        })
         try {
           await worker.start()
           await expect
             .poll(
-              async () =>
-                (
-                  await f.backend.listStepAttempts({
-                    workflowRunId: run.workflowRun.id,
-                    limit: 100,
-                  })
-                ).data.filter(
-                  (step) =>
-                    step.stepName === "mirror-github-pull-requests" &&
-                    step.status === "failed",
-                ).length,
+              async () => (await repairRunsOf(f)).map((run) => run.output),
               { timeout: 60_000, interval: 250 },
             )
-            .toBeGreaterThan(1)
+            .toEqual([{ written: 0, skipped: "no_source" }])
           expect(reads).toBe(1)
         } finally {
-          await cancelWorkflowRunIfOpen(f.backend, run.workflowRun.id)
-          for (const backfill of await backfillRunsOf(f))
-            await cancelWorkflowRunIfOpen(f.backend, backfill.id)
-          await worker.stop()
+          await stopAll(f, worker)
         }
       },
     )

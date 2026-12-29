@@ -810,7 +810,7 @@ export function defineWorkspaceHydrateWorkflow() {
               const { enqueueSourceProjectionFollowUps } =
                 await import("../../domain/workspace-sources/enqueue.js")
               const { enqueueGithubMirrorRepairs } =
-                await import("../enqueue-github-mirror-repairs.js")
+                await import("./github-mirror-repair.js")
               await enqueueSourceProjectionFollowUps({
                 orgId: input.orgId,
                 workspaceId: workspace.id,

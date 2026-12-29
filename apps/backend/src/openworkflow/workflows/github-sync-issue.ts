@@ -13,7 +13,6 @@ import { defineWorkflow } from "../defineObservedWorkflow.js"
 import {
   captureGithubMirrorTarget,
   commitGithubMirror,
-  githubMirrorReadConnection,
 } from "../github-mirror-steps.js"
 import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 
@@ -25,8 +24,6 @@ const GithubSyncIssueInputSchema = z.object({
   gitUrl: z.string().min(1),
   /** The webhook's installation connection; otherwise the Workspace's. */
   connectionId: z.string().min(1).optional(),
-  /** A repair of a damaged file: it needs an active source of the repository. */
-  repair: z.literal(true).optional(),
   /** The webhook's issue. Absent: backfill the most recently updated issues. */
   number: z.number().int().positive().optional(),
 })
@@ -63,14 +60,8 @@ export const githubSyncIssue = defineWorkflow(
     let deletePaths: string[] = []
     if (input.number) {
       const number = input.number
-      const captured = await step.run(
-        { name: "mirror-github-issue" },
-        async () =>
-          captureGithubIssue({
-            ...source,
-            connectionId: await githubMirrorReadConnection(input, target),
-            number,
-          }),
+      const captured = await step.run({ name: "mirror-github-issue" }, () =>
+        captureGithubIssue({ ...source, number }),
       )
       if ("skipped" in captured)
         return { written: 0, skipped: captured.skipped }
@@ -103,7 +94,7 @@ export const githubSyncIssue = defineWorkflow(
       target,
       files,
       deletePaths,
-      prefix: `${GITHUB_ISSUES_PREFIX}${target.repository}/`,
+      prefixes: [`${GITHUB_ISSUES_PREFIX}${target.repository}/`],
       reason: "Mirroring GitHub issues",
       stepNames: {
         readStamps: "read-github-issue-mirror-stamps",

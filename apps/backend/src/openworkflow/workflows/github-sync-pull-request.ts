@@ -19,7 +19,6 @@ import { defineWorkflow } from "../defineObservedWorkflow.js"
 import {
   captureGithubMirrorTarget,
   commitGithubMirror,
-  githubMirrorReadConnection,
   readGithubMirrorFiles,
 } from "../github-mirror-steps.js"
 import { waitWhileIngestionPaused } from "../ingestion-pause.js"
@@ -42,8 +41,6 @@ const GithubSyncPullRequestInputSchema = z.object({
   gitUrl: z.string().min(1),
   /** The webhook's installation connection; otherwise the Workspace's. */
   connectionId: z.string().min(1).optional(),
-  /** A repair of a damaged file: it needs an active source of the repository. */
-  repair: z.literal(true).optional(),
   /** Webhook pull requests. Absent: backfill the newest closed ones. */
   numbers: z.array(z.number().int().positive()).min(1).optional(),
   /** Webhook-provided facts; when present the policy runs before any I/O. */
@@ -86,12 +83,7 @@ export const githubSyncPullRequest = defineWorkflow(
       const numbers = input.numbers
       const captured = await step.run(
         { name: "mirror-github-pull-requests" },
-        async () =>
-          captureGithubPullRequests({
-            ...source,
-            connectionId: await githubMirrorReadConnection(input, target),
-            numbers,
-          }),
+        () => captureGithubPullRequests({ ...source, numbers }),
       )
       files.push(...captured.files)
     } else {
@@ -123,7 +115,7 @@ export const githubSyncPullRequest = defineWorkflow(
       target,
       files,
       deletePaths: [],
-      prefix: `${GITHUB_PR_PULLS_PREFIX}${target.repository}/`,
+      prefixes: [`${GITHUB_PR_PULLS_PREFIX}${target.repository}/`],
       reason: "Mirroring GitHub pull requests",
       stepNames: {
         readStamps: "read-github-pr-mirror-stamps",

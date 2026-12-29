@@ -6,7 +6,6 @@ import {
   githubSourceRepositories,
 } from "../domain/workspace-sources/github-sources.js"
 import { sourceRepositoryUrls } from "../domain/workspace-sources/providers/git.js"
-import { githubRepositoryUrls } from "../domain/workspace-sources/providers/github.js"
 import {
   SOURCES_FOLDER_PREFIX,
   SOURCES_TREE_READ,
@@ -52,60 +51,17 @@ async function withWorkspaceHead<T>(
   )
 }
 
-/** The connection of the active GitHub source of the repository, if any. */
-function activeSourceConnection(
-  sources: Awaited<ReturnType<typeof listWorkspaceSourceRows>>,
-  gitUrl: string,
-) {
-  return sources.find(
-    (row) => row.status === "ok" && githubRepositoryUrls(row).includes(gitUrl),
-  )?.connectionId
-}
-
-/**
- * The connection for a read of GitHub. Call it in the step of the read: a
- * repair then checks its source again on each attempt, and not only when the
- * target was captured.
- */
-export async function githubMirrorReadConnection(
-  input: {
-    orgId: string
-    workspaceId: string
-    gitUrl: string
-    repair?: true
-  },
-  target: { connectionId: string },
-): Promise<string> {
-  if (!input.repair) return target.connectionId
-  const connectionId = activeSourceConnection(
-    await listWorkspaceSourceRows(input),
-    normalizeWorkspaceRepositoryUrl(input.gitUrl),
-  )
-  if (!connectionId)
-    throw new Error("The repository has no active source in this Workspace")
-  return connectionId
-}
-
 /** Revision to write, the connection that reads the repository, and the row to re-index. */
 export async function captureGithubMirrorTarget(input: {
   orgId: string
   workspaceId: string
   gitUrl: string
   connectionId?: string
-  /** Read only through the connection of an active source of the repository. */
-  repair?: true
 }) {
   return withWorkspaceHead(input, async (resolved) => {
     if (!resolved) return { skipped: "no_revision" as const }
     const revision = { ...resolved.revision, access: "write-default" as const }
-    const sources = await listWorkspaceSourceRows({
-      orgId: input.orgId,
-      workspaceId: input.workspaceId,
-    })
-    const gitUrl = normalizeWorkspaceRepositoryUrl(input.gitUrl)
-    const connectionId = input.repair
-      ? activeSourceConnection(sources, gitUrl)
-      : (input.connectionId ?? revision.remote.connectionId)
+    const connectionId = input.connectionId ?? revision.remote.connectionId
     const repository = githubRepoFullNameFromWorkspaceUrl(input.gitUrl)
     if (!connectionId || !repository) {
       getLogger().warn("github_mirror_no_source", {
@@ -117,7 +73,12 @@ export async function captureGithubMirrorTarget(input: {
     const [workspaceRepository] = await findRepositoriesByNormalizedGitUrls([
       revision.remote.url,
     ])
+    const sources = await listWorkspaceSourceRows({
+      orgId: input.orgId,
+      workspaceId: input.workspaceId,
+    })
     // The source can lose its place while the run waits.
+    const gitUrl = normalizeWorkspaceRepositoryUrl(input.gitUrl)
     const statuses = sources.flatMap((row) =>
       sourceRepositoryUrls(row).includes(gitUrl) ? [row.status] : [],
     )
@@ -176,11 +137,11 @@ type GithubMirrorTarget = Exclude<
   { skipped: string }
 >
 
-/** The mirror files under `prefix` with a wrong or missing stamp. */
+/** The mirror files under `prefixes` with a wrong or missing stamp. */
 async function readGithubMirrorStampsToWrite(input: {
   orgId: string
   workspaceId: string
-  prefix: string
+  prefixes: string[]
   sourcePath: string
 }) {
   const blobs = await readWorkspaceBlobs({
@@ -189,7 +150,7 @@ async function readGithubMirrorStampsToWrite(input: {
     env: parseEnv(process.env),
     owners: [
       {
-        prefixes: [input.prefix],
+        prefixes: input.prefixes,
         sourcePath: input.sourcePath,
       },
     ],
@@ -199,7 +160,7 @@ async function readGithubMirrorStampsToWrite(input: {
 
 /**
  * Stamp the files with the source file of the repository (ADR-050), restamp
- * from Git the files under `prefix` with an older stamp, publish everything
+ * from Git the files under `prefixes` with an older stamp, publish everything
  * as one commit, and re-index the Workspace repository. Returns the number of
  * files written. The step names stay fixed, so a replay finds its steps.
  */
@@ -214,7 +175,7 @@ export async function commitGithubMirror(
     files: GithubMirrorFile[]
     deletePaths: string[]
     /** `github/pulls/<owner>/<repo>/` or `github/issues/<owner>/<repo>/`. */
-    prefix: string
+    prefixes: string[]
     /** The indexing reason of the re-index. */
     reason: string
     stepNames: { readStamps: string; commit: string }
@@ -231,7 +192,7 @@ export async function commitGithubMirror(
             readGithubMirrorStampsToWrite({
               orgId: input.orgId,
               workspaceId: input.workspaceId,
-              prefix: input.prefix,
+              prefixes: input.prefixes,
               sourcePath,
             }),
           )
