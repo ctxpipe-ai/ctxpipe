@@ -182,7 +182,7 @@ const deleteRoute = createRoute({
 })
 
 /**
- * Org-admin routes of the Bitbucket connector (ADR-085). The connection holds
+ * Org-admin routes of the Bitbucket connector (ADR-095). The connection holds
  * auth only; each Workspace names its repositories in its sources.
  */
 export const bitbucketConnectorRoutes = new OpenAPIHono<AppEnv>({

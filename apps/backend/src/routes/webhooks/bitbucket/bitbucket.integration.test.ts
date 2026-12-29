@@ -190,10 +190,21 @@ it("refuses a wrong secret, a changed body, a missing signature and an unknown c
   expect(await deliver(merged, { body: "{}" })).toBe(401)
   expect(await deliver(merged, { header: "" })).toBe(401)
   expect(await deliver(merged, { to: "con_unknown" })).toBe(401)
-  // The secret of this connection does not open the one of another organization.
-  expect(
-    await deliver(merged, { to: (await connect(other.orgId)) ?? "" }),
-  ).toBe(401)
+  // Each connection accepts only its own secret, for the same repository too.
+  for (const { orgId } of [org, other]) {
+    const to = (await connect(orgId)) ?? ""
+    const own = `the-secret-of-${to}`
+    await addBitbucketWebhookSecret({
+      orgId,
+      connectionId: to,
+      env: parseEnv(process.env),
+      path: "acme/web",
+      secret: own,
+    })
+    expect(await deliver(merged, { to, secret: own })).toBe(200)
+    expect(await deliver(merged, { to })).toBe(401)
+    expect(await deliver(merged, { secret: own })).toBe(401)
+  }
   expect(await queuedChanges()).toEqual([])
 })
 

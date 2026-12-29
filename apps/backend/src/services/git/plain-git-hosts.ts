@@ -63,7 +63,12 @@ const HOSTS = new Map<string, PlainGitHost>([
   ],
 ])
 
-/** The host of a repository URL with its exact scheme and port, or undefined. */
+/**
+ * The host of a repository URL with its exact scheme and port, or undefined.
+ * A URL with a user name or a password has no host: ctxpipe reads none.
+ */
 export function plainGitHostOf(url: string): PlainGitHost | undefined {
-  return URL.canParse(url) ? HOSTS.get(new URL(url).origin) : undefined
+  if (!URL.canParse(url)) return undefined
+  const { origin, username, password } = new URL(url)
+  return username || password ? undefined : HOSTS.get(origin)
 }

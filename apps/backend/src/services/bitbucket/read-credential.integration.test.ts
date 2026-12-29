@@ -126,11 +126,36 @@ it.each([
   "http://bitbucket.org/shared/lib",
   "https://bitbucket.org:8443/shared/lib",
   "https://bitbucket.org.example.org/shared/lib",
+  "https://bitbucket.org./shared/lib",
+  "https://bitbucket.org@example.org/shared/lib",
+  "https://someone@bitbucket.org/shared/lib",
+  "https://someone:secret@bitbucket.org/shared/lib",
+  "https://www.bitbucket.org/shared/lib",
+  "ssh://git@bitbucket.org/shared/lib",
   "https://gitlab.com/shared/lib",
 ])("sends no token for %s", async (other) => {
   expect(
     await plainGitReadCredential({ orgId: alpha.orgId, url: other }),
   ).toBeUndefined()
+  expect(fake.received).toEqual([])
+})
+
+it("reads the host in each case, and gives git the URL in lower case", async () => {
+  const upper = "https://BitBucket.ORG/shared/lib"
+  expect(
+    await checkedPlainGitRemote({ orgId: alpha.orgId, url: upper }),
+  ).toMatchObject({ url, credential: { token: "token-alpha" } })
+})
+
+it.each([
+  "https://someone@bitbucket.org/shared/lib",
+  "https://bitbucket.org./shared/lib",
+  "https://bitbucket.org\\@example.org/shared/lib",
+  "https://bitbucket.org/shared/lib?to=example.org",
+])("refuses to read %s before it looks for a token", async (other) => {
+  await expect(
+    checkedPlainGitRemote({ orgId: alpha.orgId, url: other }),
+  ).rejects.toThrow("plain git URL")
   expect(fake.received).toEqual([])
 })
 
