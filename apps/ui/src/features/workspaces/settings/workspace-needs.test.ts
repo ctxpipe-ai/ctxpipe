@@ -246,9 +246,10 @@ describe("workspaceNeeds", () => {
       needs({ ...input, upgrades: [failedOn("Other/App")] }).map((need) =>
         "stops" in need ? [need.kind, need.stops] : [need.kind],
       ),
+      // The fix that the re-ingestion waits for comes first.
     ).toEqual([
-      ["write_access", []],
       ["source_access", ["the re-ingestion"]],
+      ["write_access", []],
     ])
     // No item lists this repository, so no fix of an item starts it again.
     expect(

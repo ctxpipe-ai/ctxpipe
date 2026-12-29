@@ -297,7 +297,11 @@ export function workspaceNeeds(input: {
 
   for (const part of input.failedReads)
     needs.push({ kind: "read_failed", part })
-  return needs
+  // The most parts that wait for one fix come first. Items with the same
+  // number keep the order above: access, then the plan, then single files.
+  const waits = (need: WorkspaceNeed) =>
+    "stops" in need ? need.stops.length : 0
+  return needs.sort((a, b) => waits(b) - waits(a))
 }
 
 /**
