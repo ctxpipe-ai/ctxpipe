@@ -90,9 +90,12 @@ function conflictVersions(text: string): string[] {
   ]
 }
 
-/** The front matter of each version of `text` that has valid front matter. */
+/**
+ * The front matter of each version of `text` that has valid front matter. A
+ * file with Windows line ends has the same fields as one without them.
+ */
 function frontMatterVersions(text: string): Record<string, unknown>[] {
-  return conflictVersions(text).flatMap((version) => {
+  return conflictVersions(text.replaceAll("\r\n", "\n")).flatMap((version) => {
     const front = splitFrontMatter(version)
     const fields = front ? parseYamlObject(front.yaml) : null
     return fields ? [fields] : []

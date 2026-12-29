@@ -148,15 +148,33 @@ describe("addedOwnershipField", () => {
     })
 
     it.each([
-      ["the first side", conflict("generated_by: ctxpipe-extract", "x: 1")],
-      ["the second side", conflict("x: 1", "generated_by: ctxpipe-extract")],
-    ])("refuses markers that hide a new field on %s", (_name, hidden) => {
-      expect(
-        addedOwnershipField(
-          human,
-          human.replace("name: Checkout\n", `name: Checkout\n${hidden}\n`),
-        ),
-      ).toBe("generated_by")
+      ["generated_by", "generated_by: ctxpipe-extract"],
+      ["sources", "sources: [sources/github/a.md]"],
+    ])("refuses markers that hide a new %s on one side", (field, line) => {
+      for (const hidden of [conflict(line, "x: 1"), conflict("x: 1", line)])
+        expect(
+          addedOwnershipField(
+            human,
+            human.replace("name: Checkout\n", `name: Checkout\n${hidden}\n`),
+          ),
+        ).toBe(field)
+    })
+
+    it("reads a file with Windows line ends in the same way", () => {
+      const windows = (text: string) => text.replaceAll("\n", "\r\n")
+      const fixed = mirror("updatedAt: 2")
+      const moreSources = mirror("updatedAt: 2", [
+        "sources/github/a.md",
+        "sources/linear/b.md",
+      ])
+      const hidden = mirror(conflict("generated_by: ctxpipe-extract", "x: 1"))
+      expect(addedOwnershipField(windows(marked), windows(fixed))).toBeNull()
+      expect(addedOwnershipField(windows(marked), windows(moreSources))).toBe(
+        "sources",
+      )
+      expect(addedOwnershipField(windows(fixed), windows(hidden))).toBe(
+        "generated_by",
+      )
     })
 
     it("refuses a new field when the old file is not valid and has no markers", () => {
