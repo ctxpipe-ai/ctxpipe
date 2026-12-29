@@ -440,7 +440,12 @@ describe("Snyk source adapter (Postgres + msw)", () => {
       dependency: ["lodash", version],
     })
     const forPath = (path: string, reason: string) => ({
-      [path]: { reason, created: "2026-01-01T00:00:00.000Z" },
+      [path]: {
+        reason,
+        reasonType: "wont-fix",
+        created: "2026-01-01T00:00:00.000Z",
+        ignoredBy: { name: "Ada" },
+      },
     })
     const viaApp = "web@1.0.0 > app@2.0.0 > lodash@4.17.15"
     const viaCli = "web@1.0.0 > cli@3.0.0 > lodash@4.17.15"

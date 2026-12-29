@@ -418,7 +418,10 @@ describe("Snyk client: incomplete lists", () => {
       "password:hunter2.x",
       "password: 1234567",
       "password:1234567",
-      "password:hunter2/package.jsonx",
+      "password:hunter2/package.json",
+      "password: hunter2.json",
+      "acme/password:hunter2.json",
+      "signing_key:hunter2",
       "https://ada:pa55word@git.example.com/web",
     ]
     server.use(

@@ -92,4 +92,4 @@ Parent: [`.ai/memory/README.md`](../README.md).
 | [ADR-083](ADR-083-one-plan-for-each-organization.md) | One plan for each organization (a name, a source limit, a state), which an outside billing service sets through a signed request; ctxpipe knows no price and no payment; `BILLING_URL` and `BILLING_SECRET` unset (each self-host) means off; no plan means no limit; the feature `billing` in `org_features` turns it on for one organization, off by default | Accepted 2026-12-29 |
 | [ADR-096](ADR-096-snyk-connector-accepted-risks-only.md) | Snyk connector: only the risks that people accepted, with the reason and the end date, never a list of open issues; Workspace sources only; a pasted token for a fixed list of regions; one folder for each project; the clock of the sync ends an acceptance; no webhook | Proposed (not proven against a live Snyk account) |
 
-Numbers 035 and 036 are unused. ADR-058 is reserved for the Zendesk connector. The epic CTX-2288 gives the numbers from 084 to its connectors. The next new ADR takes a number that no open pull request uses.
+Numbers 035 and 036 are unused. ADR-058 is reserved for the Zendesk connector. The next new ADR is 084.

@@ -488,8 +488,8 @@ describe("a Snyk project file (ADR-096)", () => {
           {
             type: "wont-fix",
             reason: `See SEC-12 and ${SHOP}/pull/41, not CWE-79.`,
-            by: null,
-            createdAt: null,
+            by: "Ada Example",
+            createdAt: "2026-01-01T00:00:00Z",
             expires: null,
             untilFixable: false,
             onlyPackage: null,
@@ -497,7 +497,7 @@ describe("a Snyk project file (ADR-096)", () => {
         ],
       },
     ],
-    withoutReason: 0,
+    incomplete: 0,
     unexplained: 0,
   })
 

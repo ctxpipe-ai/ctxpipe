@@ -37,10 +37,26 @@ export type SnykIgnore = {
   onlyPackage: string | null
 }
 
+/** An ignore that says why, how, who, and when. */
+export type SnykDecision = SnykIgnore & {
+  type: string
+  reason: string
+  by: string
+  createdAt: string
+}
+
+const hasText = (value: string | null) => stripped(value ?? "").trim() !== ""
+
+const isFullDecision = (ignore: SnykIgnore): ignore is SnykDecision =>
+  hasText(ignore.reason) &&
+  hasText(ignore.type) &&
+  hasText(ignore.by) &&
+  !Number.isNaN(Date.parse(ignore.createdAt ?? ""))
+
 export type SnykAcceptedRisk = {
   issue: SnykIgnoredIssue
-  /** At least one, each with a reason. More than one when dependency paths have their own. */
-  ignores: SnykIgnore[]
+  /** At least one, each with its full decision. More than one when dependency paths have their own. */
+  ignores: SnykDecision[]
 }
 
 /**
@@ -128,8 +144,8 @@ export const needsPolicies = (
  * or a policy of the group or a `.snyk` file ignores it) can be an open hole,
  * so it only counts in `unexplained`.
  *
- * An active decision with no reason text only counts in `withoutReason`, also
- * when it has a reason type: the type does not say why.
+ * An active ignore with no reason, type, person, or date is not a full
+ * decision, so it only counts in `incomplete`.
  */
 export function acceptedRisks(input: {
   issues: readonly SnykIgnoredIssue[]
@@ -139,11 +155,11 @@ export function acceptedRisks(input: {
   now: Date
 }): {
   accepted: SnykAcceptedRisk[]
-  withoutReason: number
+  incomplete: number
   unexplained: number
 } {
   const accepted: SnykAcceptedRisk[] = []
-  let withoutReason = 0
+  let incomplete = 0
   for (const issue of input.issues) {
     const project = projectIgnoresOf(issue, input.ignores, input.now)
     const active = needsPolicies(issue, input.ignores, input.now)
@@ -152,9 +168,9 @@ export function acceptedRisks(input: {
         )
       : project.ignores
     if (!active.length) continue
-    const ignores = active.filter(({ reason }) => stripped(reason ?? "").trim())
+    const ignores = active.filter(isFullDecision)
     if (!ignores.length) {
-      withoutReason += 1
+      incomplete += 1
       continue
     }
     // Snyk gives no problem for some issues. Then the id of the ignore is
@@ -170,7 +186,7 @@ export function acceptedRisks(input: {
   }
   return {
     accepted,
-    withoutReason,
-    unexplained: input.issues.length - accepted.length - withoutReason,
+    incomplete,
+    unexplained: input.issues.length - accepted.length - incomplete,
   }
 }

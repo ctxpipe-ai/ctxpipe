@@ -14,7 +14,7 @@ import {
 } from "../connectors/customer-text.js"
 import { connectorPathSegment } from "../connectors/path-segment.js"
 import type { GitFileChange } from "../git/file-change.js"
-import type { SnykAcceptedRisk, SnykIgnore } from "./accepted-risks.js"
+import type { SnykAcceptedRisk, SnykDecision } from "./accepted-risks.js"
 
 export type SnykProjectForMirror = {
   id: string
@@ -62,22 +62,17 @@ const RISKS_PER_FILE = 100
  * so only the value goes away, and only when the name stands directly before
  * the separator. An authorization scheme or Markdown marks can come before
  * the value. The known forms are first: they need the scheme. The strip makes
- * a full-width colon and a hidden mark visible to the rules. `keep` names the
- * values that are not a credential.
+ * a full-width colon and a hidden mark visible to the rules.
  */
-function withoutCredentials(
-  value: string,
-  keep: (value: string) => boolean = () => false,
-): string {
+function withoutCredentials(value: string): string {
   return maskCredentials(stripped(value))
     .replace(
       /\b((?:set-)?cookie["'`*_]{0,3}\s{0,4}[:=]\s{0,4}["'`]?)[\w.-]{1,100}=[^\n]+/gi,
       "$1[removed]",
     )
     .replace(
-      /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|session[-_ ]?id|(?:api|access|private|client|session)[-_ ]?key)["'`*_\]]{0,3}\s{0,4}(?:=>|[:=])[*_]{0,3}\s{0,4}(?:(?:bearer|basic|token|digest)\s{1,4})?)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)/gi,
-      (all, name: string, secret: string) =>
-        keep(secret) ? all : `${name}[removed]`,
+      /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|session[-_ ]?id|(?:api|access|private|client|session|secret|signing|encryption)[-_ ]?key)["'`*_\]]{0,3}\s{0,4}(?:=>|[:=])[*_]{0,3}\s{0,4}(?:(?:bearer|basic|token|digest)\s{1,4})?)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)/gi,
+      "$1[removed]",
     )
 }
 
@@ -105,19 +100,21 @@ function idText(value: string): string {
 }
 
 /**
+ * The name that Snyk gives to the project of a repository:
+ * `<owner>/<repository>(<branch>):<manifest>`, with the manifests that Snyk
+ * tests. The branch is optional.
+ */
+const REPOSITORY_PROJECT =
+  /^[\w.-]+\/[\w.-]+(?:\([\w./-]+\))?:(?:[\w.-]+\/)*(?:package(?:-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|pom\.xml|build\.gradle(?:\.kts)?|build\.sbt|go\.mod|Gopkg\.lock|requirements[\w-]*\.txt|setup\.py|pyproject\.toml|poetry\.lock|Pipfile(?:\.lock)?|Gemfile(?:\.lock)?|Podfile(?:\.lock)?|Package\.swift|composer\.(?:json|lock)|packages\.config|project\.assets\.json|[\w.-]+\.(?:csproj|fsproj|vbproj|sln|tf)|mix\.exs|Dockerfile)$/
+
+/**
  * The name of a project, a repository, or a branch. A person can write a
  * credential into it, so each value after a credential name goes away. The
- * one exception is the manifest file with which Snyk ends the name of a
- * project (`acme/csrf-token:package.json`).
+ * one exception is a name with the full form of a project of a repository, for
+ * example `acme/csrf-token:package.json`.
  */
 export const snykName = (value: string) =>
-  idText(
-    withoutCredentials(value, (after) =>
-      /^(?:[\w.-]+\/)*(?:[\w-]*(?:Docker|Gem|Pod|Pip)file|[\w.-]+\.(?:json|lock|xml|gradle|kts|sbt|toml|txt|mod|tf|ya?ml|csproj|fsproj|vbproj|sln))$/.test(
-        after,
-      ),
-    ),
-  )
+  idText(REPOSITORY_PROJECT.test(value) ? value : withoutCredentials(value))
 
 /** An id or a name, made safe already, as inline Markdown. */
 function inline(safe: string): string {
@@ -167,14 +164,13 @@ function listOf(values: readonly string[]): string {
     : shown
 }
 
-function decisionLines(ignore: SnykIgnore): string[] {
+function decisionLines(ignore: SnykDecision): string[] {
   const acceptedAt = timeOf(ignore.createdAt)
   const endsAt = timeOf(ignore.expires)
   const lines = [
-    `- Decision: ${DECISIONS.get(ignore.type ?? "") ?? "Ignored"}`,
-    // Snyk can leave these out, so the file says when one is not there.
-    `- Accepted by: ${ignore.by ? text(ignore.by) : "not given"}`,
-    `- Accepted at: ${acceptedAt ?? "not given"}`,
+    `- Decision: ${DECISIONS.get(ignore.type) ?? "Ignored"}`,
+    `- Accepted by: ${text(ignore.by)}`,
+    `- Accepted at: ${acceptedAt}`,
     ...(endsAt
       ? [
           `- Ends at: ${endsAt}. After this time, the risk is not accepted any more.`,
@@ -188,7 +184,7 @@ function decisionLines(ignore: SnykIgnore): string[] {
       ? []
       : ["- Applies to: some dependency paths of the project only"]),
   ]
-  const reason = customerText(withoutCredentials(ignore.reason ?? ""), {
+  const reason = customerText(withoutCredentials(ignore.reason), {
     maxChars: 4_000,
   })
   return [
@@ -257,12 +253,12 @@ export function snykProjectFiles(input: {
   organization: { id: string; name: string; slug: string }
   project: SnykProjectForMirror
   accepted: readonly SnykAcceptedRisk[]
-  /** The number of issues with an active decision that has no reason. */
-  withoutReason: number
+  /** The number of issues with an active ignore that is not a full decision. */
+  incomplete: number
   /** The number of ignored issues with no active decision that ctxpipe can read. */
   unexplained: number
 }): GitFileChange[] {
-  const { organization, project, withoutReason, unexplained } = input
+  const { organization, project, incomplete, unexplained } = input
   const root = snykProjectRoot({
     organization: organization.id,
     id: project.id,
@@ -350,8 +346,8 @@ export function snykProjectFiles(input: {
         ...(risks.length
           ? RISKS_INTRO
           : [
-              withoutReason
-                ? "No accepted risk has a reason."
+              incomplete
+                ? "No accepted risk has a full decision."
                 : "No risk is accepted.",
               "",
             ]),
@@ -369,11 +365,11 @@ export function snykProjectFiles(input: {
               "",
             ]
           : []),
-        ...(withoutReason
+        ...(incomplete
           ? [
-              "## Active ignores with no reason",
+              "## Active ignores with no full decision",
               "",
-              `In Snyk, ${withoutReason} more ${withoutReason === 1 ? "issue has an active ignore" : "issues have an active ignore"} with no reason. A person must look at ${withoutReason === 1 ? "it" : "them"} in Snyk before somebody fixes ${withoutReason === 1 ? "it" : "them"} or accepts ${withoutReason === 1 ? "it" : "them"} again.`,
+              `In Snyk, ${incomplete} more ${incomplete === 1 ? "issue has an active ignore" : "issues have an active ignore"} in which the reason, the type, the person, or the date is missing. A person must look at ${incomplete === 1 ? "it" : "them"} in Snyk before somebody fixes ${incomplete === 1 ? "it" : "them"} or accepts ${incomplete === 1 ? "it" : "them"} again.`,
               "",
             ]
           : []),
