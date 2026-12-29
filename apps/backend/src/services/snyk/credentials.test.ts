@@ -64,6 +64,7 @@ const DISGUISES: Record<string, Array<(form: Form) => string>> = {
     ([name, sign, value]) =>
       `${name}${sign} ${value}`.replace(/[:=_;-]/g, wide),
   ],
+  "a doubled sign": [([name, sign, value]) => `${name} ${sign}= ${value}`],
   "many spaces": spaced(" ".repeat(12)),
   tabs: spaced("\t\t"),
   "a new line and an indent": spaced("\n    "),

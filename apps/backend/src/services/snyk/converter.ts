@@ -84,11 +84,11 @@ const RISKS_PER_FILE = 100
 function withoutCredentials(value: string): string {
   return maskCredentials(stripped(value))
     .replace(
-      /(?<![a-z0-9])((?:set-)?cookie["'`”’*_~|\\\]\s]*[:=]["'`“”‘’*_~|>\\#\s-]*)[\w.-]{1,100}=[^\n]+/gi,
+      /(?<![a-z0-9])((?:set-)?cookie["'`”’*_~|\\\]\s]*[:=]+["'`“”‘’*_~|>\\#\s-]*)[\w.-]{1,100}=[^\n]+/gi,
       "$1[removed]",
     )
     .replace(
-      /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|authorization|session[-_ ]?id|(?:api|access|private|client|session|secret|signing|encryption)[-_ ]?key)["'`”’*_~|\\\]\s]*(?:=>|[:=])(?:["'`”’](?=\s))?[*_~|>\\#\s-]*(?:(?:bearer|basic|token|digest)\s+)?)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|“[^”\n]*”|‘[^’\n]*’|\S+)/gi,
+      /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|authorization|session[-_ ]?id|(?:api|access|private|client|session|secret|signing|encryption)[-_ ]?key)["'`”’*_~|\\\]\s]*[:=]+>?(?:["'`”’](?=\s))?[*_~|>\\#\s-]*(?:(?:bearer|basic|token|digest)\s+)?)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|“[^”\n]*”|‘[^’\n]*’|\S+)/gi,
       "$1[removed]",
     )
 }
