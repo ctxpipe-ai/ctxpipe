@@ -11,6 +11,7 @@ import {
 import { log } from "../../observability/logger.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
 import { repositoryFilePathSchema } from "../../services/git/file-change.js"
+import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import type {
   MirrorProvider,
   SourceAdapter,
@@ -381,7 +382,11 @@ export async function syncConnectionSources(input: {
   }
 }
 
-/** The rows of the covered Workspaces. It asks GitHub one time for each repository. */
+/**
+ * The rows of the covered Workspaces. It asks GitHub one time for each
+ * repository. After a relink, the rows come from the earlier repository until
+ * the next hydrate, which starts a sync of its own. They do not count.
+ */
 async function coveredRows(
   input: { orgId: string; env: Env },
   listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
@@ -391,6 +396,12 @@ async function coveredRows(
   let unconfirmed = false
   for (const { source, ...workspace } of listed) {
     const { workspaceRepositoryUrl: url, githubConnectionId } = workspace
+    if (
+      workspace.activeUrl &&
+      normalizeWorkspaceRepositoryUrl(workspace.activeUrl) !==
+        normalizeWorkspaceRepositoryUrl(url)
+    )
+      continue
     const key = `${githubConnectionId} ${url}`
     const answer =
       answers.get(key) ??

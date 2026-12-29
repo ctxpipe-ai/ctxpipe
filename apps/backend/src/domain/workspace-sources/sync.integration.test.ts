@@ -1,7 +1,10 @@
+import { eq } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
+import { withOrgDbContext } from "../../db/client.js"
+import { workspaces } from "../../db/schema/workspaces.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { slackSourceAdapter } from "../../services/slack/source-adapter.js"
 import { fakeSourceAdapter } from "../../test/fake-source-adapter.js"
@@ -154,6 +157,42 @@ describe("Workspace source sync frame (Postgres)", () => {
     })
     expect(fetches).toHaveLength(1)
     github.down = false
+  })
+
+  it("skips the rows of the earlier repository after a relink, until the next hydrate", async () => {
+    const forge = await seed.addConnection("forge")
+    const workspaceId = await seed.addWorkspace("relinked")
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "a".repeat(40),
+      rows: [source("eng-docs", forge, ["ENG"])],
+    })
+    const { adapter, fetches } = fakeSourceAdapter({ ENG: { home: "# ENG" } })
+    const syncAfterHydrateOf = async (activeProjectionUrl: string) => {
+      await withOrgDbContext(seed.orgId, (db) =>
+        db
+          .update(workspaces)
+          .set({ activeProjectionUrl })
+          .where(eq(workspaces.id, workspaceId)),
+      )
+      return syncConnectionSources({
+        orgId: seed.orgId,
+        connectionId: forge,
+        env: parseEnv(process.env),
+        adapter,
+        write: async () => undefined,
+      })
+    }
+    expect(await syncAfterHydrateOf("https://github.com/acme/earlier")).toEqual(
+      { fetchedScopes: 0, workspaces: [] },
+    )
+    expect(fetches).toEqual([])
+    expect(
+      await syncAfterHydrateOf(
+        `https://github.com/acme/relinked-${seed.suffix}`,
+      ),
+    ).toEqual({ fetchedScopes: 1, workspaces: [workspaceId] })
   })
 
   it("stamps each mirror file with the path of the source that owns it", async () => {
