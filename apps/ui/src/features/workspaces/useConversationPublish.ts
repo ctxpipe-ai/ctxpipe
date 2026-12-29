@@ -152,8 +152,19 @@ export function useConversationPublish(input: {
   const pushPending = useIsMutating({ mutationKey: pushKey }) > 0
   const createPrPending = useIsMutating({ mutationKey: createPrKey }) > 0
   const status = statusQuery.data ?? null
+  // A merged branch gets no second pull request: the next message continues on
+  // a new branch.
+  const pull = pullQuery.data
+  const branchMerged =
+    pull?.prState === "merged" &&
+    (status?.branch ?? pull.branch) === pull.branch
+  const publishError = pushMutation.error
+    ? conversationPublishErrorMessage("Sync", pushMutation.error)
+    : createPrMutation.error
+      ? conversationPublishErrorMessage("Create PR", createPrMutation.error)
+      : null
   const pullAction = conversationPullRequestAction(
-    pullQuery.data?.prState ?? input.fallbackPrState,
+    pull?.prState ?? input.fallbackPrState,
   )
   const commitEnabled = conversationCommitPushEnabled(status)
 
@@ -163,23 +174,33 @@ export function useConversationPublish(input: {
       enabled: commitEnabled,
       pending: pushPending,
       onPress: () => {
+        createPrMutation.reset()
         pushMutation.mutate()
       },
     },
     pullRequest: {
       visible:
-        conversationPullRequestVisible(status, pullAction) ||
-        // Without a running sandbox the pushed branch is still publishable.
-        (!status && Boolean(input.published)) ||
+        (!branchMerged &&
+          (conversationPullRequestVisible(status, pullAction) ||
+            // Without a running sandbox the pushed branch is still publishable.
+            (!status && Boolean(input.published)))) ||
         createPrPending,
       action: pullAction,
       pending: createPrPending,
-      href: pullQuery.data?.pullUrl ?? input.fallbackPullUrl ?? null,
+      href: pull?.pullUrl ?? input.fallbackPullUrl ?? null,
       onPress: () => {
+        pushMutation.reset()
         createPrMutation.mutate()
       },
     },
+    error: publishError,
   }
 
-  return { status, chrome }
+  /** A new message can fix the cause, so the old error must not stay. */
+  const clearError = () => {
+    pushMutation.reset()
+    createPrMutation.reset()
+  }
+
+  return { status, chrome, clearError }
 }

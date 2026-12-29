@@ -46,6 +46,8 @@ export type ConversationCtaChrome = {
     href?: string | null
     onPress: () => void
   }
+  /** The cause of the last failed Sync or Create PR, with the next step. */
+  error?: string | null
 }
 
 /** Header tooltip on a non-focusable `trigger` element (a span). */
@@ -156,7 +158,7 @@ export function WorkspaceChatChrome(props: {
     props.workspace.readOnlyReason,
     props.workspace.conversationWritable,
   )
-  const ctaPlanNow = props.cta ? ctaPlan(props.cta) : null
+  const ctaPlanNow = props.cta ? conversationCtaChromePlan(props.cta) : null
   const ctaHasActions = Boolean(ctaPlanNow?.sync || ctaPlanNow?.pullRequest)
   const showWriteBadge = !props.cta && write.tone !== "writable"
   const writeBlocked =
@@ -267,7 +269,8 @@ const ctaPrimaryClassName = "bg-cta hover:bg-cta/90 pressed:bg-cta/80"
 /** The quiet CTA shows its border as a hairline, as the filled faces do. */
 const ctaQuietClassName = "dark:border-white/10"
 
-function ctaPlan(cta: ConversationCtaChrome) {
+/** Which publish buttons show for the state of the conversation. */
+export function conversationCtaChromePlan(cta: ConversationCtaChrome) {
   const prExists =
     cta.pullRequest.action === "show" && Boolean(cta.pullRequest.href)
   const plan = conversationCtaPlan({
@@ -281,22 +284,30 @@ function ctaPlan(cta: ConversationCtaChrome) {
 }
 
 /**
- * Sync (commit and push), Create PR, and Show PR as CTA buttons. `className` lets the tools pane show the actions only when
- * the conversation column is hidden, so the page shows each action once.
+ * Sync (commit and push), Create PR, and Show PR as CTA buttons. The
+ * conversation header and the line above the composer show them. The tools
+ * pane shows them only when the conversation column is hidden (`className`).
  */
 export function ConversationCtaActions(props: {
   cta: ConversationCtaChrome
   className?: string
+  /**
+   * The main button has the secondary face. The bar above the composer passes
+   * it, because the header has the one primary button of the page.
+   */
+  secondary?: boolean
   /** Only the conversation header passes it, so the hint shows once. */
   hintOrgSlug?: string
 }) {
   const { commitPush, pullRequest } = props.cta
   const createPrRef = useRef<HTMLButtonElement>(null)
-  const plan = ctaPlan(props.cta)
+  const plan = conversationCtaChromePlan(props.cta)
   const showCommit = plan.sync !== null
   const showPrLink = plan.pullRequest === "show"
   const showCreatePr = plan.pullRequest === "create"
   if (!showCommit && !showPrLink && !showCreatePr) return null
+  const mainVariant = props.secondary ? "secondary" : "primary"
+  const mainClassName = props.secondary ? undefined : ctaPrimaryClassName
   return (
     <div className={cn("flex shrink-0 items-center gap-1", props.className)}>
       {showCommit ? (
@@ -306,7 +317,7 @@ export function ConversationCtaActions(props: {
           content="Commit and push your changes to the conversation branch"
         >
           <Button
-            variant={plan.sync === "cta" ? "primary" : "quiet"}
+            variant={plan.sync === "cta" ? mainVariant : "quiet"}
             size="sm"
             isDisabled={!commitPush.enabled || commitPush.pending}
             isPending={commitPush.pending}
@@ -316,9 +327,7 @@ export function ConversationCtaActions(props: {
                 ? "Syncing: commit and push in progress"
                 : "Sync: commit and push your changes"
             }
-            className={
-              plan.sync === "cta" ? ctaPrimaryClassName : ctaQuietClassName
-            }
+            className={plan.sync === "cta" ? mainClassName : ctaQuietClassName}
           >
             <IconCloudUpload stroke={1.6} aria-hidden />
             {commitPush.pending ? "Syncing…" : "Sync"}
@@ -327,15 +336,13 @@ export function ConversationCtaActions(props: {
       ) : null}
       {showPrLink ? (
         <Button
-          variant={plan.sync === "cta" ? "quiet" : "primary"}
+          variant={plan.sync === "cta" ? "quiet" : mainVariant}
           size="sm"
           href={pullRequest.href ?? undefined}
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Show PR (opens in a new tab)"
-          className={
-            plan.sync === "cta" ? ctaQuietClassName : ctaPrimaryClassName
-          }
+          className={plan.sync === "cta" ? ctaQuietClassName : mainClassName}
         >
           <IconGitPullRequest stroke={1.6} aria-hidden />
           Show PR
@@ -344,12 +351,12 @@ export function ConversationCtaActions(props: {
         <>
           <Button
             ref={createPrRef}
-            variant="primary"
+            variant={mainVariant}
             size="sm"
             isDisabled={pullRequest.pending}
             isPending={pullRequest.pending}
             onPress={pullRequest.onPress}
-            className={ctaPrimaryClassName}
+            className={mainClassName}
           >
             <IconGitPullRequest stroke={1.6} aria-hidden />
             {pullRequest.pending ? "Creating PR…" : "Create PR"}
