@@ -18,25 +18,28 @@ const fixInstruction: Partial<Record<WorkspaceSkippedFile["reason"], string>> =
   }
 
 /**
- * Why hydrate skipped one file, with its cause. A legacy overlay file is not
- * in Git: ctxpipe builds it from its database, so no edit of the Workspace
+ * Is the skipped file in the Workspace repository, so that a user can fix it.
+ * ctxpipe builds a legacy overlay file from its database: no edit of the
  * repository fixes it.
  */
+export function skippedFileInGit(file: WorkspaceSkippedFile): boolean {
+  return file.source !== "legacy-overlay"
+}
+
+/** Why hydrate skipped one file, with its cause. */
 export function skippedFileCopy(file: WorkspaceSkippedFile): string {
-  return file.source === "legacy-overlay"
-    ? "Knowledge from before Workspaces. ctxpipe shows it from its database, so it cannot be fixed here."
-    : skippedReasonCopy[file.reason]
+  return skippedFileInGit(file)
+    ? skippedReasonCopy[file.reason]
+    : "Knowledge from before Workspaces. ctxpipe shows it from its database, so it cannot be fixed here."
 }
 
 /**
- * Only front matter or merge markers in a file of Git are for the agent to
- * fix.
+ * Does the skipped file need the user: front matter or merge markers in a file
+ * of Git. Only a result of an earlier version has the reason
+ * `duplicate_repository`: the next load of the graph removes it.
  */
 export function skippedFileFixable(file: WorkspaceSkippedFile): boolean {
-  return (
-    fixInstruction[file.reason] !== undefined &&
-    file.source !== "legacy-overlay"
-  )
+  return fixInstruction[file.reason] !== undefined && skippedFileInGit(file)
 }
 
 /**

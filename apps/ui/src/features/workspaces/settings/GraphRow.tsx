@@ -1,44 +1,26 @@
 import { Button } from "@/components/ui/Button"
-import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link as TextLink } from "@/components/ui/Link"
 import { formatElapsed } from "@/features/workspace-upgrades/upgrade-progress"
+import { plural } from "@/lib/format"
 import { useNow } from "@/lib/useNow"
-import { cn } from "@/lib/utils"
 
 import type { IngestionItem } from "../ingestion"
-import { workspaceProjectionReady } from "../projection"
+import { workspaceHydrateView } from "../projection"
 import {
   skippedFileCopy,
   skippedFileFixable,
+  skippedFileInGit,
   skippedFilesFixPrompt,
 } from "../skipped-files"
 import type { WorkspaceDetail } from "../types"
-import {
-  HydrateFailureReason,
-  useRetryPrepare,
-} from "../WorkspaceHydrateProgress"
-import { SettingsCard } from "./SettingsCard"
-
-/** Does the knowledge graph need the user, and does ctxpipe work on it now. */
-export function graphStatus(
-  workspace: WorkspaceDetail,
-  hydrate: IngestionItem | null,
-) {
-  return {
-    needsYou:
-      workspace.hydrateStatus === "failed" ||
-      (workspace.skippedFiles?.length ?? 0) > 0,
-    working: hydrate !== null || workspace.hydrateStatus === "running",
-  }
-}
+import { SettingsRow, type SettingsState } from "./SettingsRows"
 
 /**
  * The knowledge graph of the Workspace: is it loaded, does ctxpipe index the
  * newest commit, where do answers come from while a new repository loads,
  * and which files it skipped.
  */
-export function GraphCard(props: {
-  orgSlug: string
+export function GraphRow(props: {
   workspace: WorkspaceDetail
   /** The hydrate of the newest commit that runs now. */
   hydrate: IngestionItem | null
@@ -47,75 +29,65 @@ export function GraphCard(props: {
   /** Opens the Workspace chat with this prompt in the composer. */
   onFixWithAgent?: ((prompt: string) => void) | undefined
 }) {
-  const { orgSlug, workspace, hydrate, onFixWithAgent } = props
-  const retry = useRetryPrepare(orgSlug, workspace.slug)
-  const projectionReady = workspaceProjectionReady(workspace)
+  const { workspace, hydrate, onFixWithAgent } = props
   const skipped = workspace.skippedFiles ?? []
-  const failed = workspace.hydrateStatus === "failed"
   const now = useNow(hydrate !== null)
   const projectionLag =
     workspace.activeProjectionUrl &&
     workspace.activeProjectionUrl !== workspace.workspaceRepositoryUrl
       ? workspace.activeProjectionUrl
       : null
+  // A load that waits for a new try after an error did not load either.
+  const status =
+    workspaceHydrateView(workspace) === "failed"
+      ? "failed"
+      : workspace.hydrateStatus
   // Only a running hydrate pulses: a static state has a still dot.
-  const state =
-    workspace.hydrateStatus === "ready"
-      ? { dot: "bg-teal-400", label: "The knowledge graph is loaded." }
-      : workspace.hydrateStatus === "running"
-        ? {
-            dot: "ctx-status-pulse bg-zinc-400",
-            label: "ctxpipe loads the knowledge graph now.",
-          }
-        : { dot: "bg-zinc-400", label: "The knowledge graph waits to load." }
+  const states: Record<typeof status, SettingsState & { sentence: string }> = {
+    ready: {
+      label: "Loaded",
+      tone: "ok",
+      sentence:
+        "Chat, MCP, search, and the graph use the files of this Workspace.",
+    },
+    running: {
+      label: "Loading",
+      tone: "working",
+      sentence:
+        "ctxpipe reads the files now. The graph shows them when it is done.",
+    },
+    pending: {
+      label: "Waiting to load",
+      tone: "neutral",
+      sentence: "ctxpipe has not started to read the files.",
+    },
+    failed: {
+      label: "Did not load",
+      tone: "error",
+      sentence: "ctxpipe could not read the files.",
+    },
+  }
+  const state = states[status]
+  const fixable = skipped.some(skippedFileFixable)
+  const rowState: SettingsState =
+    status !== "ready"
+      ? state
+      : hydrate
+        ? { label: "Indexing", tone: "working" }
+        : skipped.length
+          ? {
+              label: `${plural(skipped.length, "file")} skipped`,
+              tone: fixable ? "attention" : "neutral",
+            }
+          : state
   return (
-    <SettingsCard
+    <SettingsRow
       part="graph"
-      needsYou={graphStatus(workspace, hydrate).needsYou}
+      description="What ctxpipe knows from the files of this Workspace, and the files that it skipped."
+      state={rowState}
     >
       <div className="flex flex-col gap-related">
-        {failed ? (
-          // The amber edge of the card marks the block: no second frame.
-          <InlineAlert
-            variant="error"
-            framed={false}
-            title="The knowledge graph did not load"
-            actions={
-              // Without a ready graph, the Prepare failed page has Try again.
-              projectionReady ? (
-                <Button
-                  variant="outline"
-                  isPending={retry.isPending}
-                  onPress={() => retry.mutate()}
-                >
-                  Try again
-                </Button>
-              ) : null
-            }
-          >
-            <HydrateFailureReason
-              orgSlug={orgSlug}
-              hydrateError={workspace.hydrateError}
-              sentence={
-                projectionReady
-                  ? "Try again. If it fails again, change the Workspace repository below."
-                  : "Select Try again on the Workspace page. If it fails again, change the Workspace repository below."
-              }
-              tone="muted"
-            />
-          </InlineAlert>
-        ) : (
-          <p className="type-body text-muted-foreground">
-            <span
-              aria-hidden
-              className={cn(
-                "mr-2 inline-block size-1.5 rounded-full align-middle",
-                state.dot,
-              )}
-            />
-            {state.label}
-          </p>
-        )}
+        <p className="type-body text-muted-foreground">{state.sentence}</p>
         {hydrate ? (
           <p className="type-body text-muted-foreground">
             <span
@@ -141,12 +113,11 @@ export function GraphCard(props: {
           <div className="border-t border-white/[0.06] pt-related">
             <div role="alert" className="flex flex-col gap-pair">
               <h3 className="type-label text-foreground">
-                ctxpipe skipped {skipped.length}{" "}
-                {skipped.length === 1 ? "file" : "files"}
+                ctxpipe skipped {plural(skipped.length, "file")}
               </h3>
               <p className="max-w-prose type-meta text-muted-foreground">
                 Chat, MCP, search, and the graph do not use these files.
-                {skipped.some((file) => file.source !== "legacy-overlay")
+                {fixable
                   ? " Fix each file that is in Git and push the change to the default branch."
                   : ""}
               </p>
@@ -159,23 +130,23 @@ export function GraphCard(props: {
                 >
                   <div className="min-w-0">
                     {/* A legacy overlay path is not in Git, so the Files pane cannot open it. */}
-                    {file.source === "legacy-overlay" ? (
-                      <span className="block truncate font-mono type-meta trim-none text-foreground">
-                        {file.path}
-                      </span>
-                    ) : (
+                    {skippedFileInGit(file) ? (
                       <TextLink
+                        variant="secondary"
                         onPress={() => props.onOpenFile(file.path)}
                         className="block cursor-pointer truncate font-mono type-meta trim-none"
                       >
                         {file.path}
                       </TextLink>
+                    ) : (
+                      <span className="block truncate font-mono type-meta trim-none text-foreground">
+                        {file.path}
+                      </span>
                     )}
                     <p className="type-meta trim-none text-muted-foreground">
                       {skippedFileCopy(file)}
                     </p>
                   </div>
-                  {/* Only front matter in a file of Git is for the agent to fix. */}
                   {onFixWithAgent && skippedFileFixable(file) ? (
                     <Button
                       variant="secondary"
@@ -195,6 +166,6 @@ export function GraphCard(props: {
           </div>
         ) : null}
       </div>
-    </SettingsCard>
+    </SettingsRow>
   )
 }

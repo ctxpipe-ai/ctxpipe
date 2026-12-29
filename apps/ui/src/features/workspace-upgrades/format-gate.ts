@@ -35,12 +35,20 @@ export function workspaceNeedsFormatUpgrade(state: {
   )
 }
 
-/** The Workspace settings link that lands on the Status group. */
+/** The Workspace settings link: the list of what needs the user is at the top. */
+export function workspaceSettingsHref(
+  orgSlug: string,
+  workspaceSlug: string,
+): string {
+  return `/${orgSlug}/ws/${workspaceSlug}?pane=settings`
+}
+
+/** The Workspace settings link that opens the Upgrades row. */
 export function workspaceUpgradesHref(
   orgSlug: string,
   workspaceSlug: string,
 ): string {
-  return `/${orgSlug}/ws/${workspaceSlug}?pane=settings#upgrades`
+  return `${workspaceSettingsHref(orgSlug, workspaceSlug)}#upgrades`
 }
 
 export type FormatUpgradeContext = "workspace" | "sources" | "connect"

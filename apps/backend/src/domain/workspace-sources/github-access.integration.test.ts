@@ -7,6 +7,7 @@ import { HttpResponse, http } from "msw"
 import { BackendPostgres } from "openworkflow/postgres"
 import { beforeAll, expect, it, vi } from "vitest"
 
+import { withOrgIdContext } from "../../auth/withAuth.js"
 import { withOrgDbContext } from "../../db/client.js"
 import {
   repositories,
@@ -14,11 +15,13 @@ import {
 } from "../../db/schema/repositories.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { listLinkedRepositoryPins } from "../../models/workspace-source-state.js"
+import { getWorkspaceById } from "../../models/workspaces.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { workspaceTipCheck } from "../../openworkflow/workflows/workspace-tip-check.js"
 import { setBillingPlan, turnBillingOn } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
+import { listWorkspaceSources } from "./service.js"
 
 beforeAll(() => {
   if (!process.env.DATABASE_URL)
@@ -59,6 +62,10 @@ it(
                   { status: 422 },
                 )
               },
+            ),
+            http.get(
+              "https://api.github.com/repos/fixture/hydration-contract/pulls",
+              () => HttpResponse.json([]),
             ),
           )
           // Both linked repositories resolve locally, never on github.com.
@@ -147,8 +154,21 @@ it(
             connectionId: f.connectionId,
             status: "out_of_access",
           })
-          expect(source?.statusDetail).toContain("fixture/hidden-service")
-          expect(source?.statusDetail).not.toContain("fixture/visible-service")
+          // The list names only the repositories that the user must add.
+          const list = await withOrgIdContext(f.org, async () => {
+            const workspace = await getWorkspaceById(f.workspaceId)
+            if (!workspace) throw new Error("Missing fixture Workspace")
+            return listWorkspaceSources(workspace)
+          })
+          expect(
+            list.items.map(({ path, missingRepositories }) => [
+              path,
+              missingRepositories,
+            ]),
+          ).toEqual([
+            ["elsewhere", undefined],
+            ["product-repos", ["fixture/hidden-service"]],
+          ])
 
           const linked = await withOrgDbContext(f.org.id, (db) =>
             listLinkedRepositoryPins(db, { workspaceId: f.workspaceId }),
@@ -209,27 +229,48 @@ it(
           ).toMatch(/^[0-9a-f]{40}$/)
           expect(hiddenReads).toBe(0)
 
-          // An admin adds the repository to the installation. Six hours
-          // after the last check, the tip check checks again and reads it.
+          // An admin adds the repository to the installation. The hourly tip
+          // check waits six hours after the last check. A check that a person
+          // or a GitHub event requested checks again at once.
           f.server.resetHandlers()
+          const checkAgain = async (input: { requested?: boolean }) => {
+            const run = await f.runner.runWorkflow(workspaceTipCheck.spec, {
+              orgId: f.org.id,
+              ...input,
+            })
+            await run.result({ timeoutMs: 30_000 })
+            const [row] = await withOrgDbContext(f.org.id, (db) =>
+              db
+                .select()
+                .from(workspaceSources)
+                .where(eq(workspaceSources.sourceKey, "product-repos")),
+            )
+            return row
+          }
+          expect(await checkAgain({})).toMatchObject({
+            status: "out_of_access",
+          })
+          expect(hiddenReads).toBe(0)
+          expect(await checkAgain({ requested: true })).toMatchObject({
+            status: "ok",
+            statusDetail: null,
+          })
+          expect(hiddenReads).toBeGreaterThan(0)
+
           await withOrgDbContext(f.org.id, (db) =>
             db
               .update(workspaceSources)
-              .set({ updatedAt: new Date(Date.now() - 7 * 60 * 60 * 1000) })
-              .where(eq(workspaceSources.workspaceId, f.workspaceId)),
-          )
-          const recheck = await f.runner.runWorkflow(workspaceTipCheck.spec, {
-            orgId: f.org.id,
-          })
-          await recheck.result({ timeoutMs: 30_000 })
-          const [rechecked] = await withOrgDbContext(f.org.id, (db) =>
-            db
-              .select()
-              .from(workspaceSources)
+              .set({
+                status: "out_of_access",
+                statusDetail: source?.statusDetail,
+                updatedAt: new Date(Date.now() - 7 * 60 * 60 * 1000),
+              })
               .where(eq(workspaceSources.sourceKey, "product-repos")),
           )
-          expect(rechecked).toMatchObject({ status: "ok", statusDetail: null })
-          expect(hiddenReads).toBeGreaterThan(0)
+          expect(await checkAgain({})).toMatchObject({
+            status: "ok",
+            statusDetail: null,
+          })
         },
       )
     } finally {

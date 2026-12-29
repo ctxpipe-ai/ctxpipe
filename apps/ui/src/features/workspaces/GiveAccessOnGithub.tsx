@@ -13,8 +13,6 @@ import {
   useWatchPopupClose,
 } from "@/lib/popup"
 
-import type { Workspace } from "./types"
-
 /**
  * Opens the page on GitHub where an owner of the account gives the App access
  * to more repositories. When the user comes back, ctxpipe checks the access
@@ -23,18 +21,18 @@ import type { Workspace } from "./types"
  */
 export function GiveAccessOnGithub(props: {
   orgSlug: string
-  workspace: Workspace
+  workspaceSlug: string
+  /** The GitHub connection that lost the access. */
+  connectionId: string | null
   checking: boolean
+  variant: "primary" | "secondary"
   onReturn: () => void
 }) {
-  const { orgSlug, workspace } = props
+  const { orgSlug, variant } = props
   const queryClient = useQueryClient()
   const watchPopupClose = useWatchPopupClose()
   const installation = useQuery(
-    githubInstallationOptions(
-      orgSlug,
-      workspace.githubConnectionId ?? undefined,
-    ),
+    githubInstallationOptions(orgSlug, props.connectionId ?? undefined),
   )
   const comeBack = useMutation({
     mutationFn: (target: GithubAccessTarget) =>
@@ -56,7 +54,7 @@ export function GiveAccessOnGithub(props: {
   if (!(installUrl && id) && !installation.isPending)
     return (
       <Button
-        variant="secondary"
+        variant={variant}
         size="sm"
         onPress={() =>
           void navigate({
@@ -76,14 +74,14 @@ export function GiveAccessOnGithub(props: {
     )
   return (
     <Button
-      variant="secondary"
+      variant={variant}
       size="sm"
       isPending={installation.isPending || comeBack.isPending || props.checking}
       onPress={() => {
         if (!installUrl || !id) return
         const target = {
           orgSlug,
-          workspaceSlug: workspace.slug,
+          workspaceSlug: props.workspaceSlug,
           connectionId: id,
           installationId: installationId ?? null,
         }

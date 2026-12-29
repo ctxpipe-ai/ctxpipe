@@ -347,7 +347,7 @@
         "apps/ui/src/features/workspaces/ConversationNameInput.tsx",
         "apps/ui/src/features/workspaces/WorkspaceCommandPalette.tsx",
         "apps/ui/src/features/workspaces/WorkspaceFilesPane.tsx",
-        "apps/ui/src/features/workspaces/settings/DangerCard.tsx"
+        "apps/ui/src/features/workspaces/settings/DangerRow.tsx"
       ],
       "rules": {
         "jsx-a11y/no-autofocus": "off"
