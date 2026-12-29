@@ -328,7 +328,6 @@ export const CreatePrHint = meta.story({
             onPress: fn(),
           },
           pullRequest: {
-            visible: true,
             action: "create",
             pending: false,
             onPress: fn(),
