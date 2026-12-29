@@ -42,4 +42,4 @@ Snyk facts that set the design (from its documentation, December 2026):
 - **Visibility:** each reader of the Workspace repository can see the accepted risks. The product page says this before the setup.
 - **Git history** keeps an acceptance after its end.
 - **A revoked connection** cannot remove an ended acceptance. The end date in the file stays correct.
-- **Not confirmed on a live account:** the join of a Snyk Code policy to an issue by `snyk/asset/finding/v1`, the answer of an organization without the API, and the effect of the filter `scan_item.id`. The client fails closed: an issue that does not join is only a number.
+- **Not confirmed on a live account:** the join of a Snyk Code policy to an issue by `snyk/asset/finding/v1`, the answer of an organization without the API, the effect of the filter `scan_item.id`, and the text of a dependency path in a v1 ignore (`a@1.0.0 > b@2.0.0`). The client fails closed: an issue that does not join is only a number.
