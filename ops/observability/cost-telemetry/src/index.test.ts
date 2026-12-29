@@ -436,7 +436,8 @@ function providers({ creditsFail = false } = {}) {
             },
           ],
         }
-        // Each day of August, and of September up to the 26th, which has the one credit.
+        // Each day of August, and of September up to the 26th, which has the one credit. A query with groups takes only
+        // their Groups, which are empty.
         const credits = Array.from({ length: 31 + 26 }, (_, i) => {
           const day = new Date(Date.UTC(2026, 7, 1 + i))
           const amount = { Amount: i === 56 ? "-0.4" : "0", Unit: "USD" }
@@ -450,7 +451,7 @@ function providers({ creditsFail = false } = {}) {
           }
         })
         return HttpResponse.json(
-          { ResultsByTime: body.GroupBy ? [usage] : credits },
+          { ResultsByTime: body.GroupBy ? [...credits, usage] : credits },
           { headers: { "Content-Type": "application/x-amz-json-1.1" } },
         )
       },

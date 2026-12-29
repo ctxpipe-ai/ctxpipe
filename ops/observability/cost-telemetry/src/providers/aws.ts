@@ -75,11 +75,13 @@ export async function rows(days: string[]): Promise<CostRow[]> {
         },
       },
     )
-    // Only a day that Cost Explorer returned says that there is no tax.
-    const firstDays = [start, `${last.slice(0, 7)}-01`].filter((first) =>
-      others.some(({ day }) => day === first),
-    )
-    return withZeroTax([...rowsOf(usage), ...rowsOf(others)], firstDays)
+    const monthStarts = [start, `${last.slice(0, 7)}-01`]
+    if (!monthStarts.every((day) => others.some((one) => one.day === day)))
+      throw new ProviderError(
+        "parse",
+        "Cost Explorer did not return the first day of a month, which has its tax",
+      )
+    return withZeroTax([...rowsOf(usage), ...rowsOf(others)], monthStarts)
   } finally {
     client.destroy()
   }
@@ -163,17 +165,17 @@ function costExplorer(): CostExplorerClient {
 type Window = { start: string; end: string }
 
 /**
- * The rows, and a tax of 0 for each account that has no tax on a day of `firstDays`, the first days of months. When AWS takes a tax back, Cost
+ * The rows, and a tax of 0 for each account that has no tax on a day of `monthStarts`. When AWS takes a tax back, Cost
  * Explorer can have no group for it, and the row that an earlier run sent would keep its value. The accounts are those
  * of ACCOUNT_NAMES and of the rows.
  */
-function withZeroTax(rows: CostRow[], firstDays: string[]): CostRow[] {
+function withZeroTax(rows: CostRow[], monthStarts: string[]): CostRow[] {
   const sent = new Set(rows.map((row) => `${row.day} ${row.scope}`))
   const accounts = new Set([
     ...Object.keys(ACCOUNT_NAMES),
     ...rows.map((row) => row.scope.slice(0, row.scope.indexOf("/"))),
   ])
-  const zeros = firstDays.flatMap((day) =>
+  const zeros = monthStarts.flatMap((day) =>
     [...accounts].map((account) => costRow(day, account, "Tax", 0)),
   )
   return [

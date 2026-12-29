@@ -57,7 +57,7 @@ describe("aws rows", () => {
           authorization: request.headers.get("authorization"),
           token: request.headers.get("x-amz-security-token"),
         })
-        return ceJson({ ResultsByTime: [] })
+        return ceJson({ ResultsByTime: monthStarts() })
       }),
     )
     expect(withoutZeroTax(await rows(DAYS))).toEqual([])
@@ -108,6 +108,7 @@ describe("aws rows", () => {
         }
         return ceJson({
           ResultsByTime: [
+            ...monthStarts(),
             result("2026-09-24", [
               group("213102790567", "Tax", "0.13"),
               group("134416647419", "Refund", "-0.25"),
@@ -211,16 +212,13 @@ describe("aws rows", () => {
   })
 
   // A failure state, made by hand: Cost Explorer returns each day of the period.
-  test("sends no tax of 0 for a day that Cost Explorer did not return", async () => {
+  test("throws when the first day of a month is not there, so that no tax is taken for 0", async () => {
     setSystemTime(FETCH_AT)
     server.use(
       http.post(STS, () => assumeRoleXml()),
-      http.post(CE, () =>
-        ceJson({ ResultsByTime: [total("2026-08-01", "0")] }),
-      ),
+      http.post(CE, () => ceJson({ ResultsByTime: monthStarts().slice(1) })),
     )
-    const sent = await rows(DAYS)
-    expect(new Set(sent.map((row) => row.day))).toEqual(new Set(["2026-08-01"]))
+    await expect(rows(DAYS)).rejects.toThrow("the first day of a month")
   })
 
   test("is due only in the 12:17 UTC Cost Explorer slot", () => {
@@ -242,6 +240,7 @@ describe("aws rows", () => {
           return ceJson({
             NextPageToken: `${key}-page-2`,
             ResultsByTime: [
+              ...monthStarts(),
               result("2026-09-26", [
                 {
                   Keys: [
@@ -320,6 +319,7 @@ describe("aws rows", () => {
       http.post(CE, () =>
         ceJson({
           ResultsByTime: [
+            ...monthStarts(),
             result("2026-09-24", [
               {
                 Keys: ["213102790567", "Amazon Simple Storage Service"],
@@ -461,6 +461,11 @@ function awsRow(
     source: "reported",
     account,
   }
+}
+
+/** The first days of August and of September, without any record. */
+function monthStarts() {
+  return [total("2026-08-01", "0"), total("2026-09-01", "0")]
 }
 
 function withoutZeroTax(sent: CostRow[]): CostRow[] {
