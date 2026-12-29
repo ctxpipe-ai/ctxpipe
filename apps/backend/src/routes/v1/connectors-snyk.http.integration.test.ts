@@ -54,9 +54,6 @@ const server = useMswServer(
   http.get(`${API}/rest/orgs/${ORG}/issues`, ({ request }) =>
     forToken(request, { data: [] }),
   ),
-  http.get(`${API}/v1/org/${ORG}/project/${PROJECT}/ignores`, ({ request }) =>
-    forToken(request, {}),
-  ),
 )
 
 describe("Snyk connector routes (Postgres + msw)", () => {

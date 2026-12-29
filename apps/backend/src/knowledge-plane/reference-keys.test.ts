@@ -482,6 +482,7 @@ describe("a Snyk project file (ADR-096)", () => {
           weaknesses: ["CWE-1321"],
           packages: [],
           files: [],
+          noFix: false,
         },
         ignores: [
           {

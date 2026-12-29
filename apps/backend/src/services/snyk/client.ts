@@ -352,6 +352,9 @@ const issueSchema = z.object({
     coordinates: z
       .array(
         z.object({
+          is_upgradeable: z.boolean().nullish(),
+          is_patchable: z.boolean().nullish(),
+          is_fixable_snyk: z.boolean().nullish(),
           representations: z
             .array(
               z.object({
@@ -366,9 +369,7 @@ const issueSchema = z.object({
         }),
       )
       .nullish()
-      .transform((list) =>
-        (list ?? []).flatMap(({ representations }) => representations),
-      ),
+      .transform((list) => list ?? []),
   }),
   relationships: z.object({
     scan_item: z.object({ data: z.object({ id: z.string() }) }),
@@ -535,11 +536,13 @@ export async function listSnykIgnoredIssues(
     item: issueSchema,
   })
   if (list === "not_found") throw new SnykForbiddenError("ignored issues")
-  return list.items.flatMap(({ attributes, relationships }) =>
-    attributes.ignored &&
-    attributes.status === "open" &&
-    attributes.type !== "secrets" &&
-    relationships.scan_item.data.id.toLowerCase() === projectId
+  return list.items.flatMap(({ attributes, relationships }) => {
+    const { coordinates } = attributes
+    const places = coordinates.flatMap(({ representations }) => representations)
+    return attributes.ignored &&
+      attributes.status === "open" &&
+      attributes.type !== "secrets" &&
+      relationships.scan_item.data.id.toLowerCase() === projectId
       ? [
           {
             key: attributes.key,
@@ -549,7 +552,7 @@ export async function listSnykIgnoredIssues(
             severity: attributes.effective_severity_level,
             problems: attributes.problems,
             weaknesses: attributes.classes.filter((id) => /^CWE-\d+$/.test(id)),
-            packages: attributes.coordinates.flatMap(({ dependency }) =>
+            packages: places.flatMap(({ dependency }) =>
               dependency?.package_name
                 ? [
                     [dependency.package_name, dependency.package_version]
@@ -558,13 +561,21 @@ export async function listSnykIgnoredIssues(
                   ]
                 : [],
             ),
-            files: attributes.coordinates.flatMap(
+            files: places.flatMap(
               ({ sourceLocation }) => sourceLocation?.file ?? [],
             ),
+            noFix:
+              coordinates.length > 0 &&
+              coordinates.every(
+                (place) =>
+                  place.is_upgradeable === false &&
+                  place.is_patchable === false &&
+                  !place.is_fixable_snyk,
+              ),
           },
         ]
-      : [],
-  )
+      : []
+  })
 }
 
 /**
@@ -576,10 +587,8 @@ export async function getSnykProjectIgnores(
   access: SnykAccess,
   organizationId: string,
   projectId: string,
-  options: { maxWaitMs?: number } = {},
 ): Promise<Map<string, SnykIgnore[]>> {
   const answer = await read(access, {
-    ...options,
     path: `/v1/org/${encodeURIComponent(organizationId)}/project/${encodeURIComponent(projectId)}/ignores`,
     what: "ignores",
     schema: z.record(z.string(), z.array(z.record(z.string(), ignoreSchema))),
@@ -650,11 +659,11 @@ export const snykRefusalChecks = (region: SnykRegion) =>
   `Check that the token did not end, that ${region} is the region of your Snyk account, that the organization has the Snyk Enterprise plan, and that the token has the permissions View Organization, View Project, View Project History, and View Ignores.`
 
 /**
- * Check that the token works in its region, and that it can read the
- * projects, the ignored issues, and the ignores of the first organization. An
- * ignore read needs a project with an ignored issue, so without one the first
- * sync finds a missing permission. Gives the name to show for the connection,
- * or the reason to show the admin.
+ * Check that the token works in its region, and that it can read the projects
+ * and the ignored issues of the first organization. The first sync finds a
+ * missing permission for ignores: that read needs a project, and nobody
+ * selected one yet. Gives the name to show for the connection, or the reason to
+ * show the admin.
  */
 export async function verifySnykAccess(
   access: SnykAccess,
@@ -669,27 +678,13 @@ export async function verifySnykAccess(
           "The token works, but it can read no Snyk organization. Give the service account access to an organization.",
       }
     await listSnykProjects(access, first.id, 1)
-    const issues = await read(access, {
+    await read(access, {
       ...INTERACTIVE,
       path: `${organizationPath(first.id)}/issues`,
-      search: {
-        version: REST.version,
-        limit: "10",
-        "scan_item.type": "project",
-        ignored: "true",
-        status: "open",
-      },
+      search: { version: REST.version, limit: "10", ignored: "true" },
       what: "ignored issues",
-      schema: pageOf(issueSchema),
+      schema: z.unknown(),
     })
-    const [issue] = issues === "not_found" ? [] : issues.data
-    if (issue)
-      await getSnykProjectIgnores(
-        access,
-        first.id,
-        issue.relationships.scan_item.data.id,
-        INTERACTIVE,
-      )
     return {
       ok: true,
       accountName: others.length

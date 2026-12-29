@@ -22,6 +22,7 @@ const issue = (over: Partial<SnykIgnoredIssue> = {}): SnykIgnoredIssue => ({
   weaknesses: ["CWE-1321"],
   packages: ["lodash 4.17.15"],
   files: [],
+  noFix: false,
   ...over,
 })
 const ignore = (over: Partial<SnykIgnore> = {}): SnykIgnore => ({
@@ -135,7 +136,8 @@ describe("the join of an ignored issue with the decision of a person", () => {
 
   it.each([
     ["lodash@4.17.15", 1],
-    ["lodash", 1],
+    // Not clear which version it is for.
+    ["lodash", 0],
     ["lodash@3.0.0", 0],
     ["@acme/lodash@4.17.15", 0],
     ["*", 0],
@@ -176,6 +178,21 @@ describe("the join of an ignored issue with the decision of a person", () => {
     expect(after.content).toContain("No risk is accepted.")
     expect(after.content).toContain("Snyk ignores 1 more issue,")
     expect(after.attributes).not.toHaveProperty("expires_at")
+  })
+
+  it("ends an ignore that is only until a fix, unless Snyk says that there is no fix", () => {
+    const joined = (noFix: boolean, untilFixable = true) =>
+      join({
+        issues: [issue({ noFix })],
+        ignores: new Map([
+          ["SNYK-JS-LODASH-590103", [ignore({ untilFixable })]],
+        ]),
+      })
+    expect(page(joined(true)).content).toContain(
+      "- Ends when Snyk has a fix for the issue.",
+    )
+    expect(joined(false)).toEqual({ accepted: [], unexplained: 1 })
+    expect(joined(false, false).accepted).toHaveLength(1)
   })
 
   it("does not accept an end that is not a time, and names no issue that has no decision", () => {
@@ -300,6 +317,8 @@ describe("the file of a Snyk project", () => {
     ["api token: Basic shortone", "shortone"],
     ["Cookie: theme=dark; session=example-value", "example-value"],
     ["session_id: example-value", "example-value"],
+    ["password\uFF1Ahunter2", "hunter2"],
+    ["password\u200B: hunter2", "hunter2"],
     ['{"api_key": "two words"}', "two words"],
     ["client secret => s3cr3t-value", "s3cr3t-value"],
     ["AWS_SECRET_ACCESS_KEY=abcd/efgh+1234", "abcd/efgh"],

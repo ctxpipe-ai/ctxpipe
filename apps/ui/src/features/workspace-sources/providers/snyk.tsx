@@ -82,6 +82,13 @@ export function SnykScopeEditor(props: SourceScopeEditorProps) {
         name.toLowerCase().includes(needle),
     ),
   ]
+  // A saved project that the loaded lists should have, but do not.
+  const isMissing = (item: SelectedProject) =>
+    item.organization === organization
+      ? projectsQuery.data?.truncated === false &&
+        !projects.some(({ id }) => id === item.id)
+      : organizationsQuery.data?.truncated === false &&
+        !organizations.some(({ id }) => id === item.organization)
   const heading = label ? `Snyk projects for ${label}` : "Snyk projects"
 
   return (
@@ -138,11 +145,16 @@ export function SnykScopeEditor(props: SourceScopeEditorProps) {
                 onChange(parsed.success ? parsed.data : null)
               }}
             >
-              {listed.map(({ id, name }) => (
-                <Checkbox key={id} value={id}>
+              {listed.map((item) => (
+                <Checkbox key={item.id} value={item.id}>
                   <span className="min-w-0 truncate font-mono text-xs">
-                    {name}
+                    {item.name}
                   </span>
+                  {isMissing(item) ? (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      Not in Snyk for this token
+                    </span>
+                  ) : null}
                 </Checkbox>
               ))}
             </CheckboxGroup>

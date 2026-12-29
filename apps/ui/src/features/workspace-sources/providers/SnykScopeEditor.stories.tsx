@@ -109,9 +109,10 @@ export const FilterKeepsTheSelection = meta.story({
 
 /**
  * Snyk scope editor in the Edit source dialog: the saved scope has a project
- * that Snyk no longer lists. It shows with its saved name, and the user clears it.
+ * that Snyk no longer lists. It stays in the list with its saved name and a note,
+ * so the user can see it and clear it.
  */
-export const RemovedProjectCanBeCleared = meta.story({
+export const RemovedProject = meta.story({
   args: {
     initialScope: {
       projects: [
@@ -124,16 +125,17 @@ export const RemovedProjectCanBeCleared = meta.story({
       ],
     },
   },
-  play: async ({ args, canvasElement }) => {
+  play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     const old = await canvas.findByRole("checkbox", {
-      name: "acme/old:package.json",
+      name: "acme/old:package.json Not in Snyk for this token",
     })
     await expect(old).toBeChecked()
-    await userEvent.click(old)
-    await expect(args.onChange).toHaveBeenLastCalledWith({
-      projects: [payments],
-    })
+    await expect(old).toBeEnabled()
+    // The other saved project is in Snyk, so it has no note.
+    await expect(
+      canvas.getByRole("checkbox", { name: payments.name }),
+    ).toBeChecked()
   },
 })
 
@@ -279,7 +281,7 @@ export const LostOrganization = meta.story({
     await canvas.findByRole("checkbox", { name: web.name })
     await userEvent.click(
       canvas.getByRole("checkbox", {
-        name: "acme-labs/prototype:package.json",
+        name: "acme-labs/prototype:package.json Not in Snyk for this token",
       }),
     )
     await expect(args.onChange).toHaveBeenLastCalledWith(null)

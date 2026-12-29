@@ -46,6 +46,9 @@ also when Snyk did not scan the project again. The daily sync runs once a day, s
 a risk can stay in the file for up to a day after its end. **Sync now** removes
 it at once.
 
+An acceptance can also be only until a fix exists. Then ctxpipe removes the risk
+when Snyk has an upgrade or a patch for it.
+
 Some ignored issues have no decision that ctxpipe can read, for example an
 ignore from a policy of the Snyk group, from a `.snyk` file, or for the
 dependency path of another package version. The file gives only the number of these issues, and says not to read them as accepted.

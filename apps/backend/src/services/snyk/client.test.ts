@@ -204,6 +204,37 @@ describe("Snyk client: requests", () => {
     ])
   })
 
+  it("says that an issue has no fix only when Snyk says so for each place", async () => {
+    const none = { is_upgradeable: false, is_patchable: false }
+    const cases = {
+      "no-fix": [none, { ...none, is_fixable_snyk: false }],
+      upgrade: [none, { ...none, is_upgradeable: true }],
+      patch: [{ ...none, is_patchable: true }],
+      "snyk-fix": [{ ...none, is_fixable_snyk: true }],
+      unknown: [none, {}],
+      "no-place": [],
+    }
+    server.use(
+      http.get(`${API}/rest/orgs/${ORG}/issues`, () =>
+        HttpResponse.json({
+          data: Object.entries(cases).map(([key, places]) =>
+            issue({
+              key,
+              coordinates: places.map((place) => ({
+                ...place,
+                representations: [],
+              })),
+            }),
+          ),
+        }),
+      ),
+    )
+    const issues = await listSnykIgnoredIssues(access, ORG, PROJECT)
+    expect(issues.filter(({ noFix }) => noFix).map(({ key }) => key)).toEqual([
+      "no-fix",
+    ])
+  })
+
   it("asks only for the policies that are in force, and drops the others", async () => {
     let review: string | null = null
     const policy = (state: string, over: Record<string, unknown> = {}) => ({
@@ -378,6 +409,8 @@ describe("Snyk client: incomplete lists", () => {
     const names = [
       "acme/csrf-token:package.json",
       "ada@example.com/web",
+      "jo@b\u00FCcher.example",
+      "jo\uFF20example.com",
       "https://ada:pa55word@git.example.com/web",
     ]
     server.use(
@@ -389,7 +422,7 @@ describe("Snyk client: incomplete lists", () => {
     )
     const { items } = await listSnykProjects(access, ORG)
     expect(items[0]?.name).toBe("acme/csrf-token:package.json")
-    expect(JSON.stringify(items)).not.toMatch(/ada@example|pa55word/)
+    expect(JSON.stringify(items)).not.toMatch(/ada@|jo@|jo\uFF20|pa55word/)
   })
 
   it("is an error for a list that takes more than ten minutes, and the picker shows it as truncated", async () => {
@@ -584,7 +617,6 @@ describe("the check of a token at connect", () => {
     orgs: () => HttpResponse.json({ data: [organization] }) as Response,
     projects: () => HttpResponse.json({ data: [project()] }) as Response,
     issues: () => HttpResponse.json({ data: [issue()] }) as Response,
-    ignores: () => HttpResponse.json({}) as Response,
   }
   const verify = (overrides: Partial<typeof answers> = {}) => {
     const given = { ...answers, ...overrides }
@@ -592,10 +624,8 @@ describe("the check of a token at connect", () => {
       http.get(`${API}/rest/orgs`, () => given.orgs()),
       http.get(`${API}/rest/orgs/${ORG}/projects`, () => given.projects()),
       http.get(`${API}/rest/orgs/${ORG}/issues`, () => given.issues()),
-      http.get(`${API}/v1/org/${ORG}/project/${PROJECT}/ignores`, () =>
-        given.ignores(),
-      ),
     )
+    // It reads no v1 ignores: msw fails a request with no handler.
     return verifySnykAccess(access)
   }
 
@@ -608,9 +638,7 @@ describe("the check of a token at connect", () => {
             data: [organization, { ...organization, id: "b" }],
           }),
         projects: () => HttpResponse.json({ data: [] }),
-        // No ignored issue, so no project whose ignores it can read.
         issues: () => HttpResponse.json({ data: [] }),
-        ignores: () => vendorError(403),
       }),
     ).toEqual({ ok: true, accountName: "Acme and 1 more" })
   })
@@ -625,11 +653,6 @@ describe("the check of a token at connect", () => {
       "a plan without the API",
       { orgs: () => vendorError(403) },
       /read of the organizations.*SNYK-EU-01 is the region.*Snyk Enterprise plan.*View Ignores/,
-    ],
-    [
-      "a missing permission for the ignores",
-      { ignores: () => vendorError(403) },
-      /read of the ignores.*Snyk Enterprise plan.*View Ignores/,
     ],
     [
       "a missing permission for the issues",

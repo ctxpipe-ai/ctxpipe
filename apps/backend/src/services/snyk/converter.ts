@@ -10,6 +10,7 @@ import {
   customerText,
   isUnsafeMarkdown,
   safeHref,
+  stripped,
 } from "../connectors/customer-text.js"
 import { connectorPathSegment } from "../connectors/path-segment.js"
 import type { GitFileChange } from "../git/file-change.js"
@@ -60,10 +61,11 @@ const RISKS_PER_FILE = 100
  * is often about a token or a cookie ("The token is public: it only reads"),
  * so only the value goes away, and only when the name stands directly before
  * the separator. An authorization scheme or Markdown marks can come before
- * the value. The known forms are first: they need the scheme.
+ * the value. The known forms are first: they need the scheme. The strip makes
+ * a full-width colon and a hidden mark visible to the rules.
  */
 function withoutCredentials(value: string): string {
-  return maskCredentials(value)
+  return maskCredentials(stripped(value))
     .replace(
       /\b((?:set-)?cookie["'`*_]{0,3}\s{0,4}[:=]\s{0,4}["'`]?)[\w.-]{1,100}=[^\n]+/gi,
       "$1[removed]",
@@ -87,17 +89,14 @@ const text = (value: string) =>
 /**
  * An id or a name that Snyk or a repository gives: a package, a file, a
  * project. The rules for prose damage these (`acme/csrf-token:package.json`,
- * a version with ten digits), so they apply only to a text with an email
- * address, a URL, or a parameter.
+ * a version with ten digits), so they apply only to a text that can have an
+ * email address, a URL, or a parameter.
  */
 export function snykIdentifier(value: string): string {
-  const masked = maskCredentials(value)
-  return /@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}|:\/\/|=/i.test(masked)
+  const masked = maskCredentials(stripped(value))
+  return /@[^\s/@]+[.。]|:\/\/|=/.test(masked)
     ? plain(masked)
-    : masked
-        .replace(/[\s\p{C}]+/gu, " ")
-        .trim()
-        .slice(0, MAX_LINE)
+    : masked.replace(/\s+/g, " ").trim().slice(0, MAX_LINE)
 }
 
 /** The same identifier as inline Markdown. */

@@ -13,6 +13,8 @@ export type SnykIgnoredIssue = {
   weaknesses: string[]
   packages: string[]
   files: string[]
+  /** Snyk says that the issue has no upgrade and no patch. */
+  noFix: boolean
 }
 
 /** The decision of a person to ignore an issue. */
@@ -28,7 +30,7 @@ export type SnykIgnore = {
   untilFixable: boolean
   /**
    * The package at the end of the dependency path of the ignore, as
-   * `name@version` or `name`. Null when the ignore is for each path.
+   * `name@version`. Null when the ignore is for each path.
    */
   onlyPackage: string | null
 }
@@ -57,7 +59,8 @@ function ignoreIdsOf(issue: SnykIgnoredIssue): string[] {
 /**
  * Whether the ignore is for the package of this issue. One Snyk id can be in
  * more than one version of a package, and each has its own issue. An ignore
- * whose path does not end with a package of the issue gives no decision here.
+ * whose path does not end with the package and the version of the issue gives
+ * no decision here.
  */
 function coversPackage(
   { onlyPackage }: SnykIgnore,
@@ -65,19 +68,24 @@ function coversPackage(
 ) {
   if (onlyPackage === null) return true
   const at = onlyPackage.lastIndexOf("@")
-  return at > 0
-    ? packages.includes(
-        `${onlyPackage.slice(0, at)} ${onlyPackage.slice(at + 1)}`,
-      )
-    : packages.some((name) => name.split(" ")[0] === onlyPackage)
+  return packages.includes(
+    `${onlyPackage.slice(0, at)} ${onlyPackage.slice(at + 1)}`,
+  )
 }
 
 /**
- * True until the end of the ignore. An end that is not a time counts as
- * ended: a risk with no clear end is not shown as accepted.
+ * True until the end of the ignore: its time, or a fix when the ignore is only
+ * until then. An end that is not a time, and an issue for which Snyk does not
+ * say that it has no fix, count as ended: a risk with no clear end is not
+ * shown as accepted.
  */
-const isActive = ({ expires }: SnykIgnore, now: Date) =>
-  expires === null || Date.parse(expires) > now.getTime()
+const isActive = (
+  { expires, untilFixable }: SnykIgnore,
+  { noFix }: SnykIgnoredIssue,
+  now: Date,
+) =>
+  (expires === null || Date.parse(expires) > now.getTime()) &&
+  (!untilFixable || noFix)
 
 /** The active ignores that the project has for an issue, and the id they use. */
 function projectIgnoresOf(
@@ -87,7 +95,10 @@ function projectIgnoresOf(
 ) {
   const found = ignoreIdsOf(issue).flatMap((id) =>
     (ignores.get(id) ?? [])
-      .filter((ignore) => isActive(ignore, now) && coversPackage(ignore, issue))
+      .filter(
+        (ignore) =>
+          isActive(ignore, issue, now) && coversPackage(ignore, issue),
+      )
       .map((ignore) => ({ id, ignore })),
   )
   return { id: found[0]?.id, ignores: found.map(({ ignore }) => ignore) }
@@ -127,7 +138,7 @@ export function acceptedRisks(input: {
     const project = projectIgnoresOf(issue, input.ignores, input.now)
     const ignores = needsPolicies(issue, input.ignores, input.now)
       ? (input.policies.get(issue.assetKey ?? "") ?? []).filter((ignore) =>
-          isActive(ignore, input.now),
+          isActive(ignore, issue, input.now),
         )
       : project.ignores
     if (!ignores.length) continue
