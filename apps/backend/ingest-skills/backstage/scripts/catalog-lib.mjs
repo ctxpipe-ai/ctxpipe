@@ -16,6 +16,8 @@ import { readYamlDocuments } from "../../bin/yaml-lib.mjs"
 import {
   globMatcher,
   ignoredFolder,
+  inTestFolder,
+  matchBudgetLeft,
   safePath,
   testFixtureSkips,
   trackedReader,
@@ -224,7 +226,8 @@ function entityOf(file, document) {
 /**
  * Each entity of the catalog files of the checkout, in the order of the files:
  * the tracked `catalog-info.yaml` files, and the relative targets of each
- * Location. The first entity of a reference counts.
+ * Location. The first entity of a reference counts. `unread(file)` is true for
+ * a file that can still say something that the script did not read.
  */
 export function readCatalog(source, files) {
   const skipped = []
@@ -234,12 +237,31 @@ export function readCatalog(source, files) {
   const seen = new Set()
   const catalog = files.filter((f) => CATALOG_FILE.test(f)).sort()
   for (const { path, reason } of testFixtureSkips(catalog)) skip(path, reason)
+  // The files that the script read in full. `failed`: a file or a target that
+  // it could not read, so the catalog can say more than the entities.
+  const complete = new Set()
+  let failed = false
+  const result = () => ({
+    entities: [...entities.values()],
+    skipped,
+    unread: (file) => failed && !complete.has(file),
+  })
   let queue = new Set(catalog)
+  // A sample catalog must not use the byte limit of the real files, so the
+  // files of test and example folders come last.
+  const samples = new Set()
   let total = 0
   let urls = 0
-  while (queue.size) {
-    const round = [...queue].sort().filter((file) => {
-      if (seen.has(file) || ignoredFolder(posix.dirname(file))) return false
+  while (queue.size || samples.size) {
+    const next = queue.size ? queue : new Set(samples)
+    if (next !== queue) samples.clear()
+    const round = [...next].sort().filter((file) => {
+      const folder = posix.dirname(file)
+      if (seen.has(file) || ignoredFolder(folder)) return false
+      if (next === queue && inTestFolder(folder)) {
+        samples.add(file)
+        return false
+      }
       seen.add(file)
       return true
     })
@@ -252,6 +274,7 @@ export function readCatalog(source, files) {
       }
       const { text, large } = read(file)
       if (text === null) {
+        failed ||= large
         skip(
           file,
           large
@@ -266,13 +289,17 @@ export function readCatalog(source, files) {
           file,
           `The catalog files are larger than ${MAX_TOTAL_BYTES / 1024 / 1024} MiB: the script did not read this file and the files after it`,
         )
-        return { entities: [...entities.values()], skipped }
+        failed = true
+        return result()
       }
       const problems = new Set()
+      complete.add(file)
       for (const { value: document, error } of readYamlDocuments(text, {
         maxBytes: MAX_FILE_BYTES,
       })) {
         if (error) {
+          failed = true
+          complete.delete(file)
           problems.add(`The script cannot read a YAML document: ${error}`)
           continue
         }
@@ -292,11 +319,14 @@ export function readCatalog(source, files) {
             else if (!path.includes("*")) queue.add(path)
             else {
               const glob = globMatcher(path)
-              if (glob.skip)
-                problems.add(`A Location target is not read: ${glob.skip}`)
-              else
-                for (const f of files)
-                  if (/\.ya?ml$/.test(f) && glob.matches(f)) queue.add(f)
+              for (const f of glob.skip ? [] : files)
+                if (/\.ya?ml$/.test(f) && glob.matches(f)) queue.add(f)
+              if (glob.skip || !matchBudgetLeft()) {
+                failed = true
+                problems.add(
+                  `A Location target is not read: ${glob.skip ?? "the match budget of the script ran out"}`,
+                )
+              }
             }
           }
           continue
@@ -315,5 +345,5 @@ export function readCatalog(source, files) {
       null,
       `${urls} Location targets are URLs or are outside the repository: the script reads only files of the repository`,
     )
-  return { entities: [...entities.values()], skipped }
+  return result()
 }

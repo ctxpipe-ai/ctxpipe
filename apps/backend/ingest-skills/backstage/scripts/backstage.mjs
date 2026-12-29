@@ -178,8 +178,9 @@ for (const file of context) {
 
 // --- the file of each entity -------------------------------------------------
 
-const { entities, skipped: unread } = readCatalog(source, trackedFiles(source))
-skipped.push(...unread)
+const tracked = trackedFiles(source)
+const { entities, skipped: notRead, unread } = readCatalog(source, tracked)
+skipped.push(...notRead)
 const byRef = new Map(entities.map((entity) => [entity.ref, entity]))
 const taken = new Set()
 const usedPaths = new Set(paths.map((path) => path.toLowerCase()))
@@ -572,28 +573,44 @@ function withoutLines(text, stale) {
 const isEmpty = (text) =>
   fileClaims(text)?.size === 0 && !/^[-*] \S/m.test(text)
 
+const present = new Set(tracked)
 const cleaned = new Map()
 const empty = []
 for (const file of context) {
   if (!file.sole) continue
   const wanted = new Set(planned.get(file.path)?.items.map((i) => i.text))
   const stale = (lines.get(file.path) ?? []).filter(
-    (l) => l.repository === repository && !wanted.has(l.raw),
+    (l) =>
+      l.repository === repository &&
+      !wanted.has(l.raw) &&
+      // A file that is still there but that the script could not read keeps
+      // what it said.
+      !(present.has(l.file) && unread(l.file)),
   )
   const text = stale.length ? withoutLines(file.text, stale) : file.text
   if (!wanted.size && text.includes(MADE) && isEmpty(text))
     empty.push(file.path)
-  else if (stale.length) cleaned.set(file.path, text)
+  if (stale.length) cleaned.set(file.path, text)
 }
+
+/** The files that a claim of another file still links to: a claim to a deleted file would break that file. */
+const linked = new Set()
+if (empty.length)
+  for (const { path, text } of context)
+    for (const claim of fileClaims(cleaned.get(path) ?? text) ?? [])
+      linked.add(
+        posix.join(posix.dirname(path), claim.slice(0, claim.lastIndexOf(" "))),
+      )
+const removable = empty.filter((path) => !linked.has(path))
 
 if (!process.argv.includes("--count")) {
   // The validator lets a step delete at most 20% of the files of the source.
   const limit = Math.floor(context.filter((f) => f.sole).length * 0.2)
-  if (empty.length)
+  if (removable.length)
     writeDeletes(
       step,
       Object.fromEntries(
-        empty.slice(0, limit).map((path) => [
+        removable.slice(0, limit).map((path) => [
           path,
           {
             baseBlob: baseBlob(step, path),
@@ -602,16 +619,18 @@ if (!process.argv.includes("--count")) {
         ]),
       ),
     )
-  if (empty.length > limit)
+  if (removable.length > limit)
     skip(
       null,
-      `${empty.length - limit} files of removed entities wait for the next run: a step deletes at most 20% of the files of the source`,
+      `${removable.length - limit} files of removed entities wait for the next run: a step deletes at most 20% of the files of the source`,
     )
   // The shared writer adds to a staged file, so the cleaned text goes there.
   // Half of the step stays for the new text.
   let room = STEP_LIMITS.stagedBytes / 2
   let waiting = 0
+  const deleted = new Set(removable.slice(0, limit))
   for (const [path, text] of cleaned) {
+    if (deleted.has(path)) continue
     const bytes = Buffer.byteLength(text)
     if (bytes > room) {
       waiting++

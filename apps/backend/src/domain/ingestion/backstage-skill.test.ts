@@ -713,6 +713,72 @@ describe("backstage skill: a later run", () => {
     ])
   })
 
+  it("keeps the claims of a catalog file that is there but that it cannot read", async () => {
+    const billing =
+      "DEPENDS_ON ../databases/orders-db.md apps/billing/catalog-info.yaml"
+    const s = workspace(start)
+    const files = catalog("payments", ["resource:orders-db"])
+    await s.run(files, roots)
+    const before = s.files()
+    for (const bad of ["key: [unclosed\n", "x".repeat(1024 * 1024 + 1)]) {
+      const { ops } = await s.run(
+        { ...files, "apps/billing/catalog-info.yaml": bad },
+        roots,
+      )
+      expect(ops).toEqual([])
+    }
+    // The other files are read: only what they no longer say goes away. The
+    // file of the database stays, because a claim still links to it.
+    await s.run(
+      {
+        "catalog-info.yaml": entity("Group", "payments", { type: "team" }),
+        "apps/billing/catalog-info.yaml": "key: [unclosed\n",
+      },
+      roots,
+    )
+    expect(s.files()).toEqual(
+      before.filter((f) => !f.includes("group-default-sales")),
+    )
+    expect(s.claims(BILLING)).toContain(billing)
+    expect(s.show("knowledge/databases/orders-db.md")).not.toContain(
+      "- Backstage",
+    )
+    await s.run({ "README.md": "# Shop\n" }, roots)
+    expect(s.files().filter((f) => /teams|databases/.test(f))).toEqual([])
+  })
+
+  it("does not let a sample catalog use the byte limit of the real files", async () => {
+    const s = workspace()
+    const large = `# ${"x".repeat(1000 * 1024)}\n`
+    const { skipped } = await s.run({
+      ...Object.fromEntries(
+        Array.from({ length: 17 }, (_, i) => [
+          `examples/e${i}/catalog-info.yaml`,
+          large,
+        ]),
+      ),
+      "z/catalog-info.yaml": entity("Component", "billing", {
+        type: "service",
+      }),
+    })
+    expect(s.files()).toEqual(["knowledge/services/billing.md"])
+    expect(reasons(skipped)).toContain("larger than 16 MiB")
+  })
+
+  it("keeps the files of names that differ only in their punctuation", async () => {
+    const s = workspace()
+    const files = {
+      "catalog-info.yaml": documents(
+        ...["tax-api", "tax_api", "tax.api", "taxapi"].map((name) =>
+          entity("Component", name, { type: "service" }),
+        ),
+      ),
+    }
+    await s.run(files)
+    expect(s.files()).toHaveLength(4)
+    expect((await s.run(files)).ops).toEqual([])
+  })
+
   it("keeps a claim that another step made for the same owner", async () => {
     const team = "knowledge/teams/example-org-payments.md"
     const s = workspace({
@@ -808,13 +874,22 @@ describe("backstage skill: hostile files", () => {
         good,
       ),
       "b/catalog-info.yaml": "key: [unclosed\n",
+      "f/catalog-info.yaml": documents(
+        "apiVersion: backstage.io/v1\nkind: {toString: 1}\nmetadata: {toString: 1}\n",
+        "apiVersion: backstage.io/v1\nkind: Component\nmetadata: {name: {toString: 1}, namespace: {toString: 1}}\nspec: {toString: 1}\n",
+        "apiVersion: backstage.io/v1\nkind: Location\nspec: {target: {toString: 1}, targets: {length: 9}}\n",
+        "apiVersion: backstage.io/v1\nkind: API\nmetadata: {name: odd, annotations: {toString: 1, jira/project-key: {toString: 1}}, description: {toString: 1}}\nspec: {type: {toString: 1}, owner: {toString: 1}, definition: {$text: {toString: 1}}}\n",
+      ),
       "c/catalog-info.yaml": `apiVersion: backstage.io/v1alpha1\n${"x".repeat(1024 * 1024)}`,
       "d/catalog-info.yaml": entity("Component", `\${{ values.name }}`, {
         type: "service",
       }),
       "e/catalog-info.yaml": "- 1\n---\ntext\n---\nnull\n",
     })
-    expect(s.files()).toEqual(["knowledge/services/good.md"])
+    expect(s.files()).toEqual([
+      "knowledge/apis/odd.md",
+      "knowledge/services/good.md",
+    ])
     expect(skipped.map((x) => x.path)).toEqual(
       expect.arrayContaining([
         "a/catalog-info.yaml",
