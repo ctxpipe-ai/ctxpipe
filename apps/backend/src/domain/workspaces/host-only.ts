@@ -54,39 +54,94 @@ type OwnershipField = Extract<
 >
 
 /**
+ * The text as it is, and each side of its Git conflicts with the lines that
+ * the two sides share. Conflict markers in front matter make its YAML not
+ * valid, so the fields of the file can be read only from its sides (CTX-1105).
+ * A marker with no complete conflict is ordinary text.
+ */
+function conflictVersions(text: string): string[] {
+  const lines = text.split("\n")
+  const current: string[][] = []
+  const incoming: string[][] = []
+  /** The first line after the last complete conflict. */
+  let rest = 0
+  let open = -1
+  let middle = -1
+  for (const [index, line] of lines.entries()) {
+    if (open < 0) {
+      if (/^<{7} /.test(line)) open = index
+    } else if (middle < 0) {
+      if (line === "=======") middle = index
+    } else if (/^>{7} /.test(line)) {
+      const shared = lines.slice(rest, open)
+      current.push(shared, lines.slice(open + 1, middle))
+      incoming.push(shared, lines.slice(middle + 1, index))
+      rest = index + 1
+      open = -1
+      middle = -1
+    }
+  }
+  if (rest === 0) return [text]
+  return [
+    text,
+    ...[current, incoming].map((side) =>
+      [...side, lines.slice(rest)].flat().join("\n"),
+    ),
+  ]
+}
+
+/**
+ * The front matter of each version of `text` that has valid front matter. A
+ * file with Windows line ends has the same fields as one without them.
+ */
+function frontMatterVersions(text: string): Record<string, unknown>[] {
+  return conflictVersions(text.replaceAll("\r\n", "\n")).flatMap((version) => {
+    const front = splitFrontMatter(version)
+    const fields = front ? parseYamlObject(front.yaml) : null
+    return fields ? [fields] : []
+  })
+}
+
+/**
  * The ownership field that an agent write adds or changes, or null. Only the
  * host sets these fields. An agent can remove them, or remove an entry from
  * `sources`, because that gives the file to people. `before` is null for a
  * new file. When `before` is a list, a value that one of its files has is
  * not added: a merge of two host versions can keep the sources of both
  * (CTX-1471).
+ *
+ * A file with conflict markers counts as its two sides, in `before` and in
+ * `after`. Thus an agent can finish a merge that the host left open, and it
+ * cannot hide a new field in markers and take it out in a later push.
  */
 export function addedOwnershipField(
   before: string | null | ReadonlyArray<string | null>,
   after: string,
 ): OwnershipField | null {
-  const front = splitFrontMatter(after)
-  const next = front ? parseYamlObject(front.yaml) : null
-  if (!next) return null
-  const bases = (Array.isArray(before) ? before : [before]).map((text) => {
-    const baseFront = text === null ? null : splitFrontMatter(text)
-    return (baseFront ? parseYamlObject(baseFront.yaml) : null) ?? {}
-  })
-  if (
-    "generated_by" in next &&
-    !bases.some((base) =>
-      isDeepStrictEqual(next.generated_by, base.generated_by),
-    )
+  const bases = (Array.isArray(before) ? before : [before]).flatMap((text) =>
+    text === null ? [] : frontMatterVersions(text),
   )
-    return "generated_by"
-  if (!("sources" in next)) return null
   const kept = bases.flatMap((base) =>
     Array.isArray(base.sources) ? base.sources : [],
   )
-  return Array.isArray(next.sources) &&
-    next.sources.every((source) =>
-      kept.some((old) => isDeepStrictEqual(old, source)),
+  for (const next of frontMatterVersions(after)) {
+    if (
+      "generated_by" in next &&
+      !bases.some((base) =>
+        isDeepStrictEqual(next.generated_by, base.generated_by),
+      )
     )
-    ? null
-    : "sources"
+      return "generated_by"
+    if (
+      "sources" in next &&
+      !(
+        Array.isArray(next.sources) &&
+        next.sources.every((source) =>
+          kept.some((old) => isDeepStrictEqual(old, source)),
+        )
+      )
+    )
+      return "sources"
+  }
+  return null
 }
