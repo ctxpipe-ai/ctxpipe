@@ -24,6 +24,26 @@ describe("diffSlice", () => {
     })
   })
 
+  it.each([undefined, [] as string[]])(
+    "keeps a file removed that another writer removed during the provider read, and writes a new one (patch: %s)",
+    (deletePaths) => {
+      const removed = "linear/teams/ENG/issues/removed.md"
+      const added = { path: "linear/teams/ENG/issues/new.md", content: "new" }
+      expect(
+        diffSlice(
+          {
+            ownedPrefixes: ["linear/teams/ENG/"],
+            keepPrefixes: [],
+            deletePaths,
+            pathsBefore: [removed],
+            files: [{ path: removed, content: "old" }, added],
+          },
+          [],
+        ),
+      ).toEqual({ files: [added], deletePaths: [] })
+    },
+  )
+
   it("deletes only the patch paths that exist, and keeps the other owned files", () => {
     expect(
       diffSlice(

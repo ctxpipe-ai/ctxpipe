@@ -2,7 +2,7 @@ import { z } from "zod"
 
 import { parseEnv } from "../../config/env.js"
 import { connectorMirrorContentSchema } from "../../domain/workspaces/connector-mirror-input.js"
-import { orderGithubMirrorChange } from "../../domain/workspaces/github-mirror-order.js"
+import { orderMirrorChange } from "../../domain/workspaces/mirror-order.js"
 import { workspaceGitRead } from "../../domain/workspaces/resolve-revision.js"
 import {
   sameWorkspaceRevision,
@@ -24,12 +24,7 @@ import {
 import { githubRepoFullNameFromWorkspaceUrl } from "../../domain/workspaces/write-status.js"
 import { persistBoundWriteJob } from "../../models/workspace-write-jobs.js"
 import { persistWriteJobStatus } from "../../models/workspaces.js"
-import { gitFileBytes } from "../../services/git/file-change.js"
-import {
-  nativeGit,
-  packRootTree,
-  withGitDirectory,
-} from "../../services/git/pack.js"
+import { withGitDirectory } from "../../services/git/pack.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 import { runJobRefStep } from "../write-steps.js"
@@ -100,15 +95,15 @@ export const workspaceConnectorMirror = defineWorkflow(
           >
           for (;;) {
             const candidate = await step.run(
-              { name: "acquire-revision-v3" },
+              { name: "acquire-revision-v4" },
               () =>
                 acquireWorkspaceWriteRevision(
                   input,
                   revision,
                   env,
-                  // A GitHub mirror also reads the revision that the sync
-                  // read before it asked GitHub (ADR-031, 2026-12-22).
-                  "gitUrl" in input.mirror ? input.revision.sha : undefined,
+                  // The order of two versions also needs the revision that
+                  // the sync read (ADR-031, 2026-12-22 and 2026-12-29).
+                  input.revision.sha,
                 ),
             )
             if (candidate) {
@@ -135,60 +130,24 @@ export const workspaceConnectorMirror = defineWorkflow(
                 revision,
                 acquired.pack,
                 {
-                  change: async () => {
-                    return withGitDirectory(
+                  // Each mirror file keeps the newer provider render
+                  // (ADR-031, revision 2026-12-29).
+                  change: () =>
+                    withGitDirectory(
                       revision.sha,
-                      async (directory) => {
-                        // A GitHub pull request or issue file keeps the newer
-                        // provider render (ADR-031, revision 2026-12-22).
-                        if ("gitUrl" in input.mirror)
-                          return orderGithubMirrorChange({
-                            directory,
-                            root: acquired.pack.root ?? "",
-                            base: input.revision.sha,
-                            tip: revision.sha,
-                            files: input.files,
-                            deletePaths: input.deletePaths,
-                          })
-                        const tree = await packRootTree(
+                      (directory) =>
+                        orderMirrorChange({
+                          mirror: input.mirror,
                           directory,
-                          acquired.pack,
-                        )
-                        const paths = tree
-                          ? (
-                              await nativeGit(directory, [
-                                "ls-tree",
-                                "-r",
-                                "--name-only",
-                                "-z",
-                                tree,
-                              ])
-                            )
-                              .toString()
-                              .split("\0")
-                          : []
-                        const files: typeof input.files = []
-                        for (const file of input.files) {
-                          const existing = paths.includes(file.path)
-                            ? await nativeGit(directory, [
-                                "show",
-                                `${tree}:${file.path}`,
-                              ])
-                            : null
-                          if (!existing?.equals(gitFileBytes(file)))
-                            files.push(file)
-                        }
-                        return {
-                          files,
-                          deletePaths: input.deletePaths.filter((path) =>
-                            paths.includes(path),
-                          ),
-                        }
-                      },
+                          root: acquired.pack.root ?? "",
+                          base: input.revision.sha,
+                          tip: revision.sha,
+                          files: input.files,
+                          deletePaths: input.deletePaths,
+                        }),
                       acquired.pack,
                       read,
-                    )
-                  },
+                    ),
                   subject: { trigger: "connector_mirror" },
                   createdAt: run.createdAt,
                 },
