@@ -337,6 +337,45 @@ describe("the file of a Snyk project", () => {
     expect(content).toMatch(/removed|masked|https:\/\/example\.com\/x/)
   })
 
+  it("shows an active decision with no reason, person, or date, and says what is not there", () => {
+    const { content } = page(
+      join({
+        ignores: new Map([
+          [
+            "SNYK-JS-LODASH-590103",
+            [ignore({ type: null, reason: null, by: null, createdAt: null })],
+          ],
+        ]),
+      }),
+    )
+    for (const line of [
+      "- Decision: Ignored",
+      "- Accepted by: not given",
+      "- Accepted at: not given",
+      "- Reason: none given",
+    ])
+      expect(content.split("\n")).toContain(line)
+  })
+
+  it.each(["npm:monkey:20190101", "npm:client-secret:20190101"])(
+    "keeps the old Snyk id %s",
+    (id) => {
+      const joined = join({
+        issues: [issue({ key: id, problems: [id] })],
+        ignores: new Map([[id, [ignore()]]]),
+      })
+      expect(page(joined).content).toContain(`- Snyk id: ${id}\n`)
+    },
+  )
+
+  it.each([
+    "acme/csrf-token:package.json",
+    "acme/secret:Dockerfile",
+    "acme/api-key:src/pom.xml",
+  ])("keeps the project name %s", (name) => {
+    expect(render(join(), { name })[0]?.content).toContain(`# ${name}\n`)
+  })
+
   it("keeps the ids and names of packages, files, and projects", () => {
     const [file] = render(
       join({

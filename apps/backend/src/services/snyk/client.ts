@@ -437,7 +437,8 @@ export async function listSnykOrganizations(
   return {
     items: list.items.map(({ id, attributes }) => ({
       id,
-      name: attributes.name,
+      // Each member of the ctxpipe organization can see the name of the first.
+      name: snykIdentifier(attributes.name) || id,
     })),
     truncated: list.truncated,
   }

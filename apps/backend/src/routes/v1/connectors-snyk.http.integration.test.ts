@@ -198,6 +198,30 @@ describe("Snyk connector routes (Postgres + msw)", () => {
     },
   )
 
+  it("shows the members no email address and no credential of a Snyk organization name", async () => {
+    server.use(
+      http.get(`${API}/rest/orgs`, () =>
+        HttpResponse.json({
+          data: [
+            {
+              id: ORG,
+              attributes: {
+                name: "Acme ada@example.com password: hunter2",
+                slug: "acme",
+              },
+            },
+          ],
+        }),
+      ),
+    )
+    const connectionId = await connected()
+    const list = await (await request("")).text()
+    expect(list).toContain(connectionId)
+    expect(list).toContain("Acme [email removed]")
+    const stored = JSON.stringify(await storedConfig(connectionId))
+    expect(list + stored).not.toMatch(/ada@example|hunter2/)
+  })
+
   it("lists the organizations and the projects for the scope picker", async () => {
     const connectionId = await connected()
     const get = async (path: string) =>

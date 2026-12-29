@@ -90,11 +90,14 @@ const text = (value: string) =>
  * An id or a name that Snyk or a repository gives: a package, a file, a
  * project. The rules for prose damage these (`acme/csrf-token:package.json`,
  * a version with ten digits), so they apply only to a text that can have an
- * email address, a URL, or a parameter.
+ * email address, a URL, or the value of a credential. `token:package.json`
+ * is a project and its file, and `password:hunter2` is a credential.
  */
 export function snykIdentifier(value: string): string {
   const masked = maskCredentials(stripped(value))
-  return /@[^\s/@]+[.。]|:\/\/|=/.test(masked)
+  return /@[^\s/@]+[.。]|:\/\/|=|:\s|(?:passw(?:or)?d|passphrase|pwd|secret|(?:api|access|private|client)[-_]?key)["'`*_]{0,3}:(?!\S*\.|\w*file\b|\d+\b)/i.test(
+    masked,
+  )
     ? plain(masked)
     : masked.replace(/\s+/g, " ").trim().slice(0, MAX_LINE)
 }
@@ -151,8 +154,9 @@ function decisionLines(ignore: SnykIgnore): string[] {
   const endsAt = timeOf(ignore.expires)
   const lines = [
     `- Decision: ${DECISIONS.get(ignore.type ?? "") ?? "Ignored"}`,
-    ...(ignore.by ? [`- Accepted by: ${text(ignore.by)}`] : []),
-    ...(acceptedAt ? [`- Accepted at: ${acceptedAt}`] : []),
+    // Snyk does not require these, so the file says when one is not there.
+    `- Accepted by: ${ignore.by ? text(ignore.by) : "not given"}`,
+    `- Accepted at: ${acceptedAt ?? "not given"}`,
     ...(endsAt
       ? [
           `- Ends at: ${endsAt}. After this time, the risk is not accepted any more.`,

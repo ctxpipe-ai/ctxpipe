@@ -411,6 +411,9 @@ describe("Snyk client: incomplete lists", () => {
       "ada@example.com/web",
       "jo@b\u00FCcher.example",
       "jo\uFF20example.com",
+      "acme/web password: hunter2",
+      "acme/web password:hunter2",
+      "acme/web api_key:hunter2",
       "https://ada:pa55word@git.example.com/web",
     ]
     server.use(
@@ -422,7 +425,9 @@ describe("Snyk client: incomplete lists", () => {
     )
     const { items } = await listSnykProjects(access, ORG)
     expect(items[0]?.name).toBe("acme/csrf-token:package.json")
-    expect(JSON.stringify(items)).not.toMatch(/ada@|jo@|jo\uFF20|pa55word/)
+    expect(JSON.stringify(items)).not.toMatch(
+      /ada@|jo@|jo\uFF20|pa55word|hunter2/,
+    )
   })
 
   it("is an error for a list that takes more than ten minutes, and the picker shows it as truncated", async () => {
