@@ -18,7 +18,10 @@ import {
   SOURCE_MIGRATION_HOOKS,
   type SourceMigrationHook,
 } from "../../workspace-sources/migration-plan.js"
-import { sourceRepositoryUrls } from "../../workspace-sources/providers/git.js"
+import {
+  GITLAB_ORIGIN,
+  sourceRepositoryUrls,
+} from "../../workspace-sources/providers/git.js"
 import {
   parseSourceFile,
   renderSourceFile,
@@ -514,7 +517,12 @@ export function exportAndSourcesStep(
       const plainGitFiles = await plainGitSourceFiles({ tree, plainGit })
       for (const file of plainGitFiles)
         report.push(
-          `Linked ${file.url} as a plain git source in \`${file.path}\`. Fresh ingestion reads it over ${file.url.startsWith("http://") ? "HTTP" : "HTTPS"} with no credential.`,
+          `Linked ${file.url} as a plain git source in \`${file.path}\`. Fresh ingestion reads it over ${file.url.startsWith("http://") ? "HTTP" : "HTTPS"} ${
+            // The merge of the file is the approval of `gitlabReadToken`.
+            file.url.startsWith(`${GITLAB_ORIGIN}/`)
+              ? "with the GitLab access token of the organization, if one can read it. The merge of this file approves that use of the token, and each member of the organization can then read what ctxpipe indexes from the repository"
+              : "with no credential"
+          }.`,
         )
       for (const refused of plainGitRefused)
         report.push(

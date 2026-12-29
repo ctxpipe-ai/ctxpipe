@@ -272,8 +272,12 @@ describe("gitlabReadToken", () => {
     "https://gitlab.com:8443/acme/web.git",
     "https://gitlab.com.example.org/acme/web.git",
     "https://git.example.org/acme/web.git",
-  ])("sends no token for %s", async (url) => {
-    expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBeUndefined()
+    "https://someone@gitlab.com/acme/web.git",
+    "https://:secret@gitlab.com/acme/web.git",
+  ])("sends no token for %s, also when its source is approved", async (url) => {
+    expect(
+      await gitlabReadToken({ orgId: alpha.orgId, url, approved: true }),
+    ).toBeUndefined()
     expect(received).toEqual([])
   })
 

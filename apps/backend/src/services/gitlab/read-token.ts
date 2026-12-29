@@ -30,7 +30,9 @@ export async function gitlabReadToken(input: {
   approved?: boolean | undefined
 }): Promise<string | undefined> {
   const url = new URL(input.url)
-  if (url.origin !== GITLAB_ORIGIN) return undefined
+  // The origin leaves out a user name and a password.
+  if (url.origin !== GITLAB_ORIGIN || url.username || url.password)
+    return undefined
   const connections = await listInstalledGitlabConnections(input.orgId)
   if (!connections.length) return undefined
   const approved =
