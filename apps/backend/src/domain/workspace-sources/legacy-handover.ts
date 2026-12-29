@@ -9,6 +9,7 @@ import { getLogger, log } from "../../observability/logger.js"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import type { SourceMigrationHook } from "./migration-plan.js"
 import type { SourceProvider } from "./sources-file.js"
+import { SOURCE_NOT_CHECKED } from "./workspace-approval.js"
 
 type LegacyHandoverInput = {
   orgId: string
@@ -40,6 +41,7 @@ export async function isLegacyBindingHandedOver(
           // The source also owns the content while it is over the limit of
           // the plan: the legacy sync must not go around that limit.
           inArray(workspaceSources.status, ["ok", "over_limit"]),
+          sql`${workspaceSources.statusDetail} is distinct from ${SOURCE_NOT_CHECKED}`,
         ),
       ),
   )
@@ -104,7 +106,8 @@ export async function configBoundRepositoryUrl(input: {
  * Turn off a migrated legacy binding when a source of its connection first
  * projects as `ok` in the Workspace whose repository is the old sync
  * repository, that is after the migration PR merges (ADR-050). Until then
- * the legacy sync keeps writing, so no content is lost in the window. A
+ * the legacy sync keeps writing, so no content is lost in the window. It also
+ * keeps writing while no projection could check the source. A
  * failure logs a warning; the next projection tries again.
  */
 export async function handOverLegacyBindings(input: {
@@ -114,12 +117,18 @@ export async function handOverLegacyBindings(input: {
     provider: SourceProvider | string | null
     connectionId: string | null
     status: string
+    statusDetail?: string | null
   }>
   hooks?: Partial<Record<SourceProvider, SourceMigrationHook>>
 }): Promise<void> {
   const pairs = new Map<string, { provider: string; connectionId: string }>()
   for (const row of input.rows)
-    if (row.status === "ok" && row.provider && row.connectionId)
+    if (
+      row.status === "ok" &&
+      row.statusDetail !== SOURCE_NOT_CHECKED &&
+      row.provider &&
+      row.connectionId
+    )
       pairs.set(`${row.provider}:${row.connectionId}`, {
         provider: row.provider,
         connectionId: row.connectionId,

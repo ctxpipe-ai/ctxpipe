@@ -132,7 +132,7 @@ export const buildkiteSourceAdapter: SourceAdapter<BuildkiteSourceScope> = {
       provider: "buildkite",
       orgId,
       connectionId,
-      roots: scope.pipelines.map(buildkitePipelineRoot),
+      roots: buildkiteSourceAdapter.managedPaths(scope),
       reconnectDetail: RECONNECT_DETAIL,
     }),
 }

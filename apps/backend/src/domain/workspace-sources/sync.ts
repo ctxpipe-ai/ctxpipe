@@ -385,44 +385,47 @@ export async function syncConnectionSources(input: {
 /**
  * The rows of the covered Workspaces. It asks GitHub one time for each
  * repository. After a relink, the rows come from the earlier repository until
- * the next hydrate, which starts a sync of its own. They do not count.
+ * the next hydrate, which starts a sync of its own. They do not count, also
+ * when that hydrate is active and did not project its sources yet (no revision).
  */
 async function coveredRows(
   input: { orgId: string; env: Env },
   listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
 ) {
-  const answers = new Map<string, ReturnType<typeof workspaceCoverage>>()
+  const answers = new Map<
+    string,
+    Awaited<ReturnType<typeof workspaceCoverage>>
+  >()
   const rows: (typeof listed)[number]["source"][] = []
   let unconfirmed = false
   for (const { source, ...workspace } of listed) {
     const { workspaceRepositoryUrl: url, githubConnectionId } = workspace
+    const { activeUrl } = workspace
     if (
-      workspace.activeUrl &&
-      normalizeWorkspaceRepositoryUrl(workspace.activeUrl) !==
-        normalizeWorkspaceRepositoryUrl(url)
+      !source.revision ||
+      (activeUrl &&
+        normalizeWorkspaceRepositoryUrl(activeUrl) !==
+          normalizeWorkspaceRepositoryUrl(url))
     )
       continue
     const key = `${githubConnectionId} ${url}`
-    const answer =
-      answers.get(key) ??
-      workspaceCoverage({
+    let coverage = answers.get(key)
+    if (!coverage) {
+      coverage = await workspaceCoverage({
         orgId: input.orgId,
         env: input.env,
         url,
         connectionId: githubConnectionId,
       })
-    answers.set(key, answer)
-    const coverage = await answer
+      answers.set(key, coverage)
+      if (coverage === "foreign")
+        log.warn({
+          step: "workspace_sources.not_covered",
+          message: WORKSPACE_NOT_COVERED,
+          workspaceId: source.workspaceId,
+        })
+    }
     if (coverage === "covers") rows.push(source)
-    else
-      log.warn({
-        step: "workspace_sources.not_covered",
-        message:
-          coverage === "foreign"
-            ? WORKSPACE_NOT_COVERED
-            : "GitHub did not confirm the access to the Workspace repository",
-        workspaceId: source.workspaceId,
-      })
     unconfirmed ||= coverage === "unknown"
   }
   return { rows, ...(unconfirmed ? { unconfirmed } : {}) }

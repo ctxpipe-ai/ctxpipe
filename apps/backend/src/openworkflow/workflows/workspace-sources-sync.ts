@@ -32,7 +32,7 @@ export const workspaceSourcesSyncInputSchema = z.discriminatedUnion("kind", [
       provider: sourceProviderSchema,
       /** A provider webhook event; only the matching sources sync. */
       event: z.unknown().optional(),
-      /** "Sync now": its failures do not count toward the bounded tries. */
+      /** "Sync now", or a sync that continues one that stopped: its failures do not count toward the bounded tries. */
       manual: z.literal(true).optional(),
       /**
        * A coalesced sync (CTX-1595): it syncs the webhook events of the

@@ -10,6 +10,7 @@ import { lastGoodTarget } from "../../models/workspace-source-state.js"
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
+import { isLegacyBindingHandedOver } from "./legacy-handover.js"
 import { projectWorkspaceSources } from "./project.js"
 
 const github = githubCoverage()
@@ -316,14 +317,17 @@ sources:
     const forge = await seed.addConnection("forge")
     const workspaceId = await seed.addWorkspace("coverage")
     let checks = 0
-    const project = async (remote: typeof seed.remote) => {
+    const project = async (
+      remote: typeof seed.remote,
+      names = ["eng", "hr"],
+    ) => {
       await projectWorkspaceSources({
         orgId: seed.orgId,
         workspaceId,
         revision: "c".repeat(40),
         remote,
         text: null,
-        files: ["eng", "hr"].map((name) => ({
+        files: names.map((name) => ({
           path: `sources/confluence/${name}.md`,
           text: `---\nprovider: confluence\nconnection: ${forge}\nspaces: [{ key: ${name.toUpperCase()}, pages: all }]\n---\n`,
         })),
@@ -360,5 +364,27 @@ sources:
     expect(await project(seed.remote)).toEqual([ok, ok])
     expect(checks).toBe(2)
     expect(github.asked).toHaveLength(1)
+
+    // Without an answer, only a source that did not change keeps its answer.
+    const handedOver = () =>
+      isLegacyBindingHandedOver("confluence", {
+        orgId: seed.orgId,
+        connectionId: forge,
+        repositoryGitUrl: `https://github.com/acme/coverage-${seed.suffix}`,
+      })
+    const notChecked = {
+      status: "ok",
+      statusDetail: expect.stringContaining("did not check the access"),
+    }
+    github.down = true
+    expect(await project(seed.remote, ["eng", "ops"])).toEqual([ok, notChecked])
+    expect(checks).toBe(2)
+    expect(await handedOver()).toBe(true)
+    // An unchecked source does not end the legacy sync.
+    expect(await project(seed.remote, ["ops"])).toEqual([notChecked])
+    expect(await handedOver()).toBe(false)
+    github.down = false
+    expect(await project(seed.remote, ["ops"])).toEqual([ok])
+    expect(await handedOver()).toBe(true)
   })
 })

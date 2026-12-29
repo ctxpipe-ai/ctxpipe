@@ -1,6 +1,6 @@
 # ADR-050: Workspace sources as node files; connections hold auth only
 
-**Status:** Accepted (revised 2026-10-16, 2026-11-29) | **Date:** 2026-10-11 | **Tags:** connectors, workspaces, git, postgres, multi-tenant
+**Status:** Accepted (revised 2026-10-16, 2026-11-29, 2026-12-30) | **Date:** 2026-10-11 | **Tags:** connectors, workspaces, git, postgres, multi-tenant
 
 ## Context
 
@@ -303,9 +303,9 @@ Each connector on Workspace sources needs the same two rules. The shared sync ho
 
 ### Decision
 
-1. **Each source uses its connection only for a Workspace that the GitHub App of the organization covers.** GitHub must confirm that the connection of the Workspace reads its repository. The projection asks before it checks the scopes, for the repository that the source files came from. Each sync asks before it reads the provider, one time for each repository. After a relink, a sync skips the rows of the earlier repository until the next hydrate. The writer compares the sources at the revision of the rows with the sources at the head, as before, so the sync needs no compare of revisions.
+1. **Each source uses its connection only for a Workspace that the GitHub App of the organization covers.** GitHub must confirm that the connection of the Workspace reads its repository. The projection asks before it checks the scopes, for the repository that the source files came from. Each sync asks before it reads the provider, one time for each repository. After a relink, a sync skips the rows of the earlier repository until the next hydrate projects its sources. The writer compares the sources at the revision of the rows with the sources at the head, as before, so the sync needs no compare of revisions.
 2. **GitHub and plain git sources are not in this rule.** They write no connector files, and a Workspace that ctxpipe can only read uses them for search and chat.
-3. **No answer from GitHub stops nothing for good.** The projection then keeps the source and does not check its scopes. A sync leaves the Workspace out, and one more sync runs in 5 minutes, then one in an hour. After that, the daily sync reads it. A Slack capture fails its step, which tries again, because no later sync reads a thread.
+3. **No answer from GitHub stops nothing for good.** The projection then keeps the last answer for a source that did not change. It marks another source as not checked, and the legacy sync of that connection goes on until a projection checks the source. A sync leaves the Workspace out, and one more sync runs in 5 minutes, then one in an hour. After that, the daily sync reads it. A Slack capture fails its step, which tries again, because no later sync reads a thread.
 4. **One sync of `syncSourceItems` holds at most 64 MiB of changed files.** It drops the unchanged files after each item, and it stops after the item that reaches the limit. The other items keep their files, and `sourceSync.waiting` on the connection names them. The source shows that it is not complete. One more sync runs in an hour and starts with the items that wait, so that one large item does not hold the others back.
 
 ### Consequences

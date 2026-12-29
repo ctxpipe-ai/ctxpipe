@@ -1,12 +1,7 @@
-import { and, eq } from "drizzle-orm"
 import { z } from "zod"
 
 import type { Env } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
-import {
-  CONNECTION_TYPE_PAGERDUTY,
-  connections,
-} from "../../db/schema/connections.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { PagerdutySourceScope } from "../../domain/workspace-sources/providers/pagerduty.js"
 import {
@@ -15,10 +10,8 @@ import {
   staleSourcePaths,
   syncSourceItems,
 } from "../../domain/workspace-sources/sync-items.js"
-import {
-  parsePagerdutyConnectionStored,
-  type SourceSyncState,
-} from "../../lib/connection-config.js"
+import { type SourceSyncState } from "../../lib/connection-config.js"
+import { getConnectionSyncStatus } from "../../models/connection-source-sync.js"
 import {
   getPagerdutyConnectionByConnectionId,
   type PagerdutyConnection,
@@ -85,37 +78,10 @@ async function loadConnectionState(
   return {
     ready: true,
     connection,
-    sourceSync: await loadSourceSync(orgId, connectionId),
+    sourceSync: (
+      await getConnectionSyncStatus({ type: "pagerduty", orgId, connectionId })
+    ).sourceSync ?? { failures: {} },
   }
-}
-
-async function loadStoredConfig(orgId: string, connectionId: string) {
-  const [row] = await withOrgDbContext(orgId, (db) =>
-    db
-      .select({ config: connections.config })
-      .from(connections)
-      .where(
-        and(
-          eq(connections.id, connectionId),
-          eq(connections.type, CONNECTION_TYPE_PAGERDUTY),
-        ),
-      )
-      .limit(1),
-  )
-  return row
-    ? parsePagerdutyConnectionStored(row.config as Record<string, unknown>)
-    : null
-}
-
-async function loadSourceSync(
-  orgId: string,
-  connectionId: string,
-): Promise<SourceSyncState> {
-  return (
-    (await loadStoredConfig(orgId, connectionId))?.sourceSync ?? {
-      failures: {},
-    }
-  )
 }
 
 /** Mark the connection revoked, so the card asks for a reconnect. */
@@ -319,7 +285,7 @@ export const pagerdutySourceAdapter: SourceAdapter<PagerdutySourceScope> = {
       provider: "pagerduty",
       orgId,
       connectionId,
-      roots: scope.services.map(pagerdutyServiceIncidentsRoot),
+      roots: pagerdutySourceAdapter.managedPaths(scope),
       reconnectDetail: RECONNECT_DETAIL,
     }),
   /**

@@ -16,7 +16,11 @@ afterAll(async () => {
 const root = (name: string) => `buildkite/pipelines/${name}/`
 
 it("stops at 64 MiB after a complete item, and starts the next sync with the items that wait", async () => {
-  const connectionId = await seed.addConnection("buildkite")
+  const connectionId = await seed.addConnection("buildkite", {
+    apiTokenEnc: "enc",
+    organizationSlug: "acme",
+    status: "installed",
+  })
   const connection = {
     provider: "buildkite" as const,
     orgId: seed.orgId,
@@ -77,7 +81,7 @@ it("stops at 64 MiB after a complete item, and starts the next sync with the ite
   })
   expect(await status(["large"])).toBeNull()
 
-  // An event that does not read a waiting item leaves it waiting.
+  // An event that skips a waiting item leaves it waiting.
   expect((await sync("second")).reads).toEqual(["third", "large"])
   expect(await status(["second"])).not.toBeNull()
 
@@ -95,4 +99,48 @@ it("stops at 64 MiB after a complete item, and starts the next sync with the ite
   ])
   expect(complete.continueLater).toBeUndefined()
   expect(await status(["large", "second", "third"])).toBeNull()
+})
+
+it("reads the items in the order in which they started to wait, and keeps an item that a sync does not select", async () => {
+  const connection = {
+    orgId: seed.orgId,
+    connectionId: await seed.addConnection("buildkite", {
+      apiTokenEnc: "enc",
+      organizationSlug: "acme",
+      status: "installed",
+    }),
+  }
+  const large = "x".repeat(65 * 1024 * 1024)
+  const sync = async (names: string[]) => {
+    const reads: string[] = []
+    await syncSourceItems({
+      provider: "buildkite",
+      ...connection,
+      items: names.map((key) => ({ key, root: root(key) })),
+      sourceSync: (
+        await getConnectionSyncStatus({ type: "buildkite", ...connection })
+      ).sourceSync,
+      countFailures: true,
+      existing: [],
+      read: async (item) => {
+        reads.push(item.key)
+        return {
+          files: [
+            {
+              path: `${item.root}build.md`,
+              content: item.key === "small" ? "Small" : large,
+            },
+          ],
+        }
+      },
+      isRevoked: () => false,
+      markRevoked: async () => undefined,
+    })
+    return reads
+  }
+  const all = ["large-1", "large-2", "small"]
+  expect(await sync(all)).toEqual(["large-1"])
+  expect(await sync(["large-1"])).toEqual(["large-1"])
+  expect(await sync(all)).toEqual(["large-2"])
+  expect(await sync(all)).toEqual(["small", "large-1"])
 })

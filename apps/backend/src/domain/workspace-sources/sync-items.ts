@@ -85,20 +85,27 @@ export async function syncSourceItems<I extends SourceItem>(input: {
   const keepPaths: string[] = []
   const unreachable: NonNullable<SourceFetchResult["unreachable"]> = []
   const now = new Date()
-  const waited = new Set(input.sourceSync?.waiting)
-  const waiting: string[] = []
+  // In the order in which the items started to wait. An item that this sync
+  // does not select, for example at an event, goes on waiting.
+  const waiting = new Set(input.sourceSync?.waiting)
+  const queue = [...waiting]
+  const place = ({ root }: I) =>
+    waiting.has(root) ? queue.indexOf(root) : queue.length
   let bytes = 0
   let revoked = false
-  for (const item of [
-    ...input.items.filter(({ root }) => waited.has(root)),
-    ...input.items.filter(({ root }) => !waited.has(root)),
-  ]) {
-    const skipped = revoked || input.skip?.(item)
-    if (skipped || bytes >= SOURCE_SYNC_MAX_BYTES) {
+  let stopped = false
+  for (const item of input.items.toSorted((a, b) => place(a) - place(b))) {
+    if (revoked || input.skip?.(item)) {
       keepPaths.push(item.root)
-      if (!skipped || waited.has(item.root)) waiting.push(item.root)
       continue
     }
+    if (bytes >= SOURCE_SYNC_MAX_BYTES) {
+      stopped = true
+      keepPaths.push(item.root)
+      waiting.add(item.root)
+      continue
+    }
+    waiting.delete(item.root)
     try {
       const read = await input.read(item)
       if ("missing" in read) {
@@ -154,7 +161,7 @@ export async function syncSourceItems<I extends SourceItem>(input: {
       failures: Object.fromEntries(
         Object.entries(failures).filter(([key]) => selected.has(key)),
       ),
-      ...(waiting.length ? { waiting } : {}),
+      ...(waiting.size ? { waiting: [...waiting] } : {}),
     },
   })
   return {
@@ -162,9 +169,7 @@ export async function syncSourceItems<I extends SourceItem>(input: {
     deletePaths,
     keepPaths,
     unreachable,
-    ...(bytes >= SOURCE_SYNC_MAX_BYTES && waiting.length
-      ? { continueLater: true }
-      : {}),
+    ...(stopped ? { continueLater: true } : {}),
   }
 }
 

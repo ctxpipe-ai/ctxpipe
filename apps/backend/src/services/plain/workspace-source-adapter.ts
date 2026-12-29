@@ -203,7 +203,7 @@ export const plainSourceAdapter: SourceAdapter<PlainSourceScope> = {
       provider: "plain",
       orgId,
       connectionId,
-      roots: items([scope]).map((item) => item.root),
+      roots: plainSourceAdapter.managedPaths(scope),
       reconnectDetail: RECONNECT_DETAIL,
     }),
 }
