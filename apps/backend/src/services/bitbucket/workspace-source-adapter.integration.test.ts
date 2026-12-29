@@ -19,6 +19,7 @@ import { parseEnv } from "../../config/env.js"
 import {
   syncConnectionSources,
   type WorkspaceSliceWrite,
+  cleanupRemovedSources,
 } from "../../domain/workspace-sources/sync.js"
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
 import {
@@ -501,4 +502,26 @@ describe("the access", () => {
       }),
     ).toContain("the Bitbucket repository acme/web.")
   })
+})
+
+it("removes the files of a removed source, and keeps the repository of another source", async () => {
+  const connectionId = await addConnection()
+  const workspaceId = await addSource(connectionId, "removed", ["acme/api"])
+  const writes = await cleanupRemovedSources({
+    orgId: seed.orgId,
+    workspaceId,
+    revision: "b".repeat(40),
+    removed: [
+      {
+        provider: "bitbucket",
+        connectionId,
+        scope: { repositories: ["acme/web", "acme/api"] },
+      },
+    ],
+    adapters: { bitbucket: bitbucketSourceAdapter },
+    write: async () => {},
+  })
+  expect(writes).toMatchObject([
+    { provider: "bitbucket", files: [], ownedPrefixes: [WEB] },
+  ])
 })

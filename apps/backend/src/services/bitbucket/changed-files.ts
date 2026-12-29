@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -30,12 +30,18 @@ export async function readChangedFiles(input: {
   accessToken: string
   repository: string
   merges: readonly Merge[]
+  /** The limits of the fetch. */
+  limits?: { timeoutMs: number; maxFileBytes: number }
 }): Promise<Map<number, string[]>> {
   const files = new Map<number, string[]>()
   const merges = input.merges.filter(
     ({ base, merge }) => COMMIT.test(base) && COMMIT.test(merge),
   )
   if (!merges.length) return files
+  const limits = input.limits ?? {
+    timeoutMs: 3 * 60_000,
+    maxFileBytes: 1024 * 1024 * 1024,
+  }
   const remote = await plainGitRemoteWith(
     `${BITBUCKET_ORIGIN}/${input.repository}.git`,
     { username: BITBUCKET_GIT_USERNAME, token: input.accessToken },
@@ -43,36 +49,36 @@ export async function readChangedFiles(input: {
   const dir = await mkdtemp(join(tmpdir(), "ctxpipe-bitbucket-history-"))
   try {
     await runGit(dir, ["init", "--quiet", "--bare"], { cleanEnv: remote.env })
-    try {
-      await measuredGitFetch("bitbucket.history.fetch", (trace) =>
-        withGitProcessSlot(() =>
-          runGit(
-            dir,
-            [
-              "fetch",
-              "--quiet",
-              "--no-tags",
-              "--no-write-fetch-head",
-              "--recurse-submodules=no",
-              "--filter=blob:none",
-              "--",
-              remote.url,
-              "+refs/heads/*:refs/heads/*",
-            ],
-            {
-              cleanEnv: { ...remote.env, ...trace },
-              timeoutMs: 3 * 60_000,
-              maxFileBytes: 1024 * 1024 * 1024,
-            },
-          ),
+    const fetched = await measuredGitFetch("bitbucket.history.fetch", (trace) =>
+      withGitProcessSlot(() =>
+        runGit(
+          dir,
+          [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--recurse-submodules=no",
+            "--filter=blob:none",
+            "--",
+            remote.url,
+            "+refs/heads/*:refs/heads/*",
+          ],
+          { cleanEnv: { ...remote.env, ...trace }, ...limits },
         ),
-      )
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !/did not finish in|signal 25|File size limit/i.test(error.message)
-      )
-        throw error
+      ).then(
+        () => true,
+        async (error: Error) => {
+          if (error.message.includes("did not finish in")) return false
+          // The copy of the pack is the first file that gets to the limit. The
+          // text of the error depends on which git process stops first.
+          const pack = await stat(trace.GIT_TRACE_PACKFILE).catch(() => null)
+          if (pack && pack.size >= limits.maxFileBytes) return false
+          throw error
+        },
+      ),
+    )
+    if (!fetched) {
       log.warn({
         step: "bitbucket.history.too_large",
         message:

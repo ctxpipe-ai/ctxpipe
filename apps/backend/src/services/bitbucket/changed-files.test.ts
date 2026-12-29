@@ -1,0 +1,81 @@
+import { execFileSync } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterAll, beforeAll, expect, it } from "vitest"
+
+import { usePlainGitNetwork } from "../git/plain-git-remote.js"
+import { readChangedFiles } from "./changed-files.js"
+
+let remote: string
+let merge: { id: number; base: string; merge: string }
+let restoreNetwork: () => void
+
+const git = (args: string[], input?: string) =>
+  execFileSync("git", ["-C", remote, ...args], {
+    encoding: "utf8",
+    ...(input === undefined ? {} : { input }),
+    env: {
+      PATH: process.env.PATH,
+      GIT_AUTHOR_NAME: "Dev",
+      GIT_AUTHOR_EMAIL: "dev@example.com",
+      GIT_COMMITTER_NAME: "Dev",
+      GIT_COMMITTER_EMAIL: "dev@example.com",
+    } as unknown as NodeJS.ProcessEnv,
+  }).trim()
+
+beforeAll(() => {
+  remote = mkdtempSync(join(tmpdir(), "bitbucket-history-"))
+  git(["init", "-q", "-b", "main"])
+  git(["config", "uploadpack.allowFilter", "true"])
+  git(["commit", "-q", "--allow-empty", "-m", "Start"])
+  const base = git(["rev-parse", "HEAD"])
+  const blob = git(["hash-object", "-w", "--stdin"], "cart")
+  git(["update-index", "--add", "--cacheinfo", `100644,${blob},src/cart.ts`])
+  // The fetch asks for no file content, so the size is in the commit.
+  git(
+    ["commit", "-q", "-F", "-"],
+    `Add the cart\n\n${randomBytes(3 * 1024 * 1024).toString("base64")}`,
+  )
+  merge = { id: 1, base, merge: git(["rev-parse", "HEAD"]) }
+  restoreNetwork = usePlainGitNetwork({
+    lookup: async () => [{ address: "104.192.142.24" }],
+    gitConfig: [
+      [`url.${remote}.insteadOf`, "https://bitbucket.org/acme/web.git"],
+      ["protocol.file.allow", "always"],
+    ],
+  })
+})
+afterAll(() => {
+  restoreNetwork?.()
+  if (remote) rmSync(remote, { recursive: true, force: true })
+})
+
+const read = (limits?: { timeoutMs: number; maxFileBytes: number }) =>
+  readChangedFiles({
+    accessToken: "token-1",
+    repository: "acme/web",
+    merges: [merge],
+    ...(limits ? { limits } : {}),
+  })
+
+it("gives the paths of a merge", async () => {
+  expect(await read()).toEqual(new Map([[1, ["src/cart.ts"]]]))
+})
+
+it("gives no path, and does not fail, when the history is larger than a limit", async () => {
+  expect(await read({ timeoutMs: 60_000, maxFileBytes: 512 * 1024 })).toEqual(
+    new Map(),
+  )
+  expect(
+    await read({ timeoutMs: 1, maxFileBytes: 1024 * 1024 * 1024 }),
+  ).toEqual(new Map())
+})
+
+it("fails when the fetch breaks for another reason, so that a later sync reads the paths", async () => {
+  // Git refuses to read a repository of an unknown format.
+  git(["config", "core.repositoryformatversion", "99"])
+  await expect(read()).rejects.toThrow("git fetch failed")
+})
