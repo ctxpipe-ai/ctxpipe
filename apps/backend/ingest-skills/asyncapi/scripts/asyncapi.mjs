@@ -94,9 +94,13 @@ function mainOf(path, front) {
 
 const { applications, incomplete } = findApplications(source, skipped)
 
-// The input of the cursor is the list of the uses.
+// The input of the cursor: the files that can hold old text, then the uses.
+// The host stops the skill when the length of the input changes between two
+// pages, and a page creates and deletes files. So the first part has a fixed
+// length, which is more than the files of a context repository.
+const OLD_FILES = 1_000_000
 if (process.argv.includes("--count")) {
-  const count = applications.reduce((sum, a) => sum + a.uses.length, 0)
+  const count = applications.reduce((sum, a) => sum + a.uses.length, OLD_FILES)
   process.stdout.write(`${JSON.stringify({ count })}\n`)
   process.exit(0)
 }
@@ -208,19 +212,28 @@ const wantedClaims = new Set(
     u.claims.map((c) => `${c.service}\n${c.to} ${c.predicate}\n${u.file}`),
   ),
 )
-// A step takes a limit of bytes. The Service files come first, because their
-// claims make the graph. With no channel to write, all of the limit is for the
-// removal. What does not fit is in `skipped`, and the next run removes it.
-let room = STEP_LIMITS.stagedBytes / (uses.length ? 2 : 1)
+// The removal goes through the Service files and then the Stream files, in the
+// order of git. When the page is full, the next page starts at `waits`, the
+// position of the first file that did not fit. A page before the last page of
+// the removal creates and deletes no file, so the positions stay the same.
+let room = STEP_LIMITS.stagedBytes
+let position = -1
+let waits
 
 /** Stage a text from which the script removed something. */
 function stage(path, text) {
-  room -= Buffer.byteLength(text)
-  if (room < 0) {
+  if (position < step.cursorAt || waits !== undefined) return false
+  const size = Buffer.byteLength(text)
+  if (size > STEP_LIMITS.fileBytes) {
     skipped.push({
       path,
-      reason: "The step is full; the next run removes the old text of the file",
+      reason: "The file is larger than 64 KiB, so its old text stays",
     })
+    return false
+  }
+  room -= size + 1024 // the op of the file in patch.json
+  if (room < 0) {
+    waits = position
     return false
   }
   const file = stagedFile(step, path)
@@ -238,6 +251,7 @@ const foreign = (path) =>
 /** The Stream files that a claim of a Service file still names. */
 const claimed = new Set()
 for (const [path, text] of services) {
+  position++
   if (!/\b(?:PRODUCES_TO|CONSUMES_FROM)\b/.test(text)) continue
   const { document, front } = readFront(text)
   const claims = Array.isArray(front?.claims) ? front.claims : []
@@ -298,15 +312,16 @@ let deletes = Math.floor(
 )
 const deleted = {}
 for (const [path, text] of streams) {
+  position++
   const front = streamFronts.get(path)
   const main = mainOf(path, front)
   const kept = text
     .split("\n")
     .filter((line) => !oldLine(main, line))
     .join("\n")
+  // Text of a person after the intro keeps the file.
   const unused =
-    kept.includes(`\n${INTRO}\n`) &&
-    /\n## Related\s*$/.test(kept) &&
+    kept.trimEnd().endsWith(`\n${INTRO}\n\n## Related`) &&
     !planned.has(path) &&
     !claimed.has(path) &&
     !parts.has(path)
@@ -331,7 +346,10 @@ for (const [path, text] of streams) {
     })
   if (kept !== text) stage(path, kept)
 }
-if (Object.keys(deleted).length) writeDeletes(step, deleted)
+// Only the last page of the removal deletes.
+const removing = waits !== undefined
+if (!removing && step.cursorAt < OLD_FILES && Object.keys(deleted).length)
+  writeDeletes(step, deleted)
 
 // --- write -------------------------------------------------------------------
 
@@ -395,4 +413,8 @@ for (const { path, expectName, name, line, file, claims } of uses) {
       list: { claims: SERVICE_CLAIMS, evidence: file },
     })
 }
-writeStep(step, plans, skipped, { cursorAt: usesDone, claimOrder: "created" })
+writeStep(step, removing ? [] : plans, skipped, {
+  more: removing,
+  cursorAt: () => (removing ? waits : OLD_FILES + usesDone()),
+  claimOrder: "created",
+})

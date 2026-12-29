@@ -1872,9 +1872,18 @@ describe("asyncapi skill (CTX-2404)", () => {
   async function ingest(
     source: Record<string, string>,
     context: Record<string, string> = SERVICE,
+    cursorAt = 0,
   ) {
     const s = step({ ...PNPM_SHOP, ...source }, context)
     await s.hostMap()
+    const stepFile = join(s.root, "step.json")
+    writeFileSync(
+      stepFile,
+      JSON.stringify({
+        ...JSON.parse(readFileSync(stepFile, "utf8")),
+        cursorAt,
+      }),
+    )
     const count = s.run("asyncapi", "--count") as unknown as { count: number }
     const out = s.run("asyncapi")
     const cursor = JSON.parse(
@@ -1922,8 +1931,8 @@ describe("asyncapi skill (CTX-2404)", () => {
       "consumes from it: `DeleteUser`, `PurgeUser` (AsyncAPI",
     )
     expect({ count, cursor, skipped: out.skipped }).toEqual({
-      count: 2,
-      cursor: 2,
+      count: 1_000_002,
+      cursor: 1_000_002,
       skipped: [],
     })
   })
@@ -2097,6 +2106,47 @@ describe("asyncapi skill (CTX-2404)", () => {
       Object.keys({ ...SERVICE, ...others }).sort(),
     )
     expect((await ingest({}, gone.files)).out.ops).toEqual([])
+  })
+
+  it("removes the old claims and lines of a removed file on more than one page", async () => {
+    const first = await ingest(spec(V2))
+    // Files of 50 KiB: 25 of each kind are more than the 2 MiB of one page.
+    const long = `\n${"A long text of a person. ".repeat(2048)}\n`
+    const signedUp = first.files[`${STREAMS}/user-signedup.md`] ?? ""
+    let files = { ...first.files }
+    for (let i = 10; i < 35; i++) {
+      files[`knowledge/services/s${i}.md`] = `${first.files[API]}${long}`
+      files[`${STREAMS}/t${i}.md`] = signedUp.replace(
+        "\n## Related\n",
+        `${long}\n## Related\n`,
+      )
+    }
+    const old = () =>
+      Object.keys(files).filter((path) =>
+        /PRODUCES_TO|CONSUMES_FROM|\(AsyncAPI `/.test(files[path] ?? ""),
+      )
+    expect(old()).toHaveLength(53)
+
+    // The page loop of the host (`runSkillPages`).
+    let at = 0
+    let pages = 0
+    let of: number | undefined
+    for (let more = true; more;) {
+      const page = await ingest({}, files, at)
+      of ??= page.count
+      expect(page.count).toBe(of)
+      expect(page.cursor).toBeGreaterThan(at)
+      if (page.out.more) expect(page.cursor).toBeLessThan(of)
+      ;({ more } = page.out)
+      at = page.cursor
+      files = page.files
+      pages++
+    }
+    expect(pages).toBe(2)
+    expect(old()).toEqual([])
+    // The limit of 20% deletes takes the two streams that nothing uses.
+    expect(files[`${STREAMS}/user-delete.md`]).toBeUndefined()
+    expect((await ingest({}, files)).out.ops).toEqual([])
   })
 
   it("records an unused stream that the delete limit of the step keeps", async () => {
