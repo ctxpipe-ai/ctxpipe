@@ -1,8 +1,11 @@
 import { stringify } from "yaml"
 
-import { withoutEmails } from "../connectors/without-emails.js"
+import { withoutEmails as redactEmails } from "../connectors/customer-text.js"
 import type { GitFileChange } from "../git/file-change.js"
 import type { ChangedFiles } from "./changed-files.js"
+
+const withoutEmails = (text: string) =>
+  redactEmails(text, () => "[email address]")
 
 /** The pull requests of a repository, for example `bitbucket/pull-requests/acme/web/`. */
 export function bitbucketPullRequestsRoot(repository: string): string {

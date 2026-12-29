@@ -116,18 +116,12 @@ it.each([
   "jos\u00e9@example.com",
   "legit@example.com:notes",
   "sam_git@example.com:notes",
+  "_git@example.com:_",
+  "git@example.com:acme/web.git",
 ])("writes no email address from %s", (text) => {
   const content = described(`Ask ${text} first`)
   expect(content).toContain("[email address]")
   expect(content).not.toMatch(/@|example\.com/)
-})
-
-it("keeps an SSH clone URL", () => {
-  for (const url of [
-    "git@gitlab.com:acme/web.git",
-    "_git@bitbucket.org:acme/web.git_",
-  ])
-    expect(described(`Clone ${url} first`)).toContain(`Clone ${url} first`)
 })
 
 it.each(["\u0436", "a_", "git@", "a@a."])(

@@ -1,7 +1,10 @@
 import { stringify } from "yaml"
 
-import { withoutEmails } from "../connectors/without-emails.js"
+import { withoutEmails as redactEmails } from "../connectors/customer-text.js"
 import type { GitFileChange } from "../git/file-change.js"
+
+const withoutEmails = (text: string) =>
+  redactEmails(text, () => "[email address]")
 
 /** The merge requests of a project, for example `gitlab/merge-requests/acme/web/`. */
 export function gitlabMergeRequestsRoot(project: string): string {
