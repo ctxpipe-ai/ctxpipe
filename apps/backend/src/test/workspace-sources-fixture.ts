@@ -18,6 +18,7 @@ import {
   splitSourcesTree,
 } from "../domain/workspace-sources/source-tree.js"
 import { listMarkdownFilesAtGitSha } from "../services/git/clone-tree.js"
+import { insertGithubConnection } from "./ingest-github.js"
 
 const execFileAsync = promisify(execFile)
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
@@ -42,18 +43,12 @@ export async function seedSourcesOrg(
   // The GitHub App of the org. The test answers for GitHub with `githubCoverage`.
   const githubConnectionId = `con_github_${suffix}`
   if (options.covered)
-    await withOrgDbContext(orgId, (db) =>
-      db.insert(connections).values({
-        id: githubConnectionId,
-        orgId,
-        type: "github",
-        config: {
-          installationId: 1,
-          ingestAllRepositories: false,
-          includeFutureRepos: false,
-        },
-      }),
-    )
+    await insertGithubConnection({
+      orgId,
+      id: githubConnectionId,
+      installationId: 1,
+      accountSlug: "acme",
+    })
   return {
     orgId,
     suffix,

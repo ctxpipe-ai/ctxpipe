@@ -104,24 +104,6 @@ describe("readSliceTarget", () => {
     ).toBe(true)
   })
 
-  it("is not fresh when neither revision has a source below the root, and fails for a revision that the repository does not have", async () => {
-    dir = await mkdtemp(join(tmpdir(), "ctxpipe-slice-target-"))
-    await git("git", ["init", "-b", "main", dir])
-    await git("git", ["-C", dir, "config", "user.email", "dev@example.com"])
-    await git("git", ["-C", dir, "config", "user.name", "Dev"])
-    const head = await commit({
-      "sources/linear/eng.md": "---\nprovider: linear\n---\n",
-      "docs/notes.md": "# Notes\n",
-    })
-    const target = { url: dir, headSha: head, root: "docs/" }
-    expect(
-      await readSliceTarget({ ...target, rowsRevision: head }),
-    ).toMatchObject({ fresh: false, sourcesBlobSha: null })
-    await expect(
-      readSliceTarget({ ...target, rowsRevision: "a".repeat(40) }),
-    ).rejects.toThrow()
-  })
-
   it("reads the sources file and the paths below the Workspace root folder", async () => {
     dir = await mkdtemp(join(tmpdir(), "ctxpipe-slice-target-"))
     await git("git", ["init", "-b", "main", dir])

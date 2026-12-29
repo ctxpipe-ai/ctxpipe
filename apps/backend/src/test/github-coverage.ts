@@ -5,7 +5,7 @@ import { stubGithubApp } from "./ingest-github.js"
 /**
  * GitHub answers for the coverage check of a repository. The App covers each
  * repository, but not the ones in `foreign`. While `refusal` is set, GitHub
- * refuses each token with it. `minted` counts the token requests, and `asked`
+ * refuses each token with it, or with `read` each repository read. `minted` counts the token requests, and `asked`
  * lists the repositories that it reads. Call it before the file reads
  * the environment: it stubs the App credentials that sign the request.
  */
@@ -13,21 +13,20 @@ export function githubCoverage() {
   stubGithubApp()
   const github = {
     foreign: new Set<string>(),
-    refusal: null as { status: number; message: string } | null,
+    refusal: null as { status: number; message: string; read?: true } | null,
     minted: 0,
     asked: [] as string[],
     handlers: [] as RequestHandler[],
   }
+  const refuse = ({ status, message }: { status: number; message: string }) =>
+    HttpResponse.json({ message }, { status })
   github.handlers = [
     http.post(
       "https://api.github.com/app/installations/:id/access_tokens",
       () => {
         github.minted += 1
-        if (github.refusal)
-          return HttpResponse.json(
-            { message: github.refusal.message },
-            { status: github.refusal.status },
-          )
+        if (github.refusal && !github.refusal.read)
+          return refuse(github.refusal)
         return HttpResponse.json(
           {
             token: "fixture-only-coverage-token",
@@ -42,6 +41,7 @@ export function githubCoverage() {
     http.get("https://api.github.com/repos/:owner/:repo", ({ params }) => {
       const name = `${params.owner}/${params.repo}`
       github.asked.push(name)
+      if (github.refusal?.read) return refuse(github.refusal)
       return HttpResponse.json({ id: github.foreign.has(name) ? 2 : 1 })
     }),
   ]

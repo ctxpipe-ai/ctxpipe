@@ -16,6 +16,8 @@ export const WORKSPACE_NOT_COVERED =
  * GitHub decides this now, because a stored binding can outlive the access.
  * A lasting cause, for example a suspended installation, is `foreign`. While
  * GitHub is not available, it throws, so that the step of the caller retries.
+ * So does a 401 of the repository read: GitHub can refuse a new token for some
+ * seconds.
  */
 export async function workspaceCoverage(input: {
   orgId: string
@@ -35,6 +37,7 @@ export async function workspaceCoverage(input: {
     if (
       error instanceof RequestError &&
       error.status < 500 &&
+      (error.status !== 401 || error.request.url.endsWith("/access_tokens")) &&
       !isGithubRateLimitError(error)
     )
       return "foreign"

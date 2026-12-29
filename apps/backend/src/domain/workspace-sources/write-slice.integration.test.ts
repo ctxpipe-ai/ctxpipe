@@ -16,6 +16,7 @@ import {
 import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
+import { nextRelinkFields } from "../workspaces/relink.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
 import { stampSources } from "./stamp-sources.js"
 import { cleanupRemovedSources, syncConnectionSources } from "./sync.js"
@@ -63,12 +64,6 @@ async function runConnectorMirror(f: Fixture, jobId: string) {
     await worker.stop()
     await backend.stop()
   }
-}
-
-/** A write needs a source in the repository that planned it. */
-const ENG_SOURCE = {
-  path: "sources/linear/eng.md",
-  body: "---\nprovider: linear\nconnection: con_linear\nteams: [ENG]\n---\n",
 }
 
 async function connectorMirrorJobs(f: Fixture) {
@@ -381,7 +376,6 @@ it(
         githubWriteView: "writable",
         writeStatus: "writable",
         files: [
-          ENG_SOURCE,
           { path: "knowledge/owner.md", body: "# Owner\n" },
           {
             path: "linear/teams/ENG/README.md",
@@ -437,7 +431,6 @@ it(
         githubWriteView: "writable",
         writeStatus: "writable",
         files: [
-          ENG_SOURCE,
           { path: "linear/teams/ENG/README.md", body: "# ENG\n" },
           ...odd.map((path) => ({ path, body: "# Odd\n" })),
         ],
@@ -491,7 +484,6 @@ it(
         githubWriteView: "writable",
         writeStatus: "writable",
         files: [
-          ENG_SOURCE,
           { path: "linear/teams/ENG/ok.md", body: old("ok") },
           { path: dotted, body: old("notes") },
         ],
@@ -560,7 +552,6 @@ it(
         githubWriteView: "writable",
         writeStatus: "writable",
         files: [
-          ENG_SOURCE,
           { path: removed, body: "# Removed\n" },
           { path: kept, body: "# Kept\n" },
         ],
@@ -630,7 +621,7 @@ it(
 )
 
 it(
-  "drops a write when a relink during the read gives a root folder with no sources, and syncs before the source rows have the new revision",
+  "drops a write when a relink or a new root folder comes during the read, and syncs before the source rows have the new revision",
   { timeout: 90_000 },
   async () => {
     const sourcePath = "sources/linear/eng.md"
@@ -645,7 +636,11 @@ it(
             path: sourcePath,
             body: "---\nprovider: linear\nconnection: con_linear_gap\nteams: [ENG]\n---\n",
           },
-          { path: "docs/notes.md", body: "# Notes\n" },
+          // The other root folder has sources of its own.
+          {
+            path: `docs/${sourcePath}`,
+            body: "---\nprovider: linear\nconnection: con_linear_gap\nteams: [HR]\n---\n",
+          },
         ],
       },
       async (f) => {
@@ -690,16 +685,24 @@ it(
         expect(await rows()).toMatchObject([
           { sourceKey: sourcePath, status: "ok", revision: projected },
         ])
-        const setRoot = (rootPath: string) =>
+        const [linked] = await withOrgDbContext(f.org.id, (db) =>
+          db.select().from(workspaces).where(eq(workspaces.id, f.workspaceId)),
+        )
+        if (!linked) throw new Error("The Workspace is missing")
+        const change = (values: Partial<typeof linked>) =>
           withOrgDbContext(f.org.id, (db) =>
             db
               .update(workspaces)
-              .set({ rootPath })
+              .set(values)
               .where(eq(workspaces.id, f.workspaceId)),
           )
-        await sync(() => setRoot("docs"))
-        expect(await connectorMirrorJobs(f)).toEqual([])
-        await setRoot("")
+        const next = nextRelinkFields(linked.desiredGeneration)
+        // The same repository again: only the generation shows the relink.
+        for (const values of [next, { ...next, rootPath: "docs" }]) {
+          await sync(() => change(values))
+          expect(await connectorMirrorJobs(f)).toEqual([])
+          await change(linked)
+        }
         writeFileSync(join(f.directory, "notes.md"), "Notes\n")
         f.git("add", "notes.md")
         f.git(

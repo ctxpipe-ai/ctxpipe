@@ -370,12 +370,14 @@ sources:
       github.refusal = { status, message }
       expect(await project(seed.remote)).toEqual([notCovered, notCovered])
     }
-    for (const [status, message] of [
+    for (const [status, message, read] of [
       [403, "API rate limit exceeded for installation"],
       [429, "Too many requests"],
       [502, "Bad gateway"],
+      // GitHub does not know the new token yet.
+      [401, "Bad credentials", true],
     ] as const) {
-      github.refusal = { status, message }
+      github.refusal = { status, message, read }
       await expect(project(seed.remote)).rejects.toThrow(message)
     }
     github.refusal = null

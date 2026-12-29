@@ -155,7 +155,7 @@ describe("Workspace source sync frame (Postgres)", () => {
     github.refusal = null
   })
 
-  it("skips the rows of the earlier repository from a relink to the next hydrate", async () => {
+  it("skips the rows of an earlier generation of the Workspace, until the next hydrate", async () => {
     const forge = await seed.addConnection("forge")
     const workspaceId = await seed.addWorkspace("relinked")
     await replaceWorkspaceSourceRows({
@@ -164,12 +164,20 @@ describe("Workspace source sync frame (Postgres)", () => {
       revision: "a".repeat(40),
       rows: [source("eng-docs", forge, ["ENG"])],
     })
-    const { adapter, fetches } = fakeSourceAdapter({ ENG: { home: "# ENG" } })
-    const syncWithActive = async (activeProjectionUrl: string) => {
+    const { adapter } = fakeSourceAdapter({ ENG: { home: "# ENG" } })
+    const syncAt = async (desiredGeneration: number) => {
+      const activeRevision = {
+        workspaceId,
+        access: "read" as const,
+        generation: 1,
+        remote: seed.remote,
+        defaultBranch: "main",
+        sha: "a".repeat(40),
+      }
       await withOrgDbContext(seed.orgId, (db) =>
         db
           .update(workspaces)
-          .set({ activeProjectionUrl })
+          .set({ desiredGeneration, activeRevision })
           .where(eq(workspaces.id, workspaceId)),
       )
       return syncConnectionSources({
@@ -180,16 +188,11 @@ describe("Workspace source sync frame (Postgres)", () => {
         write: async () => undefined,
       })
     }
-    expect(await syncWithActive("https://github.com/acme/earlier")).toEqual({
-      fetchedScopes: 0,
-      workspaces: [],
+    expect(await syncAt(2)).toEqual({ fetchedScopes: 0, workspaces: [] })
+    expect(await syncAt(1)).toEqual({
+      fetchedScopes: 1,
+      workspaces: [workspaceId],
     })
-    expect(fetches).toEqual([])
-    expect(
-      await syncWithActive(
-        `https://github.com/acme/relinked-${seed.suffix}.git`,
-      ),
-    ).toEqual({ fetchedScopes: 1, workspaces: [workspaceId] })
   })
 
   it("stamps each mirror file with the path of the source that owns it", async () => {

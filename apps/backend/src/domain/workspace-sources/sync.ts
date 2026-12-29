@@ -11,7 +11,6 @@ import {
 import { log } from "../../observability/logger.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
 import { repositoryFilePathSchema } from "../../services/git/file-change.js"
-import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import type {
   MirrorProvider,
   SourceAdapter,
@@ -58,6 +57,12 @@ export type WorkspaceSliceWrite = {
    * writer drops the write when the sources file changed after it.
    */
   sourcesRevision: string
+  /**
+   * The generation of the Workspace (repository, connection and root folder)
+   * that the sync checked. The writer drops the write when it changed. A
+   * cleanup has none.
+   */
+  generation?: number
   /**
    * A cleanup: the targets of the removed sources. The writer drops the
    * write only when the sources file has one of them again, because no later
@@ -221,6 +226,7 @@ export async function syncConnectionSources(input: {
       prefixes: Set<string>
       scopeKeys: Set<string>
       revision: string
+      generation: number
       owners: StampOwner[]
     }
   >()
@@ -231,6 +237,7 @@ export async function syncConnectionSources(input: {
       prefixes: new Set<string>(),
       scopeKeys: new Set<string>(),
       revision: row.revision,
+      generation: row.generation,
       owners: [],
     }
     entry.owners.push({
@@ -362,6 +369,7 @@ export async function syncConnectionSources(input: {
       ...(deletePaths ? { deletePaths } : {}),
       pathsBefore: existing?.paths.get(workspaceId),
       sourcesRevision: entry.revision,
+      generation: entry.generation,
     })
     written.push(workspaceId)
   }
@@ -369,43 +377,40 @@ export async function syncConnectionSources(input: {
 }
 
 /**
- * The rows of the covered Workspaces. It asks GitHub one time for each
- * repository. After a relink, the rows come from the earlier repository until
- * the next hydrate, and they do not count.
+ * The rows of the covered Workspaces, each with the generation of its
+ * Workspace. It asks GitHub one time for each Workspace. From a relink or a new
+ * root folder to the next hydrate, the rows come from an earlier generation, and
+ * they do not count. A Workspace without `activeRevision` was hydrated before
+ * that column, so its generation is not known, and its rows count.
  */
 async function coveredRows(
   input: { orgId: string; env: Env },
   listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
 ) {
   const answers = new Map<string, "covers" | "foreign">()
-  const rows: (typeof listed)[number]["source"][] = []
-  for (const { source, ...workspace } of listed) {
-    const { workspaceRepositoryUrl: url, githubConnectionId } = workspace
-    const { activeUrl } = workspace
-    if (
-      activeUrl &&
-      normalizeWorkspaceRepositoryUrl(activeUrl) !==
-        normalizeWorkspaceRepositoryUrl(url)
-    )
-      continue
-    const key = `${githubConnectionId} ${url}`
-    let coverage = answers.get(key)
+  const rows: Array<
+    (typeof listed)[number]["source"] & { generation: number }
+  > = []
+  for (const { source, generation, activeRevision, ...workspace } of listed) {
+    if (activeRevision && activeRevision.generation !== generation) continue
+    const { workspaceId } = source
+    let coverage = answers.get(workspaceId)
     if (!coverage) {
       coverage = await workspaceCoverage({
         orgId: input.orgId,
         env: input.env,
-        url,
-        connectionId: githubConnectionId,
+        url: workspace.workspaceRepositoryUrl,
+        connectionId: workspace.githubConnectionId,
       })
-      answers.set(key, coverage)
+      answers.set(workspaceId, coverage)
       if (coverage === "foreign")
         log.warn({
           step: "workspace_sources.not_covered",
           message: WORKSPACE_NOT_COVERED,
-          workspaceId: source.workspaceId,
+          workspaceId,
         })
     }
-    if (coverage === "covers") rows.push(source)
+    if (coverage === "covers") rows.push({ ...source, generation })
   }
   return rows
 }

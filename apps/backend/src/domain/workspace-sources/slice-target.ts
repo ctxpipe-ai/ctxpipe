@@ -46,8 +46,7 @@ async function readHeadSources(
  * when the head has the same sources (`.ctxpipe/sources.yaml` and the
  * `sources/` tree, see {@link sourcesFenceAt}) as `rowsRevision`, the revision
  * whose projection planned the write. A stale write must not land: it could
- * restore the content of a source that the head removed. A head with no sources
- * is never fresh: the revision that planned a write has one.
+ * restore the content of a source that the head removed.
  *
  * A cleanup passes its `removed` targets. Its `fresh` is true while the head
  * sources have none of them: a later edit of a source does not drop the
@@ -92,12 +91,11 @@ export async function readSliceTarget(input: {
               await readHeadSources(directory, pack),
               removed,
             )
-          : sourcesBlobSha !== null &&
-            sourcesBlobSha ===
-              (await sourcesFenceAt(directory, {
-                sha: input.rowsRevision,
-                root: pack.root,
-              })),
+          : sourcesBlobSha ===
+            (await sourcesFenceAt(directory, {
+              sha: input.rowsRevision,
+              root: pack.root,
+            })),
       }
     },
     pack,

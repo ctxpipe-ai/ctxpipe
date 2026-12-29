@@ -496,7 +496,8 @@ export async function listConnectionSourceRows(input: {
         workspaceName: workspaces.displayName,
         workspaceRepositoryUrl: workspaces.workspaceRepositoryUrl,
         githubConnectionId: workspaces.githubConnectionId,
-        activeUrl: workspaces.activeProjectionUrl,
+        generation: workspaces.desiredGeneration,
+        activeRevision: workspaces.activeRevision,
       })
       .from(workspaceSources)
       .innerJoin(workspaces, eq(workspaces.id, workspaceSources.workspaceId))
