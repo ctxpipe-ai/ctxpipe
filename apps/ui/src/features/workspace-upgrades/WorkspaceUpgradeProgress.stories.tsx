@@ -16,7 +16,7 @@ import {
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
 import preview from "../../../.storybook/preview"
 import { checkingFormatExpired } from "./checking-format-clock"
-import { WorkspaceUpgrades } from "./WorkspaceUpgrades"
+import { OpenUpgradesRow } from "./upgradesRowStory"
 
 const checkRequests: string[] = []
 const state = { checked: false, mergedAt: "" }
@@ -54,7 +54,7 @@ const pullRequest = {
 
 const meta = preview.meta({
   title: "Components/Workspaces/Upgrades/Progress",
-  component: WorkspaceUpgrades,
+  component: OpenUpgradesRow,
   decorators: [
     (Story) => (
       <div className="max-w-2xl bg-zinc-950 p-6">
@@ -85,7 +85,10 @@ const meta = preview.meta({
       orgSlug: "acme",
     } satisfies StoryRouteParams,
   },
-  args: { orgSlug: "acme", workspaceSlug: "docs" },
+  args: {
+    orgSlug: "acme",
+    workspaceSlug: "docs",
+  },
 })
 
 function withUpgrades(
@@ -228,7 +231,7 @@ export const ReingestProgress = meta.story({
 })
 
 /**
- * Re-ingestion item in the Upgrades card, seconds after the admin pressed
+ * Re-ingestion item in the Upgrades row, seconds after the admin pressed
  * Start: ctxpipe plans the run and has no repository count yet, so the progress
  * bar pulses with no value.
  */
@@ -260,7 +263,7 @@ export const ReingestPlanning = meta.story({
 })
 
 /**
- * Format upgrade item in the Upgrades card: the admin merged the upgrade pull
+ * Format upgrade item in the Upgrades row: the admin merged the upgrade pull
  * request two minutes ago, so a progress block says that ctxpipe reads the new
  * format, how long it has taken, and what comes next.
  */
@@ -534,7 +537,7 @@ function checkingFormatTimesOut(role: "owner" | "member") {
 }
 
 /**
- * Re-ingestion item in the Upgrades card, seen by an owner: the Workspace has
+ * Re-ingestion item in the Upgrades row, seen by an owner: the Workspace has
  * format 3, but the check after the hydrate did not finish in a minute, so a
  * stale block asks for Check again.
  */

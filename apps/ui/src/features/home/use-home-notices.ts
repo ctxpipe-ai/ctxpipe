@@ -6,6 +6,7 @@ import {
 } from "@/features/workspace-upgrades/queries"
 import { upgradeCanStart } from "@/features/workspace-upgrades/upgrade-copy"
 import { workspaceDetailOptions } from "@/features/workspaces/queries"
+import { skippedFileFixable } from "@/features/workspaces/skipped-files"
 import type {
   Workspace,
   WorkspaceSkippedFile,
@@ -35,7 +36,8 @@ export function useHomeNotices(orgSlug: string, workspaces: Workspace[]) {
   const [preferences, updatePreferences] = useUserPreferences()
   const problems: HomeNotice[] = workspaces.flatMap((workspace, index) => {
     const skippedFiles = details[index]?.data?.skippedFiles ?? []
-    if (skippedFiles.length === 0) return []
+    // A file that has no fix makes no notice alone, as in Workspace settings.
+    if (!skippedFiles.some(skippedFileFixable)) return []
     return [
       {
         kind: "problem",

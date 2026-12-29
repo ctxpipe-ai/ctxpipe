@@ -37,10 +37,10 @@ export function checkingFormatExpired(
 
 /**
  * The keys of the items whose checking state is older than a minute, and a
- * re-render when a minute ends. The Upgrades card and the summary of
+ * re-render when a minute ends. The Upgrades row and the summary of
  * Workspace settings both call it. The first sight of each item is in one
  * map, so the two change together. The clock stops when no item checks and is
- * not expired, so the card does not render each second for ever.
+ * not expired, so the row does not render each second for ever.
  * `scope` names the Workspace: `<org>/<workspace>`.
  */
 export function useExpiredCheckingKeys(

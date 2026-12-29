@@ -1198,8 +1198,8 @@ export const Settings = meta.story({
 })
 
 /**
- * Settings pane of a Workspace, which lists skipped files: the user opens a
- * skipped file, and it opens in a Files tab.
+ * Settings pane of a Workspace with skipped files. The user opens the details,
+ * and then a skipped file, which opens in a Files tab.
  */
 export const SettingsSkippedFileOpensInFiles = meta.story({
   args: { pane: { kind: "settings" }, workspace: skippedFilesWorkspaceDetail },
@@ -1220,6 +1220,9 @@ export const SettingsSkippedFileOpensInFiles = meta.story({
   },
   play: async ({ args, canvasElement }) => {
     const canvas = within(canvasElement)
+    await userEvent.click(
+      await canvas.findByRole("link", { name: /^Show details/ }),
+    )
     await userEvent.click(
       await canvas.findByRole("link", { name: "knowledge/billing/tax.md" }),
     )

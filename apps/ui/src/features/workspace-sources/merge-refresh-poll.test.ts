@@ -13,6 +13,7 @@ import {
   connectionUsageOptions,
   type PendingSourceChange,
   type WorkspaceSourceListResponse,
+  watchedWorkspaceSourcesOptions,
   workspaceSourcesOptions,
 } from "./queries"
 
@@ -185,6 +186,58 @@ describe("refresh after a source pull request merges", () => {
       await advance(5_000)
       expect(hits()).toBe(3)
     })
+  })
+
+  it("polls an open pull request only for the list of what needs the user", async () => {
+    const list = (options: typeof workspaceSourcesOptions): ListQuery => ({
+      observer: (queryClient) =>
+        new QueryObserver(queryClient, options("acme", "context")),
+      path: "/acme/api/v1/workspaces/context/sources",
+      body: sources,
+    })
+    const open = (hit: number): ReadState =>
+      hit < 3 ? { open: [40] } : "projected"
+    await observe(
+      list(watchedWorkspaceSourcesOptions),
+      open,
+      async ({ hits }) => {
+        await advance(60_000)
+        expect(hits()).toBe(3)
+        // Nothing waits any more, so the poll stops.
+        await advance(5 * 60_000)
+        expect(hits()).toBe(3)
+      },
+    )
+    await observe(list(workspaceSourcesOptions), open, async ({ hits }) => {
+      await advance(60_000)
+      expect(hits()).toBe(1)
+    })
+  })
+
+  it("polls the list of what needs the user while the plan pauses ingestion", async () => {
+    let paused = true
+    await observe(
+      {
+        observer: (queryClient) =>
+          new QueryObserver(
+            queryClient,
+            watchedWorkspaceSourcesOptions("acme", "context"),
+          ),
+        path: "/acme/api/v1/workspaces/context/sources",
+        body: (state) => ({
+          ...sources(state),
+          plan: { name: "Blue", sourceLimit: null, ingestionPaused: paused },
+        }),
+      },
+      () => "projected",
+      async ({ hits }) => {
+        await advance(30_000)
+        expect(hits()).toBe(2)
+        paused = false
+        await advance(5 * 60_000)
+        expect(hits()).toBe(3)
+      },
+    )
   })
 
   it("polls when one of two open pull requests merges", async () => {

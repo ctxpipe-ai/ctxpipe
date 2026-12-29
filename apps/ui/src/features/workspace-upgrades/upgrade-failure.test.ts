@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { UpgradeFailure } from "./upgrade-failure"
-import {
-  upgradeFailedItemPrompt,
-  upgradeFailureAllowsStartAgain,
-} from "./upgrade-failure"
+import { upgradeFailedItemPrompt, upgradeFailureCopy } from "./upgrade-failure"
 
 const failure = (code: UpgradeFailure["code"]): UpgradeFailure => ({
   code,
@@ -13,25 +10,17 @@ const failure = (code: UpgradeFailure["code"]): UpgradeFailure => ({
   summary: "A summary.",
 })
 
-describe("upgradeFailureAllowsStartAgain", () => {
-  it("offers Start again for a cause that a new run can pass", () => {
-    for (const code of [
-      "sandbox",
-      "model",
-      "publish_conflict",
-      "timeout",
-      "source_access",
-      "workspace_write_access",
-      "too_many_sources",
-      "unknown",
-    ] as const)
-      expect(upgradeFailureAllowsStartAgain({ failure: failure(code) })).toBe(
-        true,
-      )
-  })
-
-  it("offers Start again for a failed item with no class", () => {
-    expect(upgradeFailureAllowsStartAgain({ failure: null })).toBe(true)
+describe("upgradeFailureCopy", () => {
+  it("asks for the access only while it is lost", () => {
+    const lost = upgradeFailureCopy(failure("source_access"))
+    expect(lost.link).toBe("connectors")
+    expect(lost.action).toContain("give the App access")
+    const back = upgradeFailureCopy(failure("source_access"), true)
+    expect(back.reason).toBe(lost.reason)
+    expect(back.link).toBeUndefined()
+    expect(back.action).toBe(
+      "ctxpipe finds no access problem now, so start it again.",
+    )
   })
 })
 
