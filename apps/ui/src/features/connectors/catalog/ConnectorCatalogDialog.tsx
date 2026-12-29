@@ -293,10 +293,10 @@ function RowStateAndActions({
       return (
         <>
           <StatusColumn>
-            {/* Not a ConnectorHealthIndicator: there is no connection, so there is no health and no dot. */}
-            <span className="font-mono text-xs text-muted-foreground">
-              No setup needed
-            </span>
+            <ConnectorHealthIndicator
+              health="setup_pending"
+              label="No setup needed"
+            />
           </StatusColumn>
           {/* The empty action column keeps the status in line with the others. */}
           <div className="shrink-0 sm:ml-3 sm:w-36" />

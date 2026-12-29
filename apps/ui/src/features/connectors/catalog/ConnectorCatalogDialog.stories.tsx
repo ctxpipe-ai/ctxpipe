@@ -245,12 +245,13 @@ export const AskForIt = meta.story({
     const dialog = within(
       await body.findByRole("dialog", { name: "Add connection" }),
     )
+    // A row that shows with no scroll: a scroll makes the screenshot unstable.
     await userEvent.click(
-      dialog.getByRole("button", { name: "Ask for Zendesk" }),
+      dialog.getByRole("button", { name: "Ask for Google Drive" }),
     )
     await waitFor(() =>
       expect(
-        body.getByText("Thanks. We noted that you want Zendesk."),
+        body.getByText("Thanks. We noted that you want Google Drive."),
       ).toBeVisible(),
     )
   },

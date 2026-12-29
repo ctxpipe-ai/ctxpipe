@@ -649,6 +649,8 @@ for (const [place, file] of lists.entries()) {
   for (const { path, name, text: before } of files) {
     let text = gone.size ? withoutLines(before, gone, claims) : before
     if (text.includes(MADE)) {
+      // `make` gives `create` also for a file of an earlier run, so that a
+      // changed or removed description gets here.
       if (plan?.create) text = withDescription(text, plan.create)
       else if (!hasIdentity) text = withDescription(text, GONE)
     }
@@ -823,6 +825,7 @@ const plans = [...chosen].map(([path, items]) => {
       ? {
           list: {
             evidence: claims[0].evidence.path,
+            sourcePath,
             claims: { bytes: STEP_LIMITS.fileBytes - 8192, claims: 150 },
           },
         }

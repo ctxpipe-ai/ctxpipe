@@ -65,7 +65,7 @@ export const TRIPLES = new Set([
   ),
 ])
 
-/** The start of a known token shape (`TOKEN_START` of secret-scan.ts). */
+/** The start of a known token shape (`TOKEN_START` of secret-scan.ts), and of a JWT. It is wider than the host on purpose. */
 const TOKEN_START =
   /gh[pousr]_|github_pat_|AKIA|ASIA|xox[abprs]-|[rs]k_live_|\bsk-|AIza|npm_|glpat-|eyJ/
 

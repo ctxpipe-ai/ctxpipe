@@ -919,7 +919,8 @@ export function writeStep(step, plans, skipped = [], options = {}) {
  * that the plan does not give is the budget of a part: the limits of the
  * validator (64 KiB and 200 claims), less a margin. The size of a file
  * counts the host fields that the validator adds (`storedBytes`). A claim
- * or a line that a file of the list has already does not move.
+ * or a line that a file of the list has already does not move. With
+ * `list.sourcePath`, only a part that this source owns alone takes more.
  *
  * A new part has the kind of the file, its name, and a PART_OF claim to
  * the file, with `list.evidence` (a source file) as the evidence. The order
@@ -984,12 +985,17 @@ function listPlans(step, plan) {
   const limit = STEP_LIMITS.fileBytes
   const part = { bytes: limit - 2048, claims: STEP_LIMITS.claims }
   const room = (i, key) => (i > 0 ? part : { ...part, ...plan.list[key] })
+  const closed = (path) =>
+    plan.list.sourcePath !== undefined &&
+    bases.has(path) &&
+    ownSummary(step, path, plan.list.sourcePath) === undefined
   /** The first file of the list with room, else a new part. */
   const fileFor = (key, bytes) => {
     const at = list.findIndex(
       (file, i) =>
         file.bytes + bytes <= room(i, key).bytes &&
-        (key !== "claims" || file.count < room(i, key).claims),
+        (key !== "claims" || file.count < room(i, key).claims) &&
+        (i === 0 || !closed(file.path)),
     )
     if (at !== -1) return list[at]
     const n = Math.max(...list.map((file) => file.n)) + 1

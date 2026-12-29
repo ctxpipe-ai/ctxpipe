@@ -8,7 +8,7 @@ description: Read the Backstage catalog files of a source repository, and add th
 The host runs this skill as a plain command, once for each repository, on the assembled ref after `ownership`. No model runs it, and it makes no request.
 
 1. The host runs `node /ctxpipe/skills/backstage/scripts/backstage.mjs --source /ctxpipe/source/<handle> --source-url <url> --source-path <path> --roots <root-to-file map>`.
-2. The script reads each tracked `catalog-info.yaml` and `catalog-info.yml` outside vendored and test fixture folders. A dot folder counts, and the relative targets of each `Location`. It reads no URL target. A file larger than 1 MiB, and each file after 16 MiB of catalog text, goes to `skipped`. A YAML document that the script cannot read goes to `skipped`, and the other documents of the file stay.
+2. The script reads each tracked `catalog-info.yaml` and `catalog-info.yml` outside vendored and test fixture folders. A dot folder counts. The script also reads the relative targets of each `Location`. It reads no URL target. A file larger than 1 MiB, and each file after 16 MiB of catalog text, goes to `skipped`. A YAML document that the script cannot read goes to `skipped`, and the other documents of the file stay.
 3. Each entity gets one file. A thing that has a file already gets no second one:
    - **Component:** the package file of the root whose folder holds the catalog file, else the package file of this source with the same name, else a new `Service`, `App`, or `Library` file from `spec.type`.
    - **Group:** with `github.com/team-slug`, the Team file `<org>/<team>` of `ownership`, else the Team file `group:<namespace>/<name>`.

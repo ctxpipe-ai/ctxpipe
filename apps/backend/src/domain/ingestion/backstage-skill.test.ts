@@ -1145,6 +1145,31 @@ describe("backstage skill: hostile files", () => {
     expect(ops.length).toBeGreaterThan(1000)
   }, 60_000)
 
+  it("puts no claim of a large team in a part that another source owns", async () => {
+    const part = (n: number) =>
+      `knowledge/teams/group-default-payments.related-${n}.md`
+    const foreign = known("Team", "group-default-payments related 2", {
+      source: "sources/github/example-org/tax.md",
+    })
+    const s = workspace({ [part(2)]: foreign })
+    const files = {
+      "catalog-info.yaml": documents(
+        entity("Group", "payments", { type: "team" }),
+        ...Array.from({ length: 160 }, (_, i) =>
+          entity("Component", `s${i}`, { type: "service", owner: "payments" }),
+        ),
+      ),
+    }
+    await s.run(files)
+    expect(s.show(part(2))).toBe(foreign.trim())
+    expect(s.claims("knowledge/teams/group-default-payments.md")).toHaveLength(
+      150,
+    )
+    // Ten owner claims, and the claim to the first file.
+    expect(s.claims(part(3))).toHaveLength(11)
+    expect((await s.run(files)).ops).toEqual([])
+  })
+
   it("pages the cleanup, then deletes one time, and then writes the plans", async () => {
     const old = (i: number) =>
       `- Backstage: \`example-org/shop\` describes it as \`component:default/l${i}\`, type \`library\` (\`old/catalog-info.yaml\`)`
