@@ -73,24 +73,19 @@ export const scrubbed = <T>(value: T): Promise<T> =>
 const RISKS_PER_FILE = 100
 
 /**
- * Text without tokens of a known form, then without a value that a credential
- * name introduces (`password: x`, `"api_key": "x"`, `Cookie: sid=x`). A reason
- * is often about a token or a cookie ("The token is public: it only reads"),
- * so only the value goes away, and only when no other word is between the name
- * and the separator. Spaces, quotes, and Markdown marks can be on both sides of
- * the separator, and an authorization scheme can come before the value. The known forms are first: they need the scheme. The strip makes
- * a full-width colon and a hidden mark visible to the rules.
+ * Text without tokens of a known form, and without all that follows a
+ * credential name with a sign (`password: x`, `"api_key" = x`, `Cookie: x`).
+ * No rule can know where a value of free text ends: it can have more words, or
+ * be in a code block on the next line. So the rest of the text goes away, also
+ * when it is harmless. Spaces, quotes, and Markdown marks can be between the
+ * name and the sign. The strip makes a full-width colon and a hidden mark
+ * visible to the rule.
  */
 function withoutCredentials(value: string): string {
-  return maskCredentials(stripped(value))
-    .replace(
-      /(?<![a-z0-9])((?:set-)?cookie["'`”’*_~|\\\]\s]*[:=]+["'`“”‘’*_~|>\\#\s-]*)[\w.-]{1,100}=[^\n]+/gi,
-      "$1[removed]",
-    )
-    .replace(
-      /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|authorization|session[-_ ]?id|(?:api|access|private|client|session|secret|signing|encryption)[-_ ]?key)["'`”’*_~|\\\]\s]*[:=]+>?(?:["'`”’](?=\s))?[*_~|>\\#\s-]*(?:(?:bearer|basic|token|digest)\s+)?)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|“[^”\n]*”|‘[^’\n]*’|\S+)/gi,
-      "$1[removed]",
-    )
+  return maskCredentials(stripped(value)).replace(
+    /((?:passw(?:or)?d|_pass|passphrase|pwd|secret|token|credential|authorization|cookie|session[-_ ]?id|(?:api|access|private|client|session|secret|signing|encryption)[-_ ]?key)s?["'`”’*_~|\\\]\s]*[:=])\s*\S[^]*/i,
+    "$1 [removed: this text can contain a credential]",
+  )
 }
 
 const MAX_LINE = 500
@@ -126,7 +121,7 @@ const REPOSITORY_PROJECT =
 
 /**
  * The name of a project, a repository, or a branch. A person can write a
- * credential into it, so each value after a credential name goes away. The
+ * credential into it, so all that follows a credential name goes away. The
  * one exception is a name with the full form of a project of a repository, for
  * example `acme/csrf-token:package.json`.
  */

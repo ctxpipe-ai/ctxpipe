@@ -475,7 +475,7 @@ describe("the file of a Snyk project", () => {
 
   it("keeps a normal reason about a token, with its ids and links", () => {
     const reason =
-      "The token is public: it only reads. The cookie: no secret in it. See SEC-12, CVE-2024-12345 and https://github.com/acme/web/pull/41"
+      "The token is public: it only reads. The cookie has no secret in it. See SEC-12, CVE-2024-12345 and https://github.com/acme/web/pull/41"
     const { content } = page(
       join({
         ignores: new Map([["SNYK-JS-LODASH-590103", [ignore({ reason })]]]),
@@ -493,6 +493,20 @@ describe("the file of a Snyk project", () => {
       }),
     )
     expect(performance.now() - start).toBeLessThan(2_000)
+  })
+
+  it("removes all that follows a credential name with a sign, also harmless text, and keeps the decision", () => {
+    const reason = "Checked by hand. Token: only for tests.\nSee SEC-12."
+    const { content } = page(
+      join({
+        ignores: new Map([["SNYK-JS-LODASH-590103", [ignore({ reason })]]]),
+      }),
+    )
+    expect(content).toContain("> Checked by hand. Token: ")
+    expect(content).toContain("removed: this text can contain a credential")
+    expect(content).not.toMatch(/only for tests|SEC-12/)
+    expect(content).toContain("- Decision: Not vulnerable")
+    expect(content).toContain("- Accepted by: Ada Example")
   })
 
   it("makes the text of a person and of Snyk inert", () => {

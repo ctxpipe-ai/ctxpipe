@@ -25,8 +25,29 @@ const FORMS: Record<string, Form> = {
   "a parameter": ["password", "=", "hunter2"],
   "a bearer header": ["Authorization", ":", "Bearer abc.def", ["abc.def"]],
   "a basic header": ["Authorization", ":", "Basic dXNlcjpw", ["dXNlcjpw"]],
+  "a password of more words": ["Password", ":", "two words", ["two", "words"]],
+  "more than one password": ["passwords", ":", "hunter2, hunter3", ["hunter"]],
+  "a variable": ["DB_PASS", "=", "hunter2"],
+  "a header with another scheme": [
+    "Authorization",
+    ":",
+    "ApiKey k3y.value",
+    ["k3y.value"],
+  ],
+  "a digest header": [
+    "Authorization",
+    ":",
+    'Digest username="a", response="d1gest"',
+    ["d1gest"],
+  ],
   "a key header": ["X-Api-Key", ":", "k3yvalue"],
   "a cookie": ["Cookie", ":", "theme=dark; sid=s3ssion", ["s3ssion"]],
+  "a cookie with a sign in its name": [
+    "Cookie",
+    ":",
+    "a%2Fb = 1; sid=s3ssion",
+    ["s3ssion"],
+  ],
   "a new cookie": ["Set-Cookie", ":", "sid=s3ssion; Path=/", ["s3ssion"]],
 }
 
@@ -74,6 +95,7 @@ const DISGUISES: Record<string, Array<(form: Form) => string>> = {
   code: marked("`"),
   "a code block": [
     ([name, sign, value]) => `\`\`\`\n${name}${sign} ${value}\n\`\`\``,
+    ([name, sign, value]) => `${name}${sign}\n\`\`\`text\n${value}\n\`\`\``,
   ],
   "an escape": [([name, sign, value]) => `${name}\\${sign} ${value}`],
   "a list": [([name, sign, value]) => `- ${name}${sign}\n  - ${value}`],

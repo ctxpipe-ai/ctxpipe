@@ -34,7 +34,9 @@ scans.
   A file says which known weakness your team did not fix, and why. See
   [who can read the mirrored content](/docs/connections#who-can-read-mirrored-content)
   before you add a project. ctxpipe removes email addresses and credentials that
-  it recognizes from a reason. Other personal data can remain, for example a
+  it recognizes from a reason. When a reason has a name such as `password` or
+  `token` with a colon or an equals sign after it, ctxpipe removes the rest of
+  the reason, and Snyk keeps the full text. Other personal data can remain, for example a
   name. Git keeps every version of a file.
 </Callout>
 
