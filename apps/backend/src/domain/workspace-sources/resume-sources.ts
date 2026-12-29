@@ -7,6 +7,7 @@ import type { SourceAdapter } from "./adapter.js"
 import { requestConnectionSourcesSync } from "./enqueue.js"
 import { applySourceLimit } from "./source-limit.js"
 import { SOURCE_SCOPES } from "./sources-file.js"
+import { workspaceRepositoryCoverage } from "./workspace-approval.js"
 
 /**
  * After a reconnect: check again each mirror source that the old token could
@@ -28,7 +29,15 @@ export async function resumeConnectionSources<
     connectionId,
     status: "out_of_access",
   })
-  for (const { source } of rows) {
+  for (const { source, ...workspace } of rows) {
+    if (adapter.needsCoveredWorkspace) {
+      const url = workspace.workspaceRepositoryUrl
+      // The rows of an earlier repository of the Workspace wait for the next
+      // hydrate, which checks the new one.
+      if (workspace.activeProjectionUrl !== url) continue
+      if ((await workspaceRepositoryCoverage({ orgId, url })) !== "covers")
+        continue
+    }
     const { data } = SOURCE_SCOPES[adapter.provider].schema.safeParse(
       source.scope,
     )

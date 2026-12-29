@@ -1,16 +1,17 @@
-import { and, eq, isNotNull } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 
-import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { workspaces } from "../../db/schema/workspaces.js"
-import { resolveRepoReadCoverage } from "../../models/github-installation.js"
 import { log } from "../../observability/logger.js"
 import { plainGitHostOf } from "../../services/git/plain-git-hosts.js"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
-import { githubRepoFullNameFromWorkspaceUrl } from "../workspaces/write-status.js"
 import { gitSourceScopeCommit, gitSourceScopeUrl } from "./providers/git.js"
+import {
+  COVERAGE_UNKNOWN,
+  workspaceRepositoryCoverage,
+} from "./workspace-approval.js"
 
 const okPlainGitSource = (orgId: string) =>
   and(
@@ -64,8 +65,8 @@ export async function approvedPlainGitScopes(input: {
   orgId: string
   gitUrl: string
 }): Promise<unknown[]> {
-  const { rows, bound } = await withOrgDbContext(input.orgId, async (db) => ({
-    rows: await db
+  const rows = await withOrgDbContext(input.orgId, (db) =>
+    db
       .select({
         scope: workspaceSources.scope,
         revision: workspaceSources.revision,
@@ -76,44 +77,23 @@ export async function approvedPlainGitScopes(input: {
       .from(workspaceSources)
       .innerJoin(workspaces, eq(workspaces.id, workspaceSources.workspaceId))
       .where(okPlainGitSource(input.orgId)),
-    bound: await db
-      .select({
-        gitUrl: repositories.gitUrl,
-        githubConnectionId: repositories.githubConnectionId,
-      })
-      .from(repositories)
-      .where(
-        and(
-          eq(repositories.orgId, input.orgId),
-          isNotNull(repositories.githubConnectionId),
-        ),
-      ),
-  }))
+  )
   const approved: unknown[] = []
   let retry: string | undefined
   for (const row of rows) {
     if (row.activeUrl !== row.workspaceUrl) continue
     if (!scopeNames(row.scope, input.gitUrl)) continue
-    const url = normalizeWorkspaceRepositoryUrl(row.workspaceUrl)
-    const githubConnectionId = bound.find(
-      (repository) =>
-        normalizeWorkspaceRepositoryUrl(repository.gitUrl) === url,
-    )?.githubConnectionId
-    const repoFullName = githubRepoFullNameFromWorkspaceUrl(url)
-    if (!githubConnectionId || !repoFullName) continue
+    const coverage = await workspaceRepositoryCoverage({
+      orgId: input.orgId,
+      url: row.workspaceUrl,
+    })
+    if (coverage === "foreign") continue
     if (row.revision !== row.activeSha) {
       retry = "The Workspace is updating its sources. Try again."
       continue
     }
-    const coverage = await resolveRepoReadCoverage(
-      input.orgId,
-      parseEnv(process.env as Record<string, string | undefined>),
-      { githubConnectionId, repoFullName },
-    )
     if (coverage === "covers") approved.push(row.scope)
-    if (coverage === "unknown")
-      retry =
-        "GitHub did not confirm the access to the Workspace repository. Try again."
+    if (coverage === "unknown") retry = COVERAGE_UNKNOWN
   }
   if (!approved.length && retry) throw new Error(retry)
   return approved

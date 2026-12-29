@@ -343,7 +343,11 @@ describe("Bitbucket cross-references (ADR-095)", () => {
         updatedAt: "2026-08-30T10:00:00Z",
         closedAt: "2026-08-30T10:00:00Z",
       },
-      { comments: [], moreComments: false, files: [] },
+      {
+        comments: [],
+        moreComments: false,
+        files: { paths: [], complete: true },
+      },
     )
     expect(
       referencesOf(path, content)

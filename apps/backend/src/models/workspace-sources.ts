@@ -495,6 +495,7 @@ export async function listConnectionSourceRows(input: {
         workspaceSlug: workspaces.slug,
         workspaceName: workspaces.displayName,
         workspaceRepositoryUrl: workspaces.workspaceRepositoryUrl,
+        activeProjectionUrl: workspaces.activeProjectionUrl,
       })
       .from(workspaceSources)
       .innerJoin(workspaces, eq(workspaces.id, workspaceSources.workspaceId))

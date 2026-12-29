@@ -2,6 +2,7 @@ import { stringify } from "yaml"
 
 import { withoutEmails } from "../connectors/without-emails.js"
 import type { GitFileChange } from "../git/file-change.js"
+import type { ChangedFiles } from "./changed-files.js"
 
 /** The pull requests of a repository, for example `bitbucket/pull-requests/acme/web/`. */
 export function bitbucketPullRequestsRoot(repository: string): string {
@@ -54,14 +55,15 @@ export function bitbucketPullRequestFile(
     /** The newest comments, the oldest first. */
     comments: BitbucketComment[]
     moreComments: boolean
-    /** The paths of the changed files that git still has. */
-    files: string[]
+    /** The changed files, or null when Bitbucket does not give them. */
+    files: ChangedFiles | null
   },
 ): GitFileChange {
   const name = repository.toLowerCase()
   const title = line(item.title) || "Untitled"
   const url = `https://bitbucket.org/${name}/pull-requests/${item.id}`
   const merged = item.state === "MERGED"
+  const paths = read.files?.paths ?? []
   const metadata = {
     source: "bitbucket",
     type: "pull_request",
@@ -84,9 +86,7 @@ export function bitbucketPullRequestFile(
       decision: decision ?? "none",
     })),
     approvedBy: item.approvedBy.map(person),
-    ...(merged || read.files.length
-      ? { files: read.files.map(withoutEmails) }
-      : {}),
+    ...(merged || paths.length ? { files: paths.map(withoutEmails) } : {}),
   }
   const reason = clean(item.reason)
   const branch = (name: string | null) =>
@@ -96,6 +96,11 @@ export function bitbucketPullRequestFile(
     `# ${title}`,
     // The graph finds an issue key of the branch only in the body.
     `From ${branch(item.sourceBranch)} to ${branch(item.targetBranch)}.`,
+    ...(read.files?.complete
+      ? []
+      : [
+          `_The list of changed files is not ${paths.length ? "complete" : "available"}. See it on Bitbucket: ${url}_`,
+        ]),
     clean(item.description) || "_No description._",
     ...(!merged && reason ? ["## Reason for the decline", reason] : []),
   ]

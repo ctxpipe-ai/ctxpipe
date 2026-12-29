@@ -57,6 +57,12 @@ export type SourceAdapter<
    */
   keepFilesOnRemove?: boolean
   /**
+   * Optional. True when the connection reads private content that its admin
+   * did not select. Then ctxpipe uses it only for a Workspace whose repository
+   * the GitHub App of the org covers: before each access check and each read.
+   */
+  needsCoveredWorkspace?: boolean
+  /**
    * Optional. Tell why a scope is outside the connection's reach, or null.
    * `okDetail`: the scope is usable in part; the source stays `ok` and shows
    * the detail.

@@ -38,7 +38,7 @@ it("writes a merged pull request with its discussion, and no account id or email
       },
     ],
     moreComments: true,
-    files: ["src/cart.ts"],
+    files: { paths: ["src/cart.ts"], complete: true },
   })
   expect(file.path).toBe("bitbucket/pull-requests/acme/web/12.md")
   expect(file.content).toBe(`---
@@ -90,7 +90,7 @@ it("writes the reason of a decline, and no changed files", () => {
   const { content } = bitbucketPullRequestFile(
     "acme/web",
     { ...merged, state: "DECLINED", reason: "Replaced by a new design" },
-    { comments: [], moreComments: false, files: [] },
+    { comments: [], moreComments: false, files: { paths: [], complete: true } },
   )
   expect(content).toContain("state: declined\nmerged: false")
   expect(content).toContain(
@@ -103,7 +103,7 @@ const described = (description: string) =>
   bitbucketPullRequestFile(
     "acme/web",
     { ...merged, description },
-    { comments: [], moreComments: false, files: [] },
+    { comments: [], moreComments: false, files: { paths: [], complete: true } },
   ).content
 
 it.each([
@@ -138,3 +138,22 @@ it.each(["\u0436", "a_", "git@", "a@a."])(
     expect(performance.now() - start).toBeLessThan(2000)
   },
 )
+
+it("says when the list of changed files is cut or missing", () => {
+  const content = (files: { paths: string[]; complete: boolean } | null) =>
+    bitbucketPullRequestFile("acme/web", merged, {
+      comments: [],
+      moreComments: false,
+      files,
+    }).content
+  expect(content({ paths: ["a.ts"], complete: false })).toContain(
+    "_The list of changed files is not complete.",
+  )
+  for (const files of [null, { paths: [], complete: false }])
+    expect(content(files)).toContain(
+      "_The list of changed files is not available.",
+    )
+  expect(content({ paths: [], complete: true })).not.toContain(
+    "list of changed",
+  )
+})

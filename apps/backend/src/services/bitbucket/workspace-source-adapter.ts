@@ -66,6 +66,7 @@ async function loadConnection(
  */
 export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
   provider: "bitbucket",
+  needsCoveredWorkspace: true,
   managedPaths: (scope) => items([scope]).map((item) => item.root),
   async fetch({
     orgId,

@@ -18,6 +18,8 @@ import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import { initDb, withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
+import { projectWorkspaceSources } from "../../domain/workspace-sources/project.js"
+import { resumeConnectionSources } from "../../domain/workspace-sources/resume-sources.js"
 import { gitBlobSha } from "../../domain/workspace-sources/stamp-sources.js"
 import {
   syncConnectionSources,
@@ -35,13 +37,15 @@ import {
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
 import { bitbucketApi } from "../../test/bitbucket-api.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { usePlainGitNetwork } from "../git/plain-git-remote.js"
 import type { BitbucketSourceEvent } from "./source-event.js"
 import { bitbucketSourceAdapter } from "./workspace-source-adapter.js"
 
 const { fake, handlers } = bitbucketApi()
-useMswServer(...handlers)
+const github = githubCoverage()
+useMswServer(...handlers, ...github.handlers)
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 let env: ReturnType<typeof parseEnv>
@@ -124,6 +128,7 @@ async function addSource(
   repositories: string[],
 ) {
   const workspaceId = await seed.addWorkspace(slug)
+  await seed.coverWorkspaceRepository(workspaceId)
   await replaceWorkspaceSourceRows({
     orgId: seed.orgId,
     workspaceId,
@@ -252,6 +257,41 @@ describe("the first import", () => {
         name.startsWith("ctxpipe-bitbucket-history-"),
       ),
     ).toEqual([])
+  })
+
+  it("reads the changed files of a fork with one request, and says when no one gives them", async () => {
+    const base = commits[0] ?? ""
+    fake.diffstats.set(`aaaaaaaaaaaa..${base}`, ["src/fork.ts"])
+    fake.repositories.set("acme/web", [
+      {
+        id: 1,
+        state: "DECLINED",
+        updatedAt: daysAgo(1),
+        base,
+        source: "aaaaaaaaaaaa",
+      },
+      {
+        id: 2,
+        state: "DECLINED",
+        updatedAt: daysAgo(2),
+        base,
+        source: "bbbbbbbbbbbb",
+      },
+    ])
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-fork", ["acme/web"])
+    const trees = new Trees()
+    await trees.sync(connectionId)
+    expect(fake.requests).toEqual([
+      "list acme/web 1",
+      `diffstat acme/web aaaaaaaaaaaa..${base}`,
+      `diffstat acme/web bbbbbbbbbbbb..${base}`,
+    ])
+    const tree = trees.tree(workspaceId)
+    expect(tree.get(`${WEB}1.md`)).toContain("files:\n  - src/fork.ts\n")
+    expect(tree.get(`${WEB}2.md`)).toContain(
+      "The list of changed files is not available",
+    )
   })
 
   it("needs 205 requests for 200 pull requests, reads no older one, and then one request a day", async () => {
@@ -786,6 +826,68 @@ describe("later syncs", () => {
 })
 
 describe("the access", () => {
+  it("sends no request for a Workspace whose repository the GitHub App does not cover, and tells nothing", async () => {
+    fake.repositories.set("acme/web", pullRequests(1))
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-foreign", [
+      "acme/web",
+    ])
+    const name = `acme/bb-foreign-${seed.suffix}`
+    const trees = new Trees()
+    fake.gitChecks = 0
+    fake.received.length = 0
+    const project = async () => {
+      await projectWorkspaceSources({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: "a".repeat(40),
+        text: null,
+        files: [
+          {
+            path: "sources/bitbucket/web.md",
+            text: `---\nprovider: bitbucket\nconnection: ${connectionId}\nrepositories:\n  - acme/web\n  - globex/gone\n---\n`,
+          },
+        ],
+        env,
+      })
+    }
+    const resume = () =>
+      resumeConnectionSources({
+        adapter: bitbucketSourceAdapter,
+        orgId: seed.orgId,
+        connectionId,
+        env,
+      })
+    const detail = async () =>
+      (await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId })).map(
+        (row) => [row.status, row.statusDetail],
+      )
+
+    github.lost.add(name)
+    await trees.sync(connectionId)
+    await project()
+    expect(await detail()).toEqual([
+      ["out_of_access", expect.stringContaining("GitHub App")],
+    ])
+    await resume()
+    expect(await detail()).toEqual([
+      ["out_of_access", expect.stringContaining("GitHub App")],
+    ])
+    expect([fake.requests, fake.received, fake.gitChecks]).toEqual([[], [], 0])
+
+    // An outage of GitHub is no answer: the caller tries again.
+    github.lost.clear()
+    github.down.add(name)
+    await expect(project()).rejects.toThrow("Try again")
+    expect(fake.received).toEqual([])
+
+    github.down.clear()
+    await resume()
+    expect(await detail()).toEqual([
+      ["out_of_access", expect.stringContaining("globex/gone")],
+    ])
+  })
+
   it("keeps the files and marks the connection revoked when Bitbucket refuses the token", async () => {
     fake.repositories.set("acme/api", pullRequests(1))
     const connectionId = await addConnection()

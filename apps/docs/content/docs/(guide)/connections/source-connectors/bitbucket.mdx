@@ -25,8 +25,8 @@ repository. The repository of a Workspace itself must be on GitHub.
 - The 200 merged and declined pull requests of each selected repository that
   changed last, and each later one: the title, the description, the reviewers and
   their decisions, the branches, the comments, the reason of a decline, and the
-  paths of the changed files. A declined pull request has the paths only while
-  its branch is in Bitbucket.
+  paths of the changed files. When Bitbucket does not give the paths any more,
+  the file says so.
 
 Each file holds at most the newest 2,000 comments, the display names of the people, and the dates. ctxpipe replaces
 each email address and each mention in the text.
@@ -162,7 +162,7 @@ You must be an owner or an admin of the ctxpipe organization.
 Bitbucket allows about 1,000 API requests an hour for one token. ctxpipe uses at
 most 600 of them, for all the sources and webhooks of the connection together.
 The first import of one repository needs about 200 requests, and one more for each
-100 more comments on a pull request.
+100 more comments on a pull request and for a declined pull request from a fork.
 
 | Repositories | Time of the first import |
 | --- | --- |
@@ -190,8 +190,8 @@ request.
 
 - Only the connections of your organization give a token for your repositories.
 - ctxpipe uses the token only for a repository that a merged source file of a
-  Workspace names. The GitHub App of your organization must cover the Workspace
-  repository. So a member cannot use the token through a repository of their own.
+  Workspace names, or for the pull requests that it selects. The GitHub App of your
+  organization must cover the Workspace repository. So a member cannot use the token through a repository of their own.
 - Each member of your organization can read what ctxpipe indexed from the
   repository, because each member can open each Workspace. See
   [who can read the mirrored content](/docs/connections#who-can-read-mirrored-content).
@@ -208,6 +208,7 @@ request.
 | **Needs reconnect** on the card | The token expired, or someone revoked it. Make a new token and select **Reconnect Bitbucket**. The repositories, the sources, and the webhooks stay. ctxpipe then reads the failed repositories again, and syncs the pull requests. |
 | "The token cannot read the code" or "The token cannot read the pull requests" | The token does not have the permission. Make a new one with **Repositories: Read** and **Pull requests: Read**. |
 | "Remove these scopes from the token" | The token can do more than ctxpipe needs. Make a new one with only the two permissions. |
+| A source says that ctxpipe uses the connection only for a covered Workspace | Give the ctxpipe GitHub App access to the Workspace repository. Then commit a change to it. |
 | A source shows that a part of the pull requests is read | The hour has no request left. ctxpipe goes on by itself. If another tool uses the same token, make a token only for ctxpipe. |
 | You renamed or moved a repository in Bitbucket | Change the `url` in the file under `sources/git/`, and the name in `repositories`. |
 | "The repository has no commit yet" | Push a first commit to the repository. |

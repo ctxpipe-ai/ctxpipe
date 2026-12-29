@@ -3,7 +3,13 @@ import { z } from "zod"
 import type { BitbucketReadState } from "../../lib/connection-config.js"
 import { getLogger } from "../../observability/logger.js"
 import type { GitFileChange } from "../git/file-change.js"
-import { readChangedFiles } from "./changed-files.js"
+import { GITHUB_PR_LIST_MAX } from "../github/pull-request-mirror/types.js"
+import {
+  type ChangedFiles,
+  COMMIT,
+  type PathBudget,
+  readChangedFiles,
+} from "./changed-files.js"
 import {
   BitbucketRateLimitError,
   BitbucketUnauthorizedError,
@@ -218,6 +224,64 @@ async function readComments(
   return {
     comments: comments.slice(0, limit).reverse(),
     moreComments: next || comments.length > limit,
+  }
+}
+
+/**
+ * The changed paths of one pull request whose commits git does not give, or
+ * null. The repository answers for a commit of a fork too. The API answers the
+ * diffstat of a pull request with a redirect to this address, and the client
+ * follows none.
+ */
+async function readDiffstat(
+  get: Get,
+  repository: string,
+  { id, source, base }: PullRequest,
+  budget: PathBudget,
+): Promise<ChangedFiles | null> {
+  if (!source || !base || !COMMIT.test(source) || !COMMIT.test(base))
+    return null
+  try {
+    const { values, next } = await readBitbucketJson(
+      await get(`/repositories/${repository}/diffstat/${source}..${base}`, [
+        ["topic", "true"],
+        ["pagelen", String(GITHUB_PR_LIST_MAX)],
+        ["fields", "next,values.new.path,values.old.path"],
+      ]),
+      z.object({
+        next: z.string().optional(),
+        values: z
+          .array(
+            z.object({
+              new: z.object({ path: z.string() }).nullish(),
+              old: z.object({ path: z.string() }).nullish(),
+            }),
+          )
+          .default([]),
+      }),
+      "diffstat",
+    )
+    const all = new Set(
+      values.flatMap((file) =>
+        [file.old?.path, file.new?.path].filter((path) => path !== undefined),
+      ),
+    )
+    const paths: string[] = []
+    for (const path of all) {
+      const bytes = Buffer.byteLength(path)
+      if (paths.length >= GITHUB_PR_LIST_MAX || bytes > budget.bytes) break
+      budget.bytes -= bytes
+      paths.push(path)
+    }
+    return { paths, complete: !next && paths.length === all.size }
+  } catch (error) {
+    if (error instanceof BitbucketUnauthorizedError) throw error
+    getLogger().warn("The changed files of a Bitbucket pull request are lost", {
+      step: "bitbucket.pull_request.diffstat",
+      pullRequest: id,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return null
   }
 }
 
@@ -552,6 +616,7 @@ export async function readBitbucketPullRequests(input: {
 
   const repositories: BitbucketRead["repositories"] = new Map()
   const states: BitbucketRead["states"] = {}
+  const budget: PathBudget = { bytes: 64 * 1024 * 1024 }
   for (const walk of walks) {
     const reads = [...walk.read.values()]
     if (!walk.ended)
@@ -559,6 +624,7 @@ export async function readBitbucketPullRequests(input: {
         const files = await readChangedFiles({
           accessToken: input.accessToken,
           repository: walk.repository,
+          budget,
           changes: reads.flatMap(({ item }) => {
             const merged = item.state === "MERGED"
             const head = merged ? item.merge : item.source
@@ -567,14 +633,17 @@ export async function readBitbucketPullRequests(input: {
               : []
           }),
         })
-        repositories.set(walk.repository, {
-          files: reads.map(({ item, ...read }) =>
+        const written: GitFileChange[] = []
+        for (const { item, ...read } of reads)
+          written.push(
             bitbucketPullRequestFile(walk.repository, item, {
               ...read,
-              files: files.get(item.id) ?? [],
+              files:
+                files.get(item.id) ??
+                (await readDiffstat(get, walk.repository, item, budget)),
             }),
-          ),
-        })
+          )
+        repositories.set(walk.repository, { files: written })
       } catch (error) {
         walk.error = error
       }

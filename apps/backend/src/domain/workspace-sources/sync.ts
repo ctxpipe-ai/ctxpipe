@@ -24,6 +24,10 @@ import {
 import { checkSourcePath } from "./source-file.js"
 import type { SourceProvider } from "./sources-file.js"
 import { stampSources } from "./stamp-sources.js"
+import {
+  COVERAGE_UNKNOWN,
+  workspaceRepositoryCoverage,
+} from "./workspace-approval.js"
 
 /**
  * One commit for one Workspace in one sync cycle. Files under
@@ -195,21 +199,29 @@ export async function syncConnectionSources(input: {
   continueLater?: boolean
 }> {
   const { adapter } = input
-  const rows = (
+  const listed = (
     await listConnectionSourceRows({
       orgId: input.orgId,
       connectionId: input.connectionId,
       status: "ok",
     })
   )
-    .map((row) => row.source)
-    .filter((row) => row.provider === adapter.provider)
+    .filter(({ source }) => source.provider === adapter.provider)
     .filter(
-      (row) =>
+      ({ source }) =>
         input.event === undefined ||
-        (adapter.matchesEvent?.({ event: input.event, scope: row.scope }) ??
+        (adapter.matchesEvent?.({ event: input.event, scope: source.scope }) ??
           true),
     )
+  const covered = adapter.needsCoveredWorkspace
+    ? await coveredRepositories(
+        input.orgId,
+        listed.map((row) => row.workspaceRepositoryUrl),
+      )
+    : undefined
+  const rows = listed
+    .filter((row) => !covered || covered.has(row.workspaceRepositoryUrl))
+    .map((row) => row.source)
   if (!rows.length) return { fetchedScopes: 0, workspaces: [] }
 
   // Check every managed path before the provider fetch.
@@ -370,6 +382,27 @@ export async function syncConnectionSources(input: {
     workspaces: written,
     ...(result.continueLater ? { continueLater: true } : {}),
   }
+}
+
+/** The Workspace repositories that the GitHub App of the org covers now. */
+async function coveredRepositories(
+  orgId: string,
+  urls: readonly string[],
+): Promise<Set<string>> {
+  const covered = new Set<string>()
+  for (const url of new Set(urls)) {
+    const coverage = await workspaceRepositoryCoverage({ orgId, url })
+    if (coverage === "unknown") throw new Error(COVERAGE_UNKNOWN)
+    if (coverage === "covers") covered.add(url)
+    else
+      log.warn({
+        step: "workspace_sources.not_covered",
+        message:
+          "A sync left out a Workspace whose repository the GitHub App does not cover",
+        orgId,
+      })
+  }
+  return covered
 }
 
 /**

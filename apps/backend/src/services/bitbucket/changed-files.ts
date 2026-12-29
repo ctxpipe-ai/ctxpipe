@@ -18,7 +18,13 @@ import { BITBUCKET_GIT_USERNAME } from "./client.js"
 /** A pull request: its target branch, and its merge or its declined source. */
 type Change = { id: number; base: string; head: string; merged: boolean }
 
-const COMMIT = /^[0-9a-f]{7,40}$/
+/** `complete` is false when a limit cut the paths. */
+export type ChangedFiles = { paths: string[]; complete: boolean }
+
+/** The bytes of all paths that one sync keeps. The pull requests share them. */
+export type PathBudget = { bytes: number }
+
+export const COMMIT = /^[0-9a-f]{7,40}$/
 
 /**
  * The changed paths of pull requests, by their id. They come from one
@@ -26,19 +32,21 @@ const COMMIT = /^[0-9a-f]{7,40}$/
  * the API would cost one request for each pull request, and git has its own
  * limit of 60,000 requests an hour (ADR-095).
  *
- * A pull request whose commits are gone has no entry, for example a declined
- * one whose branch was deleted. A history that is too
- * large for the limits gives no entry at all, so that the pull requests still
- * sync. Another git failure throws.
+ * A pull request whose commits are not in the repository has no entry, for
+ * example a declined one from a fork. A history that is too large for the
+ * limits gives no paths, so that the pull requests still sync. Another git
+ * failure throws.
  */
 export async function readChangedFiles(input: {
   accessToken: string
   repository: string
   changes: readonly Change[]
+  budget: PathBudget
   /** The limits of git. Only a test gives them. */
   limits?: { timeoutMs?: number; maxFileBytes?: number; diffTimeoutMs?: number }
-}): Promise<Map<number, string[]>> {
-  const files = new Map<number, string[]>()
+}): Promise<Map<number, ChangedFiles>> {
+  const { budget } = input
+  const files = new Map<number, ChangedFiles>()
   const changes = input.changes.filter(
     ({ base, head }) => COMMIT.test(base) && COMMIT.test(head),
   )
@@ -99,9 +107,15 @@ export async function readChangedFiles(input: {
         message:
           "The history of a Bitbucket repository is too large: its pull requests sync without their changed files",
       })
+      for (const { id } of changes)
+        files.set(id, { paths: [], complete: false })
       return files
     }
     for (const { id, base, head, merged } of changes) {
+      if (budget.bytes <= 0) {
+        files.set(id, { paths: [], complete: false })
+        continue
+      }
       let out: Buffer
       try {
         // Trees only: the compare of the blob ids reads no blob. A declined
@@ -125,29 +139,40 @@ export async function readChangedFiles(input: {
           ),
         )
       } catch (error) {
-        // No branch holds the commits any more.
+        // No branch of the repository holds the commits.
         if (
           !(error instanceof GitOutputTooLargeError) &&
           !(error instanceof GitTimeoutError)
         )
           continue
-        out = Buffer.alloc(0)
+        files.set(id, { paths: [], complete: false })
         log.warn({
           step: "bitbucket.changed_files.too_large",
           message: "A Bitbucket pull request syncs without its changed files",
           pullRequest: id,
         })
+        continue
       }
-      const paths = out.toString("utf8").split("\0").filter(Boolean)
-      if (paths.length > GITHUB_PR_LIST_MAX)
+      // Copy only the paths that stay, so that the full output can go.
+      let end = 0
+      for (let count = 0; count < GITHUB_PR_LIST_MAX; count += 1) {
+        const next = out.indexOf(0, end) + 1
+        if (next === 0 || next > budget.bytes) break
+        end = next
+      }
+      budget.bytes -= end
+      const complete = end === out.length
+      if (!complete)
         log.warn({
           step: "bitbucket.changed_files.cut",
           message:
             "A Bitbucket pull request keeps only its first changed files",
           pullRequest: id,
-          files: paths.length,
         })
-      files.set(id, paths.slice(0, GITHUB_PR_LIST_MAX))
+      files.set(id, {
+        paths: out.toString("utf8", 0, end).split("\0").filter(Boolean),
+        complete,
+      })
     }
     return files
   } finally {

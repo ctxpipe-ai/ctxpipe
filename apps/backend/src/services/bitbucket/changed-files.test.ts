@@ -53,10 +53,14 @@ afterAll(() => {
   if (remote) rmSync(remote, { recursive: true, force: true })
 })
 
-const read = (limits?: Parameters<typeof readChangedFiles>[0]["limits"]) =>
+const read = (
+  limits?: Parameters<typeof readChangedFiles>[0]["limits"],
+  budget = { bytes: 1024 },
+) =>
   readChangedFiles({
     accessToken: "token-1",
     repository: "acme/web",
+    budget,
     changes: [change, { ...change, id: 2, merged: false }],
     ...(limits ? { limits } : {}),
   })
@@ -64,22 +68,38 @@ const read = (limits?: Parameters<typeof readChangedFiles>[0]["limits"]) =>
 it("gives the paths of a merged and of a declined pull request", async () => {
   expect(await read()).toEqual(
     new Map([
-      [1, ["src/cart.ts"]],
-      [2, ["src/cart.ts"]],
+      [1, { paths: ["src/cart.ts"], complete: true }],
+      [2, { paths: ["src/cart.ts"], complete: true }],
     ]),
   )
 })
 
 it("gives no path, and does not fail, when the history is larger than a limit", async () => {
-  expect(await read({ maxFileBytes: 512 * 1024 })).toEqual(new Map())
-  expect(await read({ timeoutMs: 1 })).toEqual(new Map())
+  const none = new Map([
+    [1, { paths: [], complete: false }],
+    [2, { paths: [], complete: false }],
+  ])
+  expect(await read({ maxFileBytes: 512 * 1024 })).toEqual(none)
+  expect(await read({ timeoutMs: 1 })).toEqual(none)
+})
+
+it("keeps no more bytes of paths than the pull requests of the sync share", async () => {
+  // One path and its end mark have 12 bytes.
+  const budget = { bytes: 13 }
+  expect(await read({}, budget)).toEqual(
+    new Map([
+      [1, { paths: ["src/cart.ts"], complete: true }],
+      [2, { paths: [], complete: false }],
+    ]),
+  )
+  expect(budget.bytes).toBe(1)
 })
 
 it("gives a pull request no path when its compare takes too long", async () => {
   expect(await read({ diffTimeoutMs: 1 })).toEqual(
     new Map([
-      [1, []],
-      [2, []],
+      [1, { paths: [], complete: false }],
+      [2, { paths: [], complete: false }],
     ]),
   )
 })
@@ -90,10 +110,11 @@ it("reads the commit, and not a branch that has the name of its short hash", asy
   const files = await readChangedFiles({
     accessToken: "token-1",
     repository: "acme/web",
+    budget: { bytes: 1024 },
     changes: [{ ...change, head }],
   })
   git(["branch", "-D", head])
-  expect(files.get(1)).toEqual(["src/cart.ts"])
+  expect(files.get(1)?.paths).toEqual(["src/cart.ts"])
 })
 
 it("fails when the fetch breaks for another reason, so that a later sync reads the paths", async () => {

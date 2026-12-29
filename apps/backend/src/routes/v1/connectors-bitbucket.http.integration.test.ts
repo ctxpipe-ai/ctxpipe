@@ -25,6 +25,7 @@ import {
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { bitbucketApi } from "../../test/bitbucket-api.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import {
   contextStorage,
   withTestRequestLogger,
@@ -40,7 +41,7 @@ vi.hoisted(() => {
 const GOOD_TOKEN = "good-fixture-token"
 const { fake, handlers } = bitbucketApi()
 fake.tokens.set(GOOD_TOKEN, ["acme/web", "acme/api"])
-useMswServer(...handlers)
+useMswServer(...handlers, ...githubCoverage().handlers)
 
 describe("Bitbucket connector routes (Postgres + msw)", () => {
   let seed: SeededOrg
@@ -130,7 +131,11 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
       webhookConfigured: false,
     })
     const list = await requestAs(seed, "")
-    expect(await list.text()).not.toContain(GOOD_TOKEN)
+    const listed = await list.text()
+    expect(listed).not.toContain(GOOD_TOKEN)
+    // Each member reads this list, so it does not name the repository.
+    expect(listed).toContain('"displayName":"acme"')
+    expect(listed).not.toContain("acme/web")
   })
 
   it("gives the reason for a refused token or name, repeats no value, and saves nothing", async () => {
@@ -265,6 +270,8 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
     const connectionId = await connect()
     const failed = generateObjectId("repo")
     const workspaceId = generateObjectId("ws")
+    const githubConnectionId = generateObjectId("con")
+    const workspaceUrl = "https://github.com/acme/bb-resume"
     await withOrgDbContext(seed.orgId, async (db) => {
       await db.insert(repositories).values({
         id: failed,
@@ -273,12 +280,30 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
         gitUrl: "https://bitbucket.org/acme/web",
         indexingStatus: "failed",
       })
+      await db.insert(connections).values({
+        id: githubConnectionId,
+        orgId: seed.orgId,
+        type: "github",
+        config: {
+          installationId: 1,
+          ingestAllRepositories: false,
+          includeFutureRepos: false,
+        },
+      })
+      await db.insert(repositories).values({
+        id: generateObjectId("repo"),
+        orgId: seed.orgId,
+        name: "bb-resume",
+        gitUrl: workspaceUrl,
+        githubConnectionId,
+      })
       await db.insert(workspaces).values({
         id: workspaceId,
         orgId: seed.orgId,
         slug: "bb-resume",
         displayName: "bb-resume",
-        workspaceRepositoryUrl: "https://github.com/acme/bb-resume",
+        workspaceRepositoryUrl: workspaceUrl,
+        activeProjectionUrl: workspaceUrl,
         desiredDefaultBranch: "main",
         desiredSha: "a".repeat(40),
       })

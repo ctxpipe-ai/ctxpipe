@@ -24,6 +24,11 @@ import {
 } from "./projection-plan.js"
 import { sourceRepositoryUrls } from "./providers/git.js"
 import type { SourceProvider } from "./sources-file.js"
+import {
+  COVERAGE_UNKNOWN,
+  WORKSPACE_NOT_COVERED,
+  workspaceRepositoryCoverage,
+} from "./workspace-approval.js"
 
 /**
  * Project the sources of one Workspace revision into `workspace_sources`:
@@ -62,6 +67,9 @@ export async function projectWorkspaceSources(input: {
     string,
     Awaited<ReturnType<typeof checkGithubSourceAccess>>["readable"]
   >()
+  let coverage:
+    | Awaited<ReturnType<typeof workspaceRepositoryCoverage>>
+    | undefined
   const checkAccess: SourceAccessCheck = async (entry) => {
     if (!entry.connectionId) return null
     const source = {
@@ -75,10 +83,16 @@ export async function projectWorkspaceSources(input: {
       readable.set(entry.key, access.readable)
       return access.issue
     }
-    return (
-      adapters[entry.provider]?.checkAccess?.({ ...source, env: input.env }) ??
-      null
-    )
+    const adapter = adapters[entry.provider]
+    if (adapter?.needsCoveredWorkspace) {
+      coverage ??= await workspaceRepositoryCoverage({
+        orgId: input.orgId,
+        url: workspace?.url ?? "",
+      })
+      if (coverage === "unknown") throw new Error(COVERAGE_UNKNOWN)
+      if (coverage === "foreign") return WORKSPACE_NOT_COVERED
+    }
+    return adapter?.checkAccess?.({ ...source, env: input.env }) ?? null
   }
   const [workspace] = await withOrgDbContext(input.orgId, (db) =>
     db

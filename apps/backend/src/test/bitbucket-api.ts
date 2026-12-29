@@ -50,6 +50,8 @@ export function bitbucketApi() {
     /** Each token that Bitbucket got, on the API or on git. */
     received: [] as string[],
     gitChecks: 0,
+    /** The changed paths of a compare, by `<source>..<target>`. */
+    diffstats: new Map<string, string[]>(),
   }
 
   const answer = (
@@ -190,6 +192,21 @@ export function bitbucketApi() {
         },
       )
     }),
+    http.get(
+      `${API}/:workspace/:name/diffstat/:spec`,
+      ({ request, params }) => {
+        const name = `${params.workspace}/${params.name}`
+        const spec = String(params.spec)
+        const paths = fake.diffstats.get(spec)
+        if (!paths) {
+          fake.requests.push(`diffstat ${name} ${spec}`)
+          return HttpResponse.json({ type: "error" }, { status: 404 })
+        }
+        return answer(request, name, `diffstat ${name} ${spec}`, () => ({
+          values: paths.map((path) => ({ old: null, new: { path } })),
+        }))
+      },
+    ),
     http.get(
       `${API}/:workspace/:name/pullrequests/:id/comments`,
       ({ request, params }) => {

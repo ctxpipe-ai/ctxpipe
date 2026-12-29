@@ -643,7 +643,11 @@ describe("hydrateKnowledgeTree pull request changes", () => {
         updatedAt: MERGED_AT,
         closedAt: MERGED_AT,
       },
-      { comments: [], moreComments: false, files: ["apps/api/src/main.ts"] },
+      {
+        comments: [],
+        moreComments: false,
+        files: { paths: ["apps/api/src/main.ts"], complete: true },
+      },
     )
     const { units } = hydrateKnowledgeTree({
       workspaceId: "ws_1",
