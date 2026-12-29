@@ -87,9 +87,13 @@ export function bitbucketPullRequestFile(
     ...(merged ? { files: read.files.map(withoutEmails) } : {}),
   }
   const reason = clean(item.reason)
+  const branch = (name: string | null) =>
+    `\`${line(name ?? "").replaceAll("`", "") || "unknown"}\``
   const sections = [
     `---\n${stringify(metadata).trimEnd()}\n---`,
     `# ${title}`,
+    // The graph finds an issue key of the branch only in the body.
+    `From ${branch(item.sourceBranch)} to ${branch(item.targetBranch)}.`,
     clean(item.description) || "_No description._",
     ...(!merged && reason ? ["## Reason for the decline", reason] : []),
   ]

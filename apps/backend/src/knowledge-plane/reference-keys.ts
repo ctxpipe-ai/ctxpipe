@@ -400,7 +400,7 @@ function* bitbucketReferencesOf(
   repository: string | null,
 ): Generator<TextReference> {
   if (!repository) return
-  for (const match of prose.matchAll(/pull request #([1-9]\d*)(?!\w)/gi))
+  for (const match of prose.matchAll(/\bpull request #([1-9]\d*)(?!\w)/gi))
     yield {
       index: match.index,
       text: match[0],

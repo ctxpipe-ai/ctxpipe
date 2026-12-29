@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { parseSourceEntry } from "../sources-file.js"
+import { BITBUCKET_SOURCE_MAX_REPOSITORIES } from "./bitbucket.js"
 import { BUILDKITE_SOURCE_MAX_PIPELINES } from "./buildkite.js"
 import {
   CONFLUENCE_SOURCE_MAX_PAGES_PER_SPACE,
@@ -45,6 +46,12 @@ const lists = [
     max: BUILDKITE_SOURCE_MAX_PIPELINES,
     scope: (n: number) => ({ pipelines: ids(n, (i) => `pipeline-${i}`) }),
     message: `pipelines: Select at most ${BUILDKITE_SOURCE_MAX_PIPELINES} Buildkite pipelines`,
+  },
+  {
+    provider: "bitbucket",
+    max: BITBUCKET_SOURCE_MAX_REPOSITORIES,
+    scope: (n: number) => ({ repositories: ids(n, (i) => `acme/web-${i}`) }),
+    message: `repositories: Select at most ${BITBUCKET_SOURCE_MAX_REPOSITORIES} Bitbucket repositories`,
   },
   {
     provider: "gitlab",

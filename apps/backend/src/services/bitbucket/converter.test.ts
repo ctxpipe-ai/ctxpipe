@@ -70,6 +70,8 @@ files:
 
 # WEB-7: fix the total
 
+From \`bugfix/WEB-7-total\` to \`main\`.
+
 Follows pull request #11. Ask [mention].
 
 Co-authored-by: Sam Rivera <[email address]>

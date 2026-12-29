@@ -224,6 +224,8 @@ class Walk {
   /** The last change of the oldest pull request that Bitbucket listed. */
   oldest: string | null = null
   listed = 0
+  /** The listed ones that the mirror leaves out. */
+  private dropped = 0
   total: number | null = null
   done = false
   missing = false
@@ -281,10 +283,10 @@ class Walk {
       }
       this.listed += PAGE
       this.oldest = page.listed.at(-1)?.updatedAt ?? this.oldest
-      this.total = Math.min(
-        BITBUCKET_IMPORT_MAX,
-        page.size ?? BITBUCKET_IMPORT_MAX,
-      )
+      this.dropped += page.listed.length - page.items.length
+      this.total =
+        Math.min(BITBUCKET_IMPORT_MAX, page.size ?? BITBUCKET_IMPORT_MAX) -
+        this.dropped
       this.queue = page.items.filter((item) => this.isDue(item))
       this.done =
         !page.next ||

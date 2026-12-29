@@ -22,7 +22,7 @@ import { bitbucketSourceAdapter } from "../../services/bitbucket/workspace-sourc
 import { retryFailedHostRepositories } from "../../services/git/host-repositories.js"
 
 const ConnectionIdQuerySchema = z.object({ connectionId: z.string().min(1) })
-/** The path of a Bitbucket URL, or the value as it is. */
+/** The path of a Bitbucket URL, or the value, in lowercase. */
 const bitbucketPath = (value: string) =>
   value
     .replace(/^https:\/\/([^@/]*@)?bitbucket\.org\//i, "")
@@ -30,6 +30,7 @@ const bitbucketPath = (value: string) =>
     .replace(/\/(src|pull-requests|branches|commits)(\/.*)?$/i, "")
     .replace(/\/+$/, "")
     .replace(/\.git$/i, "")
+    .toLowerCase()
 
 const errorResponse = (description: string) => ({
   content: {
