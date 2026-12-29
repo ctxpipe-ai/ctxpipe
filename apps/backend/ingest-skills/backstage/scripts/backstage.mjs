@@ -693,8 +693,9 @@ const deletable = new Set(
 // The cursor: first the place of a list in the cleanup, and then
 // `OLD_FILES` + the plans that are done. The host counts the inputs again on
 // each page, and the count must not change when a page makes or deletes a
-// file. So the first part is fixed: more than the files of a Workspace.
-const OLD_FILES = 1_000_000
+// file. So the first part is fixed. It is no limit on the files: the list of
+// the files has at most 256 MiB (`listBasePaths`), so no place gets near it.
+const OLD_FILES = 2 ** 40
 if (process.argv.includes("--count")) {
   process.stdout.write(
     `${JSON.stringify({ count: OLD_FILES + planned.size })}\n`,
