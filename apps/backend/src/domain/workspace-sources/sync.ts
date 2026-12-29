@@ -28,7 +28,7 @@ import { stampSources } from "./stamp-sources.js"
 import {
   WORKSPACE_NOT_COVERED,
   workspaceCoverage,
-} from "./workspace-approval.js"
+} from "./workspace-coverage.js"
 
 /**
  * One commit for one Workspace in one sync cycle. Files under
@@ -83,20 +83,14 @@ export type ExistingBlob = {
   restamped?: string
 }
 
-/** One sync holds this many bytes of changed files, and then stops. */
-export const SOURCE_SYNC_MAX_BYTES = 64 * 1024 * 1024
-
 /**
  * The managed paths of one source row and its source path, which the sync
  * stamps into each Markdown file there. Null for a row whose key is not a
- * source path (the YAML dual read): its files get no stamp. The owners of one
- * sync share `stamps`, the bytes of its new stamps. At the byte limit, the
- * other files keep their old stamp until a later sync.
+ * source path (the YAML dual read): its files get no stamp.
  */
 export type StampOwner = {
   prefixes: readonly string[]
   sourcePath: string | null
-  stamps?: { held: number; stopped?: boolean }
 }
 
 /** The source path that the sync stamps into the file at `path`, or null. */
@@ -176,11 +170,9 @@ function assertFetchedPaths(
   }
 }
 
-export type ConnectionSourcesSync = {
+type ConnectionSourcesSync = {
   fetchedScopes: number
   workspaces: string[]
-  /** See `continueLater` of {@link SourceFetchResult}. */
-  continueLater?: boolean
   /** GitHub did not confirm its access for a Workspace, so the sync left it out. */
   unconfirmed?: boolean
 }
@@ -239,7 +231,6 @@ export async function syncConnectionSources(input: {
       owners: StampOwner[]
     }
   >()
-  const stamps: NonNullable<StampOwner["stamps"]> = { held: 0 }
   for (const row of rows) {
     const prefixes = adapter.managedPaths(row.scope)
     assertManagedPaths(adapter, prefixes)
@@ -252,7 +243,6 @@ export async function syncConnectionSources(input: {
     entry.owners.push({
       prefixes,
       sourcePath: checkSourcePath(row.sourceKey).ok ? row.sourceKey : null,
-      stamps,
     })
     for (const prefix of prefixes) entry.prefixes.add(prefix)
     entry.scopeKeys.add(JSON.stringify(row.scope))
@@ -274,7 +264,6 @@ export async function syncConnectionSources(input: {
     event: input.event,
     countFailures: !input.manual,
     existing: existing?.files,
-    heldBytes: stamps.held,
   }
   const fetched = await adapter.fetch(fetchInput)
   const result: SourceFetchResult = Array.isArray(fetched)
@@ -383,19 +372,14 @@ export async function syncConnectionSources(input: {
     })
     written.push(workspaceId)
   }
-  return {
-    fetchedScopes: scopes.length,
-    workspaces: written,
-    ...(result.continueLater || stamps.stopped ? { continueLater: true } : {}),
-    ...left,
-  }
+  return { fetchedScopes: scopes.length, workspaces: written, ...left }
 }
 
 /**
  * The rows of the covered Workspaces. It asks GitHub one time for each
  * repository. After a relink, the rows come from the earlier repository until
- * the next hydrate, which starts a sync of its own. They do not count, also
- * when that hydrate is active and did not project its sources yet (no revision).
+ * the next hydrate, and they do not count, also when that hydrate is active and
+ * did not project its sources yet (no revision).
  */
 async function coveredRows(
   input: { orgId: string; env: Env },

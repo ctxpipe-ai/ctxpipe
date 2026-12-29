@@ -1475,7 +1475,12 @@ export async function commitHydrateProjection(input: {
         await tx
           .update(workspaceSources)
           .set({ revision: "" })
-          .where(eq(workspaceSources.workspaceId, input.revision.workspaceId))
+          .where(
+            and(
+              eq(workspaceSources.orgId, input.orgId),
+              eq(workspaceSources.workspaceId, input.revision.workspaceId),
+            ),
+          )
 
       const now = new Date()
       const row = (unit: HydrateUnit) => ({

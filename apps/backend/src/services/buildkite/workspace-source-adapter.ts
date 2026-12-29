@@ -3,12 +3,12 @@ import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { BuildkiteSourceScope } from "../../domain/workspace-sources/providers/buildkite.js"
 import {
   SOURCE_ITEM_MAX_TRIES,
-  sourceItemsStatus,
   syncSourceItems,
 } from "../../domain/workspace-sources/sync-items.js"
 import {
   type BuildkiteConnection,
   getBuildkiteConnection,
+  getBuildkiteConnectionStatus,
   markBuildkiteConnectionRevoked,
 } from "../../models/buildkite-connector.js"
 import {
@@ -60,15 +60,7 @@ function markRevoked(connection: BuildkiteConnection) {
 export const buildkiteSourceAdapter: SourceAdapter<BuildkiteSourceScope> = {
   provider: "buildkite",
   managedPaths: (scope) => scope.pipelines.map(buildkitePipelineRoot),
-  async fetch({
-    orgId,
-    connectionId,
-    scopes,
-    env,
-    existing,
-    heldBytes,
-    countFailures,
-  }) {
+  async fetch({ orgId, connectionId, scopes, env, existing, countFailures }) {
     const slugs = [...new Set(scopes.flatMap((scope) => scope.pipelines))]
     const roots = slugs.map(buildkitePipelineRoot)
     const connection = await loadConnection(orgId, connectionId, env)
@@ -87,7 +79,6 @@ export const buildkiteSourceAdapter: SourceAdapter<BuildkiteSourceScope> = {
       sourceSync: connection.sourceSync,
       countFailures,
       existing,
-      heldBytes,
       read: async ({ slug }) => {
         const request = {
           apiToken: connection.apiToken,
@@ -136,12 +127,10 @@ export const buildkiteSourceAdapter: SourceAdapter<BuildkiteSourceScope> = {
     }
     return problems.length ? problems.join("; ") : null
   },
-  syncStatus: ({ orgId, connectionId, scope }) =>
-    sourceItemsStatus({
-      provider: "buildkite",
-      orgId,
-      connectionId,
-      roots: buildkiteSourceAdapter.managedPaths(scope),
-      reconnectDetail: RECONNECT_DETAIL,
-    }),
+  async syncStatus({ orgId, connectionId }) {
+    return (await getBuildkiteConnectionStatus(orgId, connectionId)) ===
+      "revoked"
+      ? { status: "out_of_access" as const, detail: RECONNECT_DETAIL }
+      : null
+  },
 }

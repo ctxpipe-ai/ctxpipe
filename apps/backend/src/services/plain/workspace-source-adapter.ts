@@ -5,11 +5,11 @@ import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { PlainSourceScope } from "../../domain/workspace-sources/providers/plain.js"
 import {
   type SourceItem,
-  sourceItemsStatus,
   syncSourceItems,
 } from "../../domain/workspace-sources/sync-items.js"
 import {
   getPlainConnection,
+  getPlainConnectionStatus,
   markPlainConnectionRevoked,
   type PlainConnection,
 } from "../../models/plain-connector.js"
@@ -115,7 +115,6 @@ export const plainSourceAdapter: SourceAdapter<PlainSourceScope> = {
     env,
     event,
     existing,
-    heldBytes,
     countFailures,
   }) {
     const all = items(scopes)
@@ -135,7 +134,6 @@ export const plainSourceAdapter: SourceAdapter<PlainSourceScope> = {
       sourceSync: connection.sourceSync,
       countFailures,
       existing,
-      heldBytes,
       read: async (item) => {
         const files = await readItem(connection.apiKey, item)
         return files === "not_found"
@@ -200,12 +198,9 @@ export const plainSourceAdapter: SourceAdapter<PlainSourceScope> = {
   matchesEvent: ({ event, scope }) =>
     !plainThreadEventSchema.safeParse(event).success ||
     Boolean(scope.labels?.length),
-  syncStatus: ({ orgId, connectionId, scope }) =>
-    sourceItemsStatus({
-      provider: "plain",
-      orgId,
-      connectionId,
-      roots: plainSourceAdapter.managedPaths(scope),
-      reconnectDetail: RECONNECT_DETAIL,
-    }),
+  async syncStatus({ orgId, connectionId }) {
+    return (await getPlainConnectionStatus(orgId, connectionId)) === "revoked"
+      ? { status: "out_of_access" as const, detail: RECONNECT_DETAIL }
+      : null
+  },
 }

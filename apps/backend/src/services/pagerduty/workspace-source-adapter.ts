@@ -1,17 +1,23 @@
+import { and, eq } from "drizzle-orm"
 import { z } from "zod"
 
 import type { Env } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
+import {
+  CONNECTION_TYPE_PAGERDUTY,
+  connections,
+} from "../../db/schema/connections.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { PagerdutySourceScope } from "../../domain/workspace-sources/providers/pagerduty.js"
 import {
   SOURCE_ITEM_MAX_TRIES,
-  sourceItemsStatus,
   staleSourcePaths,
   syncSourceItems,
 } from "../../domain/workspace-sources/sync-items.js"
-import { type SourceSyncState } from "../../lib/connection-config.js"
-import { getConnectionSyncStatus } from "../../models/connection-source-sync.js"
+import {
+  parsePagerdutyConnectionStored,
+  type SourceSyncState,
+} from "../../lib/connection-config.js"
 import {
   getPagerdutyConnectionByConnectionId,
   type PagerdutyConnection,
@@ -78,10 +84,37 @@ async function loadConnectionState(
   return {
     ready: true,
     connection,
-    sourceSync: (
-      await getConnectionSyncStatus({ type: "pagerduty", orgId, connectionId })
-    ).sourceSync ?? { failures: {} },
+    sourceSync: await loadSourceSync(orgId, connectionId),
   }
+}
+
+async function loadStoredConfig(orgId: string, connectionId: string) {
+  const [row] = await withOrgDbContext(orgId, (db) =>
+    db
+      .select({ config: connections.config })
+      .from(connections)
+      .where(
+        and(
+          eq(connections.id, connectionId),
+          eq(connections.type, CONNECTION_TYPE_PAGERDUTY),
+        ),
+      )
+      .limit(1),
+  )
+  return row
+    ? parsePagerdutyConnectionStored(row.config as Record<string, unknown>)
+    : null
+}
+
+async function loadSourceSync(
+  orgId: string,
+  connectionId: string,
+): Promise<SourceSyncState> {
+  return (
+    (await loadStoredConfig(orgId, connectionId))?.sourceSync ?? {
+      failures: {},
+    }
+  )
 }
 
 /** Mark the connection revoked, so the card asks for a reconnect. */
@@ -136,7 +169,6 @@ export const pagerdutySourceAdapter: SourceAdapter<PagerdutySourceScope> = {
     env,
     event,
     existing,
-    heldBytes,
     countFailures,
   }) {
     const serviceIds = [...new Set(scopes.flatMap((scope) => scope.services))]
@@ -216,7 +248,6 @@ export const pagerdutySourceAdapter: SourceAdapter<PagerdutySourceScope> = {
       sourceSync: state.sourceSync,
       countFailures,
       existing,
-      heldBytes,
       read: async ({ serviceId }) => {
         const request = { accessToken, region: connection.region }
         const service = await getPagerdutyService({ ...request, serviceId })
@@ -282,14 +313,12 @@ export const pagerdutySourceAdapter: SourceAdapter<PagerdutySourceScope> = {
     }
     return problems.length ? problems.join("; ") : null
   },
-  syncStatus: ({ orgId, connectionId, scope }) =>
-    sourceItemsStatus({
-      provider: "pagerduty",
-      orgId,
-      connectionId,
-      roots: pagerdutySourceAdapter.managedPaths(scope),
-      reconnectDetail: RECONNECT_DETAIL,
-    }),
+  async syncStatus({ orgId, connectionId }) {
+    const stored = await loadStoredConfig(orgId, connectionId)
+    return stored?.status === "revoked"
+      ? { status: "out_of_access" as const, detail: RECONNECT_DETAIL }
+      : null
+  },
   /**
    * Each source takes an incident event: the incident can have moved from a
    * service of one source to a service of another. The fetch reads the

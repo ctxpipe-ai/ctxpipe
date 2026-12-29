@@ -289,8 +289,6 @@ type SourceSyncFailures = z.infer<typeof sourceSyncFailuresSchema>
  */
 export const sourceSyncStateSchema = z.object({
   failures: sourceSyncFailuresSchema,
-  /** The roots of the items that the last sync did not read at its limit. */
-  waiting: z.array(z.string()).optional(),
 })
 export type SourceSyncState = z.infer<typeof sourceSyncStateSchema>
 

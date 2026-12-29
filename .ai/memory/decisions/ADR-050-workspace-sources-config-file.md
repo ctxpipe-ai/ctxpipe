@@ -295,21 +295,18 @@ A GitHub source file names its repository as `owner/name`. When a person renames
 - A person who changes `repository` by hand gets the old behavior (an unlink of the old repository and a link of the new one), unless ctxpipe applied a rename between the two names.
 - After a transfer to another account, the pull request and issue mirror goes on: the webhooks of the new owner's installation read them. The code link needs the connection of the new owner, so the row is `out_of_access` until a person changes `connection`. A transfer to an account where the org has no installation sends no webhook to ctxpipe, and nothing changes.
 
-## Revision 2026-12-30: a covered Workspace, and a byte limit for one sync (CTX-2441)
+## Revision 2026-12-30: a covered Workspace (CTX-2441)
 
 ### Context
 
-Each connector on Workspace sources needs the same two rules. The shared sync holds them, so that no adapter has a copy.
+Each connector on Workspace sources needs the same check of the Workspace repository. The shared projection and the shared sync hold it, so that no adapter has a copy.
 
 ### Decision
 
-1. **Each source uses its connection only for a Workspace that the GitHub App of the organization covers.** GitHub must confirm that the connection of the Workspace reads its repository. The projection asks before it checks the scopes, for the repository that the source files came from. Each sync asks before it reads the provider, one time for each repository. After a relink, a sync skips the rows of the earlier repository until the next hydrate projects its sources. The writer compares the sources at the revision of the rows with the sources at the head, as before, so the sync needs no compare of revisions.
+1. **Each source uses its connection only for a Workspace that the GitHub App of the organization covers.** GitHub must confirm that the connection of the Workspace reads its repository. The projection asks before it checks the scopes, for the repository that the source files came from. Each sync asks before it reads the provider, one time for each repository. After a relink, a sync skips the rows of the earlier repository until the next hydrate projects its sources. The writer compares the sources at the revision of the rows with the sources at the head, as before.
 2. **GitHub and plain git sources are not in this rule.** They write no connector files, and a Workspace that ctxpipe can only read uses them for search and chat.
-3. **No answer from GitHub stops nothing for good.** The projection then keeps the last answer for a source that did not change. It marks another source as not checked, and the legacy sync of that connection goes on until a projection checks the source. A sync leaves the Workspace out, and one more sync runs in 5 minutes, then one in an hour. After that, the daily sync reads it. A Slack capture fails its step, which tries again, because no later sync reads a thread.
-4. **One sync of `syncSourceItems` holds at most 64 MiB of changed files.** It drops the unchanged files after each item, and it stops after the item that reaches the limit. The other items keep their files, and `sourceSync.waiting` on the connection names them. The source shows that it is not complete. One more sync runs in an hour and starts with the items that wait, so that one large item does not hold the others back. The files that get only a new `sources` stamp count too, for each connector: at the limit the other files keep their old stamp, and a later sync goes on with them.
+3. **No answer from GitHub adds no state and no schedule.** The hydrate ends, and the source has the status that it has before its first sync. A sync leaves the Workspace out, and the next normal sync reads it. A Slack capture fails its step, which tries again, because no later sync reads a thread.
 
 ### Consequences
 
 - Each sync makes two more requests to GitHub for each Workspace. The requests to the provider do not change.
-- One item is always complete in memory, so a sync can go over the limit by the size of one item.
-- Linear, Notion, Slack and Confluence do not use `syncSourceItems`, so of decision 4 only the limit for new stamps applies to them.

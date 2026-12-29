@@ -4,7 +4,6 @@ import {
   clearMissedChanges,
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
-  sameSource,
 } from "../../models/workspace-sources.js"
 import { listGithubRepositoryRenames } from "../../models/workspace-write-jobs.js"
 import { SOURCE_ADAPTERS, type SourceAdapter } from "./adapter.js"
@@ -22,10 +21,9 @@ import {
 import { sourceRepositoryUrls } from "./providers/git.js"
 import type { SourceProvider } from "./sources-file.js"
 import {
-  SOURCE_NOT_CHECKED,
   WORKSPACE_NOT_COVERED,
   workspaceCoverage,
-} from "./workspace-approval.js"
+} from "./workspace-coverage.js"
 
 /**
  * Project the sources of one Workspace revision into `workspace_sources`:
@@ -90,15 +88,7 @@ export async function projectWorkspaceSources(input: {
     const answer = await coverage
     if (answer === "foreign") return WORKSPACE_NOT_COVERED
     // Each sync asks GitHub again before it reads, so no answer blocks nothing.
-    // A source that is `ok` and did not change keeps its last answer.
-    if (answer === "unknown") {
-      const last = previous.find((row) => row.sourceKey === entry.key)
-      const detail =
-        last?.status === "ok" && sameSource(last, entry)
-          ? last.statusDetail
-          : SOURCE_NOT_CHECKED
-      return detail ? { okDetail: detail } : null
-    }
+    if (answer === "unknown") return null
     return adapter.checkAccess?.({ ...source, env: input.env }) ?? null
   }
   const renames = await listGithubRepositoryRenames(input)

@@ -27,8 +27,7 @@ import { syncConnectionSources, type WorkspaceSliceWrite } from "./sync.js"
  * CTX-1595: the webhooks of one Linear connection wait together for one
  * coalesced sources sync. Real Postgres and OpenWorkflow; msw is Linear.
  */
-const github = githubCoverage()
-const server = useMswServer(...github.handlers)
+const server = useMswServer(...githubCoverage().handlers)
 const calls: LinearGraphqlCall[] = []
 const env = () => parseEnv(process.env)
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
@@ -230,51 +229,6 @@ describe("coalesced sources syncs of Linear webhooks (Postgres, msw)", () => {
     // The other connection keeps its own event.
     const other = await runCoalescedSync(second, "run-of-another-connection")
     expect(other.events).toBe(1)
-  })
-
-  it("syncs again in 5 minutes, then in an hour, when GitHub does not confirm a Workspace, and then stops", async () => {
-    const { workspaceSourcesSync } = await workflow()
-    const { enqueueConnectionSourcesSync } = await import("./enqueue.js")
-    const connectionId = await linearConnection()
-    await addSource(connectionId)
-    const runner = new OpenWorkflow({ backend })
-    runner.implementWorkflow(workspaceSourcesSync.spec, workspaceSourcesSync.fn)
-    const worker = runner.newWorker({ concurrency: 1 })
-    github.down = true
-    const waits: number[] = []
-    try {
-      await worker.start()
-      await enqueueConnectionSourcesSync({
-        orgId: seed.orgId,
-        connectionId,
-        provider: "linear",
-      })
-      for (const count of [2, 3]) {
-        await waitFor(
-          async () => (await syncRuns(connectionId)).length === count,
-          "No sync waits",
-        )
-        const next = (await syncRuns(connectionId)).at(-1)
-        waits.push(Date.parse(String(next?.availableAt)) - Date.now())
-        await getSystemDb().execute(sql`
-          update openworkflow.workflow_runs set available_at = now()
-          where id = ${next?.id}
-        `)
-      }
-      await waitFor(
-        async () =>
-          (await syncRuns(connectionId)).every(
-            (run) => run.status === "completed",
-          ),
-        "The last sync did not end",
-      )
-    } finally {
-      github.down = false
-      await worker.stop()
-    }
-    expect(waits.map((wait) => Math.round(wait / 60_000))).toEqual([5, 60])
-    expect(await syncRuns(connectionId)).toHaveLength(3)
-    expect(calls).toEqual([])
   })
 
   it("syncs an event that comes while a sync runs in one next sync", async () => {

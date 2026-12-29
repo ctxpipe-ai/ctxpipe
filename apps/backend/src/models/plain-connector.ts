@@ -71,6 +71,23 @@ export async function getPlainConnection(
   return row ? toConnection(row, env) : undefined
 }
 
+/** The status of a connection, without a decrypt of its secrets. */
+export async function getPlainConnectionStatus(
+  orgId: string,
+  connectionId: string,
+): Promise<PlainConnectionConfigStored["status"] | undefined> {
+  const [row] = await withOrgDbContext(orgId, (db) =>
+    db
+      .select({ config: connections.config })
+      .from(connections)
+      .where(plainRowWhere(orgId, connectionId))
+      .limit(1),
+  )
+  return row
+    ? plainConnectionConfigStoredSchema.parse(row.config).status
+    : undefined
+}
+
 /**
  * Create a connection with a checked API key, or replace the key of
  * `connectionId` (a reconnect). A reconnect keeps the workspace, so the

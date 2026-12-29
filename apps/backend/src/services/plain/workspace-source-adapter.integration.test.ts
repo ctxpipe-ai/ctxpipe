@@ -21,6 +21,7 @@ import {
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
 import {
   getPlainConnection,
+  getPlainConnectionStatus,
   markPlainConnectionRevoked,
 } from "../../models/plain-connector.js"
 import {
@@ -373,6 +374,9 @@ describe("Plain source adapter (Postgres + msw)", () => {
     const writes = await sync(connection)
 
     expect(writes.has(docs)).toBe(false)
+    expect(await getPlainConnectionStatus(seed.orgId, connection)).toBe(
+      "revoked",
+    )
     expect(
       await plainSourceAdapter.syncStatus?.({
         orgId: seed.orgId,

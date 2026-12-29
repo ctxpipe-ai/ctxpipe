@@ -3,12 +3,7 @@ import { spawn } from "node:child_process"
 import { log } from "../../observability/logger.js"
 import { listTreeBlobs } from "../../services/git/pack.js"
 import { gitBlobSha, readSourcesStamp, stampSources } from "./stamp-sources.js"
-import {
-  type ExistingBlob,
-  SOURCE_SYNC_MAX_BYTES,
-  type StampOwner,
-  stampOwnerOf,
-} from "./sync.js"
+import { type ExistingBlob, type StampOwner, stampOwnerOf } from "./sync.js"
 
 /**
  * The blobs under the managed paths of `owners` in a tree, as the adapters
@@ -47,15 +42,7 @@ export async function listExistingBlobs(
       skipped++
       continue
     }
-    const file = readStamp(blob, body, stampOwnerOf(owners, blob.path))
-    const stamps = owners[0]?.stamps
-    if (stamps && file.restamped !== undefined) {
-      if (stamps.held >= SOURCE_SYNC_MAX_BYTES) {
-        stamps.stopped = true
-        delete file.restamped
-      } else stamps.held += Buffer.byteLength(file.restamped)
-    }
-    read.set(blob.path, file)
+    read.set(blob.path, readStamp(blob, body, stampOwnerOf(owners, blob.path)))
   }
   if (skipped)
     log.warn({

@@ -10,7 +10,6 @@ import { lastGoodTarget } from "../../models/workspace-source-state.js"
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
-import { isLegacyBindingHandedOver } from "./legacy-handover.js"
 import { projectWorkspaceSources } from "./project.js"
 
 const github = githubCoverage()
@@ -365,26 +364,10 @@ sources:
     expect(checks).toBe(2)
     expect(github.asked).toHaveLength(1)
 
-    // Without an answer, only a source that did not change keeps its answer.
-    const handedOver = () =>
-      isLegacyBindingHandedOver("confluence", {
-        orgId: seed.orgId,
-        connectionId: forge,
-        repositoryGitUrl: `https://github.com/acme/coverage-${seed.suffix}`,
-      })
-    const notChecked = {
-      status: "ok",
-      statusDetail: expect.stringContaining("did not check the access"),
-    }
+    // Without an answer, a source projects as before its first sync.
     github.down = true
-    expect(await project(seed.remote, ["eng", "ops"])).toEqual([ok, notChecked])
+    expect(await project(seed.remote, ["eng", "ops"])).toEqual([ok, ok])
     expect(checks).toBe(2)
-    expect(await handedOver()).toBe(true)
-    // An unchecked source does not end the legacy sync.
-    expect(await project(seed.remote, ["ops"])).toEqual([notChecked])
-    expect(await handedOver()).toBe(false)
     github.down = false
-    expect(await project(seed.remote, ["ops"])).toEqual([ok])
-    expect(await handedOver()).toBe(true)
   })
 })
