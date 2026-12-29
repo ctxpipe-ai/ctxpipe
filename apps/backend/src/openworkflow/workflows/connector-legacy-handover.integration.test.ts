@@ -14,6 +14,7 @@ import {
   encodeSlackBotTokenForDb,
 } from "../../lib/connection-config.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { confluenceSyncContent } from "./confluence-sync-content.js"
@@ -30,6 +31,7 @@ import { slackMentionAgent } from "./slack-mention-agent.js"
  */
 const slackCalls: string[] = []
 const server = setupServer(
+  ...githubCoverage().handlers,
   http.post("https://slack.com/api/:method", ({ params }) => {
     const method = String(params.method)
     slackCalls.push(method)
@@ -142,7 +144,7 @@ describe("legacy connector workflows after the handover (Postgres)", () => {
 
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: "error" })
-    seed = await seedSourcesOrg("legacy_handover")
+    seed = await seedSourcesOrg("legacy_handover", { covered: true })
     backend = await BackendPostgres.connect(process.env.DATABASE_URL ?? "", {
       runMigrations: false,
       // Content activation reads its own run in this namespace.

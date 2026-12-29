@@ -306,7 +306,8 @@ Each connector on Workspace sources needs the same check of the Workspace reposi
 1. **Each source uses its connection only for a Workspace that the GitHub App of the organization covers.** GitHub must confirm that the connection of the Workspace reads its repository. The projection asks before it checks the scopes, for the repository that the source files came from. Each sync asks before it reads the provider, one time for each repository. After a relink, a sync skips the rows of the earlier repository until the next hydrate projects its sources. The writer compares the sources at the revision of the rows with the sources at the head, as before.
 2. **GitHub and plain git sources are not in this rule.** They write no connector files, and a Workspace that ctxpipe can only read uses them for search and chat.
 3. **No answer from GitHub adds no state and no schedule.** The hydrate ends, and the source has the status that it has before its first sync. A sync leaves the Workspace out, and the next normal sync reads it. A Slack capture fails its step, which tries again, because no later sync reads a thread.
+4. **The legacy handover has two steps.** The legacy sync stops when GitHub confirms the Workspace of an `ok` source on its repository (`legacyBindingHandedOver`). The legacy connection is switched off for good only when a write of such a source is accepted, not at the projection. Thus the legacy sync goes on while the source cannot sync.
 
 ### Consequences
 
-- Each sync makes two more requests to GitHub for each Workspace. The requests to the provider do not change.
+- Each sync makes two more requests to GitHub for each Workspace. A legacy sync that has a source on its repository makes them too. The requests to the provider do not change.

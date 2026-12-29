@@ -1,14 +1,15 @@
 import { and, eq, inArray, sql } from "drizzle-orm"
 
+import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
 import { repositories } from "../../db/schema/repositories.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { workspaces } from "../../db/schema/workspaces.js"
-import { getLogger, log } from "../../observability/logger.js"
+import { log } from "../../observability/logger.js"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
-import type { SourceMigrationHook } from "./migration-plan.js"
 import type { SourceProvider } from "./sources-file.js"
+import { workspaceCoverage } from "./workspace-coverage.js"
 
 type LegacyHandoverInput = {
   orgId: string
@@ -20,7 +21,9 @@ type LegacyHandoverInput = {
 /**
  * True when a Workspace on this repository has a working source of the same
  * connection (ADR-050). Then only the Workspace sources sync writes the
- * provider content there, and the legacy binding must not write.
+ * provider content there, and the legacy binding must not write. That sync
+ * leaves out a Workspace that GitHub does not confirm, so the legacy binding
+ * goes on there.
  */
 export async function isLegacyBindingHandedOver(
   provider: SourceProvider,
@@ -29,7 +32,10 @@ export async function isLegacyBindingHandedOver(
   const target = normalizeWorkspaceRepositoryUrl(input.repositoryGitUrl)
   const rows = await withOrgDbContext(input.orgId, (db) =>
     db
-      .selectDistinct({ url: workspaces.workspaceRepositoryUrl })
+      .selectDistinct({
+        url: workspaces.workspaceRepositoryUrl,
+        connectionId: workspaces.githubConnectionId,
+      })
       .from(workspaceSources)
       .innerJoin(workspaces, eq(workspaces.id, workspaceSources.workspaceId))
       .where(
@@ -43,7 +49,15 @@ export async function isLegacyBindingHandedOver(
         ),
       ),
   )
-  return rows.some((row) => normalizeWorkspaceRepositoryUrl(row.url) === target)
+  const env = parseEnv(process.env)
+  for (const row of rows)
+    if (
+      normalizeWorkspaceRepositoryUrl(row.url) === target &&
+      (await workspaceCoverage({ orgId: input.orgId, env, ...row })) ===
+        "covers"
+    )
+      return true
+  return false
 }
 
 /**
@@ -101,61 +115,45 @@ export async function configBoundRepositoryUrl(input: {
 }
 
 /**
- * Turn off a migrated legacy binding when a source of its connection first
- * projects as `ok` in the Workspace whose repository is the old sync
+ * Turn off a migrated legacy binding when the first write of a source of its
+ * connection is accepted in the Workspace whose repository is the old sync
  * repository, that is after the migration PR merges (ADR-050). Until then
- * the legacy sync keeps writing, so no content is lost in the window. A
- * failure logs a warning; the next projection tries again.
+ * the legacy sync can write, so no content is lost in the window. A
+ * failure logs a warning; the next write tries again.
  */
-export async function handOverLegacyBindings(input: {
+export async function handOverLegacyBinding(input: {
   orgId: string
   workspaceId: string
-  rows: ReadonlyArray<{
-    provider: SourceProvider | string | null
-    connectionId: string | null
-    status: string
-  }>
-  hooks?: Partial<Record<SourceProvider, SourceMigrationHook>>
+  provider: SourceProvider
+  connectionId: string
 }): Promise<void> {
-  const pairs = new Map<string, { provider: string; connectionId: string }>()
-  for (const row of input.rows)
-    if (row.status === "ok" && row.provider && row.connectionId)
-      pairs.set(`${row.provider}:${row.connectionId}`, {
-        provider: row.provider,
-        connectionId: row.connectionId,
-      })
-  if (!pairs.size) return
-  const hooks =
-    input.hooks ?? (await import("./migration-plan.js")).SOURCE_MIGRATION_HOOKS
-  const [workspace] = await withOrgDbContext(input.orgId, (db) =>
-    db
-      .select({ url: workspaces.workspaceRepositoryUrl })
-      .from(workspaces)
-      .where(eq(workspaces.id, input.workspaceId))
-      .limit(1),
-  )
-  if (!workspace) return
-  const target = normalizeWorkspaceRepositoryUrl(workspace.url)
-  for (const { provider, connectionId } of pairs.values()) {
-    const hook = hooks[provider as SourceProvider]
-    if (!hook?.disableLegacy || !hook.legacyRepositoryUrl) continue
-    try {
-      const url = await hook.legacyRepositoryUrl({
-        orgId: input.orgId,
-        connectionId,
-      })
-      if (url && normalizeWorkspaceRepositoryUrl(url) === target)
-        await hook.disableLegacy({ orgId: input.orgId, connectionId })
-    } catch (error) {
-      getLogger().warn(
-        "The legacy handover failed; the next projection tries again",
-        {
-          step: "workspace_sources.legacy_handover",
-          provider,
-          connectionId,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      )
-    }
+  const { orgId, workspaceId, provider, connectionId } = input
+  const { SOURCE_MIGRATION_HOOKS } = await import("./migration-plan.js")
+  const hook = SOURCE_MIGRATION_HOOKS[provider]
+  if (!hook?.disableLegacy || !hook.legacyRepositoryUrl) return
+  try {
+    const [workspace] = await withOrgDbContext(orgId, (db) =>
+      db
+        .select({ url: workspaces.workspaceRepositoryUrl })
+        .from(workspaces)
+        .where(and(eq(workspaces.orgId, orgId), eq(workspaces.id, workspaceId)))
+        .limit(1),
+    )
+    const url = await hook.legacyRepositoryUrl({ orgId, connectionId })
+    if (
+      workspace &&
+      url &&
+      normalizeWorkspaceRepositoryUrl(url) ===
+        normalizeWorkspaceRepositoryUrl(workspace.url)
+    )
+      await hook.disableLegacy({ orgId, connectionId })
+  } catch (error) {
+    log.warn({
+      step: "workspace_sources.legacy_handover",
+      message: "The legacy handover failed; the next write tries again",
+      provider,
+      connectionId,
+      error: error instanceof Error ? error.message : String(error),
+    })
   }
 }

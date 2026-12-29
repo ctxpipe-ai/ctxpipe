@@ -11,7 +11,7 @@ import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
 import { repositories } from "../../db/schema/repositories.js"
-import { handOverLegacyBindings } from "../../domain/workspace-sources/legacy-handover.js"
+import { handOverLegacyBinding } from "../../domain/workspace-sources/legacy-handover.js"
 import { planSourceMigration } from "../../domain/workspace-sources/migration-plan.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import {
@@ -210,7 +210,7 @@ describe("Slack source migration hook (Postgres)", () => {
     })
   })
 
-  it("keeps the old binding on until a source of the connection projects in the bound Workspace", async () => {
+  it("keeps the old binding on until a source of the connection writes in the bound Workspace", async () => {
     // The migration PR is open, not merged: the old binding still captures.
     const repositoryId = `repo_ctx_${seed.suffix}_handover`
     const repositoryUrl = `https://github.com/example/handover-${seed.suffix}.git`
@@ -235,25 +235,16 @@ describe("Slack source migration hook (Postgres)", () => {
       )
       return (row?.config as { enabled?: boolean }).enabled
     }
-    const row = {
+    const source = {
+      orgId: seed.orgId,
       provider: "slack" as const,
       connectionId,
-      scope: { channels: ["C0ENG0001"] },
-      status: "ok" as const,
     }
     // A source in another Workspace does not hand the binding over.
-    await handOverLegacyBindings({
-      orgId: seed.orgId,
-      workspaceId: other,
-      rows: [row],
-    })
+    await handOverLegacyBinding({ ...source, workspaceId: other })
     expect(await enabled()).toBe(true)
-    // The first projection in the bound Workspace (after the merge) does.
-    await handOverLegacyBindings({
-      orgId: seed.orgId,
-      workspaceId: bound,
-      rows: [row],
-    })
+    // The first write in the bound Workspace (after the merge) does.
+    await handOverLegacyBinding({ ...source, workspaceId: bound })
     expect(await enabled()).toBe(false)
     await withOrgDbContext(seed.orgId, (db) =>
       db.delete(repositories).where(eq(repositories.id, repositoryId)),

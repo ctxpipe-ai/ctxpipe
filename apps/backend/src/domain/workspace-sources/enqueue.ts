@@ -28,7 +28,6 @@ import {
 } from "../../openworkflow/workflows/workspace-sources-sync.js"
 import { workspacePublishPipeline } from "../ingestion/ingestion-v2-config.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
-import { handOverLegacyBindings } from "./legacy-handover.js"
 import type { PlannedSourceRow } from "./projection-plan.js"
 import { sourceRepositoryUrls } from "./providers/git.js"
 import type { RepositoryRename } from "./repository-renames.js"
@@ -281,15 +280,6 @@ export async function enqueueSourceProjectionFollowUps(input: {
       revision: input.revision,
       removed,
     })
-  // A migrated legacy binding hands over to the sources after the merge.
-  await handOverLegacyBindings({
-    orgId: input.orgId,
-    workspaceId: input.workspaceId,
-    rows: [
-      ...input.projected.added,
-      ...input.projected.changed.map((change) => change.after),
-    ],
-  })
   const connections = new Map<string, SourceProvider>()
   for (const row of [
     ...input.projected.added,
