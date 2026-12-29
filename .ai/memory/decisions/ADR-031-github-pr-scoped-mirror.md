@@ -1,6 +1,44 @@
 # ADR-031: GitHub pull-request scoped mirror
 
-**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29, 2026-12-13, 2026-12-22) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29, 2026-12-13, 2026-12-22, 2026-12-29) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+
+## Revision (2026-12-29): the same rule for each connector, and a repair
+
+The revision of 2026-12-22 covers the GitHub pull request and issue mirrors
+only. The writes of the other connectors still went to the merge model, so
+they could get conflict markers. A file that got markers before 2026-12-22
+stayed damaged until its item changed on GitHub, and a merged pull request
+seldom changes. A person had to repair the file
+([CTX-1104](https://linear.app/ctxpipe/issue/CTX-1104)).
+
+- **Scope:** each write with a `mirror`: GitHub, Linear, Notion, Slack,
+  Confluence, PagerDuty, Buildkite and Plain, and the cleanup of removed
+  sources. No mirror write goes to the merge model. User writes, ingestion and
+  host jobs keep their path.
+- **Rule** (`domain/workspaces/mirror-order.ts`): rules 1, 3 and 6 of the
+  revision of 2026-12-22 apply to each connector. The time of a file is its
+  `documentTimes` update time (CTX-1710).
+- **No known order:** a GitHub pull request or issue write stops, as before.
+  A write of another connector does not stop: the incoming file replaces a
+  damaged file and a file with no time, a render with no time replaces the
+  file, and a delete deletes. Assets and the `table.csv` of a Notion database
+  have no time, and many writes change them, so a stop would lose the other
+  items of the write. The daily sync of a source writes each file that differs
+  from its source.
+- **A burst:** the merge child keeps its lease and its backoff (ADR-047), so
+  each write of a burst lands. A replay with no wait lost writes in the first
+  attempt (#567, reverted by #568).
+- **Repair:** after a hydrate reads a new commit, it starts one sync for each
+  pull request and issue file with the label `>>>>>>> ctxpipe write`. Rule 4
+  then replaces the damaged file. Only a repository that a source of the
+  Workspace names is read, because a path in the Workspace repository is text
+  that a person can choose. The idempotency key names the Workspace and the
+  path, so a file that GitHub does not give any more starts at most one sync
+  in 24 hours. The other connectors need no repair step: their daily sync
+  writes the damaged file again.
+- **Known limits:** a repair needs a new commit in the Workspace repository.
+  A Slack thread and a connector with its earlier binding have no daily sync,
+  so a damaged file of theirs stays until the next capture or event.
 
 ## Revision (2026-12-22): a mirror file keeps the newest provider render
 

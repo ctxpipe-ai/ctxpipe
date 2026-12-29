@@ -176,6 +176,14 @@ export async function prepareGitMerge(input: {
 }
 
 /**
+ * True when the text has the label that `markGitConflict` gives a ctxpipe
+ * write. Another conflict marker can be text that a person wrote.
+ */
+export function hasMergeDamage(text: string): boolean {
+  return /^>{7} ctxpipe write/m.test(text)
+}
+
+/**
  * Keep both versions of a conflicting file when no resolution is available
  * (CTX-958). Git marks each overlapping hunk with conflict markers and merges
  * the other lines, so a person or an agent can finish the merge later. Markers
