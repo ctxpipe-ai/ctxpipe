@@ -357,6 +357,22 @@ describe("the file of a Snyk project", () => {
       expect(content.split("\n")).toContain(line)
   })
 
+  it.each([
+    "api_token:hunter2",
+    "password:hunter2.x",
+    "web password: hunter2",
+    "secret:hunter2",
+  ])("removes the credential of the project name %s in the mirror", (name) => {
+    const [file] = render(join(), {
+      name,
+      targetName: name,
+      targetReference: name,
+      targetFile: name,
+    })
+    expect(file?.content).not.toContain("hunter2")
+    expect(file?.content).toContain("removed")
+  })
+
   it.each(["npm:monkey:20190101", "npm:client-secret:20190101"])(
     "keeps the old Snyk id %s",
     (id) => {
@@ -372,6 +388,7 @@ describe("the file of a Snyk project", () => {
     "acme/csrf-token:package.json",
     "acme/secret:Dockerfile",
     "acme/api-key:src/pom.xml",
+    "acme/token:infra/main.tf",
   ])("keeps the project name %s", (name) => {
     expect(render(join(), { name })[0]?.content).toContain(`# ${name}\n`)
   })

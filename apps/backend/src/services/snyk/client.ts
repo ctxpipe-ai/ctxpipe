@@ -7,7 +7,11 @@ import {
 } from "../../domain/workspace-sources/providers/snyk.js"
 import { readBoundedJson } from "../connectors/bounded-json.js"
 import type { SnykIgnore, SnykIgnoredIssue } from "./accepted-risks.js"
-import { snykIdentifier, type SnykProjectForMirror } from "./converter.js"
+import {
+  snykName,
+  snykPlainText,
+  type SnykProjectForMirror,
+} from "./converter.js"
 
 /** The region and the token of one connection. */
 type SnykAccess = { region: SnykRegion; apiToken: string }
@@ -438,7 +442,7 @@ export async function listSnykOrganizations(
     items: list.items.map(({ id, attributes }) => ({
       id,
       // Each member of the ctxpipe organization can see the name of the first.
-      name: snykIdentifier(attributes.name) || id,
+      name: snykPlainText(attributes.name) || id,
     })),
     truncated: list.truncated,
   }
@@ -465,7 +469,7 @@ export async function listSnykProjects(
     items: list.items.map(({ id, attributes }) => ({
       id: id.toLowerCase(),
       // The picker writes the name into the source file, which is in git.
-      name: snykIdentifier(attributes.name) || id,
+      name: snykName(attributes.name) || id,
     })),
     truncated: list.truncated,
   }

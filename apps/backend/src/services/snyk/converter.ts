@@ -62,9 +62,13 @@ const RISKS_PER_FILE = 100
  * so only the value goes away, and only when the name stands directly before
  * the separator. An authorization scheme or Markdown marks can come before
  * the value. The known forms are first: they need the scheme. The strip makes
- * a full-width colon and a hidden mark visible to the rules.
+ * a full-width colon and a hidden mark visible to the rules. `keep` names the
+ * values that are not a credential.
  */
-function withoutCredentials(value: string): string {
+function withoutCredentials(
+  value: string,
+  keep: (value: string) => boolean = () => false,
+): string {
   return maskCredentials(stripped(value))
     .replace(
       /\b((?:set-)?cookie["'`*_]{0,3}\s{0,4}[:=]\s{0,4}["'`]?)[\w.-]{1,100}=[^\n]+/gi,
@@ -72,14 +76,15 @@ function withoutCredentials(value: string): string {
     )
     .replace(
       /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|session[-_ ]?id|(?:api|access|private|client|session)[-_ ]?key)["'`*_\]]{0,3}\s{0,4}(?:=>|[:=])[*_]{0,3}\s{0,4}(?:(?:bearer|basic|token|digest)\s{1,4})?)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)/gi,
-      "$1[removed]",
+      (all, name: string, secret: string) =>
+        keep(secret) ? all : `${name}[removed]`,
     )
 }
 
 const MAX_LINE = 500
 
-/** Text of a person or of Snyk on one line, for the front matter. */
-const plain = (value: string) =>
+/** Text of a person or of Snyk on one line, with no Markdown escape. */
+export const snykPlainText = (value: string) =>
   customerPlainLine(withoutCredentials(value), { maxChars: MAX_LINE })
 
 /** The same text as inline Markdown. */
@@ -87,33 +92,46 @@ const text = (value: string) =>
   customerLine(withoutCredentials(value), { maxChars: MAX_LINE })
 
 /**
- * An id or a name that Snyk or a repository gives: a package, a file, a
- * project. The rules for prose damage these (`acme/csrf-token:package.json`,
- * a version with ten digits), so they apply only to a text that can have an
- * email address, a URL, or the value of a credential. `token:package.json`
- * is a project and its file, and `password:hunter2` is a credential.
+ * An id that Snyk or a repository gives: a vulnerability, a package, a file.
+ * The rules for prose damage these (`npm:jsonwebtoken:20150331`, a version
+ * with ten digits), so they apply only to a text that can have an email
+ * address, a URL, or a parameter.
  */
-export function snykIdentifier(value: string): string {
+function idText(value: string): string {
   const masked = maskCredentials(stripped(value))
-  return /@[^\s/@]+[.。]|:\/\/|=|:\s|(?:passw(?:or)?d|passphrase|pwd|secret|(?:api|access|private|client)[-_]?key)["'`*_]{0,3}:(?!\S*\.|\w*file\b|\d+\b)/i.test(
-    masked,
-  )
-    ? plain(masked)
+  return /@[^\s/@]+[.。]|:\/\/|=/.test(masked)
+    ? snykPlainText(masked)
     : masked.replace(/\s+/g, " ").trim().slice(0, MAX_LINE)
 }
 
-/** The same identifier as inline Markdown. */
-function identifier(value: string): string {
-  const safe = snykIdentifier(value)
+/**
+ * The name of a project, a repository, or a branch. A person can write a
+ * credential into it, so each value after a credential name goes away. The
+ * one exception is the manifest file with which Snyk ends the name of a
+ * project (`acme/csrf-token:package.json`).
+ */
+export const snykName = (value: string) =>
+  idText(
+    withoutCredentials(value, (after) =>
+      /^(?:[\w.-]+\/)*(?:[\w-]*(?:Docker|Gem|Pod|Pip)file|[\w.-]+\.(?:json|lock|xml|gradle|kts|sbt|toml|txt|mod|tf|ya?ml|csproj|fsproj|vbproj|sln))$/.test(
+        after,
+      ),
+    ),
+  )
+
+/** An id or a name, made safe already, as inline Markdown. */
+function inline(safe: string): string {
   const line = safe.replace(/[\\[\]<>`]/g, (mark) =>
     mark === "<" ? "&lt;" : mark === ">" ? "&gt;" : `\\${mark}`,
   )
   return isUnsafeMarkdown(line) ? text(safe) : line
 }
+const id = (value: string) => inline(idText(value))
+const name = (value: string) => inline(snykName(value))
 
 function link(label: string, url: string | null): string {
   const target = url ? safeHref(url, "queries") : null
-  return target ? `[${identifier(label)}](${target})` : identifier(label)
+  return target ? `[${name(label)}](${target})` : name(label)
 }
 
 /** An ISO time without the part below a second, or null for other text. */
@@ -143,7 +161,7 @@ const DECISIONS = new Map([
 /** Distinct values, at most ten, so that a large image does not fill a file. */
 function listOf(values: readonly string[]): string {
   const distinct = [...new Set(values)].sort()
-  const shown = distinct.slice(0, 10).map(identifier).join(", ")
+  const shown = distinct.slice(0, 10).map(id).join(", ")
   return distinct.length > 10
     ? `${shown}, and ${distinct.length - 10} more`
     : shown
@@ -264,12 +282,12 @@ export function snykProjectFiles(input: {
   return pages.map((risks, index) => {
     const header = frontMatter([
       ["source", "snyk"],
-      ["organization", plain(organization.name)],
-      ["project", snykIdentifier(project.name)],
+      ["organization", snykPlainText(organization.name)],
+      ["project", snykName(project.name)],
       ["snyk_id", project.id],
       ["url", url],
       ["repository_url", repositoryUrl],
-      ["target_file", project.targetFile && snykIdentifier(project.targetFile)],
+      ["target_file", project.targetFile && snykName(project.targetFile)],
       ["created_at", timeOf(project.createdAt)],
       ["expires_at", nearestEnd(risks)],
     ])
@@ -278,9 +296,9 @@ export function snykProjectFiles(input: {
         path: `${root}${pageName(index)}`,
         content: [
           ...header,
-          `# ${identifier(project.name)}: accepted risks, part ${index + 1}`,
+          `# ${name(project.name)}: accepted risks, part ${index + 1}`,
           "",
-          `- Project: [${identifier(project.name)}](project.md)`,
+          `- Project: [${name(project.name)}](project.md)`,
           "",
           ...RISKS_INTRO,
           ...risks.flatMap(riskSection),
@@ -293,7 +311,7 @@ export function snykProjectFiles(input: {
       path: `${root}project.md`,
       content: [
         ...header,
-        `# ${identifier(project.name)}`,
+        `# ${name(project.name)}`,
         "",
         `- Snyk: ${link(project.name, url)}`,
         ...optional("Organization", organization.name),
@@ -302,8 +320,8 @@ export function snykProjectFiles(input: {
               `- Repository or image: ${link(project.targetName ?? repositoryUrl ?? "", repositoryUrl)}`,
             ]
           : []),
-        ...optional("File", project.targetFile, identifier),
-        ...optional("Branch or tag", project.targetReference, identifier),
+        ...optional("File", project.targetFile, name),
+        ...optional("Branch or tag", project.targetReference, name),
         ...optional("Type", project.type),
         ...optional("Origin", project.origin),
         ...optional(

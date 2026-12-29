@@ -414,6 +414,11 @@ describe("Snyk client: incomplete lists", () => {
       "acme/web password: hunter2",
       "acme/web password:hunter2",
       "acme/web api_key:hunter2",
+      "api_token:hunter2",
+      "password:hunter2.x",
+      "password: 1234567",
+      "password:1234567",
+      "password:hunter2/package.jsonx",
       "https://ada:pa55word@git.example.com/web",
     ]
     server.use(
@@ -426,7 +431,7 @@ describe("Snyk client: incomplete lists", () => {
     const { items } = await listSnykProjects(access, ORG)
     expect(items[0]?.name).toBe("acme/csrf-token:package.json")
     expect(JSON.stringify(items)).not.toMatch(
-      /ada@|jo@|jo\uFF20|pa55word|hunter2/,
+      /ada@|jo@|jo\uFF20|pa55word|hunter2|1234567/,
     )
   })
 
