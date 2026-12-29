@@ -34,6 +34,8 @@ const ACCOUNT_NAMES: Record<string, string> = {
  *      `{account}/{service}`.
  *   2. RECORD_TYPE is not Usage and not Credit (Tax, Support, Refund, Fee, and each other type), grouped by
  *      LINKED_ACCOUNT and RECORD_TYPE: sku is the record type, scope is `{account}/{record type}`.
+ *   The second query reads the month of the last day and the month before it, not the shared window: Cost Explorer
+ *   puts the tax of a month on its first day, and changes it until AWS closes the month.
  *   Together the rows sum to the bill before credits.
  * - billing.account is the account's name from ACCOUNT_NAMES.
  * - NetUnblendedCost is a documented metric (cost after discounts). UnblendedCost is
@@ -66,10 +68,16 @@ export async function rows(days: string[]): Promise<CostRow[]> {
     const usage = await queryRows(client, window, "SERVICE", {
       Dimensions: { Key: "RECORD_TYPE", Values: ["Usage"] },
     })
-    const otherRecordTypes = await queryRows(client, window, "RECORD_TYPE", {
+    const start = monthBefore(last)
+    const months = {
+      start,
+      end: window.end,
+      days: new Set(daysBetween(start, window.end)),
+    }
+    const otherRecordTypes = await queryRows(client, months, "RECORD_TYPE", {
       Not: { Dimensions: { Key: "RECORD_TYPE", Values: ["Usage", "Credit"] } },
     })
-    return [...usage, ...otherRecordTypes]
+    return [...usage, ...withoutOldTax(otherRecordTypes, months.days)]
   } finally {
     client.destroy()
   }
@@ -144,6 +152,44 @@ function costExplorer(): CostExplorerClient {
 
 type Window = { start: string; end: string; days: Set<string> }
 
+/**
+ * The rows, and a tax of 0 for the first day of each month and each account that has no tax there. When AWS takes a tax
+ * back, Cost Explorer has no group for it, and the row that an earlier run sent would keep its value.
+ */
+function withoutOldTax(rows: CostRow[], days: Set<string>): CostRow[] {
+  const sent = new Set(rows.map((row) => `${row.day} ${row.scope}`))
+  const zeros = [...days]
+    .filter((day) => day.endsWith("-01"))
+    .flatMap((day) =>
+      Object.keys(ACCOUNT_NAMES).map((account) =>
+        costRow(day, account, "Tax", 0),
+      ),
+    )
+  return [
+    ...rows,
+    ...zeros.filter((row) => !sent.has(`${row.day} ${row.scope}`)),
+  ]
+}
+
+function costRow(
+  day: string,
+  account: string,
+  sku: string,
+  costUsd: number,
+): CostRow {
+  return {
+    day,
+    provider: "aws",
+    sku,
+    scope: `${account}/${sku}`,
+    usage: 0,
+    unit: "",
+    costUsd,
+    source: "reported",
+    account: ACCOUNT_NAMES[account] ?? account,
+  }
+}
+
 /** One daily query, grouped by LINKED_ACCOUNT and `key`: one row per group and day of the window. */
 async function queryRows(
   client: CostExplorerClient,
@@ -173,17 +219,7 @@ async function queryRows(
           `Cost Explorer group ${account}/${sku} on ${day} was missing NetUnblendedCost and UnblendedCost`,
         )
       }
-      mapped.push({
-        day,
-        provider: "aws",
-        sku,
-        scope: `${account}/${sku}`,
-        usage: 0,
-        unit: "",
-        costUsd,
-        source: "reported",
-        account: ACCOUNT_NAMES[account] ?? account,
-      })
+      mapped.push(costRow(day, account, sku, costUsd))
     }
   }
   return mapped

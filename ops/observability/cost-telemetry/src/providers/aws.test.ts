@@ -60,7 +60,7 @@ describe("aws rows", () => {
         return ceJson({ ResultsByTime: [] })
       }),
     )
-    await expect(rows(DAYS)).resolves.toEqual([])
+    await expect(rows(DAYS)).resolves.toEqual(noTax())
     expect(assumed).toHaveLength(1)
     expect(assumed[0]?.form.get("Action")).toBe("AssumeRole")
     expect(assumed[0]?.form.get("RoleArn")).toBe(
@@ -142,6 +142,7 @@ describe("aws rows", () => {
       awsRow("2026-09-24", "213102790567", "Tax", 0.13, "production"),
       awsRow("2026-09-24", "134416647419", "Refund", -0.25, "factory"),
       awsRow("2026-09-25", "007664619564", "Support", 29, "management"),
+      ...noTax(),
     ])
     const request = {
       TimePeriod: { Start: "2026-09-24", End: "2026-09-27" },
@@ -159,6 +160,7 @@ describe("aws rows", () => {
       },
       {
         ...request,
+        TimePeriod: { Start: "2026-08-01", End: "2026-09-27" },
         Filter: {
           Not: {
             Dimensions: { Key: "RECORD_TYPE", Values: ["Usage", "Credit"] },
@@ -170,6 +172,34 @@ describe("aws rows", () => {
         ],
       },
     ])
+  })
+
+  test("reads the tax of this month and the month before, and gives an account without a tax a 0 on that day", async () => {
+    setSystemTime(FETCH_AT)
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, async ({ request }) =>
+        ceJson({
+          ResultsByTime:
+            groupKey((await request.json()) as CeBody) === "SERVICE"
+              ? []
+              : [
+                  result("2026-08-01", [group("213102790567", "Tax", "3")]),
+                  result("2026-09-01", [group("213102790567", "Tax", "2")]),
+                ],
+        }),
+      ),
+    )
+    const sent = await rows(DAYS)
+    expect(sent.filter((row) => row.costUsd !== 0)).toEqual([
+      awsRow("2026-08-01", "213102790567", "Tax", 3, "production"),
+      awsRow("2026-09-01", "213102790567", "Tax", 2, "production"),
+    ])
+    // Never two rows of one day, provider, sku and scope: the zero does not hide the tax.
+    expect(sent).toHaveLength(noTax().length)
+    expect(new Set(sent.map((row) => `${row.day} ${row.scope}`)).size).toBe(
+      sent.length,
+    )
   })
 
   test("is due only in the 12:17 UTC Cost Explorer slot", () => {
@@ -221,6 +251,7 @@ describe("aws rows", () => {
       awsRow("2026-09-26", "787752212265", "AWS Glue", 1.5, "selfhost-sandbox"),
       awsRow("2026-09-26", "573018602187", "Tax", 0.12, "preview"),
       awsRow("2026-09-26", "787752212265", "Fee", 1.5, "selfhost-sandbox"),
+      ...noTax(),
     ])
     expect(pages).toEqual([
       ["SERVICE", undefined],
@@ -423,6 +454,22 @@ function awsRow(
     source: "reported",
     account,
   }
+}
+
+/** The rows of the accounts that have no tax on the first day of August and of September. */
+function noTax(): CostRow[] {
+  return ["2026-08-01", "2026-09-01"].flatMap((day) =>
+    (
+      [
+        ["213102790567", "production"],
+        ["134416647419", "factory"],
+        ["787752212265", "selfhost-sandbox"],
+        ["115673809568", "archive"],
+        ["573018602187", "preview"],
+        ["007664619564", "management"],
+      ] as const
+    ).map(([id, account]) => awsRow(day, id, "Tax", 0, account)),
+  )
 }
 
 function group(account: string, key: string, cost: string) {
