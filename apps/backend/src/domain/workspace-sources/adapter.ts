@@ -76,13 +76,17 @@ export type SourceAdapter<
   mergeEvents?(events: readonly unknown[]): unknown
   /**
    * Optional. A sync problem of an `ok` source, for example a page that
-   * failed too many times. The source list shows it at read time.
+   * failed too many times. The source list shows it at read time. With the
+   * status `ok`, it shows only the detail.
    */
   syncStatus?(input: {
     orgId: string
     connectionId: string
     scope: S
-  }): Promise<{ status: "invalid" | "out_of_access"; detail: string } | null>
+  }): Promise<{
+    status: "ok" | "invalid" | "out_of_access"
+    detail: string
+  } | null>
   /**
    * Fetch the content of the union of `scopes` one time. Return files at
    * Workspace repository paths. A file belongs to each Workspace whose scope
@@ -130,6 +134,11 @@ export type SourceFetchResult = (
    * `files`.
    */
   deletePaths?: string[]
+  /**
+   * A limit stopped the read before its end. The workflow starts one more full
+   * sync of the connection in an hour.
+   */
+  continueLater?: boolean
 }
 
 /**

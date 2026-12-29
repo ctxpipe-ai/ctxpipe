@@ -14,6 +14,7 @@ import {
 import { hydrateKnowledgeTree } from "../../domain/workspaces/hydrate.js"
 import { getForgeInstallationByConnectionId } from "../../models/atlassian-connector.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { connectorPathSegment } from "../connectors/path-segment.js"
 import { gitFileBytes } from "../git/file-change.js"
@@ -30,7 +31,9 @@ const site = {
   spaces: [{ id: "100", key: "ENG", name: "Engineering", homepageId: "1" }],
   failingPages: new Set<string>(),
 }
+const github = githubCoverage()
 const server = setupServer(
+  ...github.handlers,
   http.get(`${api}/api/v2/spaces`, () =>
     HttpResponse.json({ results: site.spaces }),
   ),
@@ -89,7 +92,7 @@ const confluenceRow = (
 describe("Confluence source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: "error" })
-    seed = await seedSourcesOrg("wsrc_confluence")
+    seed = await seedSourcesOrg("wsrc_confluence", { covered: true })
   })
   afterEach(() => {
     server.resetHandlers()

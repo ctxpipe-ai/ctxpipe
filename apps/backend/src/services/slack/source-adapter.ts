@@ -194,6 +194,11 @@ export async function captureSlackThreadToSources(input: {
       },
     },
   })
+  // No later sync reads a thread again, so the step of the caller retries.
+  if (synced.unconfirmed)
+    throw new Error(
+      "GitHub did not confirm the access to a Workspace repository. Try again.",
+    )
   if (!capture) return { kind: "no_source" }
   return { kind: "captured", capture, workspaces: synced.workspaces }
 }

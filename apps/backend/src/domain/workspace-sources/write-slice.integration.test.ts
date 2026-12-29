@@ -7,8 +7,12 @@ import { beforeAll, expect, it } from "vitest"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
-import { workspaceWriteJobs } from "../../db/schema/workspaces.js"
-import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import { connections } from "../../db/schema/connections.js"
+import { workspaces, workspaceWriteJobs } from "../../db/schema/workspaces.js"
+import {
+  listWorkspaceSourceRows,
+  replaceWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
 import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
@@ -610,6 +614,102 @@ it(
         expect(
           f.git("--git-dir", f.remote, "ls-tree", "main", "--", removed),
         ).toBe("")
+      },
+    )
+  },
+)
+
+it(
+  "ends the hydrate while GitHub confirms no access, and syncs before the source rows have the new revision",
+  { timeout: 90_000 },
+  async () => {
+    const sourcePath = "sources/linear/eng.md"
+    const page = "---\nsource: linear\n---\n# Total\n"
+    await withNativeHydrationFixture(
+      {
+        github: true,
+        githubWriteView: "writable",
+        writeStatus: "writable",
+        files: [
+          {
+            path: sourcePath,
+            body: "---\nprovider: linear\nconnection: con_linear_gap\nteams: [ENG]\n---\n",
+          },
+        ],
+      },
+      async (f) => {
+        await withOrgDbContext(f.org.id, (db) =>
+          db.insert(connections).values({
+            id: "con_linear_gap",
+            orgId: f.org.id,
+            type: "linear",
+            config: { workspaceId: "linear-org-gap", status: "installed" },
+          }),
+        )
+        const env = parseEnv(process.env)
+        const sync = () =>
+          syncConnectionSources({
+            orgId: f.org.id,
+            connectionId: "con_linear_gap",
+            env,
+            event: {},
+            adapter: {
+              provider: "linear",
+              managedPaths: () => ["linear/teams/ENG/"],
+              fetch: async () => ({
+                files: [{ path: "linear/teams/ENG/total.md", content: page }],
+                deletePaths: [],
+              }),
+            },
+            write: async (write) => {
+              await writeWorkspaceSlice(write, env)
+            },
+          })
+        const rows = () =>
+          listWorkspaceSourceRows({
+            orgId: f.org.id,
+            workspaceId: f.workspaceId,
+          })
+        const projected = f.git("rev-parse", "HEAD")
+
+        f.onWriteProbe(async () => {
+          throw new Error("GitHub does not answer")
+        })
+        await f.publish()
+        expect(await rows()).toMatchObject([
+          { sourceKey: sourcePath, status: "ok", revision: projected },
+        ])
+        expect(await sync()).toMatchObject({
+          workspaces: [],
+          unconfirmed: true,
+        })
+
+        f.onWriteProbe(async () => undefined)
+        writeFileSync(join(f.directory, "notes.md"), "Notes\n")
+        f.git("add", "notes.md")
+        f.git(
+          "-c",
+          "user.name=Other",
+          "-c",
+          "user.email=other@example.test",
+          "commit",
+          "-qm",
+          "Add notes",
+        )
+        f.git("push", f.remote, "HEAD:refs/heads/main")
+        const active = f.git("rev-parse", "HEAD")
+        await withOrgDbContext(f.org.id, (db) =>
+          db
+            .update(workspaces)
+            .set({ activeProjectionSha: active })
+            .where(eq(workspaces.id, f.workspaceId)),
+        )
+        expect(await rows()).toMatchObject([{ revision: projected }])
+        expect(await sync()).toEqual({
+          fetchedScopes: 1,
+          workspaces: [f.workspaceId],
+        })
+        expect(await connectorMirrorJobs(f)).toHaveLength(1)
       },
     )
   },

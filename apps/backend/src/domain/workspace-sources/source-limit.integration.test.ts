@@ -118,6 +118,7 @@ const commit = (
     project({
       orgId: seed.orgId,
       workspaceId,
+      remote: seed.remote,
       revision: String(++revision).padStart(40, "0"),
       text: null,
       files,

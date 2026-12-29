@@ -10,6 +10,7 @@ import {
   syncQueuedSourceEvents,
 } from "../../domain/workspace-sources/sync-events.js"
 import {
+  type ConnectionSourcesSync,
   cleanupRemovedSources,
   syncConnectionSources,
 } from "../../domain/workspace-sources/sync.js"
@@ -38,6 +39,8 @@ export const workspaceSourcesSyncInputSchema = z.discriminatedUnion("kind", [
        * connection that wait in `source_sync_events`.
        */
       queuedEvents: z.literal(true).optional(),
+      /** How many syncs in a row waited for an answer of GitHub. */
+      waits: z.number().int().optional(),
     })
     .strict(),
   z
@@ -97,6 +100,39 @@ export async function queueSourceSyncEvent(input: {
   }
 }
 
+/**
+ * Start one more full sync after a limit stopped this one (in an hour), or
+ * after GitHub did not confirm a Workspace (in 5 minutes, then in an hour, and
+ * then the daily sync). The syncs that stop at the same time share one key.
+ */
+async function continueSourcesSync(
+  input: { orgId: string; connectionId: string; waits?: number } & {
+    provider: z.infer<typeof sourceProviderSchema>
+  },
+  result: ConnectionSourcesSync,
+): Promise<void> {
+  const { orgId, connectionId, provider, waits = 0 } = input
+  const minutes = result.continueLater ? 60 : [5, 60][waits]
+  if (!minutes) return
+  const delay = minutes * 60 * 1000
+  const now = Date.now()
+  await enqueueWorkflow(
+    workspaceSourcesSync.spec,
+    {
+      kind: "connection",
+      orgId,
+      connectionId,
+      provider,
+      manual: true,
+      ...(result.unconfirmed ? { waits: waits + 1 } : {}),
+    },
+    {
+      idempotencyKey: `workspace-sources:${connectionId}:continue:${minutes}:${Math.floor(now / delay)}`,
+      availableAt: new Date(now + delay),
+    },
+  )
+}
+
 /** ADR-050: fetch once for each connection, write for each Workspace. */
 export const workspaceSourcesSync = defineWorkflow(
   { name: "workspace-sources-sync", schema: workspaceSourcesSyncInputSchema },
@@ -126,6 +162,13 @@ export const workspaceSourcesSync = defineWorkflow(
     // Before the run takes its webhook events: the events that come during a
     // pause join this run.
     await waitWhileIngestionPaused(step, input.orgId)
+    const continued = async (result: ConnectionSourcesSync) => {
+      if (result.continueLater || result.unconfirmed)
+        await step.run({ name: "continue-later" }, () =>
+          continueSourcesSync(input, result),
+        )
+      return result
+    }
     const sync = (event: unknown) =>
       syncConnectionSources({
         orgId: input.orgId,
@@ -174,10 +217,12 @@ export const workspaceSourcesSync = defineWorkflow(
         synced = await syncIfFree(wait)
       }
       getLogger().set({ sourcesSync: { coalescedEvents: synced.events } })
-      return synced.result ?? { fetchedScopes: 0, workspaces: [] }
+      return continued(synced.result ?? { fetchedScopes: 0, workspaces: [] })
     }
-    return step.run({ name: "sync-connection-sources" }, () =>
-      sync(input.event),
+    return continued(
+      await step.run({ name: "sync-connection-sources" }, () =>
+        sync(input.event),
+      ),
     )
   },
 )

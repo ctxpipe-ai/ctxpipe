@@ -24,6 +24,10 @@ import {
 import { checkSourcePath } from "./source-file.js"
 import type { SourceProvider } from "./sources-file.js"
 import { stampSources } from "./stamp-sources.js"
+import {
+  WORKSPACE_NOT_COVERED,
+  workspaceCoverage,
+} from "./workspace-approval.js"
 
 /**
  * One commit for one Workspace in one sync cycle. Files under
@@ -165,10 +169,22 @@ function assertFetchedPaths(
   }
 }
 
+export type ConnectionSourcesSync = {
+  fetchedScopes: number
+  workspaces: string[]
+  /** See `continueLater` of {@link SourceFetchResult}. */
+  continueLater?: boolean
+  /** GitHub did not confirm its access for a Workspace, so the sync left it out. */
+  unconfirmed?: boolean
+}
+
 /**
  * Sync one connection: fetch the union of its `ok` source scopes one time,
- * then write each Workspace's slice in one commit. With `event`, only the
- * sources whose scope matches the event sync (webhook fan-out).
+ * then write each Workspace's slice in one commit. It leaves out a Workspace
+ * whose repository the GitHub App of the org does not cover. The writer binds
+ * each write to the sources at the revision of the rows (`sourcesRevision`).
+ * With `event`, only the sources whose scope matches the event sync (webhook
+ * fan-out).
  */
 export async function syncConnectionSources(input: {
   orgId: string
@@ -187,24 +203,24 @@ export async function syncConnectionSources(input: {
     workspaceId: string,
     owners: readonly StampOwner[],
   ) => Promise<ReadonlyArray<ExistingBlob>>
-}): Promise<{ fetchedScopes: number; workspaces: string[] }> {
+}): Promise<ConnectionSourcesSync> {
   const { adapter } = input
-  const rows = (
+  const listed = (
     await listConnectionSourceRows({
       orgId: input.orgId,
       connectionId: input.connectionId,
       status: "ok",
     })
   )
-    .map((row) => row.source)
-    .filter((row) => row.provider === adapter.provider)
+    .filter(({ source }) => source.provider === adapter.provider)
     .filter(
-      (row) =>
+      ({ source }) =>
         input.event === undefined ||
-        (adapter.matchesEvent?.({ event: input.event, scope: row.scope }) ??
+        (adapter.matchesEvent?.({ event: input.event, scope: source.scope }) ??
           true),
     )
-  if (!rows.length) return { fetchedScopes: 0, workspaces: [] }
+  const { rows, ...left } = await coveredRows(input, listed)
+  if (!rows.length) return { fetchedScopes: 0, workspaces: [], ...left }
 
   // Check every managed path before the provider fetch.
   const byWorkspace = new Map<
@@ -357,7 +373,48 @@ export async function syncConnectionSources(input: {
     })
     written.push(workspaceId)
   }
-  return { fetchedScopes: scopes.length, workspaces: written }
+  return {
+    fetchedScopes: scopes.length,
+    workspaces: written,
+    ...(result.continueLater ? { continueLater: true } : {}),
+    ...left,
+  }
+}
+
+/** The rows of the covered Workspaces. It asks GitHub one time for each repository. */
+async function coveredRows(
+  input: { orgId: string; env: Env },
+  listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
+) {
+  const answers = new Map<string, ReturnType<typeof workspaceCoverage>>()
+  const rows: (typeof listed)[number]["source"][] = []
+  let unconfirmed = false
+  for (const { source, ...workspace } of listed) {
+    const { workspaceRepositoryUrl: url, githubConnectionId } = workspace
+    const key = `${githubConnectionId} ${url}`
+    const answer =
+      answers.get(key) ??
+      workspaceCoverage({
+        orgId: input.orgId,
+        env: input.env,
+        url,
+        connectionId: githubConnectionId,
+      })
+    answers.set(key, answer)
+    const coverage = await answer
+    if (coverage === "covers") rows.push(source)
+    else
+      log.warn({
+        step: "workspace_sources.not_covered",
+        message:
+          coverage === "foreign"
+            ? WORKSPACE_NOT_COVERED
+            : "GitHub did not confirm the access to the Workspace repository",
+        workspaceId: source.workspaceId,
+      })
+    unconfirmed ||= coverage === "unknown"
+  }
+  return { rows, ...(unconfirmed ? { unconfirmed } : {}) }
 }
 
 /**

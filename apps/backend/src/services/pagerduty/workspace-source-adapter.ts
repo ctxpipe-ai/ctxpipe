@@ -11,6 +11,7 @@ import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { PagerdutySourceScope } from "../../domain/workspace-sources/providers/pagerduty.js"
 import {
   SOURCE_ITEM_MAX_TRIES,
+  sourceItemsStatus,
   staleSourcePaths,
   syncSourceItems,
 } from "../../domain/workspace-sources/sync-items.js"
@@ -313,12 +314,14 @@ export const pagerdutySourceAdapter: SourceAdapter<PagerdutySourceScope> = {
     }
     return problems.length ? problems.join("; ") : null
   },
-  async syncStatus({ orgId, connectionId }) {
-    const stored = await loadStoredConfig(orgId, connectionId)
-    return stored?.status === "revoked"
-      ? { status: "out_of_access" as const, detail: RECONNECT_DETAIL }
-      : null
-  },
+  syncStatus: ({ orgId, connectionId, scope }) =>
+    sourceItemsStatus({
+      provider: "pagerduty",
+      orgId,
+      connectionId,
+      roots: scope.services.map(pagerdutyServiceIncidentsRoot),
+      reconnectDetail: RECONNECT_DETAIL,
+    }),
   /**
    * Each source takes an incident event: the incident can have moved from a
    * service of one source to a service of another. The fetch reads the

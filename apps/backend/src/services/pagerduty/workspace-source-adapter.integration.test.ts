@@ -28,6 +28,7 @@ import {
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { pagerdutySourceAdapter } from "./workspace-source-adapter.js"
 
@@ -58,7 +59,9 @@ const unauthorized = () =>
     ? HttpResponse.json({ error: "unauthorized" }, { status: 401 })
     : undefined
 
+const github = githubCoverage()
 const server = setupServer(
+  ...github.handlers,
   http.get(`${API}/services/:serviceId`, ({ params }) => {
     const serviceId = String(params.serviceId)
     pd.reads.push(`service:${serviceId}`)
@@ -196,7 +199,7 @@ async function storedConfig(connectionId: string) {
 describe("PagerDuty source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: "error" })
-    seed = await seedSourcesOrg("wsrc_pagerduty")
+    seed = await seedSourcesOrg("wsrc_pagerduty", { covered: true })
     env = parseEnv(process.env)
   })
   afterEach(() => {

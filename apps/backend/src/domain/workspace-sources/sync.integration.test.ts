@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { slackSourceAdapter } from "../../services/slack/source-adapter.js"
 import { fakeSourceAdapter } from "../../test/fake-source-adapter.js"
 import { commitGitTree, removeGitTrees } from "../../test/git-tree.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { listExistingBlobs } from "./existing-blobs.js"
 import { gitBlobSha, stampSources } from "./stamp-sources.js"
@@ -13,6 +15,9 @@ import {
   syncConnectionSources,
   type WorkspaceSliceWrite,
 } from "./sync.js"
+
+const github = githubCoverage()
+useMswServer(...github.handlers)
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 
@@ -27,7 +32,7 @@ const source = (sourceKey: string, connectionId: string, spaces: string[]) => ({
 
 describe("Workspace source sync frame (Postgres)", () => {
   beforeAll(async () => {
-    seed = await seedSourcesOrg("wsrc_sync")
+    seed = await seedSourcesOrg("wsrc_sync", { covered: true })
   })
   afterAll(async () => {
     await seed.cleanup()
@@ -98,6 +103,57 @@ describe("Workspace source sync frame (Postgres)", () => {
       },
     })
     expect(writes.map((write) => write.workspaceId)).toEqual([docs])
+  })
+
+  it("uses a connection only for a Workspace that the GitHub App covers, and asks one time for each repository", async () => {
+    const forge = await seed.addConnection("forge")
+    const covered = await seed.addWorkspace("app-covered")
+    const foreign = await seed.addWorkspace("app-foreign")
+    const other = await seed.addWorkspace(
+      "app-other-host",
+      `https://git.example.org/acme/${seed.suffix}`,
+    )
+    for (const workspaceId of [covered, foreign, other])
+      await replaceWorkspaceSourceRows({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: "a".repeat(40),
+        rows: [
+          source("eng-docs", forge, ["ENG"]),
+          source("hr-docs", forge, [workspaceId === covered ? "HR" : "OPS"]),
+        ],
+      })
+    github.foreign.add(`acme/app-foreign-${seed.suffix}`)
+    const { adapter, fetches } = fakeSourceAdapter({
+      ENG: { home: "# ENG" },
+      HR: { policy: "# HR" },
+      OPS: { runbook: "# OPS" },
+    })
+    const sync = () =>
+      syncConnectionSources({
+        orgId: seed.orgId,
+        connectionId: forge,
+        env: parseEnv(process.env),
+        adapter,
+        write: async () => undefined,
+      })
+    github.asked.length = 0
+    // The connection is only on the Workspace row: no repository row has one.
+    expect(await sync()).toEqual({ fetchedScopes: 2, workspaces: [covered] })
+    expect(fetches).toEqual([[{ spaces: ["ENG"] }, { spaces: ["HR"] }]])
+    expect(github.asked.sort()).toEqual([
+      `acme/app-covered-${seed.suffix}`,
+      `acme/app-foreign-${seed.suffix}`,
+    ])
+
+    github.down = true
+    expect(await sync()).toEqual({
+      fetchedScopes: 0,
+      workspaces: [],
+      unconfirmed: true,
+    })
+    expect(fetches).toHaveLength(1)
+    github.down = false
   })
 
   it("stamps each mirror file with the path of the source that owns it", async () => {

@@ -3,12 +3,12 @@ import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { BuildkiteSourceScope } from "../../domain/workspace-sources/providers/buildkite.js"
 import {
   SOURCE_ITEM_MAX_TRIES,
+  sourceItemsStatus,
   syncSourceItems,
 } from "../../domain/workspace-sources/sync-items.js"
 import {
   type BuildkiteConnection,
   getBuildkiteConnection,
-  getBuildkiteConnectionStatus,
   markBuildkiteConnectionRevoked,
 } from "../../models/buildkite-connector.js"
 import {
@@ -127,10 +127,12 @@ export const buildkiteSourceAdapter: SourceAdapter<BuildkiteSourceScope> = {
     }
     return problems.length ? problems.join("; ") : null
   },
-  async syncStatus({ orgId, connectionId }) {
-    return (await getBuildkiteConnectionStatus(orgId, connectionId)) ===
-      "revoked"
-      ? { status: "out_of_access" as const, detail: RECONNECT_DETAIL }
-      : null
-  },
+  syncStatus: ({ orgId, connectionId, scope }) =>
+    sourceItemsStatus({
+      provider: "buildkite",
+      orgId,
+      connectionId,
+      roots: scope.pipelines.map(buildkitePipelineRoot),
+      reconnectDetail: RECONNECT_DETAIL,
+    }),
 }

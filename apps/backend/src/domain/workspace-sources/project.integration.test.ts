@@ -1,20 +1,25 @@
 import { and, eq } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { lastGoodTarget } from "../../models/workspace-source-state.js"
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { projectWorkspaceSources } from "./project.js"
+
+const github = githubCoverage()
+useMswServer(...github.handlers)
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 
 describe("projectWorkspaceSources (Postgres + git)", () => {
   beforeAll(async () => {
-    seed = await seedSourcesOrg("wsrc_project")
+    seed = await seedSourcesOrg("wsrc_project", { covered: true })
   })
   afterAll(async () => {
     await seed.cleanup()
@@ -32,6 +37,7 @@ describe("projectWorkspaceSources (Postgres + git)", () => {
         orgId: seed.orgId,
         workspaceId,
         revision: sha,
+        remote: seed.remote,
         text: await repo.sourcesText(sha),
         env,
         adapters: {
@@ -158,6 +164,7 @@ sources:
           orgId: seed.orgId,
           workspaceId,
           revision: sha,
+          remote: seed.remote,
           text: tree.sourcesFile,
           files: tree.sourceFiles,
           env,
@@ -302,5 +309,56 @@ sources:
     })
     await project(removed)
     expect(await rows()).toEqual([])
+  })
+
+  it("checks a scope only for a Workspace repository that the GitHub App covers", async () => {
+    const env = parseEnv(process.env)
+    const forge = await seed.addConnection("forge")
+    const workspaceId = await seed.addWorkspace("coverage")
+    let checks = 0
+    const project = async (remote: typeof seed.remote) => {
+      await projectWorkspaceSources({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: "c".repeat(40),
+        remote,
+        text: null,
+        files: ["eng", "hr"].map((name) => ({
+          path: `sources/confluence/${name}.md`,
+          text: `---\nprovider: confluence\nconnection: ${forge}\nspaces: [{ key: ${name.toUpperCase()}, pages: all }]\n---\n`,
+        })),
+        env,
+        adapters: {
+          confluence: {
+            provider: "confluence",
+            managedPaths: () => [],
+            fetch: async () => [],
+            checkAccess: async () => {
+              checks += 1
+              return null
+            },
+          },
+        },
+      })
+      const rows = await listWorkspaceSourceRows({
+        orgId: seed.orgId,
+        workspaceId,
+      })
+      return rows.map(({ status, statusDetail }) => ({ status, statusDetail }))
+    }
+    const notCovered = {
+      status: "out_of_access",
+      statusDetail: expect.stringContaining("GitHub App of your organization"),
+    }
+    const ok = { status: "ok", statusDetail: null }
+    expect(await project({ ...seed.remote, connectionId: null })).toEqual([
+      notCovered,
+      notCovered,
+    ])
+    expect(checks).toBe(0)
+    github.asked.length = 0
+    expect(await project(seed.remote)).toEqual([ok, ok])
+    expect(checks).toBe(2)
+    expect(github.asked).toHaveLength(1)
   })
 })

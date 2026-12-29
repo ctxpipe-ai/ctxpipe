@@ -24,6 +24,10 @@ import {
 } from "./projection-plan.js"
 import { sourceRepositoryUrls } from "./providers/git.js"
 import type { SourceProvider } from "./sources-file.js"
+import {
+  WORKSPACE_NOT_COVERED,
+  workspaceCoverage,
+} from "./workspace-approval.js"
 
 /**
  * Project the sources of one Workspace revision into `workspace_sources`:
@@ -37,6 +41,8 @@ export async function projectWorkspaceSources(input: {
   orgId: string
   workspaceId: string
   revision: string
+  /** The repository that `text` and `files` came from. */
+  remote: { url: string; connectionId: string | null }
   /** The text of `.ctxpipe/sources.yaml`, or null when it is absent. */
   text: string | null
   /** Every blob under `sources/` at the revision. */
@@ -62,6 +68,7 @@ export async function projectWorkspaceSources(input: {
     string,
     Awaited<ReturnType<typeof checkGithubSourceAccess>>["readable"]
   >()
+  let coverage: ReturnType<typeof workspaceCoverage> | undefined
   const checkAccess: SourceAccessCheck = async (entry) => {
     if (!entry.connectionId) return null
     const source = {
@@ -75,10 +82,18 @@ export async function projectWorkspaceSources(input: {
       readable.set(entry.key, access.readable)
       return access.issue
     }
-    return (
-      adapters[entry.provider]?.checkAccess?.({ ...source, env: input.env }) ??
-      null
-    )
+    const adapter = adapters[entry.provider]
+    if (!adapter) return null
+    coverage ??= workspaceCoverage({
+      orgId: input.orgId,
+      env: input.env,
+      ...input.remote,
+    })
+    const answer = await coverage
+    if (answer === "foreign") return WORKSPACE_NOT_COVERED
+    // Each sync asks GitHub again before it reads, so no answer blocks nothing.
+    if (answer === "unknown") return null
+    return adapter.checkAccess?.({ ...source, env: input.env }) ?? null
   }
   const [workspace] = await withOrgDbContext(input.orgId, (db) =>
     db

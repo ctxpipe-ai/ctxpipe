@@ -374,6 +374,7 @@ async function withRenameFixture(
                 orgId: f.org.id,
                 workspaceId: f.workspaceId,
                 revision: sha,
+                remote: { url: f.remote, connectionId: null },
                 text: null,
                 files: sourceFiles,
                 env: parseEnv(process.env),

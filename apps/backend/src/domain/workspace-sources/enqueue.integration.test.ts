@@ -1,6 +1,7 @@
 import { BackendPostgres } from "openworkflow/postgres"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import {
@@ -9,6 +10,7 @@ import {
 } from "../../models/workspace-sources.js"
 import { closeOpenWorkflowClient } from "../../openworkflow/client.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { enqueueSourceProjectionFollowUps } from "./enqueue.js"
 import { projectWorkspaceSources } from "./project.js"
@@ -17,12 +19,14 @@ import {
   type PlannedSourceRow,
 } from "./projection-plan.js"
 
+useMswServer(...githubCoverage().handlers)
+
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 let backend: BackendPostgres
 
 describe("Source projection follow-ups (Postgres)", () => {
   beforeAll(async () => {
-    seed = await seedSourcesOrg("wsrc_follow")
+    seed = await seedSourcesOrg("wsrc_follow", { covered: true })
     backend = await BackendPostgres.connect(process.env.DATABASE_URL ?? "", {
       runMigrations: false,
       namespaceId: openWorkflowNamespaceId(),
@@ -78,6 +82,7 @@ describe("Source projection follow-ups (Postgres)", () => {
         orgId: seed.orgId,
         workspaceId,
         revision,
+        remote: seed.remote,
         text: await repo.sourcesText(revision),
         env,
         // No access check: the Linear API is not part of this test.
@@ -283,6 +288,7 @@ sources:
             orgId: seed.orgId,
             workspaceId,
             revision,
+            remote: seed.remote,
             text: tree.sourcesFile,
             files: tree.sourceFiles,
             env,

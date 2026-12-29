@@ -21,7 +21,6 @@ import {
 import { encryptConnectionSecret } from "../../lib/connection-secrets.js"
 import {
   getPlainConnection,
-  getPlainConnectionStatus,
   markPlainConnectionRevoked,
 } from "../../models/plain-connector.js"
 import {
@@ -29,6 +28,7 @@ import {
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { plainSourceAdapter } from "./workspace-source-adapter.js"
 
@@ -130,7 +130,9 @@ function answer(operationName: string, variables: Record<string, string>) {
   }
 }
 
+const github = githubCoverage()
 const server = setupServer(
+  ...github.handlers,
   http.post("https://core-api.uk.plain.com/graphql/v1", async ({ request }) => {
     const { operationName, variables } = (await request.json()) as {
       operationName: string
@@ -217,7 +219,7 @@ const blobSha = (content: string) =>
 describe("Plain source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: "error" })
-    seed = await seedSourcesOrg("wsrc_plain")
+    seed = await seedSourcesOrg("wsrc_plain", { covered: true })
     env = parseEnv(process.env)
   })
   afterEach(() => {
@@ -371,9 +373,6 @@ describe("Plain source adapter (Postgres + msw)", () => {
     const writes = await sync(connection)
 
     expect(writes.has(docs)).toBe(false)
-    expect(await getPlainConnectionStatus(seed.orgId, connection)).toBe(
-      "revoked",
-    )
     expect(
       await plainSourceAdapter.syncStatus?.({
         orgId: seed.orgId,

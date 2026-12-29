@@ -30,7 +30,7 @@ Partial unique indexes (e.g. one Slack `teamId` per org) belong on `connections`
 | Git commit (GitHub today) | `commitFiles` in `apps/backend/src/services/github/installation-write-client.ts` |
 | Config yaml schema + load from repo | `config-yaml.ts`, `config-from-repo.ts` |
 | Scoped: full mirror + incremental | `sync.ts`, `incremental.ts` |
-| Workspace sources adapter | `apps/backend/src/services/<slug>/workspace-source-adapter.ts`, registered in `SOURCE_ADAPTERS` (`domain/workspace-sources/adapter.ts`). For a full sync, call `syncSourceItems` (`domain/workspace-sources/sync-items.ts`) and write only the read of one item: the helper counts the failures, keeps the files of a failed item, stops on a revoked connection, and makes the patch |
+| Workspace sources adapter | `apps/backend/src/services/<slug>/workspace-source-adapter.ts`, registered in `SOURCE_ADAPTERS` (`domain/workspace-sources/adapter.ts`). For a full sync, call `syncSourceItems` (`domain/workspace-sources/sync-items.ts`) and write only the read of one item: the helper counts the failures, keeps the files of a failed item, stops on a revoked connection, stops at 64 MiB of changed files and continues in a later sync, and makes the patch |
 | Sync state of the adapter | `sourceSync: sourceSyncStateSchema.optional()` in the stored schema of the connection (`lib/connection-config.ts`) |
 | Capture: snapshot writer | e.g. Slack `sync.ts` + mention agent (new capture still has config yaml) |
 

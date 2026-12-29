@@ -4,6 +4,7 @@ import {
   type SourceSyncState,
 } from "../../lib/connection-config.js"
 import {
+  getConnectionSyncStatus,
   type ItemSyncConnectionType,
   saveConnectionSourceSync,
 } from "../../models/connection-source-sync.js"
@@ -28,6 +29,9 @@ export type SourceItem = {
   /** The path prefix of its files. */
   root: string
 }
+
+/** One sync holds this many bytes of changed files, and then stops. */
+const SOURCE_SYNC_MAX_BYTES = 64 * 1024 * 1024
 
 type SourceItemFiles = {
   files: GitFileChange[]
@@ -54,7 +58,8 @@ export function staleSourcePaths(
  * The full sync of a connection whose sources select items. It reads each item
  * on its own, so one failure skips only that item. An item that cannot be read
  * keeps its files. The result is a patch: the changed files, and the files that
- * left their item.
+ * left their item. At the byte limit it stops after a complete item. The next
+ * sync starts with the items that wait, so a large item does not hold them back.
  */
 export async function syncSourceItems<I extends SourceItem>(input: {
   provider: ItemSyncConnectionType
@@ -74,17 +79,24 @@ export async function syncSourceItems<I extends SourceItem>(input: {
   markRevoked: () => Promise<unknown>
 }): Promise<SourceFetchResult> {
   const { provider, orgId, connectionId, existing = [] } = input
-  const existingPaths = existing.map((file) => file.path)
   const failures = { ...input.sourceSync?.failures }
   const files: GitFileChange[] = []
   const deletePaths: string[] = []
   const keepPaths: string[] = []
   const unreachable: NonNullable<SourceFetchResult["unreachable"]> = []
   const now = new Date()
+  const waited = new Set(input.sourceSync?.waiting)
+  const waiting: string[] = []
+  let bytes = 0
   let revoked = false
-  for (const item of input.items) {
-    if (revoked || input.skip?.(item)) {
+  for (const item of [
+    ...input.items.filter(({ root }) => waited.has(root)),
+    ...input.items.filter(({ root }) => !waited.has(root)),
+  ]) {
+    const skipped = revoked || input.skip?.(item)
+    if (skipped || bytes >= SOURCE_SYNC_MAX_BYTES) {
       keepPaths.push(item.root)
+      if (!skipped || waited.has(item.root)) waiting.push(item.root)
       continue
     }
     try {
@@ -107,10 +119,13 @@ export async function syncSourceItems<I extends SourceItem>(input: {
         continue
       }
       delete failures[item.key]
-      files.push(...read.files)
+      const before = existing.filter(({ path }) => path.startsWith(item.root))
+      const changed = withoutUnchanged(read.files, before)
+      for (const file of changed) bytes += Buffer.byteLength(file.content)
+      files.push(...changed)
       deletePaths.push(
         ...staleSourcePaths(
-          existingPaths.filter((path) => path.startsWith(item.root)),
+          before.map(({ path }) => path),
           read,
         ),
       )
@@ -139,12 +154,42 @@ export async function syncSourceItems<I extends SourceItem>(input: {
       failures: Object.fromEntries(
         Object.entries(failures).filter(([key]) => selected.has(key)),
       ),
+      ...(waiting.length ? { waiting } : {}),
     },
   })
   return {
-    files: withoutUnchanged(files, existing),
+    files,
     deletePaths,
     keepPaths,
     unreachable,
+    ...(bytes >= SOURCE_SYNC_MAX_BYTES && waiting.length
+      ? { continueLater: true }
+      : {}),
   }
+}
+
+/**
+ * The sync problem of a source that selects the items `roots`: the connection
+ * is revoked, or the last sync stopped before it read them all.
+ */
+export async function sourceItemsStatus(input: {
+  provider: ItemSyncConnectionType
+  orgId: string
+  connectionId: string
+  roots: readonly string[]
+  reconnectDetail: string
+}) {
+  const { roots, reconnectDetail, provider: type, ...connection } = input
+  const stored = await getConnectionSyncStatus({ type, ...connection })
+  if (stored.status === "revoked")
+    return { status: "out_of_access" as const, detail: reconnectDetail }
+  const waiting = roots.filter((root) =>
+    stored.sourceSync?.waiting?.includes(root),
+  ).length
+  return waiting
+    ? {
+        status: "ok" as const,
+        detail: `This source is not complete. ctxpipe reads ${waiting} of its ${roots.length} items in the next sync, in about an hour.`,
+      }
+    : null
 }

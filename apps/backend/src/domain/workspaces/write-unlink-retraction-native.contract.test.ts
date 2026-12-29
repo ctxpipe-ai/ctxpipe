@@ -233,6 +233,7 @@ async function projectTip(
       orgId: f.org.id,
       workspaceId: f.workspaceId,
       revision: sha,
+      remote: { url: f.remote, connectionId: null },
       text: yaml,
       files,
       env: parseEnv(process.env),

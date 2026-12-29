@@ -28,6 +28,7 @@ import {
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { buildkiteSourceAdapter } from "./workspace-source-adapter.js"
 
@@ -50,7 +51,9 @@ const unauthorized = () =>
     ? HttpResponse.json({ message: "Unauthorized" }, { status: 401 })
     : undefined
 
+const github = githubCoverage()
 const server = setupServer(
+  ...github.handlers,
   http.get(`${API}/:slug`, ({ params }) => {
     const slug = String(params.slug)
     bk.reads.push(`pipeline:${slug}`)
@@ -175,7 +178,7 @@ async function storedConfig(connectionId: string) {
 describe("Buildkite source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: "error" })
-    seed = await seedSourcesOrg("wsrc_buildkite")
+    seed = await seedSourcesOrg("wsrc_buildkite", { covered: true })
     env = parseEnv(process.env)
   })
   afterEach(() => {

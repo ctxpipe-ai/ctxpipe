@@ -1,21 +1,25 @@
 import { eq } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { repositorySourcePathsAtRevision } from "../workspace-sources/github-sources.js"
 import { projectWorkspaceSources } from "../workspace-sources/project.js"
 import { resolveIngestionV2Run } from "./ingestion-v2-resolve.js"
 
+useMswServer(...githubCoverage().handlers)
+
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 
 describe("the source path of a repository (Postgres + git)", () => {
   beforeAll(async () => {
-    seed = await seedSourcesOrg("v2_resolve")
+    seed = await seedSourcesOrg("v2_resolve", { covered: true })
   })
   afterAll(async () => {
     await seed.cleanup()
@@ -49,6 +53,7 @@ describe("the source path of a repository (Postgres + git)", () => {
           orgId: seed.orgId,
           workspaceId,
           revision,
+          remote: seed.remote,
           text: tree.sourcesFile,
           files: tree.sourceFiles,
           env,

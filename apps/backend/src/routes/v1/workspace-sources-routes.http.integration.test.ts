@@ -8,10 +8,12 @@ import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { projectWorkspaceSources } from "../../domain/workspace-sources/project.js"
 import { encodeSlackBotTokenForDb } from "../../lib/connection-config.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { contextStorage } from "../../test/hono-test-logger.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 
-const server = useMswServer()
+const github = githubCoverage()
+const server = useMswServer(...github.handlers)
 
 // The routes import the OpenWorkflow client, which reads DATABASE_URL on import.
 let routes: typeof import("./workspace-sources-routes.js")
@@ -36,7 +38,7 @@ function createApp({ signedIn = true } = {}) {
 
 describe("Workspace sources HTTP routes (Postgres + git)", () => {
   beforeAll(async () => {
-    seed = await seedSourcesOrg("wsrc_http")
+    seed = await seedSourcesOrg("wsrc_http", { covered: true })
     routes = await import("./workspace-sources-routes.js")
   })
   afterAll(async () => {
@@ -81,6 +83,7 @@ sources:
       orgId: seed.orgId,
       workspaceId,
       revision: sha,
+      remote: seed.remote,
       text: await repo.sourcesText(sha),
       env: parseEnv(process.env),
     })

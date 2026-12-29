@@ -22,8 +22,14 @@ import { listMarkdownFilesAtGitSha } from "../services/git/clone-tree.js"
 const execFileAsync = promisify(execFile)
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
 
-/** A real Postgres org with Workspaces and connections, ids suffixed per run. */
-export async function seedSourcesOrg(name: string) {
+/**
+ * A real Postgres org with Workspaces and connections, ids suffixed per run.
+ * `covered`: its GitHub App covers the repository of each Workspace.
+ */
+export async function seedSourcesOrg(
+  name: string,
+  options: { covered?: true } = {},
+) {
   config({ path: resolve(__dirname, "../../.env.local") })
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
   initDb(process.env.DATABASE_URL)
@@ -33,9 +39,29 @@ export async function seedSourcesOrg(name: string) {
     .insert(organizations)
     .values({ id: orgId, slug: orgId, name, createdAt: new Date() })
   const repositories: string[] = []
+  // The GitHub App of the org. The test answers for GitHub with `githubCoverage`.
+  const githubConnectionId = `con_github_${suffix}`
+  if (options.covered)
+    await withOrgDbContext(orgId, (db) =>
+      db.insert(connections).values({
+        id: githubConnectionId,
+        orgId,
+        type: "github",
+        config: {
+          installationId: 1,
+          ingestAllRepositories: false,
+          includeFutureRepos: false,
+        },
+      }),
+    )
   return {
     orgId,
     suffix,
+    /** The repository of a covered Workspace, as a hydrate gives it. */
+    remote: {
+      url: `https://github.com/acme/hydrated-${suffix}`,
+      connectionId: options.covered ? githubConnectionId : null,
+    },
     async addConnection(type: ConnectionType, config: object = {}) {
       const id = `con_${type}_${Math.random().toString(36).slice(2)}`
       await withOrgDbContext(orgId, (db) =>
@@ -65,6 +91,7 @@ export async function seedSourcesOrg(name: string) {
           displayName: slug,
           workspaceRepositoryUrl: repositoryUrl,
           desiredDefaultBranch: "main",
+          ...(options.covered ? { githubConnectionId } : {}),
         }),
       )
       return id

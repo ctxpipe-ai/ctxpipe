@@ -25,6 +25,7 @@ import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { connectorPathSegment } from "../connectors/path-segment.js"
 import { gitFileBytes } from "../git/file-change.js"
@@ -36,7 +37,8 @@ import {
 } from "./source-adapter.js"
 
 const execFileAsync = promisify(execFile)
-const server = useMswServer()
+const github = githubCoverage()
+const server = useMswServer(...github.handlers)
 const env = () => parseEnv(process.env)
 
 const ENG = "C0ENG0001"
@@ -166,7 +168,7 @@ describe("Slack mention capture through Workspace sources (Postgres, msw, git)",
   beforeAll(async () => {
     if (!process.env.DATABASE_URL)
       throw new Error("DATABASE_URL is required for this integration test")
-    seed = await seedSourcesOrg("slack_src")
+    seed = await seedSourcesOrg("slack_src", { covered: true })
     slack = await seed.addConnection("slack", {
       botTokenEnc: encodeSlackBotTokenForDb("xoxb-test", env()),
       teamId: `T0${seed.suffix}`.slice(0, 20),
@@ -246,6 +248,16 @@ describe("Slack mention capture through Workspace sources (Postgres, msw, git)",
         "slack/channels/C0ENG0001/index.md",
       )
     }
+  })
+
+  it("fails while GitHub does not answer, so that the step of the capture tries again", async () => {
+    github.down = true
+    await expect(capture(ENG)).rejects.toThrow("GitHub did not confirm")
+    expect(await commits(engWorkspace)).toBe(0)
+    github.down = false
+    expect(await capture(ENG)).toMatchObject({ kind: "captured" })
+    expect(await commits(engWorkspace)).toBe(1)
+    expect(await commits(bothWorkspace)).toBe(1)
   })
 
   it("keeps a hostile thread ts from the provider under the channel folder", async () => {
@@ -428,6 +440,7 @@ describe("Slack mention capture through Workspace sources (Postgres, msw, git)",
       orgId: seed.orgId,
       workspaceId: engWorkspace,
       revision: "e".repeat(40),
+      remote: seed.remote,
       text: `version: 1
 sources:
   - id: eng-channels

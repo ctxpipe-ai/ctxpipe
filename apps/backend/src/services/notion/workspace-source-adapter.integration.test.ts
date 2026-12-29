@@ -24,6 +24,7 @@ import {
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { loadNotionStoredConfig } from "./connection-load.js"
 import {
@@ -87,7 +88,9 @@ const failure = (key: string) => {
 const api = "https://api.notion.com/v1"
 // A public IP address: the asset download resolves it with no DNS server.
 const assetUrl = "https://[2600::1]/diagram.png"
+const github = githubCoverage()
 const server = setupServer(
+  ...github.handlers,
   // A RegExp: the path pattern of msw cannot hold an IPv6 host.
   http.get(/^https:\/\/\[2600::1\]\/diagram\.png$/, () =>
     HttpResponse.arrayBuffer(new Uint8Array([137, 80, 78, 71]).buffer, {
@@ -234,7 +237,7 @@ describe("Notion source adapter (Postgres + msw)", () => {
     server.listen({ onUnhandledFrame: "error" })
     // The asset download imports https.request by name: give it the msw copy.
     syncBuiltinESMExports()
-    seed = await seedSourcesOrg("wsrc_notion")
+    seed = await seedSourcesOrg("wsrc_notion", { covered: true })
     env = parseEnv(process.env)
   })
   afterEach(() => {

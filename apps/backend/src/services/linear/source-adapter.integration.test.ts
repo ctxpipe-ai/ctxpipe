@@ -22,12 +22,14 @@ import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { resetLinearGraphqlForTests } from "./graphql.js"
 import { linearSourceAdapter } from "./source-adapter.js"
 import { linearSourceEventFromPayload } from "./source-event.js"
 
-const server = useMswServer()
+const github = githubCoverage()
+const server = useMswServer(...github.handlers)
 const calls: LinearGraphqlCall[] = []
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 let linear: string
@@ -128,7 +130,7 @@ describe("Linear source adapter on the sync frame (Postgres, msw)", () => {
   let revision = 0
 
   beforeAll(async () => {
-    seed = await seedSourcesOrg("linear_src")
+    seed = await seedSourcesOrg("linear_src", { covered: true })
     linear = await seed.addConnection("linear", {
       ...encodeLinearTokensForDb(
         { accessToken: "linear-access", refreshToken: null },

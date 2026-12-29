@@ -72,23 +72,6 @@ export async function getBuildkiteConnection(
   return row ? toConnection(row, env) : undefined
 }
 
-/** The status of a connection, without a decrypt of its secrets. */
-export async function getBuildkiteConnectionStatus(
-  orgId: string,
-  connectionId: string,
-): Promise<BuildkiteConnectionConfigStored["status"] | undefined> {
-  const [row] = await withOrgDbContext(orgId, (db) =>
-    db
-      .select({ config: connections.config })
-      .from(connections)
-      .where(buildkiteRowWhere(orgId, connectionId))
-      .limit(1),
-  )
-  return row
-    ? buildkiteConnectionConfigStoredSchema.parse(row.config).status
-    : undefined
-}
-
 /**
  * Create a connection with a checked API access token, or replace the token
  * of `connectionId` (a reconnect). A reconnect keeps the organization, so
