@@ -848,7 +848,6 @@ export const NextMessageClearsSyncError = meta.story({
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    const bar = () => page.findByRole("region", { name: publishBar })
     const sync = await waitFor(
       () => {
         const button = within(
@@ -860,10 +859,12 @@ export const NextMessageClearsSyncError = meta.story({
       { timeout: 15_000 },
     )
     await userEvent.click(sync)
-    await waitFor(async () =>
-      expect(within(await bar()).getByRole("alert")).toHaveTextContent(
-        "Ask the agent to fetch and rebase.",
-      ),
+    await waitFor(() =>
+      expect(
+        within(page.getByRole("region", { name: publishBar })).getByRole(
+          "alert",
+        ),
+      ).toHaveTextContent("Ask the agent to fetch and rebase."),
     )
     await userEvent.type(
       page.getByPlaceholderText(/continue the conversation/i),
@@ -873,13 +874,15 @@ export const NextMessageClearsSyncError = meta.story({
     await page.findByText("The branch is up to date.", undefined, {
       timeout: 15_000,
     })
-    const next = await bar()
-    expect(within(next).queryByRole("alert")).not.toBeInTheDocument()
-    expect(
-      within(next).getByText(
-        "These changes are only in this chat. Sync them to GitHub.",
-      ),
-    ).toBeVisible()
+    await waitFor(() => {
+      const next = within(page.getByRole("region", { name: publishBar }))
+      expect(next.queryByRole("alert")).not.toBeInTheDocument()
+      expect(
+        next.getByText(
+          "These changes are only in this chat. Sync them to GitHub.",
+        ),
+      ).toBeVisible()
+    })
   },
 })
 
@@ -987,7 +990,7 @@ export const SyncAddsThreadEntry = meta.story({
     // The open pull request has the changes now, so the next step is its merge.
     expect(
       within(page.getByRole("region", { name: publishBar })).getByText(
-        "Merge the pull request to add these changes to the Workspace.",
+        "These changes are in the pull request. Merge it to add them to the Workspace.",
       ),
     ).toBeVisible()
     // A successful Sync has no toast.
@@ -1256,7 +1259,9 @@ export const MergedPullRequest = meta.story({
     )
   },
   parameters: {
-    visual: { viewports: ["desktop"] },
+    visual: {
+      skip: "Behavior test: it shows a conversation with no publish button.",
+    },
     intent:
       "Catches a Create PR button on a branch whose pull request is merged. GitHub gets no second pull request from it. Not for an open pull request.",
     route: "/$orgSlug/ws/$workspaceSlug/$conversationId",

@@ -12,7 +12,6 @@ import {
   conversationCommitPushEnabled,
   conversationPublishErrorMessage,
   conversationPullRequestAction,
-  conversationPullRequestVisible,
 } from "./conversationPublish"
 import {
   conversationGitStatusOptions,
@@ -47,9 +46,8 @@ export function useConversationPublish(input: {
   workspaceId: string
   title: string
   statusEnabled: boolean
+  /** The conversation has a pull request, so its state is read. */
   pullEnabled: boolean
-  fallbackPrState?: string | null
-  fallbackPullUrl?: string | null
   /** The session branch is on GitHub (known without a running sandbox). */
   published?: boolean
 }) {
@@ -152,20 +150,19 @@ export function useConversationPublish(input: {
   const pushPending = useIsMutating({ mutationKey: pushKey }) > 0
   const createPrPending = useIsMutating({ mutationKey: createPrKey }) > 0
   const status = statusQuery.data ?? null
-  // A merged branch gets no second pull request: the next message continues on
-  // a new branch.
-  const pull = pullQuery.data
-  const branchMerged =
-    pull?.prState === "merged" &&
-    (status?.branch ?? pull.branch) === pull.branch
+  const pull = pullEnabled ? pullQuery.data : null
   const publishError = pushMutation.error
     ? conversationPublishErrorMessage("Sync", pushMutation.error)
     : createPrMutation.error
       ? conversationPublishErrorMessage("Create PR", createPrMutation.error)
       : null
-  const pullAction = conversationPullRequestAction(
-    pull?.prState ?? input.fallbackPrState,
-  )
+  const pullAction = createPrPending
+    ? "create"
+    : conversationPullRequestAction({
+        status,
+        pull,
+        published: input.published,
+      })
   const commitEnabled = conversationCommitPushEnabled(status)
 
   const chrome: ConversationCtaChrome = {
@@ -179,15 +176,10 @@ export function useConversationPublish(input: {
       },
     },
     pullRequest: {
-      visible:
-        (!branchMerged &&
-          (conversationPullRequestVisible(status, pullAction) ||
-            // Without a running sandbox the pushed branch is still publishable.
-            (!status && Boolean(input.published)))) ||
-        createPrPending,
-      action: pullAction,
+      visible: pullAction !== null,
+      action: pullAction ?? "create",
       pending: createPrPending,
-      href: pull?.pullUrl ?? input.fallbackPullUrl ?? null,
+      href: pull?.pullUrl,
       onPress: () => {
         pushMutation.reset()
         createPrMutation.mutate()

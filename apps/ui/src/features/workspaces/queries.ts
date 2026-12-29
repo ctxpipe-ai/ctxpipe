@@ -789,7 +789,10 @@ export function applyConversationFileWriteSnapshot(
   })
 }
 
-/** A finished chat turn can change files: reload what the panes show. */
+/**
+ * A finished chat turn can change files, and it moves to a new branch after the
+ * merge of its pull request: reload what the panes and publish buttons show.
+ */
 export function refreshConversationAfterTurn(
   client: QueryClient,
   orgSlug: string,
@@ -801,6 +804,7 @@ export function refreshConversationAfterTurn(
       workspaceKeys.conversationGitStatus(orgSlug, conversationId),
       workspaceKeys.conversationTurnChanges(orgSlug, conversationId),
       workspaceKeys.conversationGitDiffs(orgSlug, conversationId),
+      workspaceKeys.conversationPullRequest(orgSlug, conversationId),
     ].map(async (queryKey) => {
       // A read with no data that waits for its next retry (a 409 while the
       // turn ran) keeps that wait on an invalidate. Cancel it, then read.

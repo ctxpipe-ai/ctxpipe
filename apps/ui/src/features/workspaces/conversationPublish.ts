@@ -14,12 +14,6 @@ export function conversationBranchShortName(branch: string): string {
   return session ? `chat/${session[1]}` : branch
 }
 
-export function conversationPullRequestAction(
-  prState: ConversationPrState | string | null | undefined,
-): "create" | "show" {
-  return prState === "open" ? "show" : "create"
-}
-
 export function conversationGithubTreeHref(
   workspaceRepositoryUrl: string,
   branch: string,
@@ -39,6 +33,8 @@ export function conversationGithubTreeHref(
 }
 
 type ConversationPublishStatus = {
+  /** The session branch that the sandbox is on. */
+  branch?: string
   dirty: boolean
   differsFromDefault: boolean
   unpushed: boolean
@@ -71,15 +67,33 @@ export function conversationCreatePrEnabled(
   return Boolean(status.published) || (status.ahead ?? 0) > 0
 }
 
-export function conversationPullRequestVisible(
-  status: ConversationPublishStatus,
-  action: "create" | "show",
-): boolean {
-  return action === "show" || conversationCreatePrEnabled(status)
+/**
+ * The pull request button of the session branch, or null for no button. The
+ * server refuses a second pull request from a merged branch, and the next
+ * message continues on a new branch.
+ */
+export function conversationPullRequestAction(input: {
+  status: ConversationPublishStatus
+  /** Null: no pull request. Undefined: its state is not known yet. */
+  pull: { branch: string; prState: ConversationPrState } | null | undefined
+  /** The session branch is on GitHub (known without a running sandbox). */
+  published?: boolean
+}): "create" | "show" | null {
+  const { status, pull, published } = input
+  if (pull === undefined) return null
+  // The pull request of an earlier branch says nothing about this branch.
+  const prState =
+    pull && pull.branch === (status?.branch ?? pull.branch)
+      ? pull.prState
+      : null
+  if (prState === "open") return "show"
+  if (prState === "merged") return null
+  const hasCommits = status ? conversationCreatePrEnabled(status) : published
+  return hasCommits ? "create" : null
 }
 
 /**
- * Which header buttons show. One CTA at a time: Sync wins while the branch is
+ * Which publish buttons show, in the header and above the composer. One CTA at a time: Sync wins while the branch is
  * dirty, except while Create PR runs. A PR that exists is a link next to Sync.
  * The pull request button is the CTA unless Sync is.
  */
@@ -200,7 +214,10 @@ export function conversationErrorReason(code: string): string | undefined {
     : undefined
 }
 
-/** The toast text for a failed Sync (commit and push) or Create PR. */
+/**
+ * The text for a failed Sync (commit and push) or Create PR, in the toast and
+ * above the composer.
+ */
 export function conversationPublishErrorMessage(
   action: "Sync" | "Create PR",
   error: unknown,

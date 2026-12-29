@@ -158,7 +158,7 @@ export function WorkspaceChatChrome(props: {
     props.workspace.readOnlyReason,
     props.workspace.conversationWritable,
   )
-  const ctaPlanNow = props.cta ? conversationCtaChromePlan(props.cta) : null
+  const ctaPlanNow = props.cta ? publishButtonsFor(props.cta) : null
   const ctaHasActions = Boolean(ctaPlanNow?.sync || ctaPlanNow?.pullRequest)
   const showWriteBadge = !props.cta && write.tone !== "writable"
   const writeBlocked =
@@ -259,32 +259,24 @@ export function WorkspaceChatChrome(props: {
   )
 }
 
-/**
- * The CTA buttons (Sync, Create PR and Show PR) are small house buttons, 30px
- * high, in the vertical center of the 36px tab row. The filled CTA face is the
- * `cta` token: the primary face, a little dimmer in dark mode.
- */
-const ctaPrimaryClassName = "bg-cta hover:bg-cta/90 pressed:bg-cta/80"
-
 /** The quiet CTA shows its border as a hairline, as the filled faces do. */
 const ctaQuietClassName = "dark:border-white/10"
 
 /** Which publish buttons show for the state of the conversation. */
-export function conversationCtaChromePlan(cta: ConversationCtaChrome) {
-  const prExists =
-    cta.pullRequest.action === "show" && Boolean(cta.pullRequest.href)
-  const plan = conversationCtaPlan({
+export function publishButtonsFor(cta: ConversationCtaChrome) {
+  return conversationCtaPlan({
     syncVisible: cta.commitPush.visible,
     createPrVisible:
       cta.pullRequest.visible && cta.pullRequest.action === "create",
     createPrPending: cta.pullRequest.pending,
-    prExists,
+    prExists:
+      cta.pullRequest.action === "show" && Boolean(cta.pullRequest.href),
   })
-  return plan
 }
 
 /**
- * Sync (commit and push), Create PR, and Show PR as CTA buttons. The
+ * Sync (commit and push), Create PR, and Show PR as CTA buttons: small house
+ * buttons, 30px high, in the vertical center of the 36px tab row. The
  * conversation header and the line above the composer show them. The tools
  * pane shows them only when the conversation column is hidden (`className`).
  */
@@ -301,13 +293,17 @@ export function ConversationCtaActions(props: {
 }) {
   const { commitPush, pullRequest } = props.cta
   const createPrRef = useRef<HTMLButtonElement>(null)
-  const plan = conversationCtaChromePlan(props.cta)
+  const plan = publishButtonsFor(props.cta)
   const showCommit = plan.sync !== null
   const showPrLink = plan.pullRequest === "show"
   const showCreatePr = plan.pullRequest === "create"
   if (!showCommit && !showPrLink && !showCreatePr) return null
   const mainVariant = props.secondary ? "secondary" : "primary"
-  const mainClassName = props.secondary ? undefined : ctaPrimaryClassName
+  // The filled CTA face is the `cta` token: the primary face, a little dimmer
+  // in dark mode.
+  const mainClassName = props.secondary
+    ? undefined
+    : "bg-cta hover:bg-cta/90 pressed:bg-cta/80"
   return (
     <div className={cn("flex shrink-0 items-center gap-1", props.className)}>
       {showCommit ? (

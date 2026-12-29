@@ -9,24 +9,19 @@ const pullUrl = "https://github.com/acme/docs/pull/42"
 
 /** The publish state of a conversation; by default there is nothing to publish. */
 function cta(state: {
-  sync?: Partial<ConversationCtaChrome["commitPush"]>
-  pullRequest?: Partial<ConversationCtaChrome["pullRequest"]>
+  sync?: boolean
+  pullRequest?: "create" | "show"
   error?: string
 }): ConversationCtaChrome {
+  const sync = state.sync ?? false
   return {
-    commitPush: {
-      visible: Boolean(state.sync),
-      enabled: Boolean(state.sync),
-      pending: false,
-      onPress: fn(),
-      ...state.sync,
-    },
+    commitPush: { visible: sync, enabled: sync, pending: false, onPress: fn() },
     pullRequest: {
-      visible: Boolean(state.pullRequest),
-      action: "create",
+      visible: state.pullRequest !== undefined,
+      action: state.pullRequest ?? "create",
       pending: false,
+      href: state.pullRequest === "show" ? pullUrl : null,
       onPress: fn(),
-      ...state.pullRequest,
     },
     error: state.error,
   }
@@ -51,7 +46,7 @@ const meta = preview.meta({
  * member presses Sync to push them to GitHub.
  */
 export const NotSynced = meta.story({
-  args: { cta: cta({ sync: {} }) },
+  args: { cta: cta({ sync: true }) },
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
     await expect(
@@ -75,12 +70,12 @@ export const NotSynced = meta.story({
  * Create PR.
  */
 export const ReadyForPullRequest = meta.story({
-  args: { cta: cta({ pullRequest: {} }) },
+  args: { cta: cta({ pullRequest: "create" }) },
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
     await expect(
       canvas.getByText(
-        "Create a pull request to add these changes to the Workspace.",
+        "These changes are on GitHub. Create a pull request to add them to the Workspace.",
       ),
     ).toBeVisible()
     await userEvent.click(canvas.getByRole("button", { name: "Create PR" }))
@@ -94,12 +89,12 @@ export const ReadyForPullRequest = meta.story({
  * line has a link to the pull request.
  */
 export const PullRequestOpen = meta.story({
-  args: { cta: cta({ pullRequest: { action: "show", href: pullUrl } }) },
+  args: { cta: cta({ pullRequest: "show" }) },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(
       canvas.getByText(
-        "Merge the pull request to add these changes to the Workspace.",
+        "These changes are in the pull request. Merge it to add them to the Workspace.",
       ),
     ).toBeVisible()
     await expect(
@@ -114,9 +109,7 @@ export const PullRequestOpen = meta.story({
  * pull request stays as the quieter button.
  */
 export const PullRequestBehind = meta.story({
-  args: {
-    cta: cta({ sync: {}, pullRequest: { action: "show", href: pullUrl } }),
-  },
+  args: { cta: cta({ sync: true, pullRequest: "show" }) },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await expect(
@@ -136,7 +129,7 @@ export const PullRequestBehind = meta.story({
 export const SyncFailed = meta.story({
   args: {
     cta: cta({
-      sync: {},
+      sync: true,
       error:
         "Sync failed. The branch on GitHub has commits ctxpipe did not push. Ask the agent to fetch and rebase.",
     }),
