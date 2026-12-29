@@ -49,34 +49,41 @@ export async function readChangedFiles(input: {
   const dir = await mkdtemp(join(tmpdir(), "ctxpipe-bitbucket-history-"))
   try {
     await runGit(dir, ["init", "--quiet", "--bare"], { cleanEnv: remote.env })
-    const fetched = await measuredGitFetch("bitbucket.history.fetch", (trace) =>
-      withGitProcessSlot(() =>
-        runGit(
-          dir,
-          [
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--recurse-submodules=no",
-            "--filter=blob:none",
-            "--",
-            remote.url,
-            "+refs/heads/*:refs/heads/*",
-          ],
-          { cleanEnv: { ...remote.env, ...trace }, ...limits },
-        ),
-      ).then(
-        () => true,
-        async (error: Error) => {
-          if (error.message.includes("did not finish in")) return false
+    const fetched = await measuredGitFetch(
+      "bitbucket.history.fetch",
+      async (trace) => {
+        try {
+          await withGitProcessSlot(() =>
+            runGit(
+              dir,
+              [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--recurse-submodules=no",
+                "--filter=blob:none",
+                "--",
+                remote.url,
+                "+refs/heads/*:refs/heads/*",
+              ],
+              { cleanEnv: { ...remote.env, ...trace }, ...limits },
+            ),
+          )
+          return true
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message.includes("did not finish in")
+          )
+            return false
           // The copy of the pack is the first file that gets to the limit. The
           // text of the error depends on which git process stops first.
           const pack = await stat(trace.GIT_TRACE_PACKFILE).catch(() => null)
           if (pack && pack.size >= limits.maxFileBytes) return false
           throw error
-        },
-      ),
+        }
+      },
     )
     if (!fetched) {
       log.warn({
