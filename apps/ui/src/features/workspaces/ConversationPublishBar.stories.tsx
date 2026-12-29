@@ -105,7 +105,7 @@ export const PullRequestOpen = meta.story({
 /**
  * Line above the message box of a Workspace chat: the pull request is open, and
  * then the agent changed more files. Sync is the next step, and the link to the
- * pull request stays as the quieter button.
+ * pull request stays after it.
  */
 export const PullRequestBehind = meta.story({
   args: { cta: cta({ sync: true, pullRequest: "show" }) },

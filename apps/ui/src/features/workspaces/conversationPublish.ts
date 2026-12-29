@@ -33,8 +33,6 @@ export function conversationGithubTreeHref(
 }
 
 type ConversationPublishStatus = {
-  /** The session branch that the sandbox is on. */
-  branch?: string
   dirty: boolean
   differsFromDefault: boolean
   unpushed: boolean
@@ -73,7 +71,7 @@ export function conversationCreatePrEnabled(
  * message continues on a new branch.
  */
 export function conversationPullRequestAction(input: {
-  status: ConversationPublishStatus
+  status: (NonNullable<ConversationPublishStatus> & { branch: string }) | null
   /** Null: no pull request. Undefined: its state is not known yet. */
   pull: { branch: string; prState: ConversationPrState } | null | undefined
   /** The session branch is on GitHub (known without a running sandbox). */
@@ -83,9 +81,7 @@ export function conversationPullRequestAction(input: {
   if (pull === undefined) return null
   // The pull request of an earlier branch says nothing about this branch.
   const prState =
-    pull && pull.branch === (status?.branch ?? pull.branch)
-      ? pull.prState
-      : null
+    pull && (!status || pull.branch === status.branch) ? pull.prState : null
   if (prState === "open") return "show"
   if (prState === "merged") return null
   const hasCommits = status ? conversationCreatePrEnabled(status) : published
@@ -99,17 +95,19 @@ export function conversationPullRequestAction(input: {
  */
 export function conversationCtaPlan(input: {
   syncVisible: boolean
-  createPrVisible: boolean
+  pullRequest: "create" | "show" | null
   createPrPending: boolean
-  prExists: boolean
 }): {
   sync: "cta" | "subtle" | null
   pullRequest: "create" | "show" | null
 } {
-  if (input.prExists) {
+  if (input.pullRequest === "show") {
     return { sync: input.syncVisible ? "cta" : null, pullRequest: "show" }
   }
-  if (input.createPrVisible && (!input.syncVisible || input.createPrPending)) {
+  if (
+    input.pullRequest === "create" &&
+    (!input.syncVisible || input.createPrPending)
+  ) {
     return {
       sync: input.syncVisible ? "subtle" : null,
       pullRequest: "create",

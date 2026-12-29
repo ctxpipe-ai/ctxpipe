@@ -259,16 +259,12 @@ export function WorkspaceChatChrome(props: {
   )
 }
 
-/** The quiet CTA shows its border as a hairline, as the filled faces do. */
-const ctaQuietClassName = "dark:border-white/10"
-
 /** Which publish buttons show for the state of the conversation. */
 export function publishButtonsFor(cta: ConversationCtaChrome) {
   return conversationCtaPlan({
     syncVisible: cta.commitPush.visible,
-    createPrVisible: cta.pullRequest.action === "create",
+    pullRequest: cta.pullRequest.action,
     createPrPending: cta.pullRequest.pending,
-    prExists: cta.pullRequest.action === "show",
   })
 }
 
@@ -282,7 +278,7 @@ export function ConversationCtaActions(props: {
   cta: ConversationCtaChrome
   className?: string
   /**
-   * The main button has the secondary face. The bar above the composer passes
+   * Each button has the secondary face. The line above the composer passes
    * it, because the header has the one primary button of the page.
    */
   secondary?: boolean
@@ -296,12 +292,19 @@ export function ConversationCtaActions(props: {
   const showPrLink = plan.pullRequest === "show"
   const showCreatePr = plan.pullRequest === "create"
   if (!showCommit && !showPrLink && !showCreatePr) return null
-  const mainVariant = props.secondary ? "secondary" : "primary"
+  const secondaryFace = { variant: "secondary" } as const
   // The filled CTA face is the `cta` token: the primary face, a little dimmer
   // in dark mode.
-  const mainClassName = props.secondary
-    ? undefined
-    : "bg-cta hover:bg-cta/90 pressed:bg-cta/80"
+  const mainFace = props.secondary
+    ? secondaryFace
+    : ({
+        variant: "primary",
+        className: "bg-cta hover:bg-cta/90 pressed:bg-cta/80",
+      } as const)
+  // The quiet CTA shows its border as a hairline, as the filled faces do.
+  const quietFace = props.secondary
+    ? secondaryFace
+    : ({ variant: "quiet", className: "dark:border-white/10" } as const)
   return (
     <div className={cn("flex shrink-0 items-center gap-1", props.className)}>
       {showCommit ? (
@@ -311,7 +314,7 @@ export function ConversationCtaActions(props: {
           content="Commit and push your changes to the conversation branch"
         >
           <Button
-            variant={plan.sync === "cta" ? mainVariant : "quiet"}
+            {...(plan.sync === "cta" ? mainFace : quietFace)}
             size="sm"
             isDisabled={!commitPush.enabled || commitPush.pending}
             isPending={commitPush.pending}
@@ -321,7 +324,6 @@ export function ConversationCtaActions(props: {
                 ? "Syncing: commit and push in progress"
                 : "Sync: commit and push your changes"
             }
-            className={plan.sync === "cta" ? mainClassName : ctaQuietClassName}
           >
             <IconCloudUpload stroke={1.6} aria-hidden />
             {commitPush.pending ? "Syncing…" : "Sync"}
@@ -330,13 +332,12 @@ export function ConversationCtaActions(props: {
       ) : null}
       {showPrLink ? (
         <Button
-          variant={plan.sync === "cta" ? "quiet" : mainVariant}
+          {...(plan.sync === "cta" ? quietFace : mainFace)}
           size="sm"
           href={pullRequest.href ?? undefined}
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Show PR (opens in a new tab)"
-          className={plan.sync === "cta" ? ctaQuietClassName : mainClassName}
         >
           <IconGitPullRequest stroke={1.6} aria-hidden />
           Show PR
@@ -345,12 +346,11 @@ export function ConversationCtaActions(props: {
         <>
           <Button
             ref={createPrRef}
-            variant={mainVariant}
+            {...mainFace}
             size="sm"
             isDisabled={pullRequest.pending}
             isPending={pullRequest.pending}
             onPress={pullRequest.onPress}
-            className={mainClassName}
           >
             <IconGitPullRequest stroke={1.6} aria-hidden />
             {pullRequest.pending ? "Creating PR…" : "Create PR"}

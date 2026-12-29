@@ -51,7 +51,7 @@ export function ConversationPublishBar(props: { cta: ConversationCtaChrome }) {
             : "bg-zinc-900/80 ring-white/[0.08]",
         )}
       >
-        <p className="type-body min-w-0 flex-1 basis-64 wrap-anywhere text-foreground">
+        <p className="type-body min-w-0 flex-1 basis-full wrap-anywhere sm:basis-64 text-foreground">
           {text}
         </p>
         {/* On a phone the buttons wrap below the text and stay on the right,

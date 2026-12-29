@@ -493,10 +493,19 @@ export const ConversationWorkspaceMovedWithChanges = meta.story({
       "Send your next message to bring this conversation up to date. Then you can publish.",
     )
     expect(notice).not.toHaveTextContent(/conflict|rebase/i)
-    // The notice gives the next step, so the publish line does not.
-    expect(
-      canvas.queryByRole("region", { name: publishBar }),
-    ).not.toBeInTheDocument()
+    // The header has its publish button, so the publish state has loaded. The
+    // notice gives the next step, so the publish line does not.
+    await waitFor(
+      () => {
+        expect(
+          canvas.getByRole("link", { name: /^Show PR/ }),
+        ).toBeInTheDocument()
+        expect(
+          canvas.queryByRole("region", { name: publishBar }),
+        ).not.toBeInTheDocument()
+      },
+      { timeout: 10_000 },
+    )
   },
 })
 
@@ -654,6 +663,19 @@ const colorAlpha = (color: string) => {
 const publishBar = "Publish your changes"
 const inPublishBar = (button: HTMLElement) =>
   button.closest(`section[aria-label="${publishBar}"]`) !== null
+/** A button of that line, when a press of it has an effect. */
+const enabledPublishButton = (canvasElement: HTMLElement, name: string) =>
+  waitFor(
+    () => {
+      const page = within(canvasElement.ownerDocument.body)
+      const button = within(
+        page.getByRole("region", { name: publishBar }),
+      ).getByRole("button", { name })
+      expect(button).toBeEnabled()
+      return button
+    },
+    { timeout: 15_000 },
+  )
 
 const noPrHandlers = () =>
   workspaceShellHandlers({
@@ -848,15 +870,9 @@ export const NextMessageClearsSyncError = meta.story({
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    const sync = await waitFor(
-      () => {
-        const button = within(
-          page.getByRole("region", { name: publishBar }),
-        ).getByRole("button", { name: /^Sync/ })
-        expect(button).toBeEnabled()
-        return button
-      },
-      { timeout: 15_000 },
+    const sync = await enabledPublishButton(
+      canvasElement,
+      "Sync: commit and push your changes",
     )
     await userEvent.click(sync)
     await waitFor(() =>
@@ -886,7 +902,7 @@ export const NextMessageClearsSyncError = meta.story({
   },
 })
 
-const lateSync = { answer: () => {} }
+const syncGate = responseGate()
 
 /**
  * Workspace page in the org shell, with an open conversation. The member sent a
@@ -897,9 +913,6 @@ export const SyncFailsAfterNextMessage = meta.story({
   tags: ["required"],
   args: { conversationId: "conv_1" },
   beforeEach: ({ msw }) => {
-    const failed = new Promise<void>((resolve) => {
-      lateSync.answer = resolve
-    })
     msw.use(
       http.post(
         ({ request }) =>
@@ -907,7 +920,7 @@ export const SyncFailsAfterNextMessage = meta.story({
             new URL(request.url).pathname,
           ),
         async () => {
-          await failed
+          await syncGate.wait()
           return HttpResponse.json({ error: "session_moved" }, { status: 409 })
         },
       ),
@@ -933,15 +946,9 @@ export const SyncFailsAfterNextMessage = meta.story({
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    const sync = await waitFor(
-      () => {
-        const button = within(
-          page.getByRole("region", { name: publishBar }),
-        ).getByRole("button", { name: /^Sync/ })
-        expect(button).toBeEnabled()
-        return button
-      },
-      { timeout: 15_000 },
+    const sync = await enabledPublishButton(
+      canvasElement,
+      "Sync: commit and push your changes",
     )
     await userEvent.click(sync)
     await userEvent.type(
@@ -950,7 +957,7 @@ export const SyncFailsAfterNextMessage = meta.story({
     )
     await userEvent.click(page.getByRole("button", { name: /send/i }))
     await page.findByText("The file is ready.", undefined, { timeout: 15_000 })
-    lateSync.answer()
+    await syncGate.release()
     await waitFor(
       () =>
         expect(
@@ -1029,15 +1036,9 @@ export const SyncAddsThreadEntry = meta.story({
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    const sync = await waitFor(
-      () => {
-        const button = within(
-          page.getByRole("region", { name: publishBar }),
-        ).getByRole("button", { name: "Sync: commit and push your changes" })
-        expect(button).toBeEnabled()
-        return button
-      },
-      { timeout: 15_000 },
+    const sync = await enabledPublishButton(
+      canvasElement,
+      "Sync: commit and push your changes",
     )
     await page.findByText("How is billing structured?", undefined, {
       timeout: 15_000,
@@ -1402,8 +1403,8 @@ export const MergedPullRequest = meta.story({
 /**
  * Workspace page in the org shell, with an open conversation. The page does not
  * know that the pull request is merged, so it offers Create PR, and the server
- * refuses it. The line above the message box gives the cause, and Create PR
- * goes away.
+ * refuses it. The line above the message box gives the cause until the next
+ * message, and Create PR goes away and stays away.
  */
 export const CreatePrOnMergedBranch = meta.story({
   tags: ["required"],
@@ -1420,10 +1421,18 @@ export const CreatePrOnMergedBranch = meta.story({
       cleanAheadStatus(),
       ...noPrHandlers(),
     )
+    return installAguiWebSocket((threadId, runId) =>
+      conversationAguiTextEvents({
+        threadId,
+        runId,
+        messageId: "msg_same_branch",
+        text: "Nothing changed.",
+      }),
+    ).restore
   },
   parameters: {
     visual: {
-      skip: "Behavior test: the line looks as in the SyncFailed story of ConversationPublishBar, with no button.",
+      skip: "Behavior test: it ends in a conversation with no publish button.",
     },
     intent:
       "Catches a Create PR button that stays after the server refused it for a merged branch. The cause must stay. Not for other refusals.",
@@ -1432,16 +1441,7 @@ export const CreatePrOnMergedBranch = meta.story({
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    const createPr = await waitFor(
-      () => {
-        const button = within(
-          page.getByRole("region", { name: publishBar }),
-        ).getByRole("button", { name: "Create PR" })
-        expect(button).toBeEnabled()
-        return button
-      },
-      { timeout: 15_000 },
-    )
+    const createPr = await enabledPublishButton(canvasElement, "Create PR")
     await userEvent.click(createPr)
     await waitFor(() => {
       expect(
@@ -1449,6 +1449,21 @@ export const CreatePrOnMergedBranch = meta.story({
           "alert",
         ),
       ).toHaveTextContent("Send a message to continue on a new branch.")
+      expect(
+        page.queryByRole("button", { name: /create pr/i }),
+      ).not.toBeInTheDocument()
+    })
+    // The next message removes the cause. The branch is still the merged one.
+    await userEvent.type(
+      page.getByPlaceholderText(/continue the conversation/i),
+      "Is there more to do?",
+    )
+    await userEvent.click(page.getByRole("button", { name: /send/i }))
+    await page.findByText("Nothing changed.", undefined, { timeout: 15_000 })
+    await waitFor(() => {
+      expect(
+        page.queryByRole("region", { name: publishBar }),
+      ).not.toBeInTheDocument()
       expect(
         page.queryByRole("button", { name: /create pr/i }),
       ).not.toBeInTheDocument()

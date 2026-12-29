@@ -4,6 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
+import { useState } from "react"
 import { toast } from "sonner"
 
 import type { ConversationDetail } from "@/features/chat/types"
@@ -48,6 +49,8 @@ export function useConversationPublish(input: {
   statusEnabled: boolean
   /** The conversation has a pull request, so its state is read. */
   pullEnabled: boolean
+  /** The session branch, known without a running sandbox. */
+  lastBranch?: string | null
   /** The session branch is on GitHub (known without a running sandbox). */
   published?: boolean
 }) {
@@ -67,6 +70,11 @@ export function useConversationPublish(input: {
   const pullQuery = useQuery(
     conversationPullRequestOptions(orgSlug, conversationId, pullEnabled),
   )
+  const status = statusQuery.data ?? null
+  const branch = status?.branch ?? input.lastBranch
+  // The branch that the server refused as merged. The page can learn of the
+  // merge from this refusal only, so it stays after the error goes.
+  const [mergedBranch, setMergedBranch] = useState<string | null>(null)
   const pushKey = conversationPushMutationKey(orgSlug, conversationId)
   const createPrKey = conversationCreatePrMutationKey(orgSlug, conversationId)
 
@@ -113,14 +121,7 @@ export function useConversationPublish(input: {
       createConversationPullRequest(orgSlug, conversationId, { title }),
     onError: (error) => {
       toast.error(conversationPublishErrorMessage("Create PR", error))
-      // The server knows the merge before this page does.
-      if (error.message === "pr_merged")
-        void queryClient.invalidateQueries({
-          queryKey: workspaceKeys.conversationPullRequest(
-            orgSlug,
-            conversationId,
-          ),
-        })
+      if (error.message === "pr_merged") setMergedBranch(branch ?? null)
     },
     onSuccess: (result) => {
       queryClient.setQueryData<ConversationDetail>(
@@ -155,7 +156,6 @@ export function useConversationPublish(input: {
 
   const pushPending = useIsMutating({ mutationKey: pushKey }) > 0
   const createPrPending = useIsMutating({ mutationKey: createPrKey }) > 0
-  const status = statusQuery.data ?? null
   const pull = pullEnabled ? pullQuery.data : null
   const publishError = pushMutation.error
     ? conversationPublishErrorMessage("Sync", pushMutation.error)
@@ -163,7 +163,7 @@ export function useConversationPublish(input: {
       ? conversationPublishErrorMessage("Create PR", createPrMutation.error)
       : null
   const branchAction =
-    createPrMutation.error?.message === "pr_merged"
+    mergedBranch && mergedBranch === branch
       ? null
       : conversationPullRequestAction({
           status,

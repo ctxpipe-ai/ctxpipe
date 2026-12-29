@@ -47,6 +47,7 @@ export function useWorkspaceConversationPublish(input: {
     pullEnabled:
       Boolean(input.conversationId) &&
       (conversation?.lastChatPrNumber ?? null) != null,
+    lastBranch: conversation?.lastBranch,
     published: Boolean(conversation?.branchTreeUrl),
   })
   return input.conversationId ? publish : null
