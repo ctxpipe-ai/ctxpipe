@@ -1,6 +1,10 @@
 import { usdAudRate } from "./fx"
 import { errorClass, httpClass, ProviderError, requiredEnv } from "./http"
-import { due as awsDue, rows as awsRows } from "./providers/aws"
+import {
+  creditRows as awsCreditRows,
+  due as awsDue,
+  rows as awsRows,
+} from "./providers/aws"
 import { rows as blacksmithRows } from "./providers/blacksmith"
 import { rows as cloudflareRows } from "./providers/cloudflare"
 import {
@@ -24,6 +28,8 @@ const PROVIDERS: {
   name: string
   rows: (days: string[]) => Promise<CostRow[]>
   due?: (now: Date) => boolean
+  /** Its rows are what credits paid (`billing.credit`), not a cost. */
+  credits?: true
 }[] = [
   { name: "openrouter", rows: openRouterRows },
   { name: "github", rows: githubRows },
@@ -32,6 +38,8 @@ const PROVIDERS: {
   { name: "blacksmith", rows: blacksmithRows },
   { name: "cloudflare", rows: cloudflareRows },
   { name: "aws", rows: awsRows, due: awsDue },
+  // Its own entry: when this query fails, the AWS costs still arrive.
+  { name: "aws-credits", rows: awsCreditRows, due: awsDue, credits: true },
   { name: "linear", rows: linearRows },
 ]
 
@@ -51,11 +59,12 @@ export async function run(): Promise<number> {
   ]).finally(forgetProviderInputs)
 
   const rows: CostRow[] = []
+  const credits: CostRow[] = []
   const statuses: ProviderStatus[] = []
   for (const [index, provider] of entries.entries()) {
     const result = results[index]
     if (result?.status === "fulfilled") {
-      rows.push(...result.value)
+      ;(provider.credits ? credits : rows).push(...result.value)
       statuses.push({ provider: provider.name })
     } else {
       statuses.push({
@@ -88,7 +97,7 @@ export async function run(): Promise<number> {
     // In the VPC the collector takes no headers; a collector behind Cloudflare Access takes them from this variable.
     await postOtlp(
       endpoint,
-      mapRowsToOtlp(rows, fx, statuses, now.getTime()),
+      mapRowsToOtlp(rows, fx, statuses, now.getTime(), credits),
       otlpHeaders(process.env.OTEL_EXPORTER_OTLP_HEADERS ?? ""),
     )
   } catch (err) {

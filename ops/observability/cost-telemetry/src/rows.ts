@@ -96,12 +96,16 @@ export function utcDays(nowMs: number, count: number): string[] {
   return days
 }
 
-/** `observedAtMs` is the time of the run: the observed_at of each point and the time of each status point. */
+/**
+ * `observedAtMs` is the time of the run: the observed_at of each point and the time of each status point. The
+ * `credits` go into their own metric, so a sum of `billing.cost` does not change.
+ */
 export function mapRowsToOtlp(
   rows: CostRow[],
   fx?: FxSample,
   statuses: ProviderStatus[] = [],
   observedAtMs = Date.now(),
+  credits: CostRow[] = [],
 ): OtlpMetricsRequest {
   const observedAtUnixMs = String(observedAtMs)
   const metrics: OtlpMetric[] = []
@@ -121,6 +125,17 @@ export function mapRowsToOtlp(
       gauge: {
         dataPoints: rows.map((row) =>
           dataPoint(row, row.usage, observedAtUnixMs),
+        ),
+      },
+    })
+  }
+  if (credits.length > 0) {
+    metrics.push({
+      name: "billing.credit",
+      unit: "USD",
+      gauge: {
+        dataPoints: credits.map((row) =>
+          dataPoint(row, row.costUsd, observedAtUnixMs),
         ),
       },
     })

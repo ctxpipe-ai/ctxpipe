@@ -13,7 +13,7 @@ import { HttpResponse, http } from "msw"
 import type { CostRow } from "../rows"
 import { useEnv } from "../test-env"
 import { setupFetchMocks } from "../test-msw"
-import { due, rows } from "./aws"
+import { creditRows, due, rows } from "./aws"
 
 const DAYS = ["2026-09-24", "2026-09-25", "2026-09-26"]
 const FETCH_AT = new Date("2026-09-26T12:17:00.000Z")
@@ -285,6 +285,76 @@ describe("aws rows", () => {
   })
 })
 
+describe("aws credit rows", () => {
+  test("reports what credits paid on each day of this month and the month before, also when it is 0", async () => {
+    setSystemTime(FETCH_AT)
+    const bodies: unknown[] = []
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, async ({ request }) => {
+        const body = (await request.json()) as CeBody
+        bodies.push(body)
+        return ceJson(
+          body.NextPageToken
+            ? {
+                ResultsByTime: [
+                  total("2026-09-25", { NetUnblendedCost: "0" }),
+                  total("2026-09-26", { UnblendedCost: "0.5" }),
+                ],
+              }
+            : {
+                NextPageToken: "page-2",
+                ResultsByTime: [
+                  total("2026-08-01", { NetUnblendedCost: "-1.25" }),
+                ],
+              },
+        )
+      }),
+    )
+    const credit = {
+      provider: "aws" as const,
+      sku: "Credit",
+      scope: "all accounts",
+      usage: 0,
+      unit: "",
+      source: "reported" as const,
+    }
+    await expect(creditRows(DAYS)).resolves.toEqual([
+      { ...credit, day: "2026-08-01", costUsd: 1.25 },
+      { ...credit, day: "2026-09-25", costUsd: 0 },
+      { ...credit, day: "2026-09-26", costUsd: -0.5 },
+    ])
+    const request = {
+      TimePeriod: { Start: "2026-08-01", End: "2026-09-27" },
+      Granularity: "DAILY",
+      Metrics: ["NetUnblendedCost", "UnblendedCost"],
+      Filter: { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit"] } },
+    }
+    expect(bodies).toEqual([request, { ...request, NextPageToken: "page-2" }])
+  })
+
+  test("starts in December for a day in January", async () => {
+    let start: string | undefined
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, async ({ request }) => {
+        start = ((await request.json()) as CeBody).TimePeriod.Start
+        return ceJson({ ResultsByTime: [] })
+      }),
+    )
+    await expect(creditRows(["2027-01-31"])).resolves.toEqual([])
+    expect(start).toBe("2026-12-01")
+  })
+
+  test("throws on a day with no total, so that it is not sent as 0", async () => {
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, () => ceJson({ ResultsByTime: [total("2026-09-25", {})] })),
+    )
+    await expect(creditRows(DAYS)).rejects.toThrow("missing its day")
+  })
+})
+
 function assumeRoleXml() {
   return HttpResponse.xml(`<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
   <AssumeRoleResult>
@@ -303,7 +373,11 @@ function assumeRoleXml() {
 </AssumeRoleResponse>`)
 }
 
-type CeBody = { GroupBy: { Key: string }[]; NextPageToken?: string }
+type CeBody = {
+  TimePeriod: { Start: string }
+  GroupBy: { Key: string }[]
+  NextPageToken?: string
+}
 
 /** The second GroupBy key: SERVICE for the usage query, RECORD_TYPE for the query of the other record types. */
 function groupKey(body: CeBody): string | undefined {
@@ -343,6 +417,21 @@ function result(start: string, groups: unknown[]) {
     Estimated: true,
     Groups: groups,
     Total: {},
+  }
+}
+
+/** One day of a query without groups. */
+function total(start: string, amounts: Record<string, string>) {
+  return {
+    TimePeriod: { Start: start, End: exclusiveNext(start) },
+    Estimated: true,
+    Groups: [],
+    Total: Object.fromEntries(
+      Object.entries(amounts).map(([name, Amount]) => [
+        name,
+        { Amount, Unit: "USD" },
+      ]),
+    ),
   }
 }
 
