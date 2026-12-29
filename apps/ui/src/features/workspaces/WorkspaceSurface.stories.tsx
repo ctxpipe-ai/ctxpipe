@@ -1649,8 +1649,8 @@ export const SettingsPane = meta.story({
 
 /**
  * Workspace page in the org shell, with the Settings pane open. A link from
- * Home lands on the upgrades in the Status group. Only the scroll area of the
- * pane moves, so no outer box scrolls and the pane keeps filling the panel.
+ * Home opens the Upgrades row, under the list that has the upgrade to start. No
+ * outer box scrolls, so the pane keeps filling the panel.
  */
 export const SettingsPaneLandsOnUpgrades = meta.story({
   beforeEach: ({ msw }) => {
@@ -1667,8 +1667,11 @@ export const SettingsPaneLandsOnUpgrades = meta.story({
       const found = canvasElement.querySelector<HTMLElement>(
         "#workspace-settings-upgrades",
       )
-      expect(found).toHaveFocus()
-      return found as HTMLElement
+      if (!found) throw new Error("The Upgrades row is missing")
+      expect(
+        within(found).getByRole("button", { name: /^Upgrades/ }),
+      ).toHaveAttribute("aria-expanded", "true")
+      return found
     })
     await document.fonts.ready
     const panel = group.closest<HTMLElement>('[role="tabpanel"]')
@@ -1710,7 +1713,7 @@ export const FixUsingAgentOpensChat = meta.story({
     const canvas = within(canvasElement)
     await userEvent.click(
       await canvas.findByRole("button", {
-        name: "Fix knowledge/billing/tax.md using agent",
+        name: "Fix using agent",
       }),
     )
     await waitFor(() =>
@@ -1743,8 +1746,8 @@ async function expectNoDetailPoll() {
 
 /**
  * Workspace page in the org shell, with the Settings pane open: the GitHub
- * write access check failed, so the fast poll stops and a Check again alert
- * shows. A slow poll of 30 s goes on.
+ * write access check failed, so the fast poll stops and the list has an item
+ * with Check again. A slow poll of 30 s goes on.
  */
 export const WriteCheckFailedStopsPolling = meta.story({
   tags: ["required"],
@@ -1806,31 +1809,22 @@ export const WriteCheckFailedStopsPolling = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const alert = await waitFor(
-      () => {
-        const found = canvas
-          .getAllByRole("alert")
-          .find((el) =>
-            el.textContent?.includes("Could not check write access"),
-          )
-        if (!found) throw new Error("The failed write check alert is missing")
-        return found
-      },
+    const need = await canvas.findByRole(
+      "listitem",
+      { name: "Could not check write access" },
       { timeout: 10_000 },
     )
-    await expect(alert).toHaveTextContent(writeCheckFailedReason)
+    await expect(need).toHaveTextContent(writeCheckFailedReason)
     await expectNoDetailPoll()
 
     await userEvent.click(
-      within(alert).getByRole("button", { name: "Check again" }),
+      within(need).getByRole("button", { name: "Check again" }),
     )
-    await waitFor(
-      () =>
-        expect(
-          canvas.getAllByText("ctxpipe can push to this repository.").length,
-        ).toBeGreaterThan(0),
-      { timeout: 10_000 },
-    )
+    // The item goes away by itself, and the row has the new state.
+    await waitFor(() => expect(canvas.getByText("Writable")).toBeVisible(), {
+      timeout: 10_000,
+    })
+    await expect(canvas.getByText("Nothing needs you.")).toBeVisible()
     await expect(canvas.queryByText("Could not check write access")).toBeNull()
     await expectNoDetailPoll()
   },
@@ -1884,38 +1878,24 @@ export const WriteCheckStallStopsPolling = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    // A stalled check is a wait: a status row, not a warning.
-    const row = await waitFor(
-      () => {
-        const found = canvas
-          .getAllByRole("status")
-          .find((el) => el.textContent?.includes("Still checking write access"))
-        if (!found) throw new Error("The stalled check row is missing")
-        return found
-      },
-      { timeout: 10_000 },
-    )
+    const stalled = () =>
+      canvas.findByRole(
+        "listitem",
+        { name: "Still checking write access" },
+        { timeout: 10_000 },
+      )
+    const need = await stalled()
     await expectNoDetailPoll()
 
     // Check again resets the timer, so polling starts again.
     const reads = writeCheck.detailReads
     await userEvent.click(
-      within(row).getByRole("button", { name: "Check again" }),
+      within(need).getByRole("button", { name: "Check again" }),
     )
     await waitFor(() => expect(writeCheck.detailReads).toBeGreaterThan(reads), {
       timeout: 10_000,
     })
-    await waitFor(
-      () =>
-        expect(
-          canvas
-            .getAllByRole("status")
-            .some((el) =>
-              el.textContent?.includes("Still checking write access"),
-            ),
-        ).toBe(true),
-      { timeout: 10_000 },
-    )
+    await expect(await stalled()).toBeVisible()
   },
 })
 
@@ -2040,13 +2020,10 @@ export const LostAccessReturns = meta.story({
     await expect(opened[0]).toContain(
       "https://github.com/apps/ctxpipe/installations/new?state=",
     )
-    await waitFor(
-      () =>
-        expect(
-          canvas.getAllByText("ctxpipe can push to this repository.").length,
-        ).toBeGreaterThan(0),
-      { timeout: 10_000 },
-    )
+    await waitFor(() => expect(canvas.getByText("Writable")).toBeVisible(), {
+      timeout: 10_000,
+    })
+    await expect(canvas.getByText("Nothing needs you.")).toBeVisible()
     await expect(
       canvas.queryByRole("button", { name: /^Read-only/ }),
     ).toBeNull()
@@ -2135,6 +2112,9 @@ async function deleteOpenWorkspace(canvasElement: HTMLElement) {
     subtree: true,
     characterData: true,
   })
+  await userEvent.click(
+    await body.findByRole("button", { name: /^Danger zone/ }),
+  )
   await userEvent.click(
     await body.findByRole("button", { name: "Delete Workspace" }),
   )

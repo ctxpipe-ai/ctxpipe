@@ -103,7 +103,7 @@ const WorkspaceSchema = z
     readOnlyReason: z.string().nullable(),
     writeAccessFix: z.enum(WRITE_ACCESS_FIXES).nullable().openapi({
       description:
-        "The step that ends the state in `readOnlyReason`. `github_access`: give the GitHub App access on GitHub. `select_repository`: select the repository of the Workspace again. `format_file`: repair `.ctxpipe/workspace.yaml`. `check_again`: GitHub did not answer, and ctxpipe checks again. `null` when no step is necessary or a user cannot end the state.",
+        "The step that ends the state in `readOnlyReason`. `github_access`: give the GitHub App access on GitHub. `select_repository`: select the repository of the Workspace again. `format_file`: repair `.ctxpipe/workspace.yaml`. `check_again`: GitHub did not answer, and ctxpipe checks again. `upgrade_ctxpipe`: the operator installs a newer ctxpipe version. `null` when no step is necessary or a user cannot end the state.",
     }),
     mostRecentConversationId: z.string().nullable().optional(),
     createdAt: z.string().datetime(),

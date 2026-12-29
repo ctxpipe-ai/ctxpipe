@@ -20,3 +20,8 @@ export function formatDate(iso: string): string {
 
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(d)
 }
+
+/** A count with its noun, for example "1 source" or "3 sources". */
+export function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`
+}

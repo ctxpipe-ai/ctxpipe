@@ -50,7 +50,8 @@ export const WORKSPACE_UPGRADES_HASH = "upgrades"
  * scan starts it (Always update) or when the user starts it elsewhere (15 s).
  * A re-ingestion that is still blocked for the format, while the Workspace
  * has the new format, waits for the scan after the hydrate (3 s, CTX-944).
- * Nothing else changes by itself: no polling.
+ * An item that is blocked on the write access changes when the access comes
+ * back (15 s). Nothing else changes by itself: no polling.
  */
 export function upgradePollInterval(
   items:
@@ -80,23 +81,37 @@ export function upgradePollInterval(
     checking
   )
     return 3_000
-  if (statuses.includes("pr_open") || statuses.includes("awaiting_operator"))
+  if (
+    statuses.includes("pr_open") ||
+    statuses.includes("awaiting_operator") ||
+    items?.some((item) => item.blockedReason === "write_access")
+  )
     return 15_000
   return false
 }
 
-/** The refetch interval of the upgrades read: no poll after an error. */
+/**
+ * The refetch interval of the upgrades read: no poll after an error. A format
+ * file that is not valid, or an old format with no item yet, waits for a scan
+ * (15 s).
+ */
 export function upgradesRefetchInterval(query: {
   queryKey?: readonly unknown[]
   state: { status: string; data: WorkspaceUpgrades | undefined }
 }): number | false {
-  return query.state.status === "error"
-    ? false
-    : upgradePollInterval(
-        query.state.data?.items,
-        query.state.data?.formatVersion,
-        query.queryKey?.slice(1, 3).join("/"),
-      )
+  const { status, data } = query.state
+  if (status === "error") return false
+  const waitsForScan =
+    typeof data?.formatVersion === "number" &&
+    data.formatVersion < data.codeFormat
+  return (
+    upgradePollInterval(
+      data?.items,
+      data?.formatVersion,
+      query.queryKey?.slice(1, 3).join("/"),
+    ) ||
+    (waitsForScan && 15_000)
+  )
 }
 
 export function workspaceUpgradesOptions(

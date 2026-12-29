@@ -63,7 +63,7 @@ export function UpgradeRunProgress(props: {
         ) : null}
         {props.hideLeaveHint
           ? null
-          : "You can leave this page. The work continues, and this card shows its state when you come back."}
+          : "You can leave this page. The work continues, and this page shows its state when you come back."}
       </p>
     </section>
   )

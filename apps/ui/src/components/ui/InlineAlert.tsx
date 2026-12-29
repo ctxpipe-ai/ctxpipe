@@ -9,11 +9,16 @@ import type { ReactNode } from "react"
 
 type InlineAlertVariant = "error" | "warning" | "success"
 
+/**
+ * The warning look: a dark surface with a yellow border and a yellow icon
+ * (product owner, 2026-11-14). A banner, an inline warning, and the list of
+ * what needs the user in Workspace settings use it.
+ */
+export const warningSurface = "border-amber-300 bg-zinc-900 text-zinc-50"
+
 const variantClass: Record<InlineAlertVariant, string> = {
   error: "border-red-500/40 bg-red-950/35 text-red-50",
-  // A dark surface with a yellow border and a yellow icon (product owner,
-  // 2026-11-14). A banner and an inline warning use this one look.
-  warning: "border-amber-300 bg-zinc-900 text-zinc-50",
+  warning: warningSurface,
   success: "border-teal-500/40 bg-teal-950/25 text-teal-50",
 }
 
@@ -52,8 +57,8 @@ export function InlineAlert({
   actionsPlacement?: "below" | "end"
   /**
    * `false`: no frame and no surface, only the colored icon, the text and the
-   * actions. Use it inside a block that already shows the problem (a settings
-   * card with the amber edge), so that the block has one warning signal.
+   * actions. Use it inside a block that has its own frame (a row of Workspace
+   * settings), so that the message has no second one.
    */
   framed?: boolean
 }) {
