@@ -88,9 +88,8 @@ const failure = (key: string) => {
 const api = "https://api.notion.com/v1"
 // A public IP address: the asset download resolves it with no DNS server.
 const assetUrl = "https://[2600::1]/diagram.png"
-const github = githubCoverage()
 const server = setupServer(
-  ...github.handlers,
+  ...githubCoverage().handlers,
   // A RegExp: the path pattern of msw cannot hold an IPv6 host.
   http.get(/^https:\/\/\[2600::1\]\/diagram\.png$/, () =>
     HttpResponse.arrayBuffer(new Uint8Array([137, 80, 78, 71]).buffer, {

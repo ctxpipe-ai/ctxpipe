@@ -1,12 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { and, eq, sql } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { beforeAll, expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
-import { getSystemDb, withOrgDbContext } from "../../db/client.js"
+import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
 import { workspaces, workspaceWriteJobs } from "../../db/schema/workspaces.js"
 import {
@@ -63,6 +63,12 @@ async function runConnectorMirror(f: Fixture, jobId: string) {
     await worker.stop()
     await backend.stop()
   }
+}
+
+/** A write needs a source in the repository that planned it. */
+const ENG_SOURCE = {
+  path: "sources/linear/eng.md",
+  body: "---\nprovider: linear\nconnection: con_linear\nteams: [ENG]\n---\n",
 }
 
 async function connectorMirrorJobs(f: Fixture) {
@@ -375,6 +381,7 @@ it(
         githubWriteView: "writable",
         writeStatus: "writable",
         files: [
+          ENG_SOURCE,
           { path: "knowledge/owner.md", body: "# Owner\n" },
           {
             path: "linear/teams/ENG/README.md",
@@ -430,6 +437,7 @@ it(
         githubWriteView: "writable",
         writeStatus: "writable",
         files: [
+          ENG_SOURCE,
           { path: "linear/teams/ENG/README.md", body: "# ENG\n" },
           ...odd.map((path) => ({ path, body: "# Odd\n" })),
         ],
@@ -483,6 +491,7 @@ it(
         githubWriteView: "writable",
         writeStatus: "writable",
         files: [
+          ENG_SOURCE,
           { path: "linear/teams/ENG/ok.md", body: old("ok") },
           { path: dotted, body: old("notes") },
         ],
@@ -551,6 +560,7 @@ it(
         githubWriteView: "writable",
         writeStatus: "writable",
         files: [
+          ENG_SOURCE,
           { path: removed, body: "# Removed\n" },
           { path: kept, body: "# Kept\n" },
         ],
@@ -620,7 +630,7 @@ it(
 )
 
 it(
-  "syncs before the source rows have the new revision",
+  "drops a write when a relink during the read gives a root folder with no sources, and syncs before the source rows have the new revision",
   { timeout: 90_000 },
   async () => {
     const sourcePath = "sources/linear/eng.md"
@@ -635,6 +645,7 @@ it(
             path: sourcePath,
             body: "---\nprovider: linear\nconnection: con_linear_gap\nteams: [ENG]\n---\n",
           },
+          { path: "docs/notes.md", body: "# Notes\n" },
         ],
       },
       async (f) => {
@@ -647,7 +658,7 @@ it(
           }),
         )
         const env = parseEnv(process.env)
-        const sync = () =>
+        const sync = (duringRead?: () => Promise<unknown>) =>
           syncConnectionSources({
             orgId: f.org.id,
             connectionId: "con_linear_gap",
@@ -656,10 +667,13 @@ it(
             adapter: {
               provider: "linear",
               managedPaths: () => ["linear/teams/ENG/"],
-              fetch: async () => ({
-                files: [{ path: "linear/teams/ENG/total.md", content: page }],
-                deletePaths: [],
-              }),
+              fetch: async () => {
+                await duringRead?.()
+                return {
+                  files: [{ path: "linear/teams/ENG/total.md", content: page }],
+                  deletePaths: [],
+                }
+              },
             },
             write: async (write) => {
               await writeWorkspaceSlice(write, env)
@@ -676,6 +690,16 @@ it(
         expect(await rows()).toMatchObject([
           { sourceKey: sourcePath, status: "ok", revision: projected },
         ])
+        const setRoot = (rootPath: string) =>
+          withOrgDbContext(f.org.id, (db) =>
+            db
+              .update(workspaces)
+              .set({ rootPath })
+              .where(eq(workspaces.id, f.workspaceId)),
+          )
+        await sync(() => setRoot("docs"))
+        expect(await connectorMirrorJobs(f)).toEqual([])
+        await setRoot("")
         writeFileSync(join(f.directory, "notes.md"), "Notes\n")
         f.git("add", "notes.md")
         f.git(
@@ -701,53 +725,6 @@ it(
           workspaces: [f.workspaceId],
         })
         expect(await connectorMirrorJobs(f)).toHaveLength(1)
-      },
-    )
-  },
-)
-
-it(
-  "keeps a file of the new repository below a path of a source of the earlier repository after a relink",
-  { timeout: 90_000 },
-  async () => {
-    const path = "linear/teams/ENG/notes.md"
-    await withNativeHydrationFixture(
-      {
-        github: true,
-        githubWriteView: "writable",
-        writeStatus: "writable",
-        files: [{ path, body: "# Notes\n" }],
-      },
-      async (f) => {
-        const scope = { orgId: f.org.id, workspaceId: f.workspaceId }
-        await replaceWorkspaceSourceRows({
-          ...scope,
-          revision: "a".repeat(40),
-          rows: [
-            {
-              sourceKey: "sources/linear/eng.md",
-              provider: "linear",
-              connectionId: "con_linear_earlier",
-              scope: { teams: ["ENG"] },
-              status: "ok",
-              statusDetail: null,
-            },
-          ],
-        })
-        await withOrgDbContext(f.org.id, (db) =>
-          db
-            .update(workspaces)
-            .set({ activeProjectionUrl: "https://github.com/acme/earlier" })
-            .where(eq(workspaces.id, f.workspaceId)),
-        )
-        await f.publish()
-        expect(await listWorkspaceSourceRows(scope)).toEqual([])
-        const cleanups = await getSystemDb().execute(sql`
-          select id from openworkflow.workflow_runs
-          where workflow_name = 'workspace-sources-sync'
-            and input->>'orgId' = ${f.org.id}
-        `)
-        expect(cleanups.rows).toEqual([])
       },
     )
   },

@@ -31,9 +31,8 @@ const site = {
   spaces: [{ id: "100", key: "ENG", name: "Engineering", homepageId: "1" }],
   failingPages: new Set<string>(),
 }
-const github = githubCoverage()
 const server = setupServer(
-  ...github.handlers,
+  ...githubCoverage().handlers,
   http.get(`${api}/api/v2/spaces`, () =>
     HttpResponse.json({ results: site.spaces }),
   ),

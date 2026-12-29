@@ -131,9 +131,8 @@ function answer(operationName: string, variables: Record<string, string>) {
   }
 }
 
-const github = githubCoverage()
 const server = setupServer(
-  ...github.handlers,
+  ...githubCoverage().handlers,
   http.post("https://core-api.uk.plain.com/graphql/v1", async ({ request }) => {
     const { operationName, variables } = (await request.json()) as {
       operationName: string

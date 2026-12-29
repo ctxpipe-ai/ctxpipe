@@ -12,8 +12,7 @@ import { githubCoverage } from "../../test/github-coverage.js"
 import { contextStorage } from "../../test/hono-test-logger.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 
-const github = githubCoverage()
-const server = useMswServer(...github.handlers)
+const server = useMswServer(...githubCoverage().handlers)
 
 // The routes import the OpenWorkflow client, which reads DATABASE_URL on import.
 let routes: typeof import("./workspace-sources-routes.js")

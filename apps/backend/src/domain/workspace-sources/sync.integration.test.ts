@@ -2,15 +2,10 @@ import { eq } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
-import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { workspaces } from "../../db/schema/workspaces.js"
-import {
-  listWorkspaceSourceRows,
-  replaceWorkspaceSourceRows,
-} from "../../models/workspace-sources.js"
-import { commitHydrateProjection } from "../../models/workspaces.js"
+import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { slackSourceAdapter } from "../../services/slack/source-adapter.js"
 import { fakeSourceAdapter } from "../../test/fake-source-adapter.js"
 import { commitGitTree, removeGitTrees } from "../../test/git-tree.js"
@@ -160,77 +155,41 @@ describe("Workspace source sync frame (Postgres)", () => {
     github.refusal = null
   })
 
-  it("skips the rows of the earlier repository after a relink, until the projection of the new one", async () => {
+  it("skips the rows of the earlier repository from a relink to the next hydrate", async () => {
     const forge = await seed.addConnection("forge")
     const workspaceId = await seed.addWorkspace("relinked")
-    const sha = "b".repeat(40)
-    const project = (revision: string) =>
-      replaceWorkspaceSourceRows({
-        orgId: seed.orgId,
-        workspaceId,
-        revision,
-        rows: [source("eng-docs", forge, ["ENG"])],
-      })
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "a".repeat(40),
+      rows: [source("eng-docs", forge, ["ENG"])],
+    })
     const { adapter, fetches } = fakeSourceAdapter({ ENG: { home: "# ENG" } })
-    const sync = () =>
-      syncConnectionSources({
+    const syncWithActive = async (activeProjectionUrl: string) => {
+      await withOrgDbContext(seed.orgId, (db) =>
+        db
+          .update(workspaces)
+          .set({ activeProjectionUrl })
+          .where(eq(workspaces.id, workspaceId)),
+      )
+      return syncConnectionSources({
         orgId: seed.orgId,
         connectionId: forge,
         env: parseEnv(process.env),
         adapter,
         write: async () => undefined,
       })
-    const skipped = { fetchedScopes: 0, workspaces: [] }
-    await project("a".repeat(40))
-    const [workspace] = await withOrgDbContext(seed.orgId, (db) =>
-      db
-        .update(workspaces)
-        .set({
-          activeProjectionUrl: "https://github.com/acme/earlier",
-          desiredSha: sha,
-        })
-        .where(eq(workspaces.id, workspaceId))
-        .returning(),
-    )
-    if (!workspace) throw new Error("The Workspace is missing")
-    expect(await sync()).toEqual(skipped)
-
-    // The hydrate of the new repository is active, and did not project yet.
-    const committed = await withOrgIdContext(
-      { id: seed.orgId, slug: seed.orgId },
-      () =>
-        commitHydrateProjection({
-          orgId: seed.orgId,
-          revision: {
-            workspaceId,
-            access: "read",
-            generation: workspace.desiredGeneration,
-            remote: {
-              url: workspace.workspaceRepositoryUrl,
-              connectionId: workspace.githubConnectionId,
-            },
-            defaultBranch: "main",
-            sha,
-          },
-          displayName: null,
-          formatVersion: null,
-          legacyKnowledgeFiles: 0,
-          units: [],
-          skipped: [],
-        }),
-    )
-    expect(committed).not.toBeNull()
-    expect(
-      await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId }),
-    ).toEqual([])
-    expect(await sync()).toEqual(skipped)
-    expect(fetches).toEqual([])
-
-    await project(sha)
-    expect(await sync()).toEqual({
-      fetchedScopes: 1,
-      workspaces: [workspaceId],
+    }
+    expect(await syncWithActive("https://github.com/acme/earlier")).toEqual({
+      fetchedScopes: 0,
+      workspaces: [],
     })
+    expect(fetches).toEqual([])
+    expect(
+      await syncWithActive(
+        `https://github.com/acme/relinked-${seed.suffix}.git`,
+      ),
+    ).toEqual({ fetchedScopes: 1, workspaces: [workspaceId] })
   })
 
   it("stamps each mirror file with the path of the source that owns it", async () => {

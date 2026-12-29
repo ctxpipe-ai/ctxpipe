@@ -1027,16 +1027,14 @@ export async function readRepoCoverage(
 ): Promise<"covers" | "foreign" | "unknown"> {
   const [owner, repo, ...rest] = input.repoFullName.split("/")
   if (!owner || !repo || rest.length > 0) return "unknown"
-  const installation = await getGithubInstallationByConnectionId(
-    orgId,
-    input.githubConnectionId,
-  )
-  if (!installation || installation.installationId == null) return "unknown"
   const row = await loadGithubConnectionRow(orgId, input.githubConnectionId)
-  if (!row) return "unknown"
+  const installationId = row && githubConnectionToShape(row).installationId
+  if (!row || installationId == null) return "unknown"
   let app: App
   try {
     app = buildAppForConnection(row, env)
+    // The credentials can also fail to sign: GitHub is not asked yet.
+    await app.octokit.auth({ type: "app" })
   } catch {
     return "unknown"
   }
@@ -1045,7 +1043,7 @@ export async function readRepoCoverage(
   const { data: minted } = await app.octokit.request(
     "POST /app/installations/{installation_id}/access_tokens",
     {
-      installation_id: installation.installationId,
+      installation_id: installationId,
       repositories: request.repositoryNames,
       permissions: request.permissions,
       request: { retries: 0 },

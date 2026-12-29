@@ -5,8 +5,8 @@ import { stubGithubApp } from "./ingest-github.js"
 /**
  * GitHub answers for the coverage check of a repository. The App covers each
  * repository, but not the ones in `foreign`. While `refusal` is set, GitHub
- * refuses each token with it. `minted` and `asked` list the repositories of the
- * token requests and of the repository reads. Call it before the file reads
+ * refuses each token with it. `minted` counts the token requests, and `asked`
+ * lists the repositories that it reads. Call it before the file reads
  * the environment: it stubs the App credentials that sign the request.
  */
 export function githubCoverage() {
@@ -14,16 +14,15 @@ export function githubCoverage() {
   const github = {
     foreign: new Set<string>(),
     refusal: null as { status: number; message: string } | null,
-    minted: [] as string[],
+    minted: 0,
     asked: [] as string[],
     handlers: [] as RequestHandler[],
   }
   github.handlers = [
     http.post(
       "https://api.github.com/app/installations/:id/access_tokens",
-      async ({ request }) => {
-        const body = (await request.json()) as { repositories: string[] }
-        github.minted.push(...body.repositories)
+      () => {
+        github.minted += 1
         if (github.refusal)
           return HttpResponse.json(
             { message: github.refusal.message },

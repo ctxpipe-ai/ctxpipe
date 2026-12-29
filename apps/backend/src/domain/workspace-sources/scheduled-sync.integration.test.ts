@@ -33,9 +33,8 @@ const CHECKOUT = "PSVC001"
 const GONE = "PSVC404"
 const DAY_MS = 24 * 60 * 60 * 1000
 
-const github = githubCoverage()
 const server = setupServer(
-  ...github.handlers,
+  ...githubCoverage().handlers,
   http.get(`${API}/services/:serviceId`, ({ params }) =>
     params.serviceId === GONE
       ? HttpResponse.json({ error: "not found" }, { status: 404 })

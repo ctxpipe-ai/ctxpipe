@@ -18,7 +18,6 @@ import { assertNotInOrgDbContext, getOrgDb } from "../db/client.js"
 import { conversations } from "../db/schema/conversations.js"
 import { repositories } from "../db/schema/repositories.js"
 import { repositoryCheckouts } from "../db/schema/repository_checkouts.js"
-import { workspaceSources } from "../db/schema/workspace_sources.js"
 import {
   orgFirstWorkspaces,
   orgMemberPreferences,
@@ -1420,10 +1419,7 @@ export async function commitHydrateProjection(input: {
       // Lock the row first: the partial write needs the active projection
       // that it diffs against to stay the same until the commit.
       const [current] = await tx
-        .select({
-          activeRevision: workspaces.activeRevision,
-          activeUrl: workspaces.activeProjectionUrl,
-        })
+        .select({ activeRevision: workspaces.activeRevision })
         .from(workspaces)
         .where(eq(workspaces.id, input.revision.workspaceId))
         .for("update")
@@ -1469,20 +1465,6 @@ export async function commitHydrateProjection(input: {
         )
         .returning({ id: workspaces.id })
       if (!updated) return null
-      // After a relink, no connector source of the earlier repository counts
-      // for the new one. GitHub and git rows hold the pins of the linked
-      // repositories, so they stay for the projection.
-      if (current?.activeUrl && current.activeUrl !== input.revision.remote.url)
-        await tx
-          .delete(workspaceSources)
-          .where(
-            and(
-              eq(workspaceSources.orgId, input.orgId),
-              eq(workspaceSources.workspaceId, input.revision.workspaceId),
-              sql`${workspaceSources.provider} is distinct from 'github'`,
-              sql`${workspaceSources.provider} is distinct from 'git'`,
-            ),
-          )
 
       const now = new Date()
       const row = (unit: HydrateUnit) => ({

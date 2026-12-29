@@ -59,9 +59,8 @@ const unauthorized = () =>
     ? HttpResponse.json({ error: "unauthorized" }, { status: 401 })
     : undefined
 
-const github = githubCoverage()
 const server = setupServer(
-  ...github.handlers,
+  ...githubCoverage().handlers,
   http.get(`${API}/services/:serviceId`, ({ params }) => {
     const serviceId = String(params.serviceId)
     pd.reads.push(`service:${serviceId}`)

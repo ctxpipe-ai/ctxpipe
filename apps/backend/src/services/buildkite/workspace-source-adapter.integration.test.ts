@@ -196,13 +196,13 @@ describe("Buildkite source adapter (Postgres + msw)", () => {
     const connection = await seed.addConnection("buildkite", installed())
     const web = await addSource(connection, "bk-web", ["web-app"])
     const both = await addSource(connection, "bk-both", ["web-app", "deploy"])
-    github.minted.length = 0
+    github.minted = 0
     github.asked.length = 0
 
     const writes = await sync(connection)
 
     // Two requests to GitHub for each Workspace: a token and the repository.
-    expect(github.minted).toHaveLength(2)
+    expect(github.minted).toBe(2)
     expect(github.asked).toHaveLength(2)
 
     expect(bk.reads.sort()).toEqual([
