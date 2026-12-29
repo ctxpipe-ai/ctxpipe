@@ -250,6 +250,14 @@ function readIndex(step) {
     : []
 }
 
+/** The file name of a name: lower case letters and digits, with `-` between. */
+export function slug(text) {
+  return String(text)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+}
+
 /** Lower case, letters and digits only: "@Org/Drizzle-ORM" and "org drizzle orm" are equal. */
 export function nameKey(text) {
   return String(text ?? "")
@@ -497,8 +505,9 @@ function claimPredicate(raw) {
  * decoded: the validator rewrites the quotes, so a path with a space can be
  * plain, single quoted, or double quoted.
  *
- * The reader follows the YAML structure. The sandbox has no YAML parser, so
- * it reads only what it can read with certainty: a top-level key at column
+ * The reader follows the YAML structure. It is a line reader and not the
+ * parser of `yaml-lib.mjs`, because the writer edits the same lines. So it
+ * reads only what it can read with certainty: a top-level key at column
  * 0, then the `claims:` list item by item. In a claim item it reads only the
  * keys at the item's key column, and it forgets the target and the
  * predicate at each new item. A line that is deeper than those keys belongs
@@ -1202,6 +1211,30 @@ export function listTexts(step, path) {
 }
 
 /**
+ * The claim budget of a Service file in the shared writer (`listPlans`), for
+ * each skill that adds PRODUCES_TO, CONSUMES_FROM, or dependency claims. The
+ * claims go to the Service file while that file stays at most 56 KiB with at
+ * most 150 claims, so that the other skills keep room in it.
+ */
+export const SERVICE_CLAIMS = {
+  bytes: STEP_LIMITS.fileBytes - 8 * 1024,
+  claims: 150,
+}
+
+/**
+ * This source owns the file alone (`generated_by: ctxpipe-extract`, and
+ * `sources` holds only `sourcePath`), so a step can change and remove its
+ * text (ADR-052 section 3).
+ */
+export function ownedAlone(text, sourcePath) {
+  const yaml = frontMatter(text)
+  if (!yaml || frontValue(yaml, "generated_by") !== "ctxpipe-extract")
+    return false
+  const sources = frontList(yaml, "sources")
+  return sources.length > 0 && sources.every((s) => s === sourcePath)
+}
+
+/**
  * The summary of the base file at `path` when this source owns the file
  * alone (`generated_by: ctxpipe-extract`, and `sources` holds only
  * `sourcePath`), else undefined. Only such a file can take a new summary
@@ -1209,12 +1242,8 @@ export function listTexts(step, path) {
  */
 export function ownSummary(step, path, sourcePath) {
   const text = baseText(step, path)
-  const yaml = text && frontMatter(text)
-  if (!yaml || frontValue(yaml, "generated_by") !== "ctxpipe-extract")
-    return undefined
-  const sources = frontList(yaml, "sources")
-  if (!sources.length || sources.some((s) => s !== sourcePath)) return undefined
-  return frontValue(yaml, "summary") ?? ""
+  if (!text || !ownedAlone(text, sourcePath)) return undefined
+  return frontValue(frontMatter(text), "summary") ?? ""
 }
 
 /** Relative link from one context file to another. */

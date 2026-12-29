@@ -25,9 +25,14 @@ import {
   findExisting,
   frontMatter,
   isListPart,
+  listLines,
+  listTexts,
   nameKey,
+  ownedAlone,
   relativeTo,
+  SERVICE_CLAIMS,
   scriptStep,
+  slug,
   writeStep,
 } from "../../bin/knowledge-lib.mjs"
 import {
@@ -39,8 +44,6 @@ import {
   stepTexts,
   writeDeletes,
 } from "../../bin/stage-lib.mjs"
-import { parseDependencyLine } from "../../dependencies/scripts/scan-lib.mjs"
-import { trackedFiles } from "../../discover-roots/scripts/roots-lib.mjs"
 import { findApplications } from "./asyncapi-lib.mjs"
 
 const { step, source, sourcePath, repository, roots, index, skipped } =
@@ -52,12 +55,6 @@ const VERBS = {
   PRODUCES_TO: "produces to it",
   CONSUMES_FROM: "consumes from it",
 }
-
-const slug = (text) =>
-  text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
 
 /** The text of each file of a knowledge folder in the step: staged, else at the base. */
 function folderTexts(folder) {
@@ -90,17 +87,6 @@ function readFront(text) {
   return {}
 }
 
-/** This source owns the file alone, so the host lets the step remove text. */
-function ownedAlone(front) {
-  const sources = front?.sources
-  return (
-    front?.generated_by === "ctxpipe-extract" &&
-    Array.isArray(sources) &&
-    sources.length > 0 &&
-    sources.every((s) => String(s).trim() === sourcePath)
-  )
-}
-
 /** The file of a list that `path` is a part of, else `path`. */
 function mainOf(path, front) {
   const to = isListPart(path)
@@ -111,7 +97,14 @@ function mainOf(path, front) {
 
 // --- what the AsyncAPI files say -------------------------------------------
 
-const applications = findApplications(source, skipped)
+const { applications, incomplete } = findApplications(source, skipped)
+
+// The input of the cursor is the list of the uses.
+if (process.argv.includes("--count")) {
+  const count = applications.reduce((sum, a) => sum + a.uses.length, 0)
+  process.stdout.write(`${JSON.stringify({ count })}\n`)
+  process.exit(0)
+}
 
 /** The deepest root that holds the file, or undefined. */
 const rootOf = (file) =>
@@ -119,68 +112,86 @@ const rootOf = (file) =>
     .filter((r) => r.path === "." || file.startsWith(`${r.path}/`))
     .sort((a, b) => b.path.length - a.path.length)[0]
 
-/** A name without the words that a title adds: "Orders Service API" is "orders". */
+/** A name without the words that a title adds: "OrderService API" and "order" are equal. */
 const coreName = (text) =>
-  nameKey(
-    String(text ?? "").replace(
-      /[\s_.-]*\b(?:async|asyncapi|api|events?|service|app|application)\b/gi,
-      "",
-    ),
-  )
+  String(text ?? "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[^A-Za-z0-9]+/)
+    .filter(
+      (word) =>
+        !/^(?:async|asyncapi|api|events?|service|app|application)$/i.test(word),
+    )
+    .join("")
+    .toLowerCase()
 
 const byRoot = Map.groupBy(applications, (a) => rootOf(a.file))
 const titles = new Map(index.map((e) => [e.path, e.title]))
+const streams = folderTexts("knowledge/streams")
+const services = folderTexts("knowledge/services")
+const streamFronts = new Map(
+  [...streams].map(([path, text]) => [path, readFront(text).front]),
+)
 
 /**
  * The Service files that an application is. A root with the files of more
  * than one application can be a folder of shared specifications: then only a
- * Service with the name of the application gets its claims.
+ * Service with the name of the application gets its claims. A file that
+ * another source shares gets no claim, because this source could not remove
+ * it again.
  */
-function servicesOf(application) {
-  const root = rootOf(application.file)
-  const services = (root?.files ?? [])
+function servicesOf({ file, title }) {
+  const root = rootOf(file)
+  const own = (root?.files ?? [])
     .filter((f) => f.kind === "Service")
     .map((f) => f.path)
+    .filter((path) => ownedAlone(services.get(path) ?? "", sourcePath))
   const names = new Set(byRoot.get(root).map((a) => a.title ?? a.file))
-  if (names.size === 1) return services
-  const name = coreName(application.title)
-  return services.filter((path) => name && coreName(titles.get(path)) === name)
+  if (names.size === 1) return own
+  const same = (key) =>
+    own.filter((path) => key(title) && key(titles.get(path)) === key(title))
+  const exact = same(nameKey)
+  return exact.length ? exact : same(coreName)
 }
 
-const streams = folderTexts("knowledge/streams")
-const streamFronts = new Map(
-  [...streams].map(([path, text]) => [path, readFront(text).front]),
-)
+/** The file of each stream name of this run, by the name rule of `findExisting`. */
+const paths = new Map()
 
 /** Each use of a channel: { path, expectName, name, line, summary, file, claims }. */
 const uses = []
 for (const application of applications) {
   const { file, title } = application
-  const services = servicesOf(application)
-  if (!services.length && application.uses.some((u) => u.predicate))
+  const claimants = servicesOf(application)
+  if (!claimants.length && application.uses.some((u) => u.predicate))
     skipped.push({
       path: file,
       reason:
-        "No Service file is the application of this file, so its channels have no claim",
+        "No Service file of this source alone is the application of this file, so its channels have no claim",
     })
   for (const { name, predicate, messages, summary } of application.uses) {
-    const existing = findExisting(index, "Stream", [name])
-    const path = existing ?? `knowledge/streams/${slug(name)}.md`
+    const key = nameKey(name)
+    if (!paths.has(key)) {
+      const existing = findExisting(index, "Stream", [name])
+      paths.set(key, {
+        path: existing ?? `knowledge/streams/${slug(name)}.md`,
+        expectName: existing ? undefined : name,
+      })
+    }
+    const { path, expectName } = paths.get(key)
     // Another source cannot take a line out of its file, so a line there has
     // no messages, which change more often.
-    const own = !streams.has(path) || ownedAlone(streamFronts.get(path))
+    const own = !streams.has(path) || ownedAlone(streams.get(path), sourcePath)
     const who = title
       ? `\`${title}\` of \`${repository}\``
       : `\`${repository}\``
     uses.push({
       path,
-      expectName: existing ? undefined : name,
+      expectName,
       name,
       summary,
       file,
       line: `- ${who} ${VERBS[predicate] ?? "describes it"}${own && messages ? `: ${messages}` : ""} (AsyncAPI \`${file}\`)`,
       claims: predicate
-        ? services.map((service) => ({
+        ? claimants.map((service) => ({
             service,
             to: relativeTo(service, path),
             predicate,
@@ -188,12 +199,6 @@ for (const application of applications) {
         : [],
     })
   }
-}
-
-// The input of the cursor is the list of the uses.
-if (process.argv.includes("--count")) {
-  process.stdout.write(`${JSON.stringify({ count: uses.length })}\n`)
-  process.exit(0)
 }
 
 // --- what an earlier run wrote and the files no longer say -----------------
@@ -204,8 +209,10 @@ const wantedClaims = new Set(
     u.claims.map((c) => `${c.service}\n${c.to} ${c.predicate}\n${u.file}`),
   ),
 )
-const tracked = new Set(trackedFiles(source))
-let room = STEP_LIMITS.stagedBytes / 2
+// A step takes a limit of bytes. The Service files come first, because their
+// claims make the graph. With no channel to write, all of the limit is for the
+// removal. What does not fit is in `skipped`, and the next run removes it.
+let room = STEP_LIMITS.stagedBytes / (uses.length ? 2 : 1)
 
 /** Stage a text from which the script removed something. */
 function stage(path, text) {
@@ -231,69 +238,50 @@ const foreign = (path) =>
 
 /** The Stream files that a claim of a Service file still names. */
 const claimed = new Set()
-const services = folderTexts("knowledge/services")
-/** The identity lines of `dependencies` for each Service file and its parts. */
-const resolved = new Map()
-const serviceFiles = [...services]
-  .filter(([, text]) => /\b(?:PRODUCES_TO|CONSUMES_FROM)\b/.test(text))
-  .map(([path, text]) => {
-    const { document, front } = readFront(text)
-    const main = mainOf(path, front)
-    for (const raw of text.split("\n")) {
-      const line = parseDependencyLine(raw)
-      if (line?.repository === repository && tracked.has(line.file))
-        resolved.set(`${main}\n${line.link} ${line.predicate}`, line.file)
-    }
-    return { path, text, document, front, main }
-  })
-for (const { path, text, document, front, main } of serviceFiles) {
-  const claims = document?.get("claims", true)
-  const old = new Set()
-  for (const [i, claim] of (Array.isArray(front?.claims)
-    ? front.claims
-    : []
-  ).entries()) {
-    if (!PREDICATES.includes(claim?.predicate)) continue
-    const key = `${main}\n${claim.to} ${claim.predicate}`
-    if (
-      claim.evidence?.kind === "script" &&
-      !wantedClaims.has(`${key}\n${claim.evidence.path}`)
+for (const [path, text] of services) {
+  if (!/\b(?:PRODUCES_TO|CONSUMES_FROM)\b/.test(text)) continue
+  const { document, front } = readFront(text)
+  const claims = Array.isArray(front?.claims) ? front.claims : []
+  const main = mainOf(path, front)
+  // A file that is there but not read in full can still give the claim.
+  const old = (claim) =>
+    PREDICATES.includes(claim?.predicate) &&
+    claim.evidence?.kind === "script" &&
+    !incomplete.has(claim.evidence.path) &&
+    !wantedClaims.has(
+      `${main}\n${claim.to} ${claim.predicate}\n${claim.evidence.path}`,
     )
-      old.add(i)
-    else claimed.add(posix.join(posix.dirname(path), String(claim.to)))
+  const kept = claims.filter((claim) => !old(claim))
+  let removed = false
+  // A claim of another source has the evidence of that source.
+  if (kept.length < claims.length && front.sources?.includes?.(sourcePath)) {
+    if (ownedAlone(text, sourcePath)) {
+      const list = document.get("claims", true)
+      list.items = list.items.filter((_, i) => !old(claims[i]))
+      if (!list.items.length) document.delete("claims")
+      const body = text.slice(text.indexOf("\n---", 3) + 4)
+      removed = stage(
+        path,
+        `---\n${document.toString({ lineWidth: 0 })}---${body}`,
+      )
+    } else foreign(path)
   }
-  if (!old.size) continue
-  if (!ownedAlone(front)) {
-    // A script claim of another source, or a claim in a shared file.
-    if (front?.sources?.includes?.(sourcePath)) foreign(path)
-    for (const i of old)
-      claimed.add(posix.join(posix.dirname(path), String(front.claims[i].to)))
-    continue
-  }
-  claims.items = claims.items.filter((node, i) => {
-    if (!old.has(i)) return true
-    const { to, predicate } = front.claims[i]
-    // `dependencies` found the same claim in the code: it stays, with that
-    // evidence, so that no model resolves it again.
-    const file = resolved.get(`${main}\n${to} ${predicate}`)
-    if (!file) return false
-    node.set("evidence", document.createNode({ path: file, kind: "model" }))
-    node.delete("confidence")
-    claimed.add(posix.join(posix.dirname(path), to))
-    return true
-  })
-  if (!claims.items.length) document.delete("claims")
-  const body = text.slice(text.indexOf("\n---", 3) + 4)
-  if (!stage(path, `---\n${document.toString({ lineWidth: 0 })}---${body}`))
-    for (const i of old)
-      claimed.add(posix.join(posix.dirname(path), front.claims[i].to))
+  for (const claim of removed ? kept : claims)
+    claimed.add(posix.join(posix.dirname(path), String(claim?.to)))
 }
 
-/** A Related line of this script for this repository. */
-const isOwnLine = (line) =>
-  /^- (?:`[^`]+` of )?`([^`]+)` (?:produces to it|consumes from it|describes it)(?:: .*)? \(AsyncAPI `[^`]+`\)$/.exec(
-    line,
-  )?.[1] === repository
+/** An old Related line of this script for this repository. */
+function oldLine(main, line) {
+  const [, from, file] =
+    /^- (?:`[^`]+` of )?`([^`]+)` (?:produces to it|consumes from it|describes it)(?:: .*)? \(AsyncAPI `([^`]+)`\)$/.exec(
+      line,
+    ) ?? []
+  return (
+    from === repository &&
+    !incomplete.has(file) &&
+    !wantedLines.has(`${main}\n${line}`)
+  )
+}
 
 const planned = new Set(uses.map((u) => u.path))
 const parts = new Set(
@@ -315,7 +303,7 @@ for (const [path, text] of streams) {
   const main = mainOf(path, front)
   const kept = text
     .split("\n")
-    .filter((line) => !isOwnLine(line) || wantedLines.has(`${main}\n${line}`))
+    .filter((line) => !oldLine(main, line))
     .join("\n")
   const unused =
     kept.includes(`\n${INTRO}\n`) &&
@@ -324,7 +312,7 @@ for (const [path, text] of streams) {
     !claimed.has(path) &&
     !parts.has(path)
   if (kept === text && !unused) continue
-  if (!ownedAlone(front)) {
+  if (!ownedAlone(text, sourcePath)) {
     foreign(path)
     continue
   }
@@ -340,22 +328,26 @@ if (Object.keys(deleted).length) writeDeletes(step, deleted)
 
 // --- write -------------------------------------------------------------------
 
-/** The uses whose line and claims are in the files of the step. */
+/** The uses whose line and claims are in the files of the step (`listTexts`). */
 function usesDone() {
-  const lines = new Set()
-  for (const [path, text] of folderTexts("knowledge/streams")) {
-    const main = isListPart(path) ? mainOf(path, readFront(text).front) : path
-    for (const line of text.split("\n")) lines.add(`${main}\n${line}`)
+  const read = new Map()
+  const once = (path, load) => {
+    if (!read.has(path)) read.set(path, load(path))
+    return read.get(path)
   }
-  const claims = new Set()
-  for (const [path, text] of folderTexts("knowledge/services")) {
-    const main = isListPart(path) ? mainOf(path, readFront(text).front) : path
-    for (const claim of fileClaims(text) ?? []) claims.add(`${main}\n${claim}`)
-  }
+  const lines = (path) => listLines(step, path)
+  const claims = (path) =>
+    new Set(
+      listTexts(step, path).flatMap(({ text }) => [
+        ...(fileClaims(text) ?? []),
+      ]),
+    )
   return uses.filter(
     (u) =>
-      lines.has(`${u.path}\n${u.line}`) &&
-      u.claims.every((c) => claims.has(`${c.service}\n${c.to} ${c.predicate}`)),
+      once(u.path, lines).has(u.line) &&
+      u.claims.every((c) =>
+        once(c.service, claims).has(`${c.to} ${c.predicate}`),
+      ),
   ).length
 }
 
@@ -371,7 +363,10 @@ for (const { path, expectName, name, line, file, claims } of uses) {
   plans.push({
     path,
     expectName,
-    ...(summary && ownedAlone(front) && front.summary !== summary
+    ...(summary &&
+    front &&
+    ownedAlone(streams.get(path), sourcePath) &&
+    front.summary !== summary
       ? { summary }
       : {}),
     claims: [],
@@ -390,11 +385,7 @@ for (const { path, expectName, name, line, file, claims } of uses) {
       create: null,
       claims: [{ to, predicate, evidence: { path: file, kind: "script" } }],
       related: [],
-      // The budget of `dependencies`, so that other skills keep room.
-      list: {
-        claims: { bytes: STEP_LIMITS.fileBytes - 8 * 1024, claims: 150 },
-        evidence: file,
-      },
+      list: { claims: SERVICE_CLAIMS, evidence: file },
     })
 }
 writeStep(step, plans, skipped, { cursorAt: usesDone, claimOrder: "created" })

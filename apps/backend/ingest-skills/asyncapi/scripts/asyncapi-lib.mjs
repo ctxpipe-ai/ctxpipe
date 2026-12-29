@@ -22,16 +22,11 @@ import {
   inTestFolder,
   safePath,
   testFixtureSkips,
-  trackedReader,
 } from "../../discover-roots/scripts/roots-lib.mjs"
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024
 /** The text that one run parses. A file after this limit is skipped. */
 const MAX_RUN_BYTES = 32 * 1024 * 1024
-const MAX_ALIASES = 100
-const MAX_REF_HOPS = 32
-/** The message names of one Related line stay below this size. */
-const MAX_MESSAGE_BYTES = 2 * 1024
 
 const ADDRESS = /^[A-Za-z0-9/{$_][A-Za-z0-9_./:{}$+~-]{0,199}$/
 const TITLE = /^[A-Za-z0-9][A-Za-z0-9 _.:()&,+/-]{0,79}$/
@@ -53,13 +48,17 @@ export const DENIED_HEADINGS = [
   /^(?:ai|llms?|agents?|assistants?|prompts?)$/i,
 ]
 
+/** A URL of any scheme, also of a broker (`amqps://`, `mqtt://`). */
+const SCHEME_URL = /[a-z][a-z0-9+.-]*:\/\/\S*/gi
+
 /** `text` when it has the pattern and the host validator accepts it, else null. */
 function safeText(text, pattern) {
   if (typeof text !== "string") return null
   const clean = text.trim()
   return pattern.test(clean) &&
     !looksLikeInstruction(clean) &&
-    clean.search(EXTERNAL_URL) === -1
+    clean.search(EXTERNAL_URL) === -1 &&
+    clean.search(SCHEME_URL) === -1
     ? clean
     : null
 }
@@ -71,74 +70,80 @@ const own = (value, key) =>
     ? value[key]
     : undefined
 
+/** A folder that no description file of the source is in. */
+const ignored = (file) => {
+  const dir = posix.dirname(file)
+  return inTestFixture(file) || ignoredFolder(dir) || inTestFolder(dir)
+}
+
 /**
  * The tracked YAML and JSON files that hold the word `asyncapi`, and the
- * regular files of the tree (no symbolic link and no submodule).
+ * regular files of the tree (no symbolic link and no submodule): path to
+ * { id, size }.
  */
 function candidates(source) {
-  const git = (...args) =>
-    spawnSync("git", ["-C", source, ...args], {
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-    })
-  const grep = git(
-    ...["grep", "--cached", "-l", "-z", "-w", "-F", "asyncapi"],
-    ...["--", "*.yaml", "*.yml", "*.json"],
+  const options = { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }
+  const grep = spawnSync(
+    "git",
+    [
+      ...["-C", source, "grep", "--cached", "-l", "-z", "-w", "-F", "asyncapi"],
+      ...["--", "*.yaml", "*.yml", "*.json"],
+    ],
+    options,
   )
   // 1: no file has the word.
   if (grep.error || grep.status > 1)
     throw new Error(`git grep failed: ${grep.stderr}`)
-  const regular = new Set(
-    execFileSync("git", ["-C", source, "ls-files", "-s", "-z"], {
-      encoding: "utf8",
-      maxBuffer: 256 * 1024 * 1024,
-    })
-      .split("\0")
-      .filter((line) => line.startsWith("100"))
-      .map((line) => line.slice(line.indexOf("\t") + 1)),
-  )
+  const regular = new Map()
+  for (const line of execFileSync(
+    "git",
+    ["-C", source, "ls-tree", "-r", "-l", "-z", "HEAD"],
+    options,
+  ).split("\0")) {
+    const tab = line.indexOf("\t")
+    const [mode, , id, size] = line.slice(0, tab).split(/ +/)
+    if (mode?.startsWith("100"))
+      regular.set(line.slice(tab + 1), { id, size: Number(size) })
+  }
   const found = grep.stdout.split("\0").filter((file) => regular.has(file))
   return { found: found.sort(), regular }
 }
 
 /**
- * The applications that the AsyncAPI files of the source describe:
- * [{ file, title, uses: [{ name, predicate, messages, summary }] }].
- * `name` is the name of the Stream. `predicate` is null for a channel with
- * no operation. `skipped` gets each file and each count that the script left
- * out.
+ * The applications that the AsyncAPI files of the source describe, and the
+ * files that the script could not read in full:
+ * { applications: [{ file, title, uses }], incomplete: Set<file> }, with
+ * `uses` as [{ name, predicate, messages, summary }]. `name` is the name of
+ * the Stream. `predicate` is null for a channel with no operation. `skipped`
+ * gets each file and each count that the script left out.
  */
 export function findApplications(source, skipped) {
   const { found, regular } = candidates(source)
-  const files = []
-  const left = []
-  for (const file of found) {
-    const dir = posix.dirname(file)
-    if (inTestFixture(file) || ignoredFolder(dir) || inTestFolder(dir))
-      left.push(file)
-    else files.push(file)
-  }
-  const read = documentReader(source, files, regular)
-  // Only a real AsyncAPI file counts as left out, not each file with the word.
-  const specs = left.filter((file) => versionOf(read(file).value))
-  for (const { path, reason } of testFixtureSkips(specs))
+  // The script does not parse an ignored file, so that it uses nothing of the
+  // limit of a run.
+  const left = found.filter(ignored)
+  for (const { path, reason } of testFixtureSkips(left))
     skipped.push({ path, reason })
-  const other = specs.filter((file) => !inTestFixture(file)).length
+  const other = left.filter((file) => !inTestFixture(file)).length
   if (other)
     skipped.push({
       path: null,
-      reason: `${other} AsyncAPI files are in a vendored, hidden, generated, test, or example folder, and are not read`,
+      reason: `${other} files with the word asyncapi are in a vendored, hidden, generated, test, or example folder, and are not read`,
     })
+  const read = documentReader(source, regular)
   const applications = []
-  for (const file of files) {
+  const incomplete = new Set()
+  for (const file of found.filter((f) => !ignored(f))) {
     const { value, problem, named } = read(file)
-    const version = versionOf(value)
-    if (!version) {
+    if (problem) {
+      incomplete.add(file)
       // A file that only holds the word somewhere is not an AsyncAPI file.
-      if (problem && named)
+      if (named)
         skipped.push({ path: safePath(file) ? file : null, reason: problem })
       continue
     }
+    const version = versionOf(value)
+    if (!version) continue
     if (!safePath(file)) {
       skipped.push({
         path: null,
@@ -153,9 +158,21 @@ export function findApplications(source, skipped) {
       })
       continue
     }
-    applications.push(readApplication(file, value, read, skipped))
+    applications.push(
+      readApplication(
+        file,
+        value,
+        (target) => {
+          const document = read(target)
+          if (document.problem) incomplete.add(file)
+          return document.value
+        },
+        regular,
+        skipped,
+      ),
+    )
   }
-  return applications
+  return { applications, incomplete }
 }
 
 /** The version of an AsyncAPI document, or null for another value. */
@@ -169,29 +186,31 @@ function versionOf(value) {
 /**
  * A reader of the documents of the tree: read(file) gives { value }, or
  * { problem, named } with the reason; `named` is true when the text has a
- * top-level `asyncapi` key. Each file is parsed once.
+ * top-level `asyncapi` key, or when the script cannot know that. It reads one
+ * file at a time, so it holds the text of one file, and it parses each file
+ * once.
  */
-function documentReader(source, files, regular) {
-  const blob = trackedReader(source, files, MAX_FILE_BYTES)
+function documentReader(source, regular) {
   const documents = new Map()
   let room = MAX_RUN_BYTES
   const load = (file) => {
-    if (!regular.has(file)) return { problem: "missing" }
-    const { text, large } = blob(file)
-    if (text === null)
+    const { id, size } = regular.get(file)
+    if (size > MAX_FILE_BYTES)
       return {
-        problem: large
-          ? `The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MiB`
-          : "The file is not readable",
-        named: /asyncapi/i.test(posix.basename(file)),
+        problem: `The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MiB`,
+        named: true,
       }
-    const named = /^\s*\{?\s*["']?asyncapi["']?\s*:/m.test(text)
-    room -= text.length
-    if (room < 0)
+    if (size > room)
       return {
         problem: `The files before it use the ${MAX_RUN_BYTES / 1024 / 1024} MiB that the script reads in one run`,
-        named,
+        named: true,
       }
+    room -= size
+    const text = execFileSync("git", ["-C", source, "cat-file", "blob", id], {
+      encoding: "utf8",
+      maxBuffer: MAX_FILE_BYTES + 1,
+    })
+    const named = /^\s*\{?\s*["']?asyncapi["']?\s*:/m.test(text)
     if (/\.json$/i.test(file)) {
       try {
         return { value: JSON.parse(text) }
@@ -201,7 +220,7 @@ function documentReader(source, files, regular) {
     }
     const read = readYamlDocuments(text, {
       maxBytes: MAX_FILE_BYTES,
-      maxAliases: MAX_ALIASES,
+      maxAliases: 100,
     })
     if (read.length > 1)
       return { problem: "The file has more than one YAML document", named }
@@ -212,6 +231,21 @@ function documentReader(source, files, regular) {
     return documents.get(file)
   }
 }
+
+/** The parts of a document that the script does not write. */
+const PRIVATE_PARTS = new Set([
+  ...["info", "contact", "license", "servers", "security", "securitySchemes"],
+  ...["example", "examples", "default", "bindings", "payload", "headers"],
+  ...["schemas", "externalDocs"],
+])
+/** The keys of these maps are names, so a channel can have the name `default`. */
+const NAME_MAPS = new Set(["channels", "messages", "operations", "replies"])
+
+/** The pointer goes into a part that the script does not write. */
+const isPrivate = (parts) =>
+  parts.some(
+    (part, i) => PRIVATE_PARTS.has(part) && !NAME_MAPS.has(parts[i - 1]),
+  )
 
 /** The file and the pointer parts of a `$ref`, or null when it leaves the tree. */
 function refTarget(file, ref) {
@@ -239,23 +273,33 @@ function refTarget(file, ref) {
   }
 }
 
-/** The uses of the channels of one document. */
-function readApplication(file, document, read, skipped) {
+/**
+ * The uses of the channels of one document. `read(file)` gives the value of
+ * another document of the tree.
+ */
+function readApplication(file, document, read, regular, skipped) {
   let unread = 0
   /**
    * { file, value, key } of a node after its `$ref`s, or null. `key` is the
-   * last name of the last `$ref`, else the given key.
+   * last name of the last `$ref`, else the given key. `server` allows a `$ref`
+   * to a server, of which the script reads only the protocol.
    */
-  const resolve = (at, node, key = null) => {
+  const resolve = (at, node, key = null, server = false) => {
     let current = { file: at, value: node, key }
-    for (let hop = 0; hop <= MAX_REF_HOPS; hop++) {
+    for (let hop = 0; hop <= 32; hop++) {
       if (!isMap(current.value)) return null
       const ref = own(current.value, "$ref")
       if (ref === undefined) return current
       const target =
         typeof ref === "string" ? refTarget(current.file, ref) : null
-      if (!target) break
-      let value = read(target.file).value
+      if (
+        !target ||
+        !regular.has(target.file) ||
+        (target.file !== file && ignored(target.file)) ||
+        (!server && isPrivate(target.parts))
+      )
+        break
+      let value = target.file === file ? document : read(target.file)
       for (const part of target.parts) value = own(value, part)
       if (value === undefined) break
       current = {
@@ -266,7 +310,8 @@ function readApplication(file, document, read, skipped) {
           posix.basename(target.file).replace(/\.[^.]*$/, ""),
       }
     }
-    // A URL, a file outside the tree, a missing target, or a cycle.
+    // A URL, a file outside the tree or in an ignored folder, a part that the
+    // script does not write, a missing target, or a cycle.
     unread++
     return null
   }
@@ -276,37 +321,41 @@ function readApplication(file, document, read, skipped) {
     TITLE,
   )
   const servers = Object.values(
-    resolve(file, own(document, "servers") ?? {})?.value ?? {},
-  ).map((server) => own(resolve(file, server)?.value, "protocol"))
+    resolve(file, own(document, "servers") ?? {}, null, true)?.value ?? {},
+  ).map((server) => own(resolve(file, server, null, true)?.value, "protocol"))
   const isPath =
     servers.length > 0 &&
-    servers.every((p) => PATH_PROTOCOLS.has(String(p).toLowerCase()))
+    servers.every(
+      (p) => typeof p === "string" && PATH_PROTOCOLS.has(p.toLowerCase()),
+    )
 
-  /** The names of messages: [{ file, node, key }], as code spans in one text. */
-  const messageText = (nodes) => {
-    const names = new Set()
-    let room = MAX_MESSAGE_BYTES
-    for (const [i, { at, node, key }] of nodes.entries()) {
-      if (room <= 0) return `${listed(names)}, and ${nodes.length - i} more`
-      const message = resolve(at, node, key)
+  /**
+   * Add the names of the messages of a map or a list to a use. The names of
+   * one use stay below 2 KiB, and `more` counts the others. More than one
+   * operation can have the same map or list: the script reads it once.
+   */
+  const addMessages = (use, at, messages) => {
+    if (!messages || typeof messages !== "object" || use.read.has(messages))
+      return
+    use.read.add(messages)
+    const isList = Array.isArray(messages)
+    const keys = Object.keys(messages)
+    for (const [i, key] of keys.entries()) {
+      if (use.room <= 0) {
+        use.more += keys.length - i
+        return
+      }
+      // A message whose `$ref` is not read keeps its key in the channel.
+      const ownKey = isList ? null : key
+      const message = resolve(at, messages[key], ownKey)
       const name =
         safeText(own(message?.value, "name"), MESSAGE) ??
-        safeText(message?.key, MESSAGE)
-      // Each node uses some of the limit, so that it also bounds the time.
-      room -= 8 + (name?.length ?? 0)
-      if (name) names.add(name)
+        safeText(message ? message.key : ownKey, MESSAGE)
+      // Each message uses some of the limit, so that it also bounds the time.
+      use.room -= 8 + (name?.length ?? 0)
+      if (name) use.names.add(name)
     }
-    return listed(names)
   }
-  const listed = (names) => [...names].map((name) => `\`${name}\``).join(", ")
-  const entries = (at, map) =>
-    Object.entries(isMap(map) ? map : {}).map(([key, node]) => ({
-      at,
-      node,
-      key,
-    }))
-  const list = (at, nodes) =>
-    (Array.isArray(nodes) ? nodes : []).map((node) => ({ at, node, key: null }))
 
   const uses = new Map()
   let unnamed = 0
@@ -316,7 +365,7 @@ function readApplication(file, document, read, skipped) {
    * server), and a channel with no known address, belongs to this
    * application, so its name starts with the title.
    */
-  const add = (address, key, channel, predicate, nodes) => {
+  const add = (address, key, channel, predicate, at, messages) => {
     const shared =
       typeof address === "string" &&
       !isPath &&
@@ -333,21 +382,29 @@ function readApplication(file, document, read, skipped) {
       return
     }
     // Channels of one document can have the same address: they are one use.
-    const use = `${predicate} ${name}`
-    const same = uses.get(use)
-    if (same) {
-      for (const node of nodes) same.nodes.push(node)
-      return
+    const id = `${predicate} ${name}`
+    if (!uses.has(id)) {
+      // Only the start of a long text: the summary has 300 characters.
+      const summary = [own(channel, "summary"), own(channel, "description")]
+        .filter((raw) => typeof raw === "string")
+        .map((raw) =>
+          cleanPurpose(raw.slice(0, 2048))
+            ?.replace(SCHEME_URL, "")
+            .replace(/\s+/g, " ")
+            .trim(),
+        )
+        .find((text) => text && !looksLikeInstruction(text))
+      uses.set(id, {
+        name,
+        predicate,
+        summary: summary ?? null,
+        names: new Set(),
+        room: 2 * 1024,
+        more: 0,
+        read: new Set(),
+      })
     }
-    const purpose = [own(channel, "summary"), own(channel, "description")]
-      .map((raw) => cleanPurpose(raw))
-      .find((text) => text && !looksLikeInstruction(text))
-    uses.set(use, {
-      name,
-      predicate,
-      nodes: [...nodes],
-      summary: purpose ?? null,
-    })
+    addMessages(uses.get(id), at, messages)
   }
 
   const channels = resolve(file, own(document, "channels") ?? {})
@@ -369,19 +426,19 @@ function readApplication(file, document, read, skipped) {
           null,
           channel.value,
           predicate,
-          Array.isArray(oneOf)
-            ? list(operation.file, oneOf)
-            : message
-              ? list(operation.file, [message])
-              : [],
+          operation?.file,
+          Array.isArray(oneOf) ? oneOf : message ? [message] : null,
         )
       }
-      if (!operations.length) add(address, null, channel?.value, null, [])
+      if (!operations.length)
+        add(address, null, channel?.value, null, null, null)
     }
   } else {
     const used = new Set()
-    const addChannel = (at, node, predicate, messages) => {
+    const addChannel = (at, node, predicate, list) => {
       const channel = resolve(at, node)
+      // With no list, the operation has each message of its channel.
+      const messages = Array.isArray(list) && list.length ? list : null
       if (!channel) return
       used.add(channel.value)
       add(
@@ -389,9 +446,8 @@ function readApplication(file, document, read, skipped) {
         channel.key,
         channel.value,
         predicate,
-        messages.length
-          ? messages
-          : entries(channel.file, own(channel.value, "messages")),
+        messages ? at : channel.file,
+        messages ?? own(channel.value, "messages"),
       )
     }
     const operations = resolve(file, own(document, "operations") ?? {})
@@ -408,7 +464,7 @@ function readApplication(file, document, read, skipped) {
         operation.file,
         own(operation.value, "channel"),
         predicate,
-        list(operation.file, own(operation.value, "messages")),
+        own(operation.value, "messages"),
       )
       // The reply goes the other way.
       const replyNode = own(operation.value, "reply")
@@ -418,34 +474,42 @@ function readApplication(file, document, read, skipped) {
           reply.file,
           own(reply.value, "channel"),
           opposite,
-          list(reply.file, own(reply.value, "messages")),
+          own(reply.value, "messages"),
         )
     }
-    for (const { at, node, key } of entries(channels?.file, channels?.value)) {
-      const channel = resolve(at, node, key)
+    for (const [key, node] of Object.entries(channels?.value ?? {})) {
+      const channel = resolve(channels.file, node, key)
       if (channel && !used.has(channel.value))
         add(
           own(channel.value, "address"),
           key,
           channel.value,
           null,
-          entries(channel.file, own(channel.value, "messages")),
+          channel.file,
+          own(channel.value, "messages"),
         )
     }
   }
-  const found = [...uses.values()].map(({ nodes, ...use }) => ({
-    ...use,
-    messages: messageText(nodes),
-  }))
   if (unread)
     skipped.push({
       path: file,
-      reason: `${unread} references are not read: a URL, a file outside the repository, a missing target, or a cycle`,
+      reason: `${unread} references are not read: a URL, a file or a part that the script does not read, a missing target, or a cycle`,
     })
   if (unnamed)
     skipped.push({
       path: file,
       reason: `${unnamed} channels have no name that the script can write`,
     })
-  return { file, title, uses: found }
+  return {
+    file,
+    title,
+    uses: [...uses.values()].map(
+      ({ name, predicate, summary, names, more }) => ({
+        name,
+        predicate,
+        summary,
+        messages: `${[...names].map((n) => `\`${n}\``).join(", ")}${more ? `, and ${more} more` : ""}`,
+      }),
+    ),
+  }
 }

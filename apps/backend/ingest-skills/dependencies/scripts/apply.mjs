@@ -25,7 +25,9 @@ import { posix } from "node:path"
 import {
   findExisting,
   relativeTo,
+  SERVICE_CLAIMS,
   scriptStep,
+  slug,
   writeStep,
 } from "../../bin/knowledge-lib.mjs"
 import { fail, STEP_LIMITS } from "../../bin/stage-lib.mjs"
@@ -100,12 +102,6 @@ try {
   fail(`${resolutionsFile} is not JSON: ${error.message}`)
 }
 
-const slug = (text) =>
-  text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-
 const plans = []
 const skip = (id, reason, code) => {
   count(`skipped.${code}`)
@@ -114,16 +110,14 @@ const skip = (id, reason, code) => {
 const noService = new Set()
 /**
  * The budgets of the dependency list of a Service file in the shared writer
- * (`listPlans` of knowledge-lib.mjs, CTX-1487). The claims go to the
- * Service file while that file stays at most 56 KiB with at most 150
- * claims, so that the other skills keep room in it. The identity lines go
+ * (`listPlans` of knowledge-lib.mjs, CTX-1487). The identity lines go
  * to the Service file while that file stays at most 32 KiB. The next ones
  * go to the parts of the list. A candidate is resolved only when its claim
  * and its line both exist (`resolvedIds`), so the order of the files does
  * not matter.
  */
 const SERVICE_LIST = {
-  claims: { bytes: STEP_LIMITS.fileBytes - 8 * 1024, claims: 150 },
+  claims: SERVICE_CLAIMS,
   lines: { bytes: STEP_LIMITS.fileBytes / 2 },
 }
 
