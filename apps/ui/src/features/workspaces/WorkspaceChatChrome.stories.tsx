@@ -158,7 +158,6 @@ export const DirtyCommitPush = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -195,7 +194,6 @@ export const SyncDisabled = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -228,7 +226,6 @@ export const CommittedCreatePrOnly = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -267,7 +264,6 @@ export const BaseBranchLabel = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -301,8 +297,7 @@ export const CleanNoPublishActions = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: false,
-        action: "create",
+        action: null,
         pending: false,
         onPress: () => {},
       },
@@ -340,7 +335,6 @@ export const Pushing = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: false,
         onPress: () => {},
@@ -374,7 +368,6 @@ export const CreatingPr = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "create",
         pending: true,
         onPress: () => {},
@@ -409,7 +402,6 @@ export const ShowPr = meta.story({
         onPress: () => {},
       },
       pullRequest: {
-        visible: true,
         action: "show",
         pending: false,
         href: "https://github.com/acme/docs/pull/41",
@@ -463,7 +455,6 @@ export const CommitPushWithOpenPr = meta.story({
         onPress: fn(),
       },
       pullRequest: {
-        visible: true,
         action: "show",
         pending: false,
         href: "https://github.com/acme/docs/pull/41",
@@ -529,7 +520,6 @@ const syncCta = {
     onPress: () => {},
   },
   pullRequest: {
-    visible: true,
     action: "create" as const,
     pending: false,
     onPress: () => {},
@@ -613,7 +603,6 @@ export const BranchLabel = meta.story({
 })
 
 const prCta = {
-  visible: true,
   action: "show" as const,
   pending: false,
   href: "https://github.com/acme/docs/pull/41",
@@ -659,7 +648,7 @@ export const DirtyShowsOnlySync = meta.story({
   args: {
     cta: {
       ...syncCta,
-      pullRequest: { ...prCta, visible: true, action: "create" },
+      pullRequest: { ...prCta, action: "create" },
     },
   },
   play: async ({ canvasElement }) => {

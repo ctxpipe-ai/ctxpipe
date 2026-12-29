@@ -10,7 +10,8 @@ export type ConversationPublish = ReturnType<typeof useConversationPublish>
 
 /**
  * The publish state of the open conversation, made one time for the page.
- * The conversation header and the tools pane show the same actions from it.
+ * The conversation header, the line above the composer and the tools pane show
+ * the same actions from it.
  * The hook reads the prepare and conversation queries that the conversation
  * session runs. It does not start them.
  */

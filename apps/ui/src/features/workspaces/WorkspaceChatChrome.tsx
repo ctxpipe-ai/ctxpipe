@@ -40,8 +40,8 @@ export type ConversationCtaChrome = {
     onPress: () => void
   }
   pullRequest: {
-    visible: boolean
-    action: "create" | "show"
+    /** Null: no pull request button. */
+    action: "create" | "show" | null
     pending: boolean
     href?: string | null
     onPress: () => void
@@ -266,11 +266,9 @@ const ctaQuietClassName = "dark:border-white/10"
 export function publishButtonsFor(cta: ConversationCtaChrome) {
   return conversationCtaPlan({
     syncVisible: cta.commitPush.visible,
-    createPrVisible:
-      cta.pullRequest.visible && cta.pullRequest.action === "create",
+    createPrVisible: cta.pullRequest.action === "create",
     createPrPending: cta.pullRequest.pending,
-    prExists:
-      cta.pullRequest.action === "show" && Boolean(cta.pullRequest.href),
+    prExists: cta.pullRequest.action === "show",
   })
 }
 

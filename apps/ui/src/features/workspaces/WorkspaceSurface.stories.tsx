@@ -886,6 +886,83 @@ export const NextMessageClearsSyncError = meta.story({
   },
 })
 
+const lateSync = { answer: () => {} }
+
+/**
+ * Workspace page in the org shell, with an open conversation. The member sent a
+ * message while Sync was still running, and then Sync failed. The line above
+ * the message box shows the cause.
+ */
+export const SyncFailsAfterNextMessage = meta.story({
+  tags: ["required"],
+  args: { conversationId: "conv_1" },
+  beforeEach: ({ msw }) => {
+    const failed = new Promise<void>((resolve) => {
+      lateSync.answer = resolve
+    })
+    msw.use(
+      http.post(
+        ({ request }) =>
+          /\/api\/v1\/conversations\/[^/]+\/push$/.test(
+            new URL(request.url).pathname,
+          ),
+        async () => {
+          await failed
+          return HttpResponse.json({ error: "session_moved" }, { status: 409 })
+        },
+      ),
+      ...noPrHandlers(),
+    )
+    return installAguiWebSocket((threadId, runId) =>
+      conversationAguiTextEvents({
+        threadId,
+        runId,
+        messageId: "msg_during_sync",
+        text: "The file is ready.",
+      }),
+    ).restore
+  },
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the SyncFailed state of ConversationPublishBar.",
+    },
+    intent:
+      "Catches a sync error that the line loses because the user sent a message while the sync ran. Not for an error that is already on the page.",
+    route: "/$orgSlug/ws/$workspaceSlug/$conversationId",
+    storyRoute: workspaceRoute({ conversationId: "conv_1" }),
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    const sync = await waitFor(
+      () => {
+        const button = within(
+          page.getByRole("region", { name: publishBar }),
+        ).getByRole("button", { name: /^Sync/ })
+        expect(button).toBeEnabled()
+        return button
+      },
+      { timeout: 15_000 },
+    )
+    await userEvent.click(sync)
+    await userEvent.type(
+      page.getByPlaceholderText(/continue the conversation/i),
+      "Add one more file",
+    )
+    await userEvent.click(page.getByRole("button", { name: /send/i }))
+    await page.findByText("The file is ready.", undefined, { timeout: 15_000 })
+    lateSync.answer()
+    await waitFor(
+      () =>
+        expect(
+          within(page.getByRole("region", { name: publishBar })).getByRole(
+            "alert",
+          ),
+        ).toHaveTextContent("Ask the agent to fetch and rebase."),
+      { timeout: 10_000 },
+    )
+  },
+})
+
 /**
  * Workspace page in the org shell, with an open conversation. The member
  * pressed Sync above the message box and the push succeeded, so no toast shows.
@@ -988,11 +1065,13 @@ export const SyncAddsThreadEntry = meta.story({
       reply.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
     // The open pull request has the changes now, so the next step is its merge.
-    expect(
-      within(page.getByRole("region", { name: publishBar })).getByText(
-        "These changes are in the pull request. Merge it to add them to the Workspace.",
-      ),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        within(page.getByRole("region", { name: publishBar })).getByText(
+          "These changes are in the pull request. Merge it to add them to the Workspace.",
+        ),
+      ).toBeVisible(),
+    )
     // A successful Sync has no toast.
     expect(
       canvasElement.ownerDocument.querySelector("[data-sonner-toast]"),
@@ -1237,50 +1316,143 @@ export const SingleCreatePrPaneClosed = meta.story({
 })
 
 /**
- * Workspace page in the org shell, with an open conversation after a person
- * merged its pull request on GitHub. Nothing is left to publish, so the header
- * and the message box have no publish button.
+ * Workspace page in the org shell, with an open conversation. A person merges
+ * its pull request on GitHub, and then the next turn ends. Nothing is left to
+ * publish, so the header and the message box have no publish button.
  */
 export const MergedPullRequest = meta.story({
   tags: ["required"],
   args: { conversationId: "conv_1" },
   beforeEach: ({ msw }) => {
+    let merged = false
     msw.use(
       cleanAheadStatus(),
-      ...workspaceShellHandlers({
-        conversation: {
-          ...docsConversationDetail,
-          conversation: {
-            ...docsConversationDetail.conversation,
-            prState: "merged",
-          },
-        },
-      }),
+      http.get(
+        ({ request }) =>
+          /\/api\/v1\/conversations\/[^/]+\/pull-request$/.test(
+            new URL(request.url).pathname,
+          ),
+        () =>
+          HttpResponse.json({
+            branch: "ctxpipe/chat/conv_1/1",
+            prNumber: 41,
+            pullUrl: "https://github.com/acme/docs/pull/41",
+            prState: merged ? "merged" : "open",
+          }),
+      ),
+      ...workspaceShellHandlers(),
     )
+    return installAguiWebSocket((threadId, runId) => {
+      merged = true
+      return conversationAguiTextEvents({
+        threadId,
+        runId,
+        messageId: "msg_merged",
+        text: "The pull request is merged.",
+      })
+    }).restore
   },
   parameters: {
     visual: {
-      skip: "Behavior test: it shows a conversation with no publish button.",
+      skip: "Behavior test: it ends in a conversation with no publish button.",
     },
     intent:
-      "Catches a Create PR button on a branch whose pull request is merged. GitHub gets no second pull request from it. Not for an open pull request.",
+      "Catches a publish button on a branch whose pull request is merged. GitHub gets no second pull request from it. Not for an open pull request.",
     route: "/$orgSlug/ws/$workspaceSlug/$conversationId",
     storyRoute: workspaceRoute({ conversationId: "conv_1" }),
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    // The branch label comes with the status that also sets the buttons.
-    await waitFor(() => expect(page.getByText("chat/1")).toBeInTheDocument(), {
+    await waitFor(
+      () =>
+        expect(
+          within(page.getByRole("region", { name: publishBar })).getByRole(
+            "link",
+            { name: /^Show PR/ },
+          ),
+        ).toBeVisible(),
+      { timeout: 15_000 },
+    )
+    await userEvent.type(
+      page.getByPlaceholderText(/continue the conversation/i),
+      "Is the pull request merged?",
+    )
+    await userEvent.click(page.getByRole("button", { name: /send/i }))
+    await page.findByText("The pull request is merged.", undefined, {
       timeout: 15_000,
     })
-    await waitFor(() =>
-      expect(
-        page.queryByRole("button", { name: "Create PR" }),
-      ).not.toBeInTheDocument(),
+    // The header keeps Show PR until the new state arrives.
+    await waitFor(
+      () => {
+        expect(
+          page.queryByRole("link", { name: /^Show PR/ }),
+        ).not.toBeInTheDocument()
+        expect(
+          page.queryByRole("button", { name: "Create PR" }),
+        ).not.toBeInTheDocument()
+        expect(
+          page.queryByRole("region", { name: publishBar }),
+        ).not.toBeInTheDocument()
+      },
+      { timeout: 10_000 },
     )
-    expect(
-      page.queryByRole("region", { name: publishBar }),
-    ).not.toBeInTheDocument()
+  },
+})
+
+/**
+ * Workspace page in the org shell, with an open conversation. The page does not
+ * know that the pull request is merged, so it offers Create PR, and the server
+ * refuses it. The line above the message box gives the cause, and Create PR
+ * goes away.
+ */
+export const CreatePrOnMergedBranch = meta.story({
+  tags: ["required"],
+  args: { conversationId: "conv_1" },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.post(
+        ({ request }) =>
+          /\/api\/v1\/conversations\/[^/]+\/pull-request$/.test(
+            new URL(request.url).pathname,
+          ),
+        () => HttpResponse.json({ error: "pr_merged" }, { status: 409 }),
+      ),
+      cleanAheadStatus(),
+      ...noPrHandlers(),
+    )
+  },
+  parameters: {
+    visual: {
+      skip: "Behavior test: the line looks as in the SyncFailed story of ConversationPublishBar, with no button.",
+    },
+    intent:
+      "Catches a Create PR button that stays after the server refused it for a merged branch. The cause must stay. Not for other refusals.",
+    route: "/$orgSlug/ws/$workspaceSlug/$conversationId",
+    storyRoute: workspaceRoute({ conversationId: "conv_1" }),
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    const createPr = await waitFor(
+      () => {
+        const button = within(
+          page.getByRole("region", { name: publishBar }),
+        ).getByRole("button", { name: "Create PR" })
+        expect(button).toBeEnabled()
+        return button
+      },
+      { timeout: 15_000 },
+    )
+    await userEvent.click(createPr)
+    await waitFor(() => {
+      expect(
+        within(page.getByRole("region", { name: publishBar })).getByRole(
+          "alert",
+        ),
+      ).toHaveTextContent("Send a message to continue on a new branch.")
+      expect(
+        page.queryByRole("button", { name: /create pr/i }),
+      ).not.toBeInTheDocument()
+    })
   },
 })
 

@@ -17,8 +17,7 @@ function cta(state: {
   return {
     commitPush: { visible: sync, enabled: sync, pending: false, onPress: fn() },
     pullRequest: {
-      visible: state.pullRequest !== undefined,
-      action: state.pullRequest ?? "create",
+      action: state.pullRequest ?? null,
       pending: false,
       href: state.pullRequest === "show" ? pullUrl : null,
       onPress: fn(),

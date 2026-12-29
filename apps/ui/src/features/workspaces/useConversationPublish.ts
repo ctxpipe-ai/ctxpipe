@@ -113,6 +113,14 @@ export function useConversationPublish(input: {
       createConversationPullRequest(orgSlug, conversationId, { title }),
     onError: (error) => {
       toast.error(conversationPublishErrorMessage("Create PR", error))
+      // The server knows the merge before this page does.
+      if (error.message === "pr_merged")
+        void queryClient.invalidateQueries({
+          queryKey: workspaceKeys.conversationPullRequest(
+            orgSlug,
+            conversationId,
+          ),
+        })
     },
     onSuccess: (result) => {
       queryClient.setQueryData<ConversationDetail>(
@@ -125,8 +133,6 @@ export function useConversationPublish(input: {
                   ...old.conversation,
                   lastBranch: result.branch,
                   lastChatPrNumber: result.prNumber,
-                  lastChatPrUrl: result.pullUrl,
-                  prState: result.prState,
                 },
               }
             : old,
@@ -156,14 +162,24 @@ export function useConversationPublish(input: {
     : createPrMutation.error
       ? conversationPublishErrorMessage("Create PR", createPrMutation.error)
       : null
-  const pullAction = createPrPending
-    ? "create"
-    : conversationPullRequestAction({
-        status,
-        pull,
-        published: input.published,
-      })
+  const branchAction =
+    createPrMutation.error?.message === "pr_merged"
+      ? null
+      : conversationPullRequestAction({
+          status,
+          pull,
+          published: input.published,
+        })
   const commitEnabled = conversationCommitPushEnabled(status)
+
+  /**
+   * A new try or a new message can fix the cause, so the old error must not
+   * stay. A step that still runs keeps its state, so its error can show.
+   */
+  const clearError = () => {
+    if (pushMutation.isError) pushMutation.reset()
+    if (createPrMutation.isError) createPrMutation.reset()
+  }
 
   const chrome: ConversationCtaChrome = {
     commitPush: {
@@ -171,27 +187,20 @@ export function useConversationPublish(input: {
       enabled: commitEnabled,
       pending: pushPending,
       onPress: () => {
-        createPrMutation.reset()
+        clearError()
         pushMutation.mutate()
       },
     },
     pullRequest: {
-      visible: pullAction !== null,
-      action: pullAction ?? "create",
+      action: createPrPending ? "create" : branchAction,
       pending: createPrPending,
       href: pull?.pullUrl,
       onPress: () => {
-        pushMutation.reset()
+        clearError()
         createPrMutation.mutate()
       },
     },
     error: publishError,
-  }
-
-  /** A new message can fix the cause, so the old error must not stay. */
-  const clearError = () => {
-    pushMutation.reset()
-    createPrMutation.reset()
   }
 
   return { status, chrome, clearError }

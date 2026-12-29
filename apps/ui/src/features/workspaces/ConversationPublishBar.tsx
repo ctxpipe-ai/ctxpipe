@@ -1,4 +1,3 @@
-import { InlineAlert } from "@/components/ui/InlineAlert"
 import { chatColumnClassName } from "@/features/chat/chat-column"
 import { cn } from "@/lib/utils"
 
@@ -33,43 +32,31 @@ function nextStepText(cta: ConversationCtaChrome): string | null {
  */
 export function ConversationPublishBar(props: { cta: ConversationCtaChrome }) {
   const { error } = props.cta
-  const text = nextStepText(props.cta)
-  if (!text && !error) return null
-  const actions = text ? (
-    <ConversationCtaActions cta={props.cta} secondary />
-  ) : null
+  const text = error ?? nextStepText(props.cta)
+  if (!text) return null
   return (
     // The same column as the composer below it.
     <section aria-label="Publish your changes" className="shrink-0 px-3 pb-2">
-      {/* `InlineAlert` has no neutral variant, and its frame has other insets.
-          This line belongs to the composer, so it has the surface, the ring
-          and the insets of the composer, also with an error in it. */}
+      {/* `InlineAlert` does not fit: it has no neutral variant, and its icon
+          and insets move the text and the buttons off the lines of the
+          composer. This line has the surface, the ring and the insets of the
+          composer. */}
       <div
+        role={error ? "alert" : undefined}
         className={cn(
-          "mx-auto rounded-md p-3 pl-4 ring-1",
+          "mx-auto flex flex-wrap items-center gap-x-6 gap-y-related rounded-md p-3 pl-4 ring-1",
           chatColumnClassName,
           error
             ? "bg-red-950/35 ring-red-500/40"
             : "bg-zinc-900/80 ring-white/[0.08]",
         )}
       >
-        {error ? (
-          <InlineAlert
-            variant="error"
-            framed={false}
-            actions={actions}
-            actionsPlacement="end"
-          >
-            {error}
-          </InlineAlert>
-        ) : (
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-related">
-            <p className="type-body min-w-0 flex-1 basis-64 text-foreground">
-              {text}
-            </p>
-            {actions}
-          </div>
-        )}
+        <p className="type-body min-w-0 flex-1 basis-64 wrap-anywhere text-foreground">
+          {text}
+        </p>
+        {/* On a phone the buttons wrap below the text and stay on the right,
+            above the send button. */}
+        <ConversationCtaActions cta={props.cta} secondary className="ml-auto" />
       </div>
     </section>
   )
