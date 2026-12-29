@@ -5,6 +5,7 @@ import {
   SNYK_REGIONS,
   type SnykRegion,
 } from "../../domain/workspace-sources/providers/snyk.js"
+import { scrubForModel } from "../../retrieval/services/scrubForModel.js"
 import { readBoundedJson } from "../connectors/bounded-json.js"
 import type { SnykIgnore, SnykIgnoredIssue } from "./accepted-risks.js"
 import {
@@ -422,6 +423,25 @@ const policySchema = z.object({
 const organizationPath = (organizationId: string) =>
   `/rest/orgs/${encodeURIComponent(organizationId)}`
 
+/**
+ * The items with their names after the secret scrubber (ADR-072), then after
+ * the rules of `clean`. When the scrubber fails, each name is the id, so the
+ * setup continues and shows no text that nothing checked.
+ */
+async function withSafeNames(
+  items: Array<{ id: string; attributes: { name: string } }>,
+  clean: (name: string) => string,
+): Promise<Array<{ id: string; name: string }>> {
+  // The scrubber logs its own failure.
+  const names = await scrubForModel(
+    items.map(({ attributes }) => attributes.name),
+  ).catch(() => [])
+  return items.map(({ id }, index) => ({
+    id,
+    name: clean(names[index] ?? "") || id,
+  }))
+}
+
 /** The organizations that the token can read, at most 1,000. */
 export async function listSnykOrganizations(
   access: SnykAccess,
@@ -439,11 +459,8 @@ export async function listSnykOrganizations(
   })
   if (list === "not_found") throw new SnykForbiddenError("organizations")
   return {
-    items: list.items.map(({ id, attributes }) => ({
-      id,
-      // Each member of the ctxpipe organization can see the name of the first.
-      name: snykPlainText(attributes.name) || id,
-    })),
+    // Each member of the ctxpipe organization can see the name of the first.
+    items: await withSafeNames(list.items, snykPlainText),
     truncated: list.truncated,
   }
 }
@@ -466,11 +483,11 @@ export async function listSnykProjects(
   })
   if (list === "not_found") throw new SnykForbiddenError("projects")
   return {
-    items: list.items.map(({ id, attributes }) => ({
-      id: id.toLowerCase(),
-      // The picker writes the name into the source file, which is in git.
-      name: snykName(attributes.name) || id,
-    })),
+    // The picker writes the name into the source file, which is in git.
+    items: await withSafeNames(
+      list.items.map((item) => ({ ...item, id: item.id.toLowerCase() })),
+      snykName,
+    ),
     truncated: list.truncated,
   }
 }

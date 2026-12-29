@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 
 import { eq } from "drizzle-orm"
@@ -14,6 +13,7 @@ import {
   vi,
 } from "vitest"
 
+import { breakScrubber } from "../../../test/broken-scrubber.js"
 import { madeUpPrivateKey } from "../../../test/made-up-key.js"
 import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
@@ -441,16 +441,7 @@ describe("Snyk source adapter (Postgres + msw)", () => {
     const workspace = await addSource(connection, "snyk-scrubber", scope)
     const first = (await sync(connection)).get(workspace)
     snyk.ignores.set(WEB, { "SNYK-JS-ACCEPTED-1": ignore("A new reason.") })
-    // Stop the scrubber of this test file. A new one cannot start.
-    vi.stubEnv("CTXPIPE_CONVERT", "/nonexistent/ctxpipe-convert")
-    const pid = execFileSync("pgrep", [
-      "-P",
-      String(process.pid),
-      "-f",
-      "--",
-      "--scrub",
-    ])
-    process.kill(Number(pid.toString().trim()), "SIGKILL")
+    await breakScrubber()
     try {
       const write = (await sync(connection, first)).get(workspace)
       expect(write?.files ?? []).toEqual([])

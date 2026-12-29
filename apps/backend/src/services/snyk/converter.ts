@@ -118,11 +118,7 @@ const REPOSITORY_PROJECT =
  * example `acme/csrf-token:package.json`.
  */
 export const snykName = (value: string) =>
-  idText(
-    REPOSITORY_PROJECT.test(value)
-      ? maskCredentials(value)
-      : withoutCredentials(value),
-  )
+  idText(REPOSITORY_PROJECT.test(value) ? value : withoutCredentials(value))
 
 /** An id or a name, made safe already, as inline Markdown. */
 function inline(safe: string): string {
@@ -379,7 +375,7 @@ export function snykProjectFiles(input: {
           ? [
               "## Ignored issues that are not in this list",
               "",
-              `Snyk ignores ${unexplained} more ${unexplained === 1 ? "issue" : "issues"}, but ctxpipe can read no active decision of a person. The decision ended, or it is in a policy of the Snyk group or in a \`.snyk\` file. Do not read these issues as accepted.`,
+              `Snyk ignores ${unexplained} more ${unexplained === 1 ? "issue" : "issues"}, but ctxpipe can read no active decision of a person. For example, the decision ended, nobody approved it, it is for another version of the package, or it is in a policy of the Snyk group or in a \`.snyk\` file. Do not read these issues as accepted.`,
               "",
             ]
           : []),

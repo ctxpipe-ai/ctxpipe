@@ -172,12 +172,13 @@ export function acceptedRisks(input: {
   const accepted: SnykAcceptedRisk[] = []
   let incomplete = 0
   for (const issue of input.issues) {
-    const project = projectIgnoresOf(issue, input.ignores, input.now)
-    const active = needsPolicies(issue, input.ignores, input.now)
-      ? (input.policies.get(issue.assetKey ?? "") ?? []).filter((ignore) =>
-          isActive(ignore, issue, input.now),
-        )
-      : project.ignores
+    const own = projectIgnoresOf(issue, input.ignores, input.now)
+    const active =
+      issue.type === "code" && own.ignores.length === 0
+        ? (input.policies.get(issue.assetKey ?? "") ?? []).filter((ignore) =>
+            isActive(ignore, issue, input.now),
+          )
+        : own.ignores
     if (!active.length) continue
     const ignores = active.filter(isFullDecision)
     if (!ignores.length) {
@@ -189,9 +190,9 @@ export function acceptedRisks(input: {
     const named = issue.problems.some((id) => !id.startsWith("CVE-"))
     accepted.push({
       issue:
-        named || !project.id
+        named || !own.id
           ? issue
-          : { ...issue, problems: [project.id, ...issue.problems] },
+          : { ...issue, problems: [own.id, ...issue.problems] },
       ignores,
     })
   }

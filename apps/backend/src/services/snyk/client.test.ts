@@ -1,7 +1,11 @@
+import { randomBytes } from "node:crypto"
+
 import { HttpResponse, http } from "msw"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { breakScrubber } from "../../../test/broken-scrubber.js"
 import { useMswServer } from "../../../test/msw.js"
+import { renderSourceFile } from "../../domain/workspace-sources/source-file-text.js"
 import {
   getSnykProjectIgnores,
   getSnykProjects,
@@ -438,6 +442,36 @@ describe("Snyk client: incomplete lists", () => {
     )
   })
 
+  it("keeps a token that stands alone in a project name out of the picker and the source file", async () => {
+    // Made at run time, so that no scanner finds a secret in this file.
+    const gitlab = `glpat-${randomBytes(10).toString("hex")}`
+    server.use(
+      http.get(`${API}/rest/orgs/${ORG}/projects`, () =>
+        HttpResponse.json({
+          data: [
+            project(PROJECT, `acme/web ${gitlab}`),
+            project("p-2", `acme/${gitlab}:package.json`),
+          ],
+        }),
+      ),
+    )
+    const { items } = await listSnykProjects(access, ORG)
+    const file = renderSourceFile(
+      {
+        path: "sources/snyk/web.md",
+        provider: "snyk",
+        connectionId: "con_example",
+        scope: {
+          projects: items.map((item) => ({ ...item, organization: ORG })),
+        },
+      },
+      "",
+    )
+    expect(file).toContain("name: acme/web ")
+    expect(file).toContain("REDACTED")
+    expect(file).not.toContain(gitlab)
+  })
+
   it("is an error for a list that takes more than ten minutes, and the picker shows it as truncated", async () => {
     expect(
       await issues((page) => {
@@ -641,6 +675,39 @@ describe("the check of a token at connect", () => {
     // It reads no v1 ignores: msw fails a request with no handler.
     return verifySnykAccess(access)
   }
+
+  it("names the connection with no token that stands alone in the name of the organization", async () => {
+    const gitlab = `glpat-${randomBytes(10).toString("hex")}`
+    const result = await verify({
+      orgs: () =>
+        HttpResponse.json({
+          data: [
+            {
+              ...organization,
+              attributes: { name: `Acme ${gitlab}`, slug: "acme" },
+            },
+          ],
+        }),
+    })
+    expect(result).toEqual({
+      ok: true,
+      accountName: expect.stringMatching(/^Acme .*REDACTED/),
+    })
+    expect(JSON.stringify(result)).not.toContain(gitlab)
+  })
+
+  it("continues with ids in place of names when the secret scrubber fails", async () => {
+    await breakScrubber()
+    try {
+      expect(await verify()).toEqual({ ok: true, accountName: ORG })
+      expect((await listSnykProjects(access, ORG)).items).toEqual([
+        { id: PROJECT, name: PROJECT },
+      ])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect(await verify()).toEqual({ ok: true, accountName: "Acme" })
+  })
 
   it("accepts a token that can read each part, also with an empty organization", async () => {
     expect(await verify()).toEqual({ ok: true, accountName: "Acme" })
