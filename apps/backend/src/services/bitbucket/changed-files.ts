@@ -35,18 +35,19 @@ export async function readChangedFiles(input: {
   accessToken: string
   repository: string
   changes: readonly Change[]
-  /** The limits of the fetch. Only a test gives them. */
-  limits?: { timeoutMs: number; maxFileBytes: number }
+  /** The limits of git. Only a test gives them. */
+  limits?: { timeoutMs?: number; maxFileBytes?: number; diffTimeoutMs?: number }
 }): Promise<Map<number, string[]>> {
   const files = new Map<number, string[]>()
   const changes = input.changes.filter(
     ({ base, head }) => COMMIT.test(base) && COMMIT.test(head),
   )
   if (!changes.length) return files
-  const limits = input.limits ?? {
-    timeoutMs: 3 * 60_000,
-    maxFileBytes: 1024 * 1024 * 1024,
-  }
+  const {
+    timeoutMs = 3 * 60_000,
+    maxFileBytes = 1024 * 1024 * 1024,
+    diffTimeoutMs = 30_000,
+  } = input.limits ?? {}
   const remote = await plainGitRemoteWith(
     `${BITBUCKET_ORIGIN}/${input.repository}.git`,
     { username: BITBUCKET_GIT_USERNAME, token: input.accessToken },
@@ -70,9 +71,15 @@ export async function readChangedFiles(input: {
                 "--filter=blob:none",
                 "--",
                 remote.url,
-                "+refs/heads/*:refs/heads/*",
+                // Not refs/heads: git takes a branch with the name of a short
+                // hash before the commit.
+                "+refs/heads/*:refs/bitbucket/*",
               ],
-              { cleanEnv: { ...remote.env, ...trace }, ...limits },
+              {
+                cleanEnv: { ...remote.env, ...trace },
+                timeoutMs,
+                maxFileBytes,
+              },
             ),
           )
           return true
@@ -81,7 +88,7 @@ export async function readChangedFiles(input: {
           // The copy of the pack is the first file that gets to the limit. The
           // text of the error depends on which git process stops first.
           const pack = await stat(trace.GIT_TRACE_PACKFILE).catch(() => null)
-          if (pack && pack.size >= limits.maxFileBytes) return false
+          if (pack && pack.size >= maxFileBytes) return false
           throw error
         }
       },
@@ -110,12 +117,20 @@ export async function readChangedFiles(input: {
               "--name-only",
               ...(merged ? [base, head] : [`${base}...${head}`]),
             ],
-            { cleanEnv: remote.env, maxOutputBytes: 64 * 1024 * 1024 },
+            {
+              cleanEnv: remote.env,
+              maxOutputBytes: 64 * 1024 * 1024,
+              timeoutMs: diffTimeoutMs,
+            },
           ),
         )
       } catch (error) {
         // No branch holds the commits any more.
-        if (!(error instanceof GitOutputTooLargeError)) continue
+        if (
+          !(error instanceof GitOutputTooLargeError) &&
+          !(error instanceof GitTimeoutError)
+        )
+          continue
         out = Buffer.alloc(0)
         log.warn({
           step: "bitbucket.changed_files.too_large",

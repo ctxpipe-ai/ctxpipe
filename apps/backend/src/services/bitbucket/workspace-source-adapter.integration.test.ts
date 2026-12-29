@@ -531,6 +531,38 @@ describe("a list with no end", () => {
     expect(await status(connectionId, names)).toBeNull()
   })
 
+  it("goes on after the pull request whose comments have no end, and holds no position there", async () => {
+    fake.repositories.set("acme/api", pullRequests(5, { commented: true }))
+    fake.endless.add(3)
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-endless-stop", [
+      "acme/api",
+    ])
+    const trees = new Trees()
+    const tree = trees.tree(workspaceId)
+    // The list, two pull requests, 100 pages of the third one, and the fourth.
+    fake.left = 104
+    await trees.sync(connectionId)
+    expect([...tree.keys()].sort()).toEqual(
+      [1, 2, 4].map((id) => `${API}${id}.md`),
+    )
+    expect(await status(connectionId, ["acme/api"])).toMatchObject({
+      detail: expect.stringContaining("4 of 5 pull requests are read"),
+    })
+
+    // The next sync starts at the fifth one. The third one comes last.
+    fake.left = Number.POSITIVE_INFINITY
+    await trees.sync(connectionId)
+    expect(commentReads().slice(0, 2)).toEqual([
+      "comments acme/api 5",
+      "comments acme/api 3",
+    ])
+    expect(tree.has(`${API}5.md`)).toBe(true)
+    expect(await status(connectionId, ["acme/api"])).toMatchObject({
+      detail: expect.stringContaining("are not read yet"),
+    })
+  })
+
   it("stops the pull requests of one repository after 100 pages, keeps what it read, and reads the others", async () => {
     fake.repositories.set("acme/web", pullRequests(2))
     fake.repositories.set("acme/api", pullRequests(3))
@@ -542,17 +574,32 @@ describe("a list with no end", () => {
     ])
     const trees = new Trees()
     const tree = trees.tree(workspaceId)
-    for (const kind of ["list", "changes"]) {
-      await trees.sync(connectionId)
-      expect(
-        fake.requests.filter((name) => name.startsWith(`${kind} acme/web`)),
-      ).toHaveLength(100)
-      expect(tree.size).toBe(5)
-      expect(await status(connectionId, ["acme/web"])).toMatchObject({
-        detail: expect.stringContaining("The first import is not complete: 2"),
-      })
-      expect(await status(connectionId, ["acme/api"])).toBeNull()
-    }
+    const pages = (kind: string) =>
+      fake.requests.filter((name) => name.startsWith(`${kind} acme/web`))
+    await trees.sync(connectionId)
+    expect(pages("list")).toHaveLength(100)
+    expect(tree.size).toBe(5)
+    expect(await status(connectionId, ["acme/web"])).toMatchObject({
+      detail: expect.stringContaining("The first import is not complete: 2"),
+    })
+    expect(await status(connectionId, ["acme/api"])).toBeNull()
+
+    // The saved position lets the next sync read a new change and an older one.
+    fake.repositories
+      .get("acme/web")
+      ?.push(
+        { id: 8, updatedAt: daysAgo(0) },
+        { id: 9, updatedAt: daysAgo(20) },
+      )
+    await trees.sync(connectionId)
+    expect(pages("changes")).toHaveLength(100)
+    expect(pages("list")).toHaveLength(100)
+    expect(
+      trees.writes.flatMap(({ files }) => files).map(({ path }) => path),
+    ).toEqual([`${WEB}8.md`, `${WEB}9.md`])
+    expect(await status(connectionId, ["acme/web"])).toMatchObject({
+      detail: expect.stringContaining("The first import is not complete: 3"),
+    })
 
     fake.endless.clear()
     await trees.sync(connectionId)

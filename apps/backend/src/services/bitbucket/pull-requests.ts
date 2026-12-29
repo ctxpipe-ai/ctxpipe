@@ -238,7 +238,7 @@ class Walk {
   private readonly seen = new Set<number>()
   /** The pull requests that this sync read, or tried to read. */
   private readonly tried = new Set<number>()
-  private pages = 0
+  private readonly pages = { changes: 0, import: 0 }
   private page = 1
   private listed = false
   missing = false
@@ -283,13 +283,18 @@ class Walk {
     )
   }
 
-  /** One page of the changes or of the import, which share the limit. */
+  /**
+   * One page of the changes or of the import. Each has its own limit, so an
+   * endless list of changes does not hold the import.
+   */
   private async list(
     get: Get,
+    part: "changes" | "import",
     select: { q: string; sort: string; page: number },
   ) {
-    this.pages += 1
-    if (this.pages > MAX_PAGES) throw new PageLimitError("pull request list")
+    this.pages[part] += 1
+    if (this.pages[part] > MAX_PAGES)
+      throw new PageLimitError("pull request list")
     return listPage(get, this.repository, select)
   }
 
@@ -359,7 +364,7 @@ class Walk {
     if (!state) return
     const seen = new Set<number>()
     for (let page = 1; !this.missing;) {
-      const list = await this.list(get, {
+      const list = await this.list(get, "changes", {
         q: `updated_on >= ${state.at}`,
         sort: "updated_on",
         page,
@@ -390,7 +395,7 @@ class Walk {
       const restart = !state || (this.again && !this.listed)
       if (!restart && state.left <= 0) return
       const before = restart ? null : state.before
-      const list = await this.list(get, {
+      const list = await this.list(get, "import", {
         q: before ? `updated_on <= ${before}` : "",
         sort: "-updated_on",
         page: this.page,

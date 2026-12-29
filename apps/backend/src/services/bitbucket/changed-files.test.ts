@@ -53,7 +53,7 @@ afterAll(() => {
   if (remote) rmSync(remote, { recursive: true, force: true })
 })
 
-const read = (limits?: { timeoutMs: number; maxFileBytes: number }) =>
+const read = (limits?: Parameters<typeof readChangedFiles>[0]["limits"]) =>
   readChangedFiles({
     accessToken: "token-1",
     repository: "acme/web",
@@ -71,12 +71,29 @@ it("gives the paths of a merged and of a declined pull request", async () => {
 })
 
 it("gives no path, and does not fail, when the history is larger than a limit", async () => {
-  expect(await read({ timeoutMs: 60_000, maxFileBytes: 512 * 1024 })).toEqual(
-    new Map(),
+  expect(await read({ maxFileBytes: 512 * 1024 })).toEqual(new Map())
+  expect(await read({ timeoutMs: 1 })).toEqual(new Map())
+})
+
+it("gives a pull request no path when its compare takes too long", async () => {
+  expect(await read({ diffTimeoutMs: 1 })).toEqual(
+    new Map([
+      [1, []],
+      [2, []],
+    ]),
   )
-  expect(
-    await read({ timeoutMs: 1, maxFileBytes: 1024 * 1024 * 1024 }),
-  ).toEqual(new Map())
+})
+
+it("reads the commit, and not a branch that has the name of its short hash", async () => {
+  const head = change.head.slice(0, 12)
+  git(["branch", head, change.base])
+  const files = await readChangedFiles({
+    accessToken: "token-1",
+    repository: "acme/web",
+    changes: [{ ...change, head }],
+  })
+  git(["branch", "-D", head])
+  expect(files.get(1)).toEqual(["src/cart.ts"])
 })
 
 it("fails when the fetch breaks for another reason, so that a later sync reads the paths", async () => {

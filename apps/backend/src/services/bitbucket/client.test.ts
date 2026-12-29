@@ -68,6 +68,10 @@ describe("verifyBitbucketToken", () => {
       "read:repository:bitbucket, write:repository:bitbucket",
       "write:repository:bitbucket",
     ],
+    // ctxpipe does not need these, also when they only read.
+    ["repository, pullrequest, email", "email"],
+    ["account, repository, pullrequest", "account"],
+    ["read:repository:bitbucket, read:user:bitbucket", "read:user:bitbucket"],
     // These two write, and their names do not say it.
     ["repository, pullrequest, webhook", "webhook"],
     ["repository, pullrequest, pipeline:variable", "pipeline:variable"],

@@ -125,8 +125,9 @@ export async function verifyBitbucketToken(
     throw error
   }
   // The docs of Bitbucket do not describe this header. Without it, ctxpipe
-  // cannot see the scopes. A scope with no `write` in its name can write too,
-  // for example `webhook`, so only the scopes that read are good.
+  // cannot see the scopes. Only the two that ctxpipe needs are good, in the
+  // names of an access token and of an API token:
+  // https://developer.atlassian.com/cloud/bitbucket/rest/intro/
   const extra = [
     ...new Set(
       [code, pullRequests].flatMap(({ headers }) =>
@@ -135,7 +136,7 @@ export async function verifyBitbucketToken(
     ),
   ].filter(
     (scope) =>
-      !/^(read:[\w-]+:[\w-]+|account|email|project|pullrequest|repository)$/.test(
+      !/^(repository|pullrequest|read:(repository|pullrequest):bitbucket)$/.test(
         scope,
       ),
   )
