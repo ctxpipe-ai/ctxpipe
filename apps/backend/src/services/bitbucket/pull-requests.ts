@@ -18,6 +18,15 @@ import {
 } from "./converter.js"
 
 const PAGE = 50
+/** A list that has more pages in one sync is a fault, and it stops. */
+const MAX_PAGES = 100
+
+class PageLimitError extends Error {
+  constructor(list: string) {
+    super(`Bitbucket gave more than ${MAX_PAGES} pages for the ${list}`)
+    this.name = "PageLimitError"
+  }
+}
 
 const time = z.string().refine((value) => !Number.isNaN(Date.parse(value)), {
   message: "Use an ISO 8601 time",
@@ -156,9 +165,11 @@ async function readComments(
   const comments: BitbucketComment[] = []
   let next = true
   // At most 2,000 comments, as in the GitHub mirror. Deleted and pending ones
-  // do not count.
+  // do not count, so the pages have a limit of their own.
   const limit = 2000
   for (let page = 1; next && comments.length < limit; page += 1) {
+    if (page > MAX_PAGES)
+      throw new PageLimitError(`comments of pull request ${id}`)
     const read = await readBitbucketJson(
       await get(`/repositories/${repository}/pullrequests/${id}/comments`, [
         ["pagelen", "100"],
@@ -225,6 +236,9 @@ class Walk {
   readonly resumedAt: string | null
   queue: ListedPullRequest[] = []
   private readonly seen = new Set<number>()
+  /** The pull requests that this sync read, or tried to read. */
+  private readonly tried = new Set<number>()
+  private pages = 0
   private page = 1
   private listed = false
   missing = false
@@ -269,8 +283,19 @@ class Walk {
     )
   }
 
+  /** One page of the changes or of the import, which share the limit. */
+  private async list(
+    get: Get,
+    select: { q: string; sort: string; page: number },
+  ) {
+    this.pages += 1
+    if (this.pages > MAX_PAGES) throw new PageLimitError("pull request list")
+    return listPage(get, this.repository, select)
+  }
+
   /** Read one pull request. A failure goes to the next sync. */
   async readItem(get: Get, item: PullRequest): Promise<void> {
+    this.tried.add(item.id)
     let failed = false
     try {
       this.read.set(item.id, {
@@ -319,6 +344,12 @@ class Walk {
     }
   }
 
+  /** Try again those that failed in an earlier sync. */
+  async readFailed(get: Get): Promise<void> {
+    const ids = this.state?.retry.filter((id) => !this.tried.has(id)) ?? []
+    await this.readIds(get, ids)
+  }
+
   /**
    * Read each change after the position, the oldest first. The position moves
    * with each one, so a stop continues there and reads none again.
@@ -326,10 +357,9 @@ class Walk {
   async readChanges(get: Get): Promise<void> {
     const { state } = this
     if (!state) return
-    if (state.retry.length) await this.readIds(get, state.retry)
     const seen = new Set<number>()
     for (let page = 1; !this.missing;) {
-      const list = await listPage(get, this.repository, {
+      const list = await this.list(get, {
         q: `updated_on >= ${state.at}`,
         sort: "updated_on",
         page,
@@ -360,7 +390,7 @@ class Walk {
       const restart = !state || (this.again && !this.listed)
       if (!restart && state.left <= 0) return
       const before = restart ? null : state.before
-      const list = await listPage(get, this.repository, {
+      const list = await this.list(get, {
         q: before ? `updated_on <= ${before}` : "",
         sort: "-updated_on",
         page: this.page,
@@ -472,6 +502,13 @@ export async function readBitbucketPullRequests(input: {
     } catch (error) {
       if (error instanceof BitbucketUnauthorizedError) throw error
       if (error instanceof BitbucketRateLimitError) stopped = true
+      // The files that it read and its position stay, and its state shows that
+      // it is not complete.
+      else if (error instanceof PageLimitError)
+        getLogger().error(error, {
+          step: "bitbucket.pull_request.list",
+          repository: walk.repository,
+        })
       else walk.error = error
     }
   }
@@ -503,6 +540,9 @@ export async function readBitbucketPullRequests(input: {
         await walk.fill(get)
       })
     }
+    // The last ones, so that one that fails each time takes no request of the
+    // others.
+    for (const walk of walks) await attempt(walk, () => walk.readFailed(get))
   }
 
   const repositories: BitbucketRead["repositories"] = new Map()

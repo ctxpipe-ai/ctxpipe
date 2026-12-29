@@ -107,6 +107,7 @@ afterEach(() => {
   fake.left = Number.POSITIVE_INFINITY
   fake.nearLimit = false
   fake.broken.clear()
+  fake.endless.clear()
   fake.requests.length = 0
 })
 
@@ -488,6 +489,74 @@ describe("the request limit", () => {
       status: "ok",
       detail: expect.stringContaining("1 repository waits."),
     })
+  })
+})
+
+describe("a list with no end", () => {
+  it("stops the comments of one pull request after 100 pages, reads all others first, and tries it again", async () => {
+    fake.repositories.set("acme/web", [
+      { id: 7, updatedAt: daysAgo(1), comments: [{ body: "One" }] },
+      { id: 8, updatedAt: daysAgo(2), comments: [{ body: "Two" }] },
+    ])
+    fake.repositories.set("acme/api", pullRequests(3, { commented: true }))
+    fake.endless.add(7)
+    const names = ["acme/web", "acme/api"]
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-endless", names)
+    const trees = new Trees()
+    const tree = trees.tree(workspaceId)
+    tree.set(`${WEB}7.md`, "old")
+    await trees.sync(connectionId)
+    expect(
+      fake.requests.filter((name) => name.startsWith("comments acme/web 7")),
+    ).toHaveLength(100)
+    expect(tree.size).toBe(5)
+    expect(tree.get(`${WEB}7.md`)).toBe("old")
+    expect(await status(connectionId, names)).toMatchObject({
+      detail: expect.stringContaining("are not read yet"),
+    })
+
+    // It fails again, after the new change of the other repository.
+    const changed = { id: 9, updatedAt: daysAgo(0), comments: [{ body: "3" }] }
+    fake.repositories.get("acme/api")?.push(changed)
+    await trees.sync(connectionId)
+    expect(tree.has(`${API}9.md`)).toBe(true)
+    expect(fake.requests.indexOf("comments acme/api 9")).toBeLessThan(
+      fake.requests.indexOf("comments acme/web 7"),
+    )
+
+    fake.endless.clear()
+    await trees.sync(connectionId)
+    expect(tree.get(`${WEB}7.md`)).toContain("One")
+    expect(await status(connectionId, names)).toBeNull()
+  })
+
+  it("stops the pull requests of one repository after 100 pages, keeps what it read, and reads the others", async () => {
+    fake.repositories.set("acme/web", pullRequests(2))
+    fake.repositories.set("acme/api", pullRequests(3))
+    fake.endless.add("acme/web")
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-endless-list", [
+      "acme/web",
+      "acme/api",
+    ])
+    const trees = new Trees()
+    const tree = trees.tree(workspaceId)
+    for (const kind of ["list", "changes"]) {
+      await trees.sync(connectionId)
+      expect(
+        fake.requests.filter((name) => name.startsWith(`${kind} acme/web`)),
+      ).toHaveLength(100)
+      expect(tree.size).toBe(5)
+      expect(await status(connectionId, ["acme/web"])).toMatchObject({
+        detail: expect.stringContaining("The first import is not complete: 2"),
+      })
+      expect(await status(connectionId, ["acme/api"])).toBeNull()
+    }
+
+    fake.endless.clear()
+    await trees.sync(connectionId)
+    expect(await status(connectionId, ["acme/web"])).toBeNull()
   })
 })
 

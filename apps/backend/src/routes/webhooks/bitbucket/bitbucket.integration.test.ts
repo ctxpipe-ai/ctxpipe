@@ -112,7 +112,9 @@ async function queuedChanges() {
       .from(sourceSyncEvents)
       .where(eq(sourceSyncEvents.connectionId, connectionId)),
   )
-  return mergeBitbucketSourceEvents(events.map(({ event }) => event))?.changes
+  return mergeBitbucketSourceEvents(
+    events.map(({ event }) => event),
+  )?.changes.sort((a, b) => a.id - b.id)
 }
 
 const clear = async () => {

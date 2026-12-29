@@ -43,6 +43,8 @@ export function bitbucketApi() {
     nearLimit: false,
     /** Pull requests whose comments answer with a 500. */
     broken: new Set<number>(),
+    /** Lists that always give a next page, by name or pull request id. */
+    endless: new Set<string | number>(),
     /** Each API request, for example `list acme/web 1`. */
     requests: [] as string[],
     /** Each token that Bitbucket got, on the API or on git. */
@@ -177,11 +179,11 @@ export function bitbucketApi() {
               closed_on: item.updatedAt,
             }))
           return {
-            size: all.length,
+            size: fake.endless.has(name) ? 200 : all.length,
             pagelen,
             page,
             values,
-            ...(all.length > page * pagelen
+            ...(all.length > page * pagelen || fake.endless.has(name)
               ? { next: "https://api.example.test/never-followed" }
               : {}),
           }
@@ -220,7 +222,7 @@ export function bitbucketApi() {
               .reverse()
             return {
               values: newestFirst.slice((page - 1) * 100, page * 100),
-              ...(newestFirst.length > page * 100
+              ...(newestFirst.length > page * 100 || fake.endless.has(id)
                 ? { next: "https://api.example.test/never-followed" }
                 : {}),
             }
