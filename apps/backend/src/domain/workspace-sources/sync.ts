@@ -383,7 +383,7 @@ export async function syncConnectionSources(input: {
  * Workspace. It asks GitHub one time for each Workspace. From a relink or a new
  * root folder to the next projection of the sources, the rows come from an
  * earlier generation, and they do not count. For a row that does not have its
- * generation yet, the active revision tells it.
+ * generation yet, the active revision tells it. A row with neither does not count.
  */
 async function coveredRows(
   input: { orgId: string; env: Env },

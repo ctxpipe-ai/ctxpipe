@@ -160,6 +160,24 @@ export function sourceGeneration(state: unknown): number | null {
     : null
 }
 
+/** Write `generation` in the rows of a Workspace that have none. */
+export async function stampSourceGeneration(
+  tx: Tx,
+  input: { workspaceId: string; generation: number },
+): Promise<void> {
+  await tx
+    .update(workspaceSources)
+    .set({
+      state: sql`${workspaceSources.state} || jsonb_build_object('generation', ${input.generation}::int)`,
+    })
+    .where(
+      and(
+        eq(workspaceSources.workspaceId, input.workspaceId),
+        sql`${workspaceSources.state}->'generation' is null`,
+      ),
+    )
+}
+
 /** A condition: the row is of `generation`, or it has none. */
 export function ofSourceGeneration(generation: number): SQL {
   return sql`coalesce((${workspaceSources.state}->>'generation')::int, ${generation}) = ${generation}`

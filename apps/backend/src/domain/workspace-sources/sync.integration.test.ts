@@ -9,6 +9,7 @@ import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
+import { commitHydrateProjection } from "../../models/workspaces.js"
 import { slackSourceAdapter } from "../../services/slack/source-adapter.js"
 import { fakeSourceAdapter } from "../../test/fake-source-adapter.js"
 import { commitGitTree, removeGitTrees } from "../../test/git-tree.js"
@@ -171,33 +172,45 @@ describe("Workspace source sync frame (Postgres)", () => {
     }
     const skipped = { fetchedScopes: 0, workspaces: [] }
     const synced = { fetchedScopes: 1, workspaces: [workspaceId] }
-    /** The commit of a hydrate, before it projects the sources. */
-    const hydrate = (generation: number, active: number | null = generation) =>
+    const remote = {
+      url: `https://github.com/acme/relinked-${seed.suffix}.git`,
+      connectionId: seed.remote.connectionId,
+    }
+    const sha = "a".repeat(40)
+    const change = (values: Partial<typeof workspaces.$inferInsert>) =>
       withOrgDbContext(seed.orgId, (db) =>
-        db
-          .update(workspaces)
-          .set({
-            desiredGeneration: generation,
-            activeRevision: active
-              ? {
-                  workspaceId,
-                  access: "read",
-                  generation: active,
-                  remote: seed.remote,
-                  defaultBranch: "main",
-                  sha: "a".repeat(40),
-                }
-              : null,
-          })
-          .where(eq(workspaces.id, workspaceId)),
+        db.update(workspaces).set(values).where(eq(workspaces.id, workspaceId)),
       )
+    /** A relink, and the commit of its hydrate before it projects the sources. */
+    const hydrate = async (generation: number) => {
+      await change({ desiredGeneration: generation, desiredSha: sha })
+      const committed = await withOrgDbContext(seed.orgId, () =>
+        commitHydrateProjection({
+          orgId: seed.orgId,
+          revision: {
+            workspaceId,
+            generation,
+            remote,
+            defaultBranch: "main",
+            sha,
+            access: "read",
+          },
+          displayName: null,
+          formatVersion: null,
+          legacyKnowledgeFiles: 0,
+          units: [],
+          skipped: [],
+        }),
+      )
+      expect(committed).not.toBeNull()
+    }
     const project = (generation: number) =>
       projectWorkspaceSources({
         orgId: seed.orgId,
         workspaceId,
-        revision: "a".repeat(40),
+        revision: sha,
         generation,
-        remote: seed.remote,
+        remote,
         text: null,
         files: [
           {
@@ -217,31 +230,43 @@ describe("Workspace source sync frame (Postgres)", () => {
         write: async () => undefined,
       })
 
+    /** A sync between two attempts of the projection after a relink. */
+    const syncBeforeRetry = async (generation: number) => {
+      await hydrate(generation)
+      github.refusal = { status: 502, message: "Bad gateway" }
+      await expect(project(generation)).rejects.toThrow("Bad gateway")
+      github.refusal = null
+      return sync()
+    }
+
     // A row from before the generation was in its state.
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId,
-      revision: "a".repeat(40),
+      revision: sha,
       rows: [source("sources/confluence/eng.md", forge, ["ENG"])],
     })
+    await change({ activeRevision: null })
+    expect(await sync()).toEqual(skipped)
+    await hydrate(1)
     expect(await sync()).toEqual(synced)
-    await hydrate(2, 1)
+    await change({ desiredGeneration: 2 })
     expect(await sync()).toEqual(skipped)
-    await hydrate(2, null)
-    expect(await sync()).toEqual(skipped)
-
-    await hydrate(2)
+    expect(await syncBeforeRetry(2)).toEqual(skipped)
     await project(2)
     expect(await sync()).toEqual(synced)
 
-    // A sync between two attempts of the projection after a relink.
-    await hydrate(3)
-    github.refusal = { status: 502, message: "Bad gateway" }
-    await expect(project(3)).rejects.toThrow("Bad gateway")
-    github.refusal = null
-    expect(await sync()).toEqual(skipped)
-    // The source did not change, and its row gets the new generation.
+    // The source does not change here, and its row gets the new generation.
+    expect(await syncBeforeRetry(3)).toEqual(skipped)
     await project(3)
+    expect(await sync()).toEqual(synced)
+
+    // A projection of an earlier generation that ends late changes nothing.
+    expect(await project(2)).toMatchObject({
+      removed: [],
+      changed: [],
+      added: [],
+    })
     expect(await sync()).toEqual(synced)
 
     // The status of a read counts only for the generation of its row.

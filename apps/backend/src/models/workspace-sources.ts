@@ -357,7 +357,10 @@ export async function replaceWorkspaceSourceRows(input: {
   orgId: string
   workspaceId: string
   revision: string
-  /** The generation of the Workspace that `rows` came from. */
+  /**
+   * The generation of the Workspace that `rows` came from. When the Workspace
+   * wants another one, this changes nothing: a newer projection does the work.
+   */
   generation?: number
   rows: readonly PlannedSourceRow[]
   /**
@@ -386,9 +389,14 @@ export async function replaceWorkspaceSourceRows(input: {
         .where(eq(workspaceSources.workspaceId, input.workspaceId))
         .for("update")
       const [workspace] = await tx
-        .select({ url: workspaces.workspaceRepositoryUrl })
+        .select({
+          url: workspaces.workspaceRepositoryUrl,
+          generation: workspaces.desiredGeneration,
+        })
         .from(workspaces)
         .where(eq(workspaces.id, input.workspaceId))
+      if (input.generation && input.generation !== workspace?.generation)
+        return { removed: [], changed: [], added: [] }
       const plannedKeys = new Set(input.rows.map((row) => row.sourceKey))
       const unmatchedDetail = unmatchedSourceDetail(input.rows)
       const held = (row: WorkspaceSourceRow) =>

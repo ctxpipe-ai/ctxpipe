@@ -9,6 +9,7 @@ import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
 import { workspaces, workspaceWriteJobs } from "../../db/schema/workspaces.js"
+import { generateObjectId } from "../../lib/id.js"
 import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
@@ -626,6 +627,7 @@ it(
   async () => {
     const sourcePath = "sources/linear/eng.md"
     const page = "---\nsource: linear\n---\n# Total\n"
+    const connectionId = generateObjectId("con")
     await withNativeHydrationFixture(
       {
         github: true,
@@ -634,29 +636,29 @@ it(
         files: [
           {
             path: sourcePath,
-            body: "---\nprovider: linear\nconnection: con_linear_gap\nteams: [ENG]\n---\n",
+            body: `---\nprovider: linear\nconnection: ${connectionId}\nteams: [ENG]\n---\n`,
           },
           // The other root folder has sources of its own.
           {
             path: `docs/${sourcePath}`,
-            body: "---\nprovider: linear\nconnection: con_linear_gap\nteams: [HR]\n---\n",
+            body: `---\nprovider: linear\nconnection: ${connectionId}\nteams: [HR]\n---\n`,
           },
         ],
       },
       async (f) => {
         await withOrgDbContext(f.org.id, (db) =>
           db.insert(connections).values({
-            id: "con_linear_gap",
+            id: connectionId,
             orgId: f.org.id,
             type: "linear",
-            config: { workspaceId: "linear-org-gap", status: "installed" },
+            config: { workspaceId: `org-${connectionId}`, status: "installed" },
           }),
         )
         const env = parseEnv(process.env)
         const sync = (duringRead?: () => Promise<unknown>) =>
           syncConnectionSources({
             orgId: f.org.id,
-            connectionId: "con_linear_gap",
+            connectionId,
             env,
             event: {},
             adapter: {

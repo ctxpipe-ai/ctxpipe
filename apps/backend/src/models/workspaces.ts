@@ -73,6 +73,7 @@ import { generateObjectId } from "../lib/id.js"
 import { mapPool } from "../lib/mapPool.js"
 import { scrubForModel } from "../retrieval/services/scrubForModel.js"
 import { publishedRepositoryCheckoutKey } from "./repositories.js"
+import { stampSourceGeneration } from "./workspace-source-state.js"
 import {
   clearLinkedRepositoryShas,
   getLinkedRepositoryPin,
@@ -1465,6 +1466,13 @@ export async function commitHydrateProjection(input: {
         )
         .returning({ id: workspaces.id })
       if (!updated) return null
+      // The source rows are of the earlier generation until their projection.
+      const earlier = current?.activeRevision
+      if (earlier && earlier.generation !== input.revision.generation)
+        await stampSourceGeneration(tx, {
+          workspaceId: input.revision.workspaceId,
+          generation: earlier.generation,
+        })
 
       const now = new Date()
       const row = (unit: HydrateUnit) => ({
