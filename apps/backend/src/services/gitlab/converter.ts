@@ -1,6 +1,10 @@
 import { stringify } from "yaml"
 
+import { withoutEmails as redactEmails } from "../connectors/customer-text.js"
 import type { GitFileChange } from "../git/file-change.js"
+
+const withoutEmails = (text: string) =>
+  redactEmails(text, () => "[email address]")
 
 /** The merge requests of a project, for example `gitlab/merge-requests/acme/web/`. */
 export function gitlabMergeRequestsRoot(project: string): string {
@@ -53,18 +57,6 @@ export type GitlabMergeRequest = GitlabItem & {
 export type GitlabIssue = GitlabItem & {
   state: string
   closedAt: string | null
-}
-
-/**
- * A text without the email addresses in it, for example the one of a
- * `Co-authored-by` line. An SSH clone URL (`git@gitlab.com:acme/web.git`)
- * stays.
- */
-function withoutEmails(text: string): string {
-  return text.replace(
-    /(?<![\w.+%-])(?!git@[\w.-]+:[\w./~-])[\w.+%-]+@(?:[a-z\d-]+\.)+[a-z]{2,}\b/gi,
-    "[email address]",
-  )
 }
 
 const line = (text: string) => withoutEmails(text.replace(/\s+/g, " ").trim())

@@ -8,16 +8,32 @@ import { log } from "../observability/logger.js"
 
 /**
  * The permitted values of each feature. The first value is the default: an
- * org with no row has it. No feature uses the table now: the only one,
- * `knowledge_plane`, was removed when the plane began to serve every org
- * (CTX-1712). A new feature adds its entry here, with its reader.
+ * org with no row has it. `billing` (ADR-083): read it with `billingAppliesTo`,
+ * which also needs the billing service of the deployment. A new feature adds
+ * its entry here, with its reader.
  */
 const FEATURE_VALUES: Readonly<Record<string, readonly [string, ...string[]]>> =
-  {}
+  { billing: ["off", "on"] }
 
 /** True for a feature of `FEATURE_VALUES`. */
 export function isKnownOrgFeature(feature: string): boolean {
   return Object.hasOwn(FEATURE_VALUES, feature)
+}
+
+/** Whether the feature `billing` is `on` for an org. */
+export async function isBillingFeatureOn(orgId: string): Promise<boolean> {
+  const [row] = await withOrgDbContext(orgId, (db) =>
+    db
+      .select({ value: orgFeatures.value })
+      .from(orgFeatures)
+      .where(
+        and(
+          eq(orgFeatures.organizationId, orgId),
+          eq(orgFeatures.feature, "billing"),
+        ),
+      ),
+  )
+  return row?.value === "on"
 }
 
 /**

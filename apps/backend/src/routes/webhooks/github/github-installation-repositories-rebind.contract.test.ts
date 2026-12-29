@@ -1,9 +1,11 @@
+import { sql } from "drizzle-orm"
 import { HttpResponse, http } from "msw"
 import { expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../../auth/withAuth.js"
 import { parseEnv } from "../../../config/env.js"
-import { withOrgDbContext } from "../../../db/client.js"
+import { getSystemDb, withOrgDbContext } from "../../../db/client.js"
+import { organizations } from "../../../db/schema/auth.js"
 import { workspaces } from "../../../db/schema/workspaces.js"
 import { upsertInstallation } from "../../../models/github-installation.js"
 import { getWorkspaceById } from "../../../models/workspaces.js"
@@ -59,6 +61,7 @@ it(
           env,
           log: { error: (error: Error) => errors.push(error.message) },
         } as unknown as Parameters<typeof processGithubWebhookPayload>[2]
+        let deliveries = 0
         const event = (action: string, fullName: string) =>
           processGithubWebhookPayload(
             "installation_repositories",
@@ -68,7 +71,17 @@ it(
               repositories_added: [{ full_name: fullName }],
             },
             ctx,
+            { deliveryId: `delivery-${f.id}-${++deliveries}` },
           )
+        const tipChecks = async () =>
+          (
+            await getSystemDb().execute(sql`
+              select 1
+              from openworkflow.workflow_runs
+              where workflow_name = 'workspace-tip-check'
+                and input->>'orgId' = ${f.org.id}
+            `)
+          ).rows.length
         const pasted = () =>
           withOrgIdContext(f.org, () => getWorkspaceById(pastedId))
 
@@ -82,13 +95,80 @@ it(
         await event("added", "fixture/other")
         expect(await pasted()).toMatchObject({ githubConnectionId: null })
 
+        // The check of the earlier events ended, so it serves no later event.
+        await getSystemDb().execute(sql`
+          update openworkflow.workflow_runs
+          set status = 'completed'
+          where workflow_name = 'workspace-tip-check'
+            and input->>'orgId' = ${f.org.id}
+        `)
+        const before = await tipChecks()
         await event("added", "fixture/added-later")
         expect(await pasted()).toMatchObject({
           githubConnectionId: connection.id,
           writeStatus: "unknown",
         })
+        // The rebind and the event together queue one check of the org.
+        expect(await tipChecks()).toBe(before + 1)
         expect(errors).toEqual([])
       },
     )
+  },
+)
+
+it.each([
+  ["installation_repositories", "removed"],
+  ["installation_repositories", "added"],
+  ["installation", "suspend"],
+  ["installation", "unsuspend"],
+  ["installation", "new_permissions_accepted"],
+])(
+  "%s %s checks the access of each organization on the installation, and events that come together share the check",
+  { timeout: 45_000 },
+  async (eventName, action) => {
+    await withNativeHydrationFixture({ github: true }, async (f) => {
+      await f.handle.cancel()
+      const env = parseEnv(process.env)
+      const installationId = Math.floor(Math.random() * 1_000_000_000)
+      const second = {
+        id: `${f.org.id}_b`,
+        slug: `${f.id}-b`,
+        name: "Second",
+        createdAt: new Date(),
+      }
+      await getSystemDb().insert(organizations).values(second)
+      const orgIds = [f.org.id, second.id]
+      for (const orgId of orgIds)
+        await upsertInstallation(orgId, installationId, env)
+      const errors: string[] = []
+      const deliver = (deliveryId: string) =>
+        processGithubWebhookPayload(
+          eventName,
+          {
+            action,
+            installation: { id: installationId },
+            repositories_added: [],
+            repositories_removed: [{ full_name: "fixture/knowledge" }],
+          },
+          {
+            env,
+            log: { error: (error: Error) => errors.push(error.message) },
+          } as unknown as Parameters<typeof processGithubWebhookPayload>[2],
+          { deliveryId },
+        )
+      await deliver(`delivery-${f.id}-1`)
+      await deliver(`delivery-${f.id}-2`)
+
+      const { rows } = await getSystemDb().execute<{ org: string }>(sql`
+        select input->>'orgId' as org
+        from openworkflow.workflow_runs
+        where workflow_name = 'workspace-tip-check'
+          and input->>'orgId' in (${f.org.id}, ${second.id})
+          and idempotency_key like 'tip-check-requested:%'
+        order by 1
+      `)
+      expect(rows.map((row) => row.org)).toEqual([...orgIds].sort())
+      expect(errors).toEqual([])
+    })
   },
 )

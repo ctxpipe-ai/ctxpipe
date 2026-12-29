@@ -6,6 +6,7 @@ import {
   type SourceFileBlob,
 } from "./projection-plan.js"
 import {
+  BITBUCKET_ORIGIN,
   GITLAB_ORIGIN,
   gitSourceScopeUrl,
   sourceRepositoryUrls,
@@ -129,8 +130,8 @@ function declaredPlainGit(
  * The repositories of a Workspace revision, from one resolve of its sources:
  * the ones of {@link githubSourceRepositories}, and `byFile`, the repository
  * URL of each source file that names a GitHub or a plain git repository. The
- * `CHANGED` claims match `byFile`. GitLab ignores the case of a path, and its
- * mirror writes the lowercase one.
+ * `CHANGED` claims match `byFile`. GitLab and Bitbucket ignore the case of a
+ * path, and their mirrors write the lowercase one.
  */
 export function sourceFileRepositories(
   text: string | null,
@@ -153,7 +154,9 @@ export function sourceFileRepositories(
         const gitUrl = normalizeWorkspaceRepositoryUrl(url)
         return [
           path,
-          gitUrl.startsWith(`${GITLAB_ORIGIN}/`)
+          [GITLAB_ORIGIN, BITBUCKET_ORIGIN].some((origin) =>
+            gitUrl.startsWith(`${origin}/`),
+          )
             ? gitUrl.toLowerCase()
             : gitUrl,
         ] as const

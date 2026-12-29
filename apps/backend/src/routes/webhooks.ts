@@ -4,6 +4,8 @@ import { bodyLimit } from "hono/body-limit"
 import type { AppEnv } from "../app/env.js"
 import { applyAttribution } from "../observability/attribution.js"
 import { registerAtlassianWebhookRoute } from "./webhooks/atlassian/atlassian.js"
+import { registerBillingWebhookRoute } from "./webhooks/billing/billing.js"
+import { registerBitbucketWebhookRoute } from "./webhooks/bitbucket/bitbucket.js"
 import { registerBuildkiteWebhookRoute } from "./webhooks/buildkite/buildkite.js"
 import { registerGithubWebhookRoute } from "./webhooks/github/github.js"
 import { registerGitlabWebhookRoute } from "./webhooks/gitlab/gitlab.js"
@@ -45,6 +47,9 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
     // paths. The route can hash the body one time for each of the 50 signing
     // tokens of the connection, so the limit is low.
     ["/api/v1/webhook/gitlab/*", 1 * MiB],
+    // As for GitLab: the route can hash the body one time for each of the 50
+    // secrets of the connection.
+    ["/api/v1/webhook/bitbucket/*", 1 * MiB],
     // Forge reads only the event envelope; token refresh reads only headers.
     ["/api/v1/webhook/atlassian/*", 1 * MiB],
   ] as const)
@@ -64,4 +69,6 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
   registerBuildkiteWebhookRoute(app)
   registerPlainWebhookRoute(app)
   registerGitlabWebhookRoute(app)
+  registerBitbucketWebhookRoute(app)
+  registerBillingWebhookRoute(app)
 }

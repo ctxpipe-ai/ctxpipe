@@ -150,6 +150,11 @@ const routes: Array<{
     headers: { "x-ctxpipe-webhook-token": "00" },
   },
   {
+    path: "/api/v1/webhook/bitbucket/con_limit_test",
+    limit: 1 * MiB,
+    headers: { "x-hub-signature": `sha256=${"0".repeat(64)}` },
+  },
+  {
     path: "/api/v1/webhook/gitlab/con_limit_test",
     limit: 1 * MiB,
     headers: {

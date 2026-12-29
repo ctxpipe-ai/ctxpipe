@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 
 import type { Env } from "../config/env.js"
 import { withOrgDbContext } from "../db/client.js"
@@ -22,6 +22,10 @@ import {
   loadConnectionViaDirectory,
   upsertConnectionDirectory,
 } from "./connection-directory.js"
+import {
+  listInstalledTokenConnections,
+  markTokenConnectionRevoked,
+} from "./token-connection.js"
 
 const gitlabRowWhere = (orgId: string, connectionId: string) =>
   and(
@@ -64,31 +68,8 @@ export async function getGitlabConnection(
   )
 }
 
-/**
- * The connections of the organization whose token GitLab still accepts, the
- * oldest first, each with its access token still encrypted.
- */
-export async function listInstalledGitlabConnections(
-  orgId: string,
-): Promise<Array<{ id: string; accessTokenEnc: string }>> {
-  const rows = await withOrgDbContext(orgId, (db) =>
-    db
-      .select({ id: connections.id, config: connections.config })
-      .from(connections)
-      .where(
-        and(
-          eq(connections.orgId, orgId),
-          eq(connections.type, CONNECTION_TYPE_GITLAB),
-        ),
-      )
-      .orderBy(asc(connections.createdAt), asc(connections.id)),
-  )
-  return rows.flatMap(({ id, config }) => {
-    const { status, accessTokenEnc } =
-      gitlabConnectionConfigStoredSchema.parse(config)
-    return status === "installed" ? [{ id, accessTokenEnc }] : []
-  })
-}
+export const listInstalledGitlabConnections = (orgId: string) =>
+  listInstalledTokenConnections(CONNECTION_TYPE_GITLAB, orgId)
 
 /**
  * Create a connection with a checked access token, or replace the token of
@@ -173,31 +154,9 @@ export async function addGitlabSigningToken(input: {
   })
 }
 
-/**
- * Mark the connection revoked after GitLab refused its token. The update
- * applies only while the row still has that token, so a reconnect that
- * saved a new token stays installed.
- */
-export async function markGitlabConnectionRevoked(input: {
-  orgId: string
-  connectionId: string
-  accessTokenEnc: string
-}): Promise<void> {
-  await withOrgDbContext(input.orgId, (db) =>
-    db
-      .update(connections)
-      .set({
-        config: sql`jsonb_set(${connections.config}, '{status}', '"revoked"'::jsonb)`,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          gitlabRowWhere(input.orgId, input.connectionId),
-          sql`${connections.config}->>'accessTokenEnc' = ${input.accessTokenEnc}`,
-        ),
-      ),
-  )
-}
+export const markGitlabConnectionRevoked = (
+  input: Parameters<typeof markTokenConnectionRevoked>[1],
+) => markTokenConnectionRevoked(CONNECTION_TYPE_GITLAB, input)
 
 export async function deleteGitlabConnection(
   orgId: string,

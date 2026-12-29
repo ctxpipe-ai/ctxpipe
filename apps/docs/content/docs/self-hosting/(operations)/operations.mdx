@@ -148,6 +148,11 @@ bill or classification: each account stays a separate account. When you delete
 a secondary account, Postgres deletes its link. When you delete a primary
 account, Postgres deletes its group.
 
+The view `console_read.organization_plans` (`organization_id`, `name`,
+`source_limit`, `state`, `as_of`) shows the plan of each organization. Only a
+deployment with a billing service writes plans. In a self-hosted deployment,
+the view is empty, and no organization has a limit.
+
 After the Drizzle migrations, migrate runs the backfills. The org backfill
 fills a missing `org_id` on rows that the previous release wrote (the
 `BEFORE INSERT` triggers on `repository_checkouts`, `confluence_spaces`, and
@@ -184,7 +189,7 @@ endpoint, logs go to stdout.
 | Component | Useful signals |
 |---|---|
 | `backend` | auth failures, REST errors, MCP requests, knowledge store read failures, connector callbacks, `secret-scrubber.start-failed`, `secret-scrubber.stopped` |
-| `worker` | ingestion jobs, Confluence, Linear, PagerDuty, Buildkite, Plain, and GitLab sync, Forge provisioning, background workflow failures, `knowledge_plane.model_settings`, `knowledge-projection.step.project-knowledge-plane.attempt_failed`, `secret-scrubber.stopped` |
+| `worker` | ingestion jobs, Confluence, Linear, PagerDuty, Buildkite, Plain, GitLab, and Bitbucket sync, Forge provisioning, background workflow failures, `knowledge_plane.model_settings`, `knowledge-projection.step.project-knowledge-plane.attempt_failed`, `secret-scrubber.stopped` |
 | `migrate` | `[migrate] done`, `knowledge_plane.backfill`, `knowledge_plane.backfill_failed` |
 | `codesearch` | clone failures, indexing failures, Zoekt errors |
 | `postgres` | connection limits, slow queries, disk pressure |

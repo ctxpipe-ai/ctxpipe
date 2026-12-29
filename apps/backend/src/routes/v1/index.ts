@@ -11,8 +11,10 @@ import {
 } from "../../auth/withAuth.js"
 import { ingestToolBridgeRoutes } from "../../domain/ingestion/ingest-tools.js"
 import { atlassianOauthCallbackRoutes } from "./atlassian-oauth-callback.js"
+import { billingRoutes } from "./billing.js"
 import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
+import { bitbucketConnectorRoutes } from "./connectors-bitbucket.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
 import { gitlabConnectorRoutes } from "./connectors-gitlab.js"
 import {
@@ -113,9 +115,17 @@ const gitlabConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", gitlabConnectorRoutes)
 
+const bitbucketConnectorScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", bitbucketConnectorRoutes)
+
 const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
+
+const billingScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", billingRoutes)
 
 // Only the sync path: this app mounts on "/connectors" beside other routes.
 const connectionSyncScopedGate = new OpenAPIHono<AppEnv>()
@@ -151,10 +161,12 @@ function createOrgScopedV1<BasePath extends string>(
     .route("/connectors/buildkite", buildkiteConnectorScoped)
     .route("/connectors/plain", plainConnectorScoped)
     .route("/connectors/gitlab", gitlabConnectorScoped)
+    .route("/connectors/bitbucket", bitbucketConnectorScoped)
     .route("/connectors/atlassian/pending-claim", pendingAtlassianClaimRoutes)
     .route("/connectors/slack", slackConnectorScoped)
     .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
     .route("/org/atlassian-oauth", orgAtlassianOauthAdminRoutes)
+    .route("/billing", billingScoped)
     .route("/capabilities", orgCapabilitiesRoutes)
     .route("/connectors", connectorsListRoutes)
     .route("/connectors", connectionUsageRoutes)

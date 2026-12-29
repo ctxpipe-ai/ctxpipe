@@ -26,6 +26,7 @@ import preview from "../../../.storybook/preview"
 import {
   createdWorkspace,
   createdWritableWorkspaceDetail,
+  readOnlyWorkspace,
 } from "./workspace-fixtures"
 import { WorkspaceCreateForm } from "./WorkspaceCreateForm"
 
@@ -251,7 +252,8 @@ export const WaitsForWriteAccessCheck = meta.story({
 
 /**
  * Create form for a Workspace: the GitHub App cannot write to the new Workspace
- * repository, so it is read-only and only Open Workspace shows.
+ * repository, so it is read-only. The cause has its button, and Open Workspace
+ * shows.
  */
 export const ReadOnlyRepository = meta.story({
   play: async ({ canvasElement }) => {
@@ -259,8 +261,13 @@ export const ReadOnlyRepository = meta.story({
     await createFromGithub(canvasElement)
     await canvas.findByText("Read-only")
     await expect(
-      canvas.getByText("The GitHub App cannot write to this repository."),
+      canvas.getByText(/The GitHub App cannot write to this repository\./),
     ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("button", { name: "Give access on GitHub" }),
+      ).toBeVisible(),
+    )
     await expect(
       canvas.queryByRole("button", { name: "Add repositories" }),
     ).toBeNull()
@@ -275,7 +282,8 @@ export const ReadOnlyRepository = meta.story({
         ...createdWritableWorkspaceDetail,
         writeStatus: "read_only",
         conversationWritable: false,
-        readOnlyReason: "The GitHub App cannot write to this repository.",
+        readOnlyReason: readOnlyWorkspace.readOnlyReason,
+        writeAccessFix: readOnlyWorkspace.writeAccessFix,
       }),
     )
   },

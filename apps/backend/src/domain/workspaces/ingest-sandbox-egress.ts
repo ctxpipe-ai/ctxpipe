@@ -2,12 +2,13 @@ import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
 import { dockerSandbox } from "@tanstack/ai-sandbox-docker"
 import Docker from "dockerode"
 
+import type { PlainGitCredential } from "../../../../../shared/plain-git.js"
 import { parseEnv } from "../../config/env.js"
 import {
   getGithubInstallationByConnectionId,
   getWorkspaceGithubReadToken,
 } from "../../models/github-installation.js"
-import { gitlabReadToken } from "../../services/gitlab/read-token.js"
+import { plainGitReadCredential } from "../../services/git/plain-git-credential.js"
 import {
   type AgentVaultAccess,
   AgentVaultUnavailableError,
@@ -32,7 +33,7 @@ import {
 /**
  * A repository that an ingest shard reads: a GitHub repository and its
  * connection, or a plain git repository (CTX-815) that the shard reads with no
- * credential, or with the GitLab token of the organization (ADR-085).
+ * credential, or with the one of a connection of the organization (ADR-085).
  */
 export type IngestRepository =
   | {
@@ -152,10 +153,10 @@ export async function ingestGitAccess(input: {
 }
 
 /**
- * The fetch of the plain git source of a shard, with the GitLab token that
+ * The fetch of the plain git source of a shard, with the credential that
  * reads it, if any.
  */
-type IngestSourceFetch = { token?: string | undefined }
+type IngestSourceFetch = { credential?: PlainGitCredential | undefined }
 
 const plainGitSourceUrl = ({ repositories }: IngestEgress) =>
   repositories.flatMap((source) =>
@@ -163,7 +164,7 @@ const plainGitSourceUrl = ({ repositories }: IngestEgress) =>
   )[0]
 
 /**
- * The GitLab token of the plain git source of a shard (ADR-085). ctxpipe did
+ * The credential of the plain git source of a shard (ADR-085). ctxpipe did
  * not mint it, so it is not recorded as a run token: the revoke of the shard
  * would send it to GitHub.
  */
@@ -172,7 +173,9 @@ async function ingestSourceFetch(
   egress: IngestEgress,
 ): Promise<IngestSourceFetch> {
   const url = plainGitSourceUrl(egress)
-  return { token: url && (await gitlabReadToken({ orgId, url })) }
+  return {
+    credential: url ? await plainGitReadCredential({ orgId, url }) : undefined,
+  }
 }
 
 /** Revoke each recorded GitHub token of one shard; returns the count left. */
@@ -194,7 +197,7 @@ export function revokeIngestGitTokens(input: {
  * `prepareIngestShard` clones it. A step's agent never gets it: a Git fetch
  * POSTs a body that no rule checks, so a host that an attacker runs
  * could get Workspace content in it. The rules have no credential but
- * the GitLab token of the source, if any.
+ * the one of the source, if any.
  *
  * The rule names the host, not the checked addresses: Agent Vault resolves
  * the host name again when it connects. The backend checks the host before it makes the rule (`shardRepositories`):
@@ -218,7 +221,7 @@ export function ingestCredentialRules(
         egress.gitHost,
       ),
     ),
-    ...(sourceUrl ? plainGitFetchRules(sourceUrl, sourceFetch.token) : []),
+    ...(sourceUrl ? plainGitFetchRules(sourceUrl, sourceFetch.credential) : []),
     ...modelProxyCredentialRules(egress.modelProxyUrl, egress.capability),
     bearerUrlRule("tool-bridge", egress.bridge.url, egress.bridge.token),
   ]

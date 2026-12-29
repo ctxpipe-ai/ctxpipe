@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { stringify } from "yaml"
 
+import { bitbucketPullRequestFile } from "../../services/bitbucket/converter.js"
 import { renderGithubIssue } from "../../services/github/issue-mirror/converter.js"
 import { renderGithubPullRequest } from "../../services/github/pull-request-mirror/converter.js"
 import { gitlabMergeRequestFile } from "../../services/gitlab/converter.js"
@@ -620,6 +621,69 @@ describe("hydrateKnowledgeTree pull request changes", () => {
         validFrom: claim.validFrom,
       }))
   }
+
+  it("connects a merged Bitbucket pull request to the packages of the plain git source with the same URL, and not to a GitHub repository with the same name (ADR-095)", () => {
+    const source = "sources/git/bitbucket.org/web.md"
+    const githubSource = "sources/github/web.md"
+    const mirror = bitbucketPullRequestFile(
+      "Acme/web",
+      {
+        id: 12,
+        title: "Change the checkout",
+        description: "",
+        state: "MERGED",
+        author: "Dev",
+        reviewers: [],
+        approvedBy: [],
+        closedBy: "Dev",
+        reason: "",
+        sourceBranch: "change",
+        targetBranch: "main",
+        createdAt: "2026-08-30T10:00:00Z",
+        updatedAt: MERGED_AT,
+        closedAt: MERGED_AT,
+      },
+      {
+        comments: [],
+        moreComments: false,
+        files: { paths: ["apps/api/src/main.ts"], complete: true },
+      },
+    )
+    const { units } = hydrateKnowledgeTree({
+      workspaceId: "ws_1",
+      files: [
+        {
+          path: source,
+          content:
+            "---\nprovider: git\nurl: https://bitbucket.org/Acme/web.git\n---\n",
+        },
+        {
+          path: githubSource,
+          content: "---\nprovider: github\nrepository: acme/web\n---\n",
+        },
+        unitFile("knowledge/services/web-api.md", "Service", {
+          root: "apps/api",
+          sources: [source],
+        }),
+        unitFile("knowledge/services/github-api.md", "Service", {
+          root: "apps/api",
+          sources: [githubSource],
+        }),
+        { path: mirror.path, content: mirror.content ?? "" },
+      ],
+    })
+    const pathOf = new Map(units.map((unit) => [unit.servingId, unit.path]))
+    expect(
+      hydrateUnitsToProjectionClaims(
+        applyEffectiveValidFromToUnits(units, new Map()),
+      )
+        .filter((claim) => claim.predicate === "CHANGED")
+        .map((claim) => [
+          pathOf.get(claim.subjectId),
+          pathOf.get(claim.objectId),
+        ]),
+    ).toEqual([[mirror.path, "knowledge/services/web-api.md"]])
+  })
 
   it("connects a merged GitLab merge request to the packages of the plain git source with the same URL (ADR-085)", () => {
     const source = "sources/git/gitlab.com/web.md"

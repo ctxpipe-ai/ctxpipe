@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { and, eq, inArray, sql } from "drizzle-orm"
+import { and, eq, inArray, ne, sql } from "drizzle-orm"
 
-import { getSystemDb, withOrgDbContext } from "../db/client.js"
+import { type Db, getSystemDb, withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
+import { connections } from "../db/schema/connections.js"
 import { repositories } from "../db/schema/repositories.js"
 import { workspaceSources } from "../db/schema/workspace_sources.js"
 import { workspaces } from "../db/schema/workspaces.js"
@@ -11,6 +12,7 @@ import {
   type PlannedSourceRow,
   unmatchedSourceDetail,
 } from "../domain/workspace-sources/projection-plan.js"
+import { sourceRepositoryUrls } from "../domain/workspace-sources/providers/git.js"
 import type { RepositoryRename } from "../domain/workspace-sources/repository-renames.js"
 import { sourceProviderSchema } from "../domain/workspace-sources/sources-file.js"
 import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
@@ -18,7 +20,14 @@ import { generateObjectId } from "../lib/id.js"
 import { log } from "../observability/logger.js"
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
 import {
+  billingIsOn,
+  getSourceLimit,
+  isIngestionPaused,
+} from "./organization-plan.js"
+import {
   holdsTarget,
+  isRepositoryRename,
+  lastGoodTarget,
   listLinkedRepositoryPins,
   planSourceStates,
   sameSourceState,
@@ -41,6 +50,287 @@ export function sameSource(
   )
 }
 
+/** The statuses of a source that the source limit of a plan counts. */
+const COUNTED_SOURCE_STATUSES = ["ok", "over_limit"] as const
+
+const OVER_LIMIT = {
+  status: "over_limit" as const,
+  statusDetail:
+    "The plan of the organization has no room for this source. ctxpipe does not sync it now, and it keeps what it read before.",
+  missedChanges: true,
+}
+
+/**
+ * The sources of an organization that the limit counts. A source whose
+ * connection was removed holds no place, also before its next projection.
+ */
+function countedSources(orgId: string) {
+  return and(
+    eq(workspaceSources.orgId, orgId),
+    inArray(workspaceSources.status, [...COUNTED_SOURCE_STATUSES]),
+    sql`(${workspaceSources.connectionId} is null or exists (
+      select 1 from ${connections} c
+      where c.id = ${workspaceSources.connectionId}
+        and c.org_id = ${orgId}))`,
+  )
+}
+
+/**
+ * Whether a projection can change which sources have a place: a source that
+ * the limit counts came, left, or changed its status. A waiting source that
+ * got its place changes nothing for the others.
+ */
+export function limitCountChanged(projected: {
+  removed: ReadonlyArray<{ status: string }>
+  changed: ReadonlyArray<{
+    before: { status: string }
+    after: { status: string }
+  }>
+}): boolean {
+  const counted = (row: { status: string }) =>
+    (COUNTED_SOURCE_STATUSES as readonly string[]).includes(row.status)
+  return (
+    projected.removed.some(counted) ||
+    projected.changed.some(
+      ({ before, after }) => counted(before) !== counted(after),
+    )
+  )
+}
+
+type Queryable = Db | Parameters<Parameters<Db["transaction"]>[0]>[0]
+
+/**
+ * One change of the places under the limit runs at a time for an
+ * organization. Read the plan after the lock: then a plan that changes at the
+ * same time either is in that read, or its own `enforceSourceLimit` comes
+ * after this transaction.
+ */
+async function lockSourceLimit(db: Queryable, orgId: string): Promise<void> {
+  await db.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`source_limit:${orgId}`}, 0))`,
+  )
+}
+
+/**
+ * The ids of the sources that have no place under the limit. The oldest
+ * sources keep their place: the order is the creation time and then the id. A
+ * new projection changes neither, also when the source file moves.
+ */
+function sourcesOverLimit(
+  rows: ReadonlyArray<{ id: string; createdAt: Date }>,
+  limit: number,
+): Set<string> {
+  return new Set(
+    [...rows]
+      .sort(
+        (a, b) =>
+          a.createdAt.getTime() - b.createdAt.getTime() ||
+          (a.id < b.id ? -1 : 1),
+      )
+      .slice(limit)
+      .map((row) => row.id),
+  )
+}
+
+/** The number of sources of all Workspaces that the limit counts. */
+export async function countPlanSources(orgId: string): Promise<number> {
+  return withOrgDbContext(orgId, (db) =>
+    db.$count(workspaceSources, countedSources(orgId)),
+  )
+}
+
+/**
+ * Stop each source that has no place under the limit of the plan any more,
+ * and return the stopped sources that have a place now. With no limit, each
+ * stopped source has one.
+ */
+export async function enforceSourceLimit(
+  orgId: string,
+): Promise<Array<{ id: string; workspaceId: string }>> {
+  return withOrgDbContext(orgId, async (db) => {
+    await lockSourceLimit(db, orgId)
+    const limit = await getSourceLimit(orgId)
+    const rows = await db
+      .select({
+        id: workspaceSources.id,
+        workspaceId: workspaceSources.workspaceId,
+        status: workspaceSources.status,
+        createdAt: workspaceSources.createdAt,
+      })
+      .from(workspaceSources)
+      .where(countedSources(orgId))
+    const over = sourcesOverLimit(rows, limit ?? rows.length)
+    if (over.size)
+      await db
+        .update(workspaceSources)
+        .set({ ...OVER_LIMIT, updatedAt: new Date() })
+        .where(
+          and(
+            eq(workspaceSources.orgId, orgId),
+            inArray(workspaceSources.id, [...over]),
+            eq(workspaceSources.status, "ok"),
+          ),
+        )
+    return rows.filter(
+      (row) => row.status === "over_limit" && !over.has(row.id),
+    )
+  })
+}
+
+/** The missed changes of these `ok` sources are requested: see the column. */
+export async function clearMissedChanges(
+  orgId: string,
+  ids: readonly string[],
+): Promise<void> {
+  if (!ids.length) return
+  await withOrgDbContext(orgId, (db) =>
+    db
+      .update(workspaceSources)
+      .set({ missedChanges: false })
+      .where(
+        and(
+          eq(workspaceSources.orgId, orgId),
+          inArray(workspaceSources.id, [...ids]),
+          // A source that lost its place meanwhile misses changes again.
+          eq(workspaceSources.status, "ok"),
+        ),
+      ),
+  )
+}
+
+/**
+ * Whether a repository has only sources that are over the limit of the plan,
+ * so that no ingestion of it can start. A Workspace repository, and a
+ * repository that no source names, have no such limit.
+ */
+export async function isRepositoryOverSourceLimit(input: {
+  orgId: string
+  repositoryId: string
+}): Promise<boolean> {
+  const { orgId } = input
+  if ((await getSourceLimit(orgId)) === null) return false
+  return withOrgDbContext(orgId, async (db) => {
+    const [repository] = await db
+      .select({ gitUrl: repositories.gitUrl })
+      .from(repositories)
+      .where(
+        and(
+          eq(repositories.id, input.repositoryId),
+          eq(repositories.orgId, orgId),
+        ),
+      )
+    if (!repository) return false
+    const url = normalizeWorkspaceRepositoryUrl(repository.gitUrl)
+    const naming = (
+      await db
+        .select({
+          provider: workspaceSources.provider,
+          scope: workspaceSources.scope,
+          status: workspaceSources.status,
+        })
+        .from(workspaceSources)
+        .where(countedSources(orgId))
+    ).filter((row) => sourceRepositoryUrls(row).includes(url))
+    if (!naming.length || naming.some((row) => row.status === "ok"))
+      return false
+    const own = await db
+      .select({ url: workspaces.workspaceRepositoryUrl })
+      .from(workspaces)
+      .where(eq(workspaces.orgId, orgId))
+    return !own.some((row) => normalizeWorkspaceRepositoryUrl(row.url) === url)
+  })
+}
+
+type SourceOrigin = { id: string; createdAt: Date }
+
+/**
+ * The id and the creation time of each planned row, by source key. A source
+ * that moved to another file is the same source, so it keeps both: they give
+ * its place under the limit.
+ */
+function sourceOrigins(input: {
+  existing: readonly WorkspaceSourceRow[]
+  removed: readonly WorkspaceSourceRow[]
+  plan: readonly PlannedSourceRow[]
+  movedFrom?: ReadonlyMap<string, string>
+  renames?: readonly RepositoryRename[]
+  now: Date
+}): (planned: PlannedSourceRow) => SourceOrigin & { missedChanges: boolean } {
+  const byKey = new Map(input.existing.map((row) => [row.sourceKey, row]))
+  const used = new Set<string>()
+  const origins = new Map(
+    input.plan.map((planned) => {
+      const before =
+        byKey.get(planned.sourceKey) ??
+        input.removed.find((row) => {
+          const target = lastGoodTarget(row)
+          return (
+            row.sourceKey === input.movedFrom?.get(planned.sourceKey) ||
+            (planned.provider !== null && sameSource(row, planned)) ||
+            (target !== null &&
+              isRepositoryRename(input.renames ?? [], target, planned))
+          )
+        })
+      // One old entry can give several files: only the first takes its id.
+      const id =
+        before && !used.has(before.id) ? before.id : generateObjectId("wsrc")
+      used.add(id)
+      return [
+        planned.sourceKey,
+        {
+          id,
+          createdAt: before?.createdAt ?? input.now,
+          missedChanges: before?.missedChanges ?? false,
+        },
+      ] as const
+    }),
+  )
+  return (planned) => {
+    const origin = origins.get(planned.sourceKey)
+    if (!origin) throw new Error("A planned source has no origin")
+    return origin
+  }
+}
+
+/** The plan, with `over_limit` on each `ok` row that has no place. */
+async function withinSourceLimit(
+  tx: Queryable,
+  input: {
+    orgId: string
+    workspaceId: string
+    plan: PlannedSourceRow[]
+    originOf: (planned: PlannedSourceRow) => SourceOrigin
+  },
+): Promise<PlannedSourceRow[]> {
+  const limit = await getSourceLimit(input.orgId)
+  if (limit === null) return input.plan
+  const others = await tx
+    .select({
+      id: workspaceSources.id,
+      createdAt: workspaceSources.createdAt,
+    })
+    .from(workspaceSources)
+    .where(
+      and(
+        countedSources(input.orgId),
+        ne(workspaceSources.workspaceId, input.workspaceId),
+      ),
+    )
+  const over = sourcesOverLimit(
+    [
+      ...others,
+      ...input.plan.filter((row) => row.status === "ok").map(input.originOf),
+    ],
+    limit,
+  )
+  const { status, statusDetail } = OVER_LIMIT
+  return input.plan.map((row) =>
+    row.status === "ok" && over.has(input.originOf(row).id)
+      ? { ...row, status, statusDetail }
+      : row,
+  )
+}
+
 function sameRow(row: WorkspaceSourceRow, planned: PlannedSourceRow): boolean {
   return (
     sameSource(row, planned) &&
@@ -58,6 +348,9 @@ function sameRow(row: WorkspaceSourceRow, planned: PlannedSourceRow): boolean {
  * `unmatchedSourceDetail`), the row of a missing source with a last good
  * target stays as `invalid`, so its files stay. An `invalid` row keeps the
  * last good target of its source in its state.
+ *
+ * A planned `ok` row with no place under the source limit of the plan becomes
+ * `over_limit`. The limit counts the rows of all Workspaces.
  */
 export async function replaceWorkspaceSourceRows(input: {
   orgId: string
@@ -81,6 +374,7 @@ export async function replaceWorkspaceSourceRows(input: {
 }> {
   return withOrgDbContext(input.orgId, (db) =>
     db.transaction(async (tx) => {
+      if (billingIsOn()) await lockSourceLimit(tx, input.orgId)
       // Lock the rows: a pin write (`updateLinkedRepositoryPin`) waits, so
       // this write cannot undo its SHAs.
       const existing = await tx
@@ -98,7 +392,7 @@ export async function replaceWorkspaceSourceRows(input: {
         unmatchedDetail !== null && holdsTarget(row)
       const missing = existing.filter((row) => !plannedKeys.has(row.sourceKey))
       const removed = missing.filter((row) => !held(row))
-      const plan: PlannedSourceRow[] = [
+      let plan: PlannedSourceRow[] = [
         ...input.rows,
         ...missing.filter(held).map((row) => ({
           sourceKey: row.sourceKey,
@@ -109,6 +403,10 @@ export async function replaceWorkspaceSourceRows(input: {
           statusDetail: unmatchedDetail,
         })),
       ]
+      const byKey = new Map(existing.map((row) => [row.sourceKey, row]))
+      const now = new Date()
+      const originOf = sourceOrigins({ ...input, existing, removed, plan, now })
+      plan = await withinSourceLimit(tx, { ...input, plan, originOf })
       const states = planSourceStates({
         existing,
         planned: plan,
@@ -116,7 +414,6 @@ export async function replaceWorkspaceSourceRows(input: {
         movedFrom: input.movedFrom,
         renames: input.renames,
       })
-      const byKey = new Map(existing.map((row) => [row.sourceKey, row]))
       if (removed.length)
         await tx.delete(workspaceSources).where(
           inArray(
@@ -129,20 +426,19 @@ export async function replaceWorkspaceSourceRows(input: {
         after: PlannedSourceRow
       }> = []
       const added: PlannedSourceRow[] = []
-      const now = new Date()
       for (const planned of plan) {
         const current = byKey.get(planned.sourceKey)
         const state = states.get(planned.sourceKey) ?? {}
         if (!current) {
           added.push(planned)
           await tx.insert(workspaceSources).values({
-            id: generateObjectId("wsrc"),
+            ...originOf(planned),
             orgId: input.orgId,
             workspaceId: input.workspaceId,
             ...planned,
+            ...(planned.status === "over_limit" ? { missedChanges: true } : {}),
             state,
             revision: input.revision,
-            createdAt: now,
             updatedAt: now,
           })
           continue
@@ -159,7 +455,13 @@ export async function replaceWorkspaceSourceRows(input: {
         changed.push({ before: current, after: planned })
         await tx
           .update(workspaceSources)
-          .set({ ...planned, state, revision: input.revision, updatedAt: now })
+          .set({
+            ...planned,
+            ...(planned.status === "over_limit" ? { missedChanges: true } : {}),
+            state,
+            revision: input.revision,
+            updatedAt: now,
+          })
           .where(eq(workspaceSources.id, current.id))
       }
       return { removed, changed, added }
@@ -193,6 +495,8 @@ export async function listConnectionSourceRows(input: {
         workspaceSlug: workspaces.slug,
         workspaceName: workspaces.displayName,
         workspaceRepositoryUrl: workspaces.workspaceRepositoryUrl,
+        activeUrl: workspaces.activeProjectionUrl,
+        activeSha: workspaces.activeProjectionSha,
       })
       .from(workspaceSources)
       .innerJoin(workspaces, eq(workspaces.id, workspaceSources.workspaceId))
@@ -208,8 +512,9 @@ export async function listConnectionSourceRows(input: {
 
 /**
  * The connections of each organization that have at least one `ok` source,
- * with the provider of those sources. Rows are org-isolated, so the read
- * goes through each organization in turn.
+ * with the provider of those sources. An organization whose plan pauses
+ * ingestion gives none. Rows are org-isolated, so the read goes through each
+ * organization in turn.
  */
 export async function listConnectionsWithOkSources(): Promise<
   Array<{ orgId: string; connectionId: string; provider: string }>
@@ -224,15 +529,17 @@ export async function listConnectionsWithOkSources(): Promise<
   }> = []
   for (const { id } of orgs) {
     // One org that fails to read does not stop the scan of the others.
-    const rows = await withOrgDbContext(id, (db) =>
-      db
+    const rows = await withOrgDbContext(id, async (db) => {
+      // The sync of the first day after a pause covers all its days.
+      if (await isIngestionPaused(id)) return []
+      return db
         .selectDistinct({
           connectionId: workspaceSources.connectionId,
           provider: workspaceSources.provider,
         })
         .from(workspaceSources)
-        .where(eq(workspaceSources.status, "ok")),
-    ).catch((error: unknown) => {
+        .where(eq(workspaceSources.status, "ok"))
+    }).catch((error: unknown) => {
       log.error({
         step: "workspace_sources.list_ok_connections",
         orgId: id,
@@ -294,15 +601,20 @@ export async function recordSourceAccessCheck(input: {
   orgId: string
   id: string
   revision: string
-  status: "ok" | "out_of_access"
-  statusDetail: string | null
+  /** Null: the connection can read the source. */
+  issue: string | null
 }): Promise<void> {
+  const limited = (await getSourceLimit(input.orgId)) !== null
   await withOrgDbContext(input.orgId, (db) =>
     db
       .update(workspaceSources)
       .set({
-        status: input.status,
-        statusDetail: input.statusDetail,
+        // Under a limit, `applySourceLimit` gives the source its place.
+        ...(input.issue !== null
+          ? { status: "out_of_access" as const, statusDetail: input.issue }
+          : limited
+            ? OVER_LIMIT
+            : { status: "ok" as const, statusDetail: null }),
         updatedAt: new Date(),
       })
       .where(

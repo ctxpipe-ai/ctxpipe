@@ -1,0 +1,66 @@
+---
+title: Bitbucket
+description: Use the Bitbucket connector on a self-hosted ctxpipe. It needs no environment variables.
+---
+
+## Overview
+
+A self-hosted ctxpipe uses the same Bitbucket connector flow as hosted ctxpipe. An
+organization owner or admin pastes a Bitbucket access token in the setup. The token
+and the secret of the webhooks belong to one connection. ctxpipe encrypts them
+with the connection secret key of the deployment.
+
+There is no `BITBUCKET_*` environment variable. You do not need to change Compose or
+CDK settings.
+
+The connector reads Bitbucket Cloud (`bitbucket.org`) only. Your deployment can read
+a repository on Bitbucket Data Center when it needs no credential. See
+[Plain git repositories](/docs/self-hosting/configuration#plain-git-repositories).
+
+## What you need
+
+- Network access to `bitbucket.org` over HTTPS from the backend, the worker,
+  codesearch, and Agent Vault.
+- Network access to `api.bitbucket.org` over HTTPS from the backend and the worker.
+- A public HTTPS `AUTH_BASE_URL` for the webhook. Without the webhook, ctxpipe
+  looks for a new commit one time each hour.
+- A ctxpipe GitHub App connection with write access to each Workspace repository.
+
+## Webhook URL
+
+Each connection has its own webhook URL:
+
+```text
+{AUTH_BASE_URL}/api/v1/webhook/bitbucket/{connectionId}
+```
+
+The webhook step of the setup shows the full URL. ctxpipe verifies the
+`X-Hub-Signature` header: an HMAC-SHA256 of the raw request body with the secret of
+the connection. It refuses a webhook that has no secret.
+
+All traffic stays on your deployment. Bitbucket sends the webhook to your
+`AUTH_BASE_URL`, and your services call Bitbucket.
+
+## Verify the connector
+
+1. Connect Bitbucket, and add the webhook and its secret. The
+   [Bitbucket connector](/docs/connections/source-connectors/bitbucket) guide has
+   the steps.
+2. Add a private repository to a Workspace with **Paste URL**, and merge the pull
+   request.
+3. Confirm that the repository shows a finished indexing in **Settings →
+   Sources**.
+4. Push a commit to the default branch. Confirm that
+   `POST /api/v1/webhook/bitbucket/{connectionId}` returns `200`, and that the
+   indexing starts.
+5. Select a repository in **Add pull requests**, and merge the pull request.
+   Confirm that files appear under `bitbucket/` in the Workspace repository.
+6. Add a comment to a merged pull request. Confirm that its file has the comment
+   after about 10 minutes.
+
+## Troubleshooting
+
+- A `401` answer to the webhook means that the secret of this webhook is not the
+  one of the connection.
+- A `503` answer means that ctxpipe could not queue the work. Bitbucket sends the
+  event again. If it fails each time, read the backend logs.

@@ -25,6 +25,7 @@ import { parseConfluenceConfigYamlContent } from "../../services/confluence/conf
 import { captureConfluenceContent } from "../../services/confluence/sync.js"
 import { parsedRepoScopeSchema } from "../confluence-scope-repo-schema.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { workspaceConnectorMirror } from "./workspace-connector-mirror.js"
 
 const inputSchema = z.object({
@@ -40,6 +41,7 @@ const inputSchema = z.object({
 export const confluenceSyncContent = defineWorkflow(
   { name: "confluence-sync-content", schema: inputSchema },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     if (
       !(await step.run({ name: "activate-content-sync" }, () =>
         activateConnectorSync({

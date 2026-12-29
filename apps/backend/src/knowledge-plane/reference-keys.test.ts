@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { stringify } from "yaml"
 
+import { bitbucketPullRequestFile } from "../services/bitbucket/converter.js"
 import { shopIssue as issue, SHOP_SOURCE_PATH } from "../test/github-issue.js"
 import { parseKnowledgeFile, workspaceBlobPath } from "./parse-file.js"
 
@@ -299,6 +300,63 @@ function githubLinkKeys(path: string, content: string) {
     )
     .map((link) => link.key)
 }
+
+describe("Bitbucket cross-references (ADR-095)", () => {
+  const keysOf = (path: string, body: string, start: RegExp) =>
+    referencesOf(path, `---\nsource: bitbucket\n---\n# Change\n\n${body}\n`)
+      .links.map((link) => link.key)
+      .filter((key) => start.test(key))
+      .sort()
+
+  it("a pull request URL, and `pull request #N` in a file of the same repository, name a pull request", () => {
+    expect(
+      keysOf(
+        "bitbucket/pull-requests/acme/web/12.md",
+        [
+          "Merged in fix (pull request #11), and Pull request #10.",
+          "See https://bitbucket.org/Acme/api/pull-requests/3/diff#comment-1.",
+          "Not #9, which can be an old issue, and not `pull request #8`.",
+          "Not https://bitbucket.org/acme/api/src/main/pull-requests/4.",
+        ].join("\n"),
+        /^(bb|ghn):/,
+      ),
+    ).toEqual(["bb:acme/api#3", "bb:acme/web#10", "bb:acme/web#11"])
+    expect(keysOf("docs/plan.md", "See pull request #11.", /^bb:/)).toEqual([])
+  })
+
+  it("an issue key in the title and in the branch names an issue", () => {
+    const { content = "", path } = bitbucketPullRequestFile(
+      "acme/web",
+      {
+        id: 12,
+        title: "WEB-7: fix the total",
+        description: "",
+        state: "MERGED",
+        author: "Dev",
+        reviewers: [],
+        approvedBy: [],
+        closedBy: "Dev",
+        reason: "",
+        sourceBranch: "bugfix/WEB-8-total",
+        targetBranch: "main",
+        createdAt: "2026-08-30T10:00:00Z",
+        updatedAt: "2026-08-30T10:00:00Z",
+        closedAt: "2026-08-30T10:00:00Z",
+      },
+      {
+        comments: [],
+        moreComments: false,
+        files: { paths: [], complete: true },
+      },
+    )
+    expect(
+      referencesOf(path, content)
+        .links.map((link) => link.key)
+        .filter((key) => /WEB-/.test(key))
+        .sort(),
+    ).toEqual(["iss:linear:WEB-7", "iss:linear:WEB-8"])
+  })
+})
 
 describe("GitLab cross-references (ADR-085)", () => {
   const gitlabKeys = (path: string, body: string) =>

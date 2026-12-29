@@ -246,7 +246,8 @@ it(
             },
           },
         )
-        if (!owner) throw new Error("The fixture repository was not admitted")
+        if (!owner || "refused" in owner)
+          throw new Error("The fixture repository was not admitted")
         expect
           .soft(await getRepositoryForOrg(f.org.id, f.repositoryId))
           .toMatchObject({

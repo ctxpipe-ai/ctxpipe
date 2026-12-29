@@ -27,7 +27,7 @@ import type { ExistingBlob, StampOwner, WorkspaceSliceWrite } from "./sync.js"
 export async function writeWorkspaceSlice(
   write: WorkspaceSliceWrite,
   env: Env,
-): Promise<{ queued: boolean }> {
+): Promise<{ queued: boolean; dropped?: true }> {
   // Each changed path must be safe and under a path that this write owns:
   // another source of the Workspace owns the other paths of the provider.
   // A delete names an existing path, so it needs only a valid repository
@@ -72,7 +72,7 @@ export async function writeWorkspaceSlice(
     })
   })
   // The next projection plans a new write from the changed sources file.
-  if (!captured?.fresh) return { queued: false }
+  if (!captured?.fresh) return { queued: false, dropped: true }
   const change = diffSlice(write, captured.paths)
   if (!change.files.length && !change.deletePaths.length)
     return { queued: false }
@@ -108,7 +108,7 @@ export async function writeWorkspaceSlice(
       },
     ),
   )
-  return { queued: admitted.started }
+  return admitted.started ? { queued: true } : { queued: false, dropped: true }
 }
 
 /**

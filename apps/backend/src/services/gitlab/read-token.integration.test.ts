@@ -18,12 +18,12 @@ import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { agentVaultServices } from "../../test/agent-vault-services.js"
 import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
+import { plainGitReadCredential } from "../git/plain-git-credential.js"
 import {
   checkedPlainGitRemote,
   plainGitRemote,
   usePlainGitNetwork,
 } from "../git/plain-git-remote.js"
-import { gitlabReadToken } from "./read-token.js"
 
 /*
  * One organization never reads with the GitLab token of another one
@@ -141,7 +141,11 @@ afterAll(async () => {
   }
 })
 
-describe("gitlabReadToken", () => {
+const gitlabReadToken = async (
+  input: Parameters<typeof plainGitReadCredential>[0],
+) => (await plainGitReadCredential(input))?.token
+
+describe("plainGitReadCredential for gitlab.com", () => {
   it("gives each organization only its own token for the same repository", async () => {
     const url = "https://gitlab.com/shared/lib.git"
     expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBe(
@@ -272,8 +276,12 @@ describe("gitlabReadToken", () => {
     "https://gitlab.com:8443/acme/web.git",
     "https://gitlab.com.example.org/acme/web.git",
     "https://git.example.org/acme/web.git",
-  ])("sends no token for %s", async (url) => {
-    expect(await gitlabReadToken({ orgId: alpha.orgId, url })).toBeUndefined()
+    "https://someone@gitlab.com/acme/web.git",
+    "https://:secret@gitlab.com/acme/web.git",
+  ])("sends no token for %s, also when its source is approved", async (url) => {
+    expect(
+      await gitlabReadToken({ orgId: alpha.orgId, url, approved: true }),
+    ).toBeUndefined()
     expect(received).toEqual([])
   })
 
@@ -313,7 +321,7 @@ describe("the readers of a plain git source", () => {
     expect(await checkedPlainGitRemote({ orgId: beta.orgId, url })).toEqual({
       url: `${url}.git`,
       http: expect.any(Boolean),
-      token: "glpat-beta",
+      credential: { username: "oauth2", token: "glpat-beta" },
     })
     expect(await checkedPlainGitRemote({ orgId: none.orgId, url })).toEqual({
       url: `${url}.git`,

@@ -193,7 +193,7 @@ The differences from chat:
 - **No credential in the sandbox.** A ctxpipe proxy outside the sandbox adds
   each credential to a request on its way out. The GitHub tokens can only
   read, and ctxpipe revokes them when the run ends. The proxy adds a GitLab
-  access token only while the sandbox clones the repository.
+  or Bitbucket access token only while the sandbox clones the repository.
 - **Limited agent.** The model runs as a user with no admin rights. The user
   owns only the output folder `/ctxpipe/out` and the home folder
   `/ctxpipe/home`, so the model can write only there. It uses only the skills

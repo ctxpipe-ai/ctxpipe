@@ -348,6 +348,8 @@ function sourceTypeOf(file: {
     case "github":
       if (folder === "pulls") return file.merged ? "merged-pr" : "open-pr"
       return folder === "issues" ? "issue" : "other"
+    case "bitbucket":
+      return file.merged ? "merged-pr" : "other"
     case "gitlab":
       return folder === "merge-requests" ? "merged-pr" : "issue"
     case "linear":

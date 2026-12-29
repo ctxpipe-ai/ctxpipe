@@ -890,3 +890,51 @@ export const gitlabConnectionConfigStoredSchema = z.object({
 export type GitlabConnectionConfigStored = z.infer<
   typeof gitlabConnectionConfigStoredSchema
 >
+
+/**
+ * Stored in `connections.config` for `type === "bitbucket"` (ADR-095). An
+ * organization owner or admin pastes the access token. Each webhook of the
+ * connection has the same secret.
+ */
+export const bitbucketConnectionConfigStoredSchema = z.object({
+  /** The repository of the setup check, in lowercase: `<workspace>/<name>`. */
+  repository: z.string().min(1),
+  accessTokenEnc: z.string().min(1),
+  webhookSecretEnc: z.string().min(1).optional(),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+  /**
+   * The API requests of the last hour, one entry for each minute with the time
+   * of its last request.
+   */
+  requests: z
+    .array(z.object({ at: z.string(), count: z.number() }))
+    .default([]),
+  /** The position of the mirror in the pull requests of each repository. */
+  reads: z
+    .record(
+      z.string(),
+      z.object({
+        /** Each change until this time is read. */
+        at: z.string(),
+        /** A sync stopped before it read each change after `at`. */
+        stopped: z.boolean(),
+        /** The import goes on at this time and goes back in time. */
+        before: z.string().nullable(),
+        /** The pull requests of the import, and the ones that it did not read. */
+        total: z.number(),
+        left: z.number(),
+        /** Pull requests whose read failed. The next sync reads them again. */
+        retry: z.array(z.number()),
+        /** The files at the end of the last sync. With fewer, some were lost. */
+        files: z.number(),
+      }),
+    )
+    .default({}),
+})
+
+export type BitbucketConnectionConfigStored = z.infer<
+  typeof bitbucketConnectionConfigStoredSchema
+>
+export type BitbucketReadState =
+  BitbucketConnectionConfigStored["reads"][string]

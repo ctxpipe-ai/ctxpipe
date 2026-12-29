@@ -418,8 +418,8 @@ const fileVersion = (blobSha: string, variant: string) =>
  *   resolves to a Workspace path (`workspaceBlobPath`);
  * - the source repositories of the tree, because the `CHANGED` keys of a
  *   package file come from them;
- * - whether the tree has a GitLab source, because the keys of GitLab merge
- *   requests, issues and epics came after version 19 (ADR-085). The commit
+ * - whether the tree has a GitLab or a Bitbucket source, because the keys of
+ *   their items came after version 19 (ADR-085, ADR-095). The commit
  *   that adds the first one starts a full rebuild, and this value makes that
  *   rebuild write the keys of the files that did not change.
  *
@@ -432,7 +432,8 @@ const fileVariant = (
   knowledge: {
     remoteUrl: string
     sourceRepositories: ReadonlyMap<string, string>
-    gitlabSource: boolean
+    /** The late providers that have a source in the tree. */
+    lateSources: readonly string[]
   } | null,
   rebuildId: string | null,
 ) =>
@@ -443,7 +444,7 @@ const fileVariant = (
         knowledge && [
           knowledge.remoteUrl,
           [...knowledge.sourceRepositories].sort(),
-          ...(knowledge.gitlabSource ? ["gitlab"] : []),
+          ...knowledge.lateSources,
         ],
         ...(rebuildId ? [rebuildId] : []),
       ]),
@@ -517,8 +518,10 @@ async function applyChangeSet(input: {
       {
         remoteUrl: input.remote.url,
         sourceRepositories,
-        gitlabSource: [...tree.keys()].some((path) =>
-          path.startsWith(`${SOURCES_FOLDER_PREFIX}gitlab/`),
+        lateSources: ["gitlab", "bitbucket"].filter((provider) =>
+          [...tree.keys()].some((path) =>
+            path.startsWith(`${SOURCES_FOLDER_PREFIX}${provider}/`),
+          ),
         ),
       },
       input.rebuildId,

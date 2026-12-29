@@ -24,6 +24,7 @@ import {
 import { checkSourcePath } from "./source-file.js"
 import type { SourceProvider } from "./sources-file.js"
 import { stampSources } from "./stamp-sources.js"
+import { sourceApproval, WORKSPACE_NOT_COVERED } from "./workspace-approval.js"
 
 /**
  * One commit for one Workspace in one sync cycle. Files under
@@ -59,7 +60,10 @@ export type WorkspaceSliceWrite = {
   removed?: ConnectedSourceTarget[]
 }
 
-export type SliceWriter = (write: WorkspaceSliceWrite) => Promise<void>
+/** `dropped`: the writer did not take the write. */
+export type SliceWriter = (
+  write: WorkspaceSliceWrite,
+) => Promise<{ dropped?: true } | undefined>
 
 function underAny(path: string, prefixes: readonly string[]): boolean {
   return prefixes.some((prefix) => path.startsWith(prefix))
@@ -185,24 +189,36 @@ export async function syncConnectionSources(input: {
     workspaceId: string,
     owners: readonly StampOwner[],
   ) => Promise<ReadonlyArray<ExistingBlob>>
-}): Promise<{ fetchedScopes: number; workspaces: string[] }> {
+}): Promise<{
+  fetchedScopes: number
+  workspaces: string[]
+  /** See `continueLater` of {@link SourceFetchResult}. */
+  continueLater?: boolean
+}> {
   const { adapter } = input
-  const rows = (
+  const listed = (
     await listConnectionSourceRows({
       orgId: input.orgId,
       connectionId: input.connectionId,
       status: "ok",
     })
   )
-    .map((row) => row.source)
-    .filter((row) => row.provider === adapter.provider)
+    .filter(({ source }) => source.provider === adapter.provider)
     .filter(
-      (row) =>
+      ({ source }) =>
         input.event === undefined ||
-        (adapter.matchesEvent?.({ event: input.event, scope: row.scope }) ??
+        (adapter.matchesEvent?.({ event: input.event, scope: source.scope }) ??
           true),
     )
-  if (!rows.length) return { fetchedScopes: 0, workspaces: [] }
+  const { rows, waiting } = adapter.needsCoveredWorkspace
+    ? await approvedRows(input.orgId, listed)
+    : { rows: listed.map((row) => row.source), waiting: false }
+  if (!rows.length)
+    return {
+      fetchedScopes: 0,
+      workspaces: [],
+      ...(waiting ? { continueLater: true } : {}),
+    }
 
   // Check every managed path before the provider fetch.
   const byWorkspace = new Map<
@@ -291,6 +307,7 @@ export async function syncConnectionSources(input: {
   ]
   const syncing = new Set(rows.map((row) => row.id))
   const written: string[] = []
+  let dropped = false
   for (const [workspaceId, entry] of byWorkspace) {
     const all = filesOf(entry.scopeKeys)
     if (!all) continue
@@ -341,7 +358,7 @@ export async function syncConnectionSources(input: {
     )
     if (allKept && !files.length) continue
     if (deletePaths && !files.length && !deletePaths.length) continue
-    await input.write({
+    const outcome = await input.write({
       orgId: input.orgId,
       workspaceId,
       provider: adapter.provider,
@@ -352,9 +369,44 @@ export async function syncConnectionSources(input: {
       ...(deletePaths ? { deletePaths } : {}),
       sourcesRevision: entry.revision,
     })
+    dropped ||= outcome?.dropped === true
     written.push(workspaceId)
   }
-  return { fetchedScopes: scopes.length, workspaces: written }
+  if (!dropped) await result.onWritten?.()
+  return {
+    fetchedScopes: scopes.length,
+    workspaces: written,
+    ...(result.continueLater || waiting ? { continueLater: true } : {}),
+  }
+}
+
+/**
+ * The approved rows. `waiting`: an update of a Workspace or an outage of GitHub
+ * hides the answer for some, so one more full sync reads them later.
+ */
+async function approvedRows(
+  orgId: string,
+  listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
+) {
+  const rows: (typeof listed)[number]["source"][] = []
+  let waiting = false
+  for (const { source, ...workspace } of listed) {
+    const { approved, retry } = await sourceApproval(orgId, {
+      ...workspace,
+      workspaceUrl: workspace.workspaceRepositoryUrl,
+      revision: source.revision,
+    })
+    if (approved) rows.push(source)
+    else
+      log.warn({
+        step: "workspace_sources.not_approved",
+        message: retry ?? WORKSPACE_NOT_COVERED,
+        orgId,
+        workspaceId: source.workspaceId,
+      })
+    waiting ||= retry !== undefined
+  }
+  return { rows, waiting }
 }
 
 /**

@@ -66,7 +66,7 @@ The Compose deploy profile binds `ui` (`3002`) and `codesearch` (`3001`) to
 
 The backend refuses a webhook body above its limit with `413`. The limits are
 25 MiB for GitHub, 5 MiB for Linear, Buildkite, and Plain, and 1 MiB for Slack,
-Notion, PagerDuty, GitLab, and Atlassian. If your proxy has a lower body limit, set it
+Notion, PagerDuty, GitLab, Bitbucket, and Atlassian. If your proxy has a lower body limit, set it
 to at least 25 MiB for `/api/v1/webhook/github`. Set it to 5 MiB for
 `/api/v1/webhook/linear`, `/api/v1/webhook/buildkite/*`, and
 `/api/v1/webhook/plain/*`.
@@ -93,6 +93,7 @@ Register callback and webhook URLs against your public origin.
 | PagerDuty webhook | `{AUTH_BASE_URL}/api/v1/webhook/pagerduty` |
 | Buildkite webhook | `{AUTH_BASE_URL}/api/v1/webhook/buildkite/<connectionId>` |
 | GitLab webhook | `{AUTH_BASE_URL}/api/v1/webhook/gitlab/<connectionId>` |
+| Bitbucket webhook | `{AUTH_BASE_URL}/api/v1/webhook/bitbucket/<connectionId>` |
 | Plain webhook (ctxpipe creates the target) | `{AUTH_BASE_URL}/api/v1/webhook/plain/<connectionId>` |
 | MCP | `{AUTH_BASE_URL}/mcp` |
 | App auth | `/.auth/*` routes under `AUTH_BASE_URL` |
@@ -207,6 +208,9 @@ Before inviting users:
   Without one, Plain sources use the daily sync and **Sync now**.
 - If you use GitLab, confirm that the backend, the worker, codesearch, and Agent
   Vault can reach `gitlab.com`.
+- If you use Bitbucket, confirm that the backend, the worker, codesearch, and
+  Agent Vault can reach `bitbucket.org`, and that the backend and the worker can
+  reach `api.bitbucket.org`.
 - Confirm the worker can run connector jobs.
 - Confirm `codesearch` can clone the expected repositories.
 - Confirm model provider credentials work for chat, embedding, image, and
@@ -225,4 +229,5 @@ Before inviting users:
   <Card title="PagerDuty" href="/docs/self-hosting/pagerduty" description="PagerDuty OAuth, automatic webhooks, and end-to-end verification." />
   <Card title="Buildkite" href="/docs/self-hosting/buildkite" description="API access token, the webhook of each connection, and end-to-end verification." />
   <Card title="GitLab" href="/docs/self-hosting/gitlab" description="Access token, the webhook of each connection, and end-to-end verification." />
+  <Card title="Bitbucket" href="/docs/self-hosting/bitbucket" description="Access token, the webhooks of each connection, and end-to-end verification." />
 </Cards>

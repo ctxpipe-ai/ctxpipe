@@ -2,6 +2,9 @@ import { spawn } from "node:child_process"
 
 export class GitOutputTooLargeError extends Error {}
 
+/** Git did not end in `timeoutMs`, so `runGit` stopped it. */
+export class GitTimeoutError extends Error {}
+
 /**
  * Runs git with an optional stdin; the exit status and stderr decide the
  * result. Output larger than `maxOutputBytes` (default 256 MiB) stops git
@@ -90,7 +93,7 @@ export function runGit(
       if (tooLarge) return
       if (timedOut)
         reject(
-          new Error(
+          new GitTimeoutError(
             `git ${args[0]} did not finish in ${options.timeoutMs} ms, so it was stopped`,
           ),
         )

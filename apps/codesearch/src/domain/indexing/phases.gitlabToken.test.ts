@@ -91,7 +91,11 @@ function clone(name: string, token?: string, url = `${origin}/acme/web.git`) {
       orgId: "org_test",
       repoId: "repo_test",
       repoGitUrl: url,
-      plainGit: { url, http: true, ...(token ? { token } : {}) },
+      plainGit: {
+        url,
+        http: true,
+        ...(token ? { credential: { username: "oauth2", token } } : {}),
+      },
       checkoutKey: "main",
       clonePath,
       sharedClonePath: `${clonePath}-shared.git`,

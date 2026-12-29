@@ -88,7 +88,7 @@ export function GitlabConnectionCard({
       health={health}
       remove={{
         description:
-          "This removes the GitLab connection and its saved tokens. ctxpipe can then read only the public repositories on GitLab, and the merge requests and issues stop syncing. Files already in GitHub stay in place. Delete the webhook and the access token in GitLab too.",
+          "This removes the GitLab connection and its saved tokens. Its merge requests and issues stop syncing. ctxpipe can then read a private repository only if another GitLab connection can read it. Files already in GitHub stay in place. Delete the webhook and the access token in GitLab too.",
         onConfirm: () => removeMutation.mutate(),
       }}
       workspace={connectorDash(status?.tokenName)}

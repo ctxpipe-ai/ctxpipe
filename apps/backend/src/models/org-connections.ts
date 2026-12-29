@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm"
 import { getOrgDb, withOrgDbContext } from "../db/client.js"
 import { type ConnectionType, connections } from "../db/schema/connections.js"
 import {
+  bitbucketConnectionConfigStoredSchema,
   linearConnectionConfigStoredSchema,
   notionConnectionConfigSchema,
   pagerdutyConnectionConfigStoredSchema,
@@ -35,6 +36,7 @@ const DISPLAY_NAME_KEYS: Record<ConnectionType, readonly string[]> = {
   buildkite: ["organizationSlug"],
   plain: ["workspaceName"],
   gitlab: ["tokenName"],
+  bitbucket: [],
 }
 
 /** Read only the non-secret name keys of a connection config. */
@@ -43,6 +45,12 @@ function connectionDisplayName(
   config: unknown,
 ): string | null {
   if (!config || typeof config !== "object") return null
+  // Each member reads the list, and the repository of the setup can be one that
+  // no Workspace shows. So the list gives only the name of its workspace.
+  if (type === "bitbucket") {
+    const { data } = bitbucketConnectionConfigStoredSchema.safeParse(config)
+    return data?.repository.split("/")[0] ?? null
+  }
   for (const key of DISPLAY_NAME_KEYS[type] ?? []) {
     const value = (config as Record<string, unknown>)[key]
     if (typeof value === "string" && value.trim()) return value.trim()

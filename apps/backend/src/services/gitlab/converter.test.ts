@@ -77,7 +77,7 @@ const total = 1
 
 Co-authored-by: Sam Rivera <[email address]>
 
-Clone \`git@gitlab.com:acme/web.git\`.
+Clone \`[email address]:acme/web.git\`.
 
 ## Comments
 
@@ -113,7 +113,9 @@ See !11, or mail [email address].
       files: ["people/sam@example.com/cart.ts"],
     })
     expect(content).not.toContain("@example.com")
-    expect(content).toContain("Clone git@gitlab.com:acme/web.git.")
+    // A clone URL loses its first part too: no exception can tell it from an
+    // address.
+    expect(content).toContain("Clone [email address]:acme/web.git.")
     expect(content).toContain("fix/[email address]")
   })
 

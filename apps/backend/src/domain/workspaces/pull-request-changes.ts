@@ -4,6 +4,7 @@ import type { FileChange } from "../../knowledge-store/knowledge-store.js"
 import { log } from "../../observability/logger.js"
 import { parseGithubPrFiles } from "../../services/github/pull-request-mirror/converter.js"
 import { GITHUB_PR_LIST_MAX } from "../../services/github/pull-request-mirror/types.js"
+import { bitbucketRepositorySchema } from "../workspace-sources/providers/bitbucket.js"
 import { githubRepositoryNameSchema } from "../workspace-sources/providers/github.js"
 import { gitlabProjectPathSchema } from "../workspace-sources/providers/gitlab.js"
 import { normalizeValidityBound } from "./hydrate-phases.js"
@@ -99,7 +100,9 @@ export function pullRequestChangedClaims(
         validTo: null,
         source: pull.repositoryUrl.startsWith("https://gitlab.com/")
           ? "gitlab"
-          : "github",
+          : pull.repositoryUrl.startsWith("https://bitbucket.org/")
+            ? "bitbucket"
+            : "github",
       })),
     )
   }
@@ -189,7 +192,12 @@ function stringList(raw: unknown): string[] {
  */
 function mirroredPullRequest(attributes: Record<string, unknown>) {
   const repository = githubRepositoryNameSchema.safeParse(attributes.repository)
-  if (attributes.type !== "pull_request" || !repository.success) return null
+  if (
+    attributes.type !== "pull_request" ||
+    attributes.source === "bitbucket" ||
+    !repository.success
+  )
+    return null
   const repositoryUrl = `https://github.com/${repository.data.toLowerCase()}`
   // A name such as `acme/shop.git` must not stand for `acme/shop`.
   if (normalizeWorkspaceRepositoryUrl(repositoryUrl) !== repositoryUrl)
@@ -219,6 +227,24 @@ function mirroredMergeRequest(attributes: Record<string, unknown>) {
   }
 }
 
+/** The fields of a Bitbucket pull request mirror file, else null. */
+function mirroredBitbucketPullRequest(attributes: Record<string, unknown>) {
+  const repository = bitbucketRepositorySchema.safeParse(attributes.repository)
+  if (
+    attributes.source !== "bitbucket" ||
+    attributes.type !== "pull_request" ||
+    !repository.success
+  )
+    return null
+  return {
+    repositoryUrl: `https://bitbucket.org/${repository.data.toLowerCase()}`,
+    merged: attributes.merged === true,
+    files: stringList(attributes.files)
+      .slice(0, GITHUB_PR_LIST_MAX)
+      .map((path) => ({ path, previousPath: undefined })),
+  }
+}
+
 /** The fields of a merged pull or merge request mirror file, else null. */
 export function mergedPullRequest(attributes: Record<string, unknown>): {
   repositoryUrl: string
@@ -226,7 +252,9 @@ export function mergedPullRequest(attributes: Record<string, unknown>): {
   paths: string[]
 } | null {
   const pull =
-    mirroredPullRequest(attributes) ?? mirroredMergeRequest(attributes)
+    mirroredPullRequest(attributes) ??
+    mirroredMergeRequest(attributes) ??
+    mirroredBitbucketPullRequest(attributes)
   if (!pull?.merged) return null
   const mergedAt =
     attributes.mergedAt instanceof Date

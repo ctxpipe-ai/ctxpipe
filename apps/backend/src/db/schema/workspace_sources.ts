@@ -1,4 +1,5 @@
 import {
+  boolean,
   index,
   jsonb,
   pgTable,
@@ -39,9 +40,17 @@ export const workspaceSources = pgTable.withRLS(
       .notNull()
       .default({}),
     status: text("status")
-      .$type<"ok" | "invalid" | "connection_missing" | "out_of_access">()
+      .$type<
+        "ok" | "invalid" | "connection_missing" | "out_of_access" | "over_limit"
+      >()
       .notNull(),
     statusDetail: text("status_detail"),
+    /**
+     * The source was `over_limit`, so ctxpipe can have missed commits of it.
+     * It stays true until an ingestion of its repository is requested, so a
+     * failed request is tried again (ADR-083).
+     */
+    missedChanges: boolean("missed_changes").notNull().default(false),
     /**
      * The pinned state of the source, for example the SHAs of the linked
      * GitHub repositories (ADR-046, ADR-050). Read and write it only through

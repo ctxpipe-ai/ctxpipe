@@ -20,6 +20,7 @@ import {
 import { getLogger } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 
 export const workspaceSourcesSyncInputSchema = z.discriminatedUnion("kind", [
   z
@@ -96,17 +97,36 @@ export async function queueSourceSyncEvent(input: {
   }
 }
 
+const HOUR_MS = 60 * 60 * 1000
+
+/**
+ * One more full sync of a connection, an hour after the request limit of its
+ * provider stopped a sync. The syncs that stop in the same hour share one key.
+ */
+async function continueSourcesSync(input: {
+  orgId: string
+  connectionId: string
+  provider: z.infer<typeof sourceProviderSchema>
+}): Promise<void> {
+  const now = Date.now()
+  await enqueueWorkflow(
+    workspaceSourcesSync.spec,
+    { kind: "connection", manual: true, ...input },
+    {
+      idempotencyKey: `workspace-sources:${input.connectionId}:continue:${Math.floor(now / HOUR_MS)}`,
+      availableAt: new Date(now + HOUR_MS),
+    },
+  )
+}
+
 /** ADR-050: fetch once for each connection, write for each Workspace. */
 export const workspaceSourcesSync = defineWorkflow(
   { name: "workspace-sources-sync", schema: workspaceSourcesSyncInputSchema },
   async ({ input: queued, step, run }) => {
     const input = workspaceSourcesSyncInputSchema.parse(queued)
     const env = parseEnv(process.env as Record<string, string | undefined>)
-    const write = async (
-      slice: Parameters<typeof writeWorkspaceSlice>[0],
-    ): Promise<void> => {
-      await writeWorkspaceSlice(slice, env)
-    }
+    const write = (slice: Parameters<typeof writeWorkspaceSlice>[0]) =>
+      writeWorkspaceSlice(slice, env)
     if (input.kind === "cleanup")
       return step.run({ name: "cleanup-removed-sources" }, async () => ({
         writes: (
@@ -122,6 +142,19 @@ export const workspaceSourcesSync = defineWorkflow(
       }))
     const adapter = SOURCE_ADAPTERS[input.provider]
     if (!adapter) return { fetchedScopes: 0, workspaces: [] }
+    // Before the run takes its webhook events: the events that come during a
+    // pause join this run.
+    await waitWhileIngestionPaused(step, input.orgId)
+    const continueIfStopped = async <T extends { continueLater?: boolean }>(
+      result: T,
+    ): Promise<T> => {
+      const { orgId, connectionId, provider } = input
+      if (result.continueLater)
+        await step.run({ name: "continue-later" }, () =>
+          continueSourcesSync({ orgId, connectionId, provider }),
+        )
+      return result
+    }
     const sync = (event: unknown) =>
       syncConnectionSources({
         orgId: input.orgId,
@@ -170,10 +203,14 @@ export const workspaceSourcesSync = defineWorkflow(
         synced = await syncIfFree(wait)
       }
       getLogger().set({ sourcesSync: { coalescedEvents: synced.events } })
-      return synced.result ?? { fetchedScopes: 0, workspaces: [] }
+      return continueIfStopped(
+        synced.result ?? { fetchedScopes: 0, workspaces: [] },
+      )
     }
-    return step.run({ name: "sync-connection-sources" }, () =>
-      sync(input.event),
+    return continueIfStopped(
+      await step.run({ name: "sync-connection-sources" }, () =>
+        sync(input.event),
+      ),
     )
   },
 )

@@ -65,6 +65,25 @@ export function gitlabItemDedupKey(rawUrl: string): string | null {
   return gitlabItemKey(path, kind === "merge_requests" ? "!" : "#", iid)
 }
 
+/** The key of a pull request of a Bitbucket repository (`<workspace>/<name>`). */
+export function bitbucketPullRequestKey(
+  repository: string,
+  id: string | number,
+): string {
+  return `bb:${repository.toLowerCase()}#${Number(id)}`
+}
+
+/** The key of a pull request URL on bitbucket.org. */
+export function bitbucketPullRequestDedupKey(rawUrl: string): string | null {
+  if (!URL.canParse(rawUrl.trim())) return null
+  const url = new URL(rawUrl.trim())
+  if (url.hostname.toLowerCase() !== "bitbucket.org") return null
+  const [, repository, id] =
+    /^\/([\w-]+\/[\w.-]+)\/pull-requests\/(\d+)(?:\/|$)/.exec(url.pathname) ??
+    []
+  return repository && id ? bitbucketPullRequestKey(repository, id) : null
+}
+
 /** `prq:${sourceRepositoryId}:${number}`; falls back to the GitHub name when unresolved. */
 export function pullRequestDedupKey(input: {
   sourceRepositoryId?: string | null

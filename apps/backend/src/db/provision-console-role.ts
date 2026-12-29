@@ -38,6 +38,9 @@ const READ_VIEWS: Record<string, string> = {
   // One row for each secondary account of a group (ADR-074 decision 8). The
   // primary has no row of its own. Only `admin.link-accounts` changes it.
   account_links: `SELECT primary_user_id, user_id, linked_at FROM public.account_links`,
+  // The plan of each organization (ADR-083). No row, or a null name: no plan.
+  // `billing_ref` stays out: only the billing service reads it.
+  organization_plans: `SELECT organization_id, name, source_limit, state, as_of FROM public.organization_plans`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */

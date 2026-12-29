@@ -39,6 +39,7 @@ const meta = preview.meta({
   args: {
     workspace: docsWorkspace,
     title: "Billing structure",
+    onOpenSettings: fn(),
     // The header sits above the thread of the conversation, as in the chat.
     children: (
       <ConversationThread
@@ -61,18 +62,26 @@ export const Writable = meta.story()
 
 /**
  * Chat header of a Workspace conversation above its thread: the GitHub App
- * cannot write to the repository, so a Read-only badge shows.
+ * cannot write to the repository, so a Read-only badge shows. The badge is a
+ * button that opens the settings.
  */
 export const ReadOnly = meta.story({
   args: {
     workspace: readOnlyWorkspace,
     title: "Billing structure",
   },
-  play: async ({ canvasElement }) => {
-    const pill = await within(canvasElement).findByText("Read-only")
+  play: async ({ canvasElement, args }) => {
     // Assistive tech gets the reason without the hover popup.
-    await expect(pill).toHaveTextContent(
-      "The GitHub App cannot write to this repository.",
+    const badge = await within(canvasElement).findByRole("button", {
+      name: /^Read-only ?: The GitHub App cannot write to this repository\..*Open settings$/,
+    })
+    await userEvent.click(badge)
+    await expect(args.onOpenSettings).toHaveBeenCalledOnce()
+    await userEvent.unhover(badge)
+    await waitFor(() =>
+      expect(
+        within(canvasElement.ownerDocument.body).queryByRole("tooltip"),
+      ).toBeNull(),
     )
   },
 })
@@ -87,6 +96,7 @@ export const ProtectedDefaultBranch = meta.story({
     workspace: {
       ...readOnlyWorkspace,
       conversationWritable: true,
+      writeAccessFix: null,
       readOnlyReason:
         "The default branch is protected. Jobs cannot push it; conversation chat can still push a session branch and open a pull request.",
     },

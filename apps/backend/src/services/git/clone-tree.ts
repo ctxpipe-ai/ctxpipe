@@ -3,7 +3,10 @@ import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { GITLAB_ORIGIN } from "../../domain/workspace-sources/providers/git.js"
+import {
+  BITBUCKET_ORIGIN,
+  GITLAB_ORIGIN,
+} from "../../domain/workspace-sources/providers/git.js"
 import { isMarkdownPath } from "../../domain/workspaces/layout.js"
 import { measuredGitFetch } from "./fetch-bytes.js"
 import { startGitProcess, stopGitProcessGroup } from "./git-process.js"
@@ -158,6 +161,8 @@ export const GIT_REMOTE_ACCESS_MESSAGES = {
     "ctxpipe has no access to this repository. Add the repository to the GitHub App installation, or reconnect GitHub, then refresh.",
   gitlab:
     "ctxpipe has no access to this GitLab repository. Connect GitLab with an access token that can read its code, then retry.",
+  bitbucket:
+    "ctxpipe has no access to this Bitbucket repository. Connect Bitbucket with an access token that can read its code, then retry.",
   otherHost:
     "ctxpipe has no access to this repository. ctxpipe reads a repository on this host with no credential, so the repository must be public.",
 } as const
@@ -167,8 +172,9 @@ function plainGitAccessMessage(url: string | undefined): string {
   const origin = url && new URL(url).origin
   if (!origin || origin === "https://github.com")
     return GIT_REMOTE_ACCESS_MESSAGES.noCredential
-  return origin === GITLAB_ORIGIN
-    ? GIT_REMOTE_ACCESS_MESSAGES.gitlab
+  if (origin === GITLAB_ORIGIN) return GIT_REMOTE_ACCESS_MESSAGES.gitlab
+  return origin === BITBUCKET_ORIGIN
+    ? GIT_REMOTE_ACCESS_MESSAGES.bitbucket
     : GIT_REMOTE_ACCESS_MESSAGES.otherHost
 }
 

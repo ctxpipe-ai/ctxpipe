@@ -24,6 +24,8 @@ import {
   NotionSetupDialog,
   PagerdutyConnectionCard,
   PagerdutySetupDialog,
+  BitbucketConnectionCard,
+  BitbucketSetupDialog,
   GitlabConnectionCard,
   GitlabSetupDialog,
   PlainConnectionCard,
@@ -202,6 +204,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const buildkite = setupOf("buildkite")
   const plain = setupOf("plain")
   const gitlab = setupOf("gitlab")
+  const bitbucket = setupOf("bitbucket")
 
   // The catalog Fix marks a card for a moment.
   useEffect(() => {
@@ -393,6 +396,19 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                   marked={marked}
                   onOpenSetup={() =>
                     openSetup({ type: "gitlab", connectionId: row.id })
+                  }
+                />
+              )
+            }
+            if (row.type === "bitbucket") {
+              return (
+                <BitbucketConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connectionId={row.id}
+                  marked={marked}
+                  onOpenSetup={() =>
+                    openSetup({ type: "bitbucket", connectionId: row.id })
                   }
                 />
               )
@@ -600,6 +616,16 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         orgSlug={orgSlug}
         connectionId={gitlab?.connectionId}
         isOpen={gitlab?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+      <BitbucketSetupDialog
+        key={bitbucket?.connectionId ?? "bitbucket-setup"}
+        orgSlug={orgSlug}
+        connectionId={bitbucket?.connectionId}
+        isOpen={bitbucket?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()

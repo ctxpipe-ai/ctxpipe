@@ -1,5 +1,6 @@
 import { z } from "zod"
 
+import { bitbucketSourceScope } from "./providers/bitbucket.js"
 import { buildkiteSourceScope } from "./providers/buildkite.js"
 import { confluenceSourceScope } from "./providers/confluence.js"
 import { gitSourceScope } from "./providers/git.js"
@@ -38,6 +39,7 @@ const PROVIDER_SCOPES = {
   buildkite: buildkiteSourceScope,
   plain: plainSourceScope,
   gitlab: gitlabSourceScope,
+  bitbucket: bitbucketSourceScope,
   git: gitSourceScope,
 }
 
@@ -64,6 +66,8 @@ export const SOURCE_STATUSES = [
   "invalid",
   "connection_missing",
   "out_of_access",
+  // The plan of the organization has no room for the source (ADR-083).
+  "over_limit",
 ] as const
 const sourceStatusSchema = z.enum(SOURCE_STATUSES)
 export type SourceStatus = z.infer<typeof sourceStatusSchema>

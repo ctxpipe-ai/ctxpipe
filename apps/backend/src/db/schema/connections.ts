@@ -23,6 +23,7 @@ export const CONNECTION_TYPE_PAGERDUTY = "pagerduty" as const
 export const CONNECTION_TYPE_BUILDKITE = "buildkite" as const
 export const CONNECTION_TYPE_PLAIN = "plain" as const
 export const CONNECTION_TYPE_GITLAB = "gitlab" as const
+export const CONNECTION_TYPE_BITBUCKET = "bitbucket" as const
 
 export type { ConnectionType }
 

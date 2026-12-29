@@ -6,6 +6,8 @@ import {
   confluencePageDedupKey,
   extractUrls,
   githubIssueOrPullDedupKey,
+  bitbucketPullRequestDedupKey,
+  bitbucketPullRequestKey,
   gitlabItemDedupKey,
   gitlabItemKey,
   issueDedupKey,
@@ -24,6 +26,7 @@ import { resolveHydrateLink } from "../domain/workspaces/hydrate.js"
 import {
   confluencePageIdOfPath,
   githubBlobOf,
+  bitbucketMirrorRepository,
   gitlabMirrorProject,
   mirrorUnitKeys,
   parseNotionPageUrl,
@@ -99,6 +102,8 @@ export function referenceKeysOfUrl(url: string): string[] {
   if (github) keys.push(github)
   const gitlab = gitlabItemDedupKey(url)
   if (gitlab) keys.push(gitlab)
+  const bitbucket = bitbucketPullRequestDedupKey(url)
+  if (bitbucket) keys.push(bitbucket)
   return keys
 }
 
@@ -385,9 +390,30 @@ function* gitlabReferencesOf(
   }
 }
 
+/**
+ * `pull request #12` in a Bitbucket mirror file, the form that Bitbucket writes
+ * in a merge commit, names a pull request of its own `repository`. A bare `#12`
+ * can also name an issue of the tracker that Bitbucket removed.
+ */
+function* bitbucketReferencesOf(
+  prose: string,
+  repository: string | null,
+): Generator<TextReference> {
+  if (!repository) return
+  for (const match of prose.matchAll(/\bpull request #([1-9]\d*)(?!\w)/gi))
+    yield {
+      index: match.index,
+      text: match[0],
+      key: bitbucketPullRequestKey(repository, match[1] ?? ""),
+    }
+}
+
 /** The cross-references of `prose` in the tracker of the file at `path`. */
 function trackerReferencesOf(prose: string, path: string) {
-  return connectorMirrorRoot(path) === "gitlab"
+  const root = connectorMirrorRoot(path)
+  if (root === "bitbucket")
+    return bitbucketReferencesOf(prose, bitbucketMirrorRepository(path))
+  return root === "gitlab"
     ? gitlabReferencesOf(prose, gitlabMirrorProject(path))
     : githubReferencesOf(prose, githubRepositoryOfPath(path))
 }
@@ -447,6 +473,14 @@ export function textsOfKey(key: string, path: string): string[] {
       ...(gitlabMirrorProject(path) === project ? [`${sigil}${iid}`] : []),
     ]
   }
+  const [, bitbucket, pullRequest] = /^bb:(.*)#(\d+)$/.exec(key) ?? []
+  if (bitbucket && pullRequest)
+    return [
+      `${bitbucket}/pull-requests/${pullRequest}`,
+      ...(bitbucketMirrorRepository(path) === bitbucket
+        ? [`pull request #${pullRequest}`]
+        : []),
+    ]
   // A permalink of a reply names the time of its thread in `thread_ts`.
   const thread = /^thr:slack:[^:]+:(\d+)\.(\d+)$/.exec(key)
   if (thread) return [`p${thread[1]}${thread[2]}`, `${thread[1]}.${thread[2]}`]
@@ -726,8 +760,9 @@ export function fileReferences(input: {
         : githubRepositoryOfPath(path)
       : null
   const references =
-    connectorMirrorRoot(path) === "gitlab"
-      ? gitlabReferencesOf(proseOf(input.body).prose, gitlabMirrorProject(path))
+    connectorMirrorRoot(path) === "gitlab" ||
+    connectorMirrorRoot(path) === "bitbucket"
+      ? trackerReferencesOf(proseOf(input.body).prose, path)
       : githubReferences(input.body, path, repository)
   for (const { text: reference, key } of references) linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
