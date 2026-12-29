@@ -454,6 +454,11 @@ export const workspaceTipCheck = defineWorkflow(
         : await withOrgDbContext(input.orgId, () =>
             listOrgLinkedRepositories(input.orgId),
           )
+      const isGitlab = (row: { gitUrl: string }) =>
+        row.gitUrl.startsWith(`${GITLAB_ORIGIN}/`)
+      const gitlabConnected =
+        linked.some(isGitlab) &&
+        (await listInstalledGitlabConnections(input.orgId)).length > 0
       let linkedUpdated = 0
       for (const row of linked) {
         if (
@@ -471,10 +476,7 @@ export const workspaceTipCheck = defineWorkflow(
         }).catch((error: unknown) => {
           // A rate limit or an outage of gitlab.com must not stop the check of
           // the other repositories. The next check reads this one again.
-          if (
-            row.gitUrl.startsWith(`${GITLAB_ORIGIN}/`) &&
-            !(error instanceof GitRemoteAccessError)
-          ) {
+          if (isGitlab(row) && !(error instanceof GitRemoteAccessError)) {
             log.warn({
               event: "workspace_tip_check_gitlab_failed",
               workspaceId: row.workspaceId,
@@ -504,10 +506,7 @@ export const workspaceTipCheck = defineWorkflow(
         // The Workspace index ingests only a repository with no index. The
         // GitLab webhook is optional, so a push that it did not report starts
         // the ingestion here, for an org that connected GitLab.
-        if (
-          row.gitUrl.startsWith(`${GITLAB_ORIGIN}/`) &&
-          (await listInstalledGitlabConnections(input.orgId)).length > 0
-        )
+        if (gitlabConnected && isGitlab(row))
           await enqueueRepositoryIngestionWorkflow(
             {
               orgId: input.orgId,
