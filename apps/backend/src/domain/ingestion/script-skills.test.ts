@@ -2099,6 +2099,25 @@ describe("asyncapi skill (CTX-2404)", () => {
     expect((await ingest({}, gone.files)).out.ops).toEqual([])
   })
 
+  it("records an unused stream that the delete limit of the step keeps", async () => {
+    const first = await ingest(spec(V2))
+    const gone = await ingest({}, first.files)
+    expect(gone.claims(API)).toEqual([])
+    // This source owns 3 files, so the limit of 20% allows no delete.
+    const kept = ["user-delete", "user-signedup"].map(
+      (name) => `${STREAMS}/${name}.md`,
+    )
+    for (const path of kept)
+      expect(gone.files[path]).not.toContain("AsyncAPI `")
+    expect(gone.out.skipped).toEqual(
+      kept.map((path) => ({
+        path,
+        reason:
+          "Nothing uses the stream; the file stays until the limit of deletes (20% of the files of this source) permits its delete",
+      })),
+    )
+  })
+
   it("removes a claim that `dependencies` also found, so that `dependencies` resolves it again, and keeps its stream", async () => {
     const first = await ingest(spec(V2))
     const signedUp = `${STREAMS}/user-signedup.md`
@@ -2128,7 +2147,11 @@ describe("asyncapi skill (CTX-2404)", () => {
     const shared = share(first.files[path])
     const gone = await ingest({}, { ...first.files, [path]: shared })
     expect(gone.files[path]).toBe(shared)
-    expect(gone.out.skipped.map((s) => s.path)).toEqual([path])
+    // The limit of deletes keeps the other file, which nothing uses.
+    expect(gone.out.skipped.map((s) => s.path)).toEqual([
+      path,
+      `${STREAMS}/user-signedup.md`,
+    ])
   })
 
   it("keeps the claims and the lines of a file that it cannot read", async () => {

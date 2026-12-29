@@ -50,11 +50,6 @@ const { step, source, sourcePath, repository, roots, index, skipped } =
   scriptStep()
 
 const INTRO = "An AsyncAPI file of a source repository describes this channel."
-const PREDICATES = ["PRODUCES_TO", "CONSUMES_FROM"]
-const VERBS = {
-  PRODUCES_TO: "produces to it",
-  CONSUMES_FROM: "consumes from it",
-}
 
 /** The text of each file of a knowledge folder in the step: staged, else at the base. */
 function folderTexts(folder) {
@@ -180,6 +175,10 @@ for (const application of applications) {
     // Another source cannot take a line out of its file, so a line there has
     // no messages, which change more often.
     const own = !streams.has(path) || ownedAlone(streams.get(path), sourcePath)
+    const verb =
+      { PRODUCES_TO: "produces to it", CONSUMES_FROM: "consumes from it" }[
+        predicate
+      ] ?? "describes it"
     const who = title
       ? `\`${title}\` of \`${repository}\``
       : `\`${repository}\``
@@ -189,7 +188,7 @@ for (const application of applications) {
       name,
       summary,
       file,
-      line: `- ${who} ${VERBS[predicate] ?? "describes it"}${own && messages ? `: ${messages}` : ""} (AsyncAPI \`${file}\`)`,
+      line: `- ${who} ${verb}${own && messages ? `: ${messages}` : ""} (AsyncAPI \`${file}\`)`,
       claims: predicate
         ? claimants.map((service) => ({
             service,
@@ -245,7 +244,7 @@ for (const [path, text] of services) {
   const main = mainOf(path, front)
   // A file that is there but not read in full can still give the claim.
   const old = (claim) =>
-    PREDICATES.includes(claim?.predicate) &&
+    ["PRODUCES_TO", "CONSUMES_FROM"].includes(claim?.predicate) &&
     claim.evidence?.kind === "script" &&
     !incomplete.has(claim.evidence.path) &&
     !wantedClaims.has(
@@ -322,7 +321,15 @@ for (const [path, text] of streams) {
       baseBlob: baseBlob(step, path),
       reason: "No AsyncAPI file and no other file names the channel",
     }
-  } else if (kept !== text) stage(path, kept)
+    continue
+  }
+  if (unused)
+    skipped.push({
+      path,
+      reason:
+        "Nothing uses the stream; the file stays until the limit of deletes (20% of the files of this source) permits its delete",
+    })
+  if (kept !== text) stage(path, kept)
 }
 if (Object.keys(deleted).length) writeDeletes(step, deleted)
 

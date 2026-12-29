@@ -28,11 +28,7 @@ const MAX_FILE_BYTES = 4 * 1024 * 1024
 /** The text that one run parses. A file after this limit is skipped. */
 const MAX_RUN_BYTES = 32 * 1024 * 1024
 
-const ADDRESS = /^[A-Za-z0-9/{$_][A-Za-z0-9_./:{}$+~-]{0,199}$/
-const TITLE = /^[A-Za-z0-9][A-Za-z0-9 _.:()&,+/-]{0,79}$/
 const MESSAGE = /^[A-Za-z0-9][A-Za-z0-9_./:-]{0,99}$/
-/** On these protocols an address is a path of the server of the application. */
-const PATH_PROTOCOLS = new Set(["ws", "wss", "http", "https"])
 
 /**
  * The headings that the host validator refuses (`DENIED_HEADINGS` of
@@ -210,7 +206,8 @@ function documentReader(source, regular) {
       encoding: "utf8",
       maxBuffer: MAX_FILE_BYTES + 1,
     })
-    const named = /^\s*\{?\s*["']?asyncapi["']?\s*:/m.test(text)
+    // No `\s`: it also matches a newline, and many empty lines then take long.
+    const named = /^[ \t]*(?:\{[ \t]*)?["']?asyncapi["']?[ \t]*:/m.test(text)
     if (/\.json$/i.test(file)) {
       try {
         return { value: JSON.parse(text) }
@@ -232,19 +229,16 @@ function documentReader(source, regular) {
   }
 }
 
-/** The parts of a document that the script does not write. */
-const PRIVATE_PARTS = new Set([
-  ...["info", "contact", "license", "servers", "security", "securitySchemes"],
-  ...["example", "examples", "default", "bindings", "payload", "headers"],
-  ...["schemas", "externalDocs"],
-])
-/** The keys of these maps are names, so a channel can have the name `default`. */
-const NAME_MAPS = new Set(["channels", "messages", "operations", "replies"])
-
-/** The pointer goes into a part that the script does not write. */
+/**
+ * The pointer goes into a part that the script does not write. The keys of
+ * some maps are names, so a channel can have the name `default`.
+ */
 const isPrivate = (parts) =>
   parts.some(
-    (part, i) => PRIVATE_PARTS.has(part) && !NAME_MAPS.has(parts[i - 1]),
+    (part, i) =>
+      /^(?:info|contact|license|servers|security|securitySchemes|examples?|default|bindings|payload|headers|schemas|externalDocs)$/.test(
+        part,
+      ) && !/^(?:channels|messages|operations|replies)$/.test(parts[i - 1]),
   )
 
 /** The file and the pointer parts of a `$ref`, or null when it leaves the tree. */
@@ -318,16 +312,15 @@ function readApplication(file, document, read, regular, skipped) {
 
   const title = safeText(
     own(resolve(file, own(document, "info") ?? {})?.value, "title"),
-    TITLE,
+    /^[A-Za-z0-9][A-Za-z0-9 _.:()&,+/-]{0,79}$/,
   )
   const servers = Object.values(
     resolve(file, own(document, "servers") ?? {}, null, true)?.value ?? {},
   ).map((server) => own(resolve(file, server, null, true)?.value, "protocol"))
+  // On these protocols an address is a path of the server of the application.
   const isPath =
     servers.length > 0 &&
-    servers.every(
-      (p) => typeof p === "string" && PATH_PROTOCOLS.has(p.toLowerCase()),
-    )
+    servers.every((p) => typeof p === "string" && /^(?:ws|http)s?$/i.test(p))
 
   /**
    * Add the names of the messages of a map or a list to a use. The names of
@@ -370,7 +363,10 @@ function readApplication(file, document, read, regular, skipped) {
       typeof address === "string" &&
       !isPath &&
       (servers.length > 0 || !address.startsWith("/"))
-    const text = safeText(typeof address === "string" ? address : key, ADDRESS)
+    const text = safeText(
+      typeof address === "string" ? address : key,
+      /^[A-Za-z0-9/{$_][A-Za-z0-9_./:{}$+~-]{0,199}$/,
+    )
     const name = shared ? text : text && title && `${title} ${text}`
     if (
       !name ||
