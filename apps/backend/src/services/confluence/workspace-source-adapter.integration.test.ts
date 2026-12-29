@@ -114,12 +114,14 @@ describe("Confluence source adapter (Postgres + msw)", () => {
       orgId: seed.orgId,
       workspaceId: all,
       revision: "a".repeat(40),
+      generation: 1,
       rows: [confluenceRow("eng", forge, "all")],
     })
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: guide,
       revision: "b".repeat(40),
+      generation: 1,
       rows: [confluenceRow("eng-guide", forge, ["2"])],
     })
 
@@ -167,6 +169,7 @@ describe("Confluence source adapter (Postgres + msw)", () => {
       orgId: seed.orgId,
       workspaceId,
       revision: "9".repeat(40),
+      generation: 1,
       rows: [confluenceRow("eng", forge, "all")],
     })
     const hostileId = "../../../../.ctxpipe/workspace"
@@ -222,6 +225,7 @@ describe("Confluence source adapter (Postgres + msw)", () => {
       orgId: seed.orgId,
       workspaceId,
       revision: "d".repeat(40),
+      generation: 1,
       rows: [confluenceRow("eng", forge, ["3"])],
     })
     // The page was written in 2019 and last edited in 2024, long before
@@ -282,6 +286,7 @@ describe("Confluence source adapter (Postgres + msw)", () => {
       orgId: seed.orgId,
       workspaceId: workspace,
       revision: "c".repeat(40),
+      generation: 1,
       rows: [
         confluenceRow("eng-a", forge, ["2"]),
         confluenceRow("eng-b", forge, ["3"]),
@@ -315,6 +320,7 @@ describe("Confluence source adapter (Postgres + msw)", () => {
       orgId: seed.orgId,
       workspaceId: hr,
       revision: "c".repeat(40),
+      generation: 1,
       rows: [confluenceRow("eng-guide", forge, ["2"])],
     })
     await syncConnectionSources({
@@ -368,12 +374,14 @@ describe("Confluence source adapter (Postgres + msw)", () => {
       orgId: seed.orgId,
       workspaceId: all,
       revision: "d".repeat(40),
+      generation: 1,
       rows: [confluenceRow("eng", forge, "all")],
     })
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: guide,
       revision: "e".repeat(40),
+      generation: 1,
       rows: [confluenceRow("eng-guide", forge, ["2"])],
     })
     site.failingPages.add("3")
@@ -427,6 +435,7 @@ describe("Confluence source adapter (Postgres + msw)", () => {
         orgId: seed.orgId,
         workspaceId,
         revision: "f".repeat(40),
+        generation: 1,
         rows: [
           {
             ...confluenceRow("docs", forge, "all"),

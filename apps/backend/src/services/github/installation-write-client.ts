@@ -6,6 +6,7 @@ import {
 } from "../../domain/workspaces/revision.js"
 import { workspaceRootPath } from "../../domain/workspaces/root-path.js"
 import { normalizeWorkspaceRepositoryUrl } from "../../domain/workspaces/slug.js"
+import { isGithubRateLimitError } from "../../domain/workspaces/write-status.js"
 import {
   type GitHubInstallation,
   getInstallationOctokitForOrg,
@@ -107,15 +108,14 @@ function githubErrorHeaders(
 
 function isTransientGithubError(error: unknown): boolean {
   const st = (error as { status?: number }).status
-  const headers = githubErrorHeaders(error)
   const message = error instanceof Error ? error.message.toLowerCase() : ""
   return (
-    st === 429 ||
-    (st === 403 &&
-      (headers["retry-after"] !== undefined ||
-        String(headers["x-ratelimit-remaining"]) === "0" ||
-        message.includes("secondary rate limit") ||
-        message.includes("abuse detection"))) ||
+    isGithubRateLimitError({
+      status: st,
+      message,
+      response: { headers: githubErrorHeaders(error) },
+    }) ||
+    (st === 403 && message.includes("abuse detection")) ||
     (st === 422 && message.includes("not a fast forward")) ||
     (st !== undefined && st >= 500 && st < 600)
   )

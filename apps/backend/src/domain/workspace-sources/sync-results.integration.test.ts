@@ -60,6 +60,7 @@ describe("Workspace source sync frame results (Postgres)", () => {
         orgId: seed.orgId,
         workspaceId,
         revision: letter.repeat(40),
+        generation: 1,
         rows: [source("docs", forge, [...spaces])],
       })
   })
@@ -140,12 +141,14 @@ describe("Workspace source sync frame results (Postgres)", () => {
       orgId: seed.orgId,
       workspaceId: hrOnly,
       revision: "d".repeat(40),
+      generation: 1,
       rows: [source("docs", forge, ["HR"])],
     })
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: both,
       revision: "e".repeat(40),
+      generation: 1,
       rows: [source("docs", forge, ["ENG", "HR"])],
     })
     const { adapter, seen } = adapterReturning({

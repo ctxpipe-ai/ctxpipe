@@ -156,11 +156,13 @@ function providerState(state: unknown): unknown {
 
 /**
  * The generation of the Workspace that a connector row came from. A row from
- * before CTX-2441 has none, and the active revision of its Workspace tells it.
+ * before CTX-2441 has none. The active revision of its Workspace tells it, when
+ * the row is of that revision.
  */
 export const sourceGenerationSql = sql<number | null>`coalesce(
   (${workspaceSources.state}->>'generation')::int,
-  (select (${workspaces.activeRevision}->>'generation')::int from ${workspaces} where ${workspaces.id} = ${workspaceSources.workspaceId})
+  (select (${workspaces.activeRevision}->>'generation')::int from ${workspaces} where ${workspaces.id} = ${workspaceSources.workspaceId}
+    and ${workspaces.activeRevision}->>'sha' = ${workspaceSources.revision})
 )`
 
 /** Write `generation` in the connector rows of a Workspace that have none. */

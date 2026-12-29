@@ -217,12 +217,14 @@ describe("Slack mention capture through Workspace sources (Postgres, msw, git)",
       orgId: seed.orgId,
       workspaceId: engWorkspace,
       revision: at(1),
+      generation: 1,
       rows: [row("eng-channels", [ENG])],
     })
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId: bothWorkspace,
       revision: at(2),
+      generation: 1,
       rows: [row("all-channels", [ENG, OPS])],
     })
   })
@@ -404,6 +406,7 @@ describe("Slack mention capture through Workspace sources (Postgres, msw, git)",
       orgId: seed.orgId,
       workspaceId: engWorkspace,
       revision: "f".repeat(40),
+      generation: 1,
       rows: [],
     })
     const writes = await cleanupRemovedSources({
