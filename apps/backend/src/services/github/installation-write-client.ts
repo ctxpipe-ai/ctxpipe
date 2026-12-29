@@ -115,7 +115,6 @@ function isTransientGithubError(error: unknown): boolean {
       message,
       response: { headers: githubErrorHeaders(error) },
     }) ||
-    (st === 403 && message.includes("abuse detection")) ||
     (st === 422 && message.includes("not a fast forward")) ||
     (st !== undefined && st >= 500 && st < 600)
   )

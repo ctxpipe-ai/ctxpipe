@@ -133,9 +133,12 @@ export function isGithubRateLimitError(error: {
 }): boolean {
   if (error.status === 429) return true
   const headers = error.response?.headers
+  const message = (error.message ?? "").toLowerCase()
   return (
     error.status === 403 &&
-    ((error.message ?? "").toLowerCase().includes("rate limit") ||
+    (message.includes("rate limit") ||
+      // The older text of a secondary rate limit.
+      message.includes("abuse detection") ||
       headers?.["retry-after"] !== undefined ||
       String(headers?.["x-ratelimit-remaining"]) === "0")
   )

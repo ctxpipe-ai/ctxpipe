@@ -377,6 +377,8 @@ sources:
       [403, "API rate limit exceeded for installation"],
       [403, "Forbidden", false, { "retry-after": "60" }],
       [403, "Forbidden", true, { "x-ratelimit-remaining": "0" }],
+      [403, "You have triggered an abuse detection mechanism"],
+      [408, "Request Timeout"],
       [429, "Too many requests"],
       [502, "Bad gateway"],
       // GitHub does not know the new token yet, for a repository with any name.

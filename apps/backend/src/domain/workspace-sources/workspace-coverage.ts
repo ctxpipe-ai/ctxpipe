@@ -36,9 +36,9 @@ export async function workspaceCoverage(input: {
   } catch (error) {
     if (
       error instanceof RequestError &&
-      error.status < 500 &&
-      (error.status !== 401 || error.request.method === "POST") &&
-      !isGithubRateLimitError(error)
+      ([404, 422, 451].includes(error.status) ||
+        (error.status === 401 && error.request.method === "POST") ||
+        (error.status === 403 && !isGithubRateLimitError(error)))
     )
       return "foreign"
     throw error

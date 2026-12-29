@@ -397,8 +397,7 @@ async function coveredRows(
   > = []
   for (const { source, generation, sourceGeneration, ...workspace } of listed) {
     const { workspaceId } = source
-    if (sourceGeneration === null) unknown.add(workspaceId)
-    if (sourceGeneration !== generation) continue
+    if (sourceGeneration !== null && sourceGeneration !== generation) continue
     let coverage = answers.get(workspaceId)
     if (!coverage) {
       coverage = await workspaceCoverage({
@@ -415,44 +414,42 @@ async function coveredRows(
           workspaceId,
         })
     }
-    if (coverage === "covers") rows.push({ ...source, generation })
+    if (coverage === "foreign") continue
+    if (sourceGeneration === null) unknown.add(workspaceId)
+    else rows.push({ ...source, generation })
   }
-  for (const workspaceId of unknown)
-    await queueProjection({ orgId: input.orgId, workspaceId })
+  if (unknown.size) await queueProjections(input.orgId, unknown)
   return rows
 }
 
 /**
- * Project a Workspace again, because its rows do not have their generation. The
- * hour in the key gives a projection that failed one more try each hour.
+ * Project covered Workspaces again, because their rows do not have their
+ * generation. The hour in the key gives a projection that failed one more try
+ * each hour.
  */
-async function queueProjection(input: { orgId: string; workspaceId: string }) {
+async function queueProjections(orgId: string, workspaceIds: Set<string>) {
   const org = await getSystemDb().query.organizations.findFirst({
-    where: { id: { eq: input.orgId } },
+    where: { id: { eq: orgId } },
   })
   if (!org) throw new Error("Organization not found")
   // The hydrate imports the adapters, and they import this file.
   const { enqueueWorkspaceHydrate } =
     await import("../../openworkflow/enqueue-workspace-hydrate.js")
   const hour = new Date().toISOString().slice(0, 13)
-  await withOrgIdContext(org, () =>
-    enqueueWorkspaceHydrate(
-      input,
-      {
-        error: (error) =>
-          log.error({
-            step: "workspace_sources.queue_projection",
-            workspaceId: input.workspaceId,
-            message: error.message,
-          }),
-      },
-      {
+  // Nothing is written yet, so a failure here makes the step run again.
+  const log = {
+    error: (error: Error) => {
+      throw error
+    },
+  }
+  await withOrgIdContext(org, async () => {
+    for (const workspaceId of workspaceIds)
+      await enqueueWorkspaceHydrate({ orgId, workspaceId }, log, {
         reproject: true,
         idempotencyKey: ({ generation, sha }) =>
-          `source-generation:${input.workspaceId}:${generation}:${sha}:${hour}`,
-      },
-    ),
-  )
+          `source-generation:${workspaceId}:${generation}:${sha}:${hour}`,
+      })
+  })
 }
 
 /**

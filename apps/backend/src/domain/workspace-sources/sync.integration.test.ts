@@ -230,6 +230,14 @@ describe("Workspace source sync frame (Postgres)", () => {
       })
     await projectWithoutGeneration()
     expect(await sync()).toEqual(synced)
+    // The new projection of a covered Workspace cannot be queued: the step
+    // runs again. A Workspace that is not covered gets no projection.
+    await change({ desiredGeneration: 2, desiredSha: "not-a-commit" })
+    await expect(sync()).rejects.toThrow()
+    const name = `acme/relinked-${seed.suffix}`
+    github.foreign.add(name)
+    expect(await sync()).toEqual(skipped)
+    github.foreign.delete(name)
     expect(await syncBeforeRetry(2)).toEqual(skipped)
     await project(2)
     expect(await sync()).toEqual(synced)

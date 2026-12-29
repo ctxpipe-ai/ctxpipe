@@ -851,8 +851,9 @@ export async function updateWorkspace(
     }
 
     if (input.githubConnectionId !== undefined) {
-      patch.githubConnectionId = input.githubConnectionId
+      // Write only a change: another update can come after the read above.
       if (input.githubConnectionId !== existing.githubConnectionId) {
+        patch.githubConnectionId = input.githubConnectionId
         Object.assign(
           patch,
           nextRelinkFields(
