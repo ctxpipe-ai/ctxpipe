@@ -98,3 +98,42 @@ it("writes the reason of a decline, and no changed files", () => {
   )
   expect(content).not.toMatch(/^files:|^mergedAt:/m)
 })
+
+const described = (description: string) =>
+  bitbucketPullRequestFile(
+    "acme/web",
+    { ...merged, description },
+    { comments: [], moreComments: false, files: [] },
+  ).content
+
+it.each([
+  "_sam@example.com_",
+  "__sam_r@example.com__",
+  "*sam@example.com*",
+  "`sam@example.com`",
+  "<sam@example.com>",
+  "[Sam](mailto:sam@example.com)",
+  "jos\u00e9@example.com",
+  "legit@example.com:notes",
+])("writes no email address from %s", (text) => {
+  const content = described(`Ask ${text} first`)
+  expect(content).toContain("[email address]")
+  expect(content).not.toMatch(/@|example\.com/)
+})
+
+it("keeps an SSH clone URL", () => {
+  for (const url of [
+    "git@gitlab.com:acme/web.git",
+    "_git@bitbucket.org:acme/web.git_",
+  ])
+    expect(described(`Clone ${url} first`)).toContain(`Clone ${url} first`)
+})
+
+it.each(["\u0436", "a_", "git@", "a@a."])(
+  "reads 100,000 times %j fast, with no crash",
+  (part) => {
+    const start = performance.now()
+    described(part.repeat(100_000))
+    expect(performance.now() - start).toBeLessThan(2000)
+  },
+)
