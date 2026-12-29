@@ -29,6 +29,7 @@ describe("isHostOnlyPath", () => {
     ".agents/skills/x/SKILL.md",
     "knowledge/sources/notes.md",
     "docs/sources",
+    "docs/sources/github",
     "docs/sources/papers/github.md",
     "docs/sources-old/github/a.md",
     "docs/github/a.md",

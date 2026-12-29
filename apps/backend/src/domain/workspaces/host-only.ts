@@ -20,8 +20,9 @@ import { foldPath } from "./case-duplicates.js"
  *
  * True when `path` is a host-only folder or a file in one. `path` is relative
  * to the Workspace root folder. The root folder can move, so `.ctxpipe/` and
- * `sources/<provider>/` are host-only at each depth. A `sources` folder below
- * the root folder that holds no provider folder is an ordinary folder. The
+ * `sources/<provider>/` are host-only at each depth. The `sources/` folder
+ * directly below the root folder is host-only, whatever it holds. A nested
+ * `sources` folder that holds no provider folder is an ordinary folder. The
  * check reads the full repository path, because `rootPath` can itself be a
  * part of such a folder. A writer that writes only `knowledge/` or connector
  * mirror files gives `""`: under each root folder, no path of it can be a
@@ -35,6 +36,7 @@ export function isHostOnlyPath(path: string, rootPath: string): boolean {
     (segment, index) =>
       segment === ".ctxpipe" ||
       (segment === SOURCE_FILES_FOLDER &&
+        index + 2 < segments.length &&
         SOURCE_PROVIDERS.some((name) => name === segments[index + 1])),
   )
 }

@@ -320,21 +320,48 @@ describe("planWorkspaceFileJob", () => {
     },
   )
 
-  it("writes a nested sources folder that has no provider folder", async () => {
-    const path = "docs/sources/papers/github.md"
-    for (const request of [
-      { op: "save", path, content: "x" },
-      { op: "delete", path },
-      { op: "move", from: path, toDirectory: "docs/sources" },
-    ] as const)
-      expect(
-        await planWorkspaceFileJob({
-          request,
-          rootPath: "",
-          treePaths: [...tree, path],
-          readBlob: await blobs({ [path]: "x\n" }),
-        }),
-      ).toMatchObject({ ok: true })
+  it.each([
+    "docs/sources/papers/github.md",
+    // A file with the name of a provider is no provider folder.
+    "docs/sources/github",
+  ])(
+    "writes %s in a nested sources folder that has no provider folder",
+    async (path) => {
+      for (const request of [
+        { op: "save", path, content: "x" },
+        { op: "delete", path },
+        { op: "move", from: path, toDirectory: "docs" },
+      ] as const)
+        expect(
+          await planWorkspaceFileJob({
+            request,
+            rootPath: "",
+            treePaths: [...tree, path],
+            readBlob: await blobs({ [path]: "x\n" }),
+          }),
+        ).toMatchObject({ ok: true })
+    },
+  )
+})
+
+describe("planWorkspaceFileJob with a provider folder in a nested sources folder", () => {
+  it.each([
+    { op: "save", path: "docs/sources/github/x.md", content: "x" },
+    { op: "move", from: "drafts/github", toDirectory: "docs/sources" },
+    { op: "rename", from: "drafts", to: "docs/sources" },
+  ] as const)("refuses $op", async (request) => {
+    expect(
+      await planWorkspaceFileJob({
+        request,
+        rootPath: "",
+        treePaths: [...tree, "drafts/github/x.md"],
+        readBlob: await blobs({ "drafts/github/x.md": "x\n" }),
+      }),
+    ).toEqual({
+      ok: false,
+      error:
+        "docs/sources/github/x.md is host-only. Change it through a pull request.",
+    })
   })
 })
 
