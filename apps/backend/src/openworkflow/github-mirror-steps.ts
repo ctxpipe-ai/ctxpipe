@@ -6,6 +6,7 @@ import {
   githubSourceRepositories,
 } from "../domain/workspace-sources/github-sources.js"
 import { sourceRepositoryUrls } from "../domain/workspace-sources/providers/git.js"
+import { githubRepositoryUrls } from "../domain/workspace-sources/providers/github.js"
 import {
   SOURCES_FOLDER_PREFIX,
   SOURCES_TREE_READ,
@@ -57,11 +58,23 @@ export async function captureGithubMirrorTarget(input: {
   workspaceId: string
   gitUrl: string
   connectionId?: string
+  /** Read only through the connection of an active source of the repository. */
+  repair?: true
 }) {
   return withWorkspaceHead(input, async (resolved) => {
     if (!resolved) return { skipped: "no_revision" as const }
     const revision = { ...resolved.revision, access: "write-default" as const }
-    const connectionId = input.connectionId ?? revision.remote.connectionId
+    const sources = await listWorkspaceSourceRows({
+      orgId: input.orgId,
+      workspaceId: input.workspaceId,
+    })
+    const gitUrl = normalizeWorkspaceRepositoryUrl(input.gitUrl)
+    const connectionId = input.repair
+      ? sources.find(
+          (row) =>
+            row.status === "ok" && githubRepositoryUrls(row).includes(gitUrl),
+        )?.connectionId
+      : (input.connectionId ?? revision.remote.connectionId)
     const repository = githubRepoFullNameFromWorkspaceUrl(input.gitUrl)
     if (!connectionId || !repository) {
       getLogger().warn("github_mirror_no_source", {
@@ -73,12 +86,7 @@ export async function captureGithubMirrorTarget(input: {
     const [workspaceRepository] = await findRepositoriesByNormalizedGitUrls([
       revision.remote.url,
     ])
-    const sources = await listWorkspaceSourceRows({
-      orgId: input.orgId,
-      workspaceId: input.workspaceId,
-    })
     // The source can lose its place while the run waits.
-    const gitUrl = normalizeWorkspaceRepositoryUrl(input.gitUrl)
     const statuses = sources.flatMap((row) =>
       sourceRepositoryUrls(row).includes(gitUrl) ? [row.status] : [],
     )

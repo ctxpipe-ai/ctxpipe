@@ -183,15 +183,23 @@ const CONFLICT_LABELS = {
 }
 
 /**
- * True when the text has a complete conflict that `markGitConflict` wrote.
- * Another conflict can be text that a person wrote.
+ * True when `markGitConflict` damaged the front matter of a connector mirror
+ * file. Two versions of an item differ in their update time, so the first
+ * conflict is there. No text of a provider can look like this: the front
+ * matter quotes or indents each value, so a person cannot start a line with
+ * the label. The same label in the body can be text that a person wrote.
  */
 export function hasMergeDamage(text: string): boolean {
   const lines = text.split(/\r?\n/)
   const start = lines.indexOf(`<<<<<<< ${CONFLICT_LABELS.current}`)
-  const middle = lines.indexOf("=======", start + 1)
-  const end = lines.indexOf(`>>>>>>> ${CONFLICT_LABELS.incoming}`, middle + 1)
-  return start >= 0 && middle > start && end > middle
+  const end = lines.indexOf(`>>>>>>> ${CONFLICT_LABELS.incoming}`)
+  const close = lines.indexOf("---", 1)
+  return (
+    lines[0] === "---" &&
+    start > 0 &&
+    start < end &&
+    (close < 0 || start < close)
+  )
 }
 
 /**

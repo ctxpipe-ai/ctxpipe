@@ -19,11 +19,16 @@ const render = (updatedAt: string, text: string, stamp = "sources/a.md") =>
   `---\nsource: github\ntype: pull_request\nsources: [${stamp}]\nupdatedAt: ${updatedAt}\n---\n\n# Title\n\n${text}\n`
 const OLD = render("2026-03-02T00:00:00.000Z", "Old.")
 const NEW = render("2026-03-04T00:00:00.000Z", "New.")
-const MARKERS = `${render("2026-03-02T00:00:00.000Z", "Old.")}<<<<<<< default branch\nA\n=======\nB\n>>>>>>> ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)\n`
+/** A merge with no model answer left the two update times in conflict. */
+const CONFLICT = (inside: string) =>
+  `<<<<<<< default branch\n${inside}\n=======\n${inside}\n>>>>>>> ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)`
+const MARKERS = OLD.replace(
+  "updatedAt: 2026-03-02T00:00:00.000Z",
+  CONFLICT("updatedAt: 2026-03-02T00:00:00.000Z"),
+)
 const NO_TIME = "# Title\n\nA person removed the front matter.\n"
-/** A Git conflict that a person pasted into a pull request on GitHub. */
-const AUTHORED_BLOCK =
-  "<<<<<<< default branch\nmine\n=======\ntheirs\n>>>>>>> ctxpipe writer"
+/** A conflict that a person pasted into a pull request, with our labels. */
+const AUTHORED_BLOCK = CONFLICT("text")
 
 const directories: string[] = []
 afterEach(() => {

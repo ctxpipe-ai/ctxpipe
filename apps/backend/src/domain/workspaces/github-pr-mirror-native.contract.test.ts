@@ -1187,7 +1187,7 @@ it(
         f.git("reset", "--hard", "--quiet", "FETCH_HEAD")
         writeFileSync(
           join(f.directory, pullPath(7)),
-          `${showPull(f)}\n${MARKED}`,
+          `${showPull(f).replace("---\n", `---\n${MARKED}`)}\n`,
         )
         f.git("commit", "-q", "-am", "Leave conflict markers")
         f.git("push", "--quiet", f.remote, "HEAD:main")
@@ -1247,14 +1247,10 @@ it(
             path: "github/issues/fixture/source-app/8.md",
             body: damaged("Issue"),
           },
-          // A person wrote these conflicts on GitHub: they are not damage.
+          // A person wrote this conflict on GitHub: it is not damage.
           {
             path: pullPath(6),
-            body: "# Pull request\n\n<<<<<<< default branch\nmine\n=======\ntheirs\n>>>>>>> ctxpipe writer\n",
-          },
-          {
-            path: pullPath(5),
-            body: `# Pull request\n\n\`\`\`\n${damaged("In a code block")}\`\`\`\n`,
+            body: `---\nsource: github\n---\n\n# Pull request\n\n${damaged("Text")}`,
           },
           // Not a file name of the mirror.
           {
@@ -1279,7 +1275,7 @@ it(
       },
       async (f) => {
         // The backfill of the new link finds no pull request.
-        serveSourceGraphql(f, { merged: [], pageSize: 20 })
+        const requests = serveSourceGraphql(f, { merged: [], pageSize: 20 })
         const runner = new OpenWorkflow({ backend: f.backend })
         runner.implementWorkflow(
           githubSyncPullRequest.spec,
@@ -1290,30 +1286,29 @@ it(
           workspaceConnectorMirror.fn,
         )
         const worker = runner.newWorker({ concurrency: 2 })
-        const target = {
+        const target = (repository: string) => ({
           orgId: f.org.id,
           workspaceId: f.workspaceId,
-          gitUrl: SOURCE_URL,
-          connectionId: f.connectionId,
-        }
+          gitUrl: `https://github.com/fixture/${repository}`,
+          repair: true,
+        })
+        const repairs = async () =>
+          (await f.backend.listWorkflowRuns({ limit: 200 })).data.filter(
+            (run) => "repair" in (run.input as object),
+          )
         try {
           await f.worker.start()
           await f.handle.result({ timeoutMs: 60_000 })
-          const copies = (
-            await f.backend.listWorkflowRuns({ limit: 200 })
-          ).data.filter(
-            (run) =>
-              run.workflowName.startsWith("github-sync-") &&
-              ("numbers" in (run.input as object) ||
-                "number" in (run.input as object)),
-          )
-          expect(copies.map((run) => run.input)).toEqual(
+          const queued = await repairs()
+          expect(queued).toHaveLength(4)
+          expect(queued.map((run) => run.input)).toEqual(
             expect.arrayContaining([
-              { ...target, numbers: [7] },
-              { ...target, number: 8 },
+              { ...target("source-app"), numbers: [7] },
+              { ...target("source-app"), number: 8 },
+              { ...target("unlinked-app"), numbers: [9] },
+              { ...target("no-connection"), numbers: [9] },
             ]),
           )
-          expect(copies).toHaveLength(2)
           await worker.start()
           await expect
             .poll(() => showPull(f), { timeout: 60_000, interval: 250 })
@@ -1322,6 +1317,25 @@ it(
           expect(
             parseGithubPullRequestMarkdown(`${showPull(f)}\n`),
           ).toMatchObject({ number: 7 })
+          // No active source has the two other repositories: their runs end
+          // before a request to GitHub.
+          await expect
+            .poll(
+              async () =>
+                (await repairs()).flatMap((run) =>
+                  run.output && "skipped" in (run.output as object)
+                    ? [run.output]
+                    : [],
+                ),
+              { timeout: 30_000, interval: 250 },
+            )
+            .toEqual([
+              { written: 0, skipped: "no_source" },
+              { written: 0, skipped: "no_source" },
+            ])
+          expect(
+            requests.filter((request) => request.query.includes("pr9:")),
+          ).toEqual([])
         } finally {
           for (const run of (await f.backend.listWorkflowRuns({ limit: 200 }))
             .data)

@@ -30,14 +30,21 @@ seldom changes. A person had to repair the file
 - **A burst:** the merge child keeps its lease and its backoff (ADR-047), so
   each write of a burst lands. A replay with no wait lost writes in the first
   attempt (#567, reverted by #568).
+- **Damage** (`hasMergeDamage`): a file is damaged when its front matter has a
+  conflict with the two labels of ctxpipe (`<<<<<<< default branch` and
+  `>>>>>>> ctxpipe write (the merge model gave no answer; …)`). This replaces
+  the label test of the revision of 2026-12-22, for the order rule and for the
+  repair. Two versions of an item differ in their update time, so the first
+  conflict is in the front matter. Text of a provider cannot make a file look
+  damaged, because the front matter quotes or indents each value.
 - **Repair:** after a hydrate reads a new commit, it starts one sync for each
-  pull request and issue file that it skips for a conflict with the two labels
-  of ctxpipe. Rule 4 then replaces the damaged file. A path in the Workspace
-  repository is text that a person can choose. Thus the file name must be
-  exact, and only a repository of an `ok` GitHub source is read, through the
-  connection of that source. The idempotency key names the item, so an item
-  that GitHub does not give any more starts at most one sync in 24 hours. The other connectors need no repair step: their daily sync
-  writes the damaged file again.
+  damaged pull request and issue file. Rule 4 then replaces the file. A path
+  in the Workspace repository is text that a person can choose. Thus the file
+  name must be exact, and the run reads GitHub only through the connection of
+  an `ok` GitHub source of the repository, which it checks immediately before
+  the read. The idempotency key names the item, so an item that GitHub does
+  not give any more starts at most one sync in 24 hours. The other connectors
+  need no repair step: their daily sync writes the damaged file again.
 - **Known limits:** a repair needs a new commit in the Workspace repository.
   A Slack thread and a connector with its earlier binding have no daily sync,
   so a damaged file of theirs stays until the next capture or event.

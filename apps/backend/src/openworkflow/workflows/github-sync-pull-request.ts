@@ -41,6 +41,8 @@ const GithubSyncPullRequestInputSchema = z.object({
   gitUrl: z.string().min(1),
   /** The webhook's installation connection; otherwise the Workspace's. */
   connectionId: z.string().min(1).optional(),
+  /** A repair of a damaged file: it needs an active source of the repository. */
+  repair: z.literal(true).optional(),
   /** Webhook pull requests. Absent: backfill the newest closed ones. */
   numbers: z.array(z.number().int().positive()).min(1).optional(),
   /** Webhook-provided facts; when present the policy runs before any I/O. */
