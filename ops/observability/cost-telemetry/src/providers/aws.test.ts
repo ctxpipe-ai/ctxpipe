@@ -298,15 +298,13 @@ describe("aws credit rows", () => {
           body.NextPageToken
             ? {
                 ResultsByTime: [
-                  total("2026-09-25", { NetUnblendedCost: "0" }),
-                  total("2026-09-26", { UnblendedCost: "0.5" }),
+                  total("2026-09-25", "0"),
+                  total("2026-09-26", "0.5"),
                 ],
               }
             : {
                 NextPageToken: "page-2",
-                ResultsByTime: [
-                  total("2026-08-01", { NetUnblendedCost: "-1.25" }),
-                ],
+                ResultsByTime: [total("2026-08-01", "-1.25")],
               },
         )
       }),
@@ -329,6 +327,17 @@ describe("aws credit rows", () => {
     expect(bodies).toEqual([request, { ...request, NextPageToken: "page-2" }])
   })
 
+  // A failure state, made by hand: Cost Explorer returns each day of the period.
+  test("sends each day as 0 when Cost Explorer returns no days", async () => {
+    server.use(
+      http.post(STS, () => assumeRoleXml()),
+      http.post(CE, () => ceJson({ ResultsByTime: [] })),
+    )
+    const sent = await credits(DAYS)
+    expect(sent).toHaveLength(31 + 26)
+    expect(sent.every(({ usd }) => usd === 0)).toBe(true)
+  })
+
   test("starts in December for a day in January", async () => {
     let start: string | undefined
     server.use(
@@ -336,7 +345,7 @@ describe("aws credit rows", () => {
       http.post(CE, async ({ request }) => {
         start = ((await request.json()) as CeBody).TimePeriod.Start
         return ceJson({
-          ResultsByTime: [total("2026-12-01", { NetUnblendedCost: "0" })],
+          ResultsByTime: [total("2026-12-01", "0")],
         })
       }),
     )
@@ -346,17 +355,16 @@ describe("aws credit rows", () => {
 
   // Failure states, made by hand.
   test.each([
-    ["no days", { ResultsByTime: [] }],
-    ["a day with no total", { ResultsByTime: [total("2026-09-25", {})] }],
     [
-      "a day outside the window",
-      { ResultsByTime: [total("2026-07-31", { NetUnblendedCost: "0" })] },
+      "a day with no total",
+      { ResultsByTime: [{ ...total("2026-09-25", "0"), Total: {} }] },
     ],
+    ["a day outside the window", { ResultsByTime: [total("2026-07-31", "0")] }],
     [
       "a page token that repeats",
       {
         NextPageToken: "again",
-        ResultsByTime: [total("2026-09-25", { NetUnblendedCost: "0" })],
+        ResultsByTime: [total("2026-09-25", "0")],
       },
     ],
   ])("throws on %s, so that nothing is sent as 0", async (_, answer) => {
@@ -433,18 +441,19 @@ function result(start: string, groups: unknown[]) {
   }
 }
 
-/** One day of a query without groups, by hand from the response syntax of the GetCostAndUsage reference. */
-function total(start: string, amounts: Record<string, string>) {
+/**
+ * One day of a query without groups, in the shape of a recorded answer: a day without credits has a full Total with
+ * the amount "0". The days and the amounts are made up.
+ */
+function total(start: string, amount: string) {
   return {
     TimePeriod: { Start: start, End: exclusiveNext(start) },
-    Estimated: true,
+    Total: {
+      NetUnblendedCost: { Amount: amount, Unit: "USD" },
+      UnblendedCost: { Amount: amount, Unit: "USD" },
+    },
     Groups: [],
-    Total: Object.fromEntries(
-      Object.entries(amounts).map(([name, Amount]) => [
-        name,
-        { Amount, Unit: "USD" },
-      ]),
-    ),
+    Estimated: false,
   }
 }
 

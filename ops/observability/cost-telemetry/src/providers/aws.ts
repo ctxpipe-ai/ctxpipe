@@ -91,9 +91,11 @@ export async function credits(days: string[]): Promise<CreditDay[]> {
   const end = exclusiveEnd(last)
   const client = costExplorer()
   try {
-    const results = await dailyResults(client, { start, end }, CREDIT)
-    if (results.length === 0)
-      throw new ProviderError("parse", "Cost Explorer returned no credit days")
+    const results = await dailyResults(
+      client,
+      { start, end },
+      { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit"] } },
+    )
     const byDay = new Map(
       daysBetween(start, end).map((day) => [day, 0] as [string, number]),
     )
@@ -110,10 +112,6 @@ export async function credits(days: string[]): Promise<CreditDay[]> {
   } finally {
     client.destroy()
   }
-}
-
-const CREDIT: Expression = {
-  Dimensions: { Key: "RECORD_TYPE", Values: ["Credit"] },
 }
 
 /** Each day from `start` until the day before `end`. */

@@ -441,6 +441,7 @@ function providers({ creditsFail = false } = {}) {
                       Groups: [],
                       Total: {
                         NetUnblendedCost: { Amount: "-0.4", Unit: "USD" },
+                        UnblendedCost: { Amount: "-0.4", Unit: "USD" },
                       },
                     }
                   : {
