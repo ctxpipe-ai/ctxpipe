@@ -7,8 +7,7 @@ import { GITHUB_PR_LIST_MAX } from "../github/pull-request-mirror/types.js"
 import {
   type ChangedFiles,
   COMMIT,
-  type PathBudget,
-  readChangedFiles,
+  withBitbucketHistory,
 } from "./changed-files.js"
 import {
   BitbucketRateLimitError,
@@ -117,6 +116,18 @@ type Get = (
   search: ReadonlyArray<readonly [string, string]>,
 ) => Promise<Response>
 
+/** The part of the bytes of a sync that the reads leave for the paths. */
+const RENDER_BYTES = 16 * 1024 * 1024
+
+/** What the repositories of one sync share. */
+type Pass = {
+  get: Get
+  /** A limit stopped the sync: it goes on in the next one. */
+  stopped: boolean
+  /** The bytes that the texts and the files of this sync can still take. */
+  bytes: number
+}
+
 /** One page of merged and declined pull requests, or null without access. */
 async function listPage(
   get: Get,
@@ -162,6 +173,9 @@ async function listPage(
   )
 }
 
+const bytesOf = (texts: readonly string[]) =>
+  texts.reduce((sum, text) => sum + Buffer.byteLength(text), 0)
+
 /** The comments that are published and not deleted, the oldest first. */
 async function readComments(
   get: Get,
@@ -170,10 +184,14 @@ async function readComments(
 ): Promise<{ comments: BitbucketComment[]; moreComments: boolean }> {
   const comments: BitbucketComment[] = []
   let next = true
-  // At most 2,000 comments, as in the GitHub mirror. Deleted and pending ones
-  // do not count, so the pages have a limit of their own.
+  let bytes = 0
+  let full = false
+  // At most 2,000 comments, as in the GitHub mirror, and 8 MiB of text, so that
+  // each pull request fits in one sync. Deleted and pending ones do not count,
+  // so the pages have a limit of their own.
   const limit = 2000
-  for (let page = 1; next && comments.length < limit; page += 1) {
+  const maxBytes = 8 * 1024 * 1024
+  for (let page = 1; next && !full && comments.length < limit; page += 1) {
     if (page > MAX_PAGES)
       throw new PageLimitError(`comments of pull request ${id}`)
     const read = await readBitbucketJson(
@@ -210,89 +228,90 @@ async function readComments(
       }),
       "comment list",
     )
-    for (const comment of read.values)
-      if (!comment.deleted && !comment.pending)
-        comments.push({
-          author: comment.user,
-          createdAt: comment.created_on,
-          body: comment.content?.raw ?? "",
-          file: comment.inline?.path ?? null,
-          line: comment.inline?.to ?? comment.inline?.from ?? null,
-        })
+    for (const comment of read.values) {
+      if (comment.deleted || comment.pending) continue
+      const body = comment.content?.raw ?? ""
+      bytes += Buffer.byteLength(body)
+      full = bytes > maxBytes
+      if (full) break
+      comments.push({
+        author: comment.user,
+        createdAt: comment.created_on,
+        body,
+        file: comment.inline?.path ?? null,
+        line: comment.inline?.to ?? comment.inline?.from ?? null,
+      })
+    }
     next = read.next !== undefined
   }
   return {
     comments: comments.slice(0, limit).reverse(),
-    moreComments: next || comments.length > limit,
+    moreComments: next || full || comments.length > limit,
   }
 }
 
 /**
  * The changed paths of one pull request whose commits git does not give, or
- * null. The repository answers for a commit of a fork too. The API answers the
- * diffstat of a pull request with a redirect to this address, and the client
- * follows none.
+ * null when Bitbucket does not have them. The repository answers for a commit
+ * of a fork too. The API answers the diffstat of a pull request with a redirect
+ * to this address, and the client follows none.
  */
 async function readDiffstat(
   get: Get,
   repository: string,
-  { id, source, base }: PullRequest,
-  budget: PathBudget,
+  { source, base }: PullRequest,
 ): Promise<ChangedFiles | null> {
   if (!source || !base || !COMMIT.test(source) || !COMMIT.test(base))
     return null
-  try {
-    const { values, next } = await readBitbucketJson(
-      await get(`/repositories/${repository}/diffstat/${source}..${base}`, [
-        ["topic", "true"],
-        ["pagelen", String(GITHUB_PR_LIST_MAX)],
-        ["fields", "next,values.new.path,values.old.path"],
-      ]),
-      z.object({
-        next: z.string().optional(),
-        values: z
-          .array(
-            z.object({
-              new: z.object({ path: z.string() }).nullish(),
-              old: z.object({ path: z.string() }).nullish(),
-            }),
-          )
-          .default([]),
-      }),
-      "diffstat",
-    )
-    const all = new Set(
-      values.flatMap((file) =>
-        [file.old?.path, file.new?.path].filter((path) => path !== undefined),
-      ),
-    )
-    const paths: string[] = []
-    for (const path of all) {
-      const bytes = Buffer.byteLength(path)
-      if (paths.length >= GITHUB_PR_LIST_MAX || bytes > budget.bytes) break
-      budget.bytes -= bytes
-      paths.push(path)
-    }
-    return { paths, complete: !next && paths.length === all.size }
-  } catch (error) {
-    if (error instanceof BitbucketUnauthorizedError) throw error
-    getLogger().warn("The changed files of a Bitbucket pull request are lost", {
-      step: "bitbucket.pull_request.diffstat",
-      pullRequest: id,
-      error: error instanceof Error ? error.message : String(error),
-    })
+  const response = await get(
+    `/repositories/${repository}/diffstat/${source}..${base}`,
+    [
+      ["topic", "true"],
+      ["pagelen", String(GITHUB_PR_LIST_MAX)],
+      ["fields", "next,values.new.path,values.old.path"],
+    ],
+  )
+  if (isBitbucketNotFound(response)) {
+    response.body?.cancel().catch(() => {})
     return null
+  }
+  const side = z.object({ path: z.string() }).nullish()
+  const { values, next } = await readBitbucketJson(
+    response,
+    z.object({
+      next: z.string().optional(),
+      values: z.array(z.object({ new: side, old: side })).default([]),
+    }),
+    "diffstat",
+  )
+  const all = new Set(
+    values.flatMap((file) =>
+      [file.old?.path ?? [], file.new?.path ?? []].flat(),
+    ),
+  )
+  return {
+    paths: [...all].slice(0, GITHUB_PR_LIST_MAX),
+    complete: !next && all.size <= GITHUB_PR_LIST_MAX,
   }
 }
 
-/** The read of one repository, and its position. */
+/**
+ * The read of one repository, and its position.
+ *
+ * One rule holds for each failure of a request ({@link fail}): a pull request
+ * that has no file yet goes to `retry`, and a list that fails ends its part,
+ * the changes or the import. The files and the position stay, and the state
+ * shows that the read is not complete. A limit also stops the whole sync.
+ */
 class Walk {
   readonly root: string
   readonly known: ReadonlySet<string>
+  /** Read, and not written into a file yet. */
   readonly read = new Map<
     number,
     { item: PullRequest } & Awaited<ReturnType<typeof readComments>>
   >()
+  readonly files: GitFileChange[] = []
   /** Undefined until the first list of the import. */
   state: BitbucketReadState | undefined
   /** Some files were lost, or a new Workspace needs them: import again. */
@@ -306,13 +325,13 @@ class Walk {
   private page = 1
   private listed = false
   missing = false
-  error: unknown
 
   constructor(
     readonly repository: string,
     existing: ReadonlyArray<{ path: string; sha: string | null }>,
     state: BitbucketReadState | undefined,
     readonly start: Date,
+    private readonly pass: Pass,
   ) {
     this.root = bitbucketPullRequestsRoot(repository)
     // A path with no sha is not in each Workspace that selects the repository.
@@ -327,7 +346,39 @@ class Walk {
   }
 
   get ended(): boolean {
-    return this.missing || this.error !== undefined
+    return this.missing || this.pass.stopped
+  }
+
+  /** The one rule for a failure, of a list or of the pull request `id`. */
+  private fail(error: unknown, id?: number): void {
+    if (error instanceof BitbucketUnauthorizedError) throw error
+    if (id !== undefined && this.state && !this.state.retry.includes(id))
+      this.state.retry.push(id)
+    if (error instanceof BitbucketRateLimitError) {
+      this.pass.stopped = true
+      return
+    }
+    getLogger().warn(
+      "A Bitbucket request failed, and a later sync repeats it",
+      {
+        step: "bitbucket.pull_requests.read",
+        repository: this.repository,
+        pullRequest: id,
+        error: error instanceof Error ? error.message : String(error),
+      },
+    )
+  }
+
+  /** Run a part of the read. True when it got to its end. */
+  async run(part: () => Promise<void>): Promise<boolean> {
+    if (this.ended) return false
+    try {
+      await part()
+    } catch (error) {
+      this.fail(error)
+      return false
+    }
+    return !this.ended
   }
 
   pathOf({ id }: { id: number }): string {
@@ -352,122 +403,118 @@ class Walk {
    * endless list of changes does not hold the import.
    */
   private async list(
-    get: Get,
     part: "changes" | "import",
     select: { q: string; sort: string; page: number },
   ) {
     this.pages[part] += 1
     if (this.pages[part] > MAX_PAGES)
       throw new PageLimitError("pull request list")
-    return listPage(get, this.repository, select)
+    if (this.pass.bytes <= RENDER_BYTES) throw new BitbucketRateLimitError()
+    const list = await listPage(this.pass.get, this.repository, select)
+    this.missing = !list
+    return list
   }
 
-  /** Read one pull request. A failure goes to the next sync. */
-  async readItem(get: Get, item: PullRequest): Promise<void> {
+  /** Read one pull request, and hold it until {@link render}. */
+  private async readItem(item: PullRequest): Promise<void> {
     this.tried.add(item.id)
-    let failed = false
     try {
-      this.read.set(item.id, {
-        item,
-        ...(item.commentCount > 0
-          ? await readComments(get, this.repository, item.id)
-          : { comments: [], moreComments: false }),
-      })
+      if (this.pass.bytes <= RENDER_BYTES) throw new BitbucketRateLimitError()
+      const discussion =
+        item.commentCount > 0
+          ? await readComments(this.pass.get, this.repository, item.id)
+          : { comments: [], moreComments: false }
+      this.read.set(item.id, { item, ...discussion })
+      this.pass.bytes -= textBytes({ item, ...discussion })
+      if (this.state)
+        this.state.retry = this.state.retry.filter((id) => id !== item.id)
     } catch (error) {
-      if (
-        error instanceof BitbucketRateLimitError ||
-        error instanceof BitbucketUnauthorizedError
-      )
-        throw error
-      failed = true
-      getLogger().warn("A Bitbucket pull request could not be read", {
-        step: "bitbucket.pull_request.read",
-        pullRequest: item.id,
-        error: error instanceof Error ? error.message : String(error),
-      })
+      this.fail(error, item.id)
     }
-    if (this.state)
-      this.state.retry = [
-        ...this.state.retry.filter((id) => id !== item.id),
-        ...(failed ? [item.id] : []),
-      ].slice(-PAGE)
   }
 
-  async readIds(get: Get, ids: readonly number[]): Promise<void> {
+  /** Read these pull requests, for an event or for another try. */
+  async readIds(ids: readonly number[]): Promise<void> {
     for (let index = 0; index < ids.length; index += PAGE) {
-      const page = await listPage(get, this.repository, {
+      const page = await listPage(this.pass.get, this.repository, {
         ids: ids.slice(index, index + PAGE),
       })
-      if (!page) {
-        this.missing = true
-        return
+      this.missing = !page
+      if (!page) return
+      for (const item of page.values) {
+        if (isMirrored(item)) await this.readItem(item)
+        if (this.pass.stopped) return
       }
-      for (const item of page.values)
-        if (isMirrored(item)) await this.readItem(get, item)
       // One that is gone needs no other try.
       const given = new Set(page.values.map(({ id }) => id))
       if (this.state)
         this.state.retry = this.state.retry.filter(
-          (id) => !ids.includes(id) || given.has(id),
+          (id) => !ids.slice(index, index + PAGE).includes(id) || given.has(id),
         )
     }
   }
 
+  /** Read only the pull requests of an event. */
+  async readEvent(ids: readonly number[]): Promise<void> {
+    // The mark shows a failure until a full sync read the rest.
+    if (!(await this.run(() => this.readIds(ids))) && this.state)
+      this.state.stopped = true
+  }
+
   /** Try again those that failed in an earlier sync. */
-  async readFailed(get: Get): Promise<void> {
-    const ids = this.state?.retry.filter((id) => !this.tried.has(id)) ?? []
-    await this.readIds(get, ids)
+  readFailed(): Promise<void> {
+    return this.readIds(
+      this.state?.retry.filter((id) => !this.tried.has(id)) ?? [],
+    )
   }
 
   /**
    * Read each change after the position, the oldest first. The position moves
    * with each one, so a stop continues there and reads none again.
    */
-  async readChanges(get: Get): Promise<void> {
+  async readChanges(): Promise<void> {
     const { state } = this
     if (!state) return
-    const seen = new Set<number>()
-    for (let page = 1; !this.missing;) {
-      const list = await this.list(get, "changes", {
-        q: `updated_on >= ${state.at}`,
-        sort: "updated_on",
-        page,
-      })
-      if (!list) {
-        this.missing = true
-        return
+    state.stopped = true
+    await this.run(async () => {
+      const seen = new Set<number>()
+      for (let page = 1; ;) {
+        const list = await this.list("changes", {
+          q: `updated_on >= ${state.at}`,
+          sort: "updated_on",
+          page,
+        })
+        if (!list) return
+        const fresh = list.values.filter(({ id }) => !seen.has(id))
+        for (const item of fresh) {
+          seen.add(item.id)
+          if (isMirrored(item)) await this.readItem(item)
+          if (this.pass.stopped) return
+          state.at = item.updatedAt
+        }
+        if (!list.next) break
+        // A change during the read moves the pages, so the next list starts at
+        // the position. Only equal times need the next page.
+        page = fresh.length ? 1 : page + 1
       }
-      const fresh = list.values.filter(({ id }) => !seen.has(id))
-      for (const item of fresh) {
-        seen.add(item.id)
-        if (isMirrored(item)) await this.readItem(get, item)
-        state.at = item.updatedAt
-      }
-      if (!list.next) break
-      // A change during the read moves the pages, so the next list starts at
-      // the position. Only equal times need the next page.
-      page = fresh.length ? 1 : page + 1
-    }
-    state.stopped = false
-    state.at = this.position()
+      state.stopped = false
+      state.at = this.position()
+    })
   }
 
   /** List the import, the last changed first, until one waits in the queue. */
-  async fill(get: Get): Promise<void> {
+  async fill(): Promise<void> {
     while (!this.queue.length && !this.ended) {
       const { state } = this
       const restart = !state || (this.again && !this.listed)
       if (!restart && state.left <= 0) return
       const before = restart ? null : state.before
-      const list = await this.list(get, "import", {
+      const list = await this.list("import", {
         q: before ? `updated_on <= ${before}` : "",
         sort: "-updated_on",
         page: this.page,
       })
-      if (!list) {
-        this.missing = true
-        return
-      }
+      if (!list) return
       if (restart) {
         // The first import reads the 200 that changed last.
         const total = Math.min(200, list.size ?? PAGE)
@@ -485,13 +532,14 @@ class Walk {
       const fresh = list.values.filter(({ id }) => !this.seen.has(id))
       for (const { id } of fresh) this.seen.add(id)
       this.queue = fresh
+      this.pass.bytes -= bytesOf(fresh.map(({ description }) => description))
       this.page = fresh.length ? 1 : this.page + 1
       if (!list.next && !fresh.length && this.state) this.state.left = 0
     }
   }
 
   /** Read the first one of the queue, and move the position of the import. */
-  async readNext(get: Get): Promise<void> {
+  async readNext(): Promise<void> {
     const [item] = this.queue
     const { state } = this
     if (!item || !state) return
@@ -502,37 +550,84 @@ class Walk {
       isMirrored(item) &&
       !counted &&
       !(known && this.again) &&
-      !this.read.has(item.id)
+      !this.tried.has(item.id)
     )
-      await this.readItem(get, item)
+      await this.readItem(item)
+    if (this.pass.stopped) return
     this.queue.shift()
+    this.pass.bytes += bytesOf([item.description])
     if (!counted) state.left -= 1
     state.before = item.updatedAt
-    if (state.left <= 0) this.queue = []
+    if (state.left <= 0) this.dropQueue()
+    await this.fill()
+  }
+
+  dropQueue(): void {
+    this.pass.bytes += bytesOf(this.queue.map(({ description }) => description))
+    this.queue = []
+  }
+
+  /**
+   * Write the files of the pull requests that this sync read. The text of each
+   * one goes when its file is there. A pull request whose changed files did not
+   * come gets no file now, so that no file changes only because of a failure.
+   */
+  async render(accessToken: string): Promise<void> {
+    const { pass, repository } = this
+    await withBitbucketHistory({ accessToken, repository }, async (pathsOf) => {
+      for (const [id, held] of this.read) {
+        const { item, ...discussion } = held
+        this.read.delete(id)
+        try {
+          const files =
+            (await pathsOf(item)) ??
+            (await readDiffstat(pass.get, repository, item))
+          if (bytesOf(files?.paths ?? []) > pass.bytes + textBytes(held))
+            throw new BitbucketRateLimitError()
+          const file = bitbucketPullRequestFile(repository, item, {
+            ...discussion,
+            files,
+          })
+          this.files.push(file)
+          pass.bytes -= bytesOf([file.content])
+        } catch (error) {
+          this.fail(error, id)
+        } finally {
+          pass.bytes += textBytes(held)
+        }
+      }
+    })
   }
 
   /** The state to save, with the files that the Workspaces have now. */
-  stateAfter(ids: boolean): BitbucketReadState | undefined {
-    if (this.ended || !this.state) return undefined
-    if (ids) return this.state
-    const files = new Set(this.known)
-    for (const id of this.read.keys()) files.add(this.pathOf({ id }))
+  stateAfter(event: boolean): BitbucketReadState | undefined {
+    if (event || !this.state) return this.state
+    const files = new Set([
+      ...this.known,
+      ...this.files.map(({ path }) => path),
+    ])
     return { ...this.state, files: files.size }
   }
 }
+
+/** The bytes of the texts that a pull request holds before it has a file. */
+const textBytes = ({
+  item,
+  comments,
+}: {
+  item: PullRequest
+  comments: readonly BitbucketComment[]
+}) => bytesOf([item.description, ...comments.map(({ body }) => body)])
 
 /** A time as the filter of the API takes it. */
 const apiTime = (time: number) =>
   new Date(time).toISOString().replace("Z", "+00:00")
 
 export type BitbucketRead = {
-  /** The files of each repository, or why there are none. */
-  repositories: Map<
-    string,
-    { files: GitFileChange[] } | { missing: true } | { error: unknown }
-  >
+  /** The files of each repository that the token reads. */
+  repositories: Map<string, { files: GitFileChange[] } | { missing: true }>
   states: Record<string, BitbucketReadState>
-  /** The hour has no request left, and pull requests wait. */
+  /** A limit stopped the read, and pull requests wait. */
   stopped: boolean
 }
 
@@ -544,6 +639,9 @@ export type BitbucketRead = {
  * with comments costs one request more (ADR-095). The read never says that a
  * file must go: Bitbucket opens no merged or declined pull request again. With
  * `ids`, it reads only these pull requests.
+ *
+ * All that stays in memory has one limit of 64 MiB: the texts, the changed
+ * paths and the files. It stops the read as the limit of the requests does.
  */
 export async function readBitbucketPullRequests(input: {
   accessToken: string
@@ -555,105 +653,69 @@ export async function readBitbucketPullRequests(input: {
   take: () => Promise<boolean>
 }): Promise<BitbucketRead> {
   const start = new Date()
+  const { accessToken, ids } = input
   let nearLimit = false
-  let stopped = false
-  const get: Get = async (path, search) => {
-    if (nearLimit || !(await input.take())) throw new BitbucketRateLimitError()
-    const response = await bitbucketGet(input.accessToken, path, search)
-    nearLimit = response.headers.get("x-ratelimit-nearlimit") === "true"
-    return response
+  const maxBytes = 64 * 1024 * 1024
+  const pass: Pass = {
+    stopped: false,
+    bytes: maxBytes,
+    async get(path, search) {
+      if (nearLimit || !(await input.take()))
+        throw new BitbucketRateLimitError()
+      const response = await bitbucketGet(accessToken, path, search)
+      nearLimit = response.headers.get("x-ratelimit-nearlimit") === "true"
+      return response
+    },
   }
-  /** A failure ends only its repository, and the limit stops all of them. */
-  const attempt = async (walk: Walk, read: () => Promise<void>) => {
-    if (stopped || walk.ended) return
-    try {
-      await read()
-    } catch (error) {
-      if (error instanceof BitbucketUnauthorizedError) throw error
-      if (error instanceof BitbucketRateLimitError) stopped = true
-      // The files that it read and its position stay, and its state shows that
-      // it is not complete.
-      else if (error instanceof PageLimitError)
-        getLogger().error(error, {
-          step: "bitbucket.pull_request.list",
-          repository: walk.repository,
-        })
-      else walk.error = error
-    }
-  }
-
-  const { ids } = input
   const walks = input.repositories.map(
     (repository) =>
-      new Walk(repository, input.existing, input.states[repository], start),
+      new Walk(
+        repository,
+        input.existing,
+        input.states[repository],
+        start,
+        pass,
+      ),
   )
-  for (const walk of walks) {
-    // A stop below leaves the mark: the next full sync reads the rest.
-    const wasStopped = walk.state?.stopped ?? false
-    if (walk.state) walk.state.stopped = true
-    await attempt(walk, async () => {
-      if (!ids) return walk.readChanges(get)
-      await walk.readIds(get, ids.get(walk.repository) ?? [])
-      if (walk.state) walk.state.stopped = wasStopped
-    })
-  }
-  if (!ids) {
-    for (const walk of walks) await attempt(walk, () => walk.fill(get))
-    while (!stopped) {
+  if (ids)
+    for (const walk of walks)
+      await walk.readEvent(ids.get(walk.repository) ?? [])
+  else {
+    for (const walk of walks) await walk.readChanges()
+    let waiting = false
+    for (const walk of walks) {
+      // The lists of many repositories must leave space for the comments.
+      if (pass.bytes < maxBytes / 2) waiting = true
+      else await walk.run(() => walk.fill())
+    }
+    for (;;) {
       const [walk] = walks
         .filter(({ queue, ended }) => queue.length > 0 && !ended)
         .sort((a, b) => updatedAt(b.queue[0]) - updatedAt(a.queue[0]))
       if (!walk) break
-      await attempt(walk, async () => {
-        await walk.readNext(get)
-        await walk.fill(get)
-      })
+      await walk.run(() => walk.readNext())
     }
     // The last ones, so that one that fails each time takes no request of the
     // others.
-    for (const walk of walks) await attempt(walk, () => walk.readFailed(get))
+    for (const walk of walks) await walk.run(() => walk.readFailed())
+    pass.stopped ||= waiting
   }
 
   const repositories: BitbucketRead["repositories"] = new Map()
   const states: BitbucketRead["states"] = {}
-  const budget: PathBudget = { bytes: 64 * 1024 * 1024 }
+  for (const walk of walks) walk.dropQueue()
   for (const walk of walks) {
-    const reads = [...walk.read.values()]
-    if (!walk.ended)
-      try {
-        const files = await readChangedFiles({
-          accessToken: input.accessToken,
-          repository: walk.repository,
-          budget,
-          changes: reads.flatMap(({ item }) => {
-            const merged = item.state === "MERGED"
-            const head = merged ? item.merge : item.source
-            return item.base && head
-              ? [{ id: item.id, base: item.base, head, merged }]
-              : []
-          }),
-        })
-        const written: GitFileChange[] = []
-        for (const { item, ...read } of reads)
-          written.push(
-            bitbucketPullRequestFile(walk.repository, item, {
-              ...read,
-              files:
-                files.get(item.id) ??
-                (await readDiffstat(get, walk.repository, item, budget)),
-            }),
-          )
-        repositories.set(walk.repository, { files: written })
-      } catch (error) {
-        walk.error = error
-      }
-    if (walk.error !== undefined)
-      repositories.set(walk.repository, { error: walk.error })
-    else if (walk.missing) repositories.set(walk.repository, { missing: true })
+    await walk.render(accessToken)
+    repositories.set(
+      walk.repository,
+      walk.missing && !walk.files.length
+        ? { missing: true }
+        : { files: walk.files },
+    )
     const state = walk.stateAfter(ids !== undefined)
     if (state) states[walk.repository] = state
   }
-  return { repositories, states, stopped }
+  return { repositories, states, stopped: pass.stopped }
 }
 
 const updatedAt = (item: ListedPullRequest | undefined) =>

@@ -88,6 +88,16 @@ export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
     for (const { repository, id } of changes ?? [])
       ids?.set(repository, [...(ids.get(repository) ?? []), id])
     const selected = all.filter(({ repository }) => !ids || ids.has(repository))
+    // The source is not complete until `onWritten` saves the new position: a
+    // crash or a dropped write leaves this mark for the next full sync.
+    const marked = Object.fromEntries(
+      selected.flatMap(({ repository }) => {
+        const state = connection.reads[repository]
+        return state ? [[repository, { ...state, stopped: true }]] : []
+      }),
+    )
+    if (Object.keys(marked).length)
+      await saveBitbucketReads({ orgId, connectionId, reads: marked })
     let read: BitbucketRead | undefined
     let failure: unknown
     try {
@@ -115,7 +125,6 @@ export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
       read: async (item) => {
         const found = read?.repositories.get(item.repository)
         if (!found) throw failure
-        if ("error" in found) throw found.error
         if ("missing" in found)
           return { missing: missingDetail(item.repository) }
         // No sync deletes a pull request: each file that it did not read stays.
@@ -156,13 +165,16 @@ export const bitbucketSourceAdapter: SourceAdapter<BitbucketSourceScope> = {
           takeBitbucketRequest({ orgId, connectionId }),
         )
     } catch (error) {
-      if (!(error instanceof BitbucketUnauthorizedError)) throw error
-      await markBitbucketConnectionRevoked({
-        orgId,
-        connectionId,
-        accessTokenEnc,
-      })
-      return RECONNECT_DETAIL
+      // Git refused the repository, and this holds also when the API does not
+      // tell why, for example at the request limit.
+      if (error instanceof BitbucketUnauthorizedError) {
+        await markBitbucketConnectionRevoked({
+          orgId,
+          connectionId,
+          accessTokenEnc,
+        })
+        return RECONNECT_DETAIL
+      }
     }
     return unreadable.length ? unreadable.map(missingDetail).join(" ") : null
   },

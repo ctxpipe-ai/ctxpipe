@@ -787,6 +787,7 @@ export function defineWorkspaceHydrateWorkflow() {
                   orgId: input.orgId,
                   workspaceId: workspace.id,
                   revision: revision.sha,
+                  repositoryUrl: revision.remote.url,
                   text: sourcesFile,
                   files: sourceFiles,
                   leftoverFiles: revision.remote.connectionId

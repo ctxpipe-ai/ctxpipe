@@ -11,17 +11,60 @@ import { githubRepoFullNameFromWorkspaceUrl } from "../workspaces/write-status.j
 export const WORKSPACE_NOT_COVERED =
   "ctxpipe uses this connection only for a Workspace whose repository the GitHub App of your organization covers. Give the App access to the Workspace repository, then commit a change to it."
 
-export const COVERAGE_UNKNOWN =
-  "GitHub did not confirm the access to the Workspace repository. Try again."
+/** The columns of a source row and its Workspace that decide the approval. */
+type SourceRevision = {
+  /** The repository that the Workspace has now. */
+  workspaceUrl: string
+  /** The repository and the commit that the active projection came from. */
+  activeUrl: string | null
+  activeSha: string | null
+  /** The commit that the source row came from. */
+  revision: string
+}
+
+/**
+ * Tell if a person with write access to a repository of the org's GitHub App
+ * merged this source (ADR-085). Each member can make a Workspace from a
+ * repository of their own, and can link a Workspace to another repository. Thus
+ * a source counts only in these conditions:
+ *
+ * - It is of the active revision of the repository that the Workspace has now.
+ *   The rows of an earlier repository stay until the next hydrate.
+ * - GitHub confirms now that the connection on the row of that repository
+ *   covers it. The stored binding can outlive the access, and the API takes
+ *   the connection id on the Workspace from the member.
+ *
+ * `retry`: only an update in progress or an outage of GitHub hides the answer.
+ */
+export async function sourceApproval(
+  orgId: string,
+  row: SourceRevision,
+): Promise<{ approved: boolean; retry?: string }> {
+  if (row.activeUrl !== row.workspaceUrl) return { approved: false }
+  const coverage = await workspaceRepositoryCoverage({
+    orgId,
+    url: row.workspaceUrl,
+  })
+  if (coverage === "foreign") return { approved: false }
+  if (row.revision !== row.activeSha)
+    return {
+      approved: false,
+      retry: "The Workspace is updating its sources. Try again.",
+    }
+  if (coverage === "unknown")
+    return {
+      approved: false,
+      retry:
+        "GitHub did not confirm the access to the Workspace repository. Try again.",
+    }
+  return { approved: true }
+}
 
 /**
  * What GitHub says now about the Workspace repository `url`: `covers` when the
- * GitHub connection on its row reads it (ADR-085). Each member can make a
- * Workspace from a repository of their own, so only a covered one proves that
- * a person with write access to a repository of the org merged its sources.
- * `unknown`: GitHub did not answer, so the caller must try again.
+ * GitHub connection on its row reads it. `unknown`: GitHub did not answer.
  */
-export async function workspaceRepositoryCoverage(input: {
+async function workspaceRepositoryCoverage(input: {
   orgId: string
   url: string
 }): Promise<"covers" | "foreign" | "unknown"> {

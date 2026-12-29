@@ -7,10 +7,10 @@ import { join } from "node:path"
 import { afterAll, beforeAll, expect, it } from "vitest"
 
 import { usePlainGitNetwork } from "../git/plain-git-remote.js"
-import { readChangedFiles } from "./changed-files.js"
+import { withBitbucketHistory } from "./changed-files.js"
 
 let remote: string
-let change: { id: number; base: string; head: string; merged: boolean }
+let change: { base: string; head: string }
 let restoreNetwork: () => void
 
 const git = (args: string[], input?: string) =>
@@ -39,7 +39,7 @@ beforeAll(() => {
     ["commit", "-q", "-F", "-"],
     `Add the cart\n\n${randomBytes(3 * 1024 * 1024).toString("base64")}`,
   )
-  change = { id: 1, base, head: git(["rev-parse", "HEAD"]), merged: true }
+  change = { base, head: git(["rev-parse", "HEAD"]) }
   restoreNetwork = usePlainGitNetwork({
     lookup: async () => [{ address: "104.192.142.24" }],
     gitConfig: [
@@ -53,68 +53,51 @@ afterAll(() => {
   if (remote) rmSync(remote, { recursive: true, force: true })
 })
 
-const read = (
-  limits?: Parameters<typeof readChangedFiles>[0]["limits"],
-  budget = { bytes: 1024 },
-) =>
-  readChangedFiles({
-    accessToken: "token-1",
-    repository: "acme/web",
-    budget,
-    changes: [change, { ...change, id: 2, merged: false }],
-    ...(limits ? { limits } : {}),
-  })
+/** The paths of the merged one, and of a declined one with the same commits. */
+async function read(
+  limits?: Parameters<typeof withBitbucketHistory>[0]["limits"],
+  head = change.head,
+) {
+  const { base } = change
+  const files: unknown[] = []
+  await withBitbucketHistory(
+    {
+      accessToken: "token-1",
+      repository: "acme/web",
+      ...(limits ? { limits } : {}),
+    },
+    async (pathsOf) => {
+      files.push(
+        await pathsOf({ id: 1, state: "MERGED", base, merge: head }),
+        await pathsOf({ id: 2, state: "DECLINED", base, source: head }),
+      )
+    },
+  )
+  return files
+}
+const all = { paths: ["src/cart.ts"], complete: true }
+const none = { paths: [], complete: false }
 
 it("gives the paths of a merged and of a declined pull request", async () => {
-  expect(await read()).toEqual(
-    new Map([
-      [1, { paths: ["src/cart.ts"], complete: true }],
-      [2, { paths: ["src/cart.ts"], complete: true }],
-    ]),
-  )
+  expect(await read()).toEqual([all, all])
 })
 
-it("gives no path, and does not fail, when the history is larger than a limit", async () => {
-  const none = new Map([
-    [1, { paths: [], complete: false }],
-    [2, { paths: [], complete: false }],
-  ])
-  expect(await read({ maxFileBytes: 512 * 1024 })).toEqual(none)
-  expect(await read({ timeoutMs: 1 })).toEqual(none)
+it("gives null for commits that the repository does not have", async () => {
+  expect(await read({}, "a".repeat(12))).toEqual([null, null])
 })
 
-it("keeps no more bytes of paths than the pull requests of the sync share", async () => {
-  // One path and its end mark have 12 bytes.
-  const budget = { bytes: 13 }
-  expect(await read({}, budget)).toEqual(
-    new Map([
-      [1, { paths: ["src/cart.ts"], complete: true }],
-      [2, { paths: [], complete: false }],
-    ]),
-  )
-  expect(budget.bytes).toBe(1)
-})
-
-it("gives a pull request no path when its compare takes too long", async () => {
-  expect(await read({ diffTimeoutMs: 1 })).toEqual(
-    new Map([
-      [1, { paths: [], complete: false }],
-      [2, { paths: [], complete: false }],
-    ]),
-  )
+it("gives no path, and does not fail, over a limit of the history or of one compare", async () => {
+  expect(await read({ maxFileBytes: 512 * 1024 })).toEqual([none, none])
+  expect(await read({ timeoutMs: 1 })).toEqual([none, none])
+  expect(await read({ diffTimeoutMs: 1 })).toEqual([none, none])
 })
 
 it("reads the commit, and not a branch that has the name of its short hash", async () => {
   const head = change.head.slice(0, 12)
   git(["branch", head, change.base])
-  const files = await readChangedFiles({
-    accessToken: "token-1",
-    repository: "acme/web",
-    budget: { bytes: 1024 },
-    changes: [{ ...change, head }],
-  })
+  const files = await read({}, head)
   git(["branch", "-D", head])
-  expect(files.get(1)?.paths).toEqual(["src/cart.ts"])
+  expect(files).toEqual([all, all])
 })
 
 it("fails when the fetch breaks for another reason, so that a later sync reads the paths", async () => {

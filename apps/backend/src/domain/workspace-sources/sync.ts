@@ -24,10 +24,7 @@ import {
 import { checkSourcePath } from "./source-file.js"
 import type { SourceProvider } from "./sources-file.js"
 import { stampSources } from "./stamp-sources.js"
-import {
-  COVERAGE_UNKNOWN,
-  workspaceRepositoryCoverage,
-} from "./workspace-approval.js"
+import { sourceApproval, WORKSPACE_NOT_COVERED } from "./workspace-approval.js"
 
 /**
  * One commit for one Workspace in one sync cycle. Files under
@@ -213,16 +210,15 @@ export async function syncConnectionSources(input: {
         (adapter.matchesEvent?.({ event: input.event, scope: source.scope }) ??
           true),
     )
-  const covered = adapter.needsCoveredWorkspace
-    ? await coveredRepositories(
-        input.orgId,
-        listed.map((row) => row.workspaceRepositoryUrl),
-      )
-    : undefined
-  const rows = listed
-    .filter((row) => !covered || covered.has(row.workspaceRepositoryUrl))
-    .map((row) => row.source)
-  if (!rows.length) return { fetchedScopes: 0, workspaces: [] }
+  const { rows, waiting } = adapter.needsCoveredWorkspace
+    ? await approvedRows(input.orgId, listed)
+    : { rows: listed.map((row) => row.source), waiting: false }
+  if (!rows.length)
+    return {
+      fetchedScopes: 0,
+      workspaces: [],
+      ...(waiting ? { continueLater: true } : {}),
+    }
 
   // Check every managed path before the provider fetch.
   const byWorkspace = new Map<
@@ -380,29 +376,37 @@ export async function syncConnectionSources(input: {
   return {
     fetchedScopes: scopes.length,
     workspaces: written,
-    ...(result.continueLater ? { continueLater: true } : {}),
+    ...(result.continueLater || waiting ? { continueLater: true } : {}),
   }
 }
 
-/** The Workspace repositories that the GitHub App of the org covers now. */
-async function coveredRepositories(
+/**
+ * The approved rows. `waiting`: an update of a Workspace or an outage of GitHub
+ * hides the answer for some, so one more full sync reads them later.
+ */
+async function approvedRows(
   orgId: string,
-  urls: readonly string[],
-): Promise<Set<string>> {
-  const covered = new Set<string>()
-  for (const url of new Set(urls)) {
-    const coverage = await workspaceRepositoryCoverage({ orgId, url })
-    if (coverage === "unknown") throw new Error(COVERAGE_UNKNOWN)
-    if (coverage === "covers") covered.add(url)
+  listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
+) {
+  const rows: (typeof listed)[number]["source"][] = []
+  let waiting = false
+  for (const { source, ...workspace } of listed) {
+    const { approved, retry } = await sourceApproval(orgId, {
+      ...workspace,
+      workspaceUrl: workspace.workspaceRepositoryUrl,
+      revision: source.revision,
+    })
+    if (approved) rows.push(source)
     else
       log.warn({
-        step: "workspace_sources.not_covered",
-        message:
-          "A sync left out a Workspace whose repository the GitHub App does not cover",
+        step: "workspace_sources.not_approved",
+        message: retry ?? WORKSPACE_NOT_COVERED,
         orgId,
+        workspaceId: source.workspaceId,
       })
+    waiting ||= retry !== undefined
   }
-  return covered
+  return { rows, waiting }
 }
 
 /**

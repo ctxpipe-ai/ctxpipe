@@ -24,11 +24,7 @@ import {
 } from "./projection-plan.js"
 import { sourceRepositoryUrls } from "./providers/git.js"
 import type { SourceProvider } from "./sources-file.js"
-import {
-  COVERAGE_UNKNOWN,
-  WORKSPACE_NOT_COVERED,
-  workspaceRepositoryCoverage,
-} from "./workspace-approval.js"
+import { sourceApproval, WORKSPACE_NOT_COVERED } from "./workspace-approval.js"
 
 /**
  * Project the sources of one Workspace revision into `workspace_sources`:
@@ -42,6 +38,12 @@ export async function projectWorkspaceSources(input: {
   orgId: string
   workspaceId: string
   revision: string
+  /**
+   * The repository that `text` and `files` came from. The Workspace can have
+   * another one by now. Without it, a source that needs a covered Workspace is
+   * not approved.
+   */
+  repositoryUrl?: string
   /** The text of `.ctxpipe/sources.yaml`, or null when it is absent. */
   text: string | null
   /** Every blob under `sources/` at the revision. */
@@ -67,9 +69,7 @@ export async function projectWorkspaceSources(input: {
     string,
     Awaited<ReturnType<typeof checkGithubSourceAccess>>["readable"]
   >()
-  let coverage:
-    | Awaited<ReturnType<typeof workspaceRepositoryCoverage>>
-    | undefined
+  let approval: Awaited<ReturnType<typeof sourceApproval>> | undefined
   const checkAccess: SourceAccessCheck = async (entry) => {
     if (!entry.connectionId) return null
     const source = {
@@ -85,12 +85,14 @@ export async function projectWorkspaceSources(input: {
     }
     const adapter = adapters[entry.provider]
     if (adapter?.needsCoveredWorkspace) {
-      coverage ??= await workspaceRepositoryCoverage({
-        orgId: input.orgId,
-        url: workspace?.url ?? "",
+      approval ??= await sourceApproval(input.orgId, {
+        workspaceUrl: workspace?.url ?? "",
+        activeUrl: input.repositoryUrl ?? null,
+        activeSha: input.revision,
+        revision: input.revision,
       })
-      if (coverage === "unknown") throw new Error(COVERAGE_UNKNOWN)
-      if (coverage === "foreign") return WORKSPACE_NOT_COVERED
+      if (approval.retry) throw new Error(approval.retry)
+      if (!approval.approved) return WORKSPACE_NOT_COVERED
     }
     return adapter?.checkAccess?.({ ...source, env: input.env }) ?? null
   }

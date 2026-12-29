@@ -15,53 +15,59 @@ import { withGitProcessSlot } from "../git/process-slot.js"
 import { GITHUB_PR_LIST_MAX } from "../github/pull-request-mirror/types.js"
 import { BITBUCKET_GIT_USERNAME } from "./client.js"
 
-/** A pull request: its target branch, and its merge or its declined source. */
-type Change = { id: number; base: string; head: string; merged: boolean }
-
 /** `complete` is false when a limit cut the paths. */
 export type ChangedFiles = { paths: string[]; complete: boolean }
 
-/** The bytes of all paths that one sync keeps. The pull requests share them. */
-export type PathBudget = { bytes: number }
-
 export const COMMIT = /^[0-9a-f]{7,40}$/
 
+/** A pull request: its target commit, and its merge or its declined source. */
+type Change = {
+  id: number
+  state: "MERGED" | "DECLINED"
+  base?: string | undefined
+  source?: string | undefined
+  merge?: string | undefined
+}
+
 /**
- * The changed paths of pull requests, by their id. They come from one
- * git fetch of the commits and the trees, with no file content. A diffstat of
- * the API would cost one request for each pull request, and git has its own
- * limit of 60,000 requests an hour (ADR-095).
+ * Give `use` a function that reads the changed paths of a pull request. They
+ * come from one git fetch of the commits and the trees, with no file content.
+ * A diffstat of the API would cost one request for each pull request, and git
+ * has its own limit of 60,000 requests an hour (ADR-095). The first read
+ * fetches, and the copy goes when `use` ends.
  *
- * A pull request whose commits are not in the repository has no entry, for
- * example a declined one from a fork. A history that is too large for the
- * limits gives no paths, so that the pull requests still sync. Another git
- * failure throws.
+ * The function gives null when the repository does not have the commits, for
+ * example of a declined pull request from a fork. Over a limit it gives no
+ * path, so that the pull request still syncs. Another git failure throws.
  */
-export async function readChangedFiles(input: {
-  accessToken: string
-  repository: string
-  changes: readonly Change[]
-  budget: PathBudget
-  /** The limits of git. Only a test gives them. */
-  limits?: { timeoutMs?: number; maxFileBytes?: number; diffTimeoutMs?: number }
-}): Promise<Map<number, ChangedFiles>> {
-  const { budget } = input
-  const files = new Map<number, ChangedFiles>()
-  const changes = input.changes.filter(
-    ({ base, head }) => COMMIT.test(base) && COMMIT.test(head),
-  )
-  if (!changes.length) return files
+export async function withBitbucketHistory(
+  input: {
+    accessToken: string
+    repository: string
+    /** The limits of git. Only a test gives them. */
+    limits?: {
+      timeoutMs?: number
+      maxFileBytes?: number
+      diffTimeoutMs?: number
+    }
+  },
+  use: (
+    pathsOf: (change: Change) => Promise<ChangedFiles | null>,
+  ) => Promise<void>,
+): Promise<void> {
   const {
     timeoutMs = 3 * 60_000,
     maxFileBytes = 1024 * 1024 * 1024,
     diffTimeoutMs = 30_000,
   } = input.limits ?? {}
-  const remote = await plainGitRemoteWith(
-    `${BITBUCKET_ORIGIN}/${input.repository}.git`,
-    { username: BITBUCKET_GIT_USERNAME, token: input.accessToken },
-  )
+  const none: ChangedFiles = { paths: [], complete: false }
   const dir = await mkdtemp(join(tmpdir(), "ctxpipe-bitbucket-history-"))
-  try {
+  /** The environment of git, or null when the history is too large. */
+  const fetchHistory = async () => {
+    const remote = await plainGitRemoteWith(
+      `${BITBUCKET_ORIGIN}/${input.repository}.git`,
+      { username: BITBUCKET_GIT_USERNAME, token: input.accessToken },
+    )
     await runGit(dir, ["init", "--quiet", "--bare"], { cleanEnv: remote.env })
     const fetched = await measuredGitFetch(
       "bitbucket.history.fetch",
@@ -101,21 +107,24 @@ export async function readChangedFiles(input: {
         }
       },
     )
-    if (!fetched) {
-      log.warn({
-        step: "bitbucket.history.too_large",
-        message:
-          "The history of a Bitbucket repository is too large: its pull requests sync without their changed files",
-      })
-      for (const { id } of changes)
-        files.set(id, { paths: [], complete: false })
-      return files
-    }
-    for (const { id, base, head, merged } of changes) {
-      if (budget.bytes <= 0) {
-        files.set(id, { paths: [], complete: false })
-        continue
-      }
+    if (fetched) return remote.env
+    log.warn({
+      step: "bitbucket.history.too_large",
+      message:
+        "The history of a Bitbucket repository is too large: its pull requests sync without their changed files",
+    })
+    return null
+  }
+  let history: ReturnType<typeof fetchHistory> | undefined
+  try {
+    await use(async ({ id, state, base, source, merge }) => {
+      const merged = state === "MERGED"
+      const head = merged ? merge : source
+      if (!base || !head || !COMMIT.test(base) || !COMMIT.test(head))
+        return null
+      history ??= fetchHistory()
+      const env = await history
+      if (!env) return none
       let out: Buffer
       try {
         // Trees only: the compare of the blob ids reads no blob. A declined
@@ -132,7 +141,7 @@ export async function readChangedFiles(input: {
               ...(merged ? [base, head] : [`${base}...${head}`]),
             ],
             {
-              cleanEnv: remote.env,
+              cleanEnv: env,
               maxOutputBytes: 64 * 1024 * 1024,
               timeoutMs: diffTimeoutMs,
             },
@@ -144,37 +153,26 @@ export async function readChangedFiles(input: {
           !(error instanceof GitOutputTooLargeError) &&
           !(error instanceof GitTimeoutError)
         )
-          continue
-        files.set(id, { paths: [], complete: false })
+          return null
         log.warn({
           step: "bitbucket.changed_files.too_large",
           message: "A Bitbucket pull request syncs without its changed files",
           pullRequest: id,
         })
-        continue
+        return none
       }
       // Copy only the paths that stay, so that the full output can go.
       let end = 0
       for (let count = 0; count < GITHUB_PR_LIST_MAX; count += 1) {
         const next = out.indexOf(0, end) + 1
-        if (next === 0 || next > budget.bytes) break
+        if (next === 0) break
         end = next
       }
-      budget.bytes -= end
-      const complete = end === out.length
-      if (!complete)
-        log.warn({
-          step: "bitbucket.changed_files.cut",
-          message:
-            "A Bitbucket pull request keeps only its first changed files",
-          pullRequest: id,
-        })
-      files.set(id, {
+      return {
         paths: out.toString("utf8", 0, end).split("\0").filter(Boolean),
-        complete,
-      })
-    }
-    return files
+        complete: end === out.length,
+      }
+    })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

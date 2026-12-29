@@ -45,6 +45,10 @@ export function bitbucketApi() {
     broken: new Set<number>(),
     /** Lists that always give a next page, by name or pull request id. */
     endless: new Set<string | number>(),
+    /** The requests with this in their URL fail. */
+    failure: undefined as
+      | { url: RegExp; how: 429 | 500 | 404 | "no answer" }
+      | undefined,
     /** Each API request, for example `list acme/web 1`. */
     requests: [] as string[],
     /** Each token that Bitbucket got, on the API or on git. */
@@ -93,6 +97,14 @@ export function bitbucketApi() {
   }
 
   const handlers = [
+    http.all(`${API}/*`, ({ request }) => {
+      const { failure } = fake
+      if (!failure?.url.test(decodeURIComponent(request.url))) return undefined
+      // `fetch` throws, as at a timeout.
+      return failure.how === "no answer"
+        ? HttpResponse.error()
+        : HttpResponse.json({}, { status: failure.how })
+    }),
     http.get(`${API}/:workspace`, ({ request, params }) =>
       answer(request, "", `workspace ${params.workspace}`, () => {
         const reach =

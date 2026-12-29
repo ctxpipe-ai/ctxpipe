@@ -304,6 +304,7 @@ describe("Bitbucket connector routes (Postgres + msw)", () => {
         displayName: "bb-resume",
         workspaceRepositoryUrl: workspaceUrl,
         activeProjectionUrl: workspaceUrl,
+        activeProjectionSha: "a".repeat(40),
         desiredDefaultBranch: "main",
         desiredSha: "a".repeat(40),
       })

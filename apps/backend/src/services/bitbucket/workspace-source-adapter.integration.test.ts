@@ -18,6 +18,7 @@ import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import { initDb, withOrgDbContext } from "../../db/client.js"
 import { connections } from "../../db/schema/connections.js"
+import { workspaces } from "../../db/schema/workspaces.js"
 import { projectWorkspaceSources } from "../../domain/workspace-sources/project.js"
 import { resumeConnectionSources } from "../../domain/workspace-sources/resume-sources.js"
 import { gitBlobSha } from "../../domain/workspace-sources/stamp-sources.js"
@@ -112,6 +113,7 @@ afterEach(() => {
   fake.nearLimit = false
   fake.broken.clear()
   fake.endless.clear()
+  fake.failure = undefined
   fake.requests.length = 0
 })
 
@@ -294,6 +296,69 @@ describe("the first import", () => {
     )
   })
 
+  it("stops at the limit before the changed files of a fork, and reads them in the next sync", async () => {
+    const base = commits[0] ?? ""
+    fake.diffstats.set(`cccccccccccc..${base}`, ["src/later.ts"])
+    fake.repositories.set("acme/web", [
+      {
+        id: 1,
+        state: "DECLINED",
+        updatedAt: daysAgo(1),
+        base,
+        source: "cccccccccccc",
+      },
+    ])
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-fork-stop", [
+      "acme/web",
+    ])
+    const trees = new Trees()
+    const tree = trees.tree(workspaceId)
+    fake.left = 1
+    expect(await trees.sync(connectionId)).toMatchObject({
+      continueLater: true,
+    })
+    // No file without its paths: the next sync writes the first one.
+    expect(tree.size).toBe(0)
+    expect(await status(connectionId, ["acme/web"])).toMatchObject({
+      detail: expect.stringContaining("are not read yet"),
+    })
+    fake.left = Number.POSITIVE_INFINITY
+    await trees.sync(connectionId)
+    expect(tree.get(`${WEB}1.md`)).toContain("files:\n  - src/later.ts\n")
+    expect(await status(connectionId, ["acme/web"])).toBeNull()
+  })
+
+  it("keeps at most 8 MiB of the comments of a pull request, and stops at 64 MiB for one sync", async () => {
+    const body = "x".repeat(1024 * 1024)
+    fake.repositories.set(
+      "acme/api",
+      Array.from({ length: 10 }, (_, index) => ({
+        id: index + 1,
+        updatedAt: daysAgo(10 + index),
+        comments: [
+          { body: "The oldest one" },
+          ...Array.from({ length: 8 }, () => ({ body })),
+        ],
+      })),
+    )
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-long", ["acme/api"])
+    const trees = new Trees()
+    const tree = trees.tree(workspaceId)
+    expect(await trees.sync(connectionId)).toMatchObject({
+      continueLater: true,
+    })
+    expect(tree.size).toBe(6)
+    expect(tree.get(`${API}1.md`)).toContain("Older comments are not mirrored")
+    expect(tree.get(`${API}1.md`)).not.toContain("The oldest one")
+    expect(await status(connectionId, ["acme/api"])).toMatchObject({
+      detail: expect.stringContaining("6 of 10"),
+    })
+    expect((await trees.sync(connectionId)).continueLater).toBeUndefined()
+    expect(tree.size).toBe(10)
+  })
+
   it("needs 205 requests for 200 pull requests, reads no older one, and then one request a day", async () => {
     fake.repositories.set("acme/api", pullRequests(230, { commented: true }))
     const connectionId = await addConnection()
@@ -412,7 +477,7 @@ describe("the request limit", () => {
         scope: { repositories: ["globex/one", "globex/two"] },
         env,
       }),
-    ).rejects.toThrow("hourly limit")
+    ).resolves.toContain("cannot read")
 
     // Two sources of the first connection, in two Workspaces, and a webhook.
     fake.repositories.set("acme/web", pullRequests(1))
@@ -825,6 +890,214 @@ describe("later syncs", () => {
   })
 })
 
+describe("each kind of request with each failure", () => {
+  const REPOSITORIES = ["acme/web", "acme/api"]
+  /** A merged one with comments in each repository, and one from a fork. */
+  const start = () => {
+    const base = commits[0] ?? ""
+    fake.diffstats.set(`dddddddddddd..${base}`, ["src/fork.ts"])
+    fake.repositories.set("acme/web", [
+      {
+        id: 1,
+        updatedAt: daysAgo(5),
+        base,
+        merge: commits[2],
+        comments: [{ body: "One" }],
+      },
+      {
+        id: 2,
+        state: "DECLINED",
+        updatedAt: daysAgo(6),
+        base,
+        source: "dddddddddddd",
+        comments: [{ body: "Two" }],
+      },
+    ])
+    fake.repositories.set("acme/api", [
+      { id: 3, updatedAt: daysAgo(7), comments: [{ body: "Three" }] },
+    ])
+  }
+  /** Each pull request gets a new comment, and one is new. */
+  const change = () => {
+    for (const items of fake.repositories.values())
+      for (const item of items) {
+        item.updatedAt = daysAgo(0)
+        item.comments?.push({ body: "Later" })
+      }
+    fake.repositories.get("acme/api")?.push({ id: 4, updatedAt: daysAgo(0) })
+  }
+  const event = {
+    changes: [
+      { repository: "acme/web", id: 1 },
+      { repository: "acme/web", id: 2 },
+      { repository: "acme/api", id: 3 },
+      { repository: "acme/api", id: 4 },
+    ],
+  }
+
+  /** One Workspace of its own, and each content that a path ever got. */
+  async function workspace() {
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(
+      connectionId,
+      `bb-table-${Math.random().toString(36).slice(2, 8)}`,
+      REPOSITORIES,
+    )
+    const trees = new Trees()
+    const written = new Map<string, Set<string>>()
+    return {
+      connectionId,
+      trees,
+      written,
+      files: () => Object.fromEntries(trees.tree(workspaceId)),
+      async sync(of?: BitbucketSourceEvent) {
+        await trees.sync(connectionId, of).catch(() => {})
+        for (const { files } of trees.writes)
+          for (const { path, content } of files)
+            written.set(path, (written.get(path) ?? new Set()).add(content))
+      },
+    }
+  }
+  type Workspace = Awaited<ReturnType<typeof workspace>>
+  type Sync = "import" | "changes" | "event"
+
+  /** Break one sync with `fault`, then let the next ones pass. */
+  async function check(
+    kind: Sync,
+    fault: (at: Workspace) => unknown,
+    options: { lasts?: boolean } = {},
+  ) {
+    start()
+    const broken = await workspace()
+    const good = await workspace()
+    if (kind !== "import") {
+      for (const at of [broken, good]) await at.sync()
+      for (const at of [broken, good]) at.written.clear()
+      change()
+    }
+    if (options.lasts) await fault(good)
+    await good.sync()
+    fake.failure = undefined
+    await fault(broken)
+    await broken.sync(kind === "event" ? event : undefined)
+    // Complete only when each file is there as the good read writes it.
+    if ((await status(broken.connectionId, REPOSITORIES)) === null)
+      expect(broken.files()).toEqual(good.files())
+    if (!options.lasts) {
+      fake.failure = undefined
+      fake.endless.clear()
+    }
+    fake.left = Number.POSITIVE_INFINITY
+    await setRequests(broken.connectionId, 0)
+    await broken.sync()
+    expect(broken.files()).toEqual(good.files())
+    expect(await status(broken.connectionId, REPOSITORIES)).toBeNull()
+    // No file had another content in between.
+    for (const contents of broken.written.values())
+      expect(contents.size).toBe(1)
+  }
+  const setRequests = (connectionId: string, count: number) =>
+    withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(connections)
+        .set({
+          config: sql`${connections.config} || ${JSON.stringify({
+            requests: count ? [{ at: new Date().toISOString(), count }] : [],
+          })}::jsonb`,
+        })
+        .where(eq(connections.id, connectionId)),
+    )
+
+  const kinds: Record<string, [RegExp, Sync[]]> = {
+    list: [/pullrequests\?.*sort=/, ["import", "changes"]],
+    "pull request": [/pullrequests\?.*q=id=/, ["event"]],
+    comments: [/\/comments\?/, ["import", "changes", "event"]],
+    diffstat: [/\/diffstat\//, ["import", "changes", "event"]],
+  }
+  it.each(
+    Object.entries(kinds).flatMap(([name, [url, syncs]]) =>
+      syncs.flatMap((kind) =>
+        ([429, 500, 404, "no answer"] as const).map(
+          (how) => [name, how, kind, url] as const,
+        ),
+      ),
+    ),
+  )("%s, %s, in the sync %s", async (name, how, kind, url) => {
+    // Bitbucket has no diffstat: this answer is final, and the file says so.
+    const lasts = name === "diffstat" && how === 404
+    await check(
+      kind,
+      () => {
+        fake.failure = { url, how }
+      },
+      { lasts },
+    )
+  })
+
+  it.each(["import", "changes", "event"] as const)(
+    "the end of the requests at each request of the sync %s",
+    async (kind) => {
+      // The limit of Bitbucket and the one of ctxpipe, in turn.
+      for (let left = 0; left < 9; left += 1)
+        await check(kind, ({ connectionId }) => {
+          if (left % 2) return setRequests(connectionId, 600 - left)
+          fake.left = left
+          return undefined
+        })
+    },
+    60_000,
+  )
+
+  it.each(["import", "changes", "event"] as const)(
+    "a list with no end in the sync %s",
+    async (kind) => {
+      for (const endless of ["acme/web", 1, 2])
+        await check(kind, () => {
+          fake.endless.add(endless)
+        })
+    },
+    60_000,
+  )
+
+  it.each(["crash", "drop"] as const)("a %s before the write", async (next) => {
+    for (const kind of ["import", "changes", "event"] as const)
+      await check(kind, ({ trees }) => {
+        trees.next = next
+      })
+  })
+
+  it("a failure of the second try too", async () => {
+    start()
+    const at = await workspace()
+    fake.failure = { url: /\/comments\?/, how: 500 }
+    await at.sync()
+    fake.failure = { url: /q=id=/, how: 500 }
+    await at.sync()
+    expect(await status(at.connectionId, REPOSITORIES)).not.toBeNull()
+    fake.failure = undefined
+    await at.sync()
+    expect(Object.keys(at.files())).toHaveLength(3)
+    expect(await status(at.connectionId, REPOSITORIES)).toBeNull()
+  })
+
+  it.each([429, 500, 404, "no answer", "budget"] as const)(
+    "the access check, %s: it tells that the repository is out of reach, and does not throw",
+    async (how) => {
+      const connectionId = await addConnection()
+      if (how === "budget") await setRequests(connectionId, 600)
+      else fake.failure = { url: /refs\/branches/, how }
+      expect(
+        await bitbucketSourceAdapter.checkAccess?.({
+          orgId: seed.orgId,
+          connectionId,
+          scope: { repositories: ["globex/one"] },
+          env,
+        }),
+      ).toContain("cannot read the pull requests of the Bitbucket repository")
+    },
+  )
+})
+
 describe("the access", () => {
   it("sends no request for a Workspace whose repository the GitHub App does not cover, and tells nothing", async () => {
     fake.repositories.set("acme/web", pullRequests(1))
@@ -841,6 +1114,7 @@ describe("the access", () => {
         orgId: seed.orgId,
         workspaceId,
         revision: "a".repeat(40),
+        repositoryUrl: `https://github.com/${name}.git`,
         text: null,
         files: [
           {
@@ -886,6 +1160,58 @@ describe("the access", () => {
     expect(await detail()).toEqual([
       ["out_of_access", expect.stringContaining("globex/gone")],
     ])
+  })
+
+  it("reads nothing for the rows of an earlier repository or revision of a Workspace", async () => {
+    fake.repositories.set("acme/web", pullRequests(1))
+    const connectionId = await addConnection()
+    const workspaceId = await addSource(connectionId, "bb-moved", ["acme/web"])
+    const trees = new Trees()
+    fake.received.length = 0
+    const setActive = (values: {
+      activeProjectionSha?: string
+      activeProjectionUrl?: string
+    }) =>
+      withOrgDbContext(seed.orgId, (db) =>
+        db.update(workspaces).set(values).where(eq(workspaces.id, workspaceId)),
+      )
+    const later = { fetchedScopes: 0, continueLater: true }
+    await setActive({ activeProjectionSha: "b".repeat(40) })
+    expect(await trees.sync(connectionId)).toMatchObject(later)
+    await setActive({
+      activeProjectionSha: "a".repeat(40),
+      activeProjectionUrl: "https://github.com/member/own.git",
+    })
+    expect(await trees.sync(connectionId)).toEqual({
+      fetchedScopes: 0,
+      workspaces: [],
+    })
+
+    // The files came from a repository of a member. The Workspace has a covered
+    // one by now, which does not approve them.
+    await projectWorkspaceSources({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "a".repeat(40),
+      repositoryUrl: "https://github.com/member/own.git",
+      text: null,
+      files: [
+        {
+          path: "sources/bitbucket/web.md",
+          text: `---\nprovider: bitbucket\nconnection: ${connectionId}\nrepositories:\n  - acme/web\n---\n`,
+        },
+      ],
+      env,
+    })
+    const [row] = await listWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+    })
+    expect(row).toMatchObject({
+      status: "out_of_access",
+      statusDetail: expect.stringContaining("GitHub App"),
+    })
+    expect(fake.received).toEqual([])
   })
 
   it("keeps the files and marks the connection revoked when Bitbucket refuses the token", async () => {

@@ -8,10 +8,7 @@ import { log } from "../../observability/logger.js"
 import { plainGitHostOf } from "../../services/git/plain-git-hosts.js"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import { gitSourceScopeCommit, gitSourceScopeUrl } from "./providers/git.js"
-import {
-  COVERAGE_UNKNOWN,
-  workspaceRepositoryCoverage,
-} from "./workspace-approval.js"
+import { sourceApproval } from "./workspace-approval.js"
 
 const okPlainGitSource = (orgId: string) =>
   and(
@@ -48,15 +45,7 @@ async function plainGitSourceScopes(
 /**
  * The scopes of the `ok` plain git sources of the org that name `gitUrl` and
  * that a person with write access to a repository of the org's GitHub App
- * merged (ADR-085). Each member can make a Workspace from a public repository
- * of their own, and can link a Workspace to another repository. Thus a source
- * counts only in these conditions:
- *
- * - It is of the active revision of the repository that the Workspace has now.
- *   The rows of an earlier repository stay until the next hydrate.
- * - GitHub confirms now that the connection on the row of that repository
- *   covers it. The stored binding can outlive the access, and the API takes
- *   the connection id on the Workspace from the member.
+ * merged ({@link sourceApproval}).
  *
  * Throws, so that the caller tries again, when only an update of the
  * Workspace in progress or an outage of GitHub hides an approval.
@@ -81,19 +70,10 @@ export async function approvedPlainGitScopes(input: {
   const approved: unknown[] = []
   let retry: string | undefined
   for (const row of rows) {
-    if (row.activeUrl !== row.workspaceUrl) continue
     if (!scopeNames(row.scope, input.gitUrl)) continue
-    const coverage = await workspaceRepositoryCoverage({
-      orgId: input.orgId,
-      url: row.workspaceUrl,
-    })
-    if (coverage === "foreign") continue
-    if (row.revision !== row.activeSha) {
-      retry = "The Workspace is updating its sources. Try again."
-      continue
-    }
-    if (coverage === "covers") approved.push(row.scope)
-    if (coverage === "unknown") retry = COVERAGE_UNKNOWN
+    const answer = await sourceApproval(input.orgId, row)
+    if (answer.approved) approved.push(row.scope)
+    retry = answer.retry ?? retry
   }
   if (!approved.length && retry) throw new Error(retry)
   return approved
