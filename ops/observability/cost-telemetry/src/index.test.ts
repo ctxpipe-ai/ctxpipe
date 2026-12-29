@@ -31,6 +31,7 @@ const ALL = [
   "blacksmith",
   "cloudflare",
   "aws",
+  "aws-credits",
   "linear",
   "fx",
 ]
@@ -141,6 +142,34 @@ describe("run", () => {
     expect(logs.join("\n")).not.toContain("secret-ish body")
   })
 
+  test("sends the AWS credits as billing.credit, not as a cost, and a failure of them keeps the AWS costs", async () => {
+    setSystemTime(AWS_SLOT)
+    expect(await run()).toBe(0)
+    // One point per day of August and of September up to the 26th. Only the last day has a credit.
+    const credits = metric("billing.credit")?.gauge.dataPoints ?? []
+    expect(credits).toHaveLength(31 + 26)
+    const paid = credits.filter((point) => point.asDouble !== 0)
+    expect(paid).toHaveLength(1)
+    expect(paid[0]?.asDouble).toBe(0.4)
+    expect(attr(paid[0]?.attributes, "billing.day")).toBe("2026-09-26")
+    // The time of the run, not the day.
+    expect(new Set(credits.map((point) => point.timeUnixNano))).toEqual(
+      new Set([`${BigInt(AWS_SLOT.getTime()) * 1_000_000n}`]),
+    )
+    const costs = points("billing.cost")
+    expect(costs).toContainEqual(["aws", "AWS Lambda", 1])
+    expect(points("billing.usage")).toHaveLength(costs.length)
+
+    exports = []
+    server.use(...providers({ creditsFail: true }))
+    expect(await run()).toBe(0)
+    expect(statuses().filter((status) => status.value === 0)).toMatchObject([
+      { provider: "aws-credits" },
+    ])
+    expect(metric("billing.credit")).toBeUndefined()
+    expect(points("billing.cost")).toEqual(costs)
+  })
+
   test("sends no aws status outside the 12:17 UTC slot and does not call Cost Explorer", async () => {
     setSystemTime(new Date("2026-09-26T13:17:00.000Z"))
     let calls = 0
@@ -152,7 +181,7 @@ describe("run", () => {
     )
     expect(await run()).toBe(0)
     expect(statuses().map((status) => status.provider)).toEqual(
-      ALL.filter((provider) => provider !== "aws"),
+      ALL.filter((provider) => !provider.startsWith("aws")),
     )
     expect(calls).toBe(0)
   })
@@ -249,7 +278,7 @@ describe("run with provider inputs from Secrets Manager", () => {
     )
     expect(await run()).toBe(0)
     expect(statuses()).toEqual(
-      ALL.filter((provider) => provider !== "aws").map((provider) =>
+      ALL.filter((provider) => !provider.startsWith("aws")).map((provider) =>
         provider === "linear"
           ? { provider, value: 0, error: "missing_env" }
           : { provider, value: 1, error: undefined },
@@ -323,6 +352,19 @@ function metric(name: string) {
   )
 }
 
+/** The provider, the sku and the value of each point of a metric. */
+function points(name: string) {
+  return (metric(name)?.gauge.dataPoints ?? []).map((point) => [
+    attr(point.attributes, "billing.provider"),
+    attr(point.attributes, "billing.sku"),
+    point.asDouble,
+  ])
+}
+
+function isCreditQuery(body: unknown): boolean {
+  return !(body as { GroupBy?: unknown }).GroupBy
+}
+
 function statuses() {
   return (metric("billing.provider_status")?.gauge.dataPoints ?? []).map(
     (point) => ({
@@ -342,7 +384,7 @@ function attr(
 }
 
 // Each provider API answers with an empty or small valid response.
-function providers() {
+function providers({ creditsFail = false } = {}) {
   return [
     http.get("https://openrouter.ai/api/v1/activity", () =>
       HttpResponse.json({ data: [] }),
@@ -383,23 +425,41 @@ function providers() {
         `<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIAASSUMED</AccessKeyId><SecretAccessKey>s</SecretAccessKey><SessionToken>t</SessionToken><Expiration>2026-09-26T13:17:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>`,
       ),
     ),
-    http.post(/https:\/\/ce\.us-east-1\.amazonaws\.com\/?$/, () =>
-      HttpResponse.json(
-        {
-          ResultsByTime: [
-            {
-              TimePeriod: { Start: "2026-09-26", End: "2026-09-27" },
-              Groups: [
-                {
-                  Keys: ["213102790567", "AWS Lambda"],
-                  Metrics: { NetUnblendedCost: { Amount: "1", Unit: "USD" } },
-                },
-              ],
-            },
-          ],
-        },
-        { headers: { "Content-Type": "application/x-amz-json-1.1" } },
-      ),
+    http.post(
+      /https:\/\/ce\.us-east-1\.amazonaws\.com\/?$/,
+      async ({ request }) => {
+        const credits = isCreditQuery(await request.json())
+        if (credits && creditsFail)
+          return HttpResponse.text("unavailable", { status: 503 })
+        return HttpResponse.json(
+          {
+            ResultsByTime: [
+              {
+                TimePeriod: { Start: "2026-09-26", End: "2026-09-27" },
+                ...(credits
+                  ? {
+                      Groups: [],
+                      Total: {
+                        NetUnblendedCost: { Amount: "-0.4", Unit: "USD" },
+                        UnblendedCost: { Amount: "-0.4", Unit: "USD" },
+                      },
+                    }
+                  : {
+                      Groups: [
+                        {
+                          Keys: ["213102790567", "AWS Lambda"],
+                          Metrics: {
+                            NetUnblendedCost: { Amount: "1", Unit: "USD" },
+                          },
+                        },
+                      ],
+                    }),
+              },
+            ],
+          },
+          { headers: { "Content-Type": "application/x-amz-json-1.1" } },
+        )
+      },
     ),
   ]
 }

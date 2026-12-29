@@ -2,11 +2,13 @@ import {
   CostExplorerClient,
   GetCostAndUsageCommand,
   type Expression,
+  type GroupDefinition,
+  type ResultByTime,
 } from "@aws-sdk/client-cost-explorer"
 import { fromTemporaryCredentials } from "@aws-sdk/credential-providers"
 
 import { fetchHandler, ProviderError } from "../http"
-import type { CostRow } from "../rows"
+import type { CostRow, CreditDay } from "../rows"
 
 /** The name of each account of the organization (billing.account). An account that is not here keeps its id as its name. */
 const ACCOUNT_NAMES: Record<string, string> = {
@@ -25,8 +27,8 @@ const ACCOUNT_NAMES: Record<string, string> = {
  * https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_GetCostAndUsage.html):
  * - TimePeriod start is inclusive, end is exclusive. The shared 3-day window becomes
  *   Start=first day, End=day after last day.
- * - The rows are the cost before credits: they do not include records of RECORD_TYPE Credit. A credit record
- *   cancels the usage that it pays, so with credits the daily total is about 0.
+ * - The rows are the cost before credits: they do not include records of RECORD_TYPE Credit. `credits` reads
+ *   those records.
  * - GroupBy takes at most two keys, so the run makes two queries with a RECORD_TYPE filter:
  *   1. RECORD_TYPE = Usage, grouped by LINKED_ACCOUNT and SERVICE: sku is the service, scope is
  *      `{account}/{service}`.
@@ -59,18 +61,7 @@ export async function rows(days: string[]): Promise<CostRow[]> {
     end: exclusiveEnd(last),
     days: new Set(days),
   }
-  const client = new CostExplorerClient({
-    region: "us-east-1",
-    // A constant, not an env var: the factory policy pack forbids another account's ARN in the task definition.
-    credentials: fromTemporaryCredentials({
-      params: {
-        RoleArn: "arn:aws:iam::007664619564:role/ctxpipe-cost-explorer-read",
-        RoleSessionName: "ctxpipe-cost-telemetry",
-      },
-    }),
-    requestHandler: fetchHandler(),
-    maxAttempts: 1,
-  })
+  const client = costExplorer()
   try {
     const usage = await queryRows(client, window, "SERVICE", {
       Dimensions: { Key: "RECORD_TYPE", Values: ["Usage"] },
@@ -84,9 +75,76 @@ export async function rows(days: string[]): Promise<CostRow[]> {
   }
 }
 
+/**
+ * What credits paid on each day: the records of RECORD_TYPE Credit of all accounts, which `rows` leaves out. The days
+ * are the month of the last day and the month before it, not the shared window: until AWS closes a month, it can
+ * still change what credits paid on each of its days. Each day has an entry, and a day without credits is 0: a
+ * credit that AWS takes back must replace the value that an earlier run sent.
+ *
+ * Cost Explorer reports a credit as a negative cost. Here `usd` has the opposite sign, so the cost of a day less its
+ * credits is what remains to pay.
+ */
+export async function credits(days: string[]): Promise<CreditDay[]> {
+  const last = days[days.length - 1]
+  if (!last) return []
+  const start = monthBefore(last)
+  const end = exclusiveEnd(last)
+  const client = costExplorer()
+  try {
+    const results = await dailyResults(
+      client,
+      { start, end },
+      { Dimensions: { Key: "RECORD_TYPE", Values: ["Credit"] } },
+    )
+    const byDay = new Map(
+      daysBetween(start, end).map((day) => [day, 0] as [string, number]),
+    )
+    for (const { day, result } of results) {
+      const cost = netCost(result.Total)
+      if (!byDay.has(day) || cost === undefined)
+        throw new ProviderError(
+          "parse",
+          "Cost Explorer credit result had a wrong day or no total",
+        )
+      byDay.set(day, 0 - cost)
+    }
+    return [...byDay].map(([day, usd]) => ({ day, usd }))
+  } finally {
+    client.destroy()
+  }
+}
+
+/** Each day from `start` until the day before `end`. */
+function daysBetween(start: string, end: string): string[] {
+  const days: string[] = []
+  for (let day = start; day < end; day = exclusiveEnd(day)) days.push(day)
+  return days
+}
+
+/** The first day of the month before the month of `day`. */
+function monthBefore(day: string): string {
+  const [year = 0, month = 0] = day.split("-").map(Number)
+  return new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 10)
+}
+
+function costExplorer(): CostExplorerClient {
+  return new CostExplorerClient({
+    region: "us-east-1",
+    // A constant, not an env var: the factory policy pack forbids another account's ARN in the task definition.
+    credentials: fromTemporaryCredentials({
+      params: {
+        RoleArn: "arn:aws:iam::007664619564:role/ctxpipe-cost-explorer-read",
+        RoleSessionName: "ctxpipe-cost-telemetry",
+      },
+    }),
+    requestHandler: fetchHandler(),
+    maxAttempts: 1,
+  })
+}
+
 type Window = { start: string; end: string; days: Set<string> }
 
-/** Every page of one daily query, grouped by LINKED_ACCOUNT and `key`: one row per group and day of the window. */
+/** One daily query, grouped by LINKED_ACCOUNT and `key`: one row per group and day of the window. */
 async function queryRows(
   client: CostExplorerClient,
   window: Window,
@@ -94,18 +152,64 @@ async function queryRows(
   filter: Expression,
 ): Promise<CostRow[]> {
   const mapped: CostRow[] = []
+  const results = await dailyResults(client, window, filter, [
+    { Type: "DIMENSION", Key: "LINKED_ACCOUNT" },
+    { Type: "DIMENSION", Key: key },
+  ])
+  for (const { day, result } of results) {
+    if (!window.days.has(day)) continue
+    for (const group of result.Groups ?? []) {
+      const account = group.Keys?.[0]
+      const sku = group.Keys?.[1]
+      if (!account || !sku)
+        throw new ProviderError(
+          "parse",
+          `Cost Explorer group was missing LINKED_ACCOUNT or ${key}`,
+        )
+      const costUsd = netCost(group.Metrics)
+      if (costUsd === undefined) {
+        throw new ProviderError(
+          "parse",
+          `Cost Explorer group ${account}/${sku} on ${day} was missing NetUnblendedCost and UnblendedCost`,
+        )
+      }
+      mapped.push({
+        day,
+        provider: "aws",
+        sku,
+        scope: `${account}/${sku}`,
+        usage: 0,
+        unit: "",
+        costUsd,
+        source: "reported",
+        account: ACCOUNT_NAMES[account] ?? account,
+      })
+    }
+  }
+  return mapped
+}
+
+/** Far more pages than a query of two months needs. Each page costs $0.01. */
+const MAX_PAGES = 50
+
+/** The days of every page of one daily query. A page token that repeats, or too many pages, is an error. */
+async function dailyResults(
+  client: CostExplorerClient,
+  period: { start: string; end: string },
+  filter: Expression,
+  groupBy?: GroupDefinition[],
+): Promise<{ day: string; result: ResultByTime }[]> {
+  const results: { day: string; result: ResultByTime }[] = []
+  const seen = new Set<string>()
   let nextPageToken: string | undefined
   do {
     const response = await client.send(
       new GetCostAndUsageCommand({
-        TimePeriod: { Start: window.start, End: window.end },
+        TimePeriod: { Start: period.start, End: period.end },
         Granularity: "DAILY",
         Filter: filter,
         Metrics: ["NetUnblendedCost", "UnblendedCost"],
-        GroupBy: [
-          { Type: "DIMENSION", Key: "LINKED_ACCOUNT" },
-          { Type: "DIMENSION", Key: key },
-        ],
+        GroupBy: groupBy,
         NextPageToken: nextPageToken,
       }),
     )
@@ -121,40 +225,19 @@ async function queryRows(
           "parse",
           "Cost Explorer result was missing TimePeriod.Start",
         )
-      if (!window.days.has(day)) continue
-      for (const group of result.Groups ?? []) {
-        const account = group.Keys?.[0]
-        const sku = group.Keys?.[1]
-        if (!account || !sku)
-          throw new ProviderError(
-            "parse",
-            `Cost Explorer group was missing LINKED_ACCOUNT or ${key}`,
-          )
-        const costUsd =
-          metricAmount(group.Metrics, "NetUnblendedCost") ??
-          metricAmount(group.Metrics, "UnblendedCost")
-        if (costUsd === undefined) {
-          throw new ProviderError(
-            "parse",
-            `Cost Explorer group ${account}/${sku} on ${day} was missing NetUnblendedCost and UnblendedCost`,
-          )
-        }
-        mapped.push({
-          day,
-          provider: "aws",
-          sku,
-          scope: `${account}/${sku}`,
-          usage: 0,
-          unit: "",
-          costUsd,
-          source: "reported",
-          account: ACCOUNT_NAMES[account] ?? account,
-        })
-      }
+      results.push({ day, result })
     }
     nextPageToken = response.NextPageToken
+    if (nextPageToken) {
+      if (seen.has(nextPageToken) || seen.size + 1 >= MAX_PAGES)
+        throw new ProviderError(
+          "parse",
+          "Cost Explorer repeated a page token or returned too many pages",
+        )
+      seen.add(nextPageToken)
+    }
   } while (nextPageToken)
-  return mapped
+  return results
 }
 
 function exclusiveEnd(lastDay: string): string {
@@ -163,10 +246,16 @@ function exclusiveEnd(lastDay: string): string {
   return new Date(startMs + 86_400_000).toISOString().slice(0, 10)
 }
 
-function metricAmount(
-  metrics: Record<string, { Amount?: string } | undefined> | undefined,
-  name: string,
-): number | undefined {
+type Metrics = Record<string, { Amount?: string } | undefined> | undefined
+
+function netCost(metrics: Metrics): number | undefined {
+  return (
+    metricAmount(metrics, "NetUnblendedCost") ??
+    metricAmount(metrics, "UnblendedCost")
+  )
+}
+
+function metricAmount(metrics: Metrics, name: string): number | undefined {
   const amount = metrics?.[name]?.Amount
   if (typeof amount !== "string" || amount.trim() === "") return undefined
   const value = Number(amount)
