@@ -7,6 +7,7 @@ import {
   sameWorkspaceRevision,
   workspaceRevisionSchema,
 } from "../../domain/workspaces/revision.js"
+import { workspaceRootPath } from "../../domain/workspaces/root-path.js"
 import {
   readWorkspaceFormat,
   WORKSPACE_FORMAT_PATH,
@@ -108,12 +109,15 @@ export const workspaceFileEdit = defineWorkflow(
         // before that check can still resume here (CTX-722). The one host
         // write is the upgrade setting in the format file (Always update):
         // the transform below keeps the format of the tree.
-        const refusal = hostOnlyRefusal([
-          ...input.files
-            .map((file) => file.path)
-            .filter((path) => path !== WORKSPACE_FORMAT_PATH),
-          ...input.deletePaths,
-        ])
+        const refusal = hostOnlyRefusal(
+          [
+            ...input.files
+              .map((file) => file.path)
+              .filter((path) => path !== WORKSPACE_FORMAT_PATH),
+            ...input.deletePaths,
+          ],
+          workspaceRootPath(input.revision),
+        )
         if (refusal) {
           // A refusal is permanent: fail the job row now so it cannot hold up
           // the write queue, and never retry it.

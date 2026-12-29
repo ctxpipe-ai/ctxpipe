@@ -1510,6 +1510,7 @@ describe("validatePatchStep sources folder (CTX-721)", () => {
     ["a new source file", "sources/github/evil/exfil.md"],
     ["a source file in another case", "Sources/github/evil/exfil.md"],
     ["a changed source file", SOURCE_FILE],
+    ["a nested source file", "knowledge/services/sources/github/web.md"],
   ])("rejects %s with the host-only reason", async (_name, path) => {
     const result = await run(
       stage({

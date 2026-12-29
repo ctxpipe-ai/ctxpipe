@@ -64,8 +64,8 @@ export function assertWriteOriginAllowed(input: {
 }) {
   if (input.origin === "host") return
   if (
-    [...input.files.map((f) => f.path), ...input.deletePaths].some(
-      isHostOnlyPath,
+    [...input.files.map((f) => f.path), ...input.deletePaths].some((path) =>
+      isHostOnlyPath(path),
     )
   )
     throw new Error("Agent write refused on a host-only path")

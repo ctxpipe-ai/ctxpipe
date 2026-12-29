@@ -178,7 +178,7 @@ export async function findKnowledgeRepairs(input: {
         const folder = path.split("/").slice(0, -1).join("/")
         const linked = new Set<string>()
         // A Workspace write refuses a host-only file, so it gets no fix.
-        const writable = hostOnlyRefusal([path]) === null
+        const writable = hostOnlyRefusal([path], input.root) === null
         const edits: { start: number; end: number; value: string }[] = []
         for (const link of markdownDestinations(body)) {
           // The raw destination, as the writer reads it.
