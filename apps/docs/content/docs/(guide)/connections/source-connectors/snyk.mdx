@@ -47,8 +47,8 @@ a risk can stay in the file for up to a day after its end. **Sync now** removes
 it at once.
 
 Some ignored issues have no decision that ctxpipe can read, for example an
-ignore from a policy of the Snyk group or from a `.snyk` file. The file gives
-only the number of these issues, and says not to read them as accepted.
+ignore from a policy of the Snyk group, from a `.snyk` file, or for the
+dependency path of another package version. The file gives only the number of these issues, and says not to read them as accepted.
 
 ## Connect Snyk
 
@@ -67,8 +67,9 @@ deployment, [check the operator requirements](/docs/self-hosting/snyk) first.
     To give access to less, use a custom role with **View Organization**,
     **View Project**, **View Project History**, and **View Ignores**.
 
-    A personal access token also works, but it ends after at most 90 days, and
-    it can do all that the person can do.
+    The token of a service account can end too, after at most one year. Then
+    paste a new one. A personal access token also works, but it ends after at
+    most 90 days, and it can do all that the person can do.
   </Step>
 
   <Step>
@@ -112,16 +113,16 @@ at most 100 projects.
 ## Files in the repository
 
 ```text
-snyk/projects/<project-id>/project.md
-snyk/projects/<project-id>/accepted-risks-2.md
+snyk/projects/<organization-id>/<project-id>/project.md
+snyk/projects/<organization-id>/<project-id>/accepted-risks-2.md
 ```
 
 The second file, and the ones after it, exist only when a project has more than
 100 accepted risks. Do not edit these files. ctxpipe writes them again on each
 sync. A new project name in Snyk does not change the path.
 
-There is no webhook. ctxpipe syncs once a day, and when an owner or admin
-selects **Sync now** in the menu of the connector card.
+Snyk has no webhook. See
+[how content stays current](/docs/connections#how-content-stays-current).
 
 ## Check the setup
 
@@ -141,8 +142,9 @@ selects **Sync now** in the menu of the connector card.
 
 </summary>
 
-The token is wrong, or it belongs to another region. The address that you use to
-open Snyk shows the region, for example `app.eu.snyk.io`.
+The token is wrong or ended, it belongs to another region, or its organization
+has no Enterprise plan. The address that you use to open Snyk shows the region,
+for example `app.eu.snyk.io`.
 
 </details>
 
@@ -185,7 +187,9 @@ the files of the project that it names, and continues to sync the other
 projects. The usual causes are:
 
 - a project that someone deleted in Snyk. Remove it from the source;
-- a permission that the token lost. Give the role the permission again.
+- a permission that the token lost. Give the role the permission again;
+- a read that failed, or a rate limit of Snyk. The next sync tries again. To
+  try at once, select **Sync now**.
 
 </details>
 

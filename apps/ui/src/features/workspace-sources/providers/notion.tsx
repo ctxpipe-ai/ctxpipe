@@ -11,11 +11,7 @@ import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   notionConnectorKeys,
@@ -27,6 +23,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopePickerBox } from "./ScopePickerBox"
 
 /** One selected root, as the picker holds it. */
 type NotionRootItem = {
@@ -134,21 +131,8 @@ export function NotionScopeEditor(props: SourceScopeEditorProps) {
         value={search}
         onChange={setSearch}
       />
-      <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
-        {loading ? (
-          <div className="flex flex-col gap-2" aria-busy>
-            <span className="sr-only">Searching Notion</span>
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex h-5 items-center gap-2">
-                <Skeleton className="size-4.5 shrink-0" />
-                <SkeletonText
-                  className="min-w-0 flex-1 text-sm"
-                  boneClassName="h-3.5 w-48"
-                />
-              </div>
-            ))}
-          </div>
-        ) : resultsQuery.isError ? (
+      <ScopePickerBox loading={loading} loadingLabel="Searching Notion">
+        {resultsQuery.isError ? (
           <InlineAlert variant="error">
             Could not search Notion. Try again.
           </InlineAlert>
@@ -175,7 +159,7 @@ export function NotionScopeEditor(props: SourceScopeEditorProps) {
             ))}
           </CheckboxGroup>
         )}
-      </div>
+      </ScopePickerBox>
       {/* A failed search shows its error alone: the user cannot select now. */}
       {items.length === 0 && !resultsQuery.isError ? (
         <p className="type-body text-muted-foreground">

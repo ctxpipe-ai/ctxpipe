@@ -450,7 +450,11 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
 describe("a Snyk project file (ADR-096)", () => {
   const [file] = snykProjectFiles({
     region: "SNYK-US-01",
-    organization: { name: "Acme", slug: "acme" },
+    organization: {
+      id: "0a000000-0000-4000-8000-00000000000a",
+      name: "Acme",
+      slug: "acme",
+    },
     project: {
       id: "0b000000-0000-4000-8000-000000000001",
       name: "acme/shop:services/api/package.json",
@@ -487,7 +491,7 @@ describe("a Snyk project file (ADR-096)", () => {
             createdAt: null,
             expires: null,
             untilFixable: false,
-            allPaths: true,
+            onlyPackage: null,
           },
         ],
       },

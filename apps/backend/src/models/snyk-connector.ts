@@ -146,6 +146,21 @@ export async function markSnykConnectionRevoked(
   )
 }
 
+/** Save why the last sync did not read some projects. Other keys stay. */
+export async function saveSnykSyncProblems(
+  connection: Pick<SnykConnection, "orgId" | "connectionId">,
+  problems: Record<string, string>,
+): Promise<void> {
+  await withOrgDbContext(connection.orgId, (db) =>
+    db
+      .update(connections)
+      .set({
+        config: sql`jsonb_set(${connections.config}, '{syncProblems}', ${JSON.stringify(problems)}::jsonb)`,
+      })
+      .where(snykRowWhere(connection.orgId, connection.connectionId)),
+  )
+}
+
 export async function deleteSnykConnection(
   orgId: string,
   connectionId: string,

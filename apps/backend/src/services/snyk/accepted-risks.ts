@@ -26,8 +26,11 @@ export type SnykIgnore = {
   expires: string | null
   /** The ignore ends when Snyk has a fix. */
   untilFixable: boolean
-  /** False when the ignore is for some dependency paths only. */
-  allPaths: boolean
+  /**
+   * The package at the end of the dependency path of the ignore, as
+   * `name@version` or `name`. Null when the ignore is for each path.
+   */
+  onlyPackage: string | null
 }
 
 export type SnykAcceptedRisk = {
@@ -44,25 +47,30 @@ export type SnykAcceptedRisk = {
 function ignoreIdsOf(issue: SnykIgnoredIssue): string[] {
   const parts = issue.key.split(":")
   return [
-    ...parts.map((_, index) => parts.slice(0, index + 1).join(":")),
-    ...issue.problems,
+    ...new Set([
+      ...issue.problems,
+      ...parts.map((_, index) => parts.slice(0, index + 1).join(":")),
+    ]),
   ]
 }
 
-const ignoresOf = (
-  issue: SnykIgnoredIssue,
-  ignores: ReadonlyMap<string, SnykIgnore[]>,
-) => [...new Set(ignoreIdsOf(issue))].flatMap((id) => ignores.get(id) ?? [])
-
 /**
- * Whether the ignore policies of the organization can hold the decision for
- * an issue. Only Snyk Code has them, and only when the project has no ignore
- * of its own.
+ * Whether the ignore is for the package of this issue. One Snyk id can be in
+ * more than one version of a package, and each has its own issue. An ignore
+ * whose path does not end with a package of the issue gives no decision here.
  */
-export const needsPolicies = (
-  issue: SnykIgnoredIssue,
-  ignores: ReadonlyMap<string, SnykIgnore[]>,
-) => issue.type === "code" && ignoresOf(issue, ignores).length === 0
+function coversPackage(
+  { onlyPackage }: SnykIgnore,
+  { packages }: SnykIgnoredIssue,
+) {
+  if (onlyPackage === null) return true
+  const at = onlyPackage.lastIndexOf("@")
+  return at > 0
+    ? packages.includes(
+        `${onlyPackage.slice(0, at)} ${onlyPackage.slice(at + 1)}`,
+      )
+    : packages.some((name) => name.split(" ")[0] === onlyPackage)
+}
 
 /**
  * True until the end of the ignore. An end that is not a time counts as
@@ -70,6 +78,33 @@ export const needsPolicies = (
  */
 const isActive = ({ expires }: SnykIgnore, now: Date) =>
   expires === null || Date.parse(expires) > now.getTime()
+
+/** The active ignores that the project has for an issue, and the id they use. */
+function projectIgnoresOf(
+  issue: SnykIgnoredIssue,
+  ignores: ReadonlyMap<string, SnykIgnore[]>,
+  now: Date,
+) {
+  const found = ignoreIdsOf(issue).flatMap((id) =>
+    (ignores.get(id) ?? [])
+      .filter((ignore) => isActive(ignore, now) && coversPackage(ignore, issue))
+      .map((ignore) => ({ id, ignore })),
+  )
+  return { id: found[0]?.id, ignores: found.map(({ ignore }) => ignore) }
+}
+
+/**
+ * Whether the ignore policies of the organization can hold the decision for
+ * an issue. Only Snyk Code has them, and only when the project has no active
+ * ignore of its own.
+ */
+export const needsPolicies = (
+  issue: SnykIgnoredIssue,
+  ignores: ReadonlyMap<string, SnykIgnore[]>,
+  now: Date,
+) =>
+  issue.type === "code" &&
+  projectIgnoresOf(issue, ignores, now).ignores.length === 0
 
 /**
  * Join each ignored issue with the decision of a person.
@@ -83,31 +118,29 @@ const isActive = ({ expires }: SnykIgnore, now: Date) =>
 export function acceptedRisks(input: {
   issues: readonly SnykIgnoredIssue[]
   ignores: ReadonlyMap<string, SnykIgnore[]>
-  policies: ReadonlyArray<{
-    conditions: Array<{ field: string; value: string }>
-    ignore: SnykIgnore
-  }>
+  /** The ignores of Snyk Code findings, by the `assetKey` of the finding. */
+  policies: ReadonlyMap<string, SnykIgnore[]>
   now: Date
 }): { accepted: SnykAcceptedRisk[]; unexplained: number } {
   const accepted: SnykAcceptedRisk[] = []
   for (const issue of input.issues) {
-    const ids = new Set(ignoreIdsOf(issue))
-    const ignores = [
-      ...ignoresOf(issue, input.ignores),
-      ...input.policies
-        .filter(
-          ({ conditions }) =>
-            conditions.length > 0 &&
-            conditions.every(
-              ({ field, value }) =>
-                (field === "snyk/asset/finding/v1" &&
-                  value === issue.assetKey) ||
-                (field === "snyk-id" && ids.has(value)),
-            ),
+    const project = projectIgnoresOf(issue, input.ignores, input.now)
+    const ignores = needsPolicies(issue, input.ignores, input.now)
+      ? (input.policies.get(issue.assetKey ?? "") ?? []).filter((ignore) =>
+          isActive(ignore, input.now),
         )
-        .map(({ ignore }) => ignore),
-    ].filter((ignore) => isActive(ignore, input.now))
-    if (ignores.length) accepted.push({ issue, ignores })
+      : project.ignores
+    if (!ignores.length) continue
+    // Snyk gives no problem for some issues. Then the id of the ignore is
+    // the id that a reader can look up.
+    const named = issue.problems.some((id) => !id.startsWith("CVE-"))
+    accepted.push({
+      issue:
+        named || !project.id
+          ? issue
+          : { ...issue, problems: [project.id, ...issue.problems] },
+      ignores,
+    })
   }
   return { accepted, unexplained: input.issues.length - accepted.length }
 }

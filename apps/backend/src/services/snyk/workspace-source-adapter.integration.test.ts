@@ -37,7 +37,7 @@ const API = "https://api.snyk.io"
 const ORG = "0a000000-0000-4000-8000-00000000000a"
 const WEB = "0b000000-0000-4000-8000-000000000001"
 const API_PROJECT = "0b000000-0000-4000-8000-000000000002"
-const root = (id: string) => `snyk/projects/${id}/`
+const root = (id: string) => `snyk/projects/${ORG}/${id}/`
 
 type Issue = {
   key: string
@@ -58,6 +58,8 @@ const snyk = {
   /** A status for each request of a read. */
   status: new Map<string, number>(),
   tokenRefused: false,
+  /** An organization with no project. */
+  otherOrganization: "",
   reads: [] as string[],
 }
 
@@ -91,7 +93,9 @@ useMswServer(
         },
       }),
   ),
-  http.get(`${API}/rest/orgs/${ORG}/projects`, ({ request }) => {
+  http.get(`${API}/rest/orgs/:id/projects`, ({ request, params }) => {
+    if (params.id === snyk.otherOrganization)
+      return HttpResponse.json({ data: [] })
     const ids = new URL(request.url).searchParams.get("ids")?.split(",") ?? []
     return (
       refused("projects") ??
@@ -230,6 +234,7 @@ const blobSha = (content: string) =>
 async function sync(
   connectionId: string,
   before?: WorkspaceSliceWrite,
+  options: { manual?: boolean } = {},
 ): Promise<Map<string, WorkspaceSliceWrite>> {
   const writes: WorkspaceSliceWrite[] = []
   await withLogger(createLogger({ test: "snyk-sources" }), () =>
@@ -238,6 +243,7 @@ async function sync(
       connectionId,
       env,
       adapter: snykSourceAdapter,
+      ...options,
       readExisting: before
         ? async () =>
             before.files.map(({ path, content }) => ({
@@ -444,6 +450,7 @@ describe("Snyk source adapter (Postgres + msw)", () => {
     snyk.policies = [
       {
         attributes: {
+          action_type: "ignore",
           action: {
             data: { ignore_type: "not-vulnerable", reason: "Test code." },
           },
@@ -485,7 +492,7 @@ describe("Snyk source adapter (Postgres + msw)", () => {
     ["the ignores", `ignores:${WEB}`],
     ["the policies", "policies"],
   ])(
-    "changes no file of the project after a failed read of %s",
+    "changes no file of the project after a failed read of %s, and says so",
     async (_name, read) => {
       const connection = await connect()
       const workspace = await addSource(
@@ -507,6 +514,15 @@ describe("Snyk source adapter (Postgres + msw)", () => {
         const write = (await sync(connection, first)).get(workspace)
         expect(write?.files ?? []).toEqual([])
         expect(write?.deletePaths ?? []).toEqual([])
+        expect((await statusOf(connection, scopeOf(WEB)))?.detail).toMatch(
+          status === 500
+            ? /^web: The Snyk read of the .* failed \(500\)\. ctxpipe keeps/
+            : /^web: Snyk/,
+        )
+        snyk.status.clear()
+        // "Sync now" tells the same as the daily sync.
+        await sync(connection, first, { manual: true })
+        expect(await statusOf(connection, scopeOf(WEB))).toBeNull()
       }
     },
   )
@@ -584,6 +600,10 @@ describe("Snyk source adapter (Postgres + msw)", () => {
     expect(write?.files ?? []).toEqual([])
     expect(write?.deletePaths ?? []).toEqual([])
     expect((await storedConfig(connection)).status).toBe("installed")
+    // The project that the sync did not reach also has the reason.
+    expect((await statusOf(connection, scopeOf(API_PROJECT)))?.detail).toMatch(
+      /^api: Snyk limits the requests/,
+    )
   })
 
   it("marks the connection revoked when Snyk refuses its token, and keeps every file", async () => {
@@ -608,6 +628,25 @@ describe("Snyk source adapter (Postgres + msw)", () => {
     snyk.reads.length = 0
     await sync(connection)
     expect(snyk.reads).toEqual([])
+  })
+
+  it("gives no files to a source that names the project under another organization", async () => {
+    const other = "0a000000-0000-4000-8000-00000000000b"
+    snyk.otherOrganization = other
+    const connection = await connect()
+    const right = await addSource(connection, "snyk-right", scopeOf(WEB))
+    const wrongScope: SnykSourceScope = {
+      projects: [{ id: WEB, organization: other, name: "web" }],
+    }
+    const wrong = await addSource(connection, "snyk-wrong", wrongScope)
+
+    const writes = await sync(connection)
+
+    expect(contentOf(writes.get(right))).toContain("Accepted XSS")
+    expect(writes.get(wrong)?.files ?? []).toEqual([])
+    expect((await statusOf(connection, wrongScope))?.detail).toMatch(
+      /does not have this project/,
+    )
   })
 
   it("removes the folder of a project that no source selects any more", async () => {

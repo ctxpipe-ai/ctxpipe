@@ -10,11 +10,7 @@ import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
 import { Select, SelectItem } from "@/components/ui/Select"
-import {
-  Skeleton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { SnykMark } from "@/features/connectors/components/SnykMark"
 import {
@@ -29,6 +25,7 @@ import type {
   SourceScopeEditorProps,
 } from "../source-provider-ui"
 import { ScopeLimitAlert } from "./ScopeLimitAlert"
+import { ScopePickerBox } from "./ScopePickerBox"
 
 type SelectedProject = SnykSourceScope["projects"][number]
 
@@ -49,7 +46,9 @@ export function SnykScopeEditor(props: SourceScopeEditorProps) {
     retry: retryQuery,
   })
   const organizations = organizationsQuery.data?.items ?? []
-  const organization = picked ?? organizations[0]?.id
+  // The token can lose an organization that a saved project names.
+  const organization =
+    organizations.find(({ id }) => id === picked)?.id ?? organizations[0]?.id
   const projectsQuery = useQuery({
     queryKey: snykConnectorKeys.projects(
       orgSlug,
@@ -106,55 +105,50 @@ export function SnykScopeEditor(props: SourceScopeEditorProps) {
         </Select>
       ) : null}
       <SearchField
-        aria-label={`Filter Snyk projects for ${label ?? "this source"}`}
-        placeholder="Filter projects"
+        label="Filter projects"
+        placeholder="For example package.json"
         value={filter}
         onChange={setFilter}
       />
-      <div className="max-h-[min(280px,calc(var(--visual-viewport-height)*0.4))] min-h-0 overflow-auto rounded-md border border-border p-3">
-        {loading ? (
-          <div className="flex flex-col gap-2" aria-busy>
-            <span className="sr-only">Loading Snyk projects</span>
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex h-5 items-center gap-2">
-                <Skeleton className="size-4.5 shrink-0" />
-                <SkeletonText
-                  className="min-w-0 flex-1 text-sm"
-                  boneClassName="h-3.5 w-48"
-                />
-              </div>
-            ))}
-          </div>
-        ) : error ? (
-          <InlineAlert variant="error">
-            {error instanceof Error
-              ? error.message
-              : "Could not load Snyk projects. Try again."}
-          </InlineAlert>
-        ) : listed.length === 0 ? (
-          <p className="type-body text-muted-foreground">
-            No projects found. Check the filter, or the organizations that the
-            token can read.
-          </p>
-        ) : (
-          <CheckboxGroup
-            aria-label="Snyk projects"
-            value={selected.map(({ id }) => id)}
-            onChange={(ids) => {
-              const next = listed.filter(({ id }) => ids.includes(id))
-              setSelected(next)
-              const parsed = snykSourceScopeSchema.safeParse({ projects: next })
-              onChange(parsed.success ? parsed.data : null)
-            }}
-          >
-            {listed.map(({ id, name }) => (
-              <Checkbox key={id} value={id}>
-                <span className="min-w-0 truncate">{name}</span>
-              </Checkbox>
-            ))}
-          </CheckboxGroup>
-        )}
-      </div>
+      {error && !loading ? (
+        <InlineAlert variant="error">
+          {error instanceof Error
+            ? error.message
+            : "Could not load Snyk projects. Try again."}
+        </InlineAlert>
+      ) : null}
+      {/* After an error, the user can still clear a selected project. */}
+      {error && !loading && selected.length === 0 ? null : (
+        <ScopePickerBox loading={loading} loadingLabel="Loading Snyk projects">
+          {listed.length === 0 ? (
+            <p className="type-body text-muted-foreground">
+              No projects found. Check the filter, or the organizations that the
+              token can read.
+            </p>
+          ) : (
+            <CheckboxGroup
+              aria-label="Snyk projects"
+              value={selected.map(({ id }) => id)}
+              onChange={(ids) => {
+                const next = listed.filter(({ id }) => ids.includes(id))
+                setSelected(next)
+                const parsed = snykSourceScopeSchema.safeParse({
+                  projects: next,
+                })
+                onChange(parsed.success ? parsed.data : null)
+              }}
+            >
+              {listed.map(({ id, name }) => (
+                <Checkbox key={id} value={id}>
+                  <span className="min-w-0 truncate font-mono text-xs">
+                    {name}
+                  </span>
+                </Checkbox>
+              ))}
+            </CheckboxGroup>
+          )}
+        </ScopePickerBox>
+      )}
       {projectsQuery.data?.truncated || organizationsQuery.data?.truncated ? (
         <p className="type-body text-muted-foreground">
           Snyk has more items than this list shows. You can add another project

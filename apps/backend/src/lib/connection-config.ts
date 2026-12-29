@@ -875,6 +875,8 @@ export const snykConnectionConfigStoredSchema = z.object({
   apiTokenEnc: z.string().min(1),
   status: z.enum(["installed", "revoked"]),
   sourceSync: sourceSyncStateSchema.optional(),
+  /** Why the last sync did not read a project, by `<organization>/<project>`. */
+  syncProblems: z.record(z.string(), z.string()).optional(),
 })
 
 export type SnykConnectionConfigStored = z.infer<

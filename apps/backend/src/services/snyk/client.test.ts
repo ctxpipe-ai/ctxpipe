@@ -12,6 +12,7 @@ import {
   SnykForbiddenError,
   SnykListTooLongError,
   SnykRateLimitedError,
+  SnykReadError,
   SnykUnauthorizedError,
   verifySnykAccess,
 } from "./client.js"
@@ -205,7 +206,7 @@ describe("Snyk client: requests", () => {
 
   it("asks only for the policies that are in force, and drops the others", async () => {
     let review: string | null = null
-    const policy = (state: string) => ({
+    const policy = (state: string, over: Record<string, unknown> = {}) => ({
       id: state,
       type: "policy",
       attributes: {
@@ -225,13 +226,35 @@ describe("Snyk client: requests", () => {
         created_at: "2026-01-01T00:00:00Z",
         created_by: { id: "u", name: "Ada", email: "ada@example.com" },
         review: state,
+        ...over,
       },
+    })
+    const finding = {
+      field: "snyk/asset/finding/v1",
+      operator: "includes",
+      value: "asset-1",
+    }
+    const conditions = (...list: unknown[]) => ({
+      conditions_group: { logical_operator: "and", conditions: list },
     })
     server.use(
       http.get(`${API}/rest/orgs/${ORG}/policies`, ({ request }) => {
         review = new URL(request.url).searchParams.get("review")
         return HttpResponse.json({
-          data: ["approved", "pending", "rejected", "not-required"].map(policy),
+          data: [
+            ...["approved", "pending", "rejected", "not-required"].map(
+              (state) => policy(state),
+            ),
+            // Forms whose meaning ctxpipe does not know.
+            policy("approved", { action_type: "severity-override" }),
+            policy(
+              "approved",
+              conditions({ ...finding, operator: "excludes" }),
+            ),
+            policy("approved", conditions({ ...finding, field: "snyk-id" })),
+            policy("approved", conditions(finding, { ...finding, field: "x" })),
+            policy("approved", conditions()),
+          ],
         })
       }),
     )
@@ -239,14 +262,15 @@ describe("Snyk client: requests", () => {
     const policies = await listSnykIgnorePolicies(access, ORG)
 
     expect(review).toBe("approved,not-required")
-    expect(policies.map(({ ignore }) => ignore.reason)).toEqual([
+    expect([...policies.keys()]).toEqual(["asset-1"])
+    expect(policies.get("asset-1")?.map(({ reason }) => reason)).toEqual([
       "approved",
       "not-required",
     ])
-    expect(JSON.stringify(policies)).not.toContain("example.com")
+    expect(JSON.stringify([...policies])).not.toContain("example.com")
   })
 
-  it("reads the v1 ignores without the dependency path, the email address, and the user id", async () => {
+  it("reads the v1 ignores with only the last package of the dependency path, and without the email address, and the user id", async () => {
     server.use(
       http.get(`${API}/v1/org/${ORG}/project/${PROJECT}/ignores`, () =>
         HttpResponse.json({
@@ -282,10 +306,12 @@ describe("Snyk client: requests", () => {
         createdAt: "2026-01-01T00:00:00.000Z",
         expires: null,
         untilFixable: false,
-        allPaths: true,
+        onlyPackage: null,
       },
     ])
-    expect(ignores.get("SNYK-JS-A-1")).toMatchObject([{ allPaths: false }])
+    expect(ignores.get("SNYK-JS-A-1")).toMatchObject([
+      { onlyPackage: "a@1.0.0" },
+    ])
     expect(JSON.stringify([...ignores])).not.toMatch(
       /example\.com|user-id-1|web@1/,
     )
@@ -348,12 +374,33 @@ describe("Snyk client: incomplete lists", () => {
     expect((await issues(answer)).message).toBe(message)
   })
 
-  it("is an error for a list that is longer than one sync reads, and the picker shows it as truncated", async () => {
-    expect(
-      await issues((page) =>
-        HttpResponse.json({ data: [issue()], links: next(`c${page}`) }),
+  it("gives the picker a project name with no email address and no credential", async () => {
+    const names = [
+      "acme/csrf-token:package.json",
+      "ada@example.com/web",
+      "https://ada:pa55word@git.example.com/web",
+    ]
+    server.use(
+      http.get(`${API}/rest/orgs/${ORG}/projects`, () =>
+        HttpResponse.json({
+          data: names.map((name, i) => project(`p-${i}`, name)),
+        }),
       ),
+    )
+    const { items } = await listSnykProjects(access, ORG)
+    expect(items[0]?.name).toBe("acme/csrf-token:package.json")
+    expect(JSON.stringify(items)).not.toMatch(/ada@example|pa55word/)
+  })
+
+  it("is an error for a list that takes more than ten minutes, and the picker shows it as truncated", async () => {
+    expect(
+      await issues((page) => {
+        if (page === 1) vi.useFakeTimers({ toFake: ["Date"] })
+        vi.setSystemTime(Date.UTC(2027, 0, 1, 0, page))
+        return HttpResponse.json({ data: [issue()], links: next(`c${page}`) })
+      }),
     ).toBeInstanceOf(SnykListTooLongError)
+    vi.useRealTimers()
 
     let page = 0
     server.use(
@@ -404,7 +451,8 @@ describe("Snyk client: refusals and rate limits", () => {
       }),
     )
     const error = await errorOf(getSnykProjectIgnores(access, ORG, PROJECT))
-    expect(error).toBeInstanceOf(TypeError)
+    expect(error).toBeInstanceOf(SnykReadError)
+    expect(error.message).toBe("Snyk did not answer the read of the ignores")
     expect(followed).toBe(0)
   })
 
@@ -470,6 +518,46 @@ describe("Snyk client: refusals and rate limits", () => {
     expect(requests).toBe(2)
   })
 
+  it.each([
+    ["seconds", () => "90"],
+    ["a date", () => new Date(Date.now() + 90_000).toUTCString()],
+  ])("waits as long as Retry-After asks, in %s", async (_name, header) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"], now: 1_800_000_000_000 })
+    let requests = 0
+    server.use(
+      ignores(() => {
+        requests += 1
+        return requests === 1
+          ? vendorError(429, { "retry-after": header() })
+          : HttpResponse.json({})
+      }),
+    )
+    const read = getSnykProjectIgnores(access, ORG, PROJECT)
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0), {
+      timeout: 5_000,
+    })
+    await vi.advanceTimersByTimeAsync(88_000)
+    expect(requests).toBe(1)
+    await vi.advanceTimersByTimeAsync(2_000)
+    vi.useRealTimers()
+    await read
+    expect(requests).toBe(2)
+  })
+
+  it("does not ask again before a wait that is longer than a sync allows", async () => {
+    let requests = 0
+    server.use(
+      ignores(() => {
+        requests += 1
+        return vendorError(429, { "retry-after": "3600" })
+      }),
+    )
+    expect(
+      await errorOf(getSnykProjectIgnores(access, ORG, PROJECT)),
+    ).toBeInstanceOf(SnykRateLimitedError)
+    expect(requests).toBe(1)
+  })
+
   it("stops after four limited answers, and an admin request does not wait for a minute", async () => {
     let requests = 0
     const limited = (headers: Record<string, string>) => () => {
@@ -495,7 +583,7 @@ describe("the check of a token at connect", () => {
   const answers = {
     orgs: () => HttpResponse.json({ data: [organization] }) as Response,
     projects: () => HttpResponse.json({ data: [project()] }) as Response,
-    issues: () => HttpResponse.json({ data: [] }) as Response,
+    issues: () => HttpResponse.json({ data: [issue()] }) as Response,
     ignores: () => HttpResponse.json({}) as Response,
   }
   const verify = (overrides: Partial<typeof answers> = {}) => {
@@ -520,7 +608,9 @@ describe("the check of a token at connect", () => {
             data: [organization, { ...organization, id: "b" }],
           }),
         projects: () => HttpResponse.json({ data: [] }),
-        ignores: () => vendorError(500),
+        // No ignored issue, so no project whose ignores it can read.
+        issues: () => HttpResponse.json({ data: [] }),
+        ignores: () => vendorError(403),
       }),
     ).toEqual({ ok: true, accountName: "Acme and 1 more" })
   })
@@ -529,12 +619,12 @@ describe("the check of a token at connect", () => {
     [
       "a wrong token or a wrong region",
       { orgs: () => vendorError(401) },
-      /does not accept this token in SNYK-EU-01.*region of your Snyk account/,
+      /does not accept this token.*SNYK-EU-01 is the region.*Enterprise plan.*View Ignores/,
     ],
     [
       "a plan without the API",
       { orgs: () => vendorError(403) },
-      /read of the organizations.*Snyk Enterprise plan.*View Ignores/,
+      /read of the organizations.*SNYK-EU-01 is the region.*Snyk Enterprise plan.*View Ignores/,
     ],
     [
       "a missing permission for the ignores",

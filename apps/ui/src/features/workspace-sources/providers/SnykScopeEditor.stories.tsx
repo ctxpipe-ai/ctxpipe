@@ -91,7 +91,7 @@ export const FilterKeepsTheSelection = meta.story({
     await canvas.findByRole("checkbox", { name: payments.name })
     await userEvent.type(
       canvas.getByRole("searchbox", {
-        name: "Filter Snyk projects for Security",
+        name: "Filter projects",
       }),
       "pom",
     )
@@ -137,13 +137,39 @@ export const RemovedProjectCanBeCleared = meta.story({
   },
 })
 
+const services = [
+  "checkout",
+  "invoices",
+  "ledger",
+  "refunds",
+  "search",
+  "catalog",
+  "inventory",
+  "shipping",
+  "returns",
+  "accounts",
+  "sessions",
+  "notifications",
+  "reports",
+]
+const manifests = [
+  "package.json",
+  "Dockerfile",
+  "infra/main.tf",
+  "go.mod",
+  "requirements.txt",
+  "worker/package.json",
+  "admin/package.json",
+  "docs/package.json",
+]
+
 // One more project than a source can hold.
 const manyProjects = Array.from(
   { length: SNYK_SOURCE_MAX_PROJECTS + 1 },
   (_, index) => ({
     ...web,
     id: `0c000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-    name: `acme/service-${String(index + 1).padStart(3, "0")}:package.json`,
+    name: `acme/${services[index % services.length]}:${manifests[Math.floor(index / services.length)]}`,
   }),
 )
 
@@ -213,7 +239,10 @@ export const LoadError = meta.story({
     msw.use(
       http.get(organizationsPath, () =>
         HttpResponse.json(
-          { error: "Snyk does not accept the saved token. Reconnect Snyk." },
+          {
+            error:
+              "Snyk does not accept the saved token. Check that the token did not end, that SNYK-EU-01 is the region of your Snyk account, that the organization has the Snyk Enterprise plan, and that the token has the permissions View Organization, View Project, View Project History, and View Ignores. Then reconnect Snyk.",
+          },
           { status: 400 },
         ),
       ),
@@ -222,7 +251,37 @@ export const LoadError = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement.ownerDocument.body)
     await waitFor(() =>
-      expect(canvas.getByText(/Reconnect Snyk/)).toBeVisible(),
+      expect(canvas.getByText(/Then reconnect Snyk/)).toBeVisible(),
     )
+  },
+})
+
+/**
+ * Snyk scope editor in the Edit source dialog: the token cannot read the
+ * organization of a saved project any more. The editor shows the projects of an
+ * organization that the token can read, and the user clears the saved one.
+ */
+export const LostOrganization = meta.story({
+  args: {
+    initialScope: {
+      projects: [
+        {
+          ...web,
+          organization: "0a000000-0000-4000-8000-0000000000ff",
+          id: "0b000000-0000-4000-8000-0000000000ff",
+          name: "acme-labs/prototype:package.json",
+        },
+      ],
+    },
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement.ownerDocument.body)
+    await canvas.findByRole("checkbox", { name: web.name })
+    await userEvent.click(
+      canvas.getByRole("checkbox", {
+        name: "acme-labs/prototype:package.json",
+      }),
+    )
+    await expect(args.onChange).toHaveBeenLastCalledWith(null)
   },
 })

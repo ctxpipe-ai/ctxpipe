@@ -2,18 +2,10 @@ import { OpenAPIHono } from "@hono/zod-openapi"
 import { and, eq } from "drizzle-orm"
 import { evlog } from "evlog/hono"
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
+import { useMswServer } from "../../../test/msw.js"
 import type { AppEnv } from "../../app/env.js"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb, initDb, withOrgDbContext } from "../../db/client.js"
@@ -48,7 +40,7 @@ const forToken = (request: Request, body: object) =>
         { status: 401 },
       )
 
-const server = setupServer(
+const server = useMswServer(
   http.get(`${API}/rest/orgs`, ({ request }) =>
     forToken(request, {
       data: [{ id: ORG, attributes: { name: "Acme", slug: "acme" } }],
@@ -146,13 +138,10 @@ describe("Snyk connector routes (Postgres + msw)", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL)
       throw new Error("DATABASE_URL is required for this integration test")
-    server.listen({ onUnhandledFrame: "error" })
     seed = await seedOrg()
     otherSeed = await seedOrg()
   })
-  afterEach(() => server.resetHandlers())
   afterAll(async () => {
-    server.close()
     await withOrgDbContext(seed.orgId, (db) =>
       db.delete(connections).where(eq(connections.orgId, seed.orgId)),
     )
@@ -184,7 +173,6 @@ describe("Snyk connector routes (Postgres + msw)", () => {
     expect(await status.json()).toEqual({
       status: "installed",
       region: "SNYK-EU-01",
-      accountName: "Acme",
     })
   })
 
@@ -192,7 +180,7 @@ describe("Snyk connector routes (Postgres + msw)", () => {
     [
       "a token that Snyk refuses",
       { apiToken: "bad" },
-      /does not accept this token in SNYK-EU-01/,
+      /does not accept this token.*SNYK-EU-01.*Enterprise plan.*View Ignores/,
     ],
     ["a token with a space", { apiToken: "a b" }, /with no spaces/],
     [
@@ -240,7 +228,9 @@ describe("Snyk connector routes (Postgres + msw)", () => {
     )
     expect(list.status).toBe(400)
     expect(await list.json()).toEqual({
-      error: "Snyk does not accept the saved token. Reconnect Snyk.",
+      error: expect.stringMatching(
+        /saved token.*SNYK-EU-01.*Enterprise plan.*View Ignores.*reconnect Snyk/,
+      ),
     })
     const rowOf = async () =>
       (
@@ -265,6 +255,9 @@ describe("Snyk connector routes (Postgres + msw)", () => {
         }),
       ),
       http.get(`${US}/rest/orgs/${ORG}/projects`, () =>
+        HttpResponse.json({ data: [] }),
+      ),
+      http.get(`${US}/rest/orgs/${ORG}/issues`, () =>
         HttpResponse.json({ data: [] }),
       ),
     )

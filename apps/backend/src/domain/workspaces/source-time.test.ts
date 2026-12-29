@@ -57,7 +57,7 @@ describe("the source time of a file (CTX-1516)", () => {
       "plain/threads/th_1.md",
       "pagerduty/incidents/P1.md",
       "buildkite/builds/b1.md",
-      "snyk/projects/p1/project.md",
+      "snyk/projects/o1/p1/project.md",
     ])
       expect(
         sourceTimeOf(

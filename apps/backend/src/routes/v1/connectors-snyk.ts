@@ -19,6 +19,7 @@ import {
   SnykForbiddenError,
   SnykRateLimitedError,
   SnykUnauthorizedError,
+  snykRefusalChecks,
   verifySnykAccess,
 } from "../../services/snyk/client.js"
 
@@ -78,7 +79,6 @@ const statusRoute = createRoute({
           schema: z.object({
             status: z.enum(["installed", "revoked"]),
             region: snykRegionSchema,
-            accountName: z.string(),
           }),
         },
       },
@@ -147,13 +147,13 @@ async function readForPicker<T>(
     if (error instanceof SnykForbiddenError)
       return {
         ok: false,
-        error: `Snyk refused the read of the ${error.what}. Check the permissions of the token and the plan of the organization.`,
+        error: `Snyk refused the read of the ${error.what}. ${snykRefusalChecks(connection.region)}`,
       }
     if (!(error instanceof SnykUnauthorizedError)) throw error
     await markSnykConnectionRevoked(connection)
     return {
       ok: false,
-      error: "Snyk does not accept the saved token. Reconnect Snyk.",
+      error: `Snyk does not accept the saved token. ${snykRefusalChecks(connection.region)} Then reconnect Snyk.`,
     }
   }
 }
@@ -220,8 +220,8 @@ export const snykConnectorRoutes = new OpenAPIHono<AppEnv>({
     const { connectionId } = c.req.valid("query")
     const config = await getSnykConnectionConfig(orgId, connectionId)
     if (!config) return c.json({ error: UNKNOWN_CONNECTION }, 404)
-    const { status, region, accountName } = config
-    return c.json({ status, region, accountName }, 200)
+    const { status, region } = config
+    return c.json({ status, region }, 200)
   })
   .openapi(organizationsRoute, async (c) => {
     const orgId = c.get("orgId")

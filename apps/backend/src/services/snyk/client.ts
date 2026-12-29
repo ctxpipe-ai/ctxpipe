@@ -7,10 +7,10 @@ import {
 } from "../../domain/workspace-sources/providers/snyk.js"
 import { readBoundedJson } from "../connectors/bounded-json.js"
 import type { SnykIgnore, SnykIgnoredIssue } from "./accepted-risks.js"
-import type { SnykProjectForMirror } from "./converter.js"
+import { snykIdentifier, type SnykProjectForMirror } from "./converter.js"
 
 /** The region and the token of one connection. */
-export type SnykAccess = { region: SnykRegion; apiToken: string }
+type SnykAccess = { region: SnykRegion; apiToken: string }
 
 /** Snyk does not accept the token any more. */
 export class SnykUnauthorizedError extends Error {
@@ -28,7 +28,15 @@ export class SnykForbiddenError extends Error {
   }
 }
 
-/** A list has more pages than one sync reads. */
+/** A read that failed, or an answer that ctxpipe cannot use. */
+export class SnykReadError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = "SnykReadError"
+  }
+}
+
+/** A list takes more time than one sync has for it. */
 export class SnykListTooLongError extends Error {
   constructor(readonly what: string) {
     super(`The Snyk list of the ${what} is too long`)
@@ -52,21 +60,22 @@ export const SNYK_BUSY =
 const INTERACTIVE = { maxWaitMs: 10_000 }
 
 /**
- * The time to wait after a 429. Snyk documents no `Retry-After`, so without
- * the header this is the interval of the limit, one minute:
+ * The time to wait after a 429. `Retry-After` has seconds or a date. Snyk
+ * documents no such header, so without it this is the interval of the limit,
+ * one minute:
  * https://docs.snyk.io/developer-tools/snyk-api/rest-api/about-the-rest-api
  */
 function rateLimitWaitMs(response: Response): number {
-  const seconds = Number(response.headers.get("retry-after"))
-  return Number.isFinite(seconds) && seconds > 0
-    ? Math.min(seconds, 120) * 1000
-    : 60_000
+  const header = response.headers.get("retry-after") ?? ""
+  const waitMs = Number(header) * 1000 || Date.parse(header) - Date.now()
+  return waitMs > 0 ? waitMs : 60_000
 }
 
 /**
  * One GET. The host comes from the fixed list of regions, and a redirect is
- * an error, so the token stays on Snyk. After a rate limit, it waits and sends
- * the same request again, at most three times.
+ * an error, so the token stays on Snyk. After a rate limit, it waits as long
+ * as Snyk asks and sends the same request again, at most three times. A wait
+ * that is longer than `maxWaitMs` ends the read.
  *
  * No error holds a text of the answer, the URL, or the token.
  */
@@ -123,20 +132,37 @@ async function read<T>(
   access: SnykAccess,
   input: Read<T>,
 ): Promise<T | "not_found"> {
-  const maxWaitMs = input.maxWaitMs ?? Number.POSITIVE_INFINITY
-  const response = await send(access, input.path, input.search ?? {}, maxWaitMs)
+  const maxWaitMs = input.maxWaitMs ?? 5 * 60_000
+  const response = await send(
+    access,
+    input.path,
+    input.search ?? {},
+    maxWaitMs,
+  ).catch((cause: unknown) => {
+    if (cause instanceof SnykRateLimitedError) throw cause
+    throw new SnykReadError(
+      `Snyk did not answer the read of the ${input.what}`,
+      {
+        cause,
+      },
+    )
+  })
   if (response.ok) {
     let body: unknown
     try {
       body = await readBoundedJson(response, 32 * 1024 * 1024)
     } catch {
-      throw new Error(`The Snyk answer for the ${input.what} is not usable`)
+      throw new SnykReadError(
+        `The Snyk answer for the ${input.what} is not usable`,
+      )
     }
     const parsed = input.schema.safeParse(body)
     // A parse error can quote the body, and its path can hold the id of an
     // issue. So the error names only the read.
     if (parsed.success) return parsed.data
-    throw new Error(`The Snyk answer for the ${input.what} has a wrong shape`)
+    throw new SnykReadError(
+      `The Snyk answer for the ${input.what} has a wrong shape`,
+    )
   }
   response.body?.cancel().catch(() => {})
   if (response.status === 404) return "not_found"
@@ -148,7 +174,7 @@ async function read<T>(
     if (check.ok || check.status === 403)
       throw new SnykForbiddenError(input.what)
   }
-  throw new Error(
+  throw new SnykReadError(
     `The Snyk read of the ${input.what} failed (${response.status})`,
   )
 }
@@ -174,23 +200,29 @@ function nextCursor(
     "starting_after",
   )
   if (!cursor)
-    throw new Error(`Snyk gave no cursor for the next page of the ${what}`)
+    throw new SnykReadError(
+      `Snyk gave no cursor for the next page of the ${what}`,
+    )
   return cursor
 }
 
 /**
  * The items of a REST list. A missing item is a delete, so a list that this
- * function cannot read to its end is not a shorter list: `truncated` is true
- * at the page cap, and a page that fails or comes back again is an error.
+ * function cannot read to its end is not a shorter list. A page that fails or
+ * comes back again is an error, and so is a list of a sync that takes more
+ * than ten minutes. A list for the picker has `maxPages`, and `truncated` is
+ * true when it ends there.
  */
 async function readList<T extends z.ZodTypeAny>(
   access: SnykAccess,
-  input: Omit<Read<unknown>, "schema"> & { item: T; maxPages: number },
+  input: Omit<Read<unknown>, "schema"> & { item: T; maxPages?: number },
 ): Promise<{ items: z.infer<T>[]; truncated: boolean } | "not_found"> {
   const items: z.infer<T>[] = []
   const seen = new Set<string>()
   let cursor: string | null = null
-  for (let page = 0; page < input.maxPages; page += 1) {
+  const endsAt = Date.now() + 10 * 60_000
+  for (let page = 0; page < (input.maxPages ?? Infinity); page += 1) {
+    if (Date.now() > endsAt) throw new SnykListTooLongError(input.what)
     const answer: z.infer<ReturnType<typeof pageOf<T>>> | "not_found" =
       await read(access, {
         ...input,
@@ -203,13 +235,17 @@ async function readList<T extends z.ZodTypeAny>(
       })
     if (answer === "not_found") {
       if (page === 0) return answer
-      throw new Error(`Snyk ended the list of the ${input.what} too early`)
+      throw new SnykReadError(
+        `Snyk ended the list of the ${input.what} too early`,
+      )
     }
     items.push(...answer.data)
     cursor = nextCursor(answer.links?.next, input.what)
     if (!cursor) return { items, truncated: false }
     if (seen.has(cursor))
-      throw new Error(`Snyk gave one page of the ${input.what} two times`)
+      throw new SnykReadError(
+        `Snyk gave one page of the ${input.what} two times`,
+      )
     seen.add(cursor)
   }
   return { items, truncated: true }
@@ -348,37 +384,35 @@ const ignoreSchema = z
     expires: text,
     created: text,
   })
-  .transform((ignore): SnykIgnore => ({
+  .transform((ignore): Omit<SnykIgnore, "onlyPackage"> => ({
     type: ignore.reasonType,
     reason: ignore.reason,
     by: ignore.ignoredBy?.name ?? null,
     createdAt: ignore.created,
     expires: ignore.expires,
     untilFixable: ignore.disregardIfFixable ?? false,
-    allPaths: true,
   }))
 
 const policySchema = z.object({
   attributes: z.object({
+    action_type: z.string(),
     action: z.object({
       data: z.object({ ignore_type: text, reason: text, expires: text }),
     }),
     conditions_group: z.object({
-      conditions: z.array(z.object({ field: z.string(), value: z.string() })),
+      conditions: z.array(
+        z.object({
+          field: z.string(),
+          operator: z.string(),
+          value: z.string(),
+        }),
+      ),
     }),
     created_at: text,
     created_by: z.object({ name: text }).nullish(),
     review: z.string(),
   }),
 })
-
-export type SnykPolicy = {
-  conditions: Array<{ field: string; value: string }>
-  ignore: SnykIgnore
-}
-
-/** The most pages of one list in a sync: 10,000 items. */
-const SYNC_PAGES = 100
 
 const organizationPath = (organizationId: string) =>
   `/rest/orgs/${encodeURIComponent(organizationId)}`
@@ -428,7 +462,8 @@ export async function listSnykProjects(
   return {
     items: list.items.map(({ id, attributes }) => ({
       id: id.toLowerCase(),
-      name: attributes.name,
+      // The picker writes the name into the source file, which is in git.
+      name: snykIdentifier(attributes.name) || id,
     })),
     truncated: list.truncated,
   }
@@ -469,10 +504,8 @@ export async function getSnykProjects(
       },
       what: "projects",
       item: projectSchema,
-      maxPages: SYNC_PAGES,
     })
     if (list === "not_found") continue
-    if (list.truncated) throw new SnykListTooLongError("projects")
     for (const project of list.items) projects.set(project.id, project)
   }
   return projects
@@ -500,10 +533,8 @@ export async function listSnykIgnoredIssues(
     },
     what: "ignored issues",
     item: issueSchema,
-    maxPages: SYNC_PAGES,
   })
   if (list === "not_found") throw new SnykForbiddenError("ignored issues")
-  if (list.truncated) throw new SnykListTooLongError("ignored issues")
   return list.items.flatMap(({ attributes, relationships }) =>
     attributes.ignored &&
     attributes.status === "open" &&
@@ -538,8 +569,8 @@ export async function listSnykIgnoredIssues(
 
 /**
  * The ignores that people made in one project, by the id of the issue. Each
- * ignore has a dependency path, and `*` is each path. The path itself is a
- * dependency tree, so it does not leave this function.
+ * ignore has a dependency path, and `*` is each path. The path is a dependency
+ * tree, so only the package at its end leaves this function.
  */
 export async function getSnykProjectIgnores(
   access: SnykAccess,
@@ -560,7 +591,10 @@ export async function getSnykProjectIgnores(
       ignores.flatMap((byPath) =>
         Object.entries(byPath).map(([path, ignore]) => ({
           ...ignore,
-          allPaths: path.trim() === "*",
+          onlyPackage:
+            path.trim() === "*"
+              ? null
+              : (path.split(" > ").at(-1)?.trim() ?? ""),
         })),
       ),
     ]),
@@ -569,45 +603,58 @@ export async function getSnykProjectIgnores(
 
 /**
  * The ignores of the repositories of an organization (Snyk Code Consistent
- * Ignores) that need no review or that a reviewer approved.
+ * Ignores) that need no review or that a reviewer approved, by the finding.
+ * Such a policy has one condition, which names one finding. ctxpipe does not
+ * know what another form of policy accepts, so it reads no decision from it.
  */
 export async function listSnykIgnorePolicies(
   access: SnykAccess,
   organizationId: string,
-): Promise<SnykPolicy[]> {
+): Promise<Map<string, SnykIgnore[]>> {
   const list = await readList(access, {
     path: `${organizationPath(organizationId)}/policies`,
     search: { review: "approved,not-required" },
     what: "ignore policies",
     item: policySchema,
-    maxPages: SYNC_PAGES,
   })
   if (list === "not_found") throw new SnykForbiddenError("ignore policies")
-  if (list.truncated) throw new SnykListTooLongError("ignore policies")
-  return list.items.flatMap(({ attributes }) =>
-    attributes.review === "approved" || attributes.review === "not-required"
-      ? [
-          {
-            conditions: attributes.conditions_group.conditions,
-            ignore: {
-              type: attributes.action.data.ignore_type,
-              reason: attributes.action.data.reason,
-              by: attributes.created_by?.name ?? null,
-              createdAt: attributes.created_at,
-              expires: attributes.action.data.expires,
-              untilFixable: false,
-              allPaths: true,
-            },
-          },
-        ]
-      : [],
-  )
+  const policies = new Map<string, SnykIgnore[]>()
+  for (const { attributes } of list.items) {
+    const [condition, ...more] = attributes.conditions_group.conditions
+    if (
+      attributes.action_type !== "ignore" ||
+      !["approved", "not-required"].includes(attributes.review) ||
+      condition?.field !== "snyk/asset/finding/v1" ||
+      condition.operator !== "includes" ||
+      more.length
+    )
+      continue
+    policies.set(condition.value, [
+      ...(policies.get(condition.value) ?? []),
+      {
+        type: attributes.action.data.ignore_type,
+        reason: attributes.action.data.reason,
+        by: attributes.created_by?.name ?? null,
+        createdAt: attributes.created_at,
+        expires: attributes.action.data.expires,
+        untilFixable: false,
+        onlyPackage: null,
+      },
+    ])
+  }
+  return policies
 }
 
+/** What an admin checks when Snyk refuses a token or a read. */
+export const snykRefusalChecks = (region: SnykRegion) =>
+  `Check that the token did not end, that ${region} is the region of your Snyk account, that the organization has the Snyk Enterprise plan, and that the token has the permissions View Organization, View Project, View Project History, and View Ignores.`
+
 /**
- * Check that the token works in its region, can list an organization, and
- * can read the projects, the issues, and the ignores of the first one. Gives
- * the name to show for the connection, or the reason to show the admin.
+ * Check that the token works in its region, and that it can read the
+ * projects, the ignored issues, and the ignores of the first organization. An
+ * ignore read needs a project with an ignored issue, so without one the first
+ * sync finds a missing permission. Gives the name to show for the connection,
+ * or the reason to show the admin.
  */
 export async function verifySnykAccess(
   access: SnykAccess,
@@ -621,24 +668,28 @@ export async function verifySnykAccess(
         error:
           "The token works, but it can read no Snyk organization. Give the service account access to an organization.",
       }
-    const [project] = (await listSnykProjects(access, first.id, 1)).items
-    // An empty organization has nothing to check. Each sync checks again.
-    if (project) {
-      await read(access, {
-        ...INTERACTIVE,
-        path: `${organizationPath(first.id)}/issues`,
-        search: {
-          version: REST.version,
-          limit: "10",
-          "scan_item.id": project.id,
-          "scan_item.type": "project",
-          ignored: "true",
-        },
-        what: "ignored issues",
-        schema: z.unknown(),
-      })
-      await getSnykProjectIgnores(access, first.id, project.id, INTERACTIVE)
-    }
+    await listSnykProjects(access, first.id, 1)
+    const issues = await read(access, {
+      ...INTERACTIVE,
+      path: `${organizationPath(first.id)}/issues`,
+      search: {
+        version: REST.version,
+        limit: "10",
+        "scan_item.type": "project",
+        ignored: "true",
+        status: "open",
+      },
+      what: "ignored issues",
+      schema: pageOf(issueSchema),
+    })
+    const [issue] = issues === "not_found" ? [] : issues.data
+    if (issue)
+      await getSnykProjectIgnores(
+        access,
+        first.id,
+        issue.relationships.scan_item.data.id,
+        INTERACTIVE,
+      )
     return {
       ok: true,
       accountName: others.length
@@ -649,12 +700,12 @@ export async function verifySnykAccess(
     if (error instanceof SnykUnauthorizedError)
       return {
         ok: false,
-        error: `Snyk does not accept this token in ${access.region}. Check that the token is complete and did not end, and that this is the region of your Snyk account.`,
+        error: `Snyk does not accept this token. ${snykRefusalChecks(access.region)}`,
       }
     if (error instanceof SnykForbiddenError)
       return {
         ok: false,
-        error: `Snyk refused the read of the ${error.what}. The API needs the Snyk Enterprise plan, and the token needs the permissions View Organization, View Project, View Project History, and View Ignores.`,
+        error: `Snyk refused the read of the ${error.what}. ${snykRefusalChecks(access.region)}`,
       }
     if (error instanceof SnykRateLimitedError)
       return { ok: false, error: SNYK_BUSY }

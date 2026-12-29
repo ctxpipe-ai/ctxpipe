@@ -83,7 +83,7 @@ const workspacesHandlers = [
 ]
 
 const REFUSED =
-  "Snyk refused the read of the ignores. The API needs the Snyk Enterprise plan, and the token needs the permissions View Organization, View Project, View Project History, and View Ignores."
+  "Snyk refused the read of the ignores. Check that the token did not end, that SNYK-EU-01 is the region of your Snyk account, that the organization has the Snyk Enterprise plan, and that the token has the permissions View Organization, View Project, View Project History, and View Ignores."
 
 /**
  * Snyk setup dialog, where the admin selects a Snyk region and pastes the

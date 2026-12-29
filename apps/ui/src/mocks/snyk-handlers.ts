@@ -25,7 +25,6 @@ export const snykStoryStatus = (
 ): SnykConnectorStatus => ({
   status: "installed",
   region: "SNYK-EU-01",
-  accountName: "Acme",
   ...overrides,
 })
 
@@ -39,15 +38,17 @@ export function snykStatusHandler(status: SnykConnectorStatus) {
   )
 }
 
-export const snykOrganizationsHandler = (
-  items = [
-    { id: ACME, name: "Acme" },
-    { id: ACME_MOBILE, name: "Acme Mobile" },
-  ],
-) =>
+export const snykOrganizationsHandler = () =>
   http.get(
     ({ request }) => isSnykPath(request, "organizations"),
-    () => HttpResponse.json({ items, truncated: false }),
+    () =>
+      HttpResponse.json({
+        items: [
+          { id: ACME, name: "Acme" },
+          { id: ACME_MOBILE, name: "Acme Mobile" },
+        ],
+        truncated: false,
+      }),
   )
 
 export const snykProjectsHandler = (

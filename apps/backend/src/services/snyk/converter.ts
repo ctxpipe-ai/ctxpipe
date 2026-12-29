@@ -8,6 +8,7 @@ import {
   customerLine,
   customerPlainLine,
   customerText,
+  isUnsafeMarkdown,
   safeHref,
 } from "../connectors/customer-text.js"
 import { connectorPathSegment } from "../connectors/path-segment.js"
@@ -39,30 +40,38 @@ export type SnykProjectForMirror = {
 
 /**
  * The folder of one project in a Workspace source (ADR-096). It has only the
- * id, so a new name or repository of the project does not change the path.
+ * ids, so a new name or repository of the project does not change the path.
+ * It has the organization too: a source that names a project under a wrong
+ * organization then never gets the files that another source selected.
  */
-export function snykProjectRoot(projectId: string): string {
-  return `snyk/projects/${connectorPathSegment(projectId)}/`
+export function snykProjectRoot(project: {
+  organization: string
+  id: string
+}): string {
+  return `snyk/projects/${connectorPathSegment(project.organization)}/${connectorPathSegment(project.id)}/`
 }
 
 /** The most accepted risks in one file. */
 const RISKS_PER_FILE = 100
 
 /**
- * Text without a value that a credential name introduces (`password: x`,
- * `"api_key": "x"`), then without tokens of a known form. The rule of the
- * Sentry connector (ADR-084) removes the rest of the line after such a name.
- * That is wrong here: a reason is often about a token or a cookie ("The token
- * is public: it only reads"). So this rule removes one value, and only when
- * the name stands directly before the separator.
+ * Text without tokens of a known form, then without a value that a credential
+ * name introduces (`password: x`, `"api_key": "x"`, `Cookie: sid=x`). A reason
+ * is often about a token or a cookie ("The token is public: it only reads"),
+ * so only the value goes away, and only when the name stands directly before
+ * the separator. An authorization scheme or Markdown marks can come before
+ * the value. The known forms are first: they need the scheme.
  */
 function withoutCredentials(value: string): string {
-  return maskCredentials(
-    value.replace(
-      /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|(?:api|access|private|client)[-_ ]?key)["'`\]]{0,3}\s{0,4}(?:=>|[:=])\s{0,4})("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)/gi,
+  return maskCredentials(value)
+    .replace(
+      /\b((?:set-)?cookie["'`*_]{0,3}\s{0,4}[:=]\s{0,4}["'`]?)[\w.-]{1,100}=[^\n]+/gi,
       "$1[removed]",
-    ),
-  )
+    )
+    .replace(
+      /(?<![\w.-])([\w.-]{0,40}(?:passw(?:or)?d|passphrase|pwd|secret|token|credentials?|session[-_ ]?id|(?:api|access|private|client|session)[-_ ]?key)["'`*_\]]{0,3}\s{0,4}(?:=>|[:=])[*_]{0,3}\s{0,4}(?:(?:bearer|basic|token|digest)\s{1,4})?)("[^"\n]*"|'[^'\n]*'|`[^`\n]*`|\S+)/gi,
+      "$1[removed]",
+    )
 }
 
 const MAX_LINE = 500
@@ -75,9 +84,34 @@ const plain = (value: string) =>
 const text = (value: string) =>
   customerLine(withoutCredentials(value), { maxChars: MAX_LINE })
 
+/**
+ * An id or a name that Snyk or a repository gives: a package, a file, a
+ * project. The rules for prose damage these (`acme/csrf-token:package.json`,
+ * a version with ten digits), so they apply only to a text with an email
+ * address, a URL, or a parameter.
+ */
+export function snykIdentifier(value: string): string {
+  const masked = maskCredentials(value)
+  return /@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}|:\/\/|=/i.test(masked)
+    ? plain(masked)
+    : masked
+        .replace(/[\s\p{C}]+/gu, " ")
+        .trim()
+        .slice(0, MAX_LINE)
+}
+
+/** The same identifier as inline Markdown. */
+function identifier(value: string): string {
+  const safe = snykIdentifier(value)
+  const line = safe.replace(/[\\[\]<>`]/g, (mark) =>
+    mark === "<" ? "&lt;" : mark === ">" ? "&gt;" : `\\${mark}`,
+  )
+  return isUnsafeMarkdown(line) ? text(safe) : line
+}
+
 function link(label: string, url: string | null): string {
   const target = url ? safeHref(url, "queries") : null
-  return target ? `[${text(label)}](${target})` : text(label)
+  return target ? `[${identifier(label)}](${target})` : identifier(label)
 }
 
 /** An ISO time without the part below a second, or null for other text. */
@@ -107,7 +141,7 @@ const DECISIONS = new Map([
 /** Distinct values, at most ten, so that a large image does not fill a file. */
 function listOf(values: readonly string[]): string {
   const distinct = [...new Set(values)].sort()
-  const shown = distinct.slice(0, 10).map(text).join(", ")
+  const shown = distinct.slice(0, 10).map(identifier).join(", ")
   return distinct.length > 10
     ? `${shown}, and ${distinct.length - 10} more`
     : shown
@@ -129,7 +163,7 @@ function decisionLines(ignore: SnykIgnore): string[] {
       ? ["- Ends when Snyk has a fix for the issue."]
       : []),
     ...(!endsAt && !ignore.untilFixable ? ["- Ends at: no end date"] : []),
-    ...(ignore.allPaths
+    ...(ignore.onlyPackage === null
       ? []
       : ["- Applies to: some dependency paths of the project only"]),
   ]
@@ -200,14 +234,17 @@ const RISKS_INTRO = [
  */
 export function snykProjectFiles(input: {
   region: SnykRegion
-  organization: { name: string; slug: string }
+  organization: { id: string; name: string; slug: string }
   project: SnykProjectForMirror
   accepted: readonly SnykAcceptedRisk[]
   /** The number of ignored issues with no active decision that ctxpipe can read. */
   unexplained: number
 }): GitFileChange[] {
   const { organization, project, unexplained } = input
-  const root = snykProjectRoot(project.id)
+  const root = snykProjectRoot({
+    organization: organization.id,
+    id: project.id,
+  })
   const url = `${SNYK_REGIONS[input.region].appUrl}/org/${encodeURIComponent(organization.slug)}/project/${encodeURIComponent(project.id)}`
   const github = githubRepositoryUrl(project.targetUrl)
   const repositoryUrl =
@@ -225,11 +262,11 @@ export function snykProjectFiles(input: {
     const header = frontMatter([
       ["source", "snyk"],
       ["organization", plain(organization.name)],
-      ["project", plain(project.name)],
+      ["project", snykIdentifier(project.name)],
       ["snyk_id", project.id],
       ["url", url],
       ["repository_url", repositoryUrl],
-      ["target_file", project.targetFile && plain(project.targetFile)],
+      ["target_file", project.targetFile && snykIdentifier(project.targetFile)],
       ["created_at", timeOf(project.createdAt)],
       ["expires_at", nearestEnd(risks)],
     ])
@@ -238,22 +275,22 @@ export function snykProjectFiles(input: {
         path: `${root}${pageName(index)}`,
         content: [
           ...header,
-          `# ${text(project.name)}: accepted risks, part ${index + 1}`,
+          `# ${identifier(project.name)}: accepted risks, part ${index + 1}`,
           "",
-          `- Project: [${text(project.name)}](project.md)`,
+          `- Project: [${identifier(project.name)}](project.md)`,
           "",
           ...RISKS_INTRO,
           ...risks.flatMap(riskSection),
         ].join("\n"),
       }
     const counts = project.issueCounts
-    const optional = (label: string, value: string | null) =>
-      value ? [`- ${label}: ${text(value)}`] : []
+    const optional = (label: string, value: string | null, write = text) =>
+      value ? [`- ${label}: ${write(value)}`] : []
     return {
       path: `${root}project.md`,
       content: [
         ...header,
-        `# ${text(project.name)}`,
+        `# ${identifier(project.name)}`,
         "",
         `- Snyk: ${link(project.name, url)}`,
         ...optional("Organization", organization.name),
@@ -262,8 +299,8 @@ export function snykProjectFiles(input: {
               `- Repository or image: ${link(project.targetName ?? repositoryUrl ?? "", repositoryUrl)}`,
             ]
           : []),
-        ...optional("File", project.targetFile),
-        ...optional("Branch or tag", project.targetReference),
+        ...optional("File", project.targetFile, identifier),
+        ...optional("Branch or tag", project.targetReference, identifier),
         ...optional("Type", project.type),
         ...optional("Origin", project.origin),
         ...optional(
