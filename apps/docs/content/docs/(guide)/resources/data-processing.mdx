@@ -42,15 +42,15 @@ ctxpipe reads nothing that you did not connect.
 
 | Provider | Purpose |
 | --- | --- |
-| Amazon Web Services (AWS), us-west-2 | Compute and hosting, the Postgres database, storage, the emails that the app sends, our customer contact records, logs, and traces. Traces, which may hold prompt text, are kept 30 days. Isolated sandboxes (microVMs) for Workspace chat and for ingestion. A sandbox holds a copy of the Workspace repository, or of the linked repository that it ingests. |
+| Amazon Web Services (AWS), us-west-2 | Compute and hosting, the Postgres database, storage, the emails that the app sends (Amazon SES), our customer contact records, logs, and traces. Traces, which may hold prompt text, are kept 30 days. Isolated sandboxes (microVMs) for Workspace chat and for ingestion. A sandbox holds a copy of the Workspace repository, or of the linked repository that it ingests. |
 | Cloudflare | The edge network: DNS, TLS, the proxy that each request to ctxpipe passes through, the tunnels to AWS, and Access for our internal tools |
 | OpenRouter | Model routing, only to zero data retention endpoints |
 | Microsoft Azure | Model host, through OpenRouter: Workspace chat, ingestion, images, and embeddings |
 | TypeSafe | Model host, through OpenRouter: the ranking of search results |
 | Anthropic | AI assistants used by the ctxpipe team for engineering operations; may process production logs and traces, outside OpenRouter, so zero data retention does not apply |
 | OpenAI | AI assistants used by the ctxpipe team for engineering operations; may process production logs and traces, outside OpenRouter, so zero data retention does not apply |
-| Resend | Email delivery: invites, and requests for access from our website |
-| Google Workspace | Our company email and files, for example the messages that you send to us |
+| Resend | Delivery of early-access invites, and of the requests for access from our website |
+| Google Workspace | Our company email, for example the messages that you send to us |
 
 ## How ctxpipe uses models
 
