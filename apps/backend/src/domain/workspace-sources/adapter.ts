@@ -33,6 +33,8 @@ type SourceFetchInput<S> = {
    * has the same blob.
    */
   existing?: ReadonlyArray<{ path: string; sha: string | null }>
+  /** The bytes that the sync already holds: files that get only a new stamp. */
+  heldBytes?: number
 }
 
 /** A provider whose sources sync files. A plain git source syncs none. */

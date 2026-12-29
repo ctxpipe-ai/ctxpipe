@@ -111,7 +111,7 @@ it("reads the items in the order in which they started to wait, and keeps an ite
     }),
   }
   const large = "x".repeat(65 * 1024 * 1024)
-  const sync = async (names: string[]) => {
+  const sync = async (names: string[], heldBytes?: number) => {
     const reads: string[] = []
     await syncSourceItems({
       provider: "buildkite",
@@ -122,6 +122,7 @@ it("reads the items in the order in which they started to wait, and keeps an ite
       ).sourceSync,
       countFailures: true,
       existing: [],
+      heldBytes,
       read: async (item) => {
         reads.push(item.key)
         return {
@@ -143,4 +144,7 @@ it("reads the items in the order in which they started to wait, and keeps an ite
   expect(await sync(["large-1"])).toEqual(["large-1"])
   expect(await sync(all)).toEqual(["large-2"])
   expect(await sync(all)).toEqual(["small", "large-1"])
+  // The new stamps of the sync already fill the limit: each item waits.
+  expect(await sync(all, 64 * 1024 * 1024)).toEqual([])
+  expect(await sync(all)).toEqual(["large-2"])
 })

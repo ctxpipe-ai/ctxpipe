@@ -15,6 +15,7 @@ import {
 } from "../../services/connectors/assets.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
 import type { SourceFetchResult } from "./adapter.js"
+import { SOURCE_SYNC_MAX_BYTES } from "./sync.js"
 
 /**
  * An item that is gone or out of reach in this many sync cycles goes out of
@@ -29,9 +30,6 @@ export type SourceItem = {
   /** The path prefix of its files. */
   root: string
 }
-
-/** One sync holds this many bytes of changed files, and then stops. */
-const SOURCE_SYNC_MAX_BYTES = 64 * 1024 * 1024
 
 type SourceItemFiles = {
   files: GitFileChange[]
@@ -72,6 +70,8 @@ export async function syncSourceItems<I extends SourceItem>(input: {
   sourceSync: SourceSyncState | undefined
   countFailures: boolean
   existing: ReadonlyArray<{ path: string; sha: string | null }> | undefined
+  /** See `SourceFetchInput`. */
+  heldBytes?: number
   /** The files of one item, or why the provider does not give the item. */
   read: (item: I) => Promise<SourceItemFiles | { missing: string }>
   /** True when the provider does not accept the credentials any more. */
@@ -91,7 +91,7 @@ export async function syncSourceItems<I extends SourceItem>(input: {
   const queue = [...waiting]
   const place = ({ root }: I) =>
     waiting.has(root) ? queue.indexOf(root) : queue.length
-  let bytes = 0
+  let bytes = input.heldBytes ?? 0
   let revoked = false
   let stopped = false
   for (const item of input.items.toSorted((a, b) => place(a) - place(b))) {

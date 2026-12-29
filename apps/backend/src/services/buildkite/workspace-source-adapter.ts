@@ -60,7 +60,15 @@ function markRevoked(connection: BuildkiteConnection) {
 export const buildkiteSourceAdapter: SourceAdapter<BuildkiteSourceScope> = {
   provider: "buildkite",
   managedPaths: (scope) => scope.pipelines.map(buildkitePipelineRoot),
-  async fetch({ orgId, connectionId, scopes, env, existing, countFailures }) {
+  async fetch({
+    orgId,
+    connectionId,
+    scopes,
+    env,
+    existing,
+    heldBytes,
+    countFailures,
+  }) {
     const slugs = [...new Set(scopes.flatMap((scope) => scope.pipelines))]
     const roots = slugs.map(buildkitePipelineRoot)
     const connection = await loadConnection(orgId, connectionId, env)
@@ -79,6 +87,7 @@ export const buildkiteSourceAdapter: SourceAdapter<BuildkiteSourceScope> = {
       sourceSync: connection.sourceSync,
       countFailures,
       existing,
+      heldBytes,
       read: async ({ slug }) => {
         const request = {
           apiToken: connection.apiToken,

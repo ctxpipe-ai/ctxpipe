@@ -424,6 +424,77 @@ describe("Workspace source sync frame (Postgres)", () => {
     ])
   })
 
+  it("stops the new stamps at 64 MiB, and a later sync stamps the other files", async () => {
+    const slack = await seed.addConnection("slack")
+    // Two Workspaces share the limit.
+    const ids = [
+      await seed.addWorkspace("slack-limit-a"),
+      await seed.addWorkspace("slack-limit-b"),
+    ]
+    const thread = `---\nsource: slack\n---\n${"x".repeat(1.9 * 1024 * 1024)}\n`
+    const trees = new Map<string, Record<string, string>>()
+    for (const workspaceId of ids) {
+      await replaceWorkspaceSourceRows({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: "d".repeat(40),
+        rows: [
+          {
+            sourceKey: "sources/slack/eng.md",
+            provider: "slack",
+            connectionId: slack,
+            scope: { channels: ["C0123ABCD"] },
+            status: "ok",
+            statusDetail: null,
+          },
+        ],
+      })
+      trees.set(
+        workspaceId,
+        Object.fromEntries(
+          Array.from({ length: 20 }, (_, index) => [
+            `slack/channels/C0123ABCD/${index}.md`,
+            thread,
+          ]),
+        ),
+      )
+    }
+    const sync = async () => {
+      const counts: number[] = []
+      const { continueLater } = await syncConnectionSources({
+        orgId: seed.orgId,
+        connectionId: slack,
+        env: parseEnv(process.env),
+        adapter: slackSourceAdapter,
+        write: async ({ workspaceId, files, deletePaths, keepPrefixes }) => {
+          // The files that wait stay in the repository.
+          expect(deletePaths ?? keepPrefixes).toEqual(
+            deletePaths ? [] : ["slack/channels/C0123ABCD/"],
+          )
+          counts.push(files.length)
+          for (const file of files)
+            Object.assign(trees.get(workspaceId) ?? {}, {
+              [file.path]: file.content,
+            })
+        },
+        readExisting: (workspaceId, owners) =>
+          listExistingBlobs(
+            commitGitTree(trees.get(workspaceId) ?? {}),
+            "HEAD",
+            owners,
+          ),
+      })
+      return { counts, continueLater }
+    }
+    // 34 files of 1.9 MiB reach the limit.
+    expect(await sync()).toEqual({ counts: [20, 14], continueLater: true })
+    expect(await sync()).toEqual({ counts: [6], continueLater: undefined })
+    expect(await sync()).toEqual({ counts: [], continueLater: undefined })
+    const stamped = stampSources(thread, ["sources/slack/eng.md"])
+    for (const tree of trees.values())
+      expect(Object.values(tree).every((text) => text === stamped)).toBe(true)
+  })
+
   it("with filesByScope, gives each Workspace only the files of its own scopes", async () => {
     const forge = await seed.addConnection("forge")
     const all = await seed.addWorkspace("each-all")

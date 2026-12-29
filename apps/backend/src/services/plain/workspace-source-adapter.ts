@@ -115,6 +115,7 @@ export const plainSourceAdapter: SourceAdapter<PlainSourceScope> = {
     env,
     event,
     existing,
+    heldBytes,
     countFailures,
   }) {
     const all = items(scopes)
@@ -134,6 +135,7 @@ export const plainSourceAdapter: SourceAdapter<PlainSourceScope> = {
       sourceSync: connection.sourceSync,
       countFailures,
       existing,
+      heldBytes,
       read: async (item) => {
         const files = await readItem(connection.apiKey, item)
         return files === "not_found"
