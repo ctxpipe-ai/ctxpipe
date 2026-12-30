@@ -81,7 +81,10 @@ paths, but not the diff. It records `merged` and `mergedAt`.
 - **After that**, each pull request that closes, and each later review or
   comment, arrives when GitHub reports it.
 - **Each Workspace** that links the repository gets its own copy.
-- **When you unlink**, new pull requests stop. The mirrored files stay until
+- **When you unlink**, new pull requests stop. ctxpipe deletes the mirrored
+  pull requests and issues of the repository in one commit. Git history keeps
+  them. In a Workspace below
+  [format 3](/docs/workspaces/settings#repository-format), the files stay until
   you delete them.
 
 - **Bot comments** are shortened. A failed check, a large change, a finding or
