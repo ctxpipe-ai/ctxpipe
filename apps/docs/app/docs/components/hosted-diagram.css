@@ -131,7 +131,19 @@
   align-content: start;
   color: #d4d4d8;
 }
-@container (width < 42rem) {
+/* Beside both sidebars the wide drawing is scaled down, so its labels grow. */
+@container (width < 46rem) {
+  .hosted-wide text {
+    font-size: 14.5px;
+  }
+  .hosted-wide tspan {
+    font-size: 12.5px;
+  }
+  .hosted-wide .hosted-mono {
+    font-size: 11.5px;
+  }
+}
+@container (width < 38rem) {
   .hosted-plot > .hosted-wide {
     display: none;
   }
