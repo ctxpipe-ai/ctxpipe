@@ -1,0 +1,26 @@
+---
+title: "Discord link, clearer Workspace chats and settings, and reasons on linked items"
+date: "2026-12-31"
+summary: "The side navigation links to Discord, Workspaces show where your changes are and what needs you, and linked items in MCP tools give the reason for the link."
+draft: false
+---
+
+1 feature, 5 improvements, 3 fixes.
+
+## Features
+
+- Discord link: the side navigation has a "Join Discord" link above "Star on GitHub".
+
+## Improvements
+
+- Chat changes: a chat shows Sync, Create PR and Show PR above the message box, with a line that says where your changes are and what to do next.
+- Workspace settings: the page starts with one list of what needs you, and each item gives its cause and one button.
+- Lost write access: when ctxpipe loses write access to a Workspace repository, the Workspace names the cause, shows the button that fixes it, and updates by itself after the fix.
+- Linked items: each linked item of `search_knowledge`, `read_file` and `file_history` gives the sentence that makes the link, and a linked pull request says if it merged.
+- Issue links: a GitHub issue or pull request also links to an issue whose number is in the label of a link. The first sync after the update builds the knowledge index again.
+
+## Fixes
+
+- Overlapping syncs: when two syncs of a connector item overlap, ctxpipe keeps the newer copy whole and adds no merge markers. It also repairs GitHub files that have old merge markers.
+- Merge marker fixes: you can publish a chat that removes merge markers from the front matter of a file, which Sync and Create PR refused before.
+- Request forwarding: the backend no longer sends a request to another host when the request path starts with `//`.
