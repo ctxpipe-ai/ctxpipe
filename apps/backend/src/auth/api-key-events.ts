@@ -9,6 +9,7 @@ import {
   sanitizeAttribution,
 } from "../observability/attribution.js"
 import { getLogger, log } from "../observability/logger.js"
+import { recordAuditEvent } from "./audit-events.js"
 import { PERSONAL_API_KEY_ORGANIZATIONS_HEADER } from "./personal-api-key-organizations.js"
 
 const STEPS: Record<string, string> = {
@@ -203,6 +204,19 @@ export function apiKeyLifecycleEvents(): BetterAuthPlugin {
                       : undefined,
                 },
               })
+              const actorId = ctx.context.session?.user.id
+              if (actorId)
+                await recordAuditEvent({
+                  action: step,
+                  failed,
+                  actorId,
+                  organizationId: orgId,
+                  requestedOrganizationId: failed
+                    ? (rowOrg ?? requestedOrg)
+                    : undefined,
+                  // A refused request can name any text as the key.
+                  targetId: failed ? undefined : keyId,
+                })
             } catch (error) {
               log.warn({
                 step: "api_key.event_failed",

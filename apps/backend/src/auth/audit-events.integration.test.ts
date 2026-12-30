@@ -1,0 +1,426 @@
+import { createHmac } from "node:crypto"
+
+import { eq, inArray, or } from "drizzle-orm"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+
+import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
+import { getSystemDb, withOrgDbContext } from "../db/client.js"
+import { auditEvents } from "../db/schema/audit_events.js"
+import { organizations, users } from "../db/schema/auth.js"
+import { generateObjectId } from "../lib/id.js"
+import { asOwner } from "../test/as-owner.js"
+import { deleteExpiredAuditEvents, recordAuditEvent } from "./audit-events.js"
+import { getAuth } from "./config.js"
+import { PERSONAL_API_KEY_ORGANIZATIONS_HEADER } from "./personal-api-key-organizations.js"
+
+const base = process.env.AUTH_BASE_URL ?? "http://localhost:3000"
+const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
+const PASSWORD = "integration-seed-password"
+
+type Row = typeof auditEvents.$inferSelect
+
+/** RFC 6238 code (SHA-1, 6 digits, 30 s) for the base32 secret of a TOTP URI. */
+function totpCode(totpURI: string): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+  const bits = [...(new URL(totpURI).searchParams.get("secret") as string)]
+    .map((char) => alphabet.indexOf(char).toString(2).padStart(5, "0"))
+    .join("")
+  const key = Buffer.from(
+    bits.match(/.{8}/g)?.map((byte) => Number.parseInt(byte, 2)) ?? [],
+  )
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
+  const hmac = createHmac("sha1", key).update(counter).digest()
+  const offset = (hmac.at(-1) as number) & 15
+  const value = (hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000
+  return value.toString().padStart(6, "0")
+}
+
+function post(
+  path: string,
+  body: Record<string, unknown>,
+  cookie = "",
+  headers: Record<string, string> = {},
+) {
+  return getAuth().handler(
+    new Request(`${base}/.auth/api/v1/auth${path}`, {
+      method: "POST",
+      headers: {
+        origin: base,
+        "content-type": "application/json",
+        cookie,
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    }),
+  )
+}
+
+const cookieOf = (response: Response) =>
+  response.headers
+    .getSetCookie()
+    .map((part) => part.split(";")[0])
+    .join("; ")
+
+describe("the audit log (Postgres)", () => {
+  let seed: SeededOrg
+  const guest = {
+    id: "",
+    cookie: "",
+    email: `audit-guest-${suffix}@example.com`,
+  }
+  const expiredOrg = `org_expired${suffix}`
+
+  /** The events of these actors, oldest first, read past row-level security. */
+  async function eventsOf(actorId: string, action?: string): Promise<Row[]> {
+    const { rows } = await readAsOwner(
+      `SELECT * FROM public.audit_events WHERE actor_id = '${actorId}' ORDER BY occurred_at`,
+    )
+    return rows.filter((row) => !action || row.action === action)
+  }
+
+  async function readAsOwner(query: string): Promise<{ rows: Row[] }> {
+    const { default: pg } = await import("pg")
+    const { ownerUrlForMigrate } = await import("../db/owner-migrate-url.js")
+    const owner = new pg.Client({
+      connectionString: ownerUrlForMigrate(process.env.DATABASE_URL ?? ""),
+    })
+    await owner.connect()
+    try {
+      const { rows } = await owner.query(query)
+      return {
+        rows: rows.map((row) => ({
+          id: row.id,
+          occurredAt: row.occurred_at,
+          action: row.action,
+          outcome: row.outcome,
+          actorId: row.actor_id,
+          organizationId: row.organization_id,
+          targetId: row.target_id,
+          role: row.role,
+        })),
+      }
+    } finally {
+      await owner.end()
+    }
+  }
+
+  beforeAll(async () => {
+    if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
+    // Without a mail transport, a sign-up starts a session at once.
+    vi.stubEnv("SMTP_CONNECTION_URL", "")
+    seed = await seedOrg()
+    const signedUp = await post("/sign-up/email", {
+      name: "Guest",
+      email: guest.email,
+      password: PASSWORD,
+    })
+    expect(signedUp.status).toBe(200)
+    guest.cookie = cookieOf(signedUp)
+    guest.id = ((await signedUp.json()) as { user: { id: string } }).user.id
+  })
+
+  afterAll(async () => {
+    vi.unstubAllEnvs()
+    await asOwner(
+      `DELETE FROM public.audit_events WHERE actor_id IN ('${seed?.userId}', '${guest.id}', 'user_${suffix}')`,
+    )
+    await getSystemDb()
+      .delete(users)
+      .where(inArray(users.email, [guest.email]))
+    if (seed) await cleanupSeededOrg(seed)
+  })
+
+  it("keeps a sign-in, a refused password of a known account, and nothing for an unknown one", async () => {
+    const before = (await eventsOf(seed.userId, "sign_in")).length
+    const signedIn = await post("/sign-in/email", {
+      email: seed.email,
+      password: PASSWORD,
+    })
+    expect(signedIn.status).toBe(200)
+    // A read with the new session is not a sign-in.
+    await getAuth().api.getSession({
+      headers: new Headers({ cookie: cookieOf(signedIn) }),
+    })
+    const unknown = await post("/sign-in/email", {
+      email: `nobody-${suffix}@example.com`,
+      password: PASSWORD,
+    })
+    expect(unknown.status).toBe(401)
+    const refused = await post("/sign-in/email", {
+      email: seed.email.toUpperCase(),
+      password: "not-the-password",
+    })
+    expect(refused.status).toBe(401)
+
+    await vi.waitFor(async () =>
+      expect((await eventsOf(seed.userId, "sign_in")).slice(before)).toEqual([
+        expect.objectContaining({ outcome: "success", organizationId: null }),
+        expect.objectContaining({ outcome: "failure", organizationId: null }),
+      ]),
+    )
+    const { rows } = await readAsOwner("SELECT * FROM public.audit_events")
+    expect(JSON.stringify(rows)).not.toContain("@example.com")
+  })
+
+  it("keeps the invitation, the membership, the role and the removal in the organization", async () => {
+    const invited = await post(
+      "/organization/invite-member",
+      { email: guest.email, role: "member", organizationId: seed.orgId },
+      seed.cookie,
+    )
+    expect(invited.status).toBe(200)
+    const invitation = (await invited.json()) as { id: string }
+    const accepted = await post(
+      "/organization/accept-invitation",
+      { invitationId: invitation.id },
+      guest.cookie,
+    )
+    expect(accepted.status).toBe(200)
+    const { member } = (await accepted.json()) as { member: { id: string } }
+
+    // A member may not change a role.
+    const refused = await post(
+      "/organization/update-member-role",
+      { memberId: member.id, role: "admin", organizationId: seed.orgId },
+      guest.cookie,
+    )
+    expect(refused.ok).toBe(false)
+    for (const [path, body] of [
+      [
+        "/organization/update-member-role",
+        { memberId: member.id, role: "admin" },
+      ],
+      ["/organization/remove-member", { memberIdOrEmail: member.id }],
+    ] as const) {
+      const response = await post(
+        path,
+        { ...body, organizationId: seed.orgId },
+        seed.cookie,
+      )
+      expect(response.status).toBe(200)
+    }
+    // The guest is no member now, so the event stays out of the organization.
+    await post(
+      "/organization/remove-member",
+      { memberIdOrEmail: member.id, organizationId: seed.orgId },
+      guest.cookie,
+    )
+
+    const inOrganization = { organizationId: seed.orgId, outcome: "success" }
+    expect(
+      (await eventsOf(seed.userId)).filter((e) => /^(inv|mem)/.test(e.action)),
+    ).toEqual([
+      expect.objectContaining({
+        ...inOrganization,
+        action: "invitation.create",
+        targetId: invitation.id,
+        role: "member",
+      }),
+      expect.objectContaining({
+        ...inOrganization,
+        action: "member.set_role",
+        targetId: guest.id,
+        role: "admin",
+      }),
+      expect.objectContaining({
+        ...inOrganization,
+        action: "member.remove",
+        targetId: guest.id,
+      }),
+    ])
+    expect(
+      (await eventsOf(guest.id)).filter((e) => e.action !== "sign_in"),
+    ).toEqual([
+      expect.objectContaining({
+        ...inOrganization,
+        action: "invitation.accept",
+        targetId: invitation.id,
+      }),
+      expect.objectContaining({
+        action: "member.set_role",
+        outcome: "failure",
+        organizationId: seed.orgId,
+        targetId: null,
+      }),
+      expect.objectContaining({
+        action: "member.remove",
+        outcome: "failure",
+        organizationId: null,
+      }),
+    ])
+  })
+
+  it("keeps API key changes: an organization key in its organization, a personal key in none", async () => {
+    const before = (await eventsOf(seed.userId)).length
+    const orgKey = (await (
+      await post(
+        "/api-key/create",
+        {
+          configId: "organization",
+          name: "audit",
+          organizationId: seed.orgId,
+        },
+        seed.cookie,
+      )
+    ).json()) as { id: string; key: string }
+    const personal = (await (
+      await post("/api-key/create", { name: "audit" }, seed.cookie, {
+        [PERSONAL_API_KEY_ORGANIZATIONS_HEADER]: seed.orgId,
+      })
+    ).json()) as { id: string; key: string }
+    const deleted = await post(
+      "/api-key/delete",
+      { configId: "organization", keyId: orgKey.id },
+      seed.cookie,
+    )
+    expect(deleted.status).toBe(200)
+
+    const events = (await eventsOf(seed.userId)).slice(before)
+    expect(events).toEqual([
+      expect.objectContaining({
+        action: "api_key.create",
+        organizationId: seed.orgId,
+        targetId: orgKey.id,
+      }),
+      expect.objectContaining({
+        action: "api_key.create",
+        organizationId: null,
+        targetId: personal.id,
+      }),
+      expect.objectContaining({
+        action: "api_key.delete",
+        organizationId: seed.orgId,
+        targetId: orgKey.id,
+      }),
+    ])
+    expect(JSON.stringify(events)).not.toContain(orgKey.key)
+  })
+
+  it("counts a sign-in only after the second factor, and keeps a wrong code", async () => {
+    const before = (await eventsOf(guest.id, "sign_in")).length
+    const enabled = (await (
+      await post("/two-factor/enable", { password: PASSWORD }, guest.cookie)
+    ).json()) as { totpURI: string }
+    const confirmed = await post(
+      "/two-factor/verify-totp",
+      { code: totpCode(enabled.totpURI) },
+      guest.cookie,
+    )
+    expect(confirmed.status).toBe(200)
+    // A session that replaces the session of a signed-in user is no sign-in.
+    const changed = await post(
+      "/change-password",
+      {
+        currentPassword: PASSWORD,
+        newPassword: PASSWORD,
+        revokeOtherSessions: true,
+      },
+      cookieOf(confirmed),
+    )
+    expect(changed.status).toBe(200)
+    expect(await eventsOf(guest.id, "sign_in")).toHaveLength(before)
+
+    const challenge = await post("/sign-in/email", {
+      email: guest.email,
+      password: PASSWORD,
+    })
+    expect(await challenge.json()).toMatchObject({ twoFactorRedirect: true })
+    expect(await eventsOf(guest.id, "sign_in")).toHaveLength(before)
+
+    const code = totpCode(enabled.totpURI)
+    const wrong = await post(
+      "/two-factor/verify-totp",
+      { code: code === "000000" ? "000001" : "000000" },
+      cookieOf(challenge),
+    )
+    expect(wrong.ok).toBe(false)
+    const right = await post(
+      "/two-factor/verify-totp",
+      { code: totpCode(enabled.totpURI) },
+      cookieOf(challenge),
+    )
+    expect(right.status).toBe(200)
+    expect(
+      (await eventsOf(guest.id, "sign_in")).slice(before).map((e) => e.outcome),
+    ).toEqual(["failure", "success"])
+  })
+
+  it("shows an organization only its own events, refuses a change, and deletes only expired events", async () => {
+    const other = generateObjectId("org")
+    const actorId = `user_${suffix}`
+    await recordAuditEvent({
+      action: "organization.create",
+      failed: false,
+      actorId,
+      organizationId: other,
+      targetId: other,
+    })
+    await asOwner(
+      `INSERT INTO public.audit_events (id, occurred_at, action, outcome, actor_id, organization_id) VALUES
+        ('aud_old${suffix}', now() - interval '401 days', 'sign_in', 'success', '${actorId}', '${expiredOrg}'),
+        ('aud_kept${suffix}', now() - interval '399 days', 'sign_in', 'success', '${actorId}', '${expiredOrg}')`,
+    )
+    // The role of the running app, also when the test connects as the owner.
+    const asApp = <T>(
+      orgId: string,
+      work: Parameters<typeof withOrgDbContext<T>>[1],
+    ) =>
+      withOrgDbContext(orgId, async (db) => {
+        await db.execute("SET LOCAL ROLE ctxpipe_app")
+        return work(db)
+      })
+
+    const seen = await asApp(other, (db) =>
+      db
+        .select()
+        .from(auditEvents)
+        .where(
+          or(
+            eq(auditEvents.organizationId, other),
+            eq(auditEvents.organizationId, seed.orgId),
+          ),
+        ),
+    )
+    expect(seen.map((event) => event.organizationId)).toEqual([other])
+
+    await asApp(other, async (db) => {
+      await db.update(auditEvents).set({ outcome: "failure" })
+      await db.delete(auditEvents).where(eq(auditEvents.organizationId, other))
+    })
+    await deleteExpiredAuditEvents()
+
+    expect(
+      (await eventsOf(actorId)).map(({ action, outcome }) => ({
+        action,
+        outcome,
+      })),
+    ).toEqual(
+      expect.arrayContaining([
+        { action: "organization.create", outcome: "success" },
+        { action: "sign_in", outcome: "success" },
+      ]),
+    )
+    expect(await eventsOf(actorId)).toHaveLength(2)
+  })
+
+  it("keeps the events of an organization that its owner deleted", async () => {
+    const created = (await (
+      await post(
+        "/organization/create",
+        { name: `Audit ${suffix}`, slug: `audit-${suffix}` },
+        seed.cookie,
+      )
+    ).json()) as { id: string }
+    await getSystemDb()
+      .delete(organizations)
+      .where(eq(organizations.id, created.id))
+
+    expect(await eventsOf(seed.userId, "organization.create")).toContainEqual(
+      expect.objectContaining({
+        organizationId: created.id,
+        targetId: created.id,
+      }),
+    )
+  })
+})

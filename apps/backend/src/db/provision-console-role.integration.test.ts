@@ -101,6 +101,7 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       CREATE TABLE public.user_classifications (user_id text, override text);
       CREATE TABLE public.organization_classifications (organization_id text, benchmark boolean, override text);
       CREATE TABLE public.account_links (user_id text, primary_user_id text, linked_at timestamptz);
+      CREATE TABLE public.audit_events (id text, occurred_at timestamptz, action text, outcome text, actor_id text, organization_id text, target_id text, role text);
       CREATE SCHEMA openworkflow;
       CREATE TABLE openworkflow.workflow_runs (id text, workflow_name text, status text, attempts int, worker_id text, parent_step_attempt_id text);
     `)
@@ -132,6 +133,7 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       console_acl: `{${CONSOLE_ROLE_NAME}=UC/${CONSOLE_ROLE_NAME}}`,
       views: [
         "account_links",
+        "audit_events",
         "invitations",
         "members",
         "milestones",

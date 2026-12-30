@@ -33,6 +33,7 @@ import { generateObjectId } from "../lib/id.js"
 import { log } from "../observability/logger.js"
 import { apiKeyLifecycleEvents } from "./api-key-events.js"
 import { limitApiKeyHeader } from "./api-key-rate-limit.js"
+import { auditEventHooks, noteCreatedSession } from "./audit-events.js"
 import {
   endSessionOfBannedUser,
   refuseBannedOAuthSubjects,
@@ -264,6 +265,7 @@ export function createBetterAuth() {
           // A banned user's session ends here, before its place is kept.
           after: async (session, context) => {
             await endSessionOfBannedUser(session)
+            noteCreatedSession(session, context)
             await recordLastSignIn(session, context)
           },
         },
@@ -590,6 +592,7 @@ export function createBetterAuth() {
         silenceWarnings: { oauthAuthServerConfig: true },
       }),
       refuseBannedOAuthSubjects(),
+      auditEventHooks(),
       ...(env.BETTER_AUTH_API_KEY ? [dash()] : []),
     ],
   })

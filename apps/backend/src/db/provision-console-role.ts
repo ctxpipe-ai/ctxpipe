@@ -41,6 +41,9 @@ const READ_VIEWS: Record<string, string> = {
   // The plan of each organization (ADR-083). No row, or a null name: no plan.
   // `billing_ref` stays out: only the billing service reads it.
   organization_plans: `SELECT organization_id, name, source_limit, state, as_of FROM public.organization_plans`,
+  // The audit log of sign-ins, memberships, roles and API keys (ADR-084):
+  // ids and fixed values only.
+  audit_events: `SELECT id, occurred_at, action, outcome, actor_id, organization_id, target_id, role FROM public.audit_events`,
 }
 
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */
