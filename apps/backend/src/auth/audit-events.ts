@@ -7,11 +7,8 @@ import {
 import { and, eq, sql } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
-import {
-  type AUDIT_ACTIONS,
-  auditEventExpired,
-  auditEvents,
-} from "../db/schema/audit_events.js"
+import { APP_ROLE_NAME } from "../db/provision-app-role.js"
+import { type AUDIT_ACTIONS, auditEvents } from "../db/schema/audit_events.js"
 import { invitations, members, passkeys, users } from "../db/schema/auth.js"
 import { generateObjectId } from "../lib/id.js"
 import { sqlState } from "../observability/dbTrace.js"
@@ -77,14 +74,18 @@ export async function recordAuditEvent(event: AuditEvent): Promise<void> {
   }
 }
 
-/** Deletes the events that are older than the retention period. */
+/**
+ * Deletes the events that are older than the retention period. The DELETE has
+ * no condition: the policy of the table limits it to the expired events of all
+ * organizations. A condition would need a policy that lets each organization
+ * read them. The role makes the policy apply also when the process connects as
+ * the owner of the table, which has no policy.
+ */
 export async function deleteExpiredAuditEvents(): Promise<void> {
   try {
     await getSystemDb().transaction(async (tx) => {
-      await tx.execute(
-        sql`select set_config('app.audit_retention', 'on', true)`,
-      )
-      await tx.delete(auditEvents).where(auditEventExpired)
+      await tx.execute(sql`SET LOCAL ROLE ${sql.identifier(APP_ROLE_NAME)}`)
+      await tx.delete(auditEvents)
     })
   } catch (error) {
     log.error({
@@ -142,8 +143,10 @@ async function requestedOrganizationId(
       .limit(1)
     return invitation?.organizationId
   }
+  // A create has no organization yet. Better Auth ignores the field.
+  if (action === "organization.create") return undefined
   return (
-    text(body.organizationId) ??
+    text(body.organizationId) ||
     (ACTIVE_ORGANIZATION_ACTIONS.has(action)
       ? text(activeOrganizationId)
       : undefined)
@@ -209,6 +212,8 @@ async function noteSecondFactorUser(
   // Other signed cookies name other values of the same table, so check that
   // this is a two-factor challenge and that its value is a user.
   if (!challenge || !challenge.startsWith("2fa-")) return
+  // Better Auth checks the code of the signed-in user, not of the challenge.
+  if (await getSessionFromCtx(ctx)) return
   const { internalAdapter } = ctx.context
   const pending = await internalAdapter.findVerificationValue(challenge)
   if (!pending || pending.expiresAt <= new Date()) return

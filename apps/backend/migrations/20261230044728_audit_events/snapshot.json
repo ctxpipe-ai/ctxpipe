@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "9199c464-6d2c-4932-9584-2142f2fc156a",
+  "id": "df8d31e5-81a0-4171-a12f-65a107485768",
   "prevIds": ["c768bc4d-ce08-42cf-889c-6569fbbc74cc"],
   "ddl": [
     {
@@ -12814,7 +12814,7 @@
       "as": "PERMISSIVE",
       "for": "SELECT",
       "roles": ["public"],
-      "using": "\"audit_events\".\"organization_id\" = current_setting('app.organization_id', true) OR (occurred_at < now() - interval '400 days' AND current_setting('app.audit_retention', true) = 'on')",
+      "using": "\"audit_events\".\"organization_id\" = current_setting('app.organization_id', true)",
       "withCheck": null,
       "name": "audit_events_select",
       "entityType": "policies",
@@ -12825,7 +12825,7 @@
       "as": "PERMISSIVE",
       "for": "DELETE",
       "roles": ["public"],
-      "using": "occurred_at < now() - interval '400 days' AND current_setting('app.audit_retention', true) = 'on'",
+      "using": "occurred_at < now() - interval '400 days'",
       "withCheck": null,
       "name": "audit_events_delete",
       "entityType": "policies",

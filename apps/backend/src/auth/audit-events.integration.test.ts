@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import { getSystemDb, withOrgDbContext } from "../db/client.js"
 import { auditEvents } from "../db/schema/audit_events.js"
-import { organizations, passkeys, users } from "../db/schema/auth.js"
+import { passkeys, users } from "../db/schema/auth.js"
 import { generateObjectId } from "../lib/id.js"
 import { asOwner } from "../test/as-owner.js"
 import { totpCode } from "../test/totp.js"
@@ -116,7 +116,9 @@ describe("the audit log (Postgres)", () => {
         expect.objectContaining({ outcome: "failure", organizationId: null }),
       ]),
     )
-    expect(JSON.stringify(await eventsOf(seed.userId))).not.toContain("@")
+    expect(JSON.stringify(await eventsOf(seed.userId))).not.toContain(
+      seed.email,
+    )
   })
 
   it("keeps the invitation, the membership, the role and the removal in the organization", async () => {
@@ -271,6 +273,13 @@ describe("the audit log (Postgres)", () => {
         [PERSONAL_API_KEY_ORGANIZATIONS_HEADER]: seed.orgId,
       })
     ).json()) as { id: string; key: string }
+    // Better Auth takes an unknown configuration as a personal key.
+    const refused = await post(
+      "/api-key/create",
+      { configId: "unknown", name: "audit", organizationId: seed.orgId },
+      seed.cookie,
+    )
+    expect(refused.ok).toBe(false)
     const deleted = await post(
       "/api-key/delete",
       { configId: "organization", keyId: orgKey.id },
@@ -289,6 +298,11 @@ describe("the audit log (Postgres)", () => {
         action: "api_key.create",
         organizationId: null,
         targetId: personal.id,
+      }),
+      expect.objectContaining({
+        action: "api_key.create",
+        outcome: "failure",
+        organizationId: null,
       }),
       expect.objectContaining({
         action: "api_key.delete",
@@ -362,6 +376,15 @@ describe("the audit log (Postgres)", () => {
     expect(statuses.at(-1)).toBe(400)
     const events = (await eventsOf(guest.id, "sign_in")).slice(before)
     expect(events.map((e) => e.outcome)).toEqual(statuses.map(() => "failure"))
+    // A signed-in user's own code is checked, not the one of the challenge.
+    const other = cookieOf(
+      await post("/sign-in/email", { email: guest.email, password: PASSWORD }),
+    )
+    await post(
+      "/two-factor/verify-totp",
+      { code: "wrong!" },
+      `${seed.cookie}; ${other}`,
+    )
     // The challenge is gone, so the user is not known any more.
     await post("/two-factor/verify-totp", { code: "wrong!" }, challenge)
     expect(await eventsOf(guest.id, "sign_in")).toHaveLength(
@@ -462,23 +485,36 @@ describe("the audit log (Postgres)", () => {
     expect(await eventsOf(actorId)).toHaveLength(2)
   })
 
-  it("keeps the events of an organization that its owner deleted", async () => {
-    const created = (await (
-      await post(
+  it("keeps the create and the delete of an organization after it is gone", async () => {
+    const slug = `audit-${suffix}`
+    const create = () =>
+      post(
         "/organization/create",
-        { name: `Audit ${suffix}`, slug: `audit-${suffix}` },
+        { name: "Audit", slug, organizationId: seed.orgId },
         seed.cookie,
       )
-    ).json()) as { id: string }
-    await getSystemDb()
-      .delete(organizations)
-      .where(eq(organizations.id, created.id))
-
-    expect(await eventsOf(seed.userId, "organization.create")).toContainEqual(
-      expect.objectContaining({
-        organizationId: created.id,
-        targetId: created.id,
-      }),
+    const created = (await (await create()).json()) as { id: string }
+    // The slug is taken. The request names an organization that it cannot act on.
+    expect((await create()).ok).toBe(false)
+    const deleted = await post(
+      "/organization/delete",
+      { organizationId: created.id },
+      seed.cookie,
     )
+    expect(deleted.status).toBe(200)
+
+    const events = await eventsOf(seed.userId)
+    const ofCreated = { organizationId: created.id, targetId: created.id }
+    expect(
+      events.filter((e) => e.action.startsWith("organization.")).slice(-3),
+    ).toEqual([
+      expect.objectContaining({ action: "organization.create", ...ofCreated }),
+      expect.objectContaining({
+        action: "organization.create",
+        outcome: "failure",
+        organizationId: null,
+      }),
+      expect.objectContaining({ action: "organization.delete", ...ofCreated }),
+    ])
   })
 })

@@ -3,17 +3,6 @@ import { index, pgPolicy, pgTable, text, timestamp } from "drizzle-orm/pg-core"
 
 import { orgCondition } from "./org-rls.js"
 
-/**
- * True for an event that is older than the retention period: 12 months, and
- * time to read them.
- */
-export const auditEventExpired = sql`occurred_at < now() - interval '400 days'`
-
-/** Only the transaction of the retention job sets this. */
-const inRetentionJob = sql.raw(
-  "current_setting('app.audit_retention', true) = 'on'",
-)
-
 export const AUDIT_ACTIONS = [
   "sign_in",
   "organization.create",
@@ -36,10 +25,10 @@ export const AUDIT_ACTIONS = [
  * `src/auth/audit-events.ts` writes it. It holds ids and fixed values only.
  *
  * It has no foreign key: an event stays after the delete of its user or its
- * organization. The policies let the app role add an event and read the
- * events of the organization of the transaction. The retention job can read
- * and delete the expired events: a DELETE with a condition must read its rows.
- * There is no policy for UPDATE, so the app role cannot change an event.
+ * organization. The policies let the app role add an event, read the events
+ * of the organization of the transaction, and delete an event that is older
+ * than the retention period: 12 months, and time to read them. There is no
+ * policy for UPDATE, so the app role cannot change an event.
  */
 export const auditEvents = pgTable.withRLS(
   "audit_events",
@@ -67,11 +56,11 @@ export const auditEvents = pgTable.withRLS(
     pgPolicy("audit_events_insert", { for: "insert", withCheck: sql`true` }),
     pgPolicy("audit_events_select", {
       for: "select",
-      using: sql`${orgCondition(t.organizationId)} OR (${auditEventExpired} AND ${inRetentionJob})`,
+      using: orgCondition(t.organizationId),
     }),
     pgPolicy("audit_events_delete", {
       for: "delete",
-      using: sql`${auditEventExpired} AND ${inRetentionJob}`,
+      using: sql`occurred_at < now() - interval '400 days'`,
     }),
   ],
 )

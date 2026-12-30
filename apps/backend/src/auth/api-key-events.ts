@@ -218,9 +218,9 @@ export function apiKeyLifecycleEvents(): BetterAuthPlugin {
                     ? orgId
                     : step !== "api_key.create"
                       ? storedKeyOrgs.get(ctx.context)
-                      : personal
-                        ? undefined
-                        : requestedOrg,
+                      : body.configId === "organization"
+                        ? requestedOrg
+                        : undefined,
                   // A refused request can name any text as the key.
                   targetId: failed ? undefined : keyId,
                 })
