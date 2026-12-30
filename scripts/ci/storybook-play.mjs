@@ -1,7 +1,7 @@
 import { readFileSync, statfsSync, statSync } from "node:fs"
 import { createServer } from "node:http"
 import { createRequire } from "node:module"
-import { basename, dirname, extname, join } from "node:path"
+import { extname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 // Plays Storybook stories in a headless Chromium, one page for each story.
@@ -306,27 +306,6 @@ export async function playStories(
   { trace = false, beforePlay, afterPlay, viewport } = {},
 ) {
   const { chromium } = createRequire(join(ui, "package.json"))("playwright")
-  // Cosmograph (the knowledge graph canvas) loads the DuckDB-Wasm worker and
-  // its WebAssembly module (about 40 MB) from jsDelivr when it starts. Thus a
-  // play of a graph story waited on the internet: when jsDelivr was slow, the
-  // graph did not start before the bound of the play (CTX-1437). The context
-  // serves these files from the DuckDB-Wasm package that Cosmograph uses. The
-  // URL names the version of that package, so the files are the same.
-  const cosmographReact = createRequire(join(ui, "package.json")).resolve(
-    "@cosmograph/react/package.json",
-  )
-  const cosmograph = createRequire(cosmographReact).resolve(
-    "@cosmograph/cosmograph/package.json",
-  )
-  const duckdbDist = dirname(
-    createRequire(cosmograph).resolve(
-      "@duckdb/duckdb-wasm/dist/duckdb-eh.wasm",
-    ),
-  )
-  const duckdbVersion = JSON.parse(
-    readFileSync(join(duckdbDist, "../package.json"), "utf8"),
-  ).version
-  const duckdbCdn = `https://cdn.jsdelivr.net/npm/@duckdb/duckdb-wasm@${duckdbVersion}/dist/`
   // The browser starts with a time zone and a language that no pin uses, so
   // the Testing/Play host story fails when a pin of playContext is missing.
   const browser = await chromium.launch({
@@ -354,9 +333,8 @@ export async function playStories(
       // goes out of the page origin, and the story fails with a message that
       // names the request. Thus a play or a screenshot never waits on the
       // internet, and a story that needs a file of the internet fails at
-      // once, on each host (CTX-1437). The routes below this one serve the
-      // page origin and the DuckDB-Wasm files: Playwright tries the route
-      // that was added last first.
+      // once, on each host (CTX-1437). The route below this one serves the
+      // page origin: Playwright tries the route that was added last first.
       const outside = []
       await context.route("**/*", (route) => {
         const request = route.request()
@@ -372,19 +350,6 @@ export async function playStories(
         await route
           .fetch({ url: `${storybookUrl}${pathname}${search}` })
           .then((response) => route.fulfill({ response }))
-          .catch(() => route.abort().catch(() => undefined))
-      })
-      // The DuckDB-Wasm worker fetches the module from the jsDelivr origin,
-      // so the response must allow that cross-origin read. A file that is not
-      // in the package fails its request.
-      await context.route(`${duckdbCdn}*`, (route) => {
-        const file = basename(new URL(route.request().url()).pathname)
-        return route
-          .fulfill({
-            path: join(duckdbDist, file),
-            contentType: mime[extname(file)],
-            headers: { "access-control-allow-origin": "*" },
-          })
           .catch(() => route.abort().catch(() => undefined))
       })
       const page = await context.newPage()

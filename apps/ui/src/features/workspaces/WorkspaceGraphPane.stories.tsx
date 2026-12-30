@@ -78,9 +78,13 @@ export const Loading = meta.story({
  * knowledge links: a full graph with nodes and edges.
  */
 export const Populated = meta.story({
+  // With reduced motion the graph shows when its layout has stopped, so each
+  // screenshot is the same.
+  tags: ["reduced-motion"],
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(canvas.queryByText(/but no edges yet/)).toBeNull() // play-timing: ok the pane draws this note from props, with no request
+    await waitForGraphReady(canvasElement)
+    await expect(canvas.queryByText(/but no edges yet/)).toBeNull()
   },
   args: {
     pending: false,
@@ -90,8 +94,7 @@ export const Populated = meta.story({
 
 /**
  * Knowledge graph pane of a Workspace in a narrow pane, where a member explores
- * how the knowledge links: the graph data arrived, and ctxpipe prepares the
- * view.
+ * how the knowledge links: a full graph with the tips open.
  */
 export const NarrowPane = meta.story({
   args: {
@@ -99,6 +102,10 @@ export const NarrowPane = meta.story({
     graph: docsWorkspaceGraph,
   },
   decorators: [paneFrame("w-96")],
+  tags: ["reduced-motion"],
+  play: async ({ canvasElement }) => {
+    await waitForGraphReady(canvasElement)
+  },
 })
 
 /**
@@ -111,6 +118,10 @@ export const WidePane = meta.story({
     graph: docsWorkspaceGraph,
   },
   decorators: [paneFrame("w-full max-w-5xl")],
+  tags: ["reduced-motion"],
+  play: async ({ canvasElement }) => {
+    await waitForGraphReady(canvasElement)
+  },
 })
 
 /**
@@ -122,7 +133,7 @@ export const NodesWithoutRelationships = meta.story({
     intent:
       "Catches a graph with nodes but no edges that shows a blank pane. It says how many nodes it has and that it has no edges yet. Not for graphs with edges.",
   },
-  tags: ["required"],
+  tags: ["required", "reduced-motion"],
   args: {
     pending: false,
     graph: {
@@ -137,6 +148,7 @@ export const NodesWithoutRelationships = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
+    await waitForGraphReady(canvasElement)
     await waitFor(() =>
       expect(canvas.getByText(/has 28 nodes but no edges yet/)).toBeVisible(),
     )

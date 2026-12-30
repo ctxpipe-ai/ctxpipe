@@ -1,11 +1,9 @@
-import { expect, waitFor, within } from "storybook/test"
+import { within } from "storybook/test"
 
 /**
  * Story-only wait of a graph play: it ends when the knowledge graph canvas in
  * `root` is ready for the user. The canvas mounts its tool rail ("Reset view")
- * when it shows the graph, at the end of its first layout. A canvas with a
- * timeline also needs the timeline data: until it loads, "Play history" is
- * disabled. Then the wait also ends only when that button is enabled.
+ * when it shows the graph, at the end of its first layout.
  *
  * The time of the layout depends on the CPU, because the screenshot container
  * renders WebGL on the CPU. In 30 runs of each graph play with one CPU and no
@@ -16,13 +14,9 @@ import { expect, waitFor, within } from "storybook/test"
  * the wait ends when the canvas is ready.
  */
 export async function waitForGraphReady(root: HTMLElement) {
-  const graph = within(root)
-  await waitFor(
-    async () => {
-      graph.getByRole("button", { name: "Reset view" })
-      const history = graph.queryByRole("button", { name: "Play history" })
-      if (history) await expect(history).toBeEnabled()
-    },
+  await within(root).findByRole(
+    "button",
+    { name: "Reset view" },
     { timeout: 70_000 },
   )
 }

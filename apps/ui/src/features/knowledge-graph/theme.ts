@@ -16,7 +16,6 @@ export const KIND_PALETTE = [
 export const KIND_FALLBACK_COLOR = "#71717a"
 /** Zinc 300 at half strength: the edges are neutral, the points carry the accent. */
 export const LINK_BASE = "rgba(212, 212, 216, 0.5)"
-export const UNKNOWN_COLOR = "#52525b"
 export const PAGE_BG = "#09090b"
 
 function hashStringToIndex(s: string, mod: number): number {

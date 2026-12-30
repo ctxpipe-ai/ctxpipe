@@ -34,9 +34,9 @@ function staticValueImportSpecifiers(source: string): string[] {
   return specifiers.filter(Boolean)
 }
 
-function pullsCosmographOnSsr(specifier: string): boolean {
+function pullsGraphOnSsr(specifier: string): boolean {
   return (
-    specifier.includes("cosmograph") ||
+    specifier.includes("cosmos.gl") ||
     specifier.endsWith("/WorkspaceGraphPane") ||
     specifier.includes("KnowledgeGraphExplorer") ||
     specifier.includes("KnowledgeGraphCosmographCanvas")
@@ -79,7 +79,7 @@ function walkStaticLocalImports(entry: string): string[] {
     seen.add(file)
     const source = readFileSync(file, "utf8")
     for (const specifier of staticValueImportSpecifiers(source)) {
-      if (pullsCosmographOnSsr(specifier)) {
+      if (pullsGraphOnSsr(specifier)) {
         hits.push(`${file} -> ${specifier}`)
         continue
       }
@@ -91,7 +91,7 @@ function walkStaticLocalImports(entry: string): string[] {
 }
 
 describe("workspace document SSR module graph", () => {
-  it("does not statically import Cosmograph or the graph pane", () => {
+  it("does not statically import the graph engine or the graph pane", () => {
     const hits = workspaceDocumentEntries.flatMap((file) =>
       walkStaticLocalImports(file),
     )
@@ -102,19 +102,5 @@ describe("workspace document SSR module graph", () => {
     const source = readFileSync(join(here, "WorkspacePane.tsx"), "utf8")
     expect(source).toMatch(/import\(\s*["']\.\/WorkspaceGraphPane["']\s*\)/)
     expect(source).toMatch(/ClientOnly/)
-  })
-
-  it("aliases Cosmograph CSS for Vite, esbuild optimizeDeps, and Nitro", () => {
-    const source = readFileSync(join(uiRoot, "../vite.config.ts"), "utf8")
-    expect(source).toContain('preset: "bun"')
-    expect(source).toMatch(
-      /resolve:[\s\S]*alias:[\s\S]*@\/cosmograph\/style\.module\.css/,
-    )
-    expect(source).toMatch(
-      /optimizeDeps:[\s\S]*alias:[\s\S]*@\/cosmograph\/style\.module\.css/,
-    )
-    expect(source).toMatch(
-      /nitroV2Plugin\(\{[\s\S]*alias:[\s\S]*@\/cosmograph\/style\.module\.css/,
-    )
   })
 })

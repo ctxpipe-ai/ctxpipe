@@ -36,7 +36,6 @@
     "apps/ui": {
       "entry": [
         "src/lib/serverTelemetryNitroPlugin.ts",
-        "src/cosmograph/style.module.css",
         "src/routes/**/*.{ts,tsx}",
         "src/**/*.stories.tsx",
         "src/**/*.test.{ts,tsx}",
