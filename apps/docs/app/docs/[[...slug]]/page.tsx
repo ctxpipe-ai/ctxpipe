@@ -17,6 +17,7 @@ import type { Metadata } from "next"
 import { notFound, redirect } from "next/navigation"
 import type { ComponentProps, ComponentType } from "react"
 
+import { socialImage } from "@/lib/social-image"
 import { source } from "@/lib/source"
 
 import { ConfluenceDataFlowDiagram } from "../components/confluence-data-flow-diagram"
@@ -178,7 +179,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       siteName: "ctxpipe docs",
       title,
       description: data.description,
+      images: [socialImage(page.url, title)],
     },
-    twitter: { card: "summary", title, description: data.description },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description: data.description,
+    },
   }
 }

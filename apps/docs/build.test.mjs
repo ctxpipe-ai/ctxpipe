@@ -53,11 +53,39 @@ test("the production docs expose search results and readable agent guides", asyn
   assert.doesNotMatch(security, /<\/?HostedDiagram\b/)
   const index = await (await fetch(`${origin}/llms.txt`)).text()
   const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text()
-  const addresses = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)]
-    .map((match) => match[1])
-    .filter((url) => new URL(url).pathname.startsWith("/docs/"))
+  const pages = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+    (match) => new URL(match[1]),
+  )
+  const addresses = pages.filter((url) => url.pathname.startsWith("/docs/"))
   assert.ok(addresses.length > 0)
-  for (const url of addresses) assert.ok(index.includes(`${url}.mdx)`), url)
+  for (const url of addresses)
+    assert.ok(index.includes(`${url}.mdx)`), url.href)
+  // Each page has a preview image of its own, and the build makes it.
+  const images = await Promise.all(
+    pages.map(async ({ pathname: path }) => {
+      const html = await (await fetch(origin + path)).text()
+      const image = html.match(
+        /<meta property="og:image" content="([^"]+)"/,
+      )?.[1]
+      assert.ok(image, `No preview image on ${path}`)
+      assert.match(
+        html,
+        /<meta name="twitter:card" content="summary_large_image"/,
+        path,
+      )
+      const file = await fetch(origin + new URL(image).pathname)
+      assert.equal(file.headers.get("content-type"), "image/png", image)
+      const bytes = Buffer.from(await file.arrayBuffer())
+      // The width and the height are in the first chunk of a PNG file.
+      assert.deepEqual(
+        [bytes.readUInt32BE(16), bytes.readUInt32BE(20)],
+        [1200, 630],
+      )
+      return image
+    }),
+  )
+  assert.equal(new Set(images).size, pages.length)
+  assert.equal((await fetch(`${origin}/og/docs/no-page.png`)).status, 404)
   // Cloudflare caches robots.txt, so it must not get the one-year default of a static route.
   const robots = await fetch(`${origin}/robots.txt`)
   assert.equal(
