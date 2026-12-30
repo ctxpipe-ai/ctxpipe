@@ -1,38 +1,34 @@
-import { IconAlertTriangle, IconCircleCheck } from "@tabler/icons-react"
+import { IconCircleCheck } from "@tabler/icons-react"
 import { useLocation } from "@tanstack/react-router"
-import { Link } from "react-aria-components"
+import { type ComponentProps, useEffect, useState } from "react"
+import { flushSync } from "react-dom"
 
 import { SkeletonCapLine, useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
+import { SOURCE_ANCHOR_PREFIX } from "@/features/workspace-sources/source-provider-ui"
 import { WORKSPACE_UPGRADES_HASH } from "@/features/workspace-upgrades/queries"
-import {
-  useUpgradesStatus,
-  WorkspaceUpgrades,
-} from "@/features/workspace-upgrades/WorkspaceUpgrades"
-import { focusVisibleClassName } from "@/lib/focus-styles"
-import { cn } from "@/lib/utils"
+import { WorkspaceUpgrades } from "@/features/workspace-upgrades/WorkspaceUpgrades"
 
-import { DangerCard } from "./settings/DangerCard"
-import { GeneralCard } from "./settings/GeneralCard"
-import { GraphCard, graphStatus } from "./settings/GraphCard"
-import { RepositoryCard, useWriteAccess } from "./settings/RepositoryCard"
+import { ContextRepositoryDialog } from "./settings/ContextRepositoryDialog"
+import { DangerRow } from "./settings/DangerRow"
+import { GeneralRow } from "./settings/GeneralRow"
+import { GraphRow } from "./settings/GraphRow"
+import { NeedsYou } from "./settings/NeedsYou"
+import { RepositoryRow } from "./settings/RepositoryRow"
 import {
-  jumpToSettingsCard,
+  jumpToSettingsRow,
   type SettingsPart,
-  settingsPartTitle,
-} from "./settings/SettingsCard"
-import {
-  SourcesCard,
-  useSourcesNeedYou,
-  useWorkspaceActivity,
-} from "./settings/SourcesCard"
+  SettingsRows,
+} from "./settings/SettingsRows"
+import { SourcesRow, useWorkspaceActivity } from "./settings/SourcesRow"
+import { useWorkspaceNeeds } from "./settings/use-workspace-needs"
 import type { WorkspaceDetail } from "./types"
 
 /**
- * Workspace settings: one card for each part of the Workspace. Each card
- * states its state one time, in its body, and holds its own settings and
- * actions. The line at the top names the parts that need the user and the
- * parts at work, with a link to each card.
+ * Workspace settings. At the top is the one list of what the user must do,
+ * or a line that says that nothing needs the user. Under it, each part of the
+ * Workspace is a closed row with its state in a word. The user opens a row
+ * for its settings and its details.
  */
 export function WorkspaceSettingsPane(props: {
   orgSlug: string
@@ -42,149 +38,109 @@ export function WorkspaceSettingsPane(props: {
   /** Opens the Workspace chat with this prompt in the composer. */
   onFixWithAgent?: (prompt: string) => void
 }) {
-  const { orgSlug, workspace } = props
+  const { orgSlug, workspace, onFixWithAgent } = props
   const hash = useLocation({ select: (location) => location.hash })
-  const upgrades = useUpgradesStatus(orgSlug, workspace.slug)
-  const summaryLoading = useSkeletonHold(upgrades.loading)
+  const needs = useWorkspaceNeeds(orgSlug, workspace)
+  const loading = useSkeletonHold(needs.loading)
   const activity = useWorkspaceActivity(orgSlug, workspace.slug)
-  const sourcesNeedYou = useSourcesNeedYou(orgSlug, workspace)
-  const graph = graphStatus(workspace, activity.hydrate)
-  const access = useWriteAccess(workspace)
-
-  const needs: SettingsPart[] = [
-    ...(upgrades.needsYou ? (["upgrades"] as const) : []),
-    ...(sourcesNeedYou ? (["sources"] as const) : []),
-    ...(graph.needsYou ? (["graph"] as const) : []),
-    ...(access.needsYou ? (["repository"] as const) : []),
-  ]
-  // A part that needs the user shows one time, in the first line.
-  const running: SettingsPart[] = [
-    ...(upgrades.working ? (["upgrades"] as const) : []),
-    ...(activity.sources.length ? (["sources"] as const) : []),
-    ...(graph.working ? (["graph"] as const) : []),
-  ].filter((part) => !needs.includes(part))
+  const [repositoryOpen, setRepositoryOpen] = useState(false)
+  const [openParts, setOpenParts] = useState<
+    NonNullable<ComponentProps<typeof SettingsRows>["expandedKeys"]>
+  >([])
+  const open = (part: SettingsPart) =>
+    setOpenParts((parts) => new Set([...parts, part]))
+  // A link to a part opens its row. The server does not get the hash, so this
+  // reads it after the first render.
+  useEffect(() => {
+    const part =
+      hash === WORKSPACE_UPGRADES_HASH
+        ? "upgrades"
+        : hash.startsWith(SOURCE_ANCHOR_PREFIX)
+          ? "sources"
+          : null
+    if (part) open(part)
+  }, [hash])
 
   return (
-    // The pane is a container: the cards take columns when it is wide.
+    // The pane is a container: the rows take columns when it is wide.
     <div
       data-settings-scroll
       className="@container min-h-0 flex-1 overflow-auto"
     >
-      <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
+      <div className="mx-auto flex max-w-4xl flex-col gap-group px-6 py-6">
         <header>
           <TitleBlock
             size="page"
             title="Workspace settings"
             description={
-              summaryLoading ? (
-                <SkeletonCapLine className="type-body" boneClassName="w-72" />
+              loading ? (
+                <SkeletonCapLine className="type-body" boneClassName="w-40" />
+              ) : needs.needs.length ? null : needs.checking ? (
+                // The work can still find a problem: no good news yet.
+                <p className="type-body">{needs.checking}</p>
               ) : (
-                <SettingsSummary needs={needs} running={running} />
+                <p className="flex items-start gap-2">
+                  <IconCircleCheck
+                    className="cap-icon text-teal-300"
+                    aria-hidden
+                  />
+                  <span className="type-body">Nothing needs you.</span>
+                </p>
               )
             }
           />
         </header>
 
-        <WorkspaceUpgrades
-          orgSlug={orgSlug}
-          workspaceSlug={workspace.slug}
-          landing={hash === WORKSPACE_UPGRADES_HASH}
-          {...(props.onFixWithAgent
-            ? { onFixWithAgent: props.onFixWithAgent }
-            : {})}
-        />
-        <SourcesCard
-          orgSlug={orgSlug}
-          workspace={workspace}
-          activity={activity}
-          needsYou={sourcesNeedYou}
-        />
-        <GraphCard
-          orgSlug={orgSlug}
-          workspace={workspace}
-          hydrate={activity.hydrate}
-          onOpenFile={props.onOpenFile}
-          onFixWithAgent={props.onFixWithAgent}
-        />
-        <RepositoryCard orgSlug={orgSlug} workspace={workspace} />
-        <GeneralCard orgSlug={orgSlug} workspace={workspace} />
-        <DangerCard orgSlug={orgSlug} workspace={workspace} />
+        {!loading && needs.needs.length ? (
+          <NeedsYou
+            orgSlug={orgSlug}
+            workspace={workspace}
+            state={needs}
+            onShowDetails={(part) => {
+              // The row must be open before the page moves to it.
+              flushSync(() => open(part))
+              jumpToSettingsRow(part)
+            }}
+            onSelectRepository={() => setRepositoryOpen(true)}
+            onFixWithAgent={onFixWithAgent}
+          />
+        ) : null}
+
+        <SettingsRows expandedKeys={openParts} onExpandedChange={setOpenParts}>
+          <WorkspaceUpgrades
+            orgSlug={orgSlug}
+            workspaceSlug={workspace.slug}
+            upgrades={needs.upgrades}
+            accessBack={needs.accessBack}
+            waiting={needs.waiting}
+            {...(onFixWithAgent ? { onFixWithAgent } : {})}
+          />
+          <SourcesRow
+            orgSlug={orgSlug}
+            workspace={workspace}
+            activity={activity}
+          />
+          <GraphRow
+            workspace={workspace}
+            hydrate={activity.hydrate}
+            onOpenFile={props.onOpenFile}
+            onFixWithAgent={onFixWithAgent}
+          />
+          <RepositoryRow
+            orgSlug={orgSlug}
+            workspace={workspace}
+            onChangeRepository={() => setRepositoryOpen(true)}
+          />
+          <GeneralRow orgSlug={orgSlug} workspace={workspace} />
+          <DangerRow orgSlug={orgSlug} workspace={workspace} />
+        </SettingsRows>
       </div>
+      <ContextRepositoryDialog
+        orgSlug={orgSlug}
+        workspace={workspace}
+        isOpen={repositoryOpen}
+        onOpenChange={setRepositoryOpen}
+      />
     </div>
   )
-}
-
-/** The top line: the parts that need the user, then the parts at work. */
-function SettingsSummary(props: {
-  needs: SettingsPart[]
-  running: SettingsPart[]
-}) {
-  const { needs, running } = props
-  const runningLine = running.length ? (
-    <span className="text-muted-foreground">
-      {needs.length ? "Running: " : "Nothing needs you. Running: "}
-      <PartLinks parts={running} tone="muted" />
-    </span>
-  ) : null
-  if (needs.length === 0 && running.length === 0)
-    return (
-      <p className="flex items-start gap-2">
-        <IconCircleCheck className="cap-icon text-teal-300" aria-hidden />
-        <span className="type-body">Everything is up to date.</span>
-      </p>
-    )
-  if (needs.length === 0)
-    return (
-      <p className="flex items-start gap-2">
-        <span aria-hidden className="cap-icon flex items-center justify-center">
-          <span className="ctx-status-pulse size-1.5 rounded-full bg-teal-400" />
-        </span>
-        <span className="type-body">{runningLine}</span>
-      </p>
-    )
-  return (
-    <div className="flex flex-col gap-pair">
-      <p className="flex items-start gap-2 text-foreground">
-        <IconAlertTriangle className="cap-icon text-amber-300" aria-hidden />
-        <span className="type-body">
-          {needs.length} {needs.length === 1 ? "part needs" : "parts need"} you:{" "}
-          <PartLinks parts={needs} tone="attention" />
-        </span>
-      </p>
-      {runningLine ? (
-        // The empty icon box puts the line on the text edge of the line above.
-        <p className="flex items-start gap-2">
-          <span aria-hidden className="cap-icon" />
-          <span className="type-meta">{runningLine}</span>
-        </p>
-      ) : null}
-    </div>
-  )
-}
-
-function PartLinks(props: {
-  parts: SettingsPart[]
-  tone: "attention" | "muted"
-}) {
-  return props.parts.map((part, index) => (
-    <span key={part}>
-      {index > 0 ? (
-        <span aria-hidden className="text-muted-foreground">
-          {" · "}
-        </span>
-      ) : null}
-      <Link
-        onPress={() => jumpToSettingsCard(part)}
-        className={cn(
-          "cursor-pointer rounded-md underline underline-offset-2",
-          props.tone === "attention"
-            ? "text-amber-200 decoration-amber-200/40 hover:decoration-amber-200"
-            : "text-muted-foreground decoration-muted-foreground/40 hover:text-foreground",
-          focusVisibleClassName,
-        )}
-      >
-        {settingsPartTitle[part]}
-      </Link>
-    </span>
-  ))
 }

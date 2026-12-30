@@ -20,6 +20,7 @@ import {
 import { getLogger } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 
 export const workspaceSourcesSyncInputSchema = z.discriminatedUnion("kind", [
   z
@@ -122,6 +123,9 @@ export const workspaceSourcesSync = defineWorkflow(
       }))
     const adapter = SOURCE_ADAPTERS[input.provider]
     if (!adapter) return { fetchedScopes: 0, workspaces: [] }
+    // Before the run takes its webhook events: the events that come during a
+    // pause join this run.
+    await waitWhileIngestionPaused(step, input.orgId)
     const sync = (event: unknown) =>
       syncConnectionSources({
         orgId: input.orgId,

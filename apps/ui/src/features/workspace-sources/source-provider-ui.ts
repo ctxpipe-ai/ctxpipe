@@ -65,7 +65,6 @@ export function sourceProviderLabel(provider: SourceProvider): string {
   return SOURCE_SCOPES[provider].label
 }
 
-/** The anchor of a provider section in the Workspace settings pane. */
 /**
  * Scrolls to the provider group that the URL hash names (a "Used in" link of
  * the Connectors page). True when the hash names `element`.
@@ -76,8 +75,12 @@ export function scrollToLinkedSource(element: HTMLElement | null): boolean {
   return true
 }
 
+/** The start of each anchor that names a provider group in Workspace settings. */
+export const SOURCE_ANCHOR_PREFIX = "source-"
+
+/** The anchor of a provider group in Workspace settings. */
 export function sourceAnchorId(provider: SourceProvider): string {
-  return `source-${provider}`
+  return `${SOURCE_ANCHOR_PREFIX}${provider}`
 }
 
 /** The settings pane link of a Workspace, scrolled to one provider section. */

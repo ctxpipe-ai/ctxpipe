@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router"
 import { parseError } from "evlog"
-import { type ReactNode, useEffect, useMemo } from "react"
+import { type ReactNode, useEffect, useMemo, useState } from "react"
 
 import { AppShell } from "@/components/AppShell"
 import { Button } from "@/components/ui/Button"
@@ -11,15 +11,18 @@ import { SpinnerLine } from "@/components/ui/spinner"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { GithubOwnAppNotice } from "@/features/connectors/components/GithubOwnAppNotice"
 import { resolveGithubSetupOrganization } from "@/features/connectors/githubConnectFlow"
+import { checkWorkspaceWriteAccess } from "@/features/workspaces/queries"
 import { client, userClient } from "@/lib/api"
 import { ApiError, readApiJson } from "@/lib/api-result"
 import { useListOrganizations } from "@/lib/auth-client"
 import {
   consumeGithubSetupOrgHint,
+  consumeGithubSetupReturn,
   GITHUB_DRAFT_CONNECTION_KEY,
   GITHUB_POPUP_NAME,
   GITHUB_SETUP_RESULT_KEY,
   GITHUB_SETUP_RESULT_MESSAGE,
+  type GithubAccessTarget,
   getActiveGithubPopupFlowState,
   githubAuthorizeUrlOf,
 } from "@/lib/popup"
@@ -48,6 +51,10 @@ type ConnectGithubViewProps = {
   installationId: number
   selectedOrganizationSlug: string
   connectionId?: string
+  /** The Workspace that the user comes back to after GitHub asks to authorize. */
+  workspaceSlug?: string
+  /** Replaces the GitHub setup page of the organization as the next page. */
+  onRegistered?: () => void
 }
 
 function MissingInstallationIdView() {
@@ -168,6 +175,8 @@ export function ConnectGithubView({
   installationId,
   selectedOrganizationSlug,
   connectionId,
+  workspaceSlug,
+  onRegistered,
 }: ConnectGithubViewProps) {
   const navigate = useNavigate()
 
@@ -180,6 +189,7 @@ export function ConnectGithubView({
         json: {
           installationId,
           ...(connectionId ? { connectionId } : {}),
+          ...(workspaceSlug ? { workspaceSlug } : {}),
         },
       })
       await readApiJson(res, {
@@ -192,6 +202,10 @@ export function ConnectGithubView({
         localStorage.removeItem(GITHUB_DRAFT_CONNECTION_KEY)
       } catch {
         // ignore
+      }
+      if (onRegistered) {
+        onRegistered()
+        return
       }
       navigate({
         to: "/$orgSlug/github/setup",
@@ -305,6 +319,59 @@ export function ConnectGithubView({
   )
 }
 
+/**
+ * Brings the user back to the Workspace whose access they changed on GitHub,
+ * and checks the access. Only a page whose popup the browser blocked comes
+ * here. A new install of the App registers first.
+ * It is exported so that the stories can render it.
+ */
+export function WorkspaceReturnView(props: {
+  target: GithubAccessTarget
+  installationId?: number
+}) {
+  const { target, installationId } = props
+  const navigate = useNavigate()
+  const [registered, setRegistered] = useState(
+    installationId === undefined || installationId === target.installationId,
+  )
+  const { mutate, isIdle } = useMutation({
+    mutationFn: () =>
+      checkWorkspaceWriteAccess(target.orgSlug, target.workspaceSlug),
+    // The Workspace shows its state, also when the check did not start.
+    onSettled: () =>
+      navigate({
+        to: "/$orgSlug/ws/$workspaceSlug",
+        params: {
+          orgSlug: target.orgSlug,
+          workspaceSlug: target.workspaceSlug,
+        },
+        search: { pane: "settings" },
+        replace: true,
+      }),
+  })
+  useEffect(() => {
+    if (registered && isIdle) mutate()
+  }, [registered, isIdle, mutate])
+
+  if (!registered && installationId !== undefined)
+    return (
+      <ConnectGithubView
+        installationId={installationId}
+        selectedOrganizationSlug={target.orgSlug}
+        connectionId={target.connectionId}
+        workspaceSlug={target.workspaceSlug}
+        onRegistered={() => setRegistered(true)}
+      />
+    )
+  return (
+    <AppShell>
+      <GithubSetupMain>
+        <SpinnerLine>Checking write access…</SpinnerLine>
+      </GithubSetupMain>
+    </AppShell>
+  )
+}
+
 function DotGitHubSetupPage() {
   const search = Route.useSearch()
   const popupFlow = useMemo(() => getActiveGithubPopupFlowState(), [])
@@ -324,7 +391,21 @@ function DotGitHubSetupPage() {
     return <CloseOnly />
   }
 
-  return <DirectSetupPage />
+  return <FullPageSetup />
+}
+
+/** GitHub came back to the page itself, not to a popup. */
+function FullPageSetup() {
+  const search = Route.useSearch()
+  const target = useMemo(() => consumeGithubSetupReturn(), [])
+  return target ? (
+    <WorkspaceReturnView
+      target={target}
+      installationId={search.installation_id}
+    />
+  ) : (
+    <DirectSetupPage />
+  )
 }
 
 function DirectSetupPage() {

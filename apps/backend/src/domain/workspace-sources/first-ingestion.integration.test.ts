@@ -14,9 +14,13 @@ import {
 import { workspaceSources } from "../../db/schema/workspace_sources.js"
 import { workspaces } from "../../db/schema/workspaces.js"
 import { codesearchBaseUrl } from "../../lib/agentToolRuntime.js"
+import { setOrgFeature } from "../../models/org-features.js"
+import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { createLogger, withLogger } from "../../observability/logger.js"
+import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { usePlainGitNetwork } from "../../services/git/plain-git-remote.js"
+import { setBillingPlan, turnBillingOn } from "../../test/billing-plan.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
 import { resolveRepositoryRef } from "../codeIngestion/queue.js"
 import { linkPlainGitSource } from "./first-ingestion.js"
@@ -43,11 +47,12 @@ const sourceText = (commit?: string) =>
  */
 async function withPlainGitWorkspace(
   check: (f: Fixture) => Promise<void>,
+  options: { namespaceId?: string } = {},
 ): Promise<void> {
   vi.stubEnv("SANDBOX_PROVIDER", "nitro")
   try {
     await withNativeHydrationFixture(
-      { github: true, githubWriteView: "writable" },
+      { github: true, githubWriteView: "writable", ...options },
       async (f) => {
         await f.publish()
         const restore = usePlainGitNetwork({
@@ -306,5 +311,111 @@ it.each([
         hash: tip,
       })
     })
+  },
+)
+
+it(
+  "starts a source over the limit by itself when billing raises the limit",
+  { timeout: 120_000 },
+  async () => {
+    await withPlainGitWorkspace(
+      async (f) => {
+        await turnBillingOn(f.org.id)
+        const setLimit = (sourceLimit: number) =>
+          setBillingPlan(f.org.id, { sourceLimit })
+        const statuses = async () =>
+          (
+            await listWorkspaceSourceRows({
+              orgId: f.org.id,
+              workspaceId: f.workspaceId,
+            })
+          ).map((row) => row.status)
+
+        await setLimit(0)
+        await mergeSource(f, sourceText())
+        expect(await statuses()).toEqual(["over_limit"])
+        expect(await ingestionRequested(f.org.id)).toBe(false)
+
+        await setLimit(1)
+        await vi.waitFor(
+          async () => {
+            expect(await statuses()).toEqual(["ok"])
+            expect(await ingestionRequested(f.org.id)).toBe(true)
+          },
+          { timeout: 60_000, interval: 500 },
+        )
+      },
+      { namespaceId: openWorkflowNamespaceId() },
+    )
+  },
+)
+
+it(
+  "ends the limit and the pause by itself when billing goes off for the organization",
+  { timeout: 120_000 },
+  async () => {
+    await withPlainGitWorkspace(
+      async (f) => {
+        const { waitWhileIngestionPaused } =
+          await import("../../openworkflow/ingestion-pause.js")
+        const { enqueueWorkspaceTipCheck } =
+          await import("../../openworkflow/enqueue-workspace-tip-check.js")
+        await turnBillingOn(f.org.id)
+        await setBillingPlan(f.org.id, {
+          sourceLimit: 0,
+          state: "ingestion_paused",
+        })
+        await mergeSource(f, sourceText())
+        expect((await sourceRow(f.org.id))?.status).toBe("over_limit")
+        const held = f.runner.defineWorkflow(
+          { name: "held-ingestion" },
+          async ({ step }) => {
+            await waitWhileIngestionPaused(step, f.org.id)
+            return "resumed"
+          },
+        )
+        // A worker claims each run, but it knows only the workflows from
+        // before it was made. Thus a new worker replaces the one of the
+        // fixture.
+        await f.worker.stop()
+        const worker = f.runner.newWorker({ concurrency: 2 })
+        await worker.start()
+        try {
+          const run = await held.run()
+          const result = run.result({ timeoutMs: 60_000 })
+          await vi.waitFor(
+            async () =>
+              expect(
+                (
+                  await f.backend.listStepAttempts({
+                    workflowRunId: run.workflowRun.id,
+                    limit: 100,
+                  })
+                ).data.map((step) => [step.stepName, step.status]),
+              ).toContainEqual(["await-ingestion-resumed", "running"]),
+            { timeout: 20_000, interval: 200 },
+          )
+
+          await setOrgFeature(f.org.id, "billing", "off")
+          // The hourly check, with no plan request.
+          await enqueueWorkspaceTipCheck(f.org.id, {
+            error: (error) => {
+              throw error
+            },
+          })
+          expect(await result).toBe("resumed")
+          await vi.waitFor(
+            async () => {
+              expect((await sourceRow(f.org.id))?.status).toBe("ok")
+              expect(await ingestionRequested(f.org.id)).toBe(true)
+            },
+            { timeout: 60_000, interval: 500 },
+          )
+        } finally {
+          await worker.stop()
+        }
+      },
+      { namespaceId: openWorkflowNamespaceId() },
+    )
   },
 )

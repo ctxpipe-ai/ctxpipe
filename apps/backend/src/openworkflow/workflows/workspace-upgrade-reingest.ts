@@ -52,6 +52,7 @@ import { settledChildren } from "../child-runs.js"
 import { enqueueWorkflow } from "../client.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 import { enqueueWorkspaceHydrate } from "../enqueue-workspace-hydrate.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { isWorkflowControlSignal } from "../isSleepSignal.js"
 import { workflowRunEnded } from "../run-ended.js"
 import type { IngestStepFailures } from "./ingestion-shard.js"
@@ -244,6 +245,8 @@ export function defineWorkspaceUpgradeReingestRepository(
     },
     async ({ input: queuedInput, step, run }): Promise<RepositoryResult> => {
       const input = repositoryInputSchema.parse(queuedInput)
+      // The approval, or an automatic retry, can come before a pause.
+      await waitWhileIngestionPaused(step, input.orgId)
       const runId = await step.run({ name: "start" }, async () => {
         const handle = await enqueueWorkflow(
           repositoryIngestionV2.spec,

@@ -11,10 +11,10 @@ type ConversationRoutes = V1["conversations"][":conversationId"]
 /** The response types come from the backend routes through the Hono client. */
 type WorkspaceListRead = InferResponseType<V1["workspaces"]["$get"], 200>
 
-/** `conversationWritable`: older responses omit it, and the UI falls back to the write status. */
+/** Older responses omit `conversationWritable` (the UI falls back to the write status) and `writeAccessFix` (no fix button shows). */
 export type Workspace = WithOptional<
   WorkspaceListRead["items"][number],
-  "conversationWritable"
+  "conversationWritable" | "writeAccessFix"
 >
 
 export type WorkspaceListResponse = Omit<WorkspaceListRead, "items"> & {
@@ -27,7 +27,7 @@ type WorkspaceDetailRead = InferResponseType<WorkspaceRoutes["$get"], 200>
 export type WorkspaceDetail = Omit<
   WithOptional<
     WorkspaceDetailRead,
-    "skippedFiles" | "hydratePhases" | "conversationWritable"
+    "skippedFiles" | "hydratePhases" | "conversationWritable" | "writeAccessFix"
   >,
   "linkedRepositories"
 > & { linkedRepositories: WorkspaceLinkedRepository[] }

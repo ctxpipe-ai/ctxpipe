@@ -9,6 +9,7 @@ import {
   nextPersistedWriteProbe,
   probeWorkspaceWriteAccess,
   WRITE_STATUS_REASONS,
+  writeAccessFix,
   writeStatusFromClassification,
   writeStatusFromGithubProbeError,
 } from "./write-status.js"
@@ -75,6 +76,34 @@ describe("writeStatusFromGithubProbeError", () => {
     expect(writeStatusFromGithubProbeError({ status: 404 })).toEqual({
       writeStatus: "read_only",
       readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+    })
+  })
+
+  it.each([
+    {
+      name: "a token for a repository that the installation does not have (422)",
+      status: 422,
+      message:
+        "There is at least one repository that does not exist or is not accessible to the parent installation.",
+      reason: WRITE_STATUS_REASONS.notInInstallation,
+    },
+    {
+      name: "a suspended installation (403)",
+      status: 403,
+      message: "This installation has been suspended",
+      reason: WRITE_STATUS_REASONS.notInInstallation,
+    },
+    {
+      name: "a permission that the installation does not have (422)",
+      status: 422,
+      message:
+        "The permissions requested are not granted to this installation.",
+      reason: WRITE_STATUS_REASONS.contentsWriteDenied,
+    },
+  ])("maps $name to lost access", ({ status, message, reason }) => {
+    expect(writeStatusFromGithubProbeError({ status, message })).toEqual({
+      writeStatus: "read_only",
+      readOnlyReason: reason,
     })
   })
 
@@ -203,42 +232,56 @@ describe("probeWorkspaceWriteAccess", () => {
 })
 
 describe("nextPersistedWriteProbe", () => {
-  it("does not persist read_only over writable on a lookup miss or unknown probe", () => {
+  const failed = {
+    writeStatus: "unknown",
+    readOnlyReason: WRITE_STATUS_REASONS.checkFailed,
+  } as const
+  const lost = {
+    writeStatus: "read_only",
+    readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
+  } as const
+  const writable = { writeStatus: "writable", readOnlyReason: null } as const
+
+  it.each(["writable", "read_only"])(
+    "keeps the stored status (%s) when GitHub does not answer",
+    (currentStatus) => {
+      expect(
+        nextPersistedWriteProbe({ currentStatus, probe: failed }),
+      ).toBeNull()
+    },
+  )
+
+  it("records a failed check when no answer is known", () => {
     expect(
-      nextPersistedWriteProbe({
-        currentStatus: "writable",
-        probe: {
-          writeStatus: "read_only",
-          readOnlyReason: WRITE_STATUS_REASONS.notInInstallation,
-        },
-      }),
-    ).toEqual({ writeStatus: "unknown", readOnlyReason: null })
-    expect(
-      nextPersistedWriteProbe({
-        currentStatus: "writable",
-        probe: { writeStatus: "unknown", readOnlyReason: null },
-      }),
-    ).toEqual({ writeStatus: "unknown", readOnlyReason: null })
+      nextPersistedWriteProbe({ currentStatus: "unknown", probe: failed }),
+    ).toEqual(failed)
   })
 
-  it("persists a positive deny and a proven writable result", () => {
+  it("records each answer of GitHub at once", () => {
     expect(
-      nextPersistedWriteProbe({
-        currentStatus: "writable",
-        probe: {
-          writeStatus: "read_only",
-          readOnlyReason: WRITE_STATUS_REASONS.contentsWriteDenied,
-        },
-      }),
-    ).toEqual({
-      writeStatus: "read_only",
-      readOnlyReason: WRITE_STATUS_REASONS.contentsWriteDenied,
-    })
+      nextPersistedWriteProbe({ currentStatus: "writable", probe: lost }),
+    ).toEqual(lost)
     expect(
-      nextPersistedWriteProbe({
-        currentStatus: "unknown",
-        probe: { writeStatus: "writable", readOnlyReason: null },
-      }),
-    ).toEqual({ writeStatus: "writable", readOnlyReason: null })
+      nextPersistedWriteProbe({ currentStatus: "read_only", probe: writable }),
+    ).toEqual(writable)
+  })
+})
+
+describe("writeAccessFix", () => {
+  it.each([
+    ["notInInstallation", "github_access"],
+    ["contentsWriteDenied", "github_access"],
+    ["githubNotConnected", "select_repository"],
+    ["nonGithubHost", "select_repository"],
+    ["formatInvalid", "format_file"],
+    ["checkFailed", "check_again"],
+    ["protectedBranch", null],
+    ["formatAhead", "upgrade_ctxpipe"],
+  ] as const)("%s: %s", (reason, fix) => {
+    expect(writeAccessFix(WRITE_STATUS_REASONS[reason])).toBe(fix)
+  })
+
+  it("gives no fix when nothing blocks the Workspace", () => {
+    expect(writeAccessFix(null)).toBeNull()
   })
 })

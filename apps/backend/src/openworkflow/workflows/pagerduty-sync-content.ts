@@ -11,6 +11,7 @@ import {
 import { parsePagerdutyConfigYamlContent } from "../../services/pagerduty/config-yaml.js"
 import { capturePagerdutyContent } from "../../services/pagerduty/sync.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 import { isWorkflowControlSignal } from "../isSleepSignal.js"
 import { workspaceConnectorMirror } from "./workspace-connector-mirror.js"
 
@@ -29,6 +30,7 @@ export const pagerdutySyncContent = defineWorkflow(
     schema: pagerdutySyncContentInputSchema,
   },
   async ({ input, step, run }) => {
+    await waitWhileIngestionPaused(step, input.orgId)
     const env = parseEnv(process.env as Record<string, string | undefined>)
     const markSyncFailed = () =>
       finalizePagerdutyBindingAfterContentWorkflow({

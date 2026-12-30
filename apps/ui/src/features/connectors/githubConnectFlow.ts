@@ -1,6 +1,14 @@
 import { githubInstallationIsLinked } from "@/features/connectors/queries/github-connector"
 
 /**
+ * One installation on GitHub can serve more than one organization. A person
+ * who clears its selected repositories there takes the access from the others,
+ * so each entry to the connect flow says this first.
+ */
+export const KEEP_GITHUB_REPOSITORIES_NOTE =
+  "If ctxpipe is already on the GitHub account, keep the repositories that are selected there."
+
+/**
  * Pure decision helper for GitHub connector “start connect” — easy to unit test.
  * Mirrors {@link useGithubConnectFlow} branching without browser APIs.
  */

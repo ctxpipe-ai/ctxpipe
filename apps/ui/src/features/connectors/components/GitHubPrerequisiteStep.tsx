@@ -5,6 +5,7 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { TitleBlock } from "@/components/ui/TitleBlock"
+import { KEEP_GITHUB_REPOSITORIES_NOTE } from "@/features/connectors/githubConnectFlow"
 import { useGithubConnectFlow } from "@/features/connectors/useGithubConnectFlow"
 
 type GitHubPrerequisiteStepProps = {
@@ -41,7 +42,8 @@ export function GitHubPrerequisiteStep({
           description={
             <>
               {sourceName} content is written into a Workspace on GitHub, so a
-              GitHub connection is required before you can continue.
+              GitHub connection is required before you can continue.{" "}
+              {KEEP_GITHUB_REPOSITORIES_NOTE}
             </>
           }
         />

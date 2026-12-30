@@ -3,9 +3,128 @@ import { describe, expect, it } from "vitest"
 import {
   workspaceHydrateInFlight,
   workspaceHydrateView,
+  workspacePollMs,
   workspacePrepareNeedsPoll,
   workspaceProjectionReady,
+  writeAccessPollMs,
 } from "./projection"
+
+const loaded = {
+  hydrateStatus: "ready",
+  desiredSha: "aaa",
+  activeProjectionSha: "aaa",
+  hydrateError: null,
+  writeStatus: "writable",
+  readOnlyReason: null,
+  conversationWritable: true,
+}
+const blocked = {
+  writeStatus: "read_only",
+  readOnlyReason: "No access.",
+  conversationWritable: false,
+}
+const checking = {
+  writeStatus: "unknown",
+  readOnlyReason: null,
+  conversationWritable: false,
+}
+const filesFailed = {
+  hydrateStatus: "failed",
+  hydrateError: "No access.",
+}
+
+const lostRepository = {
+  id: "lnk_1",
+  workspaceId: "ws_1",
+  gitUrl: "https://github.com/acme/app",
+  desiredRef: null,
+  desiredSha: "aaa",
+  indexedSha: null,
+  createdAt: "2026-10-01T10:00:00.000Z",
+  indexingStatus: "failed" as const,
+  indexingError:
+    "ctxpipe has no access to this repository. Connect GitHub to this Workspace, then retry.",
+}
+
+describe("workspacePollMs", () => {
+  it.each([
+    ["stops when the files are loaded and writes work", {}, false],
+    [
+      "stops when conversations open pull requests",
+      { ...blocked, conversationWritable: true },
+      false,
+    ],
+    ["is slow while something blocks writes", blocked, 30_000],
+    [
+      "is slow after a failed check",
+      { ...checking, readOnlyReason: "GitHub returned an error." },
+      30_000,
+    ],
+    ["is fast while a check runs", checking, 2000],
+    [
+      "is fast while a check runs and no files ever loaded",
+      { ...checking, ...filesFailed, activeProjectionSha: null },
+      2000,
+    ],
+    ["is slow while access is back but the files failed", filesFailed, 30_000],
+    [
+      "is slow while a linked repository has no access",
+      { linkedRepositories: [lostRepository] },
+      30_000,
+    ],
+    [
+      "is slow while a skipped file waits for a fix in Git",
+      { skippedFiles: [{ path: "a.md", reason: "malformed" as const }] },
+      30_000,
+    ],
+    [
+      "stops when no one can fix the skipped files",
+      {
+        skippedFiles: [
+          {
+            path: "a.md",
+            reason: "malformed" as const,
+            source: "legacy-overlay" as const,
+          },
+          { path: "b.md", reason: "duplicate_repository" as const },
+        ],
+      },
+      false,
+    ],
+    [
+      "stops when a linked repository failed for another cause",
+      {
+        linkedRepositories: [
+          { ...lostRepository, indexingError: "The parser stopped." },
+        ],
+      },
+      false,
+    ],
+    [
+      "is fast while the files load",
+      { ...blocked, hydrateStatus: "pending", desiredSha: "bbb" },
+      2000,
+    ],
+  ])("%s", (_name, state, expected) => {
+    expect(workspacePollMs({ ...loaded, ...state }, { stalled: false })).toBe(
+      expected,
+    )
+  })
+
+  it("is slow when a check takes too long", () => {
+    expect(workspacePollMs({ ...loaded, ...checking }, { stalled: true })).toBe(
+      30_000,
+    )
+  })
+})
+
+describe("writeAccessPollMs", () => {
+  it("does not wait for the files", () => {
+    expect(
+      writeAccessPollMs({ ...loaded, ...filesFailed }, { stalled: false }),
+    ).toBe(false)
+  })
+})
 
 describe("workspaceProjectionReady", () => {
   it("is ready once a projection SHA exists", () => {

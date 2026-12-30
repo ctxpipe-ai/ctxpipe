@@ -42,6 +42,8 @@ const ProofSchema = z.object({
   userId: z.string().min(1),
   installationId: z.number().int().positive(),
   connectionId: z.string().min(1).optional(),
+  /** The Workspace whose access the user gives back: the flow ends there. */
+  workspaceSlug: z.string().min(1).optional(),
   codeVerifier: z.string().min(1),
 })
 
@@ -272,9 +274,12 @@ export async function githubInstallationProofCallback(c: Context<AppEnv>) {
     installationId: proof.installationId,
     connectionId: installation.id,
   })
+  const page = proof.workspaceSlug
+    ? `ws/${encodeURIComponent(proof.workspaceSlug)}?pane=settings`
+    : "github/setup"
   return c.redirect(
     new URL(
-      `/${encodeURIComponent(proof.orgSlug)}/github/setup`,
+      `/${encodeURIComponent(proof.orgSlug)}/${page}`,
       env.AUTH_BASE_URL,
     ).toString(),
     302,

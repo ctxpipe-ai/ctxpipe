@@ -30,11 +30,15 @@ import {
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
 import { orgConnectionsOptions } from "@/features/connectors/queries/org-connections"
-import { workspaceNeedsFormatUpgrade } from "@/features/workspace-upgrades/format-gate"
+import {
+  formatUpgradeCopy,
+  workspaceNeedsFormatUpgrade,
+} from "@/features/workspace-upgrades/format-gate"
 import { FormatUpgradeNotice } from "@/features/workspace-upgrades/FormatUpgradeNotice"
 import { workspaceUpgradesOptions } from "@/features/workspace-upgrades/queries"
 import type { WorkspaceLinkedRepository } from "@/features/workspaces/types"
 import { focusVisibleClassName } from "@/lib/focus-styles"
+import { plural } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 import {
@@ -80,6 +84,7 @@ import {
   SourceEditorDialog,
   type SourceEditorTarget,
 } from "./SourceEditorDialog"
+import { SourcePlanNotice } from "./SourcePlanNotice"
 
 // The same dot + word shape as `ConnectorHealthIndicator` on the Connectors page.
 const statusBase = "inline-flex shrink-0 items-center gap-1.5 font-mono text-xs"
@@ -108,10 +113,11 @@ const STATUS_TAG: Record<
     className: `${statusBase} text-amber-400`,
     dotClassName: "size-1.5 rounded-full bg-amber-400",
   },
-}
-
-function plural(count: number, noun: string) {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`
+  over_limit: {
+    label: "Over the limit",
+    className: `${statusBase} text-amber-400`,
+    dotClassName: "size-1.5 rounded-full bg-amber-400",
+  },
 }
 
 /**
@@ -626,13 +632,31 @@ export function WorkspaceSources(props: {
       !data?.fileError
     : groups.length === 0 && unknownProvider.length === 0 && !data?.fileError
 
+  const upgradeNotice = (
+    <div className="mt-related">
+      {liveStatus ? (
+        // The list at the top of Workspace settings has the upgrade.
+        <p className="max-w-prose type-body text-muted-foreground">
+          {formatUpgradeCopy("sources").body}
+        </p>
+      ) : (
+        <FormatUpgradeNotice
+          orgSlug={orgSlug}
+          workspaceSlug={workspaceSlug}
+          context="sources"
+          items={upgradesQuery.data?.items ?? []}
+        />
+      )}
+    </div>
+  )
+
   return (
     // The section is the container of the table columns (`source-table.ts`).
     <section
       className="@container"
       aria-labelledby={liveStatus ? undefined : "workspace-sources"}
     >
-      {/* The live list is in the Sources card, which names it. Elsewhere,
+      {/* The live list is in the Sources row, which names it. Elsewhere,
           this heading names the section for a screen reader. */}
       {liveStatus ? null : (
         <h2 id="workspace-sources" className="sr-only">
@@ -705,7 +729,7 @@ export function WorkspaceSources(props: {
         <div className="mt-related">
           {/* The icon and the text, with Retry below the text: on a wide
               card, Retry at the far edge is away from the error that it
-              fixes. The Sources card (or the form around it) is the frame,
+              fixes. The Sources row (or the form around it) is the frame,
               so the alert has none. */}
           <InlineAlert
             variant="error"
@@ -726,14 +750,7 @@ export function WorkspaceSources(props: {
           </InlineAlert>
         </div>
       ) : needsUpgrade && isEmpty ? (
-        <div className="mt-related">
-          <FormatUpgradeNotice
-            orgSlug={orgSlug}
-            workspaceSlug={workspaceSlug}
-            context="sources"
-            items={upgradesQuery.data?.items ?? []}
-          />
-        </div>
+        upgradeNotice
       ) : isEmpty ? (
         <EmptyState
           align="start"
@@ -748,16 +765,7 @@ export function WorkspaceSources(props: {
         />
       ) : (
         <>
-          {needsUpgrade ? (
-            <div className="mt-related">
-              <FormatUpgradeNotice
-                orgSlug={orgSlug}
-                workspaceSlug={workspaceSlug}
-                context="sources"
-                items={upgradesQuery.data?.items ?? []}
-              />
-            </div>
-          ) : null}
+          {needsUpgrade ? upgradeNotice : null}
           {data?.fileError ? (
             <div className="mt-related">
               <InlineAlert
@@ -767,6 +775,16 @@ export function WorkspaceSources(props: {
                 {data.fileError}
               </InlineAlert>
             </div>
+          ) : null}
+          {/* In Workspace settings, the list at the top of the page has it. */}
+          {data?.plan && !liveStatus ? (
+            <SourcePlanNotice
+              orgSlug={orgSlug}
+              plan={data.plan}
+              overLimitCount={
+                items.filter((item) => item.status === "over_limit").length
+              }
+            />
           ) : null}
           <div className="mt-related overflow-hidden rounded-md border border-white/[0.06]">
             {liveStatus ? null : (
@@ -900,7 +918,12 @@ export function WorkspaceSources(props: {
                           : {})}
                       />
                       <GithubSourceNotes
-                        sources={sources}
+                        // The plan notice and the tag of the row explain it.
+                        sources={sources.map((source) =>
+                          source.status === "over_limit"
+                            ? { ...source, statusDetail: null }
+                            : source,
+                        )}
                         pendingAdds={pendingAdds}
                         pendingOf={pendingOf}
                         compact={liveStatus !== undefined}

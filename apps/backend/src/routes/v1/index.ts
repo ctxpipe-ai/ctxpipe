@@ -11,6 +11,7 @@ import {
 } from "../../auth/withAuth.js"
 import { ingestToolBridgeRoutes } from "../../domain/ingestion/ingest-tools.js"
 import { atlassianOauthCallbackRoutes } from "./atlassian-oauth-callback.js"
+import { billingRoutes } from "./billing.js"
 import { orgCapabilitiesRoutes } from "./capabilities.js"
 import { atlassianConnectorRoutes } from "./connectors-atlassian.js"
 import { buildkiteConnectorRoutes } from "./connectors-buildkite.js"
@@ -112,6 +113,10 @@ const plainConnectorScoped = new OpenAPIHono<AppEnv>()
   .use("*", requireOrgAdminOrOwner)
   .route("/", plainConnectorRoutes)
 
+const billingScoped = new OpenAPIHono<AppEnv>()
+  .use("*", requireOrgAdminOrOwner)
+  .route("/", billingRoutes)
+
 // Only the sync path: this app mounts on "/connectors" beside other routes.
 const connectionSyncScopedGate = new OpenAPIHono<AppEnv>()
 connectionSyncScopedGate.use("/:connectionId/sync", requireOrgAdminOrOwner)
@@ -149,6 +154,7 @@ function createOrgScopedV1<BasePath extends string>(
     .route("/connectors/slack", slackConnectorScoped)
     .route("/org/atlassian-oauth", orgAtlassianOauthReadRoutes)
     .route("/org/atlassian-oauth", orgAtlassianOauthAdminRoutes)
+    .route("/billing", billingScoped)
     .route("/capabilities", orgCapabilitiesRoutes)
     .route("/connectors", connectorsListRoutes)
     .route("/connectors", connectionUsageRoutes)

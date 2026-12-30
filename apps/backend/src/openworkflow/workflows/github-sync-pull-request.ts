@@ -21,6 +21,7 @@ import {
   commitGithubMirror,
   readGithubMirrorFiles,
 } from "../github-mirror-steps.js"
+import { waitWhileIngestionPaused } from "../ingestion-pause.js"
 
 const GithubSyncPullRequestCandidateSchema = z.object({
   state: z.enum(["open", "closed"]),
@@ -63,6 +64,7 @@ export const githubSyncPullRequest = defineWorkflow(
   async ({ input, step, run }) => {
     if (input.candidate && !shouldMirrorGithubPullRequest(input.candidate))
       return { written: 0, skipped: "policy" as const }
+    await waitWhileIngestionPaused(step, input.orgId)
     const target = await step.run(
       { name: "capture-github-pr-mirror-target" },
       () => captureGithubMirrorTarget(input),
@@ -113,7 +115,7 @@ export const githubSyncPullRequest = defineWorkflow(
       target,
       files,
       deletePaths: [],
-      prefix: `${GITHUB_PR_PULLS_PREFIX}${target.repository}/`,
+      prefixes: [`${GITHUB_PR_PULLS_PREFIX}${target.repository}/`],
       reason: "Mirroring GitHub pull requests",
       stepNames: {
         readStamps: "read-github-pr-mirror-stamps",
@@ -166,11 +168,20 @@ export async function enqueueGithubPrBackfills(input: {
   orgId: string
   workspaceId: string
   gitUrls: readonly string[]
+  /** One more backfill of the links, also when one ran before. */
+  deliveryId?: string
 }): Promise<void> {
   for (const gitUrl of input.gitUrls)
     await enqueueWorkflow(
       githubSyncPullRequest.spec,
       { orgId: input.orgId, workspaceId: input.workspaceId, gitUrl },
-      { idempotencyKey: `github-pr-backfill:${input.workspaceId}:${gitUrl}` },
+      {
+        idempotencyKey: [
+          "github-pr-backfill",
+          input.workspaceId,
+          gitUrl,
+          ...(input.deliveryId ? [input.deliveryId] : []),
+        ].join(":"),
+      },
     )
 }

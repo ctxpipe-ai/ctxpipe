@@ -1975,25 +1975,6 @@ export async function persistHydrateRetry(
   })
 }
 
-/** Clear a failed write-access check so the UI shows a new check in progress. */
-export async function persistWriteCheckRetry(
-  workspaceId: string,
-): Promise<WorkspaceRecord | undefined> {
-  return orgSql(async () => {
-    const [updated] = await getOrgDb()
-      .update(workspaces)
-      .set({ readOnlyReason: null, updatedAt: new Date() })
-      .where(
-        and(
-          eq(workspaces.id, workspaceId),
-          eq(workspaces.writeStatus, "unknown"),
-        ),
-      )
-      .returning()
-    return updated
-  })
-}
-
 /** Remote permission results apply only to the exact binding that was probed. */
 export async function persistWriteStatus(
   expected: WorkspaceWriteProbeBinding,
@@ -2020,6 +2001,11 @@ export async function persistWriteStatus(
           sql`${workspaces.githubConnectionId} is not distinct from ${expected.githubConnectionId}`,
           sql`${workspaces.desiredDefaultBranch} is not distinct from ${expected.desiredDefaultBranch}`,
           sql`${workspaces.desiredSha} is not distinct from ${expected.desiredSha}`,
+          // Another check can store an answer while this one runs. A failed
+          // check does not replace it.
+          write.readOnlyReason === WRITE_STATUS_REASONS.checkFailed
+            ? eq(workspaces.writeStatus, WORKSPACE_WRITE_STATUSES.unknown)
+            : undefined,
         ),
       )
       .returning({ id: workspaces.id })

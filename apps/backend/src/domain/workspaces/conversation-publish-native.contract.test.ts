@@ -434,6 +434,12 @@ const HUMAN_UNIT = "---\nkind: Service\nname: Checkout\n---\n\n# Checkout\n"
 const GENERATED_UNIT =
   "---\nkind: Service\nname: Billing\ngenerated_by: ctxpipe-extract\nsources:\n  - https://github.com/fixture/billing\n---\n\n# Billing\n"
 
+const MIRROR_PATH = "github/pulls/fixture/billing/12--1.md"
+const mirrorFile = (updatedAt: string) =>
+  `---\ntitle: Retry payments\n${updatedAt}\nsources:\n  - sources/github/fixture/billing.md\n---\n\n# Retry payments\n`
+const conflictMarkers = (current: string, incoming: string) =>
+  `<<<<<<< default branch\n${current}\n=======\n${incoming}\n>>>>>>> ctxpipe write (keep the correct lines)`
+
 // CTX-722: a chat agent can change the Workspace sources config, because a
 // publish only reaches the session branch, and the change reaches the default
 // branch only through a pull request that a person merges. The agent cannot
@@ -478,6 +484,16 @@ it.each([
     name: "renames a generated file",
     edit: "git mv knowledge/services/billing.md knowledge/services/billing-v2.md",
     reason: null,
+  },
+  {
+    name: "resolves the merge markers of a mirror file",
+    edit: `printf '%s' ${shellSingleQuote(mirrorFile("updatedAt: 2"))} > ${MIRROR_PATH}`,
+    reason: null,
+  },
+  {
+    name: "hides generated_by in merge markers",
+    edit: `printf '%s' ${shellSingleQuote(HUMAN_UNIT.replace("name: Checkout\n", `name: Checkout\n${conflictMarkers("generated_by: ctxpipe-extract", "x: 1")}\n`))} > knowledge/services/checkout.md`,
+    reason: "host_only_field",
   },
   {
     name: "renames a pushed text file with ownership fields to Markdown",
@@ -553,6 +569,10 @@ it.each([
           { path: ".ctxpipe/sources.yaml", body: "sources: []\n" },
           { path: "knowledge/services/checkout.md", body: HUMAN_UNIT },
           { path: "knowledge/services/billing.md", body: GENERATED_UNIT },
+          {
+            path: MIRROR_PATH,
+            body: mirrorFile(conflictMarkers("updatedAt: 2", "updatedAt: 1")),
+          },
           ...(format === undefined
             ? []
             : [

@@ -20,6 +20,7 @@ import {
 import { findRepositoryByGithubInstallation } from "../../../models/repositories.js"
 import { startLostAccessRebuilds } from "../../../openworkflow/enqueue-codesearch-rebuild.js"
 import { enqueueRepositoryIngestionWorkflow } from "../../../openworkflow/enqueue-repository-ingestion.js"
+import { enqueueRequestedTipCheck } from "../../../openworkflow/enqueue-workspace-tip-check.js"
 import { noteResolvedWebhookConnections } from "../attribution.js"
 import { maybeEnqueueConfluenceSyncOnConfigPush } from "./github-confluence-push.js"
 import {
@@ -134,6 +135,7 @@ async function registerInstallationFromConnectionWebhook(
     connectionId,
     env: ctx.env,
     log: ctx.log,
+    callerChecksTip: true,
   })
   // A repository that lost access indexes again now that it can be back.
   await startLostAccessRebuilds({
@@ -411,6 +413,7 @@ async function processInstallationRepositoriesEvent(
         env: ctx.env,
         log: ctx.log,
         repoFullNames,
+        callerChecksTip: true,
       })
       // A repository that lost access indexes again now that it is back.
       await startLostAccessRebuilds({
@@ -429,6 +432,31 @@ async function processInstallationRepositoriesEvent(
     ctx,
     { repoFullNames, deliveryId },
   )
+}
+
+/**
+ * An installation event can change the access of each org on the
+ * installation: one org can remove a repository that another org uses. Check
+ * the access of all of them now, so that no Workspace waits for the hourly
+ * check. This is the one check of the event: a rebind before it queues none.
+ * Events that come together share a check.
+ */
+async function enqueueAccessTipChecks(
+  payload: unknown,
+  ctx: GithubWebhookContext,
+  opts: ProcessGithubWebhookOpts | undefined,
+) {
+  const parsed = z
+    .object({ installation: z.object({ id: z.number() }) })
+    .safeParse(payload)
+  if (!parsed.success) return
+  const installations = await listInstallationsByGithubInstallationId(
+    parsed.data.installation.id,
+    opts?.connectionId,
+    ctx.env,
+  )
+  for (const orgId of new Set(installations.map((row) => row.orgId)))
+    await enqueueRequestedTipCheck(orgId, ctx.log)
 }
 
 export async function processGithubWebhookPayload(
@@ -463,6 +491,7 @@ export async function processGithubWebhookPayload(
         githubConnectionId: opts?.connectionId,
         deliveryId: opts?.deliveryId,
       })
+      await enqueueAccessTipChecks(payload, ctx, opts)
       return
     case "installation_repositories":
       await processInstallationRepositoriesEvent(
@@ -471,6 +500,7 @@ export async function processGithubWebhookPayload(
         ctx,
         opts?.deliveryId,
       )
+      await enqueueAccessTipChecks(payload, ctx, opts)
       return
     case "pull_request":
       await maybeEnqueueUpgradeScanForPullRequest({

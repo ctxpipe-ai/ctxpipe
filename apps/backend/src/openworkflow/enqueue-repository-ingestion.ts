@@ -13,6 +13,7 @@ import {
   RepositoryBeingDeletedError,
   type RepositoryIngestionIntent,
 } from "../models/repository-ingestion-requests.js"
+import { isRepositoryOverSourceLimit } from "../models/workspace-sources.js"
 import { createLogger, withLogger } from "../observability/logger.js"
 import { enqueueWorkflow } from "./client.js"
 import { isWorkflowControlSignal } from "./isSleepSignal.js"
@@ -42,13 +43,15 @@ export type RepositoryIngestionChildStep = Parameters<
 
 /**
  * Acknowledge one native owner before publishing queued state; retry a lost
- * acknowledgement by its key. `null`: the repository is marked for deletion
- * or gone, so no run starts.
+ * acknowledgement by its key. No run starts when the repository is marked for
+ * deletion or gone (`null`), or when its sources are over the limit of the
+ * plan (`refused`, ADR-083).
  */
 export async function enqueueRepositoryIngestionWorkflow(
   input: RepositoryIngestionEnqueueInput,
   log: { error: (err: Error) => void },
-): Promise<{ workflowRunId: string } | null> {
+): Promise<{ workflowRunId: string } | { refused: "over_limit" } | null> {
+  if (await isRepositoryOverSourceLimit(input)) return { refused: "over_limit" }
   return admitRepositoryIngestion(input, log).catch((error: unknown) => {
     if (error instanceof RepositoryBeingDeletedError) return null
     throw error

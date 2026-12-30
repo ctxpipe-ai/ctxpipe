@@ -97,6 +97,32 @@ export function workspaceSourcesOptions(
   })
 }
 
+/**
+ * The same read for the list of what needs the user in Workspace settings. A
+ * problem of a source goes away after a step on another page or by another
+ * person, so this read runs again while there is one. Each read asks GitHub
+ * for the open pull requests, so no other page polls.
+ */
+export function watchedWorkspaceSourcesOptions(
+  orgSlug: string,
+  workspaceSlug: string,
+) {
+  const options = workspaceSourcesOptions(orgSlug, workspaceSlug)
+  return queryOptions({
+    ...options,
+    refetchInterval: (query) => {
+      const { data } = query.state
+      return data &&
+        (data.plan?.ingestionPaused ||
+          data.fileError ||
+          data.pendingChanges.length ||
+          data.items.some((item) => item.status !== "ok"))
+        ? pollWhileOk(30_000)(query)
+        : false
+    },
+  })
+}
+
 export function connectionUsageOptions(orgSlug: string, connectionId: string) {
   return queryOptions({
     queryKey: workspaceSourceKeys.usage(orgSlug, connectionId),

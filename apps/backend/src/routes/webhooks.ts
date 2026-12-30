@@ -4,6 +4,7 @@ import { bodyLimit } from "hono/body-limit"
 import type { AppEnv } from "../app/env.js"
 import { applyAttribution } from "../observability/attribution.js"
 import { registerAtlassianWebhookRoute } from "./webhooks/atlassian/atlassian.js"
+import { registerBillingWebhookRoute } from "./webhooks/billing/billing.js"
 import { registerBuildkiteWebhookRoute } from "./webhooks/buildkite/buildkite.js"
 import { registerGithubWebhookRoute } from "./webhooks/github/github.js"
 import { registerLinearWebhookRoute } from "./webhooks/linear/linear.js"
@@ -58,4 +59,5 @@ export function registerWebhookRoutes(app: OpenAPIHono<AppEnv>) {
   registerPagerdutyWebhookRoute(app)
   registerBuildkiteWebhookRoute(app)
   registerPlainWebhookRoute(app)
+  registerBillingWebhookRoute(app)
 }

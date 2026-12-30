@@ -37,6 +37,7 @@ import {
   classifyAccounts,
   createBenchmarkOrganization,
 } from "../../models/account-classifications.js"
+import { isBillingFeatureOn, setOrgFeature } from "../../models/org-features.js"
 import { applyLogContract } from "../../observability/logContract.js"
 import { openWorkflowNamespaceId } from "../namespace.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
@@ -265,6 +266,13 @@ describe("the console role on workflow_runs", () => {
         "hour",
         "stage",
         "cost_usd",
+      ],
+      organization_plans: [
+        "organization_id",
+        "name",
+        "source_limit",
+        "state",
+        "as_of",
       ],
       organizations: [
         "id",
@@ -929,7 +937,19 @@ describe("admin.revoke-invite", () => {
 })
 
 describe("the fast path to off (admin.set-org-feature)", () => {
-  it("refuses each feature: no feature is known", async () => {
+  it("turns billing off for an organization, and does not turn it on", async () => {
+    await setOrgFeature(seed.orgId, "billing", "on")
+    const set = (value: string) =>
+      runAsConsole(
+        "admin.set-org-feature",
+        request({ organizationId: seed.orgId, feature: "billing", value }),
+      )
+    expect(await set("off")).toMatchObject({ previous: "on", value: "off" })
+    expect(await isBillingFeatureOn(seed.orgId)).toBe(false)
+    await expect(set("on")).rejects.toThrow()
+  })
+
+  it("refuses a feature that is not known", async () => {
     for (const feature of ["knowledge_plane", "no_such_feature"])
       await expect(
         runAsConsole(
