@@ -1063,6 +1063,7 @@ export const GraphRouteBuilding = meta.story({
     intent:
       "Catches a graph route that answers building after a ready phase, and the pane then shows an error. The pane shows the building state and opens the graph when a later read has it. Not for a pending phase.",
     storyRoute: graphPaneRoute,
+    visual: { skip: "Behavior test: it ends in the same state as Graph." },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)

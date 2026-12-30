@@ -179,7 +179,9 @@ export function ObservationTimeline({
             ))
           : null}
       </svg>
-      {/* The keyboard moves the edges with these; the pointer uses the SVG. */}
+      {/* The keyboard moves the edges with these; the pointer uses the SVG.
+          They are not a React Aria `Slider`: it can name a value only as a
+          number, so a screen reader would read a timestamp and not a date. */}
       {EDGES.map((edge) => {
         const time = (shown ?? history)[edge]
         const barCount = buckets.counts.length

@@ -1,5 +1,6 @@
 import { type PointerEvent as ReactPointerEvent, useState } from "react"
 
+import { LASSO_LINE } from "./theme"
 import { usePointerDrag } from "./use-pointer-drag"
 
 type LassoPath = [number, number][]
@@ -44,7 +45,7 @@ export function LassoOverlay({
       <polyline
         points={path.map((point) => point.join(",")).join(" ")}
         fill="none"
-        stroke="#ffffff"
+        stroke={LASSO_LINE}
         strokeWidth={2}
       />
     </svg>

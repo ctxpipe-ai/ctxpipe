@@ -19,6 +19,7 @@ export const LINK_BASE = "rgba(212, 212, 216, 0.5)"
 export const PAGE_BG = "#09090b"
 export const LABEL_TEXT = "rgb(212, 212, 216)"
 export const LABEL_BACKGROUND = "#31343f"
+export const LASSO_LINE = "#ffffff"
 
 function hashStringToIndex(s: string, mod: number): number {
   let h = 0
