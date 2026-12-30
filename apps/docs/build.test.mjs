@@ -33,6 +33,7 @@ test("the production docs expose search results and readable agent guides", asyn
     )
   }
   for (const [term, path] of [
+    ["CVE", "/docs/resources/security"],
     ["digest", "/docs/local-memory/capture"],
     ["AWS", "/docs/self-hosting/deployment/aws"],
     ["agentPoolSize", "/docs/self-hosting/deployment/aws-reference"],
@@ -45,6 +46,11 @@ test("the production docs expose search results and readable agent guides", asyn
       term,
     )
   }
+  const security = await (
+    await fetch(`${origin}/docs/resources/security.mdx`)
+  ).text()
+  assert.match(security, /Sandboxes have no internet route/)
+  assert.doesNotMatch(security, /<\/?HostedDiagram\b/)
   const index = await (await fetch(`${origin}/llms.txt`)).text()
   const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text()
   const addresses = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)]
@@ -52,6 +58,19 @@ test("the production docs expose search results and readable agent guides", asyn
     .filter((url) => new URL(url).pathname.startsWith("/docs/"))
   assert.ok(addresses.length > 0)
   for (const url of addresses) assert.ok(index.includes(`${url}.mdx)`), url)
+  // Cloudflare caches robots.txt, so it must not get the one-year default of a static route.
+  const robots = await fetch(`${origin}/robots.txt`)
+  assert.equal(
+    robots.headers.get("cache-control"),
+    "public, max-age=0, must-revalidate",
+  )
+  // A crawler with a group of its own ignores the `*` group, so each group needs the full rules.
+  const groups = (await robots.text())
+    .split("\n\n")
+    .filter((block) => block.startsWith("User-Agent:"))
+  assert.equal(groups.length, 2)
+  for (const group of groups)
+    assert.ok(group.endsWith("\nAllow: /\nDisallow: /api/"), group)
   const config = await (
     await fetch(`${origin}/docs/self-hosting/configuration.mdx`)
   ).text()
