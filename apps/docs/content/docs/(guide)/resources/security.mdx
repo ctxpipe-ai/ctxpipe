@@ -1,0 +1,228 @@
+---
+title: Hosted security
+description: How hosted ctxpipe controls access, separates organizations, isolates code, and recovers data.
+outline: sections
+---
+
+This page describes how we protect the code and knowledge that you connect to
+hosted ctxpipe. It also gives the limits of these controls, so that you can
+decide what to connect. To run ctxpipe on your own infrastructure, see
+[Self-hosting](/docs/self-hosting).
+
+## At a glance
+
+| Question | Answer |
+| --- | --- |
+| Where does the service run? | On AWS in US West (Oregon), `us-west-2`, behind Cloudflare. |
+| Who can read our data? | Each member of your organization. Authorized ctxpipe staff can read it to operate and test the service. See [Who can read your data](#who-can-read-your-data). |
+| What separates us from other customers? | The app checks access to the organization. Each data store then applies its own filter. |
+| Can a sandbox send our code to the internet? | A sandbox has no internet route. Chat and extraction use a proxy that allows only listed destinations. One limit stays: a DNS lookup can carry data out in its name. |
+| Do you train models on our content? | No. The product calls models only on zero data retention endpoints. The AI assistants of our engineers are separate. See [What model providers receive](#what-model-providers-receive). |
+| How do you back up our data? | We back up the database every four hours. A separate AWS account holds a daily copy for 35 days. |
+| Do you have SOC 2 or ISO 27001? | No. We plan to pursue both. See [Compliance and data requests](#compliance-and-data-requests). |
+
+## How the service connects
+
+<HostedDiagram>
+  Requests enter through Cloudflare and a tunnel that AWS opens. The app checks each caller before it reads a data store. Sandboxes have no internet route: a code index run connects only to Amazon S3. Chat and extraction use Amazon S3 for setup, and Agent Vault for the rest. Their model calls go back through the app. DNS lookups still work.
+</HostedDiagram>
+
+**Inbound.** Cloudflare terminates HTTPS and applies firewall rules. The app has
+no public IP address and no internet-facing load balancer. A process inside AWS
+opens an outbound
+[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/),
+and requests come back through it.
+
+**Outbound.** The app and its proxy reach the internet through
+[network address translation (NAT)](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat.html).
+They need this access for Git hosts, connectors, and model providers. Our
+internal services use private addresses.
+
+**Our own access.** Our operator console is behind Cloudflare Access. It admits
+only enrolled staff devices, and then it asks for a staff sign-in. It records
+who requested each administrative action, and why. AWS administrators sign in
+through IAM Identity Center.
+
+## Who can read your data
+
+<Callout type="warn" title="The organization is the access boundary">
+  Each member can read each Workspace in the organization. This includes a
+  mirrored page that the member cannot open in the original tool. Connect only
+  content that all members may read.
+</Callout>
+
+- **Members.** [Owners and admins](/docs/managing-organization#roles) manage
+  members and connections, and only from a signed-in browser session. Each
+  person can add two-factor authentication to their account. ctxpipe does not
+  offer SAML single sign-on or SCIM.
+- **People with access to the Git repository.** ctxpipe writes Workspace content
+  to a repository that you own. Its permissions control
+  [who can read the content in Git](/docs/connections#who-can-read-mirrored-content).
+- **MCP clients.** The [MCP tools](/docs/mcp/use-from-your-agent) are read-only.
+  An app that you connect with OAuth reads only the organizations that you
+  select, while you are a member. It can use the REST API to make changes only
+  if you allow that when you connect it. You can
+  [revoke an app](/docs/mcp/connected-apps#revoke-an-app) at any time.
+- **API keys.** An [organization key](/docs/mcp/api-keys) works only on MCP, for
+  one organization. It continues to work after its creator leaves, so revoke
+  the keys that you do not use. A personal key acts as you, also on the REST API.
+- **ctxpipe staff.** Authorized administrators can reach production data to
+  operate and debug the service. Our engineers, and the AI assistants that we
+  use for operations, can read logs and traces. These can contain prompts. See
+  [Sub-processors](/docs/resources/data-processing#sub-processors).
+- **Preview environments.** We test some changes in short-lived environments that
+  use a full copy of the production database. The copy is not anonymized, and
+  code that is still in review can read it. Connector credentials in the copy
+  stay encrypted with a key that the environment does not have. The sign-in
+  sessions and OAuth tokens of users are also in the copy, without this
+  protection. Code in review could use them to act as the user, in ctxpipe or at
+  the OAuth provider. Only our own devices can open these environments,
+  but signed webhooks also reach them. We delete each environment when its pull
+  request closes, or three days after its last deployment.
+
+The permissions that you grant to a connector set the most that ctxpipe can
+fetch. The source that you add to a Workspace selects what ctxpipe copies.
+
+## How we separate organizations
+
+The app checks that the caller can access the requested organization. Each
+shared store then applies a check of its own to Workspace data. If a query for
+this data omits its organization filter, it still returns no rows of another
+organization. Account data, such as organization names and members, relies on the
+checks of the app.
+
+| Store | Check |
+| --- | --- |
+| PostgreSQL | Row-level security limits Workspace data to one organization. If no organization is set, the app gets no rows. |
+| ClickHouse | Row policies limit each read of indexed knowledge to one organization. Constraints reject an insert for a different organization. |
+| Code search | The backend signs a token that expires after five minutes. A Workspace token reads only the repositories that the Workspace links. |
+
+This code is public. Read the
+[PostgreSQL isolation tests](https://github.com/ctxpipe-ai/ctxpipe/blob/main/apps/backend/src/db/rls-isolation.test.ts),
+the [ClickHouse isolation tests](https://github.com/ctxpipe-ai/ctxpipe/blob/main/apps/backend/src/knowledge-store/knowledge-store.contract.test.ts),
+and the [code search token checks](https://github.com/ctxpipe-ai/ctxpipe/blob/main/apps/codesearch/src/auth/jwt.ts).
+
+## Where code runs
+
+Each code index run, Workspace chat, and knowledge extraction runs in a virtual
+machine of its own, which AWS Nitro isolates. The sandbox has its own kernel and
+no AWS credentials. Its subnet has **no route to the internet**, and network
+rules block connections to private addresses. The one exception is the proxy for
+chat and extraction.
+
+| Sandbox | What it can reach |
+| --- | --- |
+| Code index run | Its own input and result files in Amazon S3, through signed URLs. It cannot download dependencies. |
+| Chat and extraction | Git, models, and Workspace tools, through a proxy (Agent Vault) that holds a list of destinations for each session. Amazon S3, to set up the session. |
+
+Agent Vault adds each credential outside the sandbox, so the sandbox never holds
+a GitHub token. One limit stays: a sandbox can look up DNS names, and a lookup
+can carry data out in its name.
+
+**What a sandbox can change.** The code repositories that you link stay
+read-only. [Chat](/docs/workspaces/chat#change-files) works on a branch of its
+own, and you open the pull request.
+[Extraction](/docs/workspaces/indexing#where-extraction-runs) only stages files.
+ctxpipe checks each file outside the sandbox before it commits the file to the
+Workspace. See [What ctxpipe writes](/docs/workspaces#what-ctxpipe-writes).
+
+**How we test this.** After each deployment, probes inside test sandboxes try to
+reach what the rules forbid. For example, an index run tries to read a file of a
+chat session. If a probe succeeds, the deployment job fails. A nightly check
+compares the network and sandbox settings with the expected values.
+
+## Encryption and secrets
+
+- **In transit.** Clients connect over HTTPS. The app verifies the TLS
+  certificate of the PostgreSQL server.
+- **At rest.** AWS KMS encrypts the PostgreSQL database and its backups. Our
+  infrastructure policy rejects a database or a disk without encryption.
+- **Connector credentials.** ctxpipe
+  [encrypts them](https://github.com/ctxpipe-ai/ctxpipe/blob/main/apps/backend/src/lib/connection-secrets.ts)
+  with AES-256-GCM before it stores them.
+- **Application secrets.** AWS Secrets Manager holds them. The role that deploys
+  our infrastructure cannot read them.
+
+## What model providers receive
+
+A model request can contain your questions, code, and document excerpts. Three
+rules apply to these requests:
+
+- **We remove the secrets that we find.** The
+  [Kingfisher scanner](https://github.com/ctxpipe-ai/ctxpipe/blob/main/apps/backend/src/retrieval/services/scrubForModel.ts)
+  replaces each detected secret before the call. If the scan cannot run, the call
+  stops. The scanner can miss a secret, and it does not read images.
+- **We limit the providers.** Hosted ctxpipe calls models through OpenRouter. It
+  [allows only](https://github.com/ctxpipe-ai/ctxpipe/blob/main/apps/backend/src/retrieval/services/openRouterProvider.ts)
+  approved providers and their
+  [zero data retention endpoints](https://openrouter.ai/docs/guides/features/zdr).
+- **We do not train models on your content.**
+
+<Callout type="info" title="Our logs and AI assistants are separate">
+  Zero data retention applies only to the model calls of the product. We keep
+  application logs and traces for 30 days, and traces can contain prompts. Our
+  engineers use AI assistants of Anthropic and OpenAI, which can process these
+  logs and traces without zero data retention. See
+  [Sub-processors](/docs/resources/data-processing#sub-processors).
+</Callout>
+
+## Vulnerabilities and releases
+
+**Hourly scan.** Each hour, OSV-Scanner checks our dependencies and container
+images for known vulnerabilities (CVEs). This includes the application images
+that run in production. `govulncheck` checks our Go code.
+
+**Triage.** We triage a finding at once if it is a malicious package. We do the
+same for a high or critical vulnerability that has a fix and affects production.
+Other findings go into a backlog.
+
+**Weekly updates.** Renovate proposes dependency updates each week. Our
+[package policy](https://github.com/ctxpipe-ai/ctxpipe/blob/main/pnpm-workspace.yaml)
+holds a new npm release for seven days, which gives time for others to find a
+malicious one. An urgent fix can skip the wait through a documented exception.
+Lockfiles pin each version, and dependency install scripts are off.
+
+**Release checks.** Automated tests and reviews run before each merge. Our
+infrastructure policy rejects public ingress and public addresses for app
+services. We deploy each image by its digest, so the image that we built is the
+image that runs.
+
+## Monitoring and recovery
+
+AWS CloudTrail records management activity in each of our AWS accounts. We get
+an alert when someone uses a root account. We also get one for an unexpected
+change to an identity policy, an encryption key, or a backup control.
+
+| Data | How we recover it |
+| --- | --- |
+| PostgreSQL database | Point-in-time recovery for the last seven days. We also take a backup every four hours and keep it for seven days. |
+| Daily database copy | A separate AWS account holds each copy for 35 days in a locked vault. Nobody can delete a copy early, not even a production administrator. |
+| Search indexes | We build them again from Git and the connected sources. They have no backup. |
+| Your Git repositories | They stay with your Git host. Our backups do not include them. |
+
+All backups stay in `us-west-2`.
+
+**Restore tests.** We ran two restore drills in November 2026. The restored
+database answered after 9½ to 13½ minutes. This time covers the database only. It
+is not a recovery time commitment for the service.
+
+## Compliance and data requests
+
+As of December 2026, ctxpipe has no SOC 2 report and no ISO/IEC 27001
+certification. We plan to pursue both.
+
+If you remove a source, ctxpipe stops the sync and deletes the mirrored files.
+Captured Slack threads stay in the repository until you delete them. Your Git
+history keeps the earlier versions, and
+[indexed data can stay](/docs/resources/data-processing#what-you-control) until
+we complete a deletion request. For a data processing agreement, an
+export, or a deletion request,
+[get in touch](/docs/getting-started/get-in-touch). For our sub-processors and
+retention, see [Data and privacy](/docs/resources/data-processing).
+
+## Report a security issue
+
+Send the report to the private contact in our
+[security.txt](https://www.ctxpipe.ai/.well-known/security.txt). Include the
+affected feature and the steps that show the issue. Do not include secrets or
+customer data, and do not open a public issue.
