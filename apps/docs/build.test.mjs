@@ -33,6 +33,7 @@ test("the production docs expose search results and readable agent guides", asyn
     )
   }
   for (const [term, path] of [
+    ["CVE", "/docs/resources/security"],
     ["digest", "/docs/local-memory/capture"],
     ["AWS", "/docs/self-hosting/deployment/aws"],
     ["agentPoolSize", "/docs/self-hosting/deployment/aws-reference"],
@@ -45,6 +46,11 @@ test("the production docs expose search results and readable agent guides", asyn
       term,
     )
   }
+  const security = await (
+    await fetch(`${origin}/docs/resources/security.mdx`)
+  ).text()
+  assert.match(security, /Sandboxes have no internet route/)
+  assert.doesNotMatch(security, /<\/?HostedDiagram\b/)
   const index = await (await fetch(`${origin}/llms.txt`)).text()
   const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text()
   const addresses = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)]

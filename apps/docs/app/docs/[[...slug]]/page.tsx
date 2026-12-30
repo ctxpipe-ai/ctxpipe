@@ -27,6 +27,7 @@ import { ImageSlot } from "../components/docs-image-slot"
 import { DocsOutline } from "../components/docs-navigation"
 import { VariableFinder } from "../components/docs-reference"
 import { Step, Steps } from "../components/docs-steps"
+import { HostedDiagram } from "../components/hosted-diagram"
 
 function ZoomableImage({ alt = "", ...props }: ComponentProps<"img">) {
   return (
@@ -137,6 +138,7 @@ export default async function Page({ params }: Props) {
               Callout,
               ConfluenceDataFlowDiagram,
               ConfluenceDataModelDiagram,
+              HostedDiagram,
               Step,
               Steps,
               ImageSlot,
