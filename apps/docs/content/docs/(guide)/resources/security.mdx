@@ -1,13 +1,15 @@
 ---
 title: Hosted security
 description: How hosted ctxpipe controls access, separates organizations, isolates code, and recovers data.
-outline: sections
 ---
 
 This page describes how we protect the code and knowledge that you connect to
 hosted ctxpipe. It also gives the limits of these controls, so that you can
-decide what to connect. To run ctxpipe on your own infrastructure, see
-[Self-hosting](/docs/self-hosting).
+decide what to connect.
+
+For what ctxpipe reads, our sub-processors, and retention, see
+[Data and privacy](/docs/resources/data-processing). To run ctxpipe on your own
+infrastructure, see [Self-hosting](/docs/self-hosting).
 
 ## At a glance
 
@@ -145,13 +147,16 @@ compares the network and sandbox settings with the expected values.
 
 ## What model providers receive
 
-A model request can contain your questions, code, and document excerpts. Three
-rules apply to these requests:
+A model request can contain your questions, code, and document excerpts. See
+[what each feature sends](/docs/resources/data-processing#how-ctxpipe-uses-models).
+Three rules apply to these requests:
 
 - **We remove the secrets that we find.** The
   [Kingfisher scanner](https://github.com/ctxpipe-ai/ctxpipe/blob/main/apps/backend/src/retrieval/services/scrubForModel.ts)
   replaces each detected secret before the call. If the scan cannot run, the call
-  stops. The scanner can miss a secret, and it does not read images.
+  stops. The scanner can miss a secret, and it does not read images. When
+  ctxpipe indexes an image in the Workspace repository, a model gets the full
+  image, with any secret that is visible in it.
 - **We limit the providers.** Hosted ctxpipe calls models through OpenRouter. It
   [allows only](https://github.com/ctxpipe-ai/ctxpipe/blob/main/apps/backend/src/retrieval/services/openRouterProvider.ts)
   approved providers and their
@@ -211,14 +216,20 @@ is not a recovery time commitment for the service.
 As of December 2026, ctxpipe has no SOC 2 report and no ISO/IEC 27001
 certification. We plan to pursue both.
 
-If you remove a source, ctxpipe stops the sync and deletes the mirrored files.
-Captured Slack threads stay in the repository until you delete them. Your Git
-history keeps the earlier versions, and
+If you remove a source or unlink a repository, ctxpipe stops the sync and
+deletes the mirrored files. These files stay in the Workspace repository until
+you delete them:
+
+- captured Slack threads
+- the mirrored files of a connector that you remove
+- the mirrored files of an unlinked GitHub repository,
+  [in two cases](/docs/connections/source-connectors/github#closed-pull-requests)
+
+Your Git history keeps the earlier versions, and
 [indexed data can stay](/docs/resources/data-processing#what-you-control) until
 we complete a deletion request. For a data processing agreement, an
 export, or a deletion request,
-[get in touch](/docs/getting-started/get-in-touch). For our sub-processors and
-retention, see [Data and privacy](/docs/resources/data-processing).
+[get in touch](/docs/getting-started/get-in-touch).
 
 ## Report a security issue
 
