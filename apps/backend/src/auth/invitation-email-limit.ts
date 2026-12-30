@@ -10,6 +10,7 @@ import { getSystemDb } from "../db/client.js"
 import { invitations } from "../db/schema/auth.js"
 import { invitationEmailDays } from "../db/schema/invitation_email_days.js"
 import { log } from "../observability/logger.js"
+import { recordAuditEvent } from "./audit-events.js"
 import { getAuth } from "./config.js"
 
 /*
@@ -124,15 +125,29 @@ export async function countResentInvitation(ctx: {
   const headers = ctx.headers ?? new Headers()
   // `config.ts` imports this module, so `getAuth` runs only in a request.
   const auth = getAuth()
+  const session = await auth.api.getSession({ headers })
   const organizationId =
-    ctx.body.organizationId ||
-    (await auth.api.getSession({ headers }))?.session.activeOrganizationId
+    ctx.body.organizationId || session?.session.activeOrganizationId
   // Better Auth refuses a request without an organization itself.
   if (!organizationId) return undefined
   const { success } = await auth.api.hasPermission({
     headers,
     body: { organizationId, permissions: { invitation: ["create"] } },
   })
-  if (success) await countInvitationEmail(organizationId)
+  if (success) {
+    try {
+      await countInvitationEmail(organizationId)
+    } catch (error) {
+      // A refusal in a before hook skips the after hook of the audit log.
+      if (session)
+        await recordAuditEvent({
+          action: "invitation.send",
+          failed: true,
+          actorId: session.user.id,
+          organizationId,
+        })
+      throw error
+    }
+  }
   return organizationId
 }

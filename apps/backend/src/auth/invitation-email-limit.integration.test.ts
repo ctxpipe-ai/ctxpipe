@@ -20,6 +20,7 @@ import {
   users,
 } from "../db/schema/auth.js"
 import { invitationEmailDays } from "../db/schema/invitation_email_days.js"
+import { asOwner } from "../test/as-owner.js"
 import { type FakeSmtp, startFakeSmtp } from "../test/fake-smtp.js"
 import { getAuth, resetBetterAuthForTests } from "./config.js"
 import {
@@ -174,6 +175,16 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     expect(await expiry()).toEqual(before)
     await expectRefused(await invite(org, "other@example.com"))
     expect(smtp.mails).toHaveLength(2)
+    // The audit log has one event for each request, also for a refused one.
+    expect(
+      await asOwner(
+        `SELECT outcome FROM public.audit_events WHERE organization_id = '${org}' AND action = 'invitation.send' ORDER BY occurred_at`,
+      ),
+    ).toEqual(
+      ["success", "success", "failure", "failure"].map((outcome) => ({
+        outcome,
+      })),
+    )
   })
 
   it("counts a resend of a bearer session", async () => {

@@ -1,14 +1,13 @@
-import { createHmac } from "node:crypto"
-
-import { eq, inArray, or } from "drizzle-orm"
+import { eq, inArray } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import { getSystemDb, withOrgDbContext } from "../db/client.js"
 import { auditEvents } from "../db/schema/audit_events.js"
-import { organizations, users } from "../db/schema/auth.js"
+import { organizations, passkeys, users } from "../db/schema/auth.js"
 import { generateObjectId } from "../lib/id.js"
 import { asOwner } from "../test/as-owner.js"
+import { totpCode } from "../test/totp.js"
 import { deleteExpiredAuditEvents, recordAuditEvent } from "./audit-events.js"
 import { getAuth } from "./config.js"
 import { PERSONAL_API_KEY_ORGANIZATIONS_HEADER } from "./personal-api-key-organizations.js"
@@ -18,23 +17,6 @@ const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 
 const PASSWORD = "integration-seed-password"
 
 type Row = typeof auditEvents.$inferSelect
-
-/** RFC 6238 code (SHA-1, 6 digits, 30 s) for the base32 secret of a TOTP URI. */
-function totpCode(totpURI: string): string {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-  const bits = [...(new URL(totpURI).searchParams.get("secret") as string)]
-    .map((char) => alphabet.indexOf(char).toString(2).padStart(5, "0"))
-    .join("")
-  const key = Buffer.from(
-    bits.match(/.{8}/g)?.map((byte) => Number.parseInt(byte, 2)) ?? [],
-  )
-  const counter = Buffer.alloc(8)
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)))
-  const hmac = createHmac("sha1", key).update(counter).digest()
-  const offset = (hmac.at(-1) as number) & 15
-  const value = (hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000
-  return value.toString().padStart(6, "0")
-}
 
 function post(
   path: string,
@@ -71,38 +53,13 @@ describe("the audit log (Postgres)", () => {
   }
   const expiredOrg = `org_expired${suffix}`
 
-  /** The events of these actors, oldest first, read past row-level security. */
+  /** The events of the actor, oldest first, read past row-level security. */
   async function eventsOf(actorId: string, action?: string): Promise<Row[]> {
-    const { rows } = await readAsOwner(
-      `SELECT * FROM public.audit_events WHERE actor_id = '${actorId}' ORDER BY occurred_at`,
+    const rows = await asOwner<Row>(
+      `SELECT id, occurred_at AS "occurredAt", action, outcome, actor_id AS "actorId", organization_id AS "organizationId", target_id AS "targetId", role
+       FROM public.audit_events WHERE actor_id = '${actorId}' ORDER BY occurred_at`,
     )
     return rows.filter((row) => !action || row.action === action)
-  }
-
-  async function readAsOwner(query: string): Promise<{ rows: Row[] }> {
-    const { default: pg } = await import("pg")
-    const { ownerUrlForMigrate } = await import("../db/owner-migrate-url.js")
-    const owner = new pg.Client({
-      connectionString: ownerUrlForMigrate(process.env.DATABASE_URL ?? ""),
-    })
-    await owner.connect()
-    try {
-      const { rows } = await owner.query(query)
-      return {
-        rows: rows.map((row) => ({
-          id: row.id,
-          occurredAt: row.occurred_at,
-          action: row.action,
-          outcome: row.outcome,
-          actorId: row.actor_id,
-          organizationId: row.organization_id,
-          targetId: row.target_id,
-          role: row.role,
-        })),
-      }
-    } finally {
-      await owner.end()
-    }
   }
 
   beforeAll(async () => {
@@ -159,8 +116,7 @@ describe("the audit log (Postgres)", () => {
         expect.objectContaining({ outcome: "failure", organizationId: null }),
       ]),
     )
-    const { rows } = await readAsOwner("SELECT * FROM public.audit_events")
-    expect(JSON.stringify(rows)).not.toContain("@example.com")
+    expect(JSON.stringify(await eventsOf(seed.userId))).not.toContain("@")
   })
 
   it("keeps the invitation, the membership, the role and the removal in the organization", async () => {
@@ -186,6 +142,39 @@ describe("the audit log (Postgres)", () => {
       guest.cookie,
     )
     expect(refused.ok).toBe(false)
+    const pending = (await (
+      await post(
+        "/organization/invite-member",
+        {
+          email: `audit-pending-${suffix}@example.com`,
+          role: "member",
+          organizationId: seed.orgId,
+        },
+        seed.cookie,
+      )
+    ).json()) as { id: string }
+    const notCanceled = await post(
+      "/organization/cancel-invitation",
+      { invitationId: pending.id },
+      guest.cookie,
+    )
+    expect(notCanceled.ok).toBe(false)
+    const orgKeyId = (
+      await asOwner<{ id: string }>(
+        `SELECT id FROM public.apikeys WHERE reference_id = '${seed.orgId}'`,
+      )
+    )[0]?.id
+    const notUpdated = await post(
+      "/api-key/update",
+      {
+        configId: "organization",
+        keyId: orgKeyId,
+        name: "renamed",
+        organizationId: "org_other",
+      },
+      guest.cookie,
+    )
+    expect(notUpdated.ok).toBe(false)
     for (const [path, body] of [
       [
         "/organization/update-member-role",
@@ -213,10 +202,12 @@ describe("the audit log (Postgres)", () => {
     ).toEqual([
       expect.objectContaining({
         ...inOrganization,
-        action: "invitation.create",
-        targetId: invitation.id,
+        action: "invitation.send",
+        // The id of an invitation gives the email of the invited person.
+        targetId: null,
         role: "member",
       }),
+      expect.objectContaining({ ...inOrganization, action: "invitation.send" }),
       expect.objectContaining({
         ...inOrganization,
         action: "member.set_role",
@@ -235,10 +226,21 @@ describe("the audit log (Postgres)", () => {
       expect.objectContaining({
         ...inOrganization,
         action: "invitation.accept",
-        targetId: invitation.id,
+        targetId: null,
       }),
       expect.objectContaining({
         action: "member.set_role",
+        outcome: "failure",
+        organizationId: seed.orgId,
+        targetId: null,
+      }),
+      expect.objectContaining({
+        action: "invitation.cancel",
+        outcome: "failure",
+        organizationId: seed.orgId,
+      }),
+      expect.objectContaining({
+        action: "api_key.update",
         outcome: "failure",
         organizationId: seed.orgId,
         targetId: null,
@@ -346,6 +348,70 @@ describe("the audit log (Postgres)", () => {
     ).toEqual(["failure", "success"])
   })
 
+  it("keeps the refusal that ends a challenge with too many wrong codes", async () => {
+    const before = (await eventsOf(guest.id, "sign_in")).length
+    const challenge = cookieOf(
+      await post("/sign-in/email", { email: guest.email, password: PASSWORD }),
+    )
+    const statuses: number[] = []
+    while (statuses.at(-1) !== 400 && statuses.length < 10)
+      statuses.push(
+        (await post("/two-factor/verify-totp", { code: "wrong!" }, challenge))
+          .status,
+      )
+    expect(statuses.at(-1)).toBe(400)
+    const events = (await eventsOf(guest.id, "sign_in")).slice(before)
+    expect(events.map((e) => e.outcome)).toEqual(statuses.map(() => "failure"))
+    // The challenge is gone, so the user is not known any more.
+    await post("/two-factor/verify-totp", { code: "wrong!" }, challenge)
+    expect(await eventsOf(guest.id, "sign_in")).toHaveLength(
+      before + events.length,
+    )
+  })
+
+  it("keeps a refused passkey of a known account", async () => {
+    const before = (await eventsOf(seed.userId, "sign_in")).length
+    const credentialID = `audit-credential-${suffix}`
+    await getSystemDb()
+      .insert(passkeys)
+      .values({
+        id: generateObjectId("pass"),
+        publicKey: "not-a-key",
+        userId: seed.userId,
+        credentialID,
+        counter: 0,
+        deviceType: "singleDevice",
+        backedUp: false,
+      })
+    for (const id of [credentialID, `unknown-${suffix}`]) {
+      const refused = await post("/passkey/verify-authentication", {
+        response: { id },
+      })
+      expect(refused.ok).toBe(false)
+    }
+    expect(
+      (await eventsOf(seed.userId, "sign_in"))
+        .slice(before)
+        .map((e) => e.outcome),
+    ).toEqual(["failure"])
+  })
+
+  it("keeps one refused sign-in of a banned user", async () => {
+    const before = (await eventsOf(guest.id, "sign_in")).length
+    await getSystemDb()
+      .update(users)
+      .set({ banned: true })
+      .where(eq(users.id, guest.id))
+    const refused = await post("/sign-in/email", {
+      email: guest.email,
+      password: PASSWORD,
+    })
+    expect(refused.status).toBe(403)
+    expect(
+      (await eventsOf(guest.id, "sign_in")).slice(before).map((e) => e.outcome),
+    ).toEqual(["failure"])
+  })
+
   it("shows an organization only its own events, refuses a change, and deletes only expired events", async () => {
     const other = generateObjectId("org")
     const actorId = `user_${suffix}`
@@ -371,17 +437,9 @@ describe("the audit log (Postgres)", () => {
         return work(db)
       })
 
-    const seen = await asApp(other, (db) =>
-      db
-        .select()
-        .from(auditEvents)
-        .where(
-          or(
-            eq(auditEvents.organizationId, other),
-            eq(auditEvents.organizationId, seed.orgId),
-          ),
-        ),
-    )
+    // No filter: the policy alone hides the other organizations, the sign-ins
+    // and the expired events.
+    const seen = await asApp(other, (db) => db.select().from(auditEvents))
     expect(seen.map((event) => event.organizationId)).toEqual([other])
 
     await asApp(other, async (db) => {

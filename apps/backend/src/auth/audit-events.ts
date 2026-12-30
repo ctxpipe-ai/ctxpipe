@@ -1,10 +1,18 @@
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth"
-import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api"
-import { and, eq } from "drizzle-orm"
+import {
+  createAuthMiddleware,
+  getSessionFromCtx,
+  isAPIError,
+} from "better-auth/api"
+import { and, eq, sql } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
-import { auditEventExpired, auditEvents } from "../db/schema/audit_events.js"
-import { members, users } from "../db/schema/auth.js"
+import {
+  type AUDIT_ACTIONS,
+  auditEventExpired,
+  auditEvents,
+} from "../db/schema/audit_events.js"
+import { invitations, members, passkeys, users } from "../db/schema/auth.js"
 import { generateObjectId } from "../lib/id.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
@@ -12,20 +20,21 @@ import { log } from "../observability/logger.js"
 /*
  * The writer of the audit log (`audit_events`, ADR-084). An event holds ids
  * and fixed values only: never a name, an email, a key, a token or a request.
+ * It uses the system database: a sign-in has no organization, and the
+ * retention job deletes the expired events of all organizations.
  */
 
+type AuditAction = (typeof AUDIT_ACTIONS)[number]
+
 type AuditEvent = {
-  action: string
+  action: AuditAction
   failed: boolean
   actorId: string
-  /** An organization that Better Auth or our own query checked. */
-  organizationId?: string
   /**
-   * The organization that a refused request names. The event keeps it only
-   * when the actor is a member, so nobody can write into the log of another
-   * organization.
+   * A failed event keeps it only when the actor is a member, so nobody can
+   * write into the log of another organization.
    */
-  requestedOrganizationId?: string
+  organizationId?: string
   targetId?: string
   role?: string
 }
@@ -35,13 +44,13 @@ export async function recordAuditEvent(event: AuditEvent): Promise<void> {
   try {
     const db = getSystemDb()
     let organizationId = event.organizationId
-    if (!organizationId && event.requestedOrganizationId) {
+    if (event.failed && organizationId) {
       const [member] = await db
         .select({ organizationId: members.organizationId })
         .from(members)
         .where(
           and(
-            eq(members.organizationId, event.requestedOrganizationId),
+            eq(members.organizationId, organizationId),
             eq(members.userId, event.actorId),
           ),
         )
@@ -71,7 +80,12 @@ export async function recordAuditEvent(event: AuditEvent): Promise<void> {
 /** Deletes the events that are older than the retention period. */
 export async function deleteExpiredAuditEvents(): Promise<void> {
   try {
-    await getSystemDb().delete(auditEvents).where(auditEventExpired)
+    await getSystemDb().transaction(async (tx) => {
+      await tx.execute(
+        sql`select set_config('app.audit_retention', 'on', true)`,
+      )
+      await tx.delete(auditEvents).where(auditEventExpired)
+    })
   } catch (error) {
     log.error({
       step: "audit.retention",
@@ -81,10 +95,10 @@ export async function deleteExpiredAuditEvents(): Promise<void> {
   }
 }
 
-const ORGANIZATION_ACTIONS: Record<string, string> = {
+const ORGANIZATION_ACTIONS: Record<string, AuditAction> = {
   "/organization/create": "organization.create",
   "/organization/delete": "organization.delete",
-  "/organization/invite-member": "invitation.create",
+  "/organization/invite-member": "invitation.send",
   "/organization/accept-invitation": "invitation.accept",
   "/organization/reject-invitation": "invitation.reject",
   "/organization/cancel-invitation": "invitation.cancel",
@@ -94,8 +108,8 @@ const ORGANIZATION_ACTIONS: Record<string, string> = {
 }
 
 /** Better Auth uses the active organization when these requests name none. */
-const ACTIVE_ORGANIZATION_ACTIONS = new Set([
-  "invitation.create",
+const ACTIVE_ORGANIZATION_ACTIONS = new Set<AuditAction>([
+  "invitation.send",
   "member.remove",
   "member.set_role",
 ])
@@ -110,9 +124,35 @@ type AfterContext = GenericEndpointContext & {
   context: { returned?: unknown }
 }
 
+/** The organization of a refused request, as Better Auth reads it. */
+async function requestedOrganizationId(
+  ctx: AfterContext,
+  action: AuditAction,
+  activeOrganizationId: unknown,
+): Promise<string | undefined> {
+  const body = fields(ctx.body)
+  const invitationId = text(body.invitationId)
+  // These requests name the invitation. Better Auth ignores another field.
+  if (action.startsWith("invitation.") && action !== "invitation.send") {
+    if (!invitationId) return undefined
+    const [invitation] = await getSystemDb()
+      .select({ organizationId: invitations.organizationId })
+      .from(invitations)
+      .where(eq(invitations.id, invitationId))
+      .limit(1)
+    return invitation?.organizationId
+  }
+  return (
+    text(body.organizationId) ??
+    (ACTIVE_ORGANIZATION_ACTIONS.has(action)
+      ? text(activeOrganizationId)
+      : undefined)
+  )
+}
+
 async function recordOrganizationAction(
   ctx: AfterContext,
-  action: string,
+  action: AuditAction,
 ): Promise<void> {
   // The session of an endpoint's own middleware does not reach this hook.
   const session = await getSessionFromCtx(ctx)
@@ -124,11 +164,11 @@ async function recordOrganizationAction(
       action,
       failed: true,
       actorId,
-      requestedOrganizationId:
-        text(fields(ctx.body).organizationId) ??
-        (ACTIVE_ORGANIZATION_ACTIONS.has(action)
-          ? text(session.session.activeOrganizationId)
-          : undefined),
+      organizationId: await requestedOrganizationId(
+        ctx,
+        action,
+        session.session.activeOrganizationId,
+      ),
     })
     return
   }
@@ -145,23 +185,40 @@ async function recordOrganizationAction(
       : text(changed.organizationId),
     targetId: action.startsWith("member.")
       ? text(changed.userId)
-      : text(changed.id),
+      : action.startsWith("organization.")
+        ? text(changed.id)
+        : undefined,
     role: text(changed.role),
   })
 }
 
-/** The user of a sign-in that waits for the second factor. */
-async function secondFactorUserId(
+/**
+ * The user of each sign-in that waits for the second factor, by call context.
+ * A before hook reads it, because Better Auth deletes the challenge after too
+ * many wrong codes.
+ */
+const secondFactorUsers = new WeakMap<object, string>()
+
+async function noteSecondFactorUser(
   ctx: GenericEndpointContext,
-): Promise<string | undefined> {
+): Promise<void> {
   const challenge = await ctx.getSignedCookie(
     ctx.context.createAuthCookie("two_factor").name,
     ctx.context.secret,
   )
-  if (!challenge) return undefined
-  const pending =
-    await ctx.context.internalAdapter.findVerificationValue(challenge)
-  return pending?.value
+  // Other signed cookies name other values of the same table, so check that
+  // this is a two-factor challenge and that its value is a user.
+  if (!challenge || !challenge.startsWith("2fa-")) return
+  const { internalAdapter } = ctx.context
+  const pending = await internalAdapter.findVerificationValue(challenge)
+  if (!pending || pending.expiresAt <= new Date()) return
+  const user = await internalAdapter.findUserById(pending.value)
+  if (user) secondFactorUsers.set(ctx.context, user.id)
+}
+
+/** Records a sign-in that ctxpipe or Better Auth refused for a known user. */
+export function recordRefusedSignIn(actorId: string): Promise<void> {
+  return recordAuditEvent({ action: "sign_in", failed: true, actorId })
 }
 
 /** Records a refused password for an account that exists. */
@@ -171,12 +228,7 @@ async function recordRefusedPassword(email: string): Promise<void> {
     .from(users)
     .where(eq(users.email, email.toLowerCase()))
     .limit(1)
-  if (user)
-    await recordAuditEvent({
-      action: "sign_in",
-      failed: true,
-      actorId: user.id,
-    })
+  if (user) await recordRefusedSignIn(user.id)
 }
 
 async function recordSignIn(ctx: AfterContext): Promise<void> {
@@ -191,6 +243,8 @@ async function recordSignIn(ctx: AfterContext): Promise<void> {
     return
   }
   if (!(returned instanceof Error)) return
+  // The ban hooks record the refusal of a banned user, for each method.
+  if (isAPIError(returned) && returned.body?.code === "BANNED_USER") return
   if (ctx.path === "/sign-in/email") {
     const email = text(fields(ctx.body).email)
     // Not awaited: the time of the answer must not show if the account exists.
@@ -203,13 +257,17 @@ async function recordSignIn(ctx: AfterContext): Promise<void> {
         }),
       )
   } else if (ctx.path?.startsWith("/two-factor/verify-")) {
-    const userId = await secondFactorUserId(ctx)
-    if (userId)
-      await recordAuditEvent({
-        action: "sign_in",
-        failed: true,
-        actorId: userId,
-      })
+    const userId = secondFactorUsers.get(ctx.context)
+    if (userId) await recordRefusedSignIn(userId)
+  } else if (ctx.path === "/passkey/verify-authentication") {
+    const credentialId = text(fields(fields(ctx.body).response).id)
+    if (!credentialId) return
+    const [passkey] = await getSystemDb()
+      .select({ userId: passkeys.userId })
+      .from(passkeys)
+      .where(eq(passkeys.credentialID, credentialId))
+      .limit(1)
+    if (passkey) await recordRefusedSignIn(passkey.userId)
   }
 }
 
@@ -226,10 +284,10 @@ const createdSessions = new WeakMap<object, string>()
  * the session.
  */
 export function noteCreatedSession(
-  session: { id: string },
+  session: { id: string; userId: string },
   context: GenericEndpointContext | null,
 ): void {
-  if (context && !context.context.session)
+  if (context && context.context.session?.user.id !== session.userId)
     createdSessions.set(context.context, session.id)
 }
 
@@ -242,6 +300,19 @@ export function auditEventHooks(): BetterAuthPlugin {
   return {
     id: "audit-events",
     hooks: {
+      before: [
+        {
+          matcher: (context) =>
+            Boolean(context.path?.startsWith("/two-factor/verify-")),
+          handler: createAuthMiddleware(async (ctx) => {
+            try {
+              await noteSecondFactorUser(ctx)
+            } catch {
+              // The event is missing; the sign-in goes on.
+            }
+          }),
+        },
+      ],
       after: [
         {
           matcher: () => true,

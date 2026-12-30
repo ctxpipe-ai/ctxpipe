@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "3019de1e-4abf-4583-9812-e04f68ba1fb8",
+  "id": "9199c464-6d2c-4932-9584-2142f2fc156a",
   "prevIds": ["c768bc4d-ce08-42cf-889c-6569fbbc74cc"],
   "ddl": [
     {
@@ -9092,34 +9092,6 @@
       "nameExplicit": true,
       "columns": [
         {
-          "value": "organization_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
-          "value": "occurred_at",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "audit_events_organization_occurred_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "audit_events"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
           "value": "occurred_at",
           "isExpression": false,
           "asc": true,
@@ -12842,7 +12814,7 @@
       "as": "PERMISSIVE",
       "for": "SELECT",
       "roles": ["public"],
-      "using": "\"audit_events\".\"organization_id\" = current_setting('app.organization_id', true) OR occurred_at < now() - interval '400 days'",
+      "using": "\"audit_events\".\"organization_id\" = current_setting('app.organization_id', true) OR (occurred_at < now() - interval '400 days' AND current_setting('app.audit_retention', true) = 'on')",
       "withCheck": null,
       "name": "audit_events_select",
       "entityType": "policies",
@@ -12853,7 +12825,7 @@
       "as": "PERMISSIVE",
       "for": "DELETE",
       "roles": ["public"],
-      "using": "occurred_at < now() - interval '400 days'",
+      "using": "occurred_at < now() - interval '400 days' AND current_setting('app.audit_retention', true) = 'on'",
       "withCheck": null,
       "name": "audit_events_delete",
       "entityType": "policies",
