@@ -3,7 +3,7 @@ import type { TimeRange } from "./graph-highlight"
 /** The part of the brush that the pointer holds. */
 export type BrushGrip = "new" | "move" | "from" | "to"
 
-const clamp = (value: number, low: number, high: number) =>
+export const clamp = (value: number, low: number, high: number) =>
   Math.min(high, Math.max(low, value))
 
 /** Moves a range by `offset` and keeps its length, up to the ends of the history. */
@@ -37,6 +37,27 @@ export function brushRange(
         : start
   const end = clamp(now, history.from, history.to)
   return { from: Math.min(anchor, end), to: Math.max(anchor, end) }
+}
+
+/**
+ * The range with one edge at the start of the bar `bar` (`barCount`: the end of
+ * the history). With no range, the edges are at the ends of the history. Null
+ * when the range is the whole history.
+ */
+export function rangeWithEdgeAt(
+  edge: "from" | "to",
+  bar: number,
+  range: TimeRange | null,
+  history: TimeRange,
+  barCount: number,
+): TimeRange | null {
+  const time = history.from + ((history.to - history.from) * bar) / barCount
+  const { from, to } = range ?? history
+  const next =
+    edge === "from"
+      ? { from: Math.min(time, to), to }
+      : { from, to: Math.max(time, from) }
+  return next.from <= history.from && next.to >= history.to ? null : next
 }
 
 /** The first range of the playback when the user set none: the first tenth of the history. */

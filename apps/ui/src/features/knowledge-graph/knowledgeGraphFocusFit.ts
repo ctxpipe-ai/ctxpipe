@@ -84,20 +84,16 @@ export function chooseRobustFocusFitIndices(
   return indices.filter((index) => selected.has(index))
 }
 
-export function buildFocusFitTarget(
+/** The positions that the camera must show, as x, y, x, y. */
+export function focusFitCoordinates(
   indices: number[],
   getPosition: (index: number) => PointPosition | undefined,
   options?: FocusFitOptions,
-): { coordinates: number[]; indices: number[] } {
+): number[] {
   const fitIndices =
     options?.strategy === "robust"
       ? chooseRobustFocusFitIndices(indices, getPosition, options)
       : indices
 
-  const coordinates = fitIndices.flatMap((index) => {
-    const position = getPosition(index)
-    return position ?? []
-  })
-
-  return { coordinates, indices: fitIndices }
+  return fitIndices.flatMap((index) => getPosition(index) ?? [])
 }

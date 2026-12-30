@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { buildGraphData, sizeOf, sizeScale, startPositions } from "./graph-data"
+import { buildGraphData, startPositions } from "./graph-data"
 
 const point = (id: string, kind: string, degree: number) => ({
   id,
@@ -83,32 +83,33 @@ describe("buildGraphData", () => {
   })
 })
 
-describe("sizeOf", () => {
+describe("the sizes of buildGraphData", () => {
+  const rounded = (sizes: Float32Array) =>
+    [...sizes].map((size) => Number(size.toFixed(3)))
+
   // The sizes that the canvas drew before cosmos.gl, for the same values.
   it("keeps the point sizes of the earlier canvas", () => {
-    const degrees = [5, 4, 3, 3, 2, 1]
-    const scale = sizeScale(degrees, [4, 12])
-    if (!scale) throw new Error("no scale")
-    const sizes = degrees.map((degree) =>
-      Number(sizeOf(degree, scale).toFixed(3)),
+    const points = [5, 4, 3, 3, 2, 1].map((degree, i) =>
+      point(`${i}`, "K", degree),
     )
-    expect(sizes).toEqual([12, 10.808, 8.906, 8.906, 6.453, 4])
+    expect(rounded(buildGraphData(points, []).pointSizes)).toEqual([
+      12, 10.808, 8.906, 8.906, 6.453, 4,
+    ])
   })
 
   it("keeps the link widths of the earlier canvas", () => {
-    const confidences = [0.95, 0.9, 0.88, 0.85, 0.72, 0.68]
-    const scale = sizeScale(confidences, [0.5, 3.2])
-    if (!scale) throw new Error("no scale")
-    const widths = confidences.map((value) =>
-      Number(sizeOf(value, scale).toFixed(3)),
+    const links = [0.95, 0.9, 0.88, 0.85, 0.72, 0.68].map((confidence) =>
+      link("a", "b", confidence),
     )
-    expect(widths).toEqual([3.2, 2.814, 2.605, 2.287, 0.848, 0.5])
+    const points = [point("a", "K", 1), point("b", "K", 1)]
+    expect(rounded(buildGraphData(points, links).linkWidths)).toEqual([
+      3.2, 2.814, 2.605, 2.287, 0.848, 0.5,
+    ])
   })
 
   it("gives the smallest size when all the values are the same", () => {
-    const scale = sizeScale([0, 0], [4, 12])
-    if (!scale) throw new Error("no scale")
-    expect(sizeOf(0, scale)).toBe(4)
+    const points = [point("a", "K", 0), point("b", "K", 0)]
+    expect([...buildGraphData(points, []).pointSizes]).toEqual([4, 4])
   })
 })
 

@@ -55,7 +55,7 @@ function quantile(sorted: readonly number[], share: number): number {
  * The scale of a set of values. It goes from the 5th to the 95th percentile, so
  * that one very high value does not make all the others look the same.
  */
-export function sizeScale(
+function sizeScale(
   values: readonly number[],
   sizes: readonly [number, number],
 ): SizeScale | null {
@@ -65,7 +65,7 @@ export function sizeScale(
 }
 
 /** The size of a value: logarithmic, and correct for a value of 0. */
-export function sizeOf(value: number, scale: SizeScale): number {
+function sizeOf(value: number, scale: SizeScale): number {
   const [smallest, largest] = scale.sizes
   if (scale.high <= scale.low) return smallest
   const low = Math.log1p(scale.low)

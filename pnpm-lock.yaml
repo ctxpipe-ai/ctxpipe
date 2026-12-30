@@ -187,7 +187,6 @@ overrides:
   '@luma.gl/engine': ~9.3.0
   '@luma.gl/webgl': ~9.3.0
   '@luma.gl/shadertools': ~9.3.0
-  '@luma.gl/constants': ~9.3.0
 
 patchedDependencies:
   '@daveyplate/better-auth-ui@3.4.0': 27ea09d8c94096c10d2d9db0a4c72d64b5f016e990f70d70cbaf8a81f0dbfc28

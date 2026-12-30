@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest"
 
-import { labelLimits, pointsToLabel, topByDegree } from "./graph-labels"
+import {
+  labelLimits,
+  pointsToLabel,
+  selectedPointsToLabel,
+  topByDegree,
+} from "./graph-labels"
 
 const degrees = [1, 9, 5, 5, 7]
-const limits = { top: 2, inView: 1, selected: 3 }
 
 describe("topByDegree", () => {
   it("sorts by degree, then by index, and stops at the limit", () => {
@@ -12,25 +16,29 @@ describe("topByDegree", () => {
 })
 
 describe("pointsToLabel", () => {
-  const top = topByDegree(degrees, degrees.keys(), limits.top)
-
   it("adds the points in view after the top points, each one time", () => {
-    expect(pointsToLabel(degrees, top, [0, 1, 3], null, limits)).toEqual([
-      1, 4, 3,
+    const top = topByDegree(degrees, degrees.keys(), 2)
+    expect(pointsToLabel(degrees, top, [0, 1, 3], 1)).toEqual([1, 4, 3])
+  })
+})
+
+describe("selectedPointsToLabel", () => {
+  it("labels only the selected points, up to the limit", () => {
+    expect(selectedPointsToLabel(degrees, [0, 2], undefined, 3)).toEqual([2, 0])
+    expect(selectedPointsToLabel(degrees, [], undefined, 3)).toEqual([])
+    expect(
+      selectedPointsToLabel(degrees, [0, 1, 2, 3, 4], undefined, 3),
+    ).toEqual([1, 4, 2])
+  })
+
+  it("labels the point with the focus, also when more neighbors than the limit rank above it", () => {
+    expect(selectedPointsToLabel(degrees, [0, 1, 2, 3, 4], 0, 3)).toEqual([
+      0, 1, 4,
     ])
   })
 
-  it("labels only the selected points while there is a selection", () => {
-    expect(pointsToLabel(degrees, top, [0, 1, 3], [0, 2], limits)).toEqual([
-      2, 0,
-    ])
-    expect(pointsToLabel(degrees, top, [0], [], limits)).toEqual([])
-  })
-
-  it("limits the labels of a large selection", () => {
-    expect(pointsToLabel(degrees, top, [], [0, 1, 2, 3, 4], limits)).toEqual([
-      1, 4, 2,
-    ])
+  it("does not label the point with the focus when the time range dims it", () => {
+    expect(selectedPointsToLabel(degrees, [1, 2], 0, 3)).toEqual([1, 2])
   })
 })
 

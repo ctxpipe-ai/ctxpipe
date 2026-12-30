@@ -2,7 +2,13 @@ import type { Graph } from "@cosmos.gl/graph"
 import { type LabelOptions, LabelRenderer } from "@interacta/css-labels"
 
 import type { GraphData, GraphKind } from "./graph-data"
-import { labelLimits, pointsToLabel, topByDegree } from "./graph-labels"
+import {
+  labelLimits,
+  pointsToLabel,
+  selectedPointsToLabel,
+  topByDegree,
+} from "./graph-labels"
+import { LABEL_BACKGROUND, LABEL_TEXT, PAGE_BG } from "./theme"
 
 /**
  * The text labels over the knowledge graph canvas. `draw` reads the current
@@ -38,23 +44,18 @@ export function createGraphLabelLayer({
       else onPointClick(Number(index))
     },
   })
-  let highlighted: readonly number[] | null = null
-  let focused: number | undefined
+  /** The labeled points of the selection. Null while nothing is selected. */
+  let selected: readonly number[] | null = null
 
   const pointLabels = (): LabelOptions[] => {
     // While the layout runs, a read must not wait for the GPU: the positions
     // are then one step old. The draw after the last step reads the exact ones.
     const options = { nonBlocking: graph.isSimulationRunning }
-    const inView = highlighted
-      ? new Map()
+    const inView = selected
+      ? new Map<number, [number, number]>()
       : graph.getSampledPointPositionsMap(options)
-    const points = pointsToLabel(
-      data.degrees,
-      top,
-      inView.keys(),
-      highlighted,
-      limits,
-    )
+    const points =
+      selected ?? pointsToLabel(data.degrees, top, inView.keys(), limits.inView)
     const tracked = graph.getTrackedPointPositionsMap(options)
     return points.flatMap((index, rank) => {
       const position = tracked.get(index) ?? inView.get(index)
@@ -70,15 +71,14 @@ export function createGraphLabelLayer({
         y: y - radius - 5,
         fontSize: 13,
         // When two labels overlap, the one with the higher weight shows.
-        weight: index === focused ? 3 : 1 - rank / points.length,
-        style:
-          "background: #31343f; color: #fafafa; filter: none; font-weight: 500; line-height: 1; max-width: 350px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+        weight: 1 - rank / points.length,
+        style: `background: ${LABEL_BACKGROUND}; color: ${LABEL_TEXT}; filter: none; font-weight: 500; line-height: 1; max-width: 350px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`,
       }
     })
   }
 
   const kindLabels = (): LabelOptions[] => {
-    if (highlighted) return []
+    if (selected) return []
     const centers = graph.getClusterPositions({
       nonBlocking: graph.isSimulationRunning,
     })
@@ -96,8 +96,7 @@ export function createGraphLabelLayer({
         y: screenY + 10.5,
         fontSize: 12,
         weight: 2,
-        style:
-          "background: none; color: #fafafa; filter: none; font-weight: 500; line-height: 1; letter-spacing: -0.02em; text-shadow: 0 0 2px #09090b, 0 0 4px #09090b; white-space: nowrap;",
+        style: `background: none; color: ${LABEL_TEXT}; opacity: 0.9; filter: none; font-weight: 500; line-height: 1; letter-spacing: -0.02em; text-shadow: 0 0 2px ${PAGE_BG}, 0 0 4px ${PAGE_BG}; white-space: nowrap;`,
       }
     })
   }
@@ -109,11 +108,10 @@ export function createGraphLabelLayer({
 
   /** Labels only `points` (null: no selection). The label of `focus` always shows. */
   const setHighlight = (points: readonly number[] | null, focus?: number) => {
-    highlighted = points
-    focused = focus
-    graph.trackPointPositionsByIndices(
-      points ? topByDegree(data.degrees, points, limits.selected) : top,
-    )
+    selected =
+      points &&
+      selectedPointsToLabel(data.degrees, points, focus, limits.selected)
+    graph.trackPointPositionsByIndices([...(selected ?? top)])
   }
   setHighlight(null)
 

@@ -6,12 +6,11 @@ import { within } from "storybook/test"
  * when it shows the graph, at the end of its first layout.
  *
  * The time of the layout depends on the CPU, because the screenshot container
- * renders WebGL on the CPU. In 30 runs of each graph play with one CPU and no
- * network (`visual-capture.mjs --cpus 1`), a play with a reduced-motion
- * layout of 300 steps took at most 33 s, and a play with motion at most
- * 16 s (CTX-1437). The bound is about 2x the longest time, and less than
- * the 120 s that the runner gives each story. It is a ceiling, not a delay:
- * the wait ends when the canvas is ready.
+ * renders WebGL on the CPU. With one CPU and no network (`visual-capture.mjs
+ * --cpus 1`), the longest graph play took about 11 s (CTX-2470). The bound
+ * leaves room for a busy host, and is less than the 120 s that the runner gives
+ * each story. It is a ceiling, not a delay: the wait ends when the canvas is
+ * ready.
  */
 export async function waitForGraphReady(root: HTMLElement) {
   await within(root).findByRole(

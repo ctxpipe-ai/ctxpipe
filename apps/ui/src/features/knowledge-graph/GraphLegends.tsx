@@ -21,7 +21,7 @@ export function GraphLegends({
   return (
     <div className="pointer-events-none flex items-end justify-between gap-6 font-sans text-xs text-muted-foreground">
       {/* Secondary chrome: muted until the pointer is on it. */}
-      <div className="pointer-events-auto max-h-36 w-48 max-w-[calc(50%-0.75rem)] overflow-hidden px-px opacity-80 transition-opacity hover:opacity-100">
+      <div className="pointer-events-auto w-48 max-w-[calc(50%-0.75rem)] px-px opacity-80 transition-opacity hover:opacity-100">
         <p className="leading-5">node colors</p>
         {shownKinds.map((kind) => (
           <Button
@@ -47,7 +47,7 @@ export function GraphLegends({
           <p className="leading-4.5">{hiddenKinds} more...</p>
         ) : null}
       </div>
-      <div className="pointer-events-auto flex max-w-[calc(50%-0.75rem)] items-end gap-6 opacity-80 transition-opacity hover:opacity-100 @max-[32rem]:hidden">
+      <div className="pointer-events-auto flex max-w-[calc(50%-0.75rem)] items-end gap-6 opacity-80 transition-opacity hover:opacity-100 @max-lg:hidden">
         <SizeLegend
           title="average by confidence"
           scale={data.confidenceScale}

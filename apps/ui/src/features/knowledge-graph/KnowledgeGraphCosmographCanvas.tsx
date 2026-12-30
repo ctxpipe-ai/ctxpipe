@@ -22,10 +22,10 @@ import { graphHighlight, type TimeRange } from "./graph-highlight"
 import { createGraphLabelLayer } from "./graph-label-layer"
 import { GraphLegends } from "./GraphLegends"
 import { GraphWaitState } from "./GraphWaitState"
-import { buildFocusFitTarget } from "./knowledgeGraphFocusFit"
+import { focusFitCoordinates } from "./knowledgeGraphFocusFit"
 import { LassoOverlay } from "./LassoOverlay"
 import { ObservationTimeline } from "./ObservationTimeline"
-import { KIND_FALLBACK_COLOR, LINK_BASE, PAGE_BG } from "./theme"
+import { LINK_BASE, PAGE_BG } from "./theme"
 import { firstPlaybackRange, nextPlaybackRange } from "./timeline-range"
 
 export type KnowledgeGraphCosmographCanvasHandle = {
@@ -102,6 +102,8 @@ type PointSelection = {
   withNeighbors: boolean
   /** The point with the focus ring. */
   focus?: number
+  /** From the lasso: the page then lists these points. */
+  isLasso?: boolean
 }
 
 const REVEAL_AFTER_FIT_MS = 80
@@ -191,9 +193,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
   const history = useMemo(
     () =>
       activityBuckets(
-        data.linkTimes.filter(
-          (time): time is number => time !== null && Number.isFinite(time),
-        ),
+        data.linkTimes.filter((time) => time !== null),
         {
           minBuckets: TIMELINE_BAR_COUNT,
           maxBuckets: TIMELINE_BAR_COUNT,
@@ -201,6 +201,10 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         },
       ),
     [data],
+  )
+  const historyRange = useMemo(
+    () => history && { from: history.rangeStart, to: history.rangeEnd },
+    [history],
   )
 
   const selectedIndices = useCallback((): number[] | null => {
@@ -214,13 +218,18 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
 
   /** Shows the selection and the time range on the canvas and in the labels. */
   const applyHighlight = useCallback(() => {
-    const highlight = graphHighlight(
-      data,
-      selectedIndices(),
-      timeRangeRef.current,
-    )
+    const graph = graphRef.current
+    if (!graph) return
+    const selected = selectedIndices()
+    const range = timeRangeRef.current
+    const highlight = range
+      ? graphHighlight(data, selected, range)
+      : selected && {
+          points: selected,
+          links: graph.getConnectedLinkIndices(selected),
+        }
     const focus = selectionRef.current?.focus
-    graphRef.current?.setConfigPartial({
+    graph.setConfigPartial({
       highlightedPointIndices: highlight?.points,
       highlightedLinkIndices: highlight?.links,
       focusedPointIndex: focus,
@@ -229,22 +238,40 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
     labelsRef.current?.draw()
   }, [data, selectedIndices])
 
-  const select = useCallback(
-    (selection: PointSelection | null) => {
-      selectionRef.current = selection
+  const show = useCallback(
+    (selection: PointSelection | null, range: TimeRange | null) => {
+      selectionRef.current = selection?.indices.length ? selection : null
+      timeRangeRef.current = range
+      setTimeRange(range)
       applyHighlight()
     },
     [applyHighlight],
   )
 
+  /** Selects points and keeps the time range. */
+  const select = useCallback(
+    (selection: PointSelection | null) => show(selection, timeRangeRef.current),
+    [show],
+  )
+
+  /** Selects points in place of all that was selected, the time range too. */
+  const selectOnly = useCallback(
+    (selection: PointSelection | null) => {
+      setIsTimelinePlaying(false)
+      show(selection, null)
+    },
+    [show],
+  )
+
   const changeTimeRange = useCallback(
     (range: TimeRange | null) => {
-      timeRangeRef.current = range
-      setTimeRange(range)
-      applyHighlight()
+      const selection = selectionRef.current
+      // The page lists the points of the lasso or the edges of the range, not
+      // both, so a range ends the lasso selection.
+      show(selection?.isLasso ? null : selection, range)
       onSelectionChangeRef.current(range && { source: "timeline", range })
     },
-    [applyHighlight],
+    [show],
   )
 
   const getPointIndicesForIds = useCallback(
@@ -276,17 +303,16 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
   }
 
   const clearSelection = useCallback(() => {
-    selectionRef.current = null
-    setIsTimelinePlaying(false)
-    changeTimeRange(null)
-  }, [changeTimeRange])
+    selectOnly(null)
+    onSelectionChangeRef.current(null)
+  }, [selectOnly])
 
   const selectKind = useCallback(
     (kind: GraphKind) => {
-      clearSelection()
-      select({ indices: kind.points, withNeighbors: false })
+      selectOnly({ indices: kind.points, withNeighbors: false })
+      onSelectionChangeRef.current(null)
     },
-    [clearSelection, select],
+    [selectOnly],
   )
 
   const clearSelectionFilters = useCallback(() => {
@@ -298,7 +324,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
   const handleLassoPath = (path: [number, number][]) => {
     const indices = graphRef.current?.findPointsInPolygon(path) ?? []
     setIsLassoActive(false)
-    select(indices.length > 0 ? { indices, withNeighbors: false } : null)
+    selectOnly({ indices, withNeighbors: false, isLasso: true })
     const nodeIds = indices.flatMap((index) => data.pointIds[index] ?? [])
     onSelectionChangeRef.current(
       nodeIds.length > 0 ? { source: "lasso", nodeIds } : null,
@@ -306,11 +332,9 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
   }
 
   const toggleTimelinePlayback = () => {
-    if (!history) return
+    if (!historyRange) return
     if (!isTimelinePlaying && !timeRangeRef.current) {
-      changeTimeRange(
-        firstPlaybackRange({ from: history.rangeStart, to: history.rangeEnd }),
-      )
+      changeTimeRange(firstPlaybackRange(historyRange))
     }
     setIsTimelinePlaying(!isTimelinePlaying)
   }
@@ -318,21 +342,16 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
   // The playback moves the range one bar later on each tick, and clears it at
   // the end of the history.
   useEffect(() => {
-    if (!isTimelinePlaying || !history) return
+    if (!isTimelinePlaying || !historyRange) return
     const timer = setInterval(() => {
       const range = timeRangeRef.current
       const next =
-        range &&
-        nextPlaybackRange(
-          range,
-          { from: history.rangeStart, to: history.rangeEnd },
-          TIMELINE_BAR_COUNT,
-        )
+        range && nextPlaybackRange(range, historyRange, TIMELINE_BAR_COUNT)
       changeTimeRange(next)
       if (!next) setIsTimelinePlaying(false)
     }, 50)
     return () => clearInterval(timer)
-  }, [isTimelinePlaying, history, changeTimeRange])
+  }, [isTimelinePlaying, historyRange, changeTimeRange])
 
   const captureScreenshot = () => {
     const source = graphHostRef.current?.querySelector("canvas")
@@ -370,7 +389,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         const indices = getPointIndicesForIds(ids)
         if (!graph || indices.length === 0) return
         const positions = graph.getPointPositionsArray()
-        const { coordinates } = buildFocusFitTarget(
+        const coordinates = focusFitCoordinates(
           indices,
           (index) => {
             const x = positions[index * 2]
@@ -408,8 +427,10 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
       },
       selectNeighborhood: (id: string) => {
         const indices = getPointIndicesForIds([id])
-        if (indices.length === 0) return
-        select({ indices, withNeighbors: true, focus: indices[0] })
+        const [focus] = indices
+        // After a click on a point, the page selects the same point again.
+        if (focus === undefined || focus === selectionRef.current?.focus) return
+        select({ indices, withNeighbors: true, focus })
       },
       unselectAll: () => select(null),
       clearSelectionFilters,
@@ -452,8 +473,9 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
       }, REVEAL_AFTER_FIT_MS)
     }
     const handleClick = (index: number) => {
+      if (!manualSimulationControlRef.current) graph.pause()
+      selectOnly({ indices: [index], withNeighbors: true, focus: index })
       onPointClickRef.current(data.pointIds[index] ?? null)
-      select({ indices: [index], withNeighbors: true, focus: index })
     }
     const handleBackgroundClick = () => {
       clearSelection()
@@ -469,8 +491,6 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
       ...(reduceMotion && { simulationDecay: 300 }),
       // The same rows give the same layout.
       randomSeed: "ctxpipe",
-      pointDefaultColor: KIND_FALLBACK_COLOR,
-      pointDefaultSize: 7,
       pointGreyoutOpacity: 0.15,
       pointSamplingDistance: 170,
       // The lasso takes a point when its center is in the shape.
@@ -502,8 +522,8 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
     })
     graphRef.current = graph
 
-    graph.ready.then(
-      () => {
+    graph.ready
+      .then(() => {
         if (cancelled) return
         graph.setPointPositions(
           startPositions(
@@ -534,13 +554,14 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         autoSettleTimer = setTimeout(() => {
           if (!manualSimulationControlRef.current) graph.pause()
         }, INITIAL_SIMULATION_AUTO_SETTLE_MS)
-      },
-      (error: unknown) => {
+      })
+      .catch((error: unknown) => {
         if (cancelled) return
+        // The engine can still run: its end must not show the graph.
+        hasInitialFit = true
         setPrepError(error instanceof Error ? error.message : String(error))
         setStage("error")
-      },
-    )
+      })
 
     return () => {
       cancelled = true
@@ -568,8 +589,8 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
     hasWebgl,
     applyHighlight,
     clearSelection,
-    select,
     selectKind,
+    selectOnly,
     selectedIndices,
   ])
 
@@ -723,6 +744,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
                   <div className="min-w-0 flex-1">
                     <ObservationTimeline
                       buckets={history}
+                      history={historyRange}
                       range={timeRange}
                       onBrush={(range) => {
                         setIsTimelinePlaying(false)

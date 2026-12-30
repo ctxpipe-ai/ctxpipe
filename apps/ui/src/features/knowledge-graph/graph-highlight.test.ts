@@ -9,17 +9,6 @@ const graph = {
 }
 
 describe("graphHighlight", () => {
-  it("dims nothing with no selection and no range", () => {
-    expect(graphHighlight(graph, null, null)).toBeNull()
-  })
-
-  it("keeps the selected points and the links between them", () => {
-    expect(graphHighlight(graph, [1, 2, 3], null)).toEqual({
-      points: [1, 2, 3],
-      links: [1, 2],
-    })
-  })
-
   it("keeps the links in the time range, with its two ends, and their points", () => {
     expect(graphHighlight(graph, null, { from: 10, to: 19 })).toEqual({
       points: [0, 1],

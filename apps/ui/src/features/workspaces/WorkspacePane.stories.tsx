@@ -1034,7 +1034,7 @@ export const GraphPhasePending = meta.story({
  * state. The graph opens when a later read has it.
  */
 export const GraphRouteBuilding = meta.story({
-  tags: ["required"],
+  tags: ["required", "reduced-motion"],
   args: {
     pane: { kind: "graph" },
     workspace: {
@@ -1086,6 +1086,7 @@ export const GraphRouteBuilding = meta.story({
     )
     expect(graphGets.count).toBeGreaterThan(1)
     expect(canvas.queryByText("Could not load graph")).toBeNull()
+    await waitForGraphReady(canvasElement)
   },
 })
 

@@ -300,10 +300,8 @@ export function KnowledgeGraphExplorer({
   }, [data, selectedId, nodeById])
 
   const onPointClick = useCallback((id: string | null) => {
-    if (id) {
-      setGraphSelection(null)
-      cgRef.current?.clearSelectionFilters()
-    }
+    // The canvas has selected the node and cleared its other filters.
+    if (id) setGraphSelection(null)
     setSelectedId(id)
   }, [])
 

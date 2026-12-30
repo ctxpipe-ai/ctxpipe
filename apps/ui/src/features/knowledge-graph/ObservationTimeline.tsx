@@ -4,34 +4,54 @@ import {
   useState,
 } from "react"
 
+import { focusVisibleClassName } from "@/lib/focus-styles"
+import { twMerge } from "@/lib/utils"
+
 import type { ActivityBuckets } from "./activity-buckets"
 import type { TimeRange } from "./graph-highlight"
-import { type BrushGrip, brushRange } from "./timeline-range"
-import { trackPointer } from "./track-pointer"
+import {
+  type BrushGrip,
+  brushRange,
+  clamp,
+  rangeWithEdgeAt,
+} from "./timeline-range"
+import { usePointerDrag } from "./use-pointer-drag"
 
 const HEIGHT = 48
 const SIDE = 5
+const EDGES = ["from", "to"] as const
+
+const formatDay = (time: number) =>
+  new Date(time).toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+  })
 
 /**
  * The history of the knowledge graph under the canvas: how many edges were last
  * observed at each time. The user drags over it to select a time range, drags
- * the range or its edges to change it, and clicks outside it to clear it.
+ * the range or its edges to change it, and clicks outside it to clear it. The
+ * edges also take the focus and move with the arrow keys.
  *
  * This is a plain SVG and not a `Chart` as in `ActivitySparkline`: the brush
  * needs the exact scale of the bars.
  */
 export function ObservationTimeline({
   buckets,
+  history,
   range,
   onBrush,
 }: {
   buckets: ActivityBuckets | null
+  /** The time from the first bar to the last. */
+  history: TimeRange | null
   range: TimeRange | null
-  /** Called one time, when the drag ends. `null` when the user cleared the range. */
+  /** Called when a drag ends, and for each key that moves an edge. `null` when the user cleared the range. */
   onBrush: (range: TimeRange | null) => void
 }) {
   const [width, setWidth] = useState(0)
   const [draft, setDraft] = useState<TimeRange | null>(null)
+  const dragPointer = usePointerDrag()
   const measure = useCallback((element: SVGSVGElement) => {
     // Measure before the first paint; the observer reports only after it.
     setWidth(element.clientWidth)
@@ -40,7 +60,7 @@ export function ObservationTimeline({
     return () => observer.disconnect()
   }, [])
 
-  if (!buckets) {
+  if (!buckets || !history) {
     return (
       <p className="flex h-12 items-center justify-center text-sm text-muted-foreground">
         Empty or invalid timeline data
@@ -48,7 +68,6 @@ export function ObservationTimeline({
     )
   }
 
-  const history = { from: buckets.rangeStart, to: buckets.rangeEnd }
   const plotWidth = Math.max(1, width - 2 * SIDE)
   const msPerPixel = (history.to - history.from) / plotWidth
   const xOf = (time: number) => SIDE + (time - history.from) / msPerPixel
@@ -57,17 +76,16 @@ export function ObservationTimeline({
     event: ReactPointerEvent<SVGElement>,
     grip: BrushGrip,
   ) => {
-    if (event.button !== 0) return
-    event.preventDefault()
     const startX = event.clientX
     const svgLeft = (
       event.currentTarget.ownerSVGElement ?? event.currentTarget
     ).getBoundingClientRect().left
     const timeOf = (clientX: number) =>
       history.from + (clientX - svgLeft - SIDE) * msPerPixel
-    const start = Math.min(history.to, Math.max(history.from, timeOf(startX)))
+    const start = clamp(timeOf(startX), history.from, history.to)
     let next: TimeRange | null = null
-    trackPointer(
+    dragPointer(
+      event,
       (move) => {
         // A press that moves less than 3 px is a click.
         if (!next && Math.abs(move.clientX - startX) < 3) return
@@ -95,7 +113,7 @@ export function ObservationTimeline({
   return (
     <figure
       aria-label="History"
-      className="h-12 overflow-hidden px-1 font-sans text-xs"
+      className="relative h-12 overflow-hidden px-1 font-sans text-xs"
     >
       <svg ref={measure} className="block size-full touch-none select-none">
         {bars.map((bar) => (
@@ -121,10 +139,7 @@ export function ObservationTimeline({
                 stroke="rgba(161, 161, 170, 0.25)"
               />
               <text x={xOf(time) + 5} y={12} className="fill-muted-foreground">
-                {new Date(time).toLocaleDateString(undefined, {
-                  day: "numeric",
-                  month: "short",
-                })}
+                {formatDay(time)}
               </text>
             </g>
           )
@@ -138,19 +153,20 @@ export function ObservationTimeline({
           onPointerDown={(event) => startBrush(event, "new")}
         />
         {shown ? (
-          <>
-            <rect
-              data-timeline-range
-              x={xOf(shown.from)}
-              y={1}
-              width={xOf(shown.to) - xOf(shown.from)}
-              height={HEIGHT - 2}
-              fill="rgba(45, 212, 191, 0.55)"
-              fillOpacity={0.28}
-              className="cursor-grab"
-              onPointerDown={(event) => startBrush(event, "move")}
-            />
-            {(["from", "to"] as const).map((edge) => (
+          <rect
+            data-timeline-range
+            x={xOf(shown.from)}
+            y={1}
+            width={xOf(shown.to) - xOf(shown.from)}
+            height={HEIGHT - 2}
+            fill="rgba(45, 212, 191, 0.55)"
+            fillOpacity={0.28}
+            className="cursor-grab"
+            onPointerDown={(event) => startBrush(event, "move")}
+          />
+        ) : null}
+        {shown
+          ? EDGES.map((edge) => (
               <rect
                 key={edge}
                 x={xOf(shown[edge]) - 3}
@@ -160,10 +176,42 @@ export function ObservationTimeline({
                 className="cursor-ew-resize"
                 onPointerDown={(event) => startBrush(event, edge)}
               />
-            ))}
-          </>
-        ) : null}
+            ))
+          : null}
       </svg>
+      {/* The keyboard moves the edges with these; the pointer uses the SVG. */}
+      {EDGES.map((edge) => {
+        const time = (shown ?? history)[edge]
+        const barCount = buckets.counts.length
+        return (
+          <input
+            key={edge}
+            type="range"
+            aria-label={edge === "from" ? "Range start" : "Range end"}
+            aria-valuetext={formatDay(time)}
+            max={barCount}
+            value={Math.round(
+              ((time - history.from) / (history.to - history.from)) * barCount,
+            )}
+            onChange={(event) =>
+              onBrush(
+                rangeWithEdgeAt(
+                  edge,
+                  event.target.valueAsNumber,
+                  range,
+                  history,
+                  barCount,
+                ),
+              )
+            }
+            style={{ left: xOf(time) }}
+            className={twMerge(
+              focusVisibleClassName,
+              "pointer-events-none absolute inset-y-1 ml-px w-1.5 appearance-none bg-transparent focus-visible:absolute [&::-moz-range-thumb]:opacity-0 [&::-webkit-slider-thumb]:appearance-none",
+            )}
+          />
+        )
+      })}
     </figure>
   )
 }

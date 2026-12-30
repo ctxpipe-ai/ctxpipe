@@ -403,6 +403,69 @@ export const TimeRangeSelected = meta.story({
 
 /**
  * Graph canvas of the knowledge graph, where a user explores how the files of a
+ * Workspace link: the user drew a lasso while the history played, and then moved
+ * the end of the time range with the keyboard. The lasso stops the playback, and
+ * the time range takes the place of the lasso.
+ */
+export const LassoThenTimelineEdge = meta.story({
+  tags: ["reduced-motion"],
+  parameters: {
+    visual: {
+      skip: "Behavior test: LassoSelected and TimeRangeSelected show the states.",
+    },
+  },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    await waitForGraphReady(canvasElement)
+    await document.fonts.ready
+    const { clientX: x, clientY: y } = nodePlace(
+      canvasElement,
+      "Ingestion worker",
+    )
+    await userEvent.click(canvas.getByRole("button", { name: "Play history" }))
+    await userEvent.click(canvas.getByRole("button", { name: "Lasso select" }))
+    const lasso = canvasElement.querySelector("[data-lasso]")
+    if (!lasso) throw new Error("The lasso tool is not on")
+    drag(lasso, [
+      { clientX: x - 20, clientY: y - 20 },
+      { clientX: x + 20, clientY: y - 20 },
+      { clientX: x + 20, clientY: y + 20 },
+      { clientX: x - 20, clientY: y + 20 },
+    ])
+    await canvas.findByRole("button", { name: "Play history" })
+    await expect(
+      canvasElement.querySelector("[data-timeline-range]"),
+    ).not.toBeInTheDocument()
+    await expect(args.onSelectionChange).toHaveBeenLastCalledWith({
+      source: "lasso",
+      nodeIds: ["worker"],
+    })
+
+    // A key press on the edge of the range gives this change.
+    const rangeEnd = canvas.getByRole("slider", { name: "Range end" })
+    fireEvent.change(rangeEnd, { target: { value: "179" } })
+    const start = Date.parse("2026-07-18T00:00:00.000Z")
+    const end = Date.parse("2026-07-27T00:00:00.000Z")
+    await expect(args.onSelectionChange).toHaveBeenLastCalledWith({
+      source: "timeline",
+      range: {
+        from: start,
+        to: expect.closeTo(end - (end - start) / 180, -3),
+      },
+    })
+    // The graph has more than the lasso again: the labels of the range show.
+    await waitFor(() =>
+      expect(
+        canvasElement.querySelectorAll(".css-label--label").length,
+      ).toBeGreaterThan(1),
+    )
+    fireEvent.change(rangeEnd, { target: { value: "180" } })
+    await expect(args.onSelectionChange).toHaveBeenLastCalledWith(null)
+  },
+})
+
+/**
+ * Graph canvas of the knowledge graph, where a user explores how the files of a
  * Workspace link: the user pressed Capture screenshot. The play reads the PNG
  * that the browser downloads and finds the color of a node in it.
  */
