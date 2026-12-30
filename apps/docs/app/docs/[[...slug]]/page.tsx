@@ -17,7 +17,7 @@ import type { Metadata } from "next"
 import { notFound, redirect } from "next/navigation"
 import type { ComponentProps, ComponentType } from "react"
 
-import { socialImage } from "@/lib/social-cards"
+import { socialImage } from "@/lib/social-image"
 import { source } from "@/lib/source"
 
 import { ConfluenceDataFlowDiagram } from "../components/confluence-data-flow-diagram"

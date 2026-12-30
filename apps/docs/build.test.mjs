@@ -53,17 +53,16 @@ test("the production docs expose search results and readable agent guides", asyn
   assert.doesNotMatch(security, /<\/?HostedDiagram\b/)
   const index = await (await fetch(`${origin}/llms.txt`)).text()
   const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text()
-  const addresses = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)]
-    .map((match) => match[1])
-    .filter((url) => new URL(url).pathname.startsWith("/docs/"))
-  assert.ok(addresses.length > 0)
-  for (const url of addresses) assert.ok(index.includes(`${url}.mdx)`), url)
-  // Each page has a preview image of its own, and the build makes it.
   const pages = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
-    (match) => new URL(match[1]).pathname,
+    (match) => new URL(match[1]),
   )
+  const addresses = pages.filter((url) => url.pathname.startsWith("/docs/"))
+  assert.ok(addresses.length > 0)
+  for (const url of addresses)
+    assert.ok(index.includes(`${url}.mdx)`), url.href)
+  // Each page has a preview image of its own, and the build makes it.
   const images = await Promise.all(
-    pages.map(async (path) => {
+    pages.map(async ({ pathname: path }) => {
       const html = await (await fetch(origin + path)).text()
       const image = html.match(
         /<meta property="og:image" content="([^"]+)"/,

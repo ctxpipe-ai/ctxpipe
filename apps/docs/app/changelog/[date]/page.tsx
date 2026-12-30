@@ -5,7 +5,7 @@ import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 
 import { changelogEntries } from "@/lib/changelog"
-import { socialImage } from "@/lib/social-cards"
+import { socialImage } from "@/lib/social-image"
 
 import { ChangelogTimeline, RssLink } from "../changelog-timeline"
 
@@ -41,7 +41,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       title,
       description: entry.summary,
       publishedTime: entry.isoDate,
-      images: [entry.image ?? socialImage(entry.url, title)],
+      images: [socialImage(entry.url, title)],
     },
     twitter: {
       card: "summary_large_image",
