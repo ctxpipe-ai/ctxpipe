@@ -163,7 +163,7 @@ function Stores({ p }: { p: Point }) {
   return (
     <g transform={at(p)}>
       {[32, 0, -32].map((y) => (
-        <g key={y} transform={`translate(0 ${y})`} className="hosted-neutral">
+        <g key={y} transform={`translate(0 ${y})`}>
           <path
             d={`M${-w} 0V4L0 ${h + 4} ${w} 4V0`}
             fill="#0f1c1b"

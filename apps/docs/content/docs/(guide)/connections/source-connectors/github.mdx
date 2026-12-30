@@ -81,8 +81,12 @@ paths, but not the diff. It records `merged` and `mergedAt`.
 - **After that**, each pull request that closes, and each later review or
   comment, arrives when GitHub reports it.
 - **Each Workspace** that links the repository gets its own copy.
-- **When you unlink**, new pull requests stop. The mirrored files stay until
-  you delete them.
+- **When you unlink**, new pull requests stop. ctxpipe deletes the mirrored
+  pull requests and issues of the repository in one commit. Git history keeps
+  them. In two cases the files stay until you delete them: the Workspace is
+  below [format 3](/docs/workspaces/settings#repository-format), or ctxpipe
+  cannot confirm that no source names the repository. An example of the second
+  case is a source file that ctxpipe cannot read.
 
 - **Bot comments** are shortened. A failed check, a large change, a finding or
   a release note stays, and a long table of unchanged rows becomes one count.
@@ -103,6 +107,8 @@ description, labels, assignees, state, and its 100 most recent comments.
 - **After that**, each change to an issue, and each comment on it, arrives
   when GitHub reports it. When someone deletes an issue or moves it to another
   repository, ctxpipe removes its file.
+- **When you unlink** the repository, ctxpipe handles the issue files as it
+  handles the files of [closed pull requests](#closed-pull-requests).
 
 The GitHub App needs the **Issues: Read-only** permission. Until the owner of
 your GitHub installation accepts that permission, ctxpipe does not mirror
