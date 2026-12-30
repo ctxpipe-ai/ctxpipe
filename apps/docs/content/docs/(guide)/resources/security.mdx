@@ -217,11 +217,15 @@ As of December 2026, ctxpipe has no SOC 2 report and no ISO/IEC 27001
 certification. We plan to pursue both.
 
 If you remove a source or unlink a repository, ctxpipe stops the sync and
-deletes the mirrored files. Some files stay in the Workspace repository until you
-delete them: captured Slack threads, the mirrored files of a connector that you
-remove, and the mirrored files of an unlinked repository if the Workspace is
-below [format 3](/docs/workspaces/settings#repository-format). Your Git history
-keeps the earlier versions, and
+deletes the mirrored files. These files stay in the Workspace repository until
+you delete them:
+
+- captured Slack threads
+- the mirrored files of a connector that you remove
+- the mirrored files of an unlinked GitHub repository,
+  [in two cases](/docs/connections/source-connectors/github#closed-pull-requests)
+
+Your Git history keeps the earlier versions, and
 [indexed data can stay](/docs/resources/data-processing#what-you-control) until
 we complete a deletion request. For a data processing agreement, an
 export, or a deletion request,

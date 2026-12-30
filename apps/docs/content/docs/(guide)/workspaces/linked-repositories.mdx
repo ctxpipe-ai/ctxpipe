@@ -151,5 +151,6 @@ ctxpipe only reads a linked repository. It never writes to it. See
 
 For a linked GitHub repository, ctxpipe also mirrors its issues and its closed
 pull requests into `github/issues/` and `github/pulls/` in the Workspace
-repository. For what happens to these files when you unlink, see
+repository. When you unlink, new items stop, and ctxpipe deletes these files. For
+the two cases in which they stay, see
 [GitHub connector](/docs/connections/source-connectors/github#closed-pull-requests).
