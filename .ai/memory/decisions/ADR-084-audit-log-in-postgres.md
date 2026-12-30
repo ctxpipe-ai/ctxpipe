@@ -18,12 +18,12 @@ An audit log answers who did what, when, and with which result, for a set period
 3. **Better Auth hooks write it** (`apps/backend/src/auth/audit-events.ts`), after the action. The hook runs after the two-factor plugin, so a password alone is not a sign-in. A failed write logs an error and does not fail the action.
 4. **A refused action is an event too**, when the user is known. It names the organization only when the user is a member of it, so nobody can write into the log of another organization. The organization is the one that Better Auth uses: of the invitation or the key where the request names one, else of the request. A refused sign-in is an event only for an account that exists: a wrong password, second factor or passkey, or a banned user. A failure at a social provider names no account, so it is no event. The answer to a wrong password does not wait for the write, so its time does not show if the account exists.
 5. **Kept for 400 days**: a period of 12 months, and time to read it. The worker deletes older events once an hour.
-6. **The app role can only add.** Row-level security lets `ctxpipe_app` insert an event, read the events of the organization of the transaction, and delete an event that is older than 400 days. No policy permits an update. The retention job deletes with no condition, as `ctxpipe_app`, and the policy limits it to the expired events. A condition would need a policy that lets each organization read the expired events of the others. The table has no foreign key, so an event stays when its user or organization is deleted.
+6. **The app role can only add.** Row-level security lets `ctxpipe_app` insert an event with the time of the transaction, and delete an event that is older than 400 days. No policy permits a read or an update. The retention job deletes with no condition, as `ctxpipe_app`, and the policy limits it to the expired events. A condition would need a policy that lets the app role read events. The table has no foreign key, so an event stays when its user or organization is deleted.
 7. **Who can read it.** The operator console, through the view `console_read.audit_events`. No API of the product returns the events. A sign-in and a personal API key belong to no organization, so their events have none.
 
 ## Consequences
 
-- A read for the owners and admins of an organization can use the same table: the policy already gives an organization only its own events.
+- A read for the owners and admins of an organization can use the same table. It adds a policy that gives an organization only its own events.
 - An event holds the id of a deleted user until it expires. The id alone names nobody after the delete.
 - A new way to change a membership, a role or a key adds its action to the log.
 

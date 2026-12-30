@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import { getSystemDb, withOrgDbContext } from "../db/client.js"
 import { auditEvents } from "../db/schema/audit_events.js"
-import { passkeys, users } from "../db/schema/auth.js"
+import { passkeys, sessions, users } from "../db/schema/auth.js"
 import { generateObjectId } from "../lib/id.js"
 import { asOwner } from "../test/as-owner.js"
 import { totpCode } from "../test/totp.js"
@@ -385,6 +385,13 @@ describe("the audit log (Postgres)", () => {
       { code: "wrong!" },
       `${seed.cookie}; ${other}`,
     )
+    const [session] = await getSystemDb()
+      .select({ token: sessions.token })
+      .from(sessions)
+      .where(eq(sessions.userId, seed.userId))
+    await post("/two-factor/verify-totp", { code: "wrong!" }, other, {
+      authorization: `Bearer ${session?.token}`,
+    })
     // The challenge is gone, so the user is not known any more.
     await post("/two-factor/verify-totp", { code: "wrong!" }, challenge)
     expect(await eventsOf(guest.id, "sign_in")).toHaveLength(
@@ -435,7 +442,7 @@ describe("the audit log (Postgres)", () => {
     ).toEqual(["failure"])
   })
 
-  it("shows an organization only its own events, refuses a change, and deletes only expired events", async () => {
+  it("lets the app add an event, not read, change or backdate one, and deletes only expired events", async () => {
     const other = generateObjectId("org")
     const actorId = `user_${suffix}`
     await recordAuditEvent({
@@ -460,10 +467,20 @@ describe("the audit log (Postgres)", () => {
         return work(db)
       })
 
-    // No filter: the policy alone hides the other organizations, the sign-ins
-    // and the expired events.
-    const seen = await asApp(other, (db) => db.select().from(auditEvents))
-    expect(seen.map((event) => event.organizationId)).toEqual([other])
+    expect(await asApp(other, (db) => db.select().from(auditEvents))).toEqual(
+      [],
+    )
+    await expect(
+      asApp(other, (db) =>
+        db.insert(auditEvents).values({
+          id: generateObjectId("aud"),
+          occurredAt: new Date(Date.now() - 86_400_000),
+          action: "sign_in",
+          outcome: "success",
+          actorId,
+        }),
+      ),
+    ).rejects.toThrow()
 
     await asApp(other, async (db) => {
       await db.update(auditEvents).set({ outcome: "failure" })

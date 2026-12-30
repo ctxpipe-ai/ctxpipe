@@ -168,8 +168,8 @@ describe("runMigrations", () => {
         .sort(),
     ).toEqual([
       // A Better Auth hook writes it, and a sign-in has no organization. Its
-      // own policies let an organization read only its own events, and let no
-      // role of the app change one (ADR-084).
+      // own policies let the app role add an event, and not read or change one
+      // (ADR-084).
       "audit_events",
       // A webhook finds the organization of a connection here, before it has an
       // organization context. It holds no secret (ADR-042).

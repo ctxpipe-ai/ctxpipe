@@ -77,8 +77,8 @@ export async function recordAuditEvent(event: AuditEvent): Promise<void> {
 /**
  * Deletes the events that are older than the retention period. The DELETE has
  * no condition: the policy of the table limits it to the expired events of all
- * organizations. A condition would need a policy that lets each organization
- * read them. The role makes the policy apply also when the process connects as
+ * organizations. A condition would need a policy that lets the app role read
+ * them. The role makes the policy apply also when the process connects as
  * the owner of the table, which has no policy.
  */
 export async function deleteExpiredAuditEvents(): Promise<void> {
@@ -176,7 +176,8 @@ async function recordOrganizationAction(
     return
   }
   // An answer is the organization, the invitation or the member, or an object
-  // that holds the invitation or the member under its name.
+  // that holds the invitation or the member under its name. The answer to a
+  // delete is the deleted organization, with its id.
   const answer = fields(returned)
   const changed = fields(answer.invitation ?? answer.member ?? answer)
   await recordAuditEvent({
@@ -212,8 +213,6 @@ async function noteSecondFactorUser(
   // Other signed cookies name other values of the same table, so check that
   // this is a two-factor challenge and that its value is a user.
   if (!challenge || !challenge.startsWith("2fa-")) return
-  // Better Auth checks the code of the signed-in user, not of the challenge.
-  if (await getSessionFromCtx(ctx)) return
   const { internalAdapter } = ctx.context
   const pending = await internalAdapter.findVerificationValue(challenge)
   if (!pending || pending.expiresAt <= new Date()) return
@@ -263,7 +262,10 @@ async function recordSignIn(ctx: AfterContext): Promise<void> {
       )
   } else if (ctx.path?.startsWith("/two-factor/verify-")) {
     const userId = secondFactorUsers.get(ctx.context)
-    if (userId) await recordRefusedSignIn(userId)
+    // With a session, Better Auth checked the code of its user, and not of the
+    // challenge. A bearer token becomes a session only after the before hooks.
+    if (userId && !(await getSessionFromCtx(ctx)))
+      await recordRefusedSignIn(userId)
   } else if (ctx.path === "/passkey/verify-authentication") {
     const credentialId = text(fields(fields(ctx.body).response).id)
     if (!credentialId) return

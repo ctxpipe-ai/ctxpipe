@@ -179,10 +179,19 @@ export function apiKeyLifecycleEvents(): BetterAuthPlugin {
                     : [result.referenceId, requestedOrg].find(
                         (value): value is string => typeof value === "string",
                       )
+              // For the audit log: Better Auth reads the org of a create from
+              // the request, and of the other calls from the key.
+              const createdOrg =
+                body.configId === "organization" ? requestedOrg : undefined
+              const refusedOrg =
+                step === "api_key.create"
+                  ? createdOrg
+                  : storedKeyOrgs.get(ctx.context)
+              const actorId = ctx.context.session?.user.id
               recordApiKeyEvent({
                 step,
                 outcome: failed ? "failure" : "success",
-                actorId: ctx.context.session?.user.id,
+                actorId,
                 orgId,
                 apiKey: {
                   id: keyId,
@@ -206,21 +215,12 @@ export function apiKeyLifecycleEvents(): BetterAuthPlugin {
                       : undefined,
                 },
               })
-              const actorId = ctx.context.session?.user.id
               if (actorId)
                 await recordAuditEvent({
                   action: step,
                   failed,
                   actorId,
-                  // Better Auth reads the org of a create from the request,
-                  // and of the other calls from the key.
-                  organizationId: !failed
-                    ? orgId
-                    : step !== "api_key.create"
-                      ? storedKeyOrgs.get(ctx.context)
-                      : body.configId === "organization"
-                        ? requestedOrg
-                        : undefined,
+                  organizationId: failed ? refusedOrg : orgId,
                   // A refused request can name any text as the key.
                   targetId: failed ? undefined : keyId,
                 })

@@ -1,8 +1,6 @@
 import { sql } from "drizzle-orm"
 import { index, pgPolicy, pgTable, text, timestamp } from "drizzle-orm/pg-core"
 
-import { orgCondition } from "./org-rls.js"
-
 export const AUDIT_ACTIONS = [
   "sign_in",
   "organization.create",
@@ -25,10 +23,11 @@ export const AUDIT_ACTIONS = [
  * `src/auth/audit-events.ts` writes it. It holds ids and fixed values only.
  *
  * It has no foreign key: an event stays after the delete of its user or its
- * organization. The policies let the app role add an event, read the events
- * of the organization of the transaction, and delete an event that is older
- * than the retention period: 12 months, and time to read them. There is no
- * policy for UPDATE, so the app role cannot change an event.
+ * organization. The policies let the app role add an event with the time of
+ * the transaction, and delete an event that is older than the retention
+ * period: 12 months, and time to read them. There is no policy for SELECT or
+ * UPDATE, so the app role cannot read or change an event. The operator console
+ * reads the events through the view `console_read.audit_events`.
  */
 export const auditEvents = pgTable.withRLS(
   "audit_events",
@@ -53,10 +52,9 @@ export const auditEvents = pgTable.withRLS(
   },
   (t) => [
     index("audit_events_occurred_idx").on(t.occurredAt),
-    pgPolicy("audit_events_insert", { for: "insert", withCheck: sql`true` }),
-    pgPolicy("audit_events_select", {
-      for: "select",
-      using: orgCondition(t.organizationId),
+    pgPolicy("audit_events_insert", {
+      for: "insert",
+      withCheck: sql`occurred_at = now()`,
     }),
     pgPolicy("audit_events_delete", {
       for: "delete",

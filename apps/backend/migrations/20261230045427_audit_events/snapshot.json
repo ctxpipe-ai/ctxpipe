@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "df8d31e5-81a0-4171-a12f-65a107485768",
+  "id": "bf86b2d3-07e2-4f9a-9495-31bfd4d415ee",
   "prevIds": ["c768bc4d-ce08-42cf-889c-6569fbbc74cc"],
   "ddl": [
     {
@@ -12804,19 +12804,8 @@
       "for": "INSERT",
       "roles": ["public"],
       "using": null,
-      "withCheck": "true",
+      "withCheck": "occurred_at = now()",
       "name": "audit_events_insert",
-      "entityType": "policies",
-      "schema": "public",
-      "table": "audit_events"
-    },
-    {
-      "as": "PERMISSIVE",
-      "for": "SELECT",
-      "roles": ["public"],
-      "using": "\"audit_events\".\"organization_id\" = current_setting('app.organization_id', true)",
-      "withCheck": null,
-      "name": "audit_events_select",
       "entityType": "policies",
       "schema": "public",
       "table": "audit_events"
