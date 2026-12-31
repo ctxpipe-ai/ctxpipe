@@ -39,13 +39,12 @@ const NO_ORG = `coalesce(${ORG}, '') = ''`
  * name and drop the old one in the same transaction: Postgres joins permissive
  * policies with OR, so an old one that stays keeps its effect.
  *
- * Before the first policy, it stops when an open run names no organization
- * ({@link refuseOpenRunWithoutOrg}).
+ * The first time, it stops with no policy when an open run names no
+ * organization ({@link refuseOpenRunWithoutOrg}).
  */
 export async function provisionJobHistoryPolicies(pool: Pool): Promise<void> {
   await inTransaction(pool, async (client) => {
     if (!(await hasPolicy(client, "workflow_runs", "org_runs_only"))) {
-      await refuseOpenRunWithoutOrg(client)
       // Restrictive: it limits what the permissive console policy lets through.
       await createOrgPolicy(
         client,
@@ -53,6 +52,9 @@ export async function provisionJobHistoryPolicies(pool: Pool): Promise<void> {
         "RESTRICTIVE",
         `"input"->>'orgId' = ${ORG}`,
       )
+      // The new policy holds the lock of the table, so no run comes in after
+      // this check. An error rolls the policy back.
+      await refuseOpenRunWithoutOrg(client)
     }
     // With row-level security on, a table needs a permissive policy too. This
     // one names no role, so a database without the console role has it as well.

@@ -70,6 +70,38 @@ it.each(["pending", "running", "sleeping"])(
   },
 )
 
+it("stops at such a run that comes in while migrate waits for the lock", async () => {
+  const backend = await pool.connect()
+  let provisioned: Promise<unknown> | undefined
+  try {
+    await backend.query("BEGIN")
+    await backend.query(
+      "INSERT INTO openworkflow.workflow_runs (id, workflow_name, status, input) VALUES ('run_late', 'repository-index', 'pending', '{}')",
+    )
+    provisioned = provisionJobHistoryPolicies(pool).then(
+      () => "made the policies",
+      (error: Error) => error.message,
+    )
+    await expect
+      .poll(async () => {
+        const waiting = await admin.query(
+          "SELECT 1 FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'",
+          [database],
+        )
+        return waiting.rowCount
+      })
+      .toBe(1)
+    await backend.query("COMMIT")
+  } finally {
+    backend.release()
+  }
+  expect(await provisioned).toContain("run_late (repository-index)")
+  expect(await secured()).toEqual({ policies: [], tables: [] })
+  await pool.query(
+    "DELETE FROM openworkflow.workflow_runs WHERE id = 'run_late'",
+  )
+})
+
 it("makes the policies when each open run names an organization or is a system-wide job, and a second migrate changes nothing", async () => {
   const expected = {
     policies: [
