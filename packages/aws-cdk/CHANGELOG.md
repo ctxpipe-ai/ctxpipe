@@ -1,5 +1,28 @@
 # @ctxpipe/aws-cdk
 
+## 4.0.1
+
+### Features
+
+- 82ed224: **Auth:** ctxpipe keeps an audit log of sign-ins and of changes to memberships, roles and API keys for 400 days, in the table `audit_events` of its database. An event holds ids, the time and the result, and no name, email or key.
+- 78c025f: **UI:** The side navigation has a "Join Discord" link above "Star on GitHub".
+
+### Improvements
+
+- 037adab: **Auth:** ctxpipe encrypts the access and refresh tokens of GitHub, Google, Microsoft and Atlassian sign-in with `AUTH_SECRET` in the database. The backend encrypts the tokens that are already stored 15 minutes after it starts.
+- 74d77b7: **Connectors:** A GitHub, Notion or Linear webhook event with no signing secret to check it now gets `401`, the same answer as a wrong signature, not `503`. The backend logs `github_webhook_secret_missing`, `notion_webhook_secret_missing` or `linear_webhook_secret_missing`.
+- 687f2f1: **Images:** The backend, worker and docs images carry the license texts of third-party packages in `/licenses`.
+- cdf562a: **Workspaces:** When ctxpipe loses its write access to a Workspace repository, the Workspace names the cause, shows the button that fixes it, and updates by itself after the fix. A temporary GitHub error no longer hides the last known state.
+- f6e5bc5: **Workspaces:** Workspace settings starts with one list of what needs you, and each item gives its cause and one button. Each part of the Workspace is a closed row with its state, and you open a row for its details.
+- 79f7bc1: **Workspaces:** a chat shows Sync, Create PR and Show PR above the message box, with a line that says where your changes are and what to do next. When a sync fails, the cause stays there until you try again or send a message.
+
+### Bug fixes
+
+- 347f6cf: **Confluence:** ctxpipe encrypts the Forge API token, the Forge app-system token and the Atlassian OAuth client secret of a Confluence connection in the database, as for the other connectors. The backend encrypts the values that are already stored 15 minutes after it starts, and deletes their copies in old workflow results.
+- 33509ac: **Connectors:** when two syncs of an item from Linear, Notion, Slack or another connector overlap, ctxpipe keeps the newer copy whole and adds no merge markers. It also repairs a GitHub pull request or issue file that has old merge markers.
+- 136fc4b: **Security:** The backend no longer sends a request to another host when the request path starts with `//`. Each path that the backend forwards to the UI goes only to the configured UI service.
+- 08ce5fc: **Workspaces:** you can publish a chat that removes merge markers from the front matter of a file. Before, Sync and Create PR refused the fix, because ctxpipe could not read the fields of the damaged file and took them for new ones.
+
 ## 4.0.0
 
 **ctxpipe 4.0.0.** With 4.0, the knowledge of a team is a set of git repositories that people and agents share. Each change that ctxpipe makes is a commit or a pull request, so a person can see what ctxpipe knows and correct it. Agents get a small set of MCP tools that give a few relevant results and the links to follow. For the operator, ctxpipe runs its chat and ingestion agents and each code indexer in sandboxes that hold no GitHub token and no model key. It also fits into the AWS setup that you have, and it runs on Amazon Bedrock.
