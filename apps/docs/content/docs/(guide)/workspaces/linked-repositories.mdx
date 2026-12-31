@@ -64,7 +64,7 @@ Open **Settings → Sources**. If progress stops, open the run and
 | **Indexed with issues** | Search works, but part of the index failed, usually code navigation for one language. The row shows the reason. |
 
 Indexing runs again when the linked branch or tag changes. The row of the
-repository in the **Sources** card of **Settings** shows the progress of each
+repository in the **Sources** row of **Settings** shows the progress of each
 run.
 
 ## Pin a branch or tag
@@ -151,5 +151,6 @@ ctxpipe only reads a linked repository. It never writes to it. See
 
 For a linked GitHub repository, ctxpipe also mirrors its issues and its closed
 pull requests into `github/issues/` and `github/pulls/` in the Workspace
-repository. When you unlink, new items stop, and the files already mirrored
-stay. See [GitHub connector](/docs/connections/source-connectors/github).
+repository. When you unlink, new items stop, and ctxpipe deletes these files. They
+stay if the Workspace is below format 3, or if ctxpipe cannot confirm the unlink.
+See [GitHub connector](/docs/connections/source-connectors/github#closed-pull-requests).

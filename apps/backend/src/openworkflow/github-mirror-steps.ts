@@ -137,11 +137,11 @@ type GithubMirrorTarget = Exclude<
   { skipped: string }
 >
 
-/** The mirror files under `prefix` with a wrong or missing stamp. */
+/** The mirror files under `prefixes` with a wrong or missing stamp. */
 async function readGithubMirrorStampsToWrite(input: {
   orgId: string
   workspaceId: string
-  prefix: string
+  prefixes: string[]
   sourcePath: string
 }) {
   const blobs = await readWorkspaceBlobs({
@@ -150,7 +150,7 @@ async function readGithubMirrorStampsToWrite(input: {
     env: parseEnv(process.env),
     owners: [
       {
-        prefixes: [input.prefix],
+        prefixes: input.prefixes,
         sourcePath: input.sourcePath,
       },
     ],
@@ -160,7 +160,7 @@ async function readGithubMirrorStampsToWrite(input: {
 
 /**
  * Stamp the files with the source file of the repository (ADR-050), restamp
- * from Git the files under `prefix` with an older stamp, publish everything
+ * from Git the files under `prefixes` with an older stamp, publish everything
  * as one commit, and re-index the Workspace repository. Returns the number of
  * files written. The step names stay fixed, so a replay finds its steps.
  */
@@ -175,7 +175,7 @@ export async function commitGithubMirror(
     files: GithubMirrorFile[]
     deletePaths: string[]
     /** `github/pulls/<owner>/<repo>/` or `github/issues/<owner>/<repo>/`. */
-    prefix: string
+    prefixes: string[]
     /** The indexing reason of the re-index. */
     reason: string
     stepNames: { readStamps: string; commit: string }
@@ -192,7 +192,7 @@ export async function commitGithubMirror(
             readGithubMirrorStampsToWrite({
               orgId: input.orgId,
               workspaceId: input.workspaceId,
-              prefix: input.prefix,
+              prefixes: input.prefixes,
               sourcePath,
             }),
           )

@@ -3,6 +3,7 @@ import { getHeapStatistics } from "node:v8"
 import "./src/observability/register.js"
 import { defineConfig } from "@openworkflow/cli"
 
+import { deleteExpiredAuditEvents } from "./src/auth/audit-events.js"
 import { initDb } from "./src/db/client.js"
 import { startCrmIntakeSender } from "./src/domain/crm-intake.js"
 import { writeModelCosts } from "./src/domain/model-cost-writer.js"
@@ -121,6 +122,10 @@ armTipChecks()
 startCrmIntakeSender()
 // The model cost of each organization, once a minute (CTX-2153).
 setInterval(() => void writeModelCosts(), 60_000).unref()
+// Delete the audit events that are older than the retention period (ADR-084),
+// at start and once an hour.
+void deleteExpiredAuditEvents()
+setInterval(() => void deleteExpiredAuditEvents(), 60 * 60_000).unref()
 // Name the running step in the logs when memory nears its limit (CTX-1615).
 // A step can fill the memory in seconds, so check each second.
 setInterval(memoryPressureCheck(workerMemoryBytes()), 1000).unref()

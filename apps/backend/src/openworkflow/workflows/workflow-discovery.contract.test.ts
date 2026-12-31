@@ -64,6 +64,7 @@ it(
         "workspace-write-semantic-merge",
         "github-sync-pull-request",
         "github-sync-issue",
+        "github-mirror-repair",
         "workspace-upgrade-scan",
         "workspace-upgrade",
         "workspace-upgrade-reingest",

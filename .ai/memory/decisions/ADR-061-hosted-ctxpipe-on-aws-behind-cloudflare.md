@@ -201,6 +201,7 @@ The AgentCore and Aurora facts below come from the AWS documentation (read 2026-
 
 - Sub-processors become AWS, Cloudflare and OpenRouter, plus Vercel for the marketing site and docs only. The model provider of the team's agents also receives log and span content (decision 25).
     - Amendment (the CTO, 2026-11-24): Vercel is a sub-processor for the marketing site only. The docs site runs on AWS behind Cloudflare (factory `machines/docs`).
+    - Amendment (the CTO, 2026-12-31): the public list also names Microsoft Azure and TypeSafe (model hosts behind OpenRouter), Resend (early-access invites and access requests) and Google Workspace (company email). The list is in [Data and privacy](https://docs.ctxpipe.ai/docs/resources/data-processing#sub-processors).
 - Production costs about $300 a month, plus AgentCore usage. Previews cost about $40 to $45 a month fixed, plus about $8 for each 3-day preview. The aws-core budgets change to match, with a new preview budget.
     - Amendment (the CTO, 2026-12-12, [CTX-2125](https://linear.app/ctxpipe/issue/CTX-2125)): the fixed cost of previews goes down, because most of it exists only while a preview exists (decisions 21 and 24). The load balancer `previews-otlp` (about $16 a month), the secrets and the keys stay.
 - The stateful host and the NAT instance are single instances. A loss means up to 4 hours of degraded search and graph, or a short outbound outage in which new tasks do not start (decision 11). Both have runbooks.

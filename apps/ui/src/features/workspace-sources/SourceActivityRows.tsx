@@ -94,8 +94,9 @@ const GRID =
   "grid grid-cols-[minmax(0,1fr)_auto_auto_auto_2rem] items-center gap-x-3 @3xl:grid-cols-[minmax(0,1fr)_8.5rem_4.5rem_4.5rem_2rem]"
 
 /**
- * The status cell: the live work first; else the state, colored only for a
- * problem. A state with a hint opens it in a tip, as the table row does.
+ * The status cell: the live work first; else the state. The color is on the
+ * dot, and only for work and for a problem. A state with a hint opens it in a
+ * tip, as the table row does.
  */
 function StatusCell(props: {
   state: SourceState
@@ -103,23 +104,21 @@ function StatusCell(props: {
 }) {
   const { live, state } = props
   // "ok" and "neutral" both stay quiet: only a problem has a color.
-  const tone = {
-    ok: { dot: "bg-zinc-500", text: "text-muted-foreground" },
-    neutral: { dot: "bg-zinc-500", text: "text-muted-foreground" },
-    attention: { dot: "bg-amber-400", text: "text-amber-200" },
-    error: { dot: "bg-red-400", text: "text-red-300" },
+  const dot = {
+    ok: "bg-zinc-500",
+    neutral: "bg-zinc-500",
+    attention: "bg-amber-400",
+    error: "bg-red-400",
   }[state.tone]
-  const className = cn(
-    "inline-flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap",
-    live ? "text-foreground" : tone.text,
-  )
+  const className =
+    "inline-flex min-w-0 items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground"
   const content = (
     <>
       <span
         aria-hidden
         className={cn(
           "size-1.5 shrink-0 rounded-full",
-          live ? "ctx-status-pulse bg-teal-400" : tone.dot,
+          live ? "ctx-status-pulse bg-teal-400" : dot,
           !live && state.pulse && "ctx-status-pulse",
         )}
       />
@@ -402,14 +401,7 @@ export function SourceAccordionGroup(props: {
                 </span>
               </AriaButton>
               {props.summary ? (
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1.5 text-xs whitespace-nowrap",
-                    props.summary.tone === "working"
-                      ? "text-teal-200"
-                      : "text-amber-200",
-                  )}
-                >
+                <span className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
                   <span
                     aria-hidden
                     className={cn(

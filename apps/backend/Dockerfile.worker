@@ -19,6 +19,12 @@ WORKDIR /converter
 COPY apps/backend/converter/Cargo.toml apps/backend/converter/Cargo.lock apps/backend/converter/rust-toolchain.toml ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs \
   && cargo build --release --locked && rm -rf src
+# The binary holds the rules and the word list of this crate: the image carries
+# their notices and license texts.
+RUN mkdir -p /licenses/kingfisher-rules \
+  && cd /usr/local/cargo/registry/src/*/kingfisher-rules-* \
+  && cp LICENSE generated/NOTICES.txt data/betterleaks-words.md \
+    data/wordfreq-NOTICE.md data/wordfreq-LICENSE.txt /licenses/kingfisher-rules/
 COPY apps/backend/converter ./
 # COPY keeps the times of the files, which can be older than the build of
 # the empty main: touch them, so that Cargo builds the real source.
@@ -61,6 +67,8 @@ COPY --from=nodeforge /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
 RUN node --version
 COPY --from=converter /converter/target/release/ctxpipe-convert /usr/local/bin/ctxpipe-convert
 RUN ctxpipe-convert --version
+COPY --from=converter /licenses /licenses
+COPY licenses /licenses
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/backend/node_modules ./apps/backend/node_modules
 COPY tsconfig.json ./

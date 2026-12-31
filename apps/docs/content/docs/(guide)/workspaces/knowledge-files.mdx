@@ -120,16 +120,24 @@ Each result gives its times, and your agent compares them.
 ctxpipe skips a file that has one of the errors below, and continues with the
 other files. One bad file does not stop the Workspace. A skipped file stays in
 **Files**, because it is in git, but chat, MCP, search, and the graph do not
-use it. The **Knowledge graph** card in **Settings** lists the skipped files of
+use it. The **Knowledge graph** row in **Settings** lists the skipped files of
 the latest commit under **ctxpipe skipped N files**.
 
 | Reason | Cause | Fix |
 | --- | --- | --- |
 | Front matter is not valid | The front matter has no closing `---` line, or its YAML is not valid. | Correct the front matter. |
+| Unresolved merge markers | Two versions of the file changed the same lines, and ctxpipe kept both between `<<<<<<<` and `>>>>>>>` lines. | Keep the correct version and remove the markers. For a copy of an item from a connector, see the text below. |
 | Repeats a linked repository or the Workspace's own repository | Shows only in results from an earlier version, for a `repositories/*.md` file. ctxpipe no longer reads these files. | None. |
 
 Push the fix to the default branch. When ctxpipe reads the new commit, the file
 is a knowledge unit again, and it leaves the list.
+
+ctxpipe does not merge the text of an item that it copies from a connector.
+When two syncs of one item overlap, it keeps the newer copy whole. An older
+copy can still have merge markers. ctxpipe repairs it by itself: a GitHub pull
+request or issue after the next commit to the Workspace repository, and an item
+of a source with a daily sync at that sync. In one day, ctxpipe repairs up to 20
+pull requests and issues of each linked GitHub repository.
 
 Other errors stop the read of the whole commit. For example, a set of files
 that is too large shows **The knowledge graph did not load** in **Settings**.

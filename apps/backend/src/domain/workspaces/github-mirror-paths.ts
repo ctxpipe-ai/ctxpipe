@@ -23,26 +23,25 @@ export async function listGithubMirrorFiles(
       pack,
       read,
     )
-  ).flatMap(({ path }) => {
-    // `github/<pulls|issues>/<owner>/<repo>/<file>`: one mirror file.
-    const match = /^github\/(pulls|issues)\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(
-      path,
-    )
-    if (!match) return []
-    const [, folder = "", owner = "", repo = "", name = ""] = match
-    const repository = `${owner}/${repo}`.toLowerCase()
-    return [
-      {
-        path,
-        repository,
-        /** `pulls` or `issues`. */
-        folder,
-        /** The file name: one pull request or issue. */
-        name,
-        lowercasePath: `github/${folder}/${repository}/${name}`,
-      },
-    ]
-  })
+  ).flatMap(({ path }) => githubMirrorFile(path) ?? [])
+}
+
+/** The parts of a GitHub pull request or issue mirror path, or null. */
+export function githubMirrorFile(path: string) {
+  // `github/<pulls|issues>/<owner>/<repo>/<file>`: one mirror file.
+  const match = /^github\/(pulls|issues)\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(path)
+  if (!match) return null
+  const [, folder = "", owner = "", repo = "", name = ""] = match
+  const repository = `${owner}/${repo}`.toLowerCase()
+  return {
+    path,
+    repository,
+    /** `pulls` or `issues`. */
+    folder,
+    /** The file name: one pull request or issue. */
+    name,
+    lowercasePath: `github/${folder}/${repository}/${name}`,
+  }
 }
 
 /**

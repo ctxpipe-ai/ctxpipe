@@ -276,7 +276,7 @@ describe("writeAccessFix", () => {
     ["formatInvalid", "format_file"],
     ["checkFailed", "check_again"],
     ["protectedBranch", null],
-    ["formatAhead", null],
+    ["formatAhead", "upgrade_ctxpipe"],
   ] as const)("%s: %s", (reason, fix) => {
     expect(writeAccessFix(WRITE_STATUS_REASONS[reason])).toBe(fix)
   })

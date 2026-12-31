@@ -8,6 +8,10 @@ import { responseGate } from "@/components/ui/skeletonMatchStory"
 import { chatDraftKey, writeChatDraft } from "@/features/chat/chat-draft"
 import { waitForGraphReady } from "@/features/knowledge-graph/graphReadyStory"
 import {
+  conversationAguiTextEvents,
+  installAguiWebSocket,
+} from "@/mocks/conversation-agui"
+import {
   githubInstallationLinkedHandler,
   signedInHandlers,
 } from "@/mocks/handlers"
@@ -489,6 +493,19 @@ export const ConversationWorkspaceMovedWithChanges = meta.story({
       "Send your next message to bring this conversation up to date. Then you can publish.",
     )
     expect(notice).not.toHaveTextContent(/conflict|rebase/i)
+    // The header has its publish button, so the publish state has loaded. The
+    // notice gives the next step, so the publish line does not.
+    await waitFor(
+      () => {
+        expect(
+          canvas.getByRole("link", { name: /^Show PR/ }),
+        ).toBeInTheDocument()
+        expect(
+          canvas.queryByRole("region", { name: publishBar }),
+        ).not.toBeInTheDocument()
+      },
+      { timeout: 10_000 },
+    )
   },
 })
 
@@ -642,6 +659,24 @@ const colorAlpha = (color: string) => {
   return alpha ? Number(alpha[1]) : 1
 }
 
+/** The line above the message box of the chat, with the next publish step. */
+const publishBar = "Publish your changes"
+const inPublishBar = (button: HTMLElement) =>
+  button.closest(`section[aria-label="${publishBar}"]`) !== null
+/** A button of that line, when a press of it has an effect. */
+const enabledPublishButton = (canvasElement: HTMLElement, name: string) =>
+  waitFor(
+    () => {
+      const page = within(canvasElement.ownerDocument.body)
+      const button = within(
+        page.getByRole("region", { name: publishBar }),
+      ).getByRole("button", { name })
+      expect(button).toBeEnabled()
+      return button
+    },
+    { timeout: 15_000 },
+  )
+
 const noPrHandlers = () =>
   workspaceShellHandlers({
     conversation: {
@@ -672,8 +707,8 @@ const cleanAheadStatus = () =>
 
 /**
  * Workspace page in the org shell, with a conversation and the Files pane open.
- * The member pressed Sync during a turn, so the push failed, and an error toast
- * says why.
+ * The member pressed Sync during a turn, so the push failed. An error toast says
+ * why, and the line above the message box keeps the cause after the toast goes.
  */
 export const PublishErrorsToast = meta.story({
   tags: ["required"],
@@ -726,16 +761,23 @@ export const PublishErrorsToast = meta.story({
       return found
     }
     await userEvent.click(await enabledButton(/^sync/i))
+    const cause =
+      "Sync failed. The agent is still working. Try again when the turn ends."
     // The toast fades in.
     await waitFor(
       () =>
         expect(
-          page.getByText(
-            "Sync failed. The agent is still working. Try again when the turn ends.",
-          ),
+          page.getByText(cause, { selector: "[data-sonner-toast] *" }),
         ).toBeVisible(),
       { timeout: 10_000 },
     )
+    // Below `lg` the open pane hides the conversation and its line.
+    if (minWidth(canvasElement, "64rem"))
+      expect(
+        within(page.getByRole("region", { name: publishBar })).getByRole(
+          "alert",
+        ),
+      ).toHaveTextContent(cause)
   },
 })
 
@@ -769,18 +811,19 @@ export const PublishPrErrorToast = meta.story({
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    await userEvent.click(
-      await page.findByRole(
-        "button",
-        { name: /create pr/i },
-        { timeout: 15_000 },
-      ),
+    const [createPr] = await page.findAllByRole(
+      "button",
+      { name: /create pr/i },
+      { timeout: 15_000 },
     )
+    if (!createPr) throw new Error("Create PR is missing")
+    await userEvent.click(createPr)
     await waitFor(
       () =>
         expect(
           page.getByText(
             "Create PR failed. The ctxpipe GitHub App can't open pull requests. Give it the Pull requests: Read and write permission.",
+            { selector: "[data-sonner-toast] *" },
           ),
         ).toBeVisible(),
       { timeout: 10_000 },
@@ -789,10 +832,149 @@ export const PublishPrErrorToast = meta.story({
 })
 
 /**
+ * Workspace page in the org shell, with an open conversation. Sync failed, and
+ * then the member asked the agent to fix the cause. The new message removes the
+ * old error, so the line above the message box offers Sync again after the turn.
+ */
+export const NextMessageClearsSyncError = meta.story({
+  tags: ["required"],
+  args: { conversationId: "conv_1" },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.post(
+        ({ request }) =>
+          /\/api\/v1\/conversations\/[^/]+\/push$/.test(
+            new URL(request.url).pathname,
+          ),
+        () => HttpResponse.json({ error: "session_moved" }, { status: 409 }),
+      ),
+      ...noPrHandlers(),
+    )
+    return installAguiWebSocket((threadId, runId) =>
+      conversationAguiTextEvents({
+        threadId,
+        runId,
+        messageId: "msg_rebased",
+        text: "The branch is up to date.",
+      }),
+    ).restore
+  },
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the NotSynced state of ConversationPublishBar.",
+    },
+    intent:
+      "Catches a sync error that stays above the composer after the user asked the agent to fix it. The next message removes it. Not for the toast.",
+    route: "/$orgSlug/ws/$workspaceSlug/$conversationId",
+    storyRoute: workspaceRoute({ conversationId: "conv_1" }),
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    const sync = await enabledPublishButton(
+      canvasElement,
+      "Sync: commit and push your changes",
+    )
+    await userEvent.click(sync)
+    await waitFor(() =>
+      expect(
+        within(page.getByRole("region", { name: publishBar })).getByRole(
+          "alert",
+        ),
+      ).toHaveTextContent("Ask the agent to fetch and rebase."),
+    )
+    await userEvent.type(
+      page.getByPlaceholderText(/continue the conversation/i),
+      "Fetch and rebase the branch",
+    )
+    await userEvent.click(page.getByRole("button", { name: /send/i }))
+    await page.findByText("The branch is up to date.", undefined, {
+      timeout: 15_000,
+    })
+    await waitFor(() => {
+      const next = within(page.getByRole("region", { name: publishBar }))
+      expect(next.queryByRole("alert")).not.toBeInTheDocument()
+      expect(
+        next.getByText(
+          "These changes are only in this chat. Sync them to GitHub.",
+        ),
+      ).toBeVisible()
+    })
+  },
+})
+
+const syncGate = responseGate()
+
+/**
+ * Workspace page in the org shell, with an open conversation. The member sent a
+ * message while Sync was still running, and then Sync failed. The line above
+ * the message box shows the cause.
+ */
+export const SyncFailsAfterNextMessage = meta.story({
+  tags: ["required"],
+  args: { conversationId: "conv_1" },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.post(
+        ({ request }) =>
+          /\/api\/v1\/conversations\/[^/]+\/push$/.test(
+            new URL(request.url).pathname,
+          ),
+        async () => {
+          await syncGate.wait()
+          return HttpResponse.json({ error: "session_moved" }, { status: 409 })
+        },
+      ),
+      ...noPrHandlers(),
+    )
+    return installAguiWebSocket((threadId, runId) =>
+      conversationAguiTextEvents({
+        threadId,
+        runId,
+        messageId: "msg_during_sync",
+        text: "The file is ready.",
+      }),
+    ).restore
+  },
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the SyncFailed state of ConversationPublishBar.",
+    },
+    intent:
+      "Catches a sync error that the line loses because the user sent a message while the sync ran. Not for an error that is already on the page.",
+    route: "/$orgSlug/ws/$workspaceSlug/$conversationId",
+    storyRoute: workspaceRoute({ conversationId: "conv_1" }),
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    const sync = await enabledPublishButton(
+      canvasElement,
+      "Sync: commit and push your changes",
+    )
+    await userEvent.click(sync)
+    await userEvent.type(
+      page.getByPlaceholderText(/continue the conversation/i),
+      "Add one more file",
+    )
+    await userEvent.click(page.getByRole("button", { name: /send/i }))
+    await page.findByText("The file is ready.", undefined, { timeout: 15_000 })
+    await syncGate.release()
+    await waitFor(
+      () =>
+        expect(
+          within(page.getByRole("region", { name: publishBar })).getByRole(
+            "alert",
+          ),
+        ).toHaveTextContent("Ask the agent to fetch and rebase."),
+      { timeout: 10_000 },
+    )
+  },
+})
+
+/**
  * Workspace page in the org shell, with an open conversation. The member
- * pressed Sync and the push succeeded, so no toast shows. The thread reads the
- * stored Sync again and adds a push entry after the last turn, with a link to
- * the branch on GitHub.
+ * pressed Sync above the message box and the push succeeded, so no toast shows.
+ * The thread adds a push entry after the last turn, with a link to the branch on
+ * GitHub, and the line above the message box gives the next step.
  */
 export const SyncAddsThreadEntry = meta.story({
   tags: ["required"],
@@ -854,15 +1036,9 @@ export const SyncAddsThreadEntry = meta.story({
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    const sync = await waitFor(
-      () => {
-        const button = page.getByRole("button", {
-          name: "Sync: commit and push your changes",
-        })
-        expect(button).toBeEnabled()
-        return button
-      },
-      { timeout: 15_000 },
+    const sync = await enabledPublishButton(
+      canvasElement,
+      "Sync: commit and push your changes",
     )
     await page.findByText("How is billing structured?", undefined, {
       timeout: 15_000,
@@ -889,6 +1065,14 @@ export const SyncAddsThreadEntry = meta.story({
     expect(
       reply.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
+    // The open pull request has the changes now, so the next step is its merge.
+    await waitFor(() =>
+      expect(
+        within(page.getByRole("region", { name: publishBar })).getByText(
+          "These changes are in the pull request. Merge it to add them to the Workspace.",
+        ),
+      ).toBeVisible(),
+    )
     // A successful Sync has no toast.
     expect(
       canvasElement.ownerDocument.querySelector("[data-sonner-toast]"),
@@ -899,8 +1083,8 @@ export const SyncAddsThreadEntry = meta.story({
 /**
  * Workspace page in the org shell, with a conversation and the Files pane open.
  * A Sync push runs, and each Sync button shows the same pending state. Sync is
- * in the conversation header when the pane is beside it, and in the pane header
- * when the pane is maximized.
+ * in the conversation header and above the message box when the pane is beside
+ * them, and in the pane header when the pane is maximized.
  */
 export const SharedPublishPending = meta.story({
   tags: ["required"],
@@ -937,17 +1121,23 @@ export const SharedPublishPending = meta.story({
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
     const syncName = "Sync: commit and push your changes"
-    // The tools pane is open beside the conversation: Sync shows once, in the
-    // conversation header. The pane header has none.
+    // The tools pane is open beside the conversation: Sync shows once in the
+    // conversation header and once above the message box. The pane header has
+    // none.
+    const outsideBar = (name: string) =>
+      page
+        .getAllByRole("button", { name })
+        .filter((button) => !inPublishBar(button))
     const sync = await waitFor(
       () => {
-        const buttons = page.getAllByRole("button", { name: syncName })
+        const buttons = outsideBar(syncName)
         expect(buttons).toHaveLength(1)
         expect(buttons[0]).toBeEnabled()
         return buttons[0]
       },
       { timeout: 15_000 },
     )
+    if (!sync) throw new Error("Sync is missing")
     const pane = canvasElement.ownerDocument.querySelector("aside")
     if (!pane) throw new Error("The tools pane is missing")
     const pendingName = "Syncing: commit and push in progress"
@@ -970,10 +1160,13 @@ export const SharedPublishPending = meta.story({
         within(pane).getByRole("button", { name: "Hide pane" }),
       )
       await waitFor(() => {
-        const pending = page.getByRole("button", { name: pendingName })
-        expect(pending.closest("aside")).toBeNull()
-        expect(pending).toBeVisible()
-        expect(pending).toHaveAttribute("data-pending", "true")
+        const pending = page.getAllByRole("button", { name: pendingName })
+        expect(pending).toHaveLength(2)
+        for (const button of pending) {
+          expect(button.closest("aside")).toBeNull()
+          expect(button).toBeVisible()
+          expect(button).toHaveAttribute("data-pending", "true")
+        }
       })
       return
     }
@@ -988,10 +1181,11 @@ export const SharedPublishPending = meta.story({
     await userEvent.click(sync)
     await waitFor(
       () => {
-        expect(page.getByRole("button", { name: pendingName })).toHaveAttribute(
-          "data-pending",
-          "true",
-        )
+        const pending = page.getAllByRole("button", { name: pendingName })
+        expect(pending).toHaveLength(2)
+        expect(pending.filter(inPublishBar)).toHaveLength(1)
+        for (const button of pending)
+          expect(button).toHaveAttribute("data-pending", "true")
       },
       { timeout: 15_000 },
     )
@@ -1012,9 +1206,9 @@ export const SharedPublishPending = meta.story({
 
 /**
  * Workspace page in the org shell, with a conversation and the Files pane open.
- * Create PR shows one time, at the top right of the conversation header, with
- * its git-pull-request icon. The buttons there have no visible outline, only a
- * faint hairline.
+ * Create PR shows at the top right of the conversation header, with its
+ * git-pull-request icon, and above the message box as the next step. The header
+ * buttons have no visible outline, only a faint hairline.
  */
 export const SingleCreatePr = meta.story({
   tags: ["required"],
@@ -1026,7 +1220,7 @@ export const SingleCreatePr = meta.story({
   },
   parameters: {
     intent:
-      "Catches a second Create PR button when the pane is open. Only the conversation header has the button. Not for a closed pane or PR creation.",
+      "Catches a Create PR button in the pane header while the conversation shows, or two in one header. Not for a closed pane or PR creation.",
     route: "/$orgSlug/ws/$workspaceSlug/$conversationId",
     storyRoute: workspaceRoute({ conversationId: "conv_1", pane: "files" }),
   },
@@ -1035,7 +1229,7 @@ export const SingleCreatePr = meta.story({
     const visibleCreatePr = () =>
       page
         .getAllByRole("button", { name: "Create PR" })
-        .filter((button) => !button.closest("[inert]"))
+        .filter((button) => !button.closest("[inert]") && !inPublishBar(button))
     const createPr = await waitFor(
       () => {
         const buttons = visibleCreatePr()
@@ -1082,8 +1276,8 @@ export const SingleCreatePr = meta.story({
 
 /**
  * Workspace page in the org shell, with an open conversation and the tools pane
- * closed. The branch is synced and has no pull request, so Create PR shows one
- * time, in the conversation header.
+ * closed. The branch is synced and has no pull request, so Create PR shows in the
+ * conversation header and above the message box.
  */
 export const SingleCreatePrPaneClosed = meta.story({
   tags: ["required"],
@@ -1095,7 +1289,7 @@ export const SingleCreatePrPaneClosed = meta.story({
   },
   parameters: {
     intent:
-      "Catches a closed pane that hides Create PR or shows it twice. One button shows with a PR icon, and pane triggers have no border. Not for an open pane.",
+      "Catches a closed pane that hides Create PR or shows it twice in the header. One button shows with a PR icon, and pane triggers have no border. Not for an open pane.",
     route: "/$orgSlug/ws/$workspaceSlug/$conversationId",
     storyRoute: workspaceRoute({ conversationId: "conv_1" }),
   },
@@ -1103,7 +1297,9 @@ export const SingleCreatePrPaneClosed = meta.story({
     const page = within(canvasElement.ownerDocument.body)
     await waitFor(
       () => {
-        const buttons = page.getAllByRole("button", { name: "Create PR" })
+        const buttons = page
+          .getAllByRole("button", { name: "Create PR" })
+          .filter((button) => !inPublishBar(button))
         expect(buttons).toHaveLength(1)
         expect(buttons[0]).toBeVisible()
         expect(
@@ -1117,6 +1313,161 @@ export const SingleCreatePrPaneClosed = meta.story({
       expect(
         getComputedStyle(page.getByRole("button", { name })).borderTopColor,
       ).toBe("rgba(0, 0, 0, 0)")
+  },
+})
+
+/**
+ * Workspace page in the org shell, with an open conversation. A person merges
+ * its pull request on GitHub, and then the next turn ends. Nothing is left to
+ * publish, so the header and the message box have no publish button.
+ */
+export const MergedPullRequest = meta.story({
+  tags: ["required"],
+  args: { conversationId: "conv_1" },
+  beforeEach: ({ msw }) => {
+    let merged = false
+    msw.use(
+      cleanAheadStatus(),
+      http.get(
+        ({ request }) =>
+          /\/api\/v1\/conversations\/[^/]+\/pull-request$/.test(
+            new URL(request.url).pathname,
+          ),
+        () =>
+          HttpResponse.json({
+            branch: "ctxpipe/chat/conv_1/1",
+            prNumber: 41,
+            pullUrl: "https://github.com/acme/docs/pull/41",
+            prState: merged ? "merged" : "open",
+          }),
+      ),
+      ...workspaceShellHandlers(),
+    )
+    return installAguiWebSocket((threadId, runId) => {
+      merged = true
+      return conversationAguiTextEvents({
+        threadId,
+        runId,
+        messageId: "msg_merged",
+        text: "The pull request is merged.",
+      })
+    }).restore
+  },
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in a conversation with no publish button.",
+    },
+    intent:
+      "Catches a publish button on a branch whose pull request is merged. GitHub gets no second pull request from it. Not for an open pull request.",
+    route: "/$orgSlug/ws/$workspaceSlug/$conversationId",
+    storyRoute: workspaceRoute({ conversationId: "conv_1" }),
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    await waitFor(
+      () =>
+        expect(
+          within(page.getByRole("region", { name: publishBar })).getByRole(
+            "link",
+            { name: /^Show PR/ },
+          ),
+        ).toBeVisible(),
+      { timeout: 15_000 },
+    )
+    await userEvent.type(
+      page.getByPlaceholderText(/continue the conversation/i),
+      "Is the pull request merged?",
+    )
+    await userEvent.click(page.getByRole("button", { name: /send/i }))
+    await page.findByText("The pull request is merged.", undefined, {
+      timeout: 15_000,
+    })
+    // The header keeps Show PR until the new state arrives.
+    await waitFor(
+      () => {
+        expect(
+          page.queryByRole("link", { name: /^Show PR/ }),
+        ).not.toBeInTheDocument()
+        expect(
+          page.queryByRole("button", { name: "Create PR" }),
+        ).not.toBeInTheDocument()
+        expect(
+          page.queryByRole("region", { name: publishBar }),
+        ).not.toBeInTheDocument()
+      },
+      { timeout: 10_000 },
+    )
+  },
+})
+
+/**
+ * Workspace page in the org shell, with an open conversation. The page does not
+ * know that the pull request is merged, so it offers Create PR, and the server
+ * refuses it. The line above the message box gives the cause until the next
+ * message, and Create PR goes away and stays away.
+ */
+export const CreatePrOnMergedBranch = meta.story({
+  tags: ["required"],
+  args: { conversationId: "conv_1" },
+  beforeEach: ({ msw }) => {
+    msw.use(
+      http.post(
+        ({ request }) =>
+          /\/api\/v1\/conversations\/[^/]+\/pull-request$/.test(
+            new URL(request.url).pathname,
+          ),
+        () => HttpResponse.json({ error: "pr_merged" }, { status: 409 }),
+      ),
+      cleanAheadStatus(),
+      ...noPrHandlers(),
+    )
+    return installAguiWebSocket((threadId, runId) =>
+      conversationAguiTextEvents({
+        threadId,
+        runId,
+        messageId: "msg_same_branch",
+        text: "Nothing changed.",
+      }),
+    ).restore
+  },
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in a conversation with no publish button.",
+    },
+    intent:
+      "Catches a Create PR button that stays after the server refused it for a merged branch. The cause must stay. Not for other refusals.",
+    route: "/$orgSlug/ws/$workspaceSlug/$conversationId",
+    storyRoute: workspaceRoute({ conversationId: "conv_1" }),
+  },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement.ownerDocument.body)
+    const createPr = await enabledPublishButton(canvasElement, "Create PR")
+    await userEvent.click(createPr)
+    await waitFor(() => {
+      expect(
+        within(page.getByRole("region", { name: publishBar })).getByRole(
+          "alert",
+        ),
+      ).toHaveTextContent("Send a message to continue on a new branch.")
+      expect(
+        page.queryByRole("button", { name: /create pr/i }),
+      ).not.toBeInTheDocument()
+    })
+    // The next message removes the cause. The branch is still the merged one.
+    await userEvent.type(
+      page.getByPlaceholderText(/continue the conversation/i),
+      "Is there more to do?",
+    )
+    await userEvent.click(page.getByRole("button", { name: /send/i }))
+    await page.findByText("Nothing changed.", undefined, { timeout: 15_000 })
+    await waitFor(() => {
+      expect(
+        page.queryByRole("region", { name: publishBar }),
+      ).not.toBeInTheDocument()
+      expect(
+        page.queryByRole("button", { name: /create pr/i }),
+      ).not.toBeInTheDocument()
+    })
   },
 })
 
@@ -1141,11 +1492,14 @@ export const CreatePrMatchesPaneTriggers = meta.story({
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body)
-    const createPr = await page.findByRole(
-      "button",
-      { name: "Create PR" },
-      { timeout: 15_000 },
-    )
+    const createPr = (
+      await page.findAllByRole(
+        "button",
+        { name: "Create PR" },
+        { timeout: 15_000 },
+      )
+    ).find((button) => !inPublishBar(button))
+    if (!createPr) throw new Error("The header has no Create PR")
     const files = page.getByRole("button", { name: "Files" })
     await waitFor(() => expect(files).toBeVisible())
     // Both sit in the same header row.
@@ -1404,11 +1758,9 @@ export const MaximizedPaneMatchesHeader = meta.story({
     // the document, so read its actions there.
     const header = await waitFor(
       () => {
-        const createPr = wide
-          ? page.getByRole("button", { name: "Create PR" })
-          : page
-              .getAllByRole("button", { name: "Create PR", hidden: true })
-              .find((button) => !button.closest("aside"))
+        const createPr = page
+          .getAllByRole("button", { name: "Create PR", hidden: !wide })
+          .find((button) => !button.closest("aside") && !inPublishBar(button))
         if (!createPr) throw new Error("The conversation has no Create PR")
         if (wide) {
           expect(createPr).toBeVisible()
@@ -1649,8 +2001,8 @@ export const SettingsPane = meta.story({
 
 /**
  * Workspace page in the org shell, with the Settings pane open. A link from
- * Home lands on the upgrades in the Status group. Only the scroll area of the
- * pane moves, so no outer box scrolls and the pane keeps filling the panel.
+ * Home opens the Upgrades row, under the list that has the upgrade to start. No
+ * outer box scrolls, so the pane keeps filling the panel.
  */
 export const SettingsPaneLandsOnUpgrades = meta.story({
   beforeEach: ({ msw }) => {
@@ -1667,8 +2019,11 @@ export const SettingsPaneLandsOnUpgrades = meta.story({
       const found = canvasElement.querySelector<HTMLElement>(
         "#workspace-settings-upgrades",
       )
-      expect(found).toHaveFocus()
-      return found as HTMLElement
+      if (!found) throw new Error("The Upgrades row is missing")
+      expect(
+        within(found).getByRole("button", { name: /^Upgrades/ }),
+      ).toHaveAttribute("aria-expanded", "true")
+      return found
     })
     await document.fonts.ready
     const panel = group.closest<HTMLElement>('[role="tabpanel"]')
@@ -1710,7 +2065,7 @@ export const FixUsingAgentOpensChat = meta.story({
     const canvas = within(canvasElement)
     await userEvent.click(
       await canvas.findByRole("button", {
-        name: "Fix knowledge/billing/tax.md using agent",
+        name: "Fix using agent",
       }),
     )
     await waitFor(() =>
@@ -1743,8 +2098,8 @@ async function expectNoDetailPoll() {
 
 /**
  * Workspace page in the org shell, with the Settings pane open: the GitHub
- * write access check failed, so the fast poll stops and a Check again alert
- * shows. A slow poll of 30 s goes on.
+ * write access check failed, so the fast poll stops and the list has an item
+ * with Check again. A slow poll of 30 s goes on.
  */
 export const WriteCheckFailedStopsPolling = meta.story({
   tags: ["required"],
@@ -1806,31 +2161,22 @@ export const WriteCheckFailedStopsPolling = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const alert = await waitFor(
-      () => {
-        const found = canvas
-          .getAllByRole("alert")
-          .find((el) =>
-            el.textContent?.includes("Could not check write access"),
-          )
-        if (!found) throw new Error("The failed write check alert is missing")
-        return found
-      },
+    const need = await canvas.findByRole(
+      "listitem",
+      { name: "Could not check write access" },
       { timeout: 10_000 },
     )
-    await expect(alert).toHaveTextContent(writeCheckFailedReason)
+    await expect(need).toHaveTextContent(writeCheckFailedReason)
     await expectNoDetailPoll()
 
     await userEvent.click(
-      within(alert).getByRole("button", { name: "Check again" }),
+      within(need).getByRole("button", { name: "Check again" }),
     )
-    await waitFor(
-      () =>
-        expect(
-          canvas.getAllByText("ctxpipe can push to this repository.").length,
-        ).toBeGreaterThan(0),
-      { timeout: 10_000 },
-    )
+    // The item goes away by itself, and the row has the new state.
+    await waitFor(() => expect(canvas.getByText("Writable")).toBeVisible(), {
+      timeout: 10_000,
+    })
+    await expect(canvas.getByText("Nothing needs you.")).toBeVisible()
     await expect(canvas.queryByText("Could not check write access")).toBeNull()
     await expectNoDetailPoll()
   },
@@ -1884,38 +2230,24 @@ export const WriteCheckStallStopsPolling = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    // A stalled check is a wait: a status row, not a warning.
-    const row = await waitFor(
-      () => {
-        const found = canvas
-          .getAllByRole("status")
-          .find((el) => el.textContent?.includes("Still checking write access"))
-        if (!found) throw new Error("The stalled check row is missing")
-        return found
-      },
-      { timeout: 10_000 },
-    )
+    const stalled = () =>
+      canvas.findByRole(
+        "listitem",
+        { name: "Still checking write access" },
+        { timeout: 10_000 },
+      )
+    const need = await stalled()
     await expectNoDetailPoll()
 
     // Check again resets the timer, so polling starts again.
     const reads = writeCheck.detailReads
     await userEvent.click(
-      within(row).getByRole("button", { name: "Check again" }),
+      within(need).getByRole("button", { name: "Check again" }),
     )
     await waitFor(() => expect(writeCheck.detailReads).toBeGreaterThan(reads), {
       timeout: 10_000,
     })
-    await waitFor(
-      () =>
-        expect(
-          canvas
-            .getAllByRole("status")
-            .some((el) =>
-              el.textContent?.includes("Still checking write access"),
-            ),
-        ).toBe(true),
-      { timeout: 10_000 },
-    )
+    await expect(await stalled()).toBeVisible()
   },
 })
 
@@ -2040,13 +2372,10 @@ export const LostAccessReturns = meta.story({
     await expect(opened[0]).toContain(
       "https://github.com/apps/ctxpipe/installations/new?state=",
     )
-    await waitFor(
-      () =>
-        expect(
-          canvas.getAllByText("ctxpipe can push to this repository.").length,
-        ).toBeGreaterThan(0),
-      { timeout: 10_000 },
-    )
+    await waitFor(() => expect(canvas.getByText("Writable")).toBeVisible(), {
+      timeout: 10_000,
+    })
+    await expect(canvas.getByText("Nothing needs you.")).toBeVisible()
     await expect(
       canvas.queryByRole("button", { name: /^Read-only/ }),
     ).toBeNull()
@@ -2135,6 +2464,9 @@ async function deleteOpenWorkspace(canvasElement: HTMLElement) {
     subtree: true,
     characterData: true,
   })
+  await userEvent.click(
+    await body.findByRole("button", { name: /^Danger zone/ }),
+  )
   await userEvent.click(
     await body.findByRole("button", { name: "Delete Workspace" }),
   )

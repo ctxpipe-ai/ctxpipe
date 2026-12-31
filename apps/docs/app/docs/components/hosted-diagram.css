@@ -1,0 +1,168 @@
+/* The plate, the tabs and the ink of the article figures on www.ctxpipe.ai. */
+.hosted-diagram {
+  --ink: var(--color-fd-primary);
+  --warm: #ff966a;
+  container-type: inline-size;
+  margin-block: 2rem;
+}
+.hosted-plate {
+  padding: clamp(1rem, 3cqi, 1.5rem);
+  border: 1px solid #293433;
+  background:
+    radial-gradient(ellipse 90% 14rem at 0 0, #0d1a19, transparent), #0b0c0c;
+}
+.hosted-plate h3 {
+  font-size: clamp(1.18rem, 3.4cqi, 1.5rem);
+  font-weight: 450;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.hosted-diagram figcaption {
+  margin-top: 0.9rem;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: var(--color-fd-muted-foreground);
+}
+.hosted-views {
+  display: flex;
+  gap: 0.25rem;
+  margin-block: 1.25rem;
+  padding-block: 0.25rem;
+  border-block: 1px solid #292929;
+}
+.hosted-views button {
+  flex: 1 0 auto;
+  min-height: 2.75rem;
+  padding: 0.6rem 0.7rem;
+  font-size: 0.84rem;
+  color: #b7b7bf;
+  cursor: pointer;
+}
+.hosted-views button:hover {
+  color: white;
+  background: #ffffff09;
+}
+.hosted-views button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.hosted-views button[aria-pressed="true"] {
+  color: var(--ink);
+  background: #10302d;
+  box-shadow: inset 0 -2px var(--color-fd-ring);
+}
+.hosted-plot {
+  background: radial-gradient(#739b942b 0.8px, transparent 1px) center / 12px
+    12px;
+}
+.hosted-plot > svg {
+  display: block;
+  width: 100%;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.hosted-plot > .hosted-tall {
+  display: none;
+  max-width: 25rem;
+  margin-inline: auto;
+}
+.hosted-plot text {
+  font-size: 13px;
+  font-weight: 500;
+  fill: var(--color-fd-foreground);
+  stroke: none;
+}
+.hosted-plot tspan {
+  font-size: 11.5px;
+  font-weight: 400;
+  fill: #a1a1aa;
+}
+.hosted-mono,
+.hosted-plot .hosted-mono {
+  font: 450 0.65rem/1.5 var(--font-mono);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #a1a1aa;
+  fill: #a1a1aa;
+}
+/* A phone scales the tall drawing down, so its labels are larger. */
+.hosted-tall text {
+  font-size: 14px;
+}
+.hosted-tall tspan {
+  font-size: 12.5px;
+}
+.hosted-tall .hosted-mono {
+  font-size: 11px;
+}
+.hosted-plot .hosted-host {
+  letter-spacing: 0;
+  text-transform: none;
+  fill: #d4d4d8;
+}
+.hosted-plot .hosted-warm-text {
+  fill: var(--warm);
+}
+.hosted-neutral {
+  stroke: #8daba9;
+}
+.hosted-ink,
+.hosted-trace {
+  stroke: var(--ink);
+}
+.hosted-warm {
+  stroke: var(--warm);
+}
+.hosted-border {
+  stroke: #56706e;
+  stroke-dasharray: 2 5;
+}
+.hosted-reading {
+  display: grid;
+  gap: 0.4rem;
+  min-height: 6.5rem;
+  margin-top: 1.4rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid #292929;
+  font-size: 0.925rem;
+  line-height: 1.6;
+  align-content: start;
+  color: #d4d4d8;
+}
+/* Beside both sidebars the wide drawing is scaled down, so its labels grow. */
+@container (width < 46rem) {
+  .hosted-wide text {
+    font-size: 14.5px;
+  }
+  .hosted-wide tspan {
+    font-size: 12.5px;
+  }
+  .hosted-wide .hosted-mono {
+    font-size: 11.5px;
+  }
+}
+@container (width < 38rem) {
+  .hosted-plot > .hosted-wide {
+    display: none;
+  }
+  .hosted-plot > .hosted-tall {
+    display: block;
+  }
+  .hosted-views {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hosted-trace {
+    stroke-dasharray: 1;
+    animation: hosted-draw 1.1s cubic-bezier(0.22, 0.75, 0.22, 1) backwards;
+  }
+  @keyframes hosted-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+  }
+}

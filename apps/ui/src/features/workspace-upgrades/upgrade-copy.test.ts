@@ -18,6 +18,7 @@ import {
   upgradeNotices,
   upgradeSpendLine,
   upgradeStartedMessage,
+  upgradeStartWaitsCopy,
   upgradeStatusLabel,
   upgradeWaitingCopy,
 } from "./upgrade-copy"
@@ -26,6 +27,18 @@ const item = (status: WorkspaceUpgradeItem["status"]) =>
   ({ status }) as WorkspaceUpgradeItem
 
 describe("upgrade copy", () => {
+  it("says when the user can start an item that waits, and only then", () => {
+    for (const status of ["awaiting_operator", "failed", "canceled"] as const) {
+      expect(upgradeStartWaitsCopy(item(status), true)).toBe(
+        "You can start it after the check or the fix at the top of this page.",
+      )
+      expect(upgradeStartWaitsCopy(item(status), false)).toBeNull()
+    }
+    // No Start of its own: the block or the pull request names the next step.
+    expect(upgradeStartWaitsCopy(item("blocked"), true)).toBeNull()
+    expect(upgradeStartWaitsCopy(item("pr_open"), true)).toBeNull()
+  })
+
   it("shows each notice one time, actions first, and keeps report lines out", () => {
     const risk = { kind: "risk" as const, text: "Some links are removed." }
     const action = { kind: "action" as const, text: "Fix the sources file." }
@@ -184,6 +197,13 @@ describe("upgrade copy", () => {
       blockedReason: "needs_format",
     } as WorkspaceUpgradeItem
     expect(upgradeCanCheck(blocked)).toBe(true)
+    // The block on the write access can be stale after the access came back.
+    expect(upgradeCanCheck({ ...blocked, blockedReason: "write_access" })).toBe(
+      true,
+    )
+    expect(
+      upgradeCanCheck({ ...blocked, blockedReason: "sandbox_unavailable" }),
+    ).toBe(false)
     expect(upgradeCanCheck(item("pr_open"))).toBe(true)
     expect(upgradeCanCheck(item("awaiting_operator"))).toBe(false)
   })
@@ -377,11 +397,44 @@ describe("the Status group says if the user must act (CTX-980)", () => {
     )
     expect(open.lists.needs_you).toHaveLength(2)
     expect(open.count).toEqual({ needs_you: 1, working: 0 })
+    expect(open.asks.map((item) => item.key)).toEqual(["format-3"])
     // With no open format item, the re-ingestion counts for itself.
     expect(upgradeGroups([needsFormat], 2, new Set()).count).toEqual({
       needs_you: 1,
       working: 0,
     })
+  })
+
+  it("does not ask for an item that a person canceled", () => {
+    const groups = upgradeGroups(
+      [fixture({ kind: "reingest", status: "canceled" })],
+      3,
+      new Set(),
+    )
+    expect(groups.lists.needs_you).toHaveLength(1)
+    expect(groups.asks).toEqual([])
+  })
+
+  it("does not ask for an item that no step of the user unblocks", () => {
+    const blocked = (blockedReason: string) =>
+      upgradeGroups(
+        [fixture({ kind: "reingest", status: "blocked", blockedReason })],
+        3,
+        new Set(),
+      ).asks
+    expect(blocked("sandbox_unavailable")).toEqual([])
+    expect(blocked("write_access")).toHaveLength(1)
+  })
+
+  it("says that a check of the format can still find something", () => {
+    const checking = (...items: WorkspaceUpgradeItem[]) =>
+      upgradeGroups(items, 3, new Set()).checking
+    expect(checking(needsFormat)).toBe(true)
+    expect(
+      checking(fixture({ status: "pr_open", mergedAt: "2026-10-16T10:00Z" })),
+    ).toBe(true)
+    expect(checking(fixture({ status: "running" }))).toBe(false)
+    expect(checking(fixture({ status: "awaiting_operator" }))).toBe(false)
   })
 
   it("moves a checking state older than a minute back to Needs you", () => {

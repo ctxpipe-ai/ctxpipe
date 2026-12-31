@@ -115,7 +115,7 @@ export const githubSyncPullRequest = defineWorkflow(
       target,
       files,
       deletePaths: [],
-      prefix: `${GITHUB_PR_PULLS_PREFIX}${target.repository}/`,
+      prefixes: [`${GITHUB_PR_PULLS_PREFIX}${target.repository}/`],
       reason: "Mirroring GitHub pull requests",
       stepNames: {
         readStamps: "read-github-pr-mirror-stamps",

@@ -18,6 +18,7 @@ import {
 } from "../db/schema/auth.js"
 import { orgApiKeyCreators } from "../db/schema/org_api_key_creators.js"
 import { userTokenCutoffs } from "../db/schema/user_token_cutoffs.js"
+import { recordRefusedSignIn } from "./audit-events.js"
 
 /*
  * A ban stops every way a user acts. ctxpipe does not load Better Auth's admin
@@ -79,7 +80,10 @@ export async function refuseSessionOfBannedUser(session: {
     if (cleared.length === 0) user = await banState(db, session.userId)
     else return
   }
-  if (user && isBanned(user)) throw bannedError()
+  if (user && isBanned(user)) {
+    await recordRefusedSignIn(session.userId)
+    throw bannedError()
+  }
 }
 
 const bannedError = () =>
@@ -103,6 +107,7 @@ export async function endSessionOfBannedUser(session: {
   const user = await banState(db, session.userId)
   if (!user || !isBanned(user)) return
   await db.delete(sessions).where(eq(sessions.id, session.id))
+  await recordRefusedSignIn(session.userId)
   throw bannedError()
 }
 

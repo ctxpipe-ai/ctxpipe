@@ -42,7 +42,10 @@ import {
 } from "../../knowledge-plane/change-set.js"
 import { orgHasRecentIngestionRun } from "../../models/ingestion-runs.js"
 import { defaultCaseDuplicates } from "../../models/knowledge-state.js"
-import { isIngestionPaused } from "../../models/organization-plan.js"
+import {
+  billingIsOn,
+  isIngestionPaused,
+} from "../../models/organization-plan.js"
 import { getWorkspaceCommitProjection } from "../../models/workspace-commits.js"
 import { listUnfinishedHydrateShas } from "../../models/workspace-hydrate-runs.js"
 import { failStoppedUpgradeRun } from "../../models/workspace-upgrades.js"
@@ -71,6 +74,7 @@ import {
   enqueueWorkspaceWriteCommit,
   enqueueWriteJob,
 } from "../enqueue-workspace-write-commit.js"
+import { resumePausedIngestion } from "../ingestion-pause.js"
 import { scheduleSweepBackstop } from "./conversation-sandbox-sweep.js"
 import { knowledgeProjection } from "./knowledge-projection.js"
 import { workspaceCaseMerge } from "./workspace-case-merge.js"
@@ -99,6 +103,11 @@ const workspaceTipCheckInputSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}T\d{2}$/)
     .optional(),
+  /**
+   * A person or a GitHub event requested the check, so it also reads again
+   * each GitHub source that has no access.
+   */
+  requested: z.boolean().optional(),
 })
 
 export const workspaceTipCheck = defineWorkflow(
@@ -433,11 +442,17 @@ export const workspaceTipCheck = defineWorkflow(
         orgId: input.orgId,
         env,
         now: startedAt,
+        requested: input.requested ?? false,
       })
       await applySourceLimit(input.orgId)
+      const ingestionPaused = await isIngestionPaused(input.orgId)
+      // Billing can stop to apply to the organization during a pause, with no
+      // plan request to wake the held runs. The limit applies first.
+      if (billingIsOn() && !ingestionPaused)
+        await resumePausedIngestion(input.orgId)
       // A pause of ingestion also holds the new commits of the linked
       // repositories. The first check after the pause finds them.
-      const linked = (await isIngestionPaused(input.orgId))
+      const linked = ingestionPaused
         ? []
         : await withOrgDbContext(input.orgId, () =>
             listOrgLinkedRepositories(input.orgId),

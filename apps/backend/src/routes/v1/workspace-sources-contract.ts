@@ -38,6 +38,11 @@ const WorkspaceSourceSchema = z
     status: StatusSchema,
     statusDetail: z.string().nullable(),
     /**
+     * The repositories of the scope that the connection cannot read. Only an
+     * `out_of_access` GitHub source has them.
+     */
+    missingRepositories: z.array(z.string()).optional(),
+    /**
      * The body of the source file (what the source is for), read from git at
      * `revision`. Absent when the file has no body, is over 64 KiB, or git
      * cannot be read.

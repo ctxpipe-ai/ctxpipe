@@ -2,10 +2,7 @@ import { useQuery } from "@tanstack/react-query"
 
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
-import {
-  repositoryNeedsAttention,
-  repositoryRows,
-} from "@/features/workspace-sources/GithubSourceRepositories"
+import { repositoryRows } from "@/features/workspace-sources/GithubSourceRepositories"
 import { workspaceSourcesOptions } from "@/features/workspace-sources/queries"
 import type {
   SourceLiveStatus,
@@ -22,13 +19,13 @@ import {
   workspaceIngestionOptions,
 } from "../ingestion"
 import type { WorkspaceDetail } from "../types"
-import { SettingsCard } from "./SettingsCard"
+import { SettingsRow, type SettingsState } from "./SettingsRows"
 
 /**
  * The ingestion work of the Workspace now: the runs of each source, and the
  * hydrate of the newest commit. It reads only while the org read (the
  * sidebar) says that the Workspace ingests. A paid re-ingestion is an
- * upgrade: the Upgrades card shows it.
+ * upgrade: the Upgrades row shows it.
  */
 export function useWorkspaceActivity(orgSlug: string, workspaceSlug: string) {
   const ingesting = useWorkspaceIngesting(orgSlug, workspaceSlug)
@@ -50,26 +47,45 @@ export function useWorkspaceActivity(orgSlug: string, workspaceSlug: string) {
 }
 
 /**
- * Do the sources need the user: a source with a problem, a repository that
- * needs attention (the rule of the GitHub rows), or a source change that waits
- * for its merge. The same read as the sources list, from the same cache.
+ * The state of the sources in a word, for the closed row. The same read as
+ * the sources list, from the same cache.
  */
-export function useSourcesNeedYou(
+function useSourcesState(
   orgSlug: string,
   workspace: WorkspaceDetail,
-): boolean {
-  const sources = useQuery(
-    workspaceSourcesOptions(orgSlug, workspace.slug),
-  ).data
-  const items = sources?.items ?? []
-  return (
-    items.some((item) => item.status !== "ok") ||
-    (sources?.pendingChanges.length ?? 0) > 0 ||
-    repositoryRows(
-      workspace.linkedRepositories ?? [],
-      items.filter((item) => item.provider === "github"),
-    ).some(repositoryNeedsAttention)
+  working: boolean,
+): SettingsState | null {
+  const query = useQuery(workspaceSourcesOptions(orgSlug, workspace.slug))
+  if (query.isError) return { label: "Could not load", tone: "error" }
+  if (!query.data) return null
+  const { items, pendingChanges, fileError, plan } = query.data
+  if (plan?.ingestionPaused) return { label: "Paused", tone: "attention" }
+  const repositories = repositoryRows(
+    workspace.linkedRepositories ?? [],
+    items.filter((item) => item.provider === "github"),
   )
+  const others = items.filter((item) => item.provider !== "github")
+  const problems =
+    repositories.filter((row) => row.source && row.source.status !== "ok")
+      .length +
+    others.filter((item) => item.status !== "ok").length +
+    (fileError ? 1 : 0)
+  if (problems)
+    return {
+      label: `${problems} ${problems === 1 ? "needs" : "need"} attention`,
+      tone: "attention",
+    }
+  if (pendingChanges.length)
+    return { label: "Waiting for merge", tone: "attention" }
+  // No step of the user fixes a failed index, so it asks for no attention.
+  const failed = repositories.filter(
+    (row) => row.linked?.indexingStatus === "failed",
+  ).length
+  if (failed) return { label: `${failed} not indexed`, tone: "neutral" }
+  if (working) return { label: "Working now", tone: "working" }
+  return repositories.length + others.length
+    ? { label: "Connected", tone: "ok" }
+    : { label: "No sources", tone: "neutral" }
 }
 
 function liveStatusOf(source: SourceRuns | undefined): SourceLiveStatus | null {
@@ -97,13 +113,13 @@ function liveStatusOf(source: SourceRuns | undefined): SourceLiveStatus | null {
  * own row: what ctxpipe does with it now, and for how long. No separate
  * "ingesting now" list repeats them.
  */
-export function SourcesCard(props: {
+export function SourcesRow(props: {
   orgSlug: string
   workspace: WorkspaceDetail
   activity: ReturnType<typeof useWorkspaceActivity>
-  needsYou: boolean
 }) {
   const { orgSlug, workspace, activity } = props
+  const state = useSourcesState(orgSlug, workspace, activity.sources.length > 0)
   // A repository run has the name of the repository; a connector sync has
   // the name of its provider ("Linear"). While the work loads or cannot load,
   // a row shows its state only, in the same layout.
@@ -130,7 +146,11 @@ export function SourcesCard(props: {
         : null,
   }
   return (
-    <SettingsCard part="sources" needsYou={props.needsYou}>
+    <SettingsRow
+      part="sources"
+      description="The repositories and the tools that ctxpipe reads."
+      state={state}
+    >
       {activity.status === "loading" ? (
         <p
           className="mb-related flex items-center gap-2 text-muted-foreground"
@@ -144,7 +164,7 @@ export function SourcesCard(props: {
         </p>
       ) : activity.status === "error" ? (
         <div className="mb-related">
-          {/* A settings card shows a problem as one line: the icon, the
+          {/* A settings row shows a problem as one line: the icon, the
               text and the fix, without a second frame. */}
           <InlineAlert
             variant="warning"
@@ -172,6 +192,6 @@ export function SourcesCard(props: {
           You can leave this page. The work continues.
         </p>
       ) : null}
-    </SettingsCard>
+    </SettingsRow>
   )
 }
