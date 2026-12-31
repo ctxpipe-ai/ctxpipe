@@ -9,12 +9,12 @@ npx ctxpipe memory doctor
 ```
 
 - **No candidate appears.** Check [the client hooks](/docs/local-memory/agents). A one-time task or a [repeated run](/docs/local-memory/capture#repeated-scheduled-runs) can have no candidate.
+- **Candidates stay in the queue.** No hook starts a review. Ask your agent, or [schedule the review](/docs/local-memory/capture#schedule-a-review).
 - **A teammate cannot find a lesson.** Check the branch and commit. Confirm that the rule is in a Markdown file and the checkout has the agent instructions.
 - **The instructions are out of date.** Review the [update procedure](#update-hooks-and-instructions) and check the diff.
 
-Diagnostics depend on the CLI release. The checks below describe the
-[current source](https://github.com/ctxpipe-ai/ctxpipe/tree/main/packages/cli/src/memory).
-Run `npx ctxpipe memory --help` to see the commands in your version.
+The local memory guides describe CLI 1.0.0 and later. To see your version, run
+`npx ctxpipe --version`.
 
 ## Checking and upgrading
 
