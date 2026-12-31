@@ -187,6 +187,32 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     )
   })
 
+  it("records an invitation whose sender signs out while the email goes out", async () => {
+    const org = await newOrg()
+    useDeployment("pr-1")
+    const signedIn = await post("/sign-in/email", {
+      email: owner.email,
+      password: "integration-seed-password",
+    })
+    expect(signedIn.status).toBe(200)
+    const cookie = signedIn.headers
+      .getSetCookie()
+      .map((part) => part.split(";")[0])
+      .join("; ")
+    let signOut: number | undefined
+    smtp.beforeConfirm = async () => {
+      signOut = (await post("/sign-out", {}, cookie)).status
+    }
+    const invited = await invite(org, "late@example.com", false, cookie)
+    smtp.beforeConfirm = undefined
+    expect([invited.status, signOut]).toEqual([200, 200])
+    expect(
+      await asOwner(
+        `SELECT outcome, actor_id FROM public.audit_events WHERE organization_id = '${org}' AND action = 'invitation.send'`,
+      ),
+    ).toEqual([{ outcome: "success", actor_id: owner.userId }])
+  })
+
   it("counts a resend of a bearer session", async () => {
     const org = await newOrg()
     await sendUpTo(org, 50, "bearer@example.com")

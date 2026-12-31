@@ -1,9 +1,5 @@
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth"
-import {
-  createAuthMiddleware,
-  getSessionFromCtx,
-  isAPIError,
-} from "better-auth/api"
+import { createAuthMiddleware, isAPIError } from "better-auth/api"
 import { and, eq, sql } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
@@ -13,6 +9,7 @@ import { invitations, members, passkeys, users } from "../db/schema/auth.js"
 import { generateObjectId } from "../lib/id.js"
 import { sqlState } from "../observability/dbTrace.js"
 import { log } from "../observability/logger.js"
+import { getAuth } from "./config.js"
 
 /*
  * The writer of the audit log (`audit_events`, ADR-084). An event holds ids
@@ -152,14 +149,40 @@ async function requestedOrganizationId(
   )
 }
 
+/**
+ * The caller of each organization action, by call context. A before hook reads
+ * it, because the caller can sign out before the action ends.
+ */
+const callers = new WeakMap<
+  object,
+  { userId: string; activeOrganizationId: unknown }
+>()
+
+/** The session of a request, also of one with a bearer token. */
+function sessionOf(ctx: GenericEndpointContext) {
+  // `config.ts` imports this module, so `getAuth` runs only in a request.
+  return getAuth().api.getSession({
+    headers: ctx.headers ?? new Headers(),
+    query: { disableCookieCache: true, disableRefresh: true },
+  })
+}
+
+async function noteCaller(ctx: GenericEndpointContext): Promise<void> {
+  const session = await sessionOf(ctx)
+  if (session)
+    callers.set(ctx.context, {
+      userId: session.user.id,
+      activeOrganizationId: session.session.activeOrganizationId,
+    })
+}
+
 async function recordOrganizationAction(
   ctx: AfterContext,
   action: AuditAction,
 ): Promise<void> {
-  // The session of an endpoint's own middleware does not reach this hook.
-  const session = await getSessionFromCtx(ctx)
-  if (!session) return
-  const actorId = session.user.id
+  const caller = callers.get(ctx.context)
+  if (!caller) return
+  const actorId = caller.userId
   const { returned } = ctx.context
   if (returned instanceof Error) {
     await recordAuditEvent({
@@ -169,7 +192,7 @@ async function recordOrganizationAction(
       organizationId: await requestedOrganizationId(
         ctx,
         action,
-        session.session.activeOrganizationId,
+        caller.activeOrganizationId,
       ),
     })
     return
@@ -198,7 +221,8 @@ async function recordOrganizationAction(
 /**
  * The user of each sign-in that waits for the second factor, by call context.
  * A before hook reads it, because Better Auth deletes the challenge after too
- * many wrong codes.
+ * many wrong codes. With a session, Better Auth checks the code of its user, and
+ * not of the challenge, so there is no entry.
  */
 const secondFactorUsers = new WeakMap<object, string>()
 
@@ -215,6 +239,7 @@ async function noteSecondFactorUser(
   const { internalAdapter } = ctx.context
   const pending = await internalAdapter.findVerificationValue(challenge)
   if (!pending || pending.expiresAt <= new Date()) return
+  if (await sessionOf(ctx)) return
   const user = await internalAdapter.findUserById(pending.value)
   if (user) secondFactorUsers.set(ctx.context, user.id)
 }
@@ -261,10 +286,7 @@ async function recordSignIn(ctx: AfterContext): Promise<void> {
       )
   } else if (ctx.path?.startsWith("/two-factor/verify-")) {
     const userId = secondFactorUsers.get(ctx.context)
-    // With a session, Better Auth checked the code of its user, and not of the
-    // challenge. A bearer token becomes a session only after the before hooks.
-    if (userId && !(await getSessionFromCtx(ctx)))
-      await recordRefusedSignIn(userId)
+    if (userId) await recordRefusedSignIn(userId)
   } else if (ctx.path === "/passkey/verify-authentication") {
     const credentialId = text(fields(fields(ctx.body).response).id)
     if (!credentialId) return
@@ -315,6 +337,22 @@ export function auditEventHooks(): BetterAuthPlugin {
               await noteSecondFactorUser(ctx)
             } catch {
               // The event is missing; the sign-in goes on.
+            }
+          }),
+        },
+        {
+          matcher: (context) =>
+            Boolean(context.path && context.path in ORGANIZATION_ACTIONS),
+          handler: createAuthMiddleware(async (ctx) => {
+            try {
+              await noteCaller(ctx)
+            } catch (error) {
+              // The event is missing; the action goes on.
+              log.error({
+                step: "audit.record",
+                message: "Audit log: reading the caller of an action failed",
+                sqlState: sqlState(error),
+              })
             }
           }),
         },
