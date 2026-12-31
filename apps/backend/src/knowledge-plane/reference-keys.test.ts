@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { stringify } from "yaml"
 
+import { mirrorUnitKind } from "../domain/workspaces/mirror-units.js"
+import { snykProjectFiles } from "../services/snyk/converter.js"
 import { shopIssue as issue, SHOP_SOURCE_PATH } from "../test/github-issue.js"
 import { parseKnowledgeFile, workspaceBlobPath } from "./parse-file.js"
 
@@ -442,5 +444,84 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
         "# Thread\n\nSee [zulip/zulip#24044](https://chat.example.com/a).\n",
       ),
     ).toEqual([])
+  })
+})
+
+describe("a Snyk project file (ADR-096)", () => {
+  const [file] = snykProjectFiles({
+    region: "SNYK-US-01",
+    organization: {
+      id: "0a000000-0000-4000-8000-00000000000a",
+      name: "Acme",
+      slug: "acme",
+    },
+    project: {
+      id: "0b000000-0000-4000-8000-000000000001",
+      name: "acme/shop:services/api/package.json",
+      type: "npm",
+      origin: "github",
+      active: true,
+      createdAt: null,
+      targetName: "acme/shop",
+      targetUrl: "http://github.com/acme/shop.git",
+      targetFile: "services/api/package.json",
+      targetReference: null,
+      businessCriticality: [],
+      tags: [],
+      issueCounts: null,
+    },
+    accepted: [
+      {
+        issue: {
+          key: "SNYK-JS-LODASH-590103",
+          assetKey: null,
+          title: "Prototype Pollution",
+          type: "package_vulnerability",
+          severity: "high",
+          problems: ["SNYK-JS-LODASH-590103", "CVE-2020-8203"],
+          weaknesses: ["CWE-1321"],
+          packages: [],
+          files: [],
+          noFix: false,
+        },
+        ignores: [
+          {
+            type: "wont-fix",
+            reason: `See SEC-12 and ${SHOP}/pull/41, not CWE-79.`,
+            by: "Ada Example",
+            createdAt: "2026-01-01T00:00:00Z",
+            expires: null,
+            untilFixable: false,
+            onlyPackage: null,
+          },
+        ],
+      },
+    ],
+    incomplete: 0,
+    unexplained: 0,
+  })
+
+  it("is a Project that names its repository, its folder, and the ticket and the pull request of a reason", () => {
+    if (!file) throw new Error("no file")
+    const parsed = parseKnowledgeFile({
+      workspaceId: "ws_snyk",
+      blobPath: workspaceBlobPath("https://github.com/acme/context.git", ""),
+      path: file.path,
+      content: String(file.content),
+      sourceRepositories: new Map(),
+    })
+    if (parsed.kind !== "unit") throw new Error(`No unit: ${parsed.kind}`)
+    expect(
+      parsed.references.links
+        .map(({ predicate, key }) => `${predicate} ${key}`)
+        .sort(),
+    ).toEqual([
+      "LINKS_TO ghn:acme/shop#41",
+      // A CVE, a CWE, and a Snyk id are not issues of a tracker.
+      "LINKS_TO iss:linear:SEC-12",
+      `MENTIONS changed:${SHOP}`,
+      `MENTIONS changed:${SHOP}#services/api`,
+    ])
+    expect(mirrorUnitKind(file.path)).toBe("Project")
   })
 })

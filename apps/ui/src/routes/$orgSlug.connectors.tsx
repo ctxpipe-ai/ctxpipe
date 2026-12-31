@@ -26,6 +26,8 @@ import {
   PagerdutySetupDialog,
   PlainConnectionCard,
   PlainSetupDialog,
+  SnykConnectionCard,
+  SnykSetupDialog,
   SlackConnectionCard,
 } from "@/features/connectors"
 import { sortOrgConnectionsForDisplay } from "@/features/connectors/catalog/catalog-state"
@@ -124,7 +126,7 @@ type PageSetup = SetupRequest & {
   isOpen: boolean
   /** Buildkite: replace the webhook. */
   replaceWebhook?: boolean
-  /** Plain: save a new key for a revoked connection. */
+  /** Plain and Snyk: open an existing connection at its key or token. */
   reconnect?: boolean
 }
 
@@ -199,6 +201,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
   const pagerduty = setupOf("pagerduty")
   const buildkite = setupOf("buildkite")
   const plain = setupOf("plain")
+  const snyk = setupOf("snyk")
 
   // The catalog Fix marks a card for a moment.
   useEffect(() => {
@@ -398,6 +401,23 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
                 />
               )
             }
+            if (row.type === "snyk") {
+              return (
+                <SnykConnectionCard
+                  key={row.id}
+                  orgSlug={orgSlug}
+                  connection={row}
+                  marked={marked}
+                  onOpenSetup={(options) =>
+                    openSetup({
+                      type: "snyk",
+                      connectionId: row.id,
+                      reconnect: Boolean(options?.reconnect),
+                    })
+                  }
+                />
+              )
+            }
             if (row.type === "pagerduty") {
               return (
                 <PagerdutyConnectionCard
@@ -585,6 +605,18 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
         connectionId={plain?.connectionId}
         reconnect={Boolean(plain?.reconnect)}
         isOpen={plain?.isOpen ?? false}
+        onConnectionIdChange={changeSetupConnection}
+        onOpenChange={(open) => {
+          if (!open) clearSetup()
+        }}
+      />
+
+      <SnykSetupDialog
+        key={snyk?.connectionId ?? "snyk-setup"}
+        orgSlug={orgSlug}
+        connectionId={snyk?.connectionId}
+        reconnect={Boolean(snyk?.reconnect)}
+        isOpen={snyk?.isOpen ?? false}
         onConnectionIdChange={changeSetupConnection}
         onOpenChange={(open) => {
           if (!open) clearSetup()

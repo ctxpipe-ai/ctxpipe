@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import type { Env } from "../config/env.js"
+import { snykRegionSchema } from "../domain/workspace-sources/providers/snyk.js"
 import {
   decryptConnectionSecret,
   encryptConnectionSecret,
@@ -861,4 +862,23 @@ export const plainConnectionConfigStoredSchema = z.object({
 
 export type PlainConnectionConfigStored = z.infer<
   typeof plainConnectionConfigStoredSchema
+>
+
+/**
+ * Stored in `connections.config` for `type === "snyk"` (ADR-096). The token
+ * is encrypted. `accountName` names the first Snyk organization that the
+ * token could read at the last connect.
+ */
+export const snykConnectionConfigStoredSchema = z.object({
+  region: snykRegionSchema,
+  accountName: z.string(),
+  apiTokenEnc: z.string().min(1),
+  status: z.enum(["installed", "revoked"]),
+  sourceSync: sourceSyncStateSchema.optional(),
+  /** Why the last sync did not read a project, by `<organization>/<project>`. */
+  syncProblems: z.record(z.string(), z.string()).optional(),
+})
+
+export type SnykConnectionConfigStored = z.infer<
+  typeof snykConnectionConfigStoredSchema
 >

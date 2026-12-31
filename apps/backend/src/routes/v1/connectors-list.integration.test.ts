@@ -290,6 +290,28 @@ const seeds: {
     status: "needs_reconnect",
   },
   {
+    name: "snyk_installed",
+    type: "snyk",
+    config: {
+      region: "SNYK-US-01",
+      accountName: "Example",
+      apiTokenEnc: SECRET,
+      status: "installed",
+    },
+    status: "connected",
+  },
+  {
+    name: "snyk_revoked",
+    type: "snyk",
+    config: {
+      region: "SNYK-EU-01",
+      accountName: "Example 2",
+      apiTokenEnc: SECRET,
+      status: "revoked",
+    },
+    status: "needs_reconnect",
+  },
+  {
     name: "plain_installed",
     type: "plain",
     config: {

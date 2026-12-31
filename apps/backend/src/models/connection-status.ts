@@ -8,6 +8,7 @@ import {
   pagerdutyConnectionConfigStoredSchema,
   plainConnectionConfigStoredSchema,
   slackConnectionConfigStoredSchema,
+  snykConnectionConfigStoredSchema,
 } from "../lib/connection-config.js"
 import { linearConnectionIsInstalled } from "./linear-oauth-app.js"
 
@@ -173,6 +174,12 @@ export function storedConnectionStatus(
     case "plain": {
       // A row exists only after the key is saved.
       const parsed = plainConnectionConfigStoredSchema.safeParse(config)
+      if (!parsed.success) return "setup_pending"
+      return statusFrom(parsed.data.status, parsed.data.status === "installed")
+    }
+    case "snyk": {
+      // A row exists only after the token is saved.
+      const parsed = snykConnectionConfigStoredSchema.safeParse(config)
       if (!parsed.success) return "setup_pending"
       return statusFrom(parsed.data.status, parsed.data.status === "installed")
     }

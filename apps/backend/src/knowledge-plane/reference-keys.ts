@@ -30,6 +30,7 @@ import {
   mergedPullRequest,
   sourceRepositoriesOf,
 } from "../domain/workspaces/pull-request-changes.js"
+import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
 import { closingPullRequests } from "../domain/workspaces/source-time.js"
 
 /**
@@ -135,6 +136,38 @@ function changedKey(repositoryUrl: string, root: string | null): string {
     ? `changed:${repositoryUrl}`
     : `changed:${repositoryUrl}#${root}`
 }
+
+/**
+ * The keys of the repository that a Snyk project tests, and of the folder of
+ * its manifest (ADR-096). The link is a `MENTIONS`, because the Workspace
+ * can have no document for that repository.
+ */
+function snykRepositoryKeys(
+  path: string,
+  attributes: Record<string, unknown>,
+): string[] {
+  const { repository_url: url, target_file: file } = attributes
+  if (!path.startsWith("snyk/") || typeof url !== "string") return []
+  const repository = normalizeWorkspaceRepositoryUrl(url)
+  return [
+    changedKey(repository, null),
+    ...(typeof file === "string"
+      ? [changedKey(repository, file.split("/").slice(0, -1).join("/"))]
+      : []),
+  ]
+}
+
+/**
+ * The text of a file without the ids of weaknesses and vulnerabilities in a
+ * Snyk file. `CWE-79` and the end of `SNYK-JS-LODASH-590103` look like Linear
+ * identifiers, but they name no issue. Spaces keep the positions in the text.
+ */
+const withoutVulnerabilityIds = (path: string, text: string) =>
+  path.startsWith("snyk/")
+    ? text.replace(/\b(?:CVE|CWE|GHSA|SNYK)-[\w-]+/g, (id) =>
+        " ".repeat(id.length),
+      )
+    : text
 
 /**
  * The keys of each package root below the repository top that can hold
@@ -377,7 +410,7 @@ function* linearReferencesOf(text: string): Generator<TextReference> {
 export function textReferences(prose: string, path: string): TextReference[] {
   return [
     ...githubReferencesOf(prose, githubRepositoryOfPath(path)),
-    ...linearReferencesOf(prose),
+    ...linearReferencesOf(withoutVulnerabilityIds(path, prose)),
   ].sort((a, b) => a.index - b.index)
 }
 
@@ -588,7 +621,8 @@ function mentionLinks(input: {
  *   `PART_OF` and `HAS_LABEL` links of a Linear issue to the Linear ids of
  *   its parent, project, team and labels (CTX-1716), the page id of a
  *   relative Confluence link, the `CHANGED` claims of a merged pull
- *   request, and the `MENTIONS` links of an issue (`mentionLinks`).
+ *   request, the `MENTIONS` links of an issue (`mentionLinks`), and the
+ *   `MENTIONS` links of a Snyk project to its repository.
  *
  * A key that the file states for itself gives no link.
  */
@@ -666,7 +700,9 @@ export function fileReferences(input: {
     )
   // An identifier that names no file (for example `SHA-256`) is a `missing`
   // target when it is read, and it stores no placeholder row.
-  for (const { text: identifier, key } of linearReferencesOf(text))
+  for (const { text: identifier, key } of linearReferencesOf(
+    withoutVulnerabilityIds(path, text),
+  ))
     linkTo(key, identifier)
   // The repository of a GitHub mirror file names the repository of a bare
   // `#N` (CTX-1900).
@@ -685,6 +721,14 @@ export function fileReferences(input: {
   ))
     linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
+  for (const key of snykRepositoryKeys(path, attributes))
+    add({
+      key,
+      predicate: "MENTIONS",
+      confidence: 1,
+      validFrom: null,
+      text: "",
+    })
   // A relative link to a Confluence page also names the page id, so that it
   // finds the page after the page moved.
   const dir = path.split("/").slice(0, -1).join("/")

@@ -1,0 +1,48 @@
+---
+title: Snyk
+description: Use the Snyk connector on a self-hosted ctxpipe. It needs no environment variables.
+---
+
+## Overview
+
+Self-hosted ctxpipe uses the same Snyk connector flow as hosted ctxpipe. An
+organization admin pastes a Snyk token in the setup. ctxpipe encrypts the token
+on the connection with the connection secret key of the deployment.
+
+There is no `SNYK_*` environment variable. You do not need to change Compose or
+CDK settings.
+
+## What you need
+
+- A ctxpipe GitHub App connection with write access to each Workspace repository
+  that syncs Snyk content.
+- The Snyk Enterprise plan, because the Snyk API needs it.
+- Network access over HTTPS from the backend and the worker to the API host of
+  your Snyk region:
+
+| Region | Host |
+| --- | --- |
+| `SNYK-US-01` | `api.snyk.io` |
+| `SNYK-US-02` | `api.us.snyk.io` |
+| `SNYK-EU-01` | `api.eu.snyk.io` |
+| `SNYK-AU-01` | `api.au.snyk.io` |
+
+ctxpipe sends the token only to a host in this table. The connector has no
+webhook, so Snyk does not need to reach your deployment.
+
+## Verify the connector
+
+1. Open **Connectors**, select **Add connection**, then select **Connect** on the
+   **Snyk** row.
+2. Select the region, and paste the token of a service account with the role
+   **Group Viewer**.
+3. In the **Add to Workspaces** step, select a Workspace and one project. Merge
+   the pull request that adds the source file under `sources/snyk/`.
+4. Confirm that the source shows **Connected** in the Workspace settings, and
+   that files appear under `snyk/projects/`.
+
+If the setup or a sync fails with a network error, confirm that the backend and
+the worker can reach the host of your region.
+
+See [Snyk connector](/docs/connections/source-connectors/snyk) for the files, the
+sync, and product troubleshooting.

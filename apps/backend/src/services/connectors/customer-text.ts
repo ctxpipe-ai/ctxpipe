@@ -86,7 +86,7 @@ import { gfm } from "micromark-extension-gfm"
  * one backtrack frame for each repeat of a group, and 5,000,000 frames
  * overflow its stack.
  */
-function stripped(text: string): string {
+export function stripped(text: string): string {
   return text
     .replace(
       // oxlint-disable-next-line no-control-regex -- the strip removes controls

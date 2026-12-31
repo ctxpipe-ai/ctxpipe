@@ -13,6 +13,7 @@ import { pagerdutySourceScope } from "./providers/pagerduty.js"
 import { plainSourceScope } from "./providers/plain.js"
 import type { SourceScopeDefinition } from "./providers/scope.js"
 import { slackSourceScope } from "./providers/slack.js"
+import { snykSourceScope } from "./providers/snyk.js"
 
 /**
  * The shared schema of `.ctxpipe/sources.yaml`, the source of truth for the
@@ -36,6 +37,7 @@ const PROVIDER_SCOPES = {
   pagerduty: pagerdutySourceScope,
   buildkite: buildkiteSourceScope,
   plain: plainSourceScope,
+  snyk: snykSourceScope,
   git: gitSourceScope,
 }
 
