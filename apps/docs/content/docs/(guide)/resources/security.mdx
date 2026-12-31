@@ -72,6 +72,10 @@ through IAM Identity Center.
   operate and debug the service. Our engineers, and the AI assistants that we
   use for operations, can read logs and traces. These can contain prompts. See
   [Sub-processors](/docs/resources/data-processing#sub-processors).
+- **Audit log.** We keep an
+  [audit log](/docs/resources/data-processing#retention) of sign-ins and of
+  changes to members, roles, invitations, and API keys. Only authorized ctxpipe
+  staff can read it. The product does not show it yet.
 - **Preview environments.** We test some changes in short-lived environments that
   use a full copy of the production database. The copy is not anonymized, and
   code that is still in review can read it. Connector credentials in the copy
