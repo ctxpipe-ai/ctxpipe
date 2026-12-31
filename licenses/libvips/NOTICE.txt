@@ -1,0 +1,12 @@
+This image contains libvips, the image library that the npm package `sharp`
+loads. It is the npm package `@img/sharp-libvips-*`, unmodified, in
+`node_modules`.
+
+libvips, and the libraries in that package that its README.md names with
+"LGPLv3", are covered by the GNU Lesser General Public License, version 3
+(LGPL-3.0.txt), which adds permissions to the GNU General Public License,
+version 3 (GPL-3.0.txt). The README.md names the license of each other library.
+
+Source: https://github.com/lovell/sharp-libvips has the build scripts, which
+download the source of each library. The release tag is the version of the
+npm package.
