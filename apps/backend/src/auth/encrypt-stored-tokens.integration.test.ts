@@ -139,6 +139,15 @@ describe("stored tokens of sign-in providers (Postgres)", () => {
     await expect(getGithubUserAccessToken(seed.userId)).resolves.toBe(token)
   })
 
+  it("leaves the envelope form of Better Auth as it is", async () => {
+    const accessToken = `$ba$1$${"0f".repeat(48)}`
+    await storeGithubAccount({ accessToken })
+
+    await encryptStoredProviderTokens()
+
+    expect(await storedGithubAccount()).toMatchObject({ accessToken })
+  })
+
   it.each(["get-access-token", "refresh-token"])(
     "gives no provider token to a session over HTTP: %s",
     async (path) => {

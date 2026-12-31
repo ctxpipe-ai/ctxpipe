@@ -55,8 +55,9 @@ scrubForModel("").catch((error: unknown) => {
 // The model cost of each organization, once a minute. The timer does not keep
 // the process alive.
 setInterval(() => void writeModelCosts(), 60_000).unref()
-// Not at the start: a task of the release before CTX-2476 cannot read an
-// encrypted token, and it still stores plain text until it stops.
+// Not at the start: a task of the release before CTX-2476 stores plain text
+// until it stops, and it cannot read an encrypted token. If one still runs at
+// the first run, a user who connects GitHub there authorizes the App again.
 setInterval(() => void encryptStoredProviderTokens(), 15 * 60_000).unref()
 let shuttingDown = false
 

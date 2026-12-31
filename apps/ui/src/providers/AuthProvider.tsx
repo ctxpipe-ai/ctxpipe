@@ -43,10 +43,6 @@ const emailNotVerifiedMessage =
 // The toast after an email sign-up. It does not show: the page after it says it.
 const signUpEmailMessage = "Check your email for the link."
 
-// Better Auth sends this when it cannot use the stored token of a linked
-// account, for example after AUTH_SECRET changed (CTX-2476).
-const providerTokenMessage = "Failed to get a valid access token"
-
 function AuthLinkFallback({
   href,
   ...props
@@ -205,8 +201,10 @@ export const AuthProvider: FC<React.PropsWithChildren> = ({ children }) => {
           // The "Check your email" page already says it.
           else if (message === signUpEmailMessage) return
           else if (message === emailNotVerifiedMessage) toast.info(message)
-          // One id: the page asks for each linked account.
-          else if (message === providerTokenMessage)
+          // Better Auth cannot use the stored token of a linked account, for
+          // example after AUTH_SECRET changed. One id: the page asks for each
+          // linked account.
+          else if (message === "Failed to get a valid access token")
             toast.info(
               "We can't read the details of a linked account. Sign in with that provider again to refresh it.",
               { id: "provider-token" },

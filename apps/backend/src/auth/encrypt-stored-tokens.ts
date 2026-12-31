@@ -28,7 +28,7 @@ export async function encryptStoredProviderTokens(): Promise<void> {
           .select({ id: table.id, token: table[column] })
           .from(table)
           .where(
-            sql`${table[column]} <> '' and ${table[column]} !~ '^(\\$ba\\$.*|([0-9a-f]{2}){41,})$'`,
+            sql`${table[column]} <> '' and ${table[column]} !~ '^([$]ba[$].*|([0-9a-f]{2}){41,})$'`,
           )
         for (const { id, token } of rows) {
           if (!token) continue

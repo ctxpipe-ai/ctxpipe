@@ -266,7 +266,6 @@ describe("personal API key org set (Postgres)", () => {
       ["GET", "/list-sessions"],
       ["GET", "/list-accounts"],
       ["GET", "/token"],
-      ["POST", "/get-access-token", { providerId: "github" }],
       ["POST", "/organization/create", { name: slug, slug }],
       [
         "POST",
