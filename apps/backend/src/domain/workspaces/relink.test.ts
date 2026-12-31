@@ -1,12 +1,14 @@
+import { sql } from "drizzle-orm"
 import { describe, expect, it } from "vitest"
 
+import { workspaces } from "../../db/schema/workspaces.js"
 import { nextRelinkFields } from "./relink.js"
 
 describe("nextRelinkFields", () => {
   it("bumps generation and resets write/hydrate, not the slug", () => {
-    const next = nextRelinkFields(1)
+    const next = nextRelinkFields()
     expect(next).toEqual({
-      desiredGeneration: 2,
+      desiredGeneration: sql`${workspaces.desiredGeneration} + 1`,
       desiredSha: null,
       desiredDefaultBranch: null,
       hydrateStatus: "pending",
@@ -21,12 +23,11 @@ describe("nextRelinkFields", () => {
 
   it("stores the classified write probe on relink", () => {
     expect(
-      nextRelinkFields(3, {
+      nextRelinkFields({
         writeStatus: "read_only",
         readOnlyReason: "not GitHub",
       }),
     ).toMatchObject({
-      desiredGeneration: 4,
       writeStatus: "read_only",
       readOnlyReason: "not GitHub",
     })

@@ -49,6 +49,8 @@ describe("the source path of a repository (Postgres + git)", () => {
           orgId: seed.orgId,
           workspaceId,
           revision,
+          generation: 1,
+          remote: seed.remote,
           text: tree.sourcesFile,
           files: tree.sourceFiles,
           env,

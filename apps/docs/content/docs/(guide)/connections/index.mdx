@@ -46,7 +46,8 @@ and its own scope.
 The ctxpipe GitHub App lets ctxpipe read and write Workspace repositories,
 index linked code repositories, and open the pull requests for source changes,
 upgrades, and Workspace chat. The other connectors write into a Workspace
-repository on GitHub, so they need it too. See the
+repository on GitHub, so they need it too: ctxpipe uses a connection only for a
+Workspace whose repository the GitHub App can read. See the
 [GitHub connector](/docs/connections/source-connectors/github).
 
 ## Add a tool to a Workspace

@@ -1,18 +1,31 @@
+import { eq } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
-import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import { withOrgDbContext } from "../../db/client.js"
+import { workspaces } from "../../db/schema/workspaces.js"
+import {
+  listWorkspaceSourceRows,
+  replaceWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
 import { slackSourceAdapter } from "../../services/slack/source-adapter.js"
 import { fakeSourceAdapter } from "../../test/fake-source-adapter.js"
 import { commitGitTree, removeGitTrees } from "../../test/git-tree.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
+import type { SourceAdapter } from "./adapter.js"
 import { listExistingBlobs } from "./existing-blobs.js"
+import { projectWorkspaceSources } from "./project.js"
 import { gitBlobSha, stampSources } from "./stamp-sources.js"
 import {
   cleanupRemovedSources,
   syncConnectionSources,
   type WorkspaceSliceWrite,
 } from "./sync.js"
+
+const github = githubCoverage()
+useMswServer(...github.handlers)
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 
@@ -27,9 +40,12 @@ const source = (sourceKey: string, connectionId: string, spaces: string[]) => ({
 
 describe("Workspace source sync frame (Postgres)", () => {
   beforeAll(async () => {
-    seed = await seedSourcesOrg("wsrc_sync")
+    seed = await seedSourcesOrg("wsrc_sync", { covered: true })
   })
   afterAll(async () => {
+    const { closeOpenWorkflowClient } =
+      await import("../../openworkflow/client.js")
+    await closeOpenWorkflowClient()
     await seed.cleanup()
     removeGitTrees()
   })
@@ -98,6 +114,212 @@ describe("Workspace source sync frame (Postgres)", () => {
       },
     })
     expect(writes.map((write) => write.workspaceId)).toEqual([docs])
+  })
+
+  it("uses a connection only for a Workspace that the GitHub App covers, and asks one time for each repository", async () => {
+    const forge = await seed.addConnection("forge")
+    const covered = await seed.addWorkspace("app-covered")
+    const foreign = await seed.addWorkspace("app-foreign")
+    const other = await seed.addWorkspace(
+      "app-other-host",
+      `https://git.example.org/acme/${seed.suffix}`,
+    )
+    for (const workspaceId of [covered, foreign, other])
+      await replaceWorkspaceSourceRows({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: "a".repeat(40),
+        rows: [
+          source("eng-docs", forge, ["ENG"]),
+          source("hr-docs", forge, [workspaceId === covered ? "HR" : "OPS"]),
+        ],
+      })
+    github.foreign.add(`acme/app-foreign-${seed.suffix}`)
+    const { adapter, fetches } = fakeSourceAdapter({
+      ENG: { home: "# ENG" },
+      HR: { policy: "# HR" },
+      OPS: { runbook: "# OPS" },
+    })
+    const sync = () =>
+      syncConnectionSources({
+        orgId: seed.orgId,
+        connectionId: forge,
+        env: parseEnv(process.env),
+        adapter,
+        write: async () => undefined,
+      })
+    github.asked.length = 0
+    // The connection is only on the Workspace row: no repository row has one.
+    expect(await sync()).toEqual({ fetchedScopes: 2, workspaces: [covered] })
+    expect(fetches).toEqual([[{ spaces: ["ENG"] }, { spaces: ["HR"] }]])
+    expect(github.asked.sort()).toEqual([
+      `acme/app-covered-${seed.suffix}`,
+      `acme/app-foreign-${seed.suffix}`,
+    ])
+
+    github.refusal = { status: 503, message: "Service unavailable" }
+    await expect(sync()).rejects.toThrow("Service unavailable")
+    expect(fetches).toHaveLength(1)
+    github.refusal = null
+  })
+
+  it("writes the other Workspaces when one refuses its write, and then fails", async () => {
+    const forge = await seed.addConnection("forge")
+    // The rows come in the order of the Workspace slugs.
+    const refused = await seed.addWorkspace("refuse-a")
+    const other = await seed.addWorkspace("refuse-b")
+    for (const workspaceId of [refused, other])
+      await replaceWorkspaceSourceRows({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: "a".repeat(40),
+        rows: [source("eng-docs", forge, ["ENG"])],
+      })
+    const { adapter } = fakeSourceAdapter({ ENG: { home: "# ENG" } })
+    const tried: string[] = []
+    const files: string[] = []
+    const sync = () =>
+      syncConnectionSources({
+        orgId: seed.orgId,
+        connectionId: forge,
+        env: parseEnv(process.env),
+        adapter,
+        write: async (write) => {
+          tried.push(write.workspaceId)
+          if (write.workspaceId === refused) throw new Error("Write refused")
+          files.push(...write.files.map((file) => file.path))
+        },
+      })
+    // The step runs again, and the Workspace refuses each time.
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      await expect(sync()).rejects.toThrow("Write refused")
+      expect(tried.splice(0)).toEqual([refused, other])
+      expect(files.splice(0)).toEqual(["confluence/ENG/home.md"])
+    }
+  })
+
+  it("uses only the rows of the generation that the Workspace wants", async () => {
+    const env = parseEnv(process.env)
+    const forge = await seed.addConnection("forge")
+    const workspaceId = await seed.addWorkspace("relinked")
+    const adapter: SourceAdapter = {
+      provider: "confluence",
+      managedPaths: () => ["confluence/ENG/"],
+      fetch: async () => [{ path: "confluence/ENG/home.md", content: "# ENG" }],
+    }
+    const skipped = { fetchedScopes: 0, workspaces: [] }
+    const synced = { fetchedScopes: 1, workspaces: [workspaceId] }
+    const remote = {
+      url: `https://github.com/acme/relinked-${seed.suffix}.git`,
+      connectionId: seed.remote.connectionId,
+    }
+    const sha = "a".repeat(40)
+    const change = (values: Partial<typeof workspaces.$inferInsert>) =>
+      withOrgDbContext(seed.orgId, (db) =>
+        db.update(workspaces).set(values).where(eq(workspaces.id, workspaceId)),
+      )
+    const relink = (desiredGeneration: number) =>
+      change({ desiredGeneration, desiredSha: sha })
+    const project = (generation: number) =>
+      projectWorkspaceSources({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: sha,
+        generation,
+        remote,
+        text: null,
+        files: [
+          {
+            path: "sources/confluence/eng.md",
+            text: `---\nprovider: confluence\nconnection: ${forge}\nspaces: [{ key: ENG, pages: all }]\n---\n`,
+          },
+        ],
+        env,
+        adapters: { confluence: adapter },
+      })
+    const sync = (fetch = adapter.fetch) =>
+      syncConnectionSources({
+        orgId: seed.orgId,
+        connectionId: forge,
+        env,
+        adapter: { ...adapter, fetch },
+        write: async () => undefined,
+      })
+
+    /** A sync between two attempts of the projection after a relink. */
+    const syncBeforeRetry = async (generation: number) => {
+      await relink(generation)
+      github.refusal = { status: 502, message: "Bad gateway" }
+      await expect(project(generation)).rejects.toThrow("Bad gateway")
+      github.refusal = null
+      return sync()
+    }
+
+    /** A row from before the generation was in its state. */
+    const projectWithoutGeneration = () =>
+      replaceWorkspaceSourceRows({
+        orgId: seed.orgId,
+        workspaceId,
+        revision: sha,
+        rows: [source("sources/confluence/eng.md", forge, ["ENG"])],
+      })
+    await projectWithoutGeneration()
+    expect(await sync()).toEqual(synced)
+    // The new projection of a covered Workspace cannot be queued: the step
+    // runs again. A Workspace that is not covered gets no projection.
+    await change({ desiredGeneration: 2, desiredSha: "not-a-commit" })
+    await expect(sync()).rejects.toThrow()
+    const name = `acme/relinked-${seed.suffix}`
+    github.foreign.add(name)
+    expect(await sync()).toEqual(skipped)
+    github.foreign.delete(name)
+    expect(await syncBeforeRetry(2)).toEqual(skipped)
+    await project(2)
+    expect(await sync()).toEqual(synced)
+
+    // The source does not change here, and its row gets the new generation.
+    expect(await syncBeforeRetry(3)).toEqual(skipped)
+    await project(3)
+    expect(await sync()).toEqual(synced)
+
+    // A projection of an earlier generation that ends late changes nothing.
+    expect(await project(2)).toMatchObject({
+      removed: [],
+      changed: [],
+      added: [],
+    })
+    expect(await sync()).toEqual(synced)
+
+    // The status of a read counts only for the generation of its row.
+    const lost = async () => ({
+      files: [],
+      unreachable: [
+        {
+          path: "confluence/ENG/",
+          status: "out_of_access" as const,
+          detail: "Space ENG is gone",
+        },
+      ],
+    })
+    const statuses = async () =>
+      (await listWorkspaceSourceRows({ orgId: seed.orgId, workspaceId })).map(
+        ({ status }) => status,
+      )
+    await sync(async () => {
+      await relink(4)
+      await project(4)
+      return lost()
+    })
+    expect(await statuses()).toEqual(["ok"])
+    await sync(async () => {
+      await relink(5)
+      await projectWithoutGeneration()
+      return lost()
+    })
+    expect(await statuses()).toEqual(["ok"])
+    await project(5)
+    await sync(lost)
+    expect(await statuses()).toEqual(["out_of_access"])
   })
 
   it("stamps each mirror file with the path of the source that owns it", async () => {

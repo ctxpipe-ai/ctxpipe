@@ -6,6 +6,7 @@ import { z } from "zod"
 
 import type { Db } from "../db/client.js"
 import { workspaceSources } from "../db/schema/workspace_sources.js"
+import { workspaces } from "../db/schema/workspaces.js"
 import { linkingOrder } from "../domain/workspace-sources/github-sources.js"
 import { sourcesHaveNoRepository } from "../domain/workspace-sources/projection-plan.js"
 import type { SourceFileBlob } from "../domain/workspace-sources/projection-plan.js"
@@ -108,6 +109,8 @@ export type SourceTarget = z.infer<typeof sourceTargetSchema>
  */
 export type StoredSourceState = (SourceState | { provider?: never }) & {
   lastGoodTarget?: unknown
+  /** The generation of the Workspace that a connector row came from. */
+  generation?: number
 }
 
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
@@ -119,7 +122,7 @@ export function parseSourceState(row: {
   provider: string | null
   state: unknown
 }): SourceState | null {
-  const state = withoutTarget(row.state)
+  const state = providerState(row.state)
   if (
     state == null ||
     (typeof state === "object" &&
@@ -145,11 +148,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function withoutTarget(state: unknown): unknown {
-  if (!isRecord(state) || !("lastGoodTarget" in state)) return state
-  const { lastGoodTarget: _target, ...rest } = state
+function providerState(state: unknown): unknown {
+  if (!isRecord(state)) return state
+  const { lastGoodTarget: _target, generation: _generation, ...rest } = state
   return rest
 }
+
+/**
+ * The generation of the Workspace that a connector row came from. A row from
+ * before CTX-2441 has none. Then only generation 1 is certain, because nobody
+ * linked that Workspace again. Null: not known, until the next projection.
+ */
+export const sourceGenerationSql = sql<number | null>`coalesce(
+  (${workspaceSources.state}->>'generation')::int,
+  (select 1 from ${workspaces} where ${workspaces.id} = ${workspaceSources.workspaceId} and ${workspaces.desiredGeneration} = 1)
+)`
 
 /** The `lastGoodTarget` key of a stored state as stored, or null. */
 function storedTarget(state: unknown): unknown {
@@ -368,6 +381,8 @@ export function planSourceStates(input: {
     scope: unknown
   }>
   workspaceUrl: string | null
+  /** The generation of the Workspace, for the rows of the connectors. */
+  generation?: number
   /**
    * The old key of a row whose source moved to a new key, by new key. The new
    * row takes the pins and the held target of the old row, when no planned
@@ -421,7 +436,10 @@ export function planSourceStates(input: {
   for (const planned of linkingOrder(input.planned)) {
     const provider = planned.provider
     if (!isLinkingProvider(provider)) {
-      states.set(planned.sourceKey, {})
+      states.set(
+        planned.sourceKey,
+        input.generation ? { generation: input.generation } : {},
+      )
       continue
     }
     if (!linking(planned.status)) continue

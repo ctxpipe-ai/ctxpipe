@@ -1,6 +1,6 @@
 # ADR-050: Workspace sources as node files; connections hold auth only
 
-**Status:** Accepted (revised 2026-10-16, 2026-11-29) | **Date:** 2026-10-11 | **Tags:** connectors, workspaces, git, postgres, multi-tenant
+**Status:** Accepted (revised 2026-10-16, 2026-11-29, 2026-12-30) | **Date:** 2026-10-11 | **Tags:** connectors, workspaces, git, postgres, multi-tenant
 
 ## Context
 
@@ -294,3 +294,25 @@ A GitHub source file names its repository as `owner/name`. When a person renames
 - A second rename before hydrate, and two renames in the wrong order, go to the current name, because GitHub gives it.
 - A person who changes `repository` by hand gets the old behavior (an unlink of the old repository and a link of the new one), unless ctxpipe applied a rename between the two names.
 - After a transfer to another account, the pull request and issue mirror goes on: the webhooks of the new owner's installation read them. The code link needs the connection of the new owner, so the row is `out_of_access` until a person changes `connection`. A transfer to an account where the org has no installation sends no webhook to ctxpipe, and nothing changes.
+
+## Revision 2026-12-30: a covered Workspace (CTX-2441)
+
+### Context
+
+Each connector on Workspace sources needs the same check of the Workspace repository. The shared projection and the shared sync hold it, so that no adapter has a copy.
+
+### Decision
+
+1. **Each source uses its connection only for a Workspace that the GitHub App of the organization covers.** GitHub must confirm that the connection of the Workspace reads its repository. The projection asks before it checks the scopes, for the repository that the source files came from. Each sync asks before it reads the provider, one time for each Workspace.
+2. **The sources, the check and the write belong to one generation of the Workspace (repository, connection and root folder).** The projection writes the generation in the state of each connector row, and a sync uses only the rows of the generation that the Workspace wants. Thus a sync skips the rows from a relink or a new root folder until the projection of the new sources is complete.
+   - A row from before this revision has no generation. It counts only in generation 1, because nobody linked that Workspace again. In a later generation, the sync skips the Workspace and queues one hydrate that projects the sources again.
+   - A projection changes no rows when its generation is not the one that the Workspace wants. The database counts the generations, so that two relinks at the same time do not get the same number.
+   - When the generation changes during a sync, the write throws, and the step runs again without this Workspace. A read sets the status of a row only when the row is of the planned generation.
+3. **GitHub and plain git sources are not in these rules.** They write no connector files, and a Workspace that ctxpipe can only read uses them for search and chat.
+4. **GitHub gives one of two answers.** The App covers the repository, or it does not. A lasting cause, for example a suspended installation or missing App credentials, means that it does not. When GitHub is not available for the moment (network, 5xx, a rate limit, a new token that GitHub does not know yet), the step fails and tries again with its usual retries. A sync asks for all its Workspaces before it reads the provider, so nothing is half done. There is no third state: it would make rows that nobody checked, and partial syncs.
+5. **The legacy handover does not change.** ctxpipe writes a legacy mirror only through a GitHub connection, so the GitHub App covers that repository.
+
+### Consequences
+
+- Each sync makes two more requests to GitHub for each Workspace. The requests to the provider do not change.
+- A source that is not covered is checked again at the next commit of the Workspace repository.

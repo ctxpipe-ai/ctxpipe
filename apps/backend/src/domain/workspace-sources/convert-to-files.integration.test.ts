@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm"
 import { BackendPostgres } from "openworkflow/postgres"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
@@ -13,10 +14,13 @@ import {
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { closeOpenWorkflowClient } from "../../openworkflow/client.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { planSourcesConversion } from "./convert-to-files.js"
 import { enqueueSourceProjectionFollowUps } from "./enqueue.js"
 import { projectWorkspaceSources } from "./project.js"
+
+useMswServer(...githubCoverage().handlers)
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 let backend: BackendPostgres
@@ -25,7 +29,7 @@ describe("planSourcesConversion (Postgres + git round trip)", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL)
       throw new Error("DATABASE_URL is required: run pnpm dev:infra")
-    seed = await seedSourcesOrg("wsrc_convert")
+    seed = await seedSourcesOrg("wsrc_convert", { covered: true })
     backend = await BackendPostgres.connect(process.env.DATABASE_URL, {
       runMigrations: false,
       namespaceId: openWorkflowNamespaceId(),
@@ -51,6 +55,8 @@ describe("planSourcesConversion (Postgres + git round trip)", () => {
           orgId: seed.orgId,
           workspaceId,
           revision: sha,
+          generation: 1,
+          remote: seed.remote,
           text: tree.sourcesFile,
           files: tree.sourceFiles,
           env,
@@ -179,6 +185,8 @@ sources:
             orgId: seed.orgId,
             workspaceId,
             revision: sha,
+            generation: 1,
+            remote: seed.remote,
             text: tree.sourcesFile,
             files: tree.sourceFiles,
             env,

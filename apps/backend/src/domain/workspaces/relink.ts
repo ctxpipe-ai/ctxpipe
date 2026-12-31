@@ -1,12 +1,16 @@
+import { sql } from "drizzle-orm"
+
+import { workspaces } from "../../db/schema/workspaces.js"
 import type { WorkspaceWriteProbe } from "./write-status.js"
 
-/** A changed remote URL or connection starts a new desired generation. */
-export function nextRelinkFields(
-  currentGeneration: number,
-  write?: WorkspaceWriteProbe,
-) {
+/**
+ * A changed remote URL, connection or root folder starts a new desired
+ * generation. The database counts, so that two relinks at the same time do not
+ * get the same number.
+ */
+export function nextRelinkFields(write?: WorkspaceWriteProbe) {
   return {
-    desiredGeneration: currentGeneration + 1,
+    desiredGeneration: sql`${workspaces.desiredGeneration} + 1`,
     desiredSha: null,
     desiredDefaultBranch: null,
     hydrateStatus: "pending",

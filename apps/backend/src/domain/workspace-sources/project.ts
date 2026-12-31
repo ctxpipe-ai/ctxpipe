@@ -1,8 +1,4 @@
-import { eq } from "drizzle-orm"
-
 import type { Env } from "../../config/env.js"
-import { withOrgDbContext } from "../../db/client.js"
-import { workspaces } from "../../db/schema/workspaces.js"
 import { listOrgConnections } from "../../models/org-connections.js"
 import {
   clearMissedChanges,
@@ -24,6 +20,10 @@ import {
 } from "./projection-plan.js"
 import { sourceRepositoryUrls } from "./providers/git.js"
 import type { SourceProvider } from "./sources-file.js"
+import {
+  WORKSPACE_NOT_COVERED,
+  workspaceCoverage,
+} from "./workspace-coverage.js"
 
 /**
  * Project the sources of one Workspace revision into `workspace_sources`:
@@ -37,6 +37,10 @@ export async function projectWorkspaceSources(input: {
   orgId: string
   workspaceId: string
   revision: string
+  /** The generation of the Workspace at the revision. */
+  generation: number
+  /** The repository that `text` and `files` came from. */
+  remote: { url: string; connectionId: string | null }
   /** The text of `.ctxpipe/sources.yaml`, or null when it is absent. */
   text: string | null
   /** Every blob under `sources/` at the revision. */
@@ -62,6 +66,7 @@ export async function projectWorkspaceSources(input: {
     string,
     Awaited<ReturnType<typeof checkGithubSourceAccess>>["readable"]
   >()
+  let coverage: ReturnType<typeof workspaceCoverage> | undefined
   const checkAccess: SourceAccessCheck = async (entry) => {
     if (!entry.connectionId) return null
     const source = {
@@ -75,17 +80,16 @@ export async function projectWorkspaceSources(input: {
       readable.set(entry.key, access.readable)
       return access.issue
     }
-    return (
-      adapters[entry.provider]?.checkAccess?.({ ...source, env: input.env }) ??
-      null
-    )
+    const adapter = adapters[entry.provider]
+    if (!adapter) return null
+    coverage ??= workspaceCoverage({
+      orgId: input.orgId,
+      env: input.env,
+      ...input.remote,
+    })
+    if ((await coverage) === "foreign") return WORKSPACE_NOT_COVERED
+    return adapter.checkAccess?.({ ...source, env: input.env }) ?? null
   }
-  const [workspace] = await withOrgDbContext(input.orgId, (db) =>
-    db
-      .select({ url: workspaces.workspaceRepositoryUrl })
-      .from(workspaces)
-      .where(eq(workspaces.id, input.workspaceId)),
-  )
   const renames = await listGithubRepositoryRenames(input)
   const rows = await planSourceRows({
     text,
@@ -93,7 +97,7 @@ export async function projectWorkspaceSources(input: {
     connections,
     checkAccess,
     leftoverFiles: input.leftoverFiles,
-    workspaceUrl: workspace?.url ?? null,
+    workspaceUrl: input.remote.url,
     previousRows: previous,
     renames,
     managedPaths: (entry) =>
@@ -103,6 +107,7 @@ export async function projectWorkspaceSources(input: {
     orgId: input.orgId,
     workspaceId: input.workspaceId,
     revision: input.revision,
+    generation: input.generation,
     rows,
     movedFrom: unconvertedEntryIds(input.files ?? []),
     renames,

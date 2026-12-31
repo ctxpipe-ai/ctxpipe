@@ -22,12 +22,14 @@ import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { resetLinearGraphqlForTests } from "./graphql.js"
 import { linearSourceAdapter } from "./source-adapter.js"
 import { linearSourceEventFromPayload } from "./source-event.js"
 
-const server = useMswServer()
+const github = githubCoverage()
+const server = useMswServer(...github.handlers)
 const calls: LinearGraphqlCall[] = []
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 let linear: string
@@ -128,7 +130,7 @@ describe("Linear source adapter on the sync frame (Postgres, msw)", () => {
   let revision = 0
 
   beforeAll(async () => {
-    seed = await seedSourcesOrg("linear_src")
+    seed = await seedSourcesOrg("linear_src", { covered: true })
     linear = await seed.addConnection("linear", {
       ...encodeLinearTokensForDb(
         { accessToken: "linear-access", refreshToken: null },
@@ -263,10 +265,15 @@ describe("Linear source adapter on the sync frame (Postgres, msw)", () => {
       projects: ["project-launch"],
       customerRequests: "exclude",
     })
+    github.minted = 0
+    github.asked.length = 0
     const { result, byWorkspace, paths } = await sync()
     expect(result.workspaces.sort()).toEqual(
       [docsWorkspace, engWorkspace, opsWorkspace].sort(),
     )
+    // Two requests to GitHub for each Workspace: a token and the repository.
+    expect(github.minted).toBe(3)
+    expect(github.asked).toHaveLength(3)
     // Two Workspaces sync ENG, but the walk reads it one time.
     expect(teamCalls()).toEqual(["team-eng", "team-ops"])
     // The same team under two spellings of its key: one walk, two roots.

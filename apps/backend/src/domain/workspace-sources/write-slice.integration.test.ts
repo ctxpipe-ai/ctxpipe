@@ -1,17 +1,28 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { and, eq } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core"
+import { http, HttpResponse } from "msw"
 import { beforeAll, expect, it } from "vitest"
 
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { parseEnv } from "../../config/env.js"
-import { withOrgDbContext } from "../../db/client.js"
-import { workspaceWriteJobs } from "../../db/schema/workspaces.js"
-import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import { getSystemDb, withOrgDbContext } from "../../db/client.js"
+import { connections } from "../../db/schema/connections.js"
+import { workspaceSources } from "../../db/schema/workspace_sources.js"
+import { workspaces, workspaceWriteJobs } from "../../db/schema/workspaces.js"
+import { generateObjectId } from "../../lib/id.js"
+import {
+  listWorkspaceSourceRows,
+  replaceWorkspaceSourceRows,
+} from "../../models/workspace-sources.js"
 import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
+import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
 import { withNativeHydrationFixture } from "../../test/native-hydration-fixture.js"
+import { nextRelinkFields } from "../workspaces/relink.js"
+import type { WorkspaceRevision } from "../workspaces/revision.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
 import { stampSources } from "./stamp-sources.js"
 import { cleanupRemovedSources, syncConnectionSources } from "./sync.js"
@@ -610,6 +621,219 @@ it(
         expect(
           f.git("--git-dir", f.remote, "ls-tree", "main", "--", removed),
         ).toBe("")
+      },
+    )
+  },
+)
+
+it(
+  "drops a write when a relink or a new root folder comes during the read, and syncs before the source rows have the new revision",
+  { timeout: 90_000 },
+  async () => {
+    const sourcePath = "sources/linear/eng.md"
+    const page = "---\nsource: linear\n---\n# Total\n"
+    const connectionId = generateObjectId("con")
+    await withNativeHydrationFixture(
+      {
+        github: true,
+        githubWriteView: "writable",
+        writeStatus: "writable",
+        files: [
+          {
+            path: sourcePath,
+            body: `---\nprovider: linear\nconnection: ${connectionId}\nteams: [ENG]\n---\n`,
+          },
+          // The other root folder has sources of its own.
+          {
+            path: `docs/${sourcePath}`,
+            body: `---\nprovider: linear\nconnection: ${connectionId}\nteams: [HR]\n---\n`,
+          },
+        ],
+      },
+      async (f) => {
+        await withOrgDbContext(f.org.id, (db) =>
+          db.insert(connections).values({
+            id: connectionId,
+            orgId: f.org.id,
+            type: "linear",
+            config: { workspaceId: `org-${connectionId}`, status: "installed" },
+          }),
+        )
+        const env = parseEnv(process.env)
+        const sync = (duringRead?: () => Promise<unknown>) =>
+          syncConnectionSources({
+            orgId: f.org.id,
+            connectionId,
+            env,
+            event: {},
+            adapter: {
+              provider: "linear",
+              managedPaths: () => ["linear/teams/ENG/"],
+              fetch: async () => {
+                await duringRead?.()
+                return {
+                  files: [{ path: "linear/teams/ENG/total.md", content: page }],
+                  deletePaths: [],
+                }
+              },
+            },
+            write: async (write) => {
+              await writeWorkspaceSlice(write, env)
+            },
+          })
+        const rows = () =>
+          listWorkspaceSourceRows({
+            orgId: f.org.id,
+            workspaceId: f.workspaceId,
+          })
+        const projected = f.git("rev-parse", "HEAD")
+
+        await f.publish()
+        expect(await rows()).toMatchObject([
+          { sourceKey: sourcePath, status: "ok", revision: projected },
+        ])
+        const [linked] = await withOrgDbContext(f.org.id, (db) =>
+          db.select().from(workspaces).where(eq(workspaces.id, f.workspaceId)),
+        )
+        if (!linked) throw new Error("The Workspace is missing")
+        const change = (values: PgUpdateSetSource<typeof workspaces>) =>
+          withOrgDbContext(f.org.id, (db) =>
+            db
+              .update(workspaces)
+              .set(values)
+              .where(eq(workspaces.id, f.workspaceId)),
+          )
+        const next = nextRelinkFields()
+        // The same repository again: only the generation shows the relink.
+        for (const values of [next, { ...next, rootPath: "docs" }]) {
+          await expect(sync(() => change(values))).rejects.toThrow(
+            "The Workspace changed during the sync",
+          )
+          // The step runs again, and the rows do not count.
+          expect(await sync()).toEqual({ fetchedScopes: 0, workspaces: [] })
+          expect(await connectorMirrorJobs(f)).toEqual([])
+          await change(linked)
+        }
+        // A relink after the read of the head, while the write is admitted.
+        await expect(
+          sync(async () => {
+            f.server.use(
+              http.get(
+                "https://api.github.com/repos/fixture/:repo",
+                async () => {
+                  await change(next)
+                  return HttpResponse.json({ message: "Bad" }, { status: 502 })
+                },
+              ),
+            )
+          }),
+        ).rejects.toThrow("The write of the sources was not admitted")
+        f.server.resetHandlers()
+        expect(await connectorMirrorJobs(f)).toEqual([])
+        await change(linked)
+        // The Workspace has no readable revision.
+        const lost = {
+          orgId: f.org.id,
+          workspaceId: generateObjectId("ws"),
+          provider: "linear" as const,
+          connectionId,
+          files: [{ path: "linear/teams/ENG/total.md", content: page }],
+          ownedPrefixes: ["linear/teams/ENG/"],
+          keepPrefixes: [],
+          sourcesRevision: projected,
+        }
+        await expect(
+          writeWorkspaceSlice({ ...lost, generation: 1 }, env),
+        ).rejects.toThrow("The Workspace changed during the sync")
+        expect(await writeWorkspaceSlice(lost, env)).toEqual({ queued: false })
+        writeFileSync(join(f.directory, "notes.md"), "Notes\n")
+        f.git("add", "notes.md")
+        f.git(
+          "-c",
+          "user.name=Other",
+          "-c",
+          "user.email=other@example.test",
+          "commit",
+          "-qm",
+          "Add notes",
+        )
+        f.git("push", f.remote, "HEAD:refs/heads/main")
+        const active = f.git("rev-parse", "HEAD")
+        if (!linked.activeRevision) throw new Error("No active revision")
+        await change({
+          activeProjectionSha: active,
+          activeRevision: { ...linked.activeRevision, sha: active },
+        })
+        expect(await rows()).toMatchObject([{ revision: projected }])
+        expect(await sync()).toEqual({
+          fetchedScopes: 1,
+          workspaces: [f.workspaceId],
+        })
+        expect(await connectorMirrorJobs(f)).toHaveLength(1)
+
+        // Before the upgrade: a new root folder at the same commit, and the
+        // projection of its sources failed. The old rows have no generation.
+        const moved = {
+          ...linked.activeRevision,
+          generation: 2,
+          rootPath: "docs",
+        }
+        await change({
+          rootPath: "docs",
+          desiredGeneration: 2,
+          activeRevision: moved,
+        })
+        await withOrgDbContext(f.org.id, (db) =>
+          db
+            .update(workspaceSources)
+            .set({ state: {} })
+            .where(eq(workspaceSources.workspaceId, f.workspaceId)),
+        )
+        const queued = () =>
+          getSystemDb().execute<{
+            input: {
+              orgId: string
+              workspaceId: string
+              revision: WorkspaceRevision
+              reproject?: true
+            }
+          }>(
+            sql`select input from openworkflow.workflow_runs
+              where starts_with(idempotency_key, ${`source-generation:${f.workspaceId}:`})`,
+          )
+        const skipped = { fetchedScopes: 0, workspaces: [] }
+        // One open hydrate, also for two syncs at the same moment. Each one that
+        // ended without a projection gives one more.
+        const ended = ["failed", "canceled"]
+        for (let runs = 1; runs <= 3; runs++) {
+          expect(await Promise.all([sync(), sync()])).toEqual([
+            skipped,
+            skipped,
+          ])
+          expect(await sync()).toEqual(skipped)
+          expect((await queued()).rows).toHaveLength(runs)
+          const status = ended[runs - 1]
+          if (status)
+            await getSystemDb().execute(
+              sql`update openworkflow.workflow_runs set status = ${status}
+                where starts_with(idempotency_key, ${`source-generation:${f.workspaceId}:`})
+                  and status = 'pending'`,
+            )
+        }
+        const [hydrate] = (await queued()).rows
+        if (!hydrate) throw new Error("Expected a queued hydrate")
+        const handle = await f.runner.runWorkflow(
+          workspaceHydrate.spec,
+          hydrate.input,
+        )
+        await handle.result({ timeoutMs: 60_000 })
+        expect(await rows()).toMatchObject([
+          { scope: { teams: ["HR"] }, state: { generation: 2 } },
+        ])
+        expect(await sync()).toEqual({
+          fetchedScopes: 1,
+          workspaces: [f.workspaceId],
+        })
       },
     )
   },

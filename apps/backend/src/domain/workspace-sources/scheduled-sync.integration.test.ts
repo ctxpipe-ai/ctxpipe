@@ -13,6 +13,8 @@ import {
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
 import { turnBillingOn } from "../../test/billing-plan.js"
+import { githubCoverage } from "../../test/github-coverage.js"
+import { stubGithubApp } from "../../test/ingest-github.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { SOURCE_ADAPTERS } from "./adapter.js"
 import type { SourceProvider } from "./sources-file.js"
@@ -32,6 +34,7 @@ const GONE = "PSVC404"
 const DAY_MS = 24 * 60 * 60 * 1000
 
 const server = setupServer(
+  ...githubCoverage().handlers,
   http.get(`${API}/services/:serviceId`, ({ params }) =>
     params.serviceId === GONE
       ? HttpResponse.json({ error: "not found" }, { status: 404 })
@@ -132,7 +135,7 @@ async function addSource(input: {
 describe("Scheduled full sync of Workspace sources (Postgres)", () => {
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: "error" })
-    seed = await seedSourcesOrg("wsrc_daily")
+    seed = await seedSourcesOrg("wsrc_daily", { covered: true })
     enqueue = await import("./enqueue.js")
     backend = await BackendPostgres.connect(process.env.DATABASE_URL ?? "", {
       runMigrations: false,
@@ -173,6 +176,7 @@ describe("Scheduled full sync of Workspace sources (Postgres)", () => {
       expect(await queuedSyncs([linear])).toHaveLength(1)
     } finally {
       vi.unstubAllEnvs()
+      stubGithubApp()
     }
   })
 

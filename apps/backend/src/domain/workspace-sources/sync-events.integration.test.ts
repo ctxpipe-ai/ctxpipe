@@ -18,6 +18,7 @@ import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { resetLinearGraphqlForTests } from "../../services/linear/graphql.js"
 import { linearSourceAdapter } from "../../services/linear/source-adapter.js"
 import { linearSourceEventFromPayload } from "../../services/linear/source-event.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import { syncQueuedSourceEvents } from "./sync-events.js"
 import { syncConnectionSources, type WorkspaceSliceWrite } from "./sync.js"
@@ -26,7 +27,7 @@ import { syncConnectionSources, type WorkspaceSliceWrite } from "./sync.js"
  * CTX-1595: the webhooks of one Linear connection wait together for one
  * coalesced sources sync. Real Postgres and OpenWorkflow; msw is Linear.
  */
-const server = useMswServer()
+const server = useMswServer(...githubCoverage().handlers)
 const calls: LinearGraphqlCall[] = []
 const env = () => parseEnv(process.env)
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
@@ -148,7 +149,7 @@ const issuePath = (n: number) =>
 
 describe("coalesced sources syncs of Linear webhooks (Postgres, msw)", () => {
   beforeAll(async () => {
-    seed = await seedSourcesOrg("sync_events")
+    seed = await seedSourcesOrg("sync_events", { covered: true })
     workspaceId = await seed.addWorkspace("ops")
     backend = await BackendPostgres.connect(process.env.DATABASE_URL ?? "", {
       runMigrations: false,

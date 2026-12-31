@@ -9,8 +9,8 @@ import {
 } from "../../models/connection-source-sync.js"
 import { getLogger } from "../../observability/logger.js"
 import {
+  connectorCommitFileUnchanged,
   connectorPathMatchesPreservation,
-  withoutUnchanged,
 } from "../../services/connectors/assets.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
 import type { SourceFetchResult } from "./adapter.js"
@@ -75,6 +75,9 @@ export async function syncSourceItems<I extends SourceItem>(input: {
 }): Promise<SourceFetchResult> {
   const { provider, orgId, connectionId, existing = [] } = input
   const existingPaths = existing.map((file) => file.path)
+  const shas = new Map(
+    existing.flatMap(({ path, sha }) => (sha ? [[path, sha] as const] : [])),
+  )
   const failures = { ...input.sourceSync?.failures }
   const files: GitFileChange[] = []
   const deletePaths: string[] = []
@@ -107,7 +110,11 @@ export async function syncSourceItems<I extends SourceItem>(input: {
         continue
       }
       delete failures[item.key]
-      files.push(...read.files)
+      files.push(
+        ...read.files.filter(
+          (file) => !connectorCommitFileUnchanged(file, shas),
+        ),
+      )
       deletePaths.push(
         ...staleSourcePaths(
           existingPaths.filter((path) => path.startsWith(item.root)),
@@ -142,7 +149,7 @@ export async function syncSourceItems<I extends SourceItem>(input: {
     },
   })
   return {
-    files: withoutUnchanged(files, existing),
+    files,
     deletePaths,
     keepPaths,
     unreachable,

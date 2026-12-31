@@ -1,13 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { useMswServer } from "../../../test/msw.js"
 import { parseEnv } from "../../config/env.js"
 import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
+import { githubCoverage } from "../../test/github-coverage.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
 import type { SourceAdapter, SourceFetchResult } from "./adapter.js"
 import { syncConnectionSources, type WorkspaceSliceWrite } from "./sync.js"
+
+useMswServer(...githubCoverage().handlers)
 
 let seed: Awaited<ReturnType<typeof seedSourcesOrg>>
 
@@ -42,7 +46,7 @@ describe("Workspace source sync frame results (Postgres)", () => {
   let hrOnly: string
 
   beforeAll(async () => {
-    seed = await seedSourcesOrg("wsrc_results")
+    seed = await seedSourcesOrg("wsrc_results", { covered: true })
     forge = await seed.addConnection("forge")
     both = await seed.addWorkspace("both")
     engOnly = await seed.addWorkspace("eng-only")

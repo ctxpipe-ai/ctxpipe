@@ -1,4 +1,8 @@
+import { sql } from "drizzle-orm"
+
+import { withOrgIdContext } from "../../auth/withAuth.js"
 import type { Env } from "../../config/env.js"
+import { getSystemDb } from "../../db/client.js"
 import {
   lastGoodTarget,
   type SourceTarget,
@@ -9,6 +13,7 @@ import {
   setWorkspaceSourceStatus,
 } from "../../models/workspace-sources.js"
 import { log } from "../../observability/logger.js"
+import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import type { GitFileChange } from "../../services/git/file-change.js"
 import { repositoryFilePathSchema } from "../../services/git/file-change.js"
 import type {
@@ -24,6 +29,10 @@ import {
 import { checkSourcePath } from "./source-file.js"
 import type { SourceProvider } from "./sources-file.js"
 import { stampSources } from "./stamp-sources.js"
+import {
+  WORKSPACE_NOT_COVERED,
+  workspaceCoverage,
+} from "./workspace-coverage.js"
 
 /**
  * One commit for one Workspace in one sync cycle. Files under
@@ -53,6 +62,12 @@ export type WorkspaceSliceWrite = {
    * writer drops the write when the sources file changed after it.
    */
   sourcesRevision: string
+  /**
+   * The generation of the Workspace (repository, connection and root folder)
+   * that the sync checked. The writer throws when it changed, so that the
+   * sync runs again without this Workspace. A cleanup has none.
+   */
+  generation?: number
   /**
    * A cleanup: the targets of the removed sources. The writer drops the
    * write only when the sources file has one of them again, because no later
@@ -167,8 +182,11 @@ function assertFetchedPaths(
 
 /**
  * Sync one connection: fetch the union of its `ok` source scopes one time,
- * then write each Workspace's slice in one commit. With `event`, only the
- * sources whose scope matches the event sync (webhook fan-out).
+ * then write each Workspace's slice in one commit. It leaves out a Workspace
+ * whose repository the GitHub App of the org does not cover. The writer binds
+ * each write to the sources at the revision of the rows (`sourcesRevision`).
+ * With `event`, only the sources whose scope matches the event sync (webhook
+ * fan-out).
  */
 export async function syncConnectionSources(input: {
   orgId: string
@@ -189,21 +207,21 @@ export async function syncConnectionSources(input: {
   ) => Promise<ReadonlyArray<ExistingBlob>>
 }): Promise<{ fetchedScopes: number; workspaces: string[] }> {
   const { adapter } = input
-  const rows = (
+  const listed = (
     await listConnectionSourceRows({
       orgId: input.orgId,
       connectionId: input.connectionId,
       status: "ok",
     })
   )
-    .map((row) => row.source)
-    .filter((row) => row.provider === adapter.provider)
+    .filter(({ source }) => source.provider === adapter.provider)
     .filter(
-      (row) =>
+      ({ source }) =>
         input.event === undefined ||
-        (adapter.matchesEvent?.({ event: input.event, scope: row.scope }) ??
+        (adapter.matchesEvent?.({ event: input.event, scope: source.scope }) ??
           true),
     )
+  const rows = await coveredRows(input, listed)
   if (!rows.length) return { fetchedScopes: 0, workspaces: [] }
 
   // Check every managed path before the provider fetch.
@@ -213,6 +231,7 @@ export async function syncConnectionSources(input: {
       prefixes: Set<string>
       scopeKeys: Set<string>
       revision: string
+      generation: number
       owners: StampOwner[]
     }
   >()
@@ -223,6 +242,7 @@ export async function syncConnectionSources(input: {
       prefixes: new Set<string>(),
       scopeKeys: new Set<string>(),
       revision: row.revision,
+      generation: row.generation,
       owners: [],
     }
     entry.owners.push({
@@ -284,6 +304,7 @@ export async function syncConnectionSources(input: {
         await setWorkspaceSourceStatus({
           orgId: input.orgId,
           id: row.id,
+          generation: row.generation,
           status: lost.status,
           statusDetail: lost.detail,
         })
@@ -293,6 +314,7 @@ export async function syncConnectionSources(input: {
   ]
   const syncing = new Set(rows.map((row) => row.id))
   const written: string[] = []
+  const failures: unknown[] = []
   for (const [workspaceId, entry] of byWorkspace) {
     const all = filesOf(entry.scopeKeys)
     if (!all) continue
@@ -343,21 +365,109 @@ export async function syncConnectionSources(input: {
     )
     if (allKept && !files.length) continue
     if (deletePaths && !files.length && !deletePaths.length) continue
-    await input.write({
-      orgId: input.orgId,
-      workspaceId,
-      provider: adapter.provider,
-      connectionId: input.connectionId,
-      files,
-      ownedPrefixes,
-      keepPrefixes,
-      ...(deletePaths ? { deletePaths } : {}),
-      pathsBefore: existing?.paths.get(workspaceId),
-      sourcesRevision: entry.revision,
-    })
-    written.push(workspaceId)
+    try {
+      await input.write({
+        orgId: input.orgId,
+        workspaceId,
+        provider: adapter.provider,
+        connectionId: input.connectionId,
+        files,
+        ownedPrefixes,
+        keepPrefixes,
+        ...(deletePaths ? { deletePaths } : {}),
+        pathsBefore: existing?.paths.get(workspaceId),
+        sourcesRevision: entry.revision,
+        generation: entry.generation,
+      })
+      written.push(workspaceId)
+    } catch (error) {
+      // The other Workspaces get their files. The error fails the step below.
+      failures.push(error)
+    }
   }
+  if (failures.length) throw failures[0]
   return { fetchedScopes: scopes.length, workspaces: written }
+}
+
+/**
+ * The rows of the covered Workspaces, each with the generation of its
+ * Workspace. It asks GitHub one time for each Workspace. From a relink or a new
+ * root folder to the next projection of the sources, the rows come from an
+ * earlier generation, and they do not count. A row whose generation is not
+ * known does not count, and its Workspace gets a new projection.
+ */
+async function coveredRows(
+  input: { orgId: string; env: Env },
+  listed: Awaited<ReturnType<typeof listConnectionSourceRows>>,
+) {
+  const answers = new Map<string, "covers" | "foreign">()
+  /** The covered Workspaces whose rows have no generation, by id. */
+  const toProject = new Map<string, number>()
+  const rows: Array<
+    (typeof listed)[number]["source"] & { generation: number }
+  > = []
+  for (const { source, generation, sourceGeneration, ...workspace } of listed) {
+    const { workspaceId } = source
+    if (sourceGeneration !== null && sourceGeneration !== generation) continue
+    let coverage = answers.get(workspaceId)
+    if (!coverage) {
+      coverage = await workspaceCoverage({
+        orgId: input.orgId,
+        env: input.env,
+        url: workspace.workspaceRepositoryUrl,
+        connectionId: workspace.githubConnectionId,
+      })
+      answers.set(workspaceId, coverage)
+      if (coverage === "foreign")
+        log.warn({
+          step: "workspace_sources.not_covered",
+          message: WORKSPACE_NOT_COVERED,
+          workspaceId,
+        })
+    }
+    if (coverage === "foreign") continue
+    if (sourceGeneration === null) toProject.set(workspaceId, generation)
+    else rows.push({ ...source, generation })
+  }
+  if (toProject.size) await queueProjections(input.orgId, toProject)
+  return rows
+}
+
+/**
+ * Project covered Workspaces again, because their rows do not have their
+ * generation. The key counts the runs that failed. So all syncs share one run,
+ * also at the same moment, and a run that failed gets one more try.
+ */
+async function queueProjections(orgId: string, toProject: Map<string, number>) {
+  const org = await getSystemDb().query.organizations.findFirst({
+    where: { id: { eq: orgId } },
+  })
+  if (!org) throw new Error("Organization not found")
+  // The hydrate imports the adapters, and they import this file.
+  const { enqueueWorkspaceHydrate } =
+    await import("../../openworkflow/enqueue-workspace-hydrate.js")
+  // Nothing is written yet, so a failure here makes the step run again.
+  const rethrow = {
+    error: (error: Error) => {
+      throw error
+    },
+  }
+  await withOrgIdContext(org, async () => {
+    for (const [workspaceId, generation] of toProject) {
+      const key = `source-generation:${workspaceId}:${generation}:`
+      const failed = await getSystemDb().execute(sql`
+        select 1 from openworkflow.workflow_runs
+        where namespace_id = ${openWorkflowNamespaceId()}
+          and workflow_name = 'workspace-hydrate'
+          and status in ('failed', 'canceled')
+          and starts_with(idempotency_key, ${key})
+      `)
+      await enqueueWorkspaceHydrate({ orgId, workspaceId }, rethrow, {
+        reproject: true,
+        idempotencyKey: ({ sha }) => `${key}${sha}:${failed.rows.length}`,
+      })
+    }
+  })
 }
 
 /**
