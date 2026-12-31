@@ -395,23 +395,29 @@ export type ForgeConnectionConfig = z.infer<typeof forgeConnectionConfigSchema>
  * must not get a copied ciphertext decrypted. `from: "stored"` encrypts only
  * the plain text that an older release stored (CTX-2518).
  */
-export function encryptForgeSecrets<T extends Record<string, unknown>>(
-  config: T,
-  env: Env,
-  from: "input" | "stored",
-): T {
-  const encrypted: Record<string, unknown> = { ...config }
+export function encryptForgeSecrets<
+  T extends {
+    appSystemToken?: unknown
+    forgeScopedApiToken?: unknown
+    atlassianOAuthClientSecret?: unknown
+  },
+>(config: T, env: Env, from: "input" | "stored"): T {
+  // Not parsed with the schema: the backfill must also encrypt a secret in a
+  // row that has another field which does not parse.
+  const encrypted: Partial<T> = {}
   for (const key of [
     "appSystemToken",
     "forgeScopedApiToken",
     "atlassianOAuthClientSecret",
-  ]) {
+  ] as const) {
     const value = trimNullableConnectionString(config[key])
     if (typeof value !== "string") continue
     if (from === "stored" && isConnectionSecretCiphertext(value)) continue
-    encrypted[key] = encryptConnectionSecret(value, env)
+    encrypted[key] = encryptConnectionSecret(value, env) as T[typeof key]
   }
-  return encrypted as T
+  return Object.keys(encrypted).length > 0
+    ? { ...config, ...encrypted }
+    : config
 }
 
 /** Reads a stored Forge secret: ciphertext, or plain text of an older release. */
@@ -514,46 +520,21 @@ export function encodeNotionTokensForDb(
 }
 
 /**
- * Replace legacy plaintext Notion tokens with ciphertext while preserving the
- * rest of the stored config. Returns `undefined` when no plaintext remains.
+ * Replace legacy plaintext Notion tokens with ciphertext and keep each other
+ * field of the stored config as it is, also one that the schema does not know
+ * or refuses. Returns `undefined` when no plaintext remains.
  */
 export function migrateLegacyNotionTokensForDb(
-  stored: NotionConnectionConfig,
+  stored: Record<string, unknown>,
   env: Env,
 ): Record<string, unknown> | undefined {
-  if (!stored.accessToken && !stored.refreshToken) return undefined
-  const {
-    accessToken: legacyAccessToken,
-    refreshToken: legacyRefreshToken,
-    ...rest
-  } = stored
-  const encodedAccessToken = stored.accessTokenEnc
-    ? {}
-    : legacyAccessToken
-      ? encodeNotionTokensForDb(
-          {
-            accessToken: legacyAccessToken,
-            refreshToken: legacyRefreshToken ?? null,
-          },
-          env,
-        )
-      : {}
-  const encodedRefreshToken =
-    stored.refreshTokenEnc ||
-    !legacyRefreshToken ||
-    encodedAccessToken.refreshTokenEnc
-      ? {}
-      : {
-          refreshTokenEnc: encryptConnectionSecret(
-            legacyRefreshToken.trim(),
-            env,
-          ),
-        }
-  return serialiseNotionConnectionConfigForDb({
-    ...rest,
-    ...encodedAccessToken,
-    ...encodedRefreshToken,
-  })
+  const { accessToken, refreshToken, ...migrated } = stored
+  if (!accessToken && !refreshToken) return undefined
+  if (typeof accessToken === "string" && !migrated.accessTokenEnc)
+    migrated.accessTokenEnc = encryptConnectionSecret(accessToken.trim(), env)
+  if (typeof refreshToken === "string" && !migrated.refreshTokenEnc)
+    migrated.refreshTokenEnc = encryptConnectionSecret(refreshToken.trim(), env)
+  return migrated
 }
 
 export function decodeNotionTokens(

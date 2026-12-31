@@ -29,7 +29,6 @@ import {
   parseNotionConnectionConfig,
   parsePagerdutyConnectionStored,
   parseSlackConnectionStored,
-  serialiseForgeConnectionConfigForDb,
   serialiseGithubConnectionConfigForDb,
   serialiseLinearConnectionConfigForDb,
   serialiseNotionConnectionConfigForDb,
@@ -283,45 +282,6 @@ export function notionConnectionToShape(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
-}
-
-export function forgeShapeToConfig(
-  input: Omit<
-    ForgeInstallationShape,
-    "id" | "orgId" | "createdAt" | "updatedAt"
-  >,
-  options?: {
-    /** Keep `atlassianOAuthClientSecret` when reshaping; it is not part of `ForgeInstallationShape`. */
-    preserveOauthClientSecretFromConfig?: Record<string, unknown> | null
-  },
-): Record<string, unknown> {
-  return serialiseForgeConnectionConfigForDb({
-    cloudId: input.cloudId,
-    installationContext: input.installationContext,
-    installationId: input.installationId,
-    appId: input.appId,
-    appSystemToken: input.appSystemToken,
-    atlassianApiBaseUrl: input.atlassianApiBaseUrl,
-    installedByUserId: input.installedByUserId,
-    status: input.status,
-    lastEventPayload: input.lastEventPayload,
-    confluenceSiteHost: input.confluenceSiteHost,
-    confluenceForgeInstallUrl: input.confluenceForgeInstallUrl,
-    forgeScopedApiToken: input.forgeScopedApiToken,
-    forgeOperatorEmail: input.forgeOperatorEmail,
-    provisionStatus: input.provisionStatus,
-    provisionErrorCode: input.provisionErrorCode,
-    provisionStderr: input.provisionStderr,
-    provisionWorkflowRunId: input.provisionWorkflowRunId,
-    lastProvisionAt: input.lastProvisionAt,
-    atlassianOAuthClientId: input.atlassianOAuthClientId,
-    sourceSync: input.sourceSync ?? undefined,
-    atlassianOAuthClientSecret:
-      typeof options?.preserveOauthClientSecretFromConfig
-        ?.atlassianOAuthClientSecret === "string"
-        ? options.preserveOauthClientSecretFromConfig.atlassianOAuthClientSecret
-        : null,
-  })
 }
 
 export function githubShapeToConfig(

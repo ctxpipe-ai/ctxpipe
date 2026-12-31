@@ -59,7 +59,9 @@ setInterval(() => void writeModelCosts(), 60_000).unref()
 // Not at the start: a task of the release before CTX-2476 or CTX-2518 stores
 // plain text until it stops, and it cannot read an encrypted value. If one
 // still runs at the first run, a user who connects GitHub there authorizes the
-// App again, and a Confluence sync there fails until a new task runs it.
+// App again, and a Confluence sync there fails until a new task runs it. After
+// a rollback, Confluence works again when Forge sends its next token, and the
+// OAuth client secret must be saved again.
 setInterval(() => {
   void encryptStoredProviderTokens()
   void encryptStoredConnectionSecrets()

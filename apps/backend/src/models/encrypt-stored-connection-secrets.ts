@@ -1,17 +1,16 @@
-import { and, eq, inArray, sql } from "drizzle-orm"
+import { eq, inArray, sql } from "drizzle-orm"
 
 import { parseEnv } from "../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../db/client.js"
+import { organizations } from "../db/schema/auth.js"
 import {
   CONNECTION_TYPE_FORGE,
   CONNECTION_TYPE_NOTION,
-  connectionDirectory,
   connections,
 } from "../db/schema/connections.js"
 import {
   encryptForgeSecrets,
   migrateLegacyNotionTokensForDb,
-  parseNotionConnectionConfig,
 } from "../lib/connection-config.js"
 import { log } from "../observability/logger.js"
 
@@ -27,44 +26,44 @@ export async function encryptStoredConnectionSecrets(): Promise<void> {
   let encrypted = 0
   let failed = 0
   try {
-    const rows = await getSystemDb()
-      .select({
-        id: connectionDirectory.connectionId,
-        orgId: connectionDirectory.orgId,
-      })
-      .from(connectionDirectory)
-      .where(
-        inArray(connectionDirectory.type, [
-          CONNECTION_TYPE_FORGE,
-          CONNECTION_TYPE_NOTION,
-        ]),
-      )
-    for (const { id, orgId } of rows) {
+    // Not from `connection_directory`: a write updates it apart from the
+    // connection, so it can miss one.
+    const orgs = await getSystemDb()
+      .select({ id: organizations.id })
+      .from(organizations)
+    for (const org of orgs) {
       try {
-        const changed = await withOrgDbContext(orgId, async (db) => {
+        encrypted += await withOrgDbContext(org.id, async (db) => {
           // The lock keeps a token that a webhook saves at the same time.
-          const [row] = await db
-            .select({ type: connections.type, config: connections.config })
+          const rows = await db
+            .select({
+              id: connections.id,
+              type: connections.type,
+              config: connections.config,
+            })
             .from(connections)
-            .where(and(eq(connections.id, id), eq(connections.orgId, orgId)))
+            .where(
+              inArray(connections.type, [
+                CONNECTION_TYPE_FORGE,
+                CONNECTION_TYPE_NOTION,
+              ]),
+            )
             .for("update")
-          if (!row) return false
-          const config =
-            row.type === CONNECTION_TYPE_NOTION
-              ? migrateLegacyNotionTokensForDb(
-                  parseNotionConnectionConfig(row.config),
-                  env,
-                )
-              : encryptForgeSecrets(row.config, env, "stored")
-          if (!config || JSON.stringify(config) === JSON.stringify(row.config))
-            return false
-          await db
-            .update(connections)
-            .set({ config })
-            .where(eq(connections.id, id))
-          return true
+          let changed = 0
+          for (const { id, type, config } of rows) {
+            const next =
+              type === CONNECTION_TYPE_NOTION
+                ? (migrateLegacyNotionTokensForDb(config, env) ?? config)
+                : encryptForgeSecrets(config, env, "stored")
+            if (next === config) continue
+            await db
+              .update(connections)
+              .set({ config: next })
+              .where(eq(connections.id, id))
+            changed += 1
+          }
+          return changed
         })
-        if (changed) encrypted += 1
       } catch {
         failed += 1
       }

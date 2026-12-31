@@ -15,7 +15,6 @@ import {
   upsertForgeInstallationFromEvent,
 } from "./atlassian-connector.js"
 import { getAtlassianOauthCredsForForgeConnection } from "./atlassian-oauth-creds.js"
-import { upsertConnectionDirectory } from "./connection-directory.js"
 import { encryptStoredConnectionSecrets } from "./encrypt-stored-connection-secrets.js"
 
 const plainForge = {
@@ -66,21 +65,18 @@ describe("stored secrets of connections (Postgres)", () => {
     return row
   }
 
-  async function addStored(type: "forge" | "notion", config: object) {
-    const id = await seed.addConnection(type, config)
-    await upsertConnectionDirectory(await stored(id))
-    return id
-  }
-
   const read = (value: unknown) =>
     decryptForgeSecret(String(value), parseEnv(process.env))
 
   it("encrypts plain-text Confluence and Notion secrets once", async () => {
-    const forge = await addStored("forge", plainForge)
-    const notion = await addStored("notion", {
+    const forge = await seed.addConnection("forge", plainForge)
+    const notion = await seed.addConnection("notion", {
       status: "installed",
       accessToken: "plain-access",
       refreshToken: "plain-refresh",
+      // The schema of today refuses this value and does not know the key.
+      workspaceIcon: "not a URL",
+      oldField: "kept",
     })
     const before = await stored(forge)
 
@@ -98,6 +94,8 @@ describe("stored secrets of connections (Postgres)", () => {
     expect(firstNotion.config).toMatchObject({
       accessTokenEnc: ciphertext,
       refreshTokenEnc: ciphertext,
+      workspaceIcon: "not a URL",
+      oldField: "kept",
     })
     expect(JSON.stringify(firstNotion.config)).not.toContain("plain-")
 
@@ -107,7 +105,7 @@ describe("stored secrets of connections (Postgres)", () => {
   })
 
   it("encrypts plain text, and keeps ciphertext, when a write merges the config", async () => {
-    const id = await addStored("forge", plainForge)
+    const id = await seed.addConnection("forge", plainForge)
 
     await patchForgeConnectionTypedConfig(seed.orgId, id, {
       provisionStatus: "running",
@@ -139,7 +137,7 @@ describe("stored secrets of connections (Postgres)", () => {
       "secret-of-another-org",
       parseEnv(process.env),
     )
-    const id = await addStored("forge", plainForge)
+    const id = await seed.addConnection("forge", plainForge)
 
     await patchForgeConnectionTypedConfig(seed.orgId, id, {
       atlassianOAuthClientSecret: copied,
@@ -183,32 +181,44 @@ describe("stored secrets of connections (Postgres)", () => {
     expect(withResult).not.toContain(old)
   })
 
+  /** Runs `forge-provision`, and gives its result and its step results. */
+  async function provision(
+    connectionId: string,
+    afterStep?: (name: string) => Promise<unknown>,
+  ) {
+    forgeAuthorizations.length = 0
+    // The workflow imports the OpenWorkflow client, which reads DATABASE_URL.
+    const { forgeProvision } =
+      await import("../openworkflow/workflows/forge-provision.js")
+    const stepResults: unknown[] = []
+    const result = await forgeProvision.fn({
+      input: { orgId: seed.orgId, orgSlug: "acme", connectionId },
+      step: {
+        run: async ({ name }: { name: string }, run: () => unknown) => {
+          const output = await run()
+          stepResults.push(output)
+          await afterStep?.(name)
+          return output
+        },
+      },
+      run: { id: "run_test" },
+    } as unknown as Parameters<typeof forgeProvision.fn>[0])
+    return { result, stepResults: JSON.stringify(stepResults) }
+  }
+
+  const provisionable = {
+    ...plainForge,
+    confluenceSiteHost: "acme.atlassian.net",
+    forgeOperatorEmail: "operator@example.com",
+  }
+
   it.each(["plain text", "ciphertext"])(
     "provisions with a token stored as %s, and stores no secret in a step result",
     async (form) => {
-      const id = await addStored("forge", {
-        ...plainForge,
-        confluenceSiteHost: "acme.atlassian.net",
-        forgeOperatorEmail: "operator@example.com",
-      })
+      const id = await seed.addConnection("forge", provisionable)
       if (form === "ciphertext") await encryptStoredConnectionSecrets()
-      const token = (await stored(id)).config.forgeScopedApiToken
-      forgeAuthorizations.length = 0
-      // The workflow imports the OpenWorkflow client, which reads DATABASE_URL.
-      const { forgeProvision } =
-        await import("../openworkflow/workflows/forge-provision.js")
-      const results: unknown[] = []
-      const result = await forgeProvision.fn({
-        input: { orgId: seed.orgId, orgSlug: "acme", connectionId: id },
-        step: {
-          run: async (_config: unknown, run: () => unknown) => {
-            const output = await run()
-            results.push(output)
-            return output
-          },
-        },
-        run: { id: "run_test" },
-      } as unknown as Parameters<typeof forgeProvision.fn>[0])
+
+      const { result, stepResults } = await provision(id)
 
       expect(result).toMatchObject({
         code: "forge_developer_space_ensure_failed",
@@ -216,11 +226,27 @@ describe("stored secrets of connections (Postgres)", () => {
       expect(forgeAuthorizations[0]).toBe(
         `Basic ${Buffer.from("operator@example.com:plain-api-token").toString("base64")}`,
       )
-      const text = JSON.stringify(results)
-      expect(text).toContain("acme.atlassian.net")
-      expect(text).not.toContain("plain-")
-      expect(text).not.toContain("ctxv1:")
-      expect(text).not.toContain(String(token))
+      expect(stepResults).toContain("acme.atlassian.net")
+      expect(stepResults).not.toContain("plain-")
+      expect(stepResults).not.toContain("ctxv1:")
     },
   )
+
+  it("does not use the token of a later provision request for another site", async () => {
+    const id = await seed.addConnection("forge", provisionable)
+
+    const { result } = await provision(id, async (name) => {
+      if (name !== "mark-running") return
+      await patchForgeConnectionTypedConfig(seed.orgId, id, {
+        confluenceSiteHost: "other.atlassian.net",
+        forgeOperatorEmail: "other@example.com",
+        forgeScopedApiToken: "token-of-another-operator",
+      })
+    })
+
+    expect(result).toEqual({ ok: false, code: "superseded" })
+    expect(forgeAuthorizations).toEqual([])
+    // The later run owns the status.
+    expect((await stored(id)).config.provisionStatus).toBe("running")
+  })
 })

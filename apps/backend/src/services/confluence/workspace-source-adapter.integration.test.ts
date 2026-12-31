@@ -165,15 +165,14 @@ describe("Confluence source adapter (Postgres + msw)", () => {
   it.each([
     [
       "an encrypted token",
+      "conf-encrypted",
       (env: Env) => encryptForgeSecrets(installed, env, "input"),
     ],
-    ["the plain-text token of an older release", () => installed],
-  ])("reads Confluence with %s", async (name, config) => {
+    ["the plain-text token of an older release", "conf-plain", () => installed],
+  ])("reads Confluence with %s", async (_name, slug, config) => {
     const env = parseEnv(process.env)
     const forge = await seed.addConnection("forge", config(env))
-    const workspaceId = await seed.addWorkspace(
-      name.startsWith("an") ? "conf-encrypted" : "conf-plain",
-    )
+    const workspaceId = await seed.addWorkspace(slug)
     await replaceWorkspaceSourceRows({
       orgId: seed.orgId,
       workspaceId,

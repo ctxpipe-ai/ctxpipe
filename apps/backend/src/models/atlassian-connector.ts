@@ -27,7 +27,6 @@ import {
 import {
   type ForgeInstallationShape,
   forgeConnectionToShape,
-  forgeShapeToConfig,
 } from "./connection-rows.js"
 
 /** @deprecated Use `ForgeInstallationShape` — kept as alias for existing imports. */
@@ -398,27 +397,9 @@ export async function upsertPendingForgeInstallation(input: {
       return marked ?? existing
     }
 
-    const pendingConfig = forgeShapeToConfig({
-      cloudId: null,
-      installationContext: null,
-      installationId: null,
-      appId: null,
-      appSystemToken: null,
-      atlassianApiBaseUrl: null,
+    const pendingConfig = serialiseForgeConnectionConfigForDb({
       installedByUserId: input.installedByUserId,
       status: "pending",
-      lastEventPayload: null,
-      confluenceSiteHost: null,
-      confluenceForgeInstallUrl: null,
-      forgeScopedApiToken: null,
-      forgeOperatorEmail: null,
-      provisionStatus: "idle",
-      provisionErrorCode: null,
-      provisionStderr: null,
-      provisionWorkflowRunId: null,
-      lastProvisionAt: null,
-      atlassianOAuthClientId: null,
-      sourceSync: null,
     })
 
     const id = generateObjectId("con")
@@ -536,54 +517,38 @@ export async function upsertForgeInstallationFromEvent(input: {
       existing = byCloud
     }
 
-    const prior = existing ? forgeConnectionToShape(existing) : undefined
-    const installedByUserId =
-      input.installedByUserId !== undefined
-        ? input.installedByUserId
-        : (prior?.installedByUserId ?? null)
-
     const env = parseEnv(process.env)
+    const prior = existing
+      ? encryptForgeSecrets(
+          parseForgeConnectionConfig(existing.config),
+          env,
+          "stored",
+        )
+      : undefined
     const { appSystemToken } = encryptForgeSecrets(
       { appSystemToken: input.appSystemToken },
       env,
       "input",
     )
-    const shapeConfig = forgeShapeToConfig(
-      {
-        cloudId: input.cloudId,
-        installationContext:
-          input.installationContext ?? prior?.installationContext ?? null,
-        installationId: input.installationId ?? prior?.installationId ?? null,
-        appId: input.appId ?? prior?.appId ?? null,
-        appSystemToken: appSystemToken ?? prior?.appSystemToken ?? null,
-        atlassianApiBaseUrl:
-          input.atlassianApiBaseUrl ?? prior?.atlassianApiBaseUrl ?? null,
-        installedByUserId,
-        status: input.status,
-        lastEventPayload:
-          input.lastEventPayload ?? prior?.lastEventPayload ?? null,
-        confluenceSiteHost: prior?.confluenceSiteHost ?? null,
-        confluenceForgeInstallUrl: prior?.confluenceForgeInstallUrl ?? null,
-        forgeScopedApiToken: prior?.forgeScopedApiToken ?? null,
-        forgeOperatorEmail: prior?.forgeOperatorEmail ?? null,
-        provisionStatus: prior?.provisionStatus ?? "idle",
-        provisionErrorCode: prior?.provisionErrorCode ?? null,
-        provisionStderr: prior?.provisionStderr ?? null,
-        provisionWorkflowRunId: prior?.provisionWorkflowRunId ?? null,
-        lastProvisionAt: prior?.lastProvisionAt ?? null,
-        atlassianOAuthClientId: prior?.atlassianOAuthClientId ?? null,
-        sourceSync: prior?.sourceSync ?? null,
-      },
-      existing
-        ? {
-            preserveOauthClientSecretFromConfig: existing.config as Record<
-              string,
-              unknown
-            >,
-          }
-        : undefined,
-    )
-    const mergedConfig = encryptForgeSecrets(shapeConfig, env, "stored")
+    const mergedConfig = serialiseForgeConnectionConfigForDb({
+      ...prior,
+      cloudId: input.cloudId,
+      status: input.status,
+      installationContext:
+        input.installationContext ?? prior?.installationContext,
+      installationId: input.installationId ?? prior?.installationId,
+      appId: input.appId ?? prior?.appId,
+      appSystemToken: appSystemToken ?? prior?.appSystemToken,
+      atlassianApiBaseUrl:
+        input.atlassianApiBaseUrl ?? prior?.atlassianApiBaseUrl,
+      installedByUserId:
+        input.installedByUserId !== undefined
+          ? input.installedByUserId
+          : prior?.installedByUserId,
+      lastEventPayload: input.lastEventPayload ?? prior?.lastEventPayload,
+      // The event answers the opened install.
+      installOpenedAt: undefined,
+    })
 
     if (existing) {
       const [row] = await db

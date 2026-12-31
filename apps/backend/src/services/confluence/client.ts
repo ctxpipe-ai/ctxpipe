@@ -1,5 +1,8 @@
+import type { Env } from "../../config/env.js"
 import { assertNotInOrgDbContext } from "../../db/client.js"
 import { resolveAtlassianConfluenceApiBaseUrl } from "../../lib/atlassian-api-base-url.js"
+import { decryptForgeSecret } from "../../lib/connection-config.js"
+import type { ForgeInstallation } from "../../models/atlassian-connector.js"
 import {
   type ConnectorAssetBudget,
   type ConnectorAssetDownloadResult,
@@ -10,6 +13,34 @@ export type ConfluenceClientInput = {
   cloudId: string
   atlassianApiBaseUrl: string | null
   appSystemToken: string
+}
+
+/**
+ * The client input of an installation, with its token decrypted. Null when the
+ * installation cannot read Confluence. Call it only before a Confluence
+ * request: without CONNECTION_SECRETS_ENCRYPTION_KEY, a decrypt derives a key.
+ */
+export function confluenceClientFor(
+  installation:
+    | Pick<
+        ForgeInstallation,
+        "id" | "status" | "cloudId" | "atlassianApiBaseUrl" | "appSystemToken"
+      >
+    | undefined,
+  env: Env,
+): (ConfluenceClientInput & { id: string }) | null {
+  if (
+    !installation?.cloudId ||
+    !installation.appSystemToken ||
+    ["revoked", "uninstalled"].includes(installation.status)
+  )
+    return null
+  return {
+    id: installation.id,
+    cloudId: installation.cloudId,
+    atlassianApiBaseUrl: installation.atlassianApiBaseUrl,
+    appSystemToken: decryptForgeSecret(installation.appSystemToken, env),
+  }
 }
 
 type ConfluenceSpace = {

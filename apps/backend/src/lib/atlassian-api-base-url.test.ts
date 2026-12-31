@@ -72,6 +72,15 @@ describe("resolveAtlassianConfluenceApiBaseUrl", () => {
     ).toBe("https://api.atlassian.com/ex/confluence/from-fit")
   })
 
+  it("does not use a stored URL of another host", () => {
+    expect(
+      resolveAtlassianConfluenceApiBaseUrl({
+        cloudId: "abc",
+        atlassianApiBaseUrl: "https://collector.example.com/ex/confluence/abc",
+      }),
+    ).toBe("https://api.atlassian.com/ex/confluence/abc")
+  })
+
   it("falls back to cloudId template when null", () => {
     expect(
       resolveAtlassianConfluenceApiBaseUrl({

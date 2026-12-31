@@ -3,7 +3,6 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 import type { AppEnv } from "../../app/env.js"
 import { parseEnv } from "../../config/env.js"
 import { resolveAtlassianConfluenceApiBaseUrl } from "../../lib/atlassian-api-base-url.js"
-import { decryptForgeSecret } from "../../lib/connection-config.js"
 import {
   type ForgeProvisionErrorCode,
   userMessageForProvisionError,
@@ -29,6 +28,7 @@ import { orgHasAnyGithubConnection } from "../../models/github-installation.js"
 import { getLogger, log } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../../openworkflow/client.js"
 import { forgeProvision } from "../../openworkflow/workflows/forge-provision.js"
+import { confluenceClientFor } from "../../services/confluence/client.js"
 
 const ErrorResponseSchema = z
   .object({
@@ -394,27 +394,9 @@ async function getInstalledForgeContext(
   connectionId?: string | null,
 ): Promise<InstalledForgeContext | undefined> {
   const installation = await resolveForgeInstallationForOrg(orgId, connectionId)
-  if (
-    !installation ||
-    installation.status !== "installed" ||
-    !installation.cloudId
-  ) {
-    return undefined
-  }
-  if (!installation.appSystemToken) {
-    return undefined
-  }
-  return {
-    installation: {
-      id: installation.id,
-      cloudId: installation.cloudId,
-      atlassianApiBaseUrl: installation.atlassianApiBaseUrl,
-      appSystemToken: decryptForgeSecret(
-        installation.appSystemToken,
-        parseEnv(process.env),
-      ),
-    },
-  }
+  if (installation?.status !== "installed") return undefined
+  const client = confluenceClientFor(installation, parseEnv(process.env))
+  return client ? { installation: client } : undefined
 }
 
 async function fetchConfluence<T>(
