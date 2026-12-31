@@ -12,7 +12,7 @@ vi.mock("../../auth/config.js", () => ({
 }))
 
 const getForgeInstallationByOrgIdMock = vi.hoisted(() => vi.fn())
-const getAtlassianUserAccessTokenMock = vi.hoisted(() => vi.fn())
+const hasLinkedAtlassianAccountMock = vi.hoisted(() => vi.fn())
 const getPendingForgeInstallationForUserInOtherOrgMock = vi.hoisted(() =>
   vi.fn(),
 )
@@ -48,7 +48,7 @@ vi.mock("../../models/atlassian-connector.js", async (importOriginal) => {
       }
       return getForgeInstallationByOrgIdMock(orgId)
     },
-    getAtlassianUserAccessToken: getAtlassianUserAccessTokenMock,
+    hasLinkedAtlassianAccount: hasLinkedAtlassianAccountMock,
     getPendingForgeInstallationForUserInOtherOrg:
       getPendingForgeInstallationForUserInOtherOrgMock,
     listConfluenceSpacesByConnectionId: listConfluenceSpacesByConnectionIdMock,
@@ -113,7 +113,7 @@ describe("Atlassian connector routes", () => {
     vi.clearAllMocks()
     getActiveMemberRoleMock.mockResolvedValue({ role: "admin" })
     getForgeInstallationByOrgIdMock.mockResolvedValue(undefined)
-    getAtlassianUserAccessTokenMock.mockResolvedValue(undefined)
+    hasLinkedAtlassianAccountMock.mockResolvedValue(false)
     getPendingForgeInstallationForUserInOtherOrgMock.mockResolvedValue(
       undefined,
     )
@@ -148,7 +148,7 @@ describe("Atlassian connector routes", () => {
   })
 
   it("GET /status returns connector state", async () => {
-    getAtlassianUserAccessTokenMock.mockResolvedValueOnce("atl_token")
+    hasLinkedAtlassianAccountMock.mockResolvedValueOnce(true)
     getForgeInstallationByOrgIdMock.mockResolvedValueOnce({
       id: "fgi_1",
       status: "installed",
@@ -175,7 +175,6 @@ describe("Atlassian connector routes", () => {
 
   describe("POST /connectors/atlassian/installation", () => {
     beforeEach(() => {
-      getAtlassianUserAccessTokenMock.mockResolvedValue("atl_token")
       getPendingForgeInstallationForUserInOtherOrgMock.mockResolvedValue(
         undefined,
       )
@@ -187,21 +186,6 @@ describe("Atlassian connector routes", () => {
         installedByUserId: "user_1",
         createdAt: new Date("2026-03-01T00:00:00.000Z"),
         updatedAt: new Date("2026-03-01T00:00:00.000Z"),
-      })
-    })
-
-    it("registers pending install when Atlassian account is not yet linked", async () => {
-      getAtlassianUserAccessTokenMock.mockResolvedValueOnce(undefined)
-      const app = createApp()
-      const res = await app.request("/connectors/atlassian/installation", {
-        method: "POST",
-      })
-
-      expect(res.status).toBe(200)
-      expect(upsertPendingForgeInstallationMock).toHaveBeenCalledWith({
-        orgId: "org_1",
-        installedByUserId: "user_1",
-        installOpened: false,
       })
     })
 

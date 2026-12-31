@@ -79,10 +79,11 @@ through IAM Identity Center.
 - **Preview environments.** We test some changes in short-lived environments that
   use a full copy of the production database. The copy is not anonymized, and
   code that is still in review can read it. Connector credentials in the copy
-  stay encrypted with a key that the environment does not have. The sign-in
-  sessions and OAuth tokens of users are also in the copy, without this
-  protection. Code in review could use them to act as the user, in ctxpipe or at
-  the OAuth provider. Only our own devices can open these environments,
+  stay encrypted with a key that the environment does not have. The access
+  and refresh tokens of sign-in providers are also encrypted with such a key. The
+  sign-in sessions of users, and the ID tokens of their last sign-in, are also in
+  the copy, without this protection. Code in review could use them to act as the
+  user in ctxpipe. Only our own devices can open these environments,
   but signed webhooks also reach them. We delete each environment when its pull
   request closes, or three days after its last deployment.
 
@@ -146,6 +147,9 @@ compares the network and sandbox settings with the expected values.
 - **Connector credentials.** ctxpipe
   [encrypts them](https://github.com/ctxpipe-ai/ctxpipe/blob/main/apps/backend/src/lib/connection-secrets.ts)
   with AES-256-GCM before it stores them.
+- **Sign-in provider tokens.** When you sign in with GitHub, Google, Microsoft, or
+  Atlassian, ctxpipe encrypts the access token and the refresh token before it
+  stores them.
 - **Application secrets.** AWS Secrets Manager holds them. The role that deploys
   our infrastructure cannot read them.
 
