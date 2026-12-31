@@ -338,13 +338,11 @@ describe("the read commands of the CLI (real backend app)", () => {
     expect(JSON.parse(json.stdout)).toBeTypeOf("object")
   })
 
-  it("counts as the client ctxpipe-cli on the span of the tool", async () => {
+  it("counts as the client ctxpipe-cli on the span of the tool, with no key in it", async () => {
     await run("ls", ...scope())
-    expect(
-      spans.spanNamed("mcp.tool list_files")?.attributes[
-        "ctxpipe.mcp.client.name"
-      ],
-    ).toBe("ctxpipe-cli")
+    const attributes = spans.spanNamed("mcp.tool list_files")?.attributes
+    expect(attributes?.["ctxpipe.mcp.client.name"]).toBe("ctxpipe-cli")
+    expect(JSON.stringify(attributes)).not.toContain(seed.orgApiKey)
   })
 
   it("exits with 1 and the error of the server when a script names no such Workspace", async () => {

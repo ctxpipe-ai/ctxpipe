@@ -1,6 +1,6 @@
 # ADR-085: Read Workspace evidence with the CLI
 
-**Status:** Accepted | **Date:** 2026-12-21 | **Tags:** cli, mcp
+**Status:** Accepted 2026-12-31 | **Date:** 2026-12-21 | **Tags:** cli, mcp
 
 ## Context
 

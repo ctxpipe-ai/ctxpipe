@@ -346,15 +346,24 @@ describe("MCP call correlation", () => {
   })
 
   it.each(["ctxpipe-cli", "ctxpipe-target-checks", "cursor"])(
-    "exports the client name %s on the tool span without query text or paths",
+    "exports the client name %s on the tool span without query text, paths or credentials",
     async (name) => {
       const { span } = await callTool(buildApp({ apiKeyId: "key_1" }), {
         meta: { "io.modelcontextprotocol/clientInfo": { name, version: "1" } },
+        headers: {
+          "x-api-key": "fixture-api-key",
+          authorization: "Bearer fixture-bearer",
+        },
         args: { query: secretQuery, path: secretPath },
       })
       expect(span.attributes["ctxpipe.mcp.client.name"]).toBe(name)
-      expect(JSON.stringify(span.attributes)).not.toContain(secretQuery)
-      expect(JSON.stringify(span.attributes)).not.toContain(secretPath)
+      for (const secret of [
+        secretQuery,
+        secretPath,
+        "fixture-api-key",
+        "fixture-bearer",
+      ])
+        expect(JSON.stringify(span.attributes)).not.toContain(secret)
     },
   )
 
