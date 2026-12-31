@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm"
+import { and, asc, desc, eq, exists, inArray, isNull, or } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
 import {
@@ -218,6 +218,53 @@ export async function listConnectedApps(
   })
 }
 
+/** The consents of one user and client with one reference, which can be null. */
+function consentKey(input: {
+  userId: string
+  clientId: string
+  referenceId: string | null
+}) {
+  return and(
+    eq(oauthConsents.userId, input.userId),
+    eq(oauthConsents.clientId, input.clientId),
+    input.referenceId === null
+      ? isNull(oauthConsents.referenceId)
+      : eq(oauthConsents.referenceId, input.referenceId),
+  )
+}
+
+/**
+ * Whether a connection with no grant id is still in place: the user's consent
+ * is there. A client that skips the consent page has no consent to revoke. A
+ * connection with a grant id needs no such read: each call checks its org set.
+ */
+export async function isLegacyConnectionLive(input: {
+  userId: string
+  clientId: string
+  referenceId: string | null
+}): Promise<boolean> {
+  const db = getSystemDb()
+  const [client] = await db
+    .select({ id: oauthClients.id })
+    .from(oauthClients)
+    .where(
+      and(
+        eq(oauthClients.clientId, input.clientId),
+        or(
+          eq(oauthClients.skipConsent, true),
+          exists(
+            db
+              .select({ id: oauthConsents.id })
+              .from(oauthConsents)
+              .where(consentKey(input)),
+          ),
+        ),
+      ),
+    )
+    .limit(1)
+  return client !== undefined
+}
+
 /** The user's own consent, or null. */
 async function ownConsent(userId: string, consentId: string) {
   const [row] = await getSystemDb()
@@ -265,7 +312,8 @@ export async function setConnectedAppOrganizations(input: {
 /**
  * Revoke one of the user's consents. A grant goes through `revokeOAuthGrant`.
  * A legacy consent (an org-id reference that many users share) deletes only
- * this user's consent and the tokens of that user and client.
+ * this user's consent and the tokens of that user and client. A JWT access
+ * token of it is then refused ({@link isLegacyConnectionLive}).
  */
 export async function revokeConnectedApp(input: {
   userId: string
@@ -302,7 +350,9 @@ export async function revokeConnectedApp(input: {
           eq(oauthRefreshTokens.clientId, clientId),
         ),
       )
-    await tx.delete(oauthConsents).where(eq(oauthConsents.id, consentId))
+    await tx
+      .delete(oauthConsents)
+      .where(consentKey({ userId, clientId, referenceId }))
   })
   return true
 }

@@ -34,7 +34,9 @@ import {
   MCP_READ_SCOPE,
   quoteHeaderValue,
 } from "./mcp-scopes.js"
+import { isLegacyConnectionLive } from "./oauth-grants.js"
 import {
+  isOAuthGrantId,
   OAUTH_GRANT_CLAIM,
   OAUTH_ORGANIZATION_CLAIM,
 } from "./oauth-organization.js"
@@ -653,6 +655,21 @@ function readOAuthReferenceClaim(
   return null
 }
 
+/**
+ * False for a JWT access token of a connection that the user revoked. The org
+ * set of a grant id does this for each call. A JWT with no client and no
+ * reference is from no connection.
+ */
+async function isConnectionInPlace(
+  userId: string,
+  clientId: string | null,
+  referenceId: string | null,
+): Promise<boolean> {
+  if (referenceId && isOAuthGrantId(referenceId)) return true
+  if (!clientId) return referenceId === null
+  return isLegacyConnectionLive({ userId, clientId, referenceId })
+}
+
 async function authenticateBearer(
   c: Context<AppEnv>,
   next: Next,
@@ -872,6 +889,19 @@ async function authenticateBearer(
     // No row can revoke a JWT: a ban sets a time before which none counts.
     if (await isTokenRevoked(tokenSessionContext.user.id, payload.iat))
       return unauthorized(c, "token_revoked", "The access token was revoked")
+    const clientIdClaim = payload.client_id ?? payload.azp
+    const clientId =
+      typeof clientIdClaim === "string" && clientIdClaim.length > 0
+        ? clientIdClaim
+        : null
+    if (
+      !(await isConnectionInPlace(
+        tokenSessionContext.user.id,
+        clientId,
+        oauthReferenceClaim,
+      ))
+    )
+      return unauthorized(c, "token_revoked", "The access token was revoked")
     c.set("personalApiKeyId", null)
     c.set("session", tokenSessionContext.session)
     c.set("user", tokenSessionContext.user)
@@ -880,10 +910,7 @@ async function authenticateBearer(
       "oauthScopes",
       typeof payload.scope === "string" ? payload.scope.split(" ") : [],
     )
-    const clientIdClaim = payload.client_id ?? payload.azp
-    if (typeof clientIdClaim === "string" && clientIdClaim.length > 0) {
-      c.set("oauthClientId", clientIdClaim)
-    }
+    if (clientId) c.set("oauthClientId", clientId)
     applyPrincipalAttribution(c, "oauth")
     return next()
   }

@@ -2,7 +2,12 @@ import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
-import { oauthAccessTokens, organizations, users } from "../db/schema/auth.js"
+import {
+  oauthAccessTokens,
+  oauthClients,
+  organizations,
+  users,
+} from "../db/schema/auth.js"
 import { orgApiKeyCreators } from "../db/schema/org_api_key_creators.js"
 import { userTokenCutoffs } from "../db/schema/user_token_cutoffs.js"
 
@@ -104,6 +109,8 @@ function createMockDb(input: {
     referenceId?: string | null
     expiresAt: Date | null
   }>
+  /** The read that finds the connection of a JWT access token. */
+  connectionRead?: () => Promise<Array<{ id: string }>>
 }) {
   const orgRows = input.orgRows ?? []
   const membershipRows = input.membershipRows ?? []
@@ -165,6 +172,15 @@ function createMockDb(input: {
           if (table === userTokenCutoffs)
             return {
               where: vi.fn(() => ({ limit: vi.fn(async () => []) })),
+            }
+          // The connection of a JWT access token is in place.
+          if (table === oauthClients)
+            return {
+              where: vi.fn(() => ({
+                limit: vi.fn(
+                  input.connectionRead ?? (async () => [{ id: "oac_test" }]),
+                ),
+              })),
             }
           if (table === orgApiKeyCreators)
             return {
@@ -832,6 +848,7 @@ describe("auth middleware composition", () => {
       payload: {
         sub: "user_oauth",
         sid: "sess_oauth",
+        azp: "client_oauth",
         [OAUTH_ORGANIZATION_CLAIM]: "org_bound",
       },
     })
@@ -865,6 +882,40 @@ describe("auth middleware composition", () => {
       orgId: "org_bound",
     })
     expect(verifyApiKeyMock).not.toHaveBeenCalled()
+  })
+
+  it("does not let a call through when the read of its connection fails", async () => {
+    getSessionMock.mockResolvedValueOnce(null)
+    jwtVerifyMock.mockResolvedValueOnce({
+      payload: {
+        sub: "user_oauth",
+        sid: "sess_oauth",
+        azp: "client_oauth",
+        [OAUTH_ORGANIZATION_CLAIM]: "org_bound",
+      },
+    })
+    const connectionRead = vi.fn(async () => {
+      throw new Error("the database is not there")
+    })
+    testState.db = createMockDb({
+      tokenSessionRows: [
+        {
+          session: { id: "sess_oauth", userId: "user_oauth" },
+          user: { id: "user_oauth", email: "oauth@example.com" },
+        },
+      ],
+      orgRows: [{ id: "org_bound", slug: "bound" }],
+      membershipRows: [{ id: "org_bound", slug: "bound" }],
+      connectionRead,
+    })
+
+    const response = await createComposedTestApp().request("/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer header.payload.signature" },
+    })
+
+    expect(connectionRead).toHaveBeenCalledOnce()
+    expect(response.status).toBe(500)
   })
 
   it("uses the organization frozen into an opaque OAuth grant", async () => {
@@ -916,6 +967,7 @@ describe("auth middleware composition", () => {
       payload: {
         sub: "user_offline",
         sid: "sess_deleted",
+        azp: "client_oauth",
         [OAUTH_ORGANIZATION_CLAIM]: "org_bound",
       },
     })
