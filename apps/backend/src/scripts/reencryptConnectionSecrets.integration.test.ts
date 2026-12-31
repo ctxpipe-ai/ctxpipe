@@ -5,28 +5,27 @@ import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { createIsolatedDatabase } from "../../test/isolated-database.js"
 import { getAuth, resetBetterAuthForTests } from "../auth/config.js"
 import type { Env } from "../config/env.js"
 import { closeDb, initDb } from "../db/client.js"
-import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
-import { runMigrations } from "../db/run-migrations.js"
+import {
+  decryptForgeSecret,
+  encryptForgeSecrets,
+} from "../lib/connection-config.js"
 import { encryptConnectionSecret } from "../lib/connection-secrets.js"
 
 const script = fileURLToPath(
   new URL("./reencryptConnectionSecrets.ts", import.meta.url),
 )
 const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-// The script changes each row of its tables, so it gets a database of its own.
-const database = `ctxpipe_test_reencrypt_${suffix}`
-// A role of this run only, so that the shared ctxpipe_app is not changed.
-const roleName = `ctxpipe_app_reencrypt_${suffix}`
 const base = "http://localhost:3000"
 const oldSecret = "old-auth-secret-of-this-test-0123456789"
 const newSecret = "new-auth-secret-of-this-test-9876543210"
 const totpSecret = "TOTPSECRETOFTHISTESTONLY01234567"
 const backupCodes = JSON.stringify(["aaaaa-bbbbb", "ccccc-ddddd"])
 
-let admin: pg.Client
+let isolated: Awaited<ReturnType<typeof createIsolatedDatabase>>
 let db: pg.Client
 let databaseUrl: string
 let userId: string
@@ -87,18 +86,8 @@ async function insertTwoFactor(id: string, secret: string, user: string) {
 
 describe("reencryptConnectionSecrets two-factor rows", () => {
   beforeAll(async () => {
-    if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
-    const ownerUrl = new URL(ownerUrlForMigrate(process.env.DATABASE_URL))
-    admin = new pg.Client({ connectionString: ownerUrl.toString() })
-    await admin.connect()
-    await admin.query(`create database "${database}"`)
-    ownerUrl.pathname = `/${database}`
-    databaseUrl = ownerUrl.toString()
-    await runMigrations({
-      connectionString: databaseUrl,
-      appRolePassword: "role-password-1",
-      roleName,
-    })
+    isolated = await createIsolatedDatabase("reencrypt")
+    databaseUrl = isolated.url
     db = new pg.Client({ connectionString: databaseUrl })
     await db.connect()
     // Better Auth starts on the new secret, as the services do after the roll.
@@ -120,9 +109,7 @@ describe("reencryptConnectionSecrets two-factor rows", () => {
     resetBetterAuthForTests()
     await closeDb()
     await db?.end()
-    await admin?.query(`drop database if exists "${database}" with (force)`)
-    await admin?.query(`drop role if exists "${roleName}"`)
-    await admin?.end()
+    await isolated?.drop()
   })
 
   it("stops before any change when NEW_AUTH_SECRET is set and OLD_AUTH_SECRET is not", async () => {
@@ -240,5 +227,43 @@ describe("reencryptConnectionSecrets two-factor rows", () => {
       body: { code: "aaaaa-bbbbb", disableSession: true },
     })
     expect(verified.user.id).toBe(userId)
+  })
+
+  it("rolls the Confluence secrets of a connection to the new key", async () => {
+    const oldKey = { CONNECTION_SECRETS_ENCRYPTION_KEY: "a".repeat(64) } as Env
+    const newKey = { CONNECTION_SECRETS_ENCRYPTION_KEY: "b".repeat(64) } as Env
+    await db.query(
+      "insert into organizations (id, name, slug, created_at) values ('org_forge', 'Forge', 'forge', now())",
+    )
+    await db.query(
+      "insert into connections (id, org_id, type, config) values ('con_forge', 'org_forge', 'forge', $1)",
+      [
+        encryptForgeSecrets(
+          {
+            appSystemToken: "system-token",
+            forgeScopedApiToken: "api-token",
+            atlassianOAuthClientSecret: "client-secret",
+          },
+          oldKey,
+          "input",
+        ),
+      ],
+    )
+    const result = run(
+      {
+        OLD_CONNECTION_SECRETS_ENCRYPTION_KEY: "a".repeat(64),
+        NEW_CONNECTION_SECRETS_ENCRYPTION_KEY: "b".repeat(64),
+      },
+      "--apply",
+    )
+    expect(result.status, result.stderr).toBe(0)
+    const { rows } = await db.query<{ config: Record<string, string> }>(
+      "select config from connections where id = 'con_forge'",
+    )
+    const config = rows[0]?.config ?? {}
+    const read = (key: string) => decryptForgeSecret(config[key] ?? "", newKey)
+    expect(read("appSystemToken")).toBe("system-token")
+    expect(read("forgeScopedApiToken")).toBe("api-token")
+    expect(read("atlassianOAuthClientSecret")).toBe("client-secret")
   })
 })

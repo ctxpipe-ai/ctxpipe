@@ -200,10 +200,7 @@ async function migrateLegacyNotionTokensOnRead(
         )
         .limit(1)
       if (!current) return
-      const config = migrateLegacyNotionTokensForDb(
-        parseNotionConnectionConfig(current.config as Record<string, unknown>),
-        env,
-      )
+      const config = migrateLegacyNotionTokensForDb(current.config, env)
       if (!config) return
       await tx
         .update(connections)

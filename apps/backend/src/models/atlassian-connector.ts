@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm"
 
+import { parseEnv } from "../config/env.js"
 import {
   type Db,
   getOrgDb,
@@ -11,6 +12,7 @@ import { accounts, members } from "../db/schema/auth.js"
 import { confluenceSpaces } from "../db/schema/confluenceSpaces.js"
 import { CONNECTION_TYPE_FORGE, connections } from "../db/schema/connections.js"
 import {
+  encryptForgeSecrets,
   type ForgeConnectionConfig,
   parseForgeConnectionConfig,
   serialiseForgeConnectionConfigForDb,
@@ -25,7 +27,6 @@ import {
 import {
   type ForgeInstallationShape,
   forgeConnectionToShape,
-  forgeShapeToConfig,
 } from "./connection-rows.js"
 
 /** @deprecated Use `ForgeInstallationShape` — kept as alias for existing imports. */
@@ -158,7 +159,10 @@ export async function getForgeInstallationByConnectionId(
   return withOrgDbContext(orgId, load)
 }
 
-/** Merge a partial typed `connections.config` slice for a forge row (e.g. provision progress). */
+/**
+ * Merge a partial typed `connections.config` slice for a forge row (e.g.
+ * provision progress). A secret in `patch` is plain text: this encrypts it.
+ */
 export async function patchForgeConnectionTypedConfig(
   orgId: string,
   connectionId: string,
@@ -180,7 +184,11 @@ export async function patchForgeConnectionTypedConfig(
     const cur = parseForgeConnectionConfig(
       row.config as Record<string, unknown>,
     )
-    const merged = { ...cur, ...patch }
+    const env = parseEnv(process.env)
+    const merged = {
+      ...encryptForgeSecrets(cur, env, "stored"),
+      ...encryptForgeSecrets(patch, env, "input"),
+    }
     const next = serialiseForgeConnectionConfigForDb({
       ...merged,
       atlassianOAuthClientId: merged.atlassianOAuthClientId,
@@ -389,27 +397,9 @@ export async function upsertPendingForgeInstallation(input: {
       return marked ?? existing
     }
 
-    const pendingConfig = forgeShapeToConfig({
-      cloudId: null,
-      installationContext: null,
-      installationId: null,
-      appId: null,
-      appSystemToken: null,
-      atlassianApiBaseUrl: null,
+    const pendingConfig = serialiseForgeConnectionConfigForDb({
       installedByUserId: input.installedByUserId,
       status: "pending",
-      lastEventPayload: null,
-      confluenceSiteHost: null,
-      confluenceForgeInstallUrl: null,
-      forgeScopedApiToken: null,
-      forgeOperatorEmail: null,
-      provisionStatus: "idle",
-      provisionErrorCode: null,
-      provisionStderr: null,
-      provisionWorkflowRunId: null,
-      lastProvisionAt: null,
-      atlassianOAuthClientId: null,
-      sourceSync: null,
     })
 
     const id = generateObjectId("con")
@@ -481,6 +471,7 @@ export async function upsertForgeInstallationFromEvent(input: {
   installationContext?: string | null
   installationId?: string | null
   appId?: string | null
+  /** Plain text: this function encrypts it. */
   appSystemToken?: string | null
   atlassianApiBaseUrl?: string
   installedByUserId?: string | null
@@ -526,47 +517,38 @@ export async function upsertForgeInstallationFromEvent(input: {
       existing = byCloud
     }
 
-    const prior = existing ? forgeConnectionToShape(existing) : undefined
-    const installedByUserId =
-      input.installedByUserId !== undefined
-        ? input.installedByUserId
-        : (prior?.installedByUserId ?? null)
-
-    const mergedConfig = forgeShapeToConfig(
-      {
-        cloudId: input.cloudId,
-        installationContext:
-          input.installationContext ?? prior?.installationContext ?? null,
-        installationId: input.installationId ?? prior?.installationId ?? null,
-        appId: input.appId ?? prior?.appId ?? null,
-        appSystemToken: input.appSystemToken ?? prior?.appSystemToken ?? null,
-        atlassianApiBaseUrl:
-          input.atlassianApiBaseUrl ?? prior?.atlassianApiBaseUrl ?? null,
-        installedByUserId,
-        status: input.status,
-        lastEventPayload:
-          input.lastEventPayload ?? prior?.lastEventPayload ?? null,
-        confluenceSiteHost: prior?.confluenceSiteHost ?? null,
-        confluenceForgeInstallUrl: prior?.confluenceForgeInstallUrl ?? null,
-        forgeScopedApiToken: prior?.forgeScopedApiToken ?? null,
-        forgeOperatorEmail: prior?.forgeOperatorEmail ?? null,
-        provisionStatus: prior?.provisionStatus ?? "idle",
-        provisionErrorCode: prior?.provisionErrorCode ?? null,
-        provisionStderr: prior?.provisionStderr ?? null,
-        provisionWorkflowRunId: prior?.provisionWorkflowRunId ?? null,
-        lastProvisionAt: prior?.lastProvisionAt ?? null,
-        atlassianOAuthClientId: prior?.atlassianOAuthClientId ?? null,
-        sourceSync: prior?.sourceSync ?? null,
-      },
-      existing
-        ? {
-            preserveOauthClientSecretFromConfig: existing.config as Record<
-              string,
-              unknown
-            >,
-          }
-        : undefined,
+    const env = parseEnv(process.env)
+    const prior = existing
+      ? encryptForgeSecrets(
+          parseForgeConnectionConfig(existing.config),
+          env,
+          "stored",
+        )
+      : undefined
+    const { appSystemToken } = encryptForgeSecrets(
+      { appSystemToken: input.appSystemToken },
+      env,
+      "input",
     )
+    const mergedConfig = serialiseForgeConnectionConfigForDb({
+      ...prior,
+      cloudId: input.cloudId,
+      status: input.status,
+      installationContext:
+        input.installationContext ?? prior?.installationContext,
+      installationId: input.installationId ?? prior?.installationId,
+      appId: input.appId ?? prior?.appId,
+      appSystemToken: appSystemToken ?? prior?.appSystemToken,
+      atlassianApiBaseUrl:
+        input.atlassianApiBaseUrl ?? prior?.atlassianApiBaseUrl,
+      installedByUserId:
+        input.installedByUserId !== undefined
+          ? input.installedByUserId
+          : prior?.installedByUserId,
+      lastEventPayload: input.lastEventPayload ?? prior?.lastEventPayload,
+      // The event answers the opened install.
+      installOpenedAt: undefined,
+    })
 
     if (existing) {
       const [row] = await db
