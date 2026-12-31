@@ -228,11 +228,19 @@ export function createBetterAuth() {
         await finishNewApiKey(ctx)
       }),
     },
-    // This resend of the Better Auth dashboard extends an invitation before the
-    // daily limit can refuse it. An operator cancels and invites again there.
-    disabledPaths: limitInvitationEmails
-      ? ["/dash/organization/resend-invitation"]
-      : [],
+    disabledPaths: [
+      // These give a decrypted provider token for a session token. A copy of
+      // the database holds sessions, so HTTP must not reach them. The backend
+      // calls `auth.api.getAccessToken`.
+      "/get-access-token",
+      "/refresh-token",
+      // This resend of the Better Auth dashboard extends an invitation before
+      // the daily limit can refuse it. An operator cancels and invites again
+      // there.
+      ...(limitInvitationEmails
+        ? ["/dash/organization/resend-invitation"]
+        : []),
+    ],
     trustedOrigins: trustedOrigins.length > 0 ? trustedOrigins : undefined,
     database: drizzleAdapter(db, {
       provider: "pg",

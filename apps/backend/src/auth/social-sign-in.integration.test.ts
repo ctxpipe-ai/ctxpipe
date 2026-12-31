@@ -30,38 +30,18 @@ let identity: {
   microsoftEmailVerified?: boolean
 } = { id: 0, email: "" }
 
-function googleIdToken() {
+/** An ID token of a provider. The code flow does not verify its signature. */
+function idToken(claims: object) {
   const part = (value: object) =>
     Buffer.from(JSON.stringify(value)).toString("base64url")
   const now = Math.floor(Date.now() / 1000)
   return `${part({ alg: "RS256", typ: "JWT" })}.${part({
-    iss: "https://accounts.google.com",
-    aud: "google-client",
     sub: String(identity.id),
     email: identity.email,
-    email_verified: identity.verified,
     name: "Social Test",
     iat: now,
     exp: now + 3600,
-  })}.c2ln`
-}
-
-function microsoftIdToken() {
-  const part = (value: object) =>
-    Buffer.from(JSON.stringify(value)).toString("base64url")
-  const now = Math.floor(Date.now() / 1000)
-  return `${part({ alg: "RS256", typ: "JWT" })}.${part({
-    iss: "https://login.microsoftonline.com/test-tenant/v2.0",
-    aud: "microsoft-client",
-    tid: "test-tenant",
-    sub: String(identity.id),
-    oid: String(identity.id),
-    email: identity.email,
-    email_verified: identity.microsoftEmailVerified,
-    verified_primary_email: identity.verified ? [identity.email] : [],
-    name: "Social Test",
-    iat: now,
-    exp: now + 3600,
+    ...claims,
   })}.c2ln`
 }
 
@@ -110,7 +90,11 @@ useMswServer(
       access_token: "ya29.test",
       token_type: "Bearer",
       expires_in: 3600,
-      id_token: googleIdToken(),
+      id_token: idToken({
+        iss: "https://accounts.google.com",
+        aud: "google-client",
+        email_verified: identity.verified,
+      }),
     }),
   ),
   http.post("https://login.microsoftonline.com/common/oauth2/v2.0/token", () =>
@@ -118,7 +102,14 @@ useMswServer(
       access_token: "ms.test",
       token_type: "Bearer",
       expires_in: 3600,
-      id_token: microsoftIdToken(),
+      id_token: idToken({
+        iss: "https://login.microsoftonline.com/test-tenant/v2.0",
+        aud: "microsoft-client",
+        tid: "test-tenant",
+        oid: String(identity.id),
+        email_verified: identity.microsoftEmailVerified,
+        verified_primary_email: identity.verified ? [identity.email] : [],
+      }),
     }),
   ),
   http.get(

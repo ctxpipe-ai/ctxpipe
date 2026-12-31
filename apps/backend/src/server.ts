@@ -35,8 +35,6 @@ const app = createApp()
 // Before the server serves a request: `createApp` opened the database. The
 // top-level await holds the export, so Bun does not listen on a refusal.
 await refuseVercelSandboxRows()
-// Better Auth reads both forms, so the server does not wait for this.
-void encryptStoredProviderTokens()
 // Nitro: the pool of agent tasks and its sweep (ADR-082). A failed start
 // logs an error and tries again each minute.
 void startNitroBroker()
@@ -57,6 +55,9 @@ scrubForModel("").catch((error: unknown) => {
 // The model cost of each organization, once a minute. The timer does not keep
 // the process alive.
 setInterval(() => void writeModelCosts(), 60_000).unref()
+// Not at the start: a task of the release before CTX-2476 cannot read an
+// encrypted token, and it still stores plain text until it stops.
+setInterval(() => void encryptStoredProviderTokens(), 15 * 60_000).unref()
 let shuttingDown = false
 
 async function shutdownResources() {

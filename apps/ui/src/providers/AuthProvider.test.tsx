@@ -175,6 +175,30 @@ describe("AuthProvider", () => {
     },
   )
 
+  it("asks for a new sign-in when a provider token cannot be read", async () => {
+    const { toast } = await import("sonner")
+    const info = vi.spyOn(toast, "info")
+    const { AuthProvider } = await import("./AuthProvider")
+    renderToStaticMarkup(
+      <AuthProvider>
+        <div>content</div>
+      </AuthProvider>,
+    )
+    const props = authUiProviderTanstackMock.mock.lastCall?.[0] as {
+      toast: (options: { variant: "error"; message: string }) => void
+    }
+
+    props.toast({
+      variant: "error",
+      message: "Failed to get a valid access token",
+    })
+
+    expect(info).toHaveBeenCalledWith(
+      expect.stringContaining("Sign in with that provider again"),
+      { id: "provider-token" },
+    )
+  })
+
   it("gives better-auth-ui the account list with Better Auth row ids", async () => {
     const { AuthProvider } = await import("./AuthProvider")
     const { useListAccountsWithRowIds } =

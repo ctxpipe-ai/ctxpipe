@@ -9,9 +9,10 @@ import { getAuth } from "./config.js"
 
 /**
  * Encrypts the access and refresh tokens of the sign-in providers that an
- * older release stored as plain text (CTX-2476). It runs at each server start
- * and not in migrate: the hosted migrate job has no AUTH_SECRET. A later start
- * also finds a token that an old task stored during a rolling deploy.
+ * older release stored as plain text (CTX-2476). The server runs it on a timer
+ * and not in migrate: the hosted migrate job has no AUTH_SECRET. A later run
+ * finds what an old task stored during a rolling deploy, and what a failed run
+ * left. When no plain text is left, a run changes nothing.
  */
 export async function encryptStoredProviderTokens(): Promise<void> {
   try {
@@ -20,17 +21,18 @@ export async function encryptStoredProviderTokens(): Promise<void> {
     let encrypted = 0
     for (const table of [accounts, pendingAccounts]) {
       for (const column of ["accessToken", "refreshToken"] as const) {
-        // The two forms that Better Auth reads as encrypted: hex, and its
-        // envelope with a key version.
+        // The forms that Better Auth stores: hex, and its envelope with a key
+        // version. The nonce and the tag alone are 80 hex characters, so a
+        // shorter hex string is an old GitHub token.
         const rows = await db
           .select({ id: table.id, token: table[column] })
           .from(table)
           .where(
-            sql`${table[column]} <> '' and ${table[column]} !~* '^(\\$ba\\$.*|([0-9a-f]{2})+)$'`,
+            sql`${table[column]} <> '' and ${table[column]} !~ '^(\\$ba\\$.*|([0-9a-f]{2}){41,})$'`,
           )
         for (const { id, token } of rows) {
           if (!token) continue
-          const updated = await db
+          const { rowCount } = await db
             .update(table)
             .set({
               [column]: await setTokenUtil(token, context as never),
@@ -39,8 +41,7 @@ export async function encryptStoredProviderTokens(): Promise<void> {
             })
             // A sign-in can store a new token at the same time.
             .where(and(eq(table.id, id), eq(table[column], token)))
-            .returning({ id: table.id })
-          encrypted += updated.length
+          encrypted += rowCount ?? 0
         }
       }
     }
@@ -55,7 +56,7 @@ export async function encryptStoredProviderTokens(): Promise<void> {
     log.error({
       step: "auth.encrypt-stored-tokens",
       message:
-        "Could not encrypt all stored tokens of sign-in providers. The next start tries again.",
+        "Could not encrypt all stored tokens of sign-in providers. The next run tries again.",
     })
   }
 }

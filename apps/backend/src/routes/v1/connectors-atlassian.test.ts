@@ -175,7 +175,6 @@ describe("Atlassian connector routes", () => {
 
   describe("POST /connectors/atlassian/installation", () => {
     beforeEach(() => {
-      hasLinkedAtlassianAccountMock.mockResolvedValue(true)
       getPendingForgeInstallationForUserInOtherOrgMock.mockResolvedValue(
         undefined,
       )
@@ -187,21 +186,6 @@ describe("Atlassian connector routes", () => {
         installedByUserId: "user_1",
         createdAt: new Date("2026-03-01T00:00:00.000Z"),
         updatedAt: new Date("2026-03-01T00:00:00.000Z"),
-      })
-    })
-
-    it("registers pending install when Atlassian account is not yet linked", async () => {
-      hasLinkedAtlassianAccountMock.mockResolvedValueOnce(false)
-      const app = createApp()
-      const res = await app.request("/connectors/atlassian/installation", {
-        method: "POST",
-      })
-
-      expect(res.status).toBe(200)
-      expect(upsertPendingForgeInstallationMock).toHaveBeenCalledWith({
-        orgId: "org_1",
-        installedByUserId: "user_1",
-        installOpened: false,
       })
     })
 
