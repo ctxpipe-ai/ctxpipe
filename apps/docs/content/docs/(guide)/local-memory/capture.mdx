@@ -99,10 +99,11 @@ Review the memory candidates of this repository.
 3. If you accept a rule, create a Git worktree with a new branch from the
    default branch of the remote. This review is its own work, so it gets its
    own branch. Do not change the tracked files of this checkout.
-4. Open one pull request with the accepted rules. Do not merge it.
-5. After the pull request is open, promote each accepted line and dismiss
-   each rejected line with `npx -y ctxpipe memory capture`. If you accepted
-   no rule, only dismiss the rejected lines.
+4. If you accepted a rule, open one pull request with all accepted rules. Do
+   not merge it.
+5. After the pull request is open, run
+   `npx -y ctxpipe memory capture promote <id>` for each accepted line.
+   Run `npx -y ctxpipe memory capture dismiss <id>` for each rejected line.
 6. Remove the worktree that you created. Report each line that you promoted,
    dismissed or left open, with its ID, its quote and the reason.
 ```
@@ -121,9 +122,10 @@ agent left open. If the result is different, see
 </Steps>
 
 The scheduled agent cannot check a rule that you typed in a different agent. It
-dismisses that rule unless a decision record supports it. To keep such a rule,
-tell the agent to save it as a project lesson when you state it. The task report
-has the quote of each dismissed rule, so you can also add the rule later.
+dismisses that rule unless a decision record supports it. If you use more than
+one agent, review the digest before the scheduled run and tell your agent which
+rules are correct. You can also tell the agent to save a rule as a project
+lesson when you state it. The task report has the quote of each dismissed rule.
 
 ## Personal preferences
 
