@@ -25,6 +25,7 @@
   "type": "module",
   "exports": {
     "./checks": "./src/checks/target.ts",
+    "./cli": "./src/cli.ts",
     "./aws/deploy-failure": "./src/aws/deploy-failure.ts"
   },
   "publishConfig": {
