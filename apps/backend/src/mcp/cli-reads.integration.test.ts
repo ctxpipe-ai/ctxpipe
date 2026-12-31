@@ -32,9 +32,10 @@ import { insertLinkedRepositoryRows } from "../test/workspace-links-fixture.js"
 
 /*
  * The read commands of the CLI (packages/cli) against the real backend app:
- * API key auth, Postgres, a Git remote and ClickHouse. A change of a tool
- * result that the CLI does not print fails here. msw gives the requests for
- * the origin to the app, and answers for codesearch and the model provider.
+ * API key auth, Postgres, a Git remote and ClickHouse. The test fails when a
+ * tool changes so that the CLI no longer prints an expected value. msw gives
+ * the requests for the origin to the app, and answers for codesearch and the
+ * model provider.
  */
 
 const origin = "https://ctx.example.test"

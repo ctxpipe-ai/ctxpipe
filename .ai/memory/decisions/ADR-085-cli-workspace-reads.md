@@ -22,7 +22,7 @@ deployment made it.
 
 The CLI and an agent can open the same refs. A change to the structured tool
 result can affect scripts. A backend integration test runs each read command
-against the real app, so a changed field that the CLI does not print fails
-there. Compare the two entry points on tool spans with the
+against the real app. It fails when a tool changes so that the CLI no longer
+prints an expected value. Compare the two entry points on tool spans with the
 client name of each call. A client can choose its name, so the name cannot
 identify a principal.
