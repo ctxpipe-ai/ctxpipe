@@ -21,7 +21,7 @@ infrastructure, see [Self-hosting](/docs/self-hosting).
 | Can a sandbox send our code to the internet? | A sandbox has no internet route. Chat and extraction use a proxy that allows only listed destinations. One limit stays: a DNS lookup can carry data out in its name. |
 | Do you train models on our content? | No. The product calls models only on zero data retention endpoints. The AI assistants of our engineers are separate. See [What model providers receive](#what-model-providers-receive). |
 | How do you back up our data? | We back up the database every four hours. A separate AWS account holds a daily copy for 35 days. |
-| Do you have SOC 2 or ISO 27001? | No. We plan to pursue both. See [Compliance and data requests](#compliance-and-data-requests). |
+| Do you have SOC 2 or ISO 27001? | No. We plan to pursue both, but we have not booked an audit. See [Compliance and data requests](#compliance-and-data-requests). |
 
 ## How the service connects
 
@@ -222,7 +222,11 @@ is not a recovery time commitment for the service.
 ## Compliance and data requests
 
 As of December 2026, ctxpipe has no SOC 2 report and no ISO/IEC 27001
-certification. We plan to pursue both.
+certification. We plan to pursue both, but we have not booked an audit.
+
+In December 2026, we approved the security policies that we work to. Each night,
+we save dated records that show whether some of our controls work. No auditor has
+reviewed the policies or the records.
 
 If you remove a source or unlink a repository, ctxpipe stops the sync and
 deletes the mirrored files. These files stay in the Workspace repository until
