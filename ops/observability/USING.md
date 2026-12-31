@@ -34,7 +34,7 @@ A false alert is a defect. When an alert fires on a normal event (a scale-up, a 
 ### Compare CLI reads with other MCP reads
 
 Use the following query in HyperDX. It counts successful retrieval calls by
-completion hour. It uses the same five current tools as the hourly usage view.
+completion hour. It uses the five tools of the hourly usage view and `file_history`.
 The channel comes from the client name on each tool call. It is a usage hint.
 Never use it for access decisions. Older spans that have no client name count as other MCP reads. The CLI sends no analytics request of its own.
 
@@ -52,7 +52,8 @@ WHERE Timestamp >= now() - INTERVAL 24 HOUR
     AND ServiceName = 'backend'
     AND ResourceAttributes['ctxpipe.source'] != 'tunnel'
     AND SpanName IN ('mcp.tool search_knowledge', 'mcp.tool search_code',
-        'mcp.tool find_symbol', 'mcp.tool read_file', 'mcp.tool follow_links')
+        'mcp.tool find_symbol', 'mcp.tool read_file', 'mcp.tool follow_links',
+        'mcp.tool file_history')
     AND channel IN ('cli', 'mcp')
     AND StatusCode != 'Error'
     AND SpanAttributes['ctxpipe.mcp.error.code'] = ''

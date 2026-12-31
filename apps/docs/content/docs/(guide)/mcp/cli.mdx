@@ -27,7 +27,8 @@ Secret Service. The setup wizard and each agent have separate credentials. To re
   ctxpipe and ignore repository configuration.
 - **More than one organization or Workspace** — Add `--org example --workspace store`
   to each read. Replace the slugs with values from `workspaces`.
-- **CI or no keychain** — Set `CTXPIPE_API_KEY` in the process from a
+- **CI or no keychain** — Give `--base-url` on each command, also for hosted
+  ctxpipe (`https://app.ctxpipe.ai`). Set `CTXPIPE_API_KEY` in the process from a
   [secret store](/docs/mcp/api-keys). This key takes precedence over the
   local grant. A blank key stops the command. Use an organization key for shared automation.
 
@@ -54,6 +55,16 @@ Use `read` with up to eight refs to compare the sources. In scripts, put all
 options before `--` and quote each ref separately, as in
 `npx ctxpipe read --json -- "$first" "$second"`. Check the served
 branch and commit. A new commit can still be in the queue for indexing.
+
+## See why a file is the way it is
+
+Before you change a file, find the pull requests that changed it. The list also
+has the ones that were closed without a merge, so you see what was tried and
+dropped.
+
+```sh
+npx ctxpipe history src/retry.ts --repository example/billing
+```
 
 ## Check who calls a function
 

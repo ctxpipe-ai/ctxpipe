@@ -21,7 +21,7 @@ type Options = Record<
   string,
   string | number | boolean | string[] | undefined
 > & {
-  baseUrl: string
+  baseUrl?: string
   json?: boolean
 }
 
@@ -56,8 +56,14 @@ async function callTool(
     process.exitCode = 1
   }
   try {
-    const origin = readOrigin(options.baseUrl)
     const key = process.env.CTXPIPE_API_KEY?.trim()
+    // A key does not say which deployment made it, so no default origin gets it.
+    if (key && !options.baseUrl)
+      return fail(
+        "base_url_required",
+        `Give --base-url with CTXPIPE_API_KEY. For hosted ctxpipe, use --base-url ${DEFAULT_BASE_URL}.`,
+      )
+    const origin = readOrigin(options.baseUrl ?? DEFAULT_BASE_URL)
     credential = key ?? (await readToken(origin, keychain))
     if (!/^[!-~]+$/.test(credential))
       return fail("invalid_credential", "Check the API key or sign in again.")
@@ -158,7 +164,10 @@ export function addReadCommands(program: Command, keychain: Keychain) {
       .description(description)
       .option("--org <slug>", "Organization slug")
       .option("--workspace <slug>", "Workspace slug")
-      .option("--base-url <url>", "ctxpipe origin", DEFAULT_BASE_URL)
+      .option(
+        "--base-url <url>",
+        `ctxpipe origin. Required with CTXPIPE_API_KEY, else ${DEFAULT_BASE_URL}`,
+      )
       .option("--json", "Print the structured result as JSON")
   }
   function page(cmd: Command) {
@@ -247,6 +256,16 @@ export function addReadCommands(program: Command, keychain: Keychain) {
     )
     .action((seeds: string[], options: Options) =>
       run("follow_links", options, { seeds }),
+    )
+  page(
+    command(
+      "history <path>",
+      "Find the pull requests that changed a file or a folder, and why.",
+    ),
+  )
+    .option("--repository <handle>", "Linked repository of the path")
+    .action((path: string, options: Options) =>
+      run("file_history", options, { path }),
     )
   code(
     command(

@@ -210,6 +210,94 @@ it("shows the passages of a hit, its lines, linked evidence, warnings and cursor
     expect(stdout).toContain(part)
 })
 
+it("shows the pull requests behind a file, with the reason, the files and the links", async () => {
+  const requests = reply({
+    structuredContent: {
+      workspace: "store",
+      served: { branch: "main", sha: "abc" },
+      repository: "demo/lib",
+      path: "src/limits.ts",
+      incomplete: "Older pull requests can be missing.",
+      pullRequests: [
+        {
+          ref: "github/pulls/demo/lib/12--12.md",
+          title: "Remove the limit",
+          state: "closed without a merge",
+          date: "2026-06-01T00:00:00.000Z",
+          files: [
+            {
+              path: "src/limits.ts",
+              status: "renamed",
+              previousPath: "src/old.ts",
+            },
+          ],
+          moreFiles: 2,
+          passage: "One tenant can then stop the service.",
+          linked: [{ relation: "closes", ref: "issue.md", state: "closed" }],
+        },
+      ],
+      cursor: "more",
+    },
+  })
+  const { stdout } = await run(
+    "history",
+    "src/limits.ts",
+    "--repository",
+    "demo/lib",
+    "--limit",
+    "5",
+  )
+  for (const part of [
+    "main@abc",
+    "Older pull requests can be missing.",
+    "github/pulls/demo/lib/12--12.md  Remove the limit  closed without a merge  2026-06-01",
+    "One tenant can then stop the service.",
+    "renamed  src/limits.ts  from src/old.ts",
+    "2 more files",
+    "closes  issue.md  closed",
+    "--cursor more",
+  ])
+    expect(stdout).toContain(part)
+  expect(await requests[0]?.json()).toMatchObject({
+    params: {
+      name: "file_history",
+      arguments: { path: "src/limits.ts", repository: "demo/lib", limit: 5 },
+    },
+  })
+})
+
+it("says when no pull request changed a file", async () => {
+  reply({
+    structuredContent: {
+      pullRequests: [],
+      noHistory: 'No pull request in ctxpipe changed "a.ts".',
+    },
+  })
+  expect((await run("history", "a.ts")).stdout).toBe(
+    'No pull request in ctxpipe changed "a.ts".',
+  )
+})
+
+it("sends an API key only to an origin that the command names", async () => {
+  const requests: Request[] = []
+  server.use(
+    http.post("https://app.ctxpipe.ai/mcp", ({ request }) => {
+      requests.push(request)
+      return HttpResponse.json({})
+    }),
+  )
+  const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  await runCli(["workspaces", "--json"])
+  expect(requests).toEqual([])
+  expect(JSON.parse(String(err.mock.calls[0]?.[0]))).toMatchObject({
+    error: {
+      code: "base_url_required",
+      message: expect.stringContaining("https://app.ctxpipe.ai"),
+    },
+  })
+  expect(process.exitCode).toBe(1)
+})
+
 it("keeps machine-readable failures off stdout and reports if a retry can help", async () => {
   const error = {
     code: "workspace_not_ready",

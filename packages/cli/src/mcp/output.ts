@@ -123,6 +123,26 @@ const render = {
       ),
     ])
   },
+  file_history({ noHistory, incomplete, pullRequests }: JsonObject) {
+    return [
+      text(noHistory),
+      text(incomplete),
+      ...rows(pullRequests).flatMap((pull) => [
+        line(pull.ref, pull.title, pull.state, pull.date),
+        text(pull.passage),
+        ...rows(pull.files).map((file) =>
+          line(
+            " ",
+            file.status,
+            file.path,
+            file.previousPath ? `from ${text(file.previousPath)}` : "",
+          ),
+        ),
+        pull.moreFiles ? `  ${text(pull.moreFiles)} more files` : "",
+        ...linked(pull.linked),
+      ]),
+    ]
+  },
   search_code({ files }: JsonObject) {
     return rows(files).flatMap((item) => [
       line(item.ref, revision(item.served)),

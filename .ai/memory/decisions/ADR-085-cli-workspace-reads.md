@@ -1,6 +1,6 @@
 # ADR-085: Read Workspace evidence with the CLI
 
-**Status:** Proposed | **Date:** 2026-12-21 | **Tags:** cli, mcp
+**Status:** Accepted | **Date:** 2026-12-21 | **Tags:** cli, mcp
 
 ## Context
 
@@ -11,14 +11,18 @@ and return structured evidence.
 
 ## Decision
 
-Use the existing `ctxpipe` package as a client of seven read tools at
-`/mcp`. The CLI has no command for `file_history`. Keep retrieval, scope checks and ranking on the server. Keep writes in
+Use the existing `ctxpipe` package as a client of the eight read tools at
+`/mcp`. Keep retrieval, scope checks and ranking on the server. Keep writes in
 Git. Give scripts the structured result with `--json`. Keep the CLI read grant
-separate from setup credentials. Use an API key for automation.
+separate from setup credentials. Use an API key for automation. A
+command with a key must name its origin, because a key does not say which
+deployment made it.
 
 ## Consequences
 
 The CLI and an agent can open the same refs. A change to the structured tool
-result can affect scripts. Compare the two entry points on tool spans with the
+result can affect scripts. A backend integration test runs each read command
+against the real app, so a changed field that the CLI does not print fails
+there. Compare the two entry points on tool spans with the
 client name of each call. A client can choose its name, so the name cannot
 identify a principal.
