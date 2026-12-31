@@ -9,17 +9,21 @@ you evidence to inspect.
 
 ## Connect once
 
-Use Node.js 22.12 or later. Run the first command on the computer with your
-browser. Open the URL that it prints and select the organizations to allow.
+Use Node.js 22.12 or later. Install the CLI on the computer with your browser.
+Open the URL that `auth login` prints and select the organizations to allow.
 
 ```sh
-npx ctxpipe auth login --mcp
-npx ctxpipe workspaces
+npm install --global --ignore-scripts ctxpipe
+ctxpipe auth login --mcp
+ctxpipe workspaces
 ```
+
+Use the installed `ctxpipe` for reads, not `npx ctxpipe`. In a checkout, `npx`
+can start a program of that repository, which then gets your access.
 
 The CLI keeps the read grant in your OS keychain. On Linux, it requires
 Secret Service. The setup wizard and each agent have separate credentials. To remove the local grant, run
-`npx ctxpipe auth logout --mcp`. To revoke access on the server, use
+`ctxpipe auth logout --mcp`. To revoke access on the server, use
 [Connected apps](/docs/mcp/connected-apps).
 
 - **Self-hosted** — Add `--base-url https://app.example.com` to each command,
@@ -32,20 +36,13 @@ Secret Service. The setup wizard and each agent have separate credentials. To re
   [secret store](/docs/mcp/api-keys). This key takes precedence over the
   local grant. A blank key stops the command. Use an organization key for shared automation.
 
-<Callout type="warn">
-  Do not run `npx ctxpipe` in a repository checkout while `CTXPIPE_API_KEY` is
-  set. The checkout can supply its own `ctxpipe` program or npm registry, and
-  that program then gets your key. Run a pinned version from an empty
-  directory, as in [Verify a deployment from CI](#verify-a-deployment-from-ci).
-</Callout>
-
 ## Trace a decision
 
 A change adds another retry after a payment timeout. Find the reason for the
 old limit before you approve the change.
 
 ```sh
-npx ctxpipe search "Why do we retry payments only twice?" --limit 3
+ctxpipe search "Why do we retry payments only twice?" --limit 3
 ```
 
 A hit gives the passages that match. `[…]` marks text that is left out.
@@ -53,10 +50,10 @@ Open the full decision and follow its links to the incident or pull request.
 This example uses `jq` to take the ref of the first hit.
 
 ```sh
-ref=$(npx ctxpipe search "Why do we retry payments only twice?" --limit 1 --json |
+ref=$(ctxpipe search "Why do we retry payments only twice?" --limit 1 --json |
   jq -r '.hits[0].ref')
-npx ctxpipe read -- "$ref"
-npx ctxpipe follow --intent why -- "$ref"
+ctxpipe read -- "$ref"
+ctxpipe follow --intent why -- "$ref"
 ```
 
 A contributor can choose a file name that your shell runs as a command. Pass a
@@ -64,7 +61,7 @@ ref from a result as a quoted variable. Do not paste it into a command.
 
 Use `read` with up to eight refs to compare the sources. In scripts, put all
 options before `--` and quote each ref separately, as in
-`npx ctxpipe read --json -- "$first" "$second"`. Check the served
+`ctxpipe read --json -- "$first" "$second"`. Check the served
 branch and commit. A new commit can still be in the queue for indexing.
 
 ## See why a file is the way it is
@@ -74,7 +71,7 @@ has the ones that were closed without a merge, so you see what was tried and
 dropped.
 
 ```sh
-npx ctxpipe history src/retry.ts --repository example/billing
+ctxpipe history src/retry.ts --repository example/billing
 ```
 
 ## Check who calls a function
@@ -83,22 +80,26 @@ Read the current checkout from disk. Search the other linked repositories for
 `retryPayment` and its callers. Replace `example/store` with your local repository.
 
 ```sh
-npx ctxpipe code 'retryPayment' --exclude-repositories example/store
-npx ctxpipe symbol retryPayment --relation callers --exclude-repositories example/store
-npx ctxpipe ls src --repository example/billing --glob '**/*.ts'
-npx ctxpipe read --start-line 20 --end-line 45 -- example/billing:src/retry.ts
+ctxpipe code 'retryPayment' --exclude-repositories example/store
+ctxpipe symbol retryPayment --relation callers --exclude-repositories example/store
+ctxpipe ls src --repository example/billing --glob '**/*.ts'
+ctxpipe read --start-line 20 --end-line 45 -- example/billing:src/retry.ts
 ```
 
 ## Verify a deployment from CI
 
 Use a known document to check that search can find it. This example needs
-`jq`. Supply the API key as a secret. The job pins the CLI version and runs it
-from an empty directory, so no file of a repository can replace the CLI.
+`jq`. Install a pinned version in a step that does not have the API key:
+
+```sh
+npm install --global --ignore-scripts ctxpipe@1.1.0
+```
+
+Supply the API key as a secret only to the step that reads:
 
 ```bash
 set -euo pipefail
-cd "$(mktemp -d)"
-npx --yes ctxpipe@1.1.0 search "payment retry policy" --org example --workspace store \
+ctxpipe search "payment retry policy" --org example --workspace store \
   --base-url https://app.example.com --json |
   jq -e '(.partial != true) and (.noRelevantMatch == null) and
          any(.hits[]; .ref == "knowledge/decisions/retries.md")' >/dev/null
@@ -117,7 +118,7 @@ result alone is a successful read. If the server reports `workspace_not_ready`,
   succeed with an `error` in an individual entry of `files`.
 - Repeat the same query with `--cursor` and the returned cursor for the next
   page. For one file, pass `nextStartLine` to `--start-line`.
-- Run `npx ctxpipe search --help` for filters. Replace `search` with any read
+- Run `ctxpipe search --help` for filters. Replace `search` with any read
   command for its options.
 
 For an agent with shell access, copy the

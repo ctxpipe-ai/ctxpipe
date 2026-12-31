@@ -115,12 +115,13 @@ also showed no clear difference. All eight questions used GitHub alone.
 After you create a Workspace, authorize the [CLI](https://docs.ctxpipe.ai/docs/mcp/cli) and search for a decision.
 
 ```sh
-npx ctxpipe auth login --mcp
-npx ctxpipe workspaces
-npx ctxpipe search "Why did we change the retry policy?"
+npm install --global --ignore-scripts ctxpipe
+ctxpipe auth login --mcp
+ctxpipe workspaces
+ctxpipe search "Why did we change the retry policy?"
 ```
 
-Use `npx ctxpipe read -- "$ref"` with a ref from the results. Keep the ref in a quoted variable. Put `--json` before `--` for scripts.
+Use `ctxpipe read -- "$ref"` with a ref from the results. Keep the ref in a quoted variable. Put `--json` before `--` for scripts.
 
 ### Connect your coding agent
 

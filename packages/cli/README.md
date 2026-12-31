@@ -1,24 +1,25 @@
 # ctxpipe CLI
 
-Search Workspaces, read sources and connect agents to ctxpipe. Install and run with **`npx ctxpipe`** (no global install required).
+Search Workspaces, read sources and connect agents to ctxpipe. Run the setup commands with **`npx ctxpipe`** (no global install required).
 
 To deploy ctxpipe to AWS, follow the runbook [Deploy ctxpipe to AWS with an agent](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-agent). It uses the `ctxpipe aws` commands (`init`, `doctor`, `deploy`, `verify`), and it tells where and how to run them safely.
 
 ## Read a Workspace
 
-Use Node.js 22.12 or later. Open the URL from the first command on this computer. Select the organizations that the CLI can read.
+Use Node.js 22.12 or later. Open the URL from `auth login` on this computer. Select the organizations that the CLI can read.
 
 ```sh
-npx ctxpipe auth login --mcp
-npx ctxpipe workspaces
-npx ctxpipe search "Why do we retry failed payments?"
-ref=$(npx ctxpipe search "Why do we retry failed payments?" --json | jq -r '.hits[0].ref')
-npx ctxpipe read -- "$ref"
+npm install --global --ignore-scripts ctxpipe
+ctxpipe auth login --mcp
+ctxpipe workspaces
+ctxpipe search "Why do we retry failed payments?"
+ref=$(ctxpipe search "Why do we retry failed payments?" --json | jq -r '.hits[0].ref')
+ctxpipe read -- "$ref"
 ```
 
 Pass a ref from a result as a quoted variable, because your shell can run a command in a file name. Use `--org` and `--workspace` when more than one is available. For a self-hosted deployment, add `--base-url https://app.example.com` to each command.
 
-The CLI keeps this grant in the OS keychain. On Linux, it requires Secret Service. Use `auth logout --mcp` to remove the local grant. A read uses `CTXPIPE_API_KEY` first when you set it, and then needs `--base-url`. With a key, run a pinned version from an empty directory: a repository checkout can replace the program that `npx` starts. Setup and agent clients have separate credentials.
+The CLI keeps this grant in the OS keychain. On Linux, it requires Secret Service. Use `auth logout --mcp` to remove the local grant. A read uses `CTXPIPE_API_KEY` first when you set it, and then needs `--base-url`. Use the installed `ctxpipe` for reads: in a checkout, `npx` can start a program of that repository. Setup and agent clients have separate credentials.
 
 See the [CLI guide](https://docs.ctxpipe.ai/docs/mcp/cli) for code search, links, CI and the [optional agent skill](skills/ctxpipe-read/SKILL.md).
 
