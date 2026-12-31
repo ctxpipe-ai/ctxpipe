@@ -94,30 +94,30 @@ const results = await runTargetChecks({
 const failed = results.filter((result) => result.status === "fail")
 ```
 
-### Local memory (Markdown-only)
+### Local memory
+
+Local memory keeps the rules of a repository as Markdown in `.ai/memory/`, so that each coding agent can read them. It needs no ctxpipe account or server.
 
 ```bash
 npx ctxpipe memory init
 npx ctxpipe memory init --agents cursor,claude --non-interactive
 ```
 
-`memory init` seeds `.ai/memory/` (indexes, lessons, decisions, sessions, PRDs, gitignored `events/`), writes the memory instructions to `.agents/rules/ai-memory.md` with a pointer in `AGENTS.md`, installs the capture skills, and wires host hooks for the selected agents (`cursor`, `claude`, …). Hooks call:
+`memory init` adds the memory files, the instructions, the skills and the hooks for the agents that you select. When you correct an agent, a hook saves a possible rule (a candidate) on your computer, outside Git. In Claude Code and Codex, a small model finds the rule through your own subscription. Other agents use text cues. A candidate changes nothing until an agent reviews it and writes the rule to a file that you can commit.
 
-```bash
-npx ctxpipe memory capture observe --host <agent> --event <type>
-```
+| Command | Result |
+| --- | --- |
+| `memory capture digest` | Shows the open candidates. |
+| `memory capture promote <id>` | Marks a candidate as accepted. The agent writes the rule itself. |
+| `memory capture dismiss <id>` | Marks a candidate as rejected. |
+| `memory status` | Shows the candidate count and the uncommitted memory files. |
+| `memory doctor` | Checks the hooks, the instructions and the settings. |
 
-Observe appends candidates under `.ai/memory/events/` (fail-open). In Claude Code and Codex, it writes each prompt that goes to the judge to a private inbox under `~/.cache/ctxpipe/capture/`. In Claude Code and Codex, a judge after the turn writes them, and a `Stop` hook keeps the end of the agent's reply for the judge. A personal candidate stays in the private inbox. Digest prints each open candidate as one ready line (`summary` prints the same); it does **not** write durable ADRs. No hook runs it: run it when you ask for a review, or from a scheduled review job. Agents promote via capture skills and update `index.md` files.
+Unattended setup turns off the built-in memory of Claude Code and Codex. To keep it on, add `--keep-host-memory`. The wizard asks first. With `--scope user` or `--scope both`, setup also changes files in your home directory.
 
-`memory init` also turns off Claude Code auto memory and Codex memories in the repository (`autoMemoryEnabled: false` in `.claude/settings.json`, `memories = false` under `[features]` in `.codex/config.toml`), so that `.ai/memory` is the one agent memory. At `--scope user` or `--scope both`, it sets the same values in `~/.claude/settings.json` and `~/.codex/config.toml`, and keeps a value that you set there. The repository setting reaches a checkout only when the checkout has the commit; the user setting reaches each new session at once. The wizard asks first; `--keep-host-memory` keeps them on. A `.codex/config.toml` with any other `features` form than a plain `[features]` table stays as it is, and init names the step. `memory doctor` reads the committed setting of each host, then the user setting when the repository sets nothing, and warns when it is on, not set, or not readable; an environment variable or another settings file on a machine can still change it.
+Guides: [how local memory works](https://docs.ctxpipe.ai/docs/mcp/local-memory), [capture and review](https://docs.ctxpipe.ai/docs/local-memory/capture), [agent setup and scope](https://docs.ctxpipe.ai/docs/local-memory/agents), [diagnostics and upgrades](https://docs.ctxpipe.ai/docs/local-memory/maintenance).
 
-By default, Claude Code skips `AGENTS.md` when the project has a `CLAUDE.md`, and only your user settings can change that ([Claude Code docs](https://code.claude.com/docs/en/memory#choose-which-instruction-files-load)). At user scope, `memory init` sets `"instructionFiles": "claude-md-and-agents-md"` under `pluginConfigs."cc-plugin-agents-md@builtin".options` in `~/.claude/settings.json`, so Claude Code loads `AGENTS.md` beside `CLAUDE.md`. A value that you set stays. The wizard asks first; `--keep-claude-instruction-files` skips the step. The pointer to the memory instructions is only in `AGENTS.md`. `memory doctor` reports in one line when a `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md` that does not import `@AGENTS.md` can make Claude Code skip it, and your user settings do not set the value.
-
-Interactive `memory init` can optionally store an org slug; local Markdown memory works without login. Non-interactive mode defaults `--scope` to `repo` and does not require `--org`.
-
-Full init with memory add-on (remote MCP + Markdown memory): `npx ctxpipe init --org acme --agents cursor --memory --non-interactive`.
-
-This package is in alpha while the interactive setup flow is being built.
+To set up the MCP connection and local memory together, run `npx ctxpipe init --org acme --agents cursor --memory --non-interactive`.
 
 ## Contributing / repo checkout
 

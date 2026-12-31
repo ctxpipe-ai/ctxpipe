@@ -11,6 +11,49 @@ The CLI installs instructions, skills and hooks for your agents. The knowledge
 itself lives in Markdown under `.ai/memory/`. Your agent can still use its
 [model provider](/docs/local-memory/capture#when-a-model-sees-a-prompt).
 
+## How it works
+
+Follow one correction from your message to the next agent:
+
+<Steps>
+<Step>
+
+**You correct your agent.** “No, use pnpm here. CI installs from pnpm-lock.yaml.”
+
+</Step>
+<Step>
+
+**A hook captures it.** A small model or a text cue finds the rule. The rule
+waits as a candidate on your computer, in `.ai/memory/events/`. Git ignores
+that folder.
+
+</Step>
+<Step>
+
+**An agent reviews it.** This occurs when you ask or on a schedule. The agent
+writes an accepted rule to `.ai/memory/lessons-learned.md`.
+
+</Step>
+<Step>
+
+**You merge it.** Review the diff in a pull request, as you would a code change.
+
+</Step>
+<Step>
+
+**The next agent uses it.** Each agent with the commit can read the rule when
+the rule fits its task.
+
+</Step>
+</Steps>
+
+A **candidate** is only a possible rule. It changes nothing until a review
+accepts it. You can also skip the queue: tell the agent to save a rule, and it
+writes the file in the same turn. Or edit the file yourself.
+
+[Capture and review](/docs/local-memory/capture) explains what the hooks save,
+when a model sees a prompt and how to [schedule the review](/docs/local-memory/capture#schedule-a-review).
+
 ## Install
 
 Run the wizard at the root of a Git repository. Select the agents you use.
@@ -20,9 +63,9 @@ Choose repository scope to try memory in this project.
 npx ctxpipe memory init
 ```
 
-Review the proposed settings. Depending on the CLI version, the wizard can
-offer to turn off the agent's built-in memory. To inspect the changes
-first, use [the setup preview](/docs/local-memory/agents#preview-the-changes).
+Review the proposed settings. The wizard asks if it can turn off the
+[built-in memory](/docs/local-memory/agents#built-in-memory) of Claude Code
+and Codex. To inspect the changes first, use [the setup preview](/docs/local-memory/agents#preview-the-changes).
 
 Review the changes in Git. If you use Codex,
 [approve the hooks](/docs/local-memory/agents#approve-codex-hooks)
@@ -88,14 +131,23 @@ A chat history belongs to a session. A rule in Git has a diff, an author and
 a review history. Your teammate can read the reason for the rule in a pull
 request, update it when CI changes or revert it with Git.
 
-## How it works
+## How rules stay correct
 
-A hook can flag a possible rule for review. This **candidate** stays out of
-Git. A confirmed repository rule goes into a Markdown file. You can also edit
-that file directly. An agent reads the relevant files when it starts a task.
+The installed instructions tell each agent how to add a rule:
 
-Read [Capture and review](/docs/local-memory/capture) for what the hooks
-save, when a model sees a prompt and who can approve a personal preference.
+- **Resolve conflicts.** Before it adds a rule, the agent searches the
+  instructions, guides and decision records for the topic. If one says the
+  opposite, the agent corrects it. Two rules must not disagree.
+- **Keep the limits.** A new rule must not loosen what an agent can do without
+  a person, such as a merge or the use of credentials. The agent reports the
+  conflict and writes nothing.
+- **Put the rule near its subject.** A rule for one component goes in the guide
+  of that component. The people who change the component can see it there.
+
+An agent can make a mistake, so review each diff. **Rules do not expire**, and
+the CLI does not compare them with your code. When you change a convention,
+update its rule in the same pull request. From time to time, ask an agent to
+compare the rules with the current code and to propose corrections.
 
 ## What each agent gets
 

@@ -130,8 +130,22 @@ Open a recent pull request and ask your agent for the evidence.
 > Find the decision behind this change. Show me the code that implements
 > it and the ticket that explains why. Tell me if the sources disagree.
 
-For [local memory](https://docs.ctxpipe.ai/docs/mcp/local-memory) in one
-repository without a server, run `npx ctxpipe memory init`.
+### Keep corrections in one repository
+
+Correct an agent once, and keep the correction for the next one.
+[Local memory](https://docs.ctxpipe.ai/docs/mcp/local-memory) is part of the
+CLI. It needs no ctxpipe account or server.
+
+```sh
+npx ctxpipe memory init
+```
+
+Hooks in Claude Code, Codex, Cursor and
+[other agents](https://docs.ctxpipe.ai/docs/local-memory/agents#what-each-agent-gets)
+save a possible rule on your computer. An agent
+[reviews it](https://docs.ctxpipe.ai/docs/local-memory/capture#review-a-candidate)
+when you ask or on a schedule. It writes each accepted rule as Markdown in
+`.ai/memory/`, so you can review and merge it like code.
 
 ## Work with us
 

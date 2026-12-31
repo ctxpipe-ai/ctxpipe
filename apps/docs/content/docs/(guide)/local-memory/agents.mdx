@@ -9,14 +9,11 @@ description: Preview the files that change. Choose where to install hooks and ch
 npx ctxpipe memory init --agents cursor,claude --scope repo --non-interactive --dry-run
 ```
 
-Check `npx ctxpipe memory init --help`. The table below describes the
-[current source](https://github.com/ctxpipe-ai/ctxpipe/tree/main/packages/cli).
-An older CLI can have fewer agents and options.
+To see all options, run `npx ctxpipe memory init --help`.
 
 <Callout type="warn" title="Before you remove --dry-run">
-  If the CLI lists `--keep-host-memory`, unattended setup turns off
-  Claude Code auto memory and Codex memories for the selected agents by
-  default. Add `--keep-host-memory` to preserve those settings. Preview
+  Unattended setup turns off Claude Code auto memory and Codex memories for
+  the selected agents by default. Add `--keep-host-memory` to preserve those settings. Preview
   the plan with the flag first.
 </Callout>
 
