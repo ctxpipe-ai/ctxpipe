@@ -28,8 +28,8 @@ const storedChoice = /(?:^|; )ctxpipe_consent=(granted|denied)(?=;|$)/
 
 /**
  * The inline script of each page. It loads the tag only on the public docs: a local build, a preview, or a copy of the
- * docs sends nothing. The consent commands come before `config`, because `config` sets the cookies. `analyticsAsk`
- * tells the banner if it must ask.
+ * docs sends nothing. The consent commands come before `config`, because `config` sets the cookies. `analyticsStorage`
+ * is the one rule for the state of the storage, on page load and later.
  */
 export const tagScript = (
   origin: string,
@@ -38,30 +38,31 @@ export const tagScript = (
   window.gtag = function () { dataLayer.push(arguments); };
   gtag("consent", "default", { ad_storage: "denied", analytics_storage: "denied" });
   const stored = () => ${storedChoice}.exec(document.cookie)?.[1];
-  const start = (choice) => {
-    if (choice) gtag("consent", "update", { analytics_storage: choice });
+  const inRegions = async () => {
+    try {
+      const trace = await fetch("/cdn-cgi/trace", { signal: AbortSignal.timeout(3000) });
+      // Cloudflare writes XX for an unknown country, and T1 for the Tor network.
+      const country = trace.ok && /^loc=(?!XX)([A-Z]{2})$/m.exec(await trace.text())?.[1];
+      return !country || ${JSON.stringify(consentRegions)}.includes(country);
+    } catch {
+      return true;
+    }
+  };
+  let ask;
+  window.analyticsStorage = async () => {
+    const denied = !stored() && (await (ask ??= inRegions()));
+    // The visitor can choose on the website during the request.
+    return stored() ?? (denied ? "denied" : "granted");
+  };
+  analyticsStorage().then((storage) => {
+    gtag("consent", "update", { analytics_storage: storage });
     gtag("js", new Date());
     gtag("config", "${analyticsId}");
     const tag = document.createElement("script");
     tag.async = true;
     tag.src = "https://www.googletagmanager.com/gtag/js?id=${analyticsId}";
     document.head.append(tag);
-  };
-  if (stored()) start(stored());
-  else {
-    window.analyticsAsk = (async () => {
-      let ask = true;
-      try {
-        const trace = await fetch("/cdn-cgi/trace", { signal: AbortSignal.timeout(3000) });
-        // Cloudflare writes XX for an unknown country, and T1 for the Tor network.
-        const country = trace.ok && /^loc=(?!XX)([A-Z]{2})$/m.exec(await trace.text())?.[1];
-        ask = !country || ${JSON.stringify(consentRegions)}.includes(country);
-      } catch {}
-      // The visitor can choose on the website during the request.
-      start(stored() ?? (ask ? undefined : "granted"));
-      return ask;
-    })();
-  }
+  });
 }`
 
 type TagWindow = Window & {
@@ -70,7 +71,7 @@ type TagWindow = Window & {
     action: "update",
     state: { analytics_storage: Choice },
   ) => void
-  analyticsAsk?: Promise<boolean>
+  analyticsStorage?: () => Promise<Choice>
 }
 
 /** The tag sets its cookies on ctxpipe.ai, and keeps them when the storage goes off. */
@@ -92,20 +93,13 @@ function applyChoice(choice: Choice) {
 /** "none": this visitor gets no banner and no link. "closed": only the link. "open": the banner and the link. */
 export type ConsentState = "none" | "closed" | "open"
 
-/** Gives a stored choice to the tag, because the visitor can change it on the website. Returns the state of the banner. */
+/** Gives the state of the storage to the tag, because the choice can change on the website. Returns the state of the banner. */
 export async function syncConsent(): Promise<ConsentState> {
-  const { gtag, analyticsAsk } = window as TagWindow
-  if (!gtag) return "none"
-  // A page that started with a choice did not read the country. If that choice is gone, the banner asks.
-  const ask = (await analyticsAsk) ?? true
-  const choice = storedChoice.exec(document.cookie)?.[1] as Choice | undefined
-  if (choice) {
-    applyChoice(choice)
-    return "closed"
-  }
-  if (!ask) return "none"
-  applyChoice("denied") // Without a choice, no earlier permission or cookie stays.
-  return "open"
+  const storage = await (window as TagWindow).analyticsStorage?.()
+  if (!storage) return "none"
+  applyChoice(storage)
+  if (storedChoice.test(document.cookie)) return "closed"
+  return storage === "denied" ? "open" : "none"
 }
 
 /** Keeps the choice for 12 months, on all of ctxpipe.ai. Only the public docs have the banner, so no other host does this. */

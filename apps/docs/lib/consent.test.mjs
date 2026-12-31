@@ -28,9 +28,8 @@ let requests
 /** Opens a page. `trace` is the answer of Cloudflare. */
 function open(trace, pageOrigin = origin) {
   requests = []
-  const url = new URL(pageOrigin)
   page = {
-    location: { origin: url.origin, hostname: url.hostname },
+    location: { origin: pageOrigin },
     AbortSignal,
     document: {
       get cookie() {
@@ -53,8 +52,8 @@ function open(trace, pageOrigin = origin) {
   }
   page.window = page
   vm.runInNewContext(tagScript(origin), page)
-  for (const name of ["window", "document", "location"])
-    globalThis[name] = page[name]
+  globalThis.window = page
+  globalThis.document = page.document
 }
 const from = (country) =>
   new Response(`h=docs.ctxpipe.ai\nloc=${country}\ntls=TLSv1.3\n`)
@@ -93,8 +92,8 @@ test("a stored choice comes before the start of the tag, and asks for no country
   ]) {
     jar.set("ctxpipe_consent", choice)
     open(from("DE"))
-    assertCommands(off, update)
     assert.equal(await syncConsent(), "closed")
+    assertCommands(off, update)
     assert.ok(!requests.includes("/cdn-cgi/trace"))
   }
 })
@@ -103,9 +102,8 @@ test("a visitor from the regions gets the banner, and nothing is stored", async 
   jar.set("_ga", "1").set("_ga_7L6J2CV5QX", "1")
   open(from("DE"))
   assert.deepEqual(commands(), [off])
-  assert.equal(await page.analyticsAsk, true)
-  assertCommands(off)
   assert.equal(await syncConsent(), "open")
+  assertCommands(off, denied)
   assert.deepEqual([...jar.keys()], ["theme"])
   assert.ok(written.includes("_ga=; max-age=0; path=/; domain=ctxpipe.ai"))
 })
@@ -158,8 +156,9 @@ test("a choice on the website during the request for the country wins", async ()
     ]) {
       jar.delete("ctxpipe_consent")
       open(from(country))
+      const state = syncConsent()
       jar.set("ctxpipe_consent", choice)
-      assert.equal(await syncConsent(), "closed")
+      assert.equal(await state, "closed")
       assertCommands(off, update)
     }
 })
@@ -179,15 +178,21 @@ test("a page that was open gets the choice that the visitor made on the website"
   }
 })
 
-test("the banner asks again when the choice is gone from an open page", async () => {
-  jar.set("ctxpipe_consent", "granted")
-  open(from("DE"))
-  assert.equal(await syncConsent(), "closed")
-  jar.delete("ctxpipe_consent")
-  jar.set("_ga", "1")
-  assert.equal(await syncConsent(), "open")
-  assert.deepEqual(commands().at(-1), denied)
-  assert.equal(jar.has("_ga"), false)
+test("when the choice is gone from an open page, the page is as on a first visit", async () => {
+  for (const [country, state, update] of [
+    ["DE", "open", denied],
+    ["AU", "none", granted],
+  ])
+    for (const choice of ["granted", "denied"]) {
+      jar.set("ctxpipe_consent", choice)
+      open(from(country))
+      assert.equal(await syncConsent(), "closed")
+      jar.delete("ctxpipe_consent")
+      jar.set("_ga", "1")
+      assert.equal(await syncConsent(), state)
+      assert.deepEqual(commands().at(-1), update)
+      assert.equal(jar.has("_ga"), country === "AU")
+    }
 })
 
 test("a different host sends nothing, has no banner, and keeps its cookies", async () => {

@@ -2276,7 +2276,7 @@ article .prose code:target {
   gap: 0.75rem;
   margin-top: 1rem;
 }
-/* One style for both buttons: neither choice may look like the preferred one. */
+/* The look of the website. One style for both buttons: neither choice may look like the preferred one. */
 .docs-consent button {
   flex: 1;
   height: 2.5rem;
