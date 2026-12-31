@@ -4,20 +4,6 @@ export function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export const isHttpsUrl = (value: unknown): value is string => {
-  if (typeof value !== "string") return false
-  try {
-    const url = new URL(value)
-    return (
-      url.protocol === "https:" ||
-      (url.protocol === "http:" &&
-        ["127.0.0.1", "[::1]"].includes(url.hostname))
-    )
-  } catch {
-    return false
-  }
-}
-
 /**
  * The `result` object of the JSON-RPC message `id` in a JSON or a
  * `text/event-stream` body. It throws for an error message, or when the

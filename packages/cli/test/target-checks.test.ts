@@ -130,6 +130,14 @@ describe("runTargetChecks", () => {
     })
   })
 
+  it.each(["http://localhost:3000", "http://app.ctxpipe.localhost"])(
+    "checks the plain HTTP origin %s of a local deployment",
+    async (baseUrl) => {
+      server.use(http.all(`${baseUrl}/*`, () => HttpResponse.json({})))
+      expect(await runTargetChecks({ baseUrl })).not.toHaveLength(0)
+    },
+  )
+
   it("identifies the diagnostic on the tool call itself", async () => {
     const calls: unknown[] = []
     server.use(

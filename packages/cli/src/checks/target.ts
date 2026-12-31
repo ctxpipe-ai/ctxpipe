@@ -1,4 +1,4 @@
-import { isObject, isHttpsUrl, rpcResult } from "./rpc.js"
+import { isObject, rpcResult } from "./rpc.js"
 
 /*
  * The target checks of a deployed ctxpipe origin (ADR-076, decision 3): the
@@ -81,6 +81,23 @@ async function check(
       detail,
       ...(error instanceof CheckFailure && error.fix ? { fix: error.fix } : {}),
     }
+  }
+}
+
+const isLoopback = (hostname: string) =>
+  ["localhost", "127.0.0.1", "[::1]"].includes(hostname) ||
+  hostname.endsWith(".localhost")
+
+const isHttpsUrl = (value: unknown): value is string => {
+  if (typeof value !== "string") return false
+  try {
+    const url = new URL(value)
+    return (
+      url.protocol === "https:" ||
+      (url.protocol === "http:" && isLoopback(url.hostname))
+    )
+  } catch {
+    return false
   }
 }
 

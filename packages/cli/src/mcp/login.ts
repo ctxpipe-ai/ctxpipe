@@ -7,24 +7,26 @@ import { join } from "node:path"
 import { AsyncEntry } from "@napi-rs/keyring"
 import { lock } from "proper-lockfile"
 
-import { isHttpsUrl } from "../checks/rpc.js"
 import { isObject, parseJsonObject } from "./json.js"
 
-// A checkout cannot select the destination of a credential.
+// A checkout cannot select the destination of a credential. A name such as
+// `app.localhost` can resolve to another host, so HTTP needs a loopback address.
 export function readOrigin(value: string) {
-  if (isHttpsUrl(value)) {
-    const url = new URL(value)
-    if (
-      !url.username &&
-      !url.password &&
-      url.pathname === "/" &&
-      !url.search &&
-      !url.hash
-    )
-      return url.origin
-  }
+  const url = URL.canParse(value) ? new URL(value) : undefined
+  if (
+    url &&
+    (url.protocol === "https:" ||
+      (url.protocol === "http:" &&
+        ["127.0.0.1", "[::1]"].includes(url.hostname))) &&
+    !url.username &&
+    !url.password &&
+    url.pathname === "/" &&
+    !url.search &&
+    !url.hash
+  )
+    return url.origin
   throw new Error(
-    "Give an HTTPS origin with --base-url. Only loopback hosts can use HTTP.",
+    "Give an HTTPS origin with --base-url. Only 127.0.0.1 and [::1] can use HTTP.",
   )
 }
 
