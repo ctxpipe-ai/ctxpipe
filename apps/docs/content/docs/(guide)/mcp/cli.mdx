@@ -32,6 +32,13 @@ Secret Service. The setup wizard and each agent have separate credentials. To re
   [secret store](/docs/mcp/api-keys). This key takes precedence over the
   local grant. A blank key stops the command. Use an organization key for shared automation.
 
+<Callout type="warn">
+  Do not run `npx ctxpipe` in a repository checkout while `CTXPIPE_API_KEY` is
+  set. The checkout can supply its own `ctxpipe` program or npm registry, and
+  that program then gets your key. Run a pinned version from an empty
+  directory, as in [Verify a deployment from CI](#verify-a-deployment-from-ci).
+</Callout>
+
 ## Trace a decision
 
 A change adds another retry after a payment timeout. Find the reason for the
@@ -85,11 +92,13 @@ npx ctxpipe read --start-line 20 --end-line 45 -- example/billing:src/retry.ts
 ## Verify a deployment from CI
 
 Use a known document to check that search can find it. This example needs
-`jq`. Pin the CLI version in your CI job and supply the API key as a secret.
+`jq`. Supply the API key as a secret. The job pins the CLI version and runs it
+from an empty directory, so no file of a repository can replace the CLI.
 
 ```bash
 set -euo pipefail
-npx ctxpipe search "payment retry policy" --org example --workspace store \
+cd "$(mktemp -d)"
+npx --yes ctxpipe@1.1.0 search "payment retry policy" --org example --workspace store \
   --base-url https://app.example.com --json |
   jq -e '(.partial != true) and (.noRelevantMatch == null) and
          any(.hits[]; .ref == "knowledge/decisions/retries.md")' >/dev/null

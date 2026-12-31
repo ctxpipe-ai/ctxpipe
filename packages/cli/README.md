@@ -18,7 +18,7 @@ npx ctxpipe read -- "$ref"
 
 Pass a ref from a result as a quoted variable, because your shell can run a command in a file name. Use `--org` and `--workspace` when more than one is available. For a self-hosted deployment, add `--base-url https://app.example.com` to each command.
 
-The CLI keeps this grant in the OS keychain. On Linux, it requires Secret Service. Use `auth logout --mcp` to remove the local grant. A read uses `CTXPIPE_API_KEY` first when you set it, and then needs `--base-url`. Setup and agent clients have separate credentials.
+The CLI keeps this grant in the OS keychain. On Linux, it requires Secret Service. Use `auth logout --mcp` to remove the local grant. A read uses `CTXPIPE_API_KEY` first when you set it, and then needs `--base-url`. With a key, run a pinned version from an empty directory: a repository checkout can replace the program that `npx` starts. Setup and agent clients have separate credentials.
 
 See the [CLI guide](https://docs.ctxpipe.ai/docs/mcp/cli) for code search, links, CI and the [optional agent skill](skills/ctxpipe-read/SKILL.md).
 
