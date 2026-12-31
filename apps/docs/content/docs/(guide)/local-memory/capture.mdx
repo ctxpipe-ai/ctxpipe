@@ -87,22 +87,25 @@ worktrees of a clone share the candidates. Use this prompt:
 ```text
 Review the memory candidates of this repository.
 
-1. Fetch the remote. Run `npx -y ctxpipe memory capture digest`. If there are
-   no open candidates, stop.
-2. Decide each line with the review rule that the digest names. Read the copy
-   that the digest names, not the copy in this checkout. Dismiss a rule that
-   the repository already has.
-3. If you accept a rule, create a Git worktree with a new branch from the
-   default branch of the remote. This review is its own work, so it gets its
-   own branch. Do not change the tracked files of this checkout.
-4. If you accepted a rule, open one pull request with all accepted rules. Do
-   not merge it.
-5. When the pull request is open, or immediately if you accepted no rule, run
-   `npx -y ctxpipe memory capture promote <id>` for each accepted line.
-   Run `npx -y ctxpipe memory capture dismiss <id>` for each rejected line.
-6. Remove the worktree that you created. Report each line that you promoted,
-   dismissed or left open, with its ID, its quote and the reason. This report
-   replaces the short reply that the memory instructions ask for.
+1. Fetch the remote. Run `npx -y ctxpipe memory capture digest`. If
+   there are no open candidates, stop.
+2. Decide each line with the review rule that the digest names. Read
+   the copy that the digest names, not the copy in this checkout.
+   Dismiss a rule that the repository already has.
+3. If you accept a rule, create a Git worktree with a new branch
+   from the default branch of the remote. This review is its own
+   work, so it gets its own branch. Do not change the tracked files
+   of this checkout.
+4. If you accepted a rule, open one pull request with all accepted
+   rules. Do not merge it.
+5. When the pull request is open, or immediately if you accepted no
+   rule, run `npx -y ctxpipe memory capture promote <id>` for each
+   accepted line. Run `npx -y ctxpipe memory capture dismiss <id>`
+   for each rejected line.
+6. Remove the worktree that you created. Report each line that you
+   promoted, dismissed or left open, with its ID, its quote and the
+   reason. This report replaces the short reply that the memory
+   instructions ask for.
 ```
 
 </Step>
