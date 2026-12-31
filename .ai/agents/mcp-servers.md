@@ -14,7 +14,7 @@ Claude Code and Codex read keys from environment variables. Only `ctxpipe` can f
 
 The `cloudflare` server is Cloudflare's official API MCP server at `https://mcp.cloudflare.com/mcp` ([repository](https://github.com/cloudflare/mcp), [docs](https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/)). It covers the full Cloudflare API. Use it to read Cloudflare state for operations, debugging, and infrastructure-as-code work. For example, read a zone ID, a DNS record, an Access policy, or a tunnel ingress rule. Do not ask a person for these values.
 
-The server has no read-only mode. It can send each API call that the token allows. Thus the token is the only limit. Use a token that has only read permissions. Do not use this server to change Cloudflare. The planned change path is the edge stack (ADR-061, in review in [PR #632](https://github.com/ctxpipe-ai/ctxpipe/pull/632)).
+The server has no read-only mode. It can send each API call that the token allows. Thus the token is the only limit. Use a token that has only read permissions. Do not use this server to change Cloudflare. Changes go through the edge stack ([ADR-061](../memory/decisions/ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md)).
 
 The CTO creates one account-owned API token with these permissions, and no other permission:
 
