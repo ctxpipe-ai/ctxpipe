@@ -17,6 +17,7 @@ import type { Metadata } from "next"
 import { notFound, redirect } from "next/navigation"
 import type { ComponentProps, ComponentType } from "react"
 
+import { socialImage } from "@/lib/social-image"
 import { source } from "@/lib/source"
 
 import { ConfluenceDataFlowDiagram } from "../components/confluence-data-flow-diagram"
@@ -27,6 +28,7 @@ import { ImageSlot } from "../components/docs-image-slot"
 import { DocsOutline } from "../components/docs-navigation"
 import { VariableFinder } from "../components/docs-reference"
 import { Step, Steps } from "../components/docs-steps"
+import { HostedDiagram } from "../components/hosted-diagram"
 
 function ZoomableImage({ alt = "", ...props }: ComponentProps<"img">) {
   return (
@@ -137,6 +139,7 @@ export default async function Page({ params }: Props) {
               Callout,
               ConfluenceDataFlowDiagram,
               ConfluenceDataModelDiagram,
+              HostedDiagram,
               Step,
               Steps,
               ImageSlot,
@@ -176,7 +179,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       siteName: "ctxpipe docs",
       title,
       description: data.description,
+      images: [socialImage(page.url, title)],
     },
-    twitter: { card: "summary", title, description: data.description },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description: data.description,
+    },
   }
 }
