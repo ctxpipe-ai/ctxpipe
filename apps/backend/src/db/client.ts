@@ -163,6 +163,8 @@ export async function withOrgDbContext<T>(
   handler: (db: Db) => Promise<T>,
   options?: OrgDbContextOptions,
 ): Promise<T> {
+  // The policy of the job history reads an empty id as "no organization".
+  if (!orgId) throw new Error("withOrgDbContext needs an organization id")
   const existing = orgDbStorage.getStore()
   if (existing) {
     if (existing.orgId !== orgId) {

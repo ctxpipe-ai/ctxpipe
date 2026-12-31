@@ -6,6 +6,7 @@ import {
   CONSOLE_ROLE_NAME,
   provisionConsoleRole,
 } from "./provision-console-role.js"
+import { provisionJobHistoryPolicies } from "./provision-job-history-policies.js"
 
 /*
  * The migrate role of RDS: the master user is not a superuser. It made the
@@ -103,8 +104,11 @@ describe("provisionConsoleRole as a migrate role that is not a superuser", () =>
       CREATE TABLE public.account_links (user_id text, primary_user_id text, linked_at timestamptz);
       CREATE TABLE public.audit_events (id text, occurred_at timestamptz, action text, outcome text, actor_id text, organization_id text, target_id text, role text);
       CREATE SCHEMA openworkflow;
-      CREATE TABLE openworkflow.workflow_runs (id text, workflow_name text, status text, attempts int, worker_id text, parent_step_attempt_id text);
+      CREATE TABLE openworkflow.workflow_runs (namespace_id text, id text, input jsonb, workflow_name text, status text, attempts int, worker_id text, parent_step_attempt_id text);
+      CREATE TABLE openworkflow.step_attempts (namespace_id text, id text, workflow_run_id text);
     `)
+    // Migrate limits the rows of the console before it gives it the table.
+    await provisionJobHistoryPolicies(pool)
   })
 
   afterAll(async () => {

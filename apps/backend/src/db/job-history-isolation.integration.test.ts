@@ -1,9 +1,11 @@
 import { sql } from "drizzle-orm"
+import { BackendPostgres } from "openworkflow/postgres"
+import postgres from "postgres"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { z } from "zod"
 
 import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
 import { asOwner } from "../test/as-owner.js"
+import { planNodes } from "../test/plan-nodes.js"
 import { closeDb, getSystemDb, initDb, withOrgDbContext } from "./client.js"
 
 const suffix = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -22,7 +24,8 @@ const allRuns = sql`select id from openworkflow.workflow_runs where namespace_id
 const allSteps = sql`select id from openworkflow.step_attempts where namespace_id = ${namespace}`
 
 beforeAll(async () => {
-  initDb(process.env.DATABASE_URL ?? "")
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
+  initDb(process.env.DATABASE_URL)
   await asOwner(`
     INSERT INTO openworkflow.workflow_runs
       (namespace_id, id, workflow_name, status, config, input, attempts, created_at, updated_at)
@@ -112,37 +115,10 @@ describe("the job history under row-level security", () => {
   })
 })
 
-type PlanNode = {
-  "Node Type": string
-  "Relation Name"?: string
-  "Actual Loops": number
-  Plans?: PlanNode[]
-}
-const planNode: z.ZodType<PlanNode> = z.lazy(() =>
-  z.object({
-    "Node Type": z.string(),
-    "Relation Name": z.string().optional(),
-    "Actual Loops": z.number(),
-    Plans: z.array(planNode).optional(),
-  }),
-)
-
-/** The reads of tables that ran: `<table>: <node type>`. */
-function tableReads(plan: unknown): string[] {
-  const reads: string[] = []
-  const visit = (node: PlanNode) => {
-    if (node["Relation Name"] && node["Actual Loops"] > 0)
-      reads.push(`${node["Relation Name"]}: ${node["Node Type"]}`)
-    for (const child of node.Plans ?? []) visit(child)
-  }
-  for (const root of z.array(z.object({ Plan: planNode })).parse(plan))
-    visit(root.Plan)
-  return reads
-}
-
 // The workers poll these tables all the time. A time limit would be flaky, so
-// the test reads the plans: each read by an index, and no check of the run of
-// an attempt for a worker.
+// the test explains the SQL that OpenWorkflow sends: each read by an index, and
+// no check of the run of an attempt for a worker. Sequential scans are off, so
+// that one stays only when no index can serve the read.
 describe("the plans of the workers' polls", () => {
   const loaded = `run_plan_${suffix}_`
 
@@ -170,31 +146,58 @@ describe("the plans of the workers' polls", () => {
     `)
   })
 
-  it.each([
-    [
-      "the claim of the next run",
-      sql`select id from openworkflow.workflow_runs
-        where namespace_id = ${`${namespace}_plan`} and status in ('pending', 'running', 'sleeping') and available_at <= now()
-        order by available_at, created_at limit 1 for update skip locked`,
-      "workflow_runs",
-    ],
-    [
-      "the step attempts of a run",
-      sql`select * from openworkflow.step_attempts
-        where namespace_id = ${`${namespace}_plan`} and workflow_run_id = ${`${loaded}7`}
-        order by created_at, step_index nulls first, id limit 101`,
-      "step_attempts",
-    ],
-  ])("%s reads one table, by an index", async (_, query, table) => {
-    const reads = await getSystemDb().transaction(async (tx) => {
-      await tx.execute(sql`SET LOCAL ROLE ctxpipe_app`)
-      const explained = await tx.execute<{ "QUERY PLAN": unknown }>(
-        sql`EXPLAIN (ANALYZE, FORMAT JSON) ${query}`,
-      )
-      return tableReads(explained.rows[0]?.["QUERY PLAN"])
+  /** The tables that a poll of the backend reads, and how, as the app role. */
+  async function readsOf(
+    poll: (backend: BackendPostgres) => Promise<unknown>,
+  ): Promise<string[]> {
+    const sent: { query: string; params: unknown[] }[] = []
+    const pool = postgres(process.env.DATABASE_URL ?? "", {
+      max: 1,
+      debug: (_connection, query, params) => sent.push({ query, params }),
     })
+    try {
+      await poll(
+        BackendPostgres.fromPool(pool, { namespaceId: `${namespace}_plan` }),
+      )
+      const polls = sent.filter(({ query }) => query.includes("openworkflow"))
+      const [first, ...others] = polls
+      if (!first || others.length > 0)
+        throw new Error(`expected one query, got ${polls.length}`)
+      const plan = await pool.begin(async (tx) => {
+        await tx`SET LOCAL ROLE ctxpipe_app`
+        await tx`SET LOCAL enable_seqscan = off`
+        const [explained] = await tx.unsafe(
+          `EXPLAIN (ANALYZE, FORMAT JSON) ${first.query}`,
+          first.params as string[],
+        )
+        return explained?.["QUERY PLAN"]
+      })
+      return planNodes(plan)
+        .filter((node) => node["Relation Name"] && node["Actual Loops"])
+        .filter((node) => node["Node Type"] !== "ModifyTable")
+        .map((node) => `${node["Relation Name"]}: ${node["Node Type"]}`)
+    } finally {
+      await pool.end()
+    }
+  }
+
+  it("the claim of the next run reads the runs by an index only", async () => {
+    const reads = await readsOf((backend) =>
+      backend.claimWorkflowRun({ workerId: "worker", leaseDurationMs: 1000 }),
+    )
+    // The expired runs, the runs of each organization now, the candidate, and
+    // the claimed run.
+    expect(reads).toHaveLength(4)
+    for (const read of reads)
+      expect(read).toMatch(/^workflow_runs: (?:Index|Bitmap Heap) Scan$/)
+  })
+
+  it("the step attempts of a run are read by an index, with no read of the run", async () => {
+    const reads = await readsOf((backend) =>
+      backend.listStepAttempts({ workflowRunId: `${loaded}7` }),
+    )
     expect(reads).toEqual([
-      expect.stringMatching(`^${table}: (?:Index|Bitmap Heap) Scan$`),
+      expect.stringMatching(/^step_attempts: (?:Index|Bitmap Heap) Scan$/),
     ])
   })
 })

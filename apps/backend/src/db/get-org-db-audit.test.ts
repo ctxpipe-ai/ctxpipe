@@ -11,61 +11,110 @@ const ALLOWLIST = new Set(["db/client.ts", "db/org-sql.ts"])
 
 /**
  * The functions that name the job history (`workflow_runs`, `step_attempts`)
- * and open no transaction of an organization themselves, with the reason. A
+ * and open no transaction of an organization themselves: how many times each
+ * names it, and the reason. So a new query in one of them fails the test too. A
  * request or a tool never needs one: read in `withOrgDbContext`, where the
  * policy `org_runs_only` applies.
  */
-const JOB_READS_WITHOUT_ORG: Record<string, string> = {
-  "domain/codesearchCheckoutGc.ts:liveShasQuery":
+const JOB_READS_WITHOUT_ORG: Record<string, [number, string]> = {
+  "domain/codesearchCheckoutGc.ts:liveShasQuery": [
+    2,
     "a part of a query: the hourly clean-up of all checkouts lists with it, and each delete runs in the organization's transaction",
-  "domain/ingestion/ingest-since.ts:findIngestBase":
+  ],
+  "domain/ingestion/ingest-since.ts:findIngestBase": [
+    3,
     "a workflow step: it names the organization in the query",
-  "domain/ingestion/ingest-spend.ts:ingestionRunSpend":
+  ],
+  "domain/ingestion/ingest-spend.ts:ingestionRunSpend": [
+    1,
     "a workflow step asks for a run by the id that it started or runs in",
-  "domain/ingestion/ingest-spend.ts:ingestionRunTree":
+  ],
+  "domain/ingestion/ingest-spend.ts:ingestionRunTree": [
+    3,
     "a part of a query: `ingestionRunSpend` and `activeIngestionRunTree` run it",
-  "domain/ingestion/publish-turn.ts:ingestPublishTurn":
+  ],
+  "domain/ingestion/publish-turn.ts:ingestPublishTurn": [
+    2,
     "a workflow step: it names the organization in the query",
-  "domain/upgrades/reingest.ts:ingestionRunState":
+  ],
+  "domain/upgrades/reingest.ts:ingestionRunState": [
+    1,
     "a workflow step asks for a run by the id that it started or runs in",
-  "domain/upgrades/reingest.ts:reingestTurn":
+  ],
+  "domain/upgrades/reingest.ts:reingestTurn": [
+    1,
     "a workflow step: it names the organization in the query",
-  "domain/upgrades/stop-orphans.ts:stopOrphanedReingestRuns":
+  ],
+  "domain/upgrades/stop-orphans.ts:stopOrphanedReingestRuns": [
+    3,
     "the worker's upkeep of all runs",
-  "domain/workspaces/merge-lease.ts:openRun":
+  ],
+  "domain/workspaces/merge-lease.ts:openRun": [
+    1,
     "a part of a query: each caller runs it in the organization's transaction",
+  ],
   "models/encrypt-stored-connection-secrets.ts:encryptStoredConnectionSecrets":
-    "at startup, for all rows",
-  "models/repository-ingestion-owners.ts:projectRepositoryIngestionOwners":
+    [2, "at startup, for all rows"],
+  "models/repository-ingestion-owners.ts:projectRepositoryIngestionOwners": [
+    2,
     "the caller gives the organization's transaction",
-  "models/repository-ingestion-requests.ts:nativeOwner":
+  ],
+  "models/repository-ingestion-requests.ts:nativeOwner": [
+    1,
     "the caller gives the organization's transaction",
-  "models/repository-ingestion-requests.ts:repositoryIngestionWriteCondition":
+  ],
+  "models/repository-ingestion-requests.ts:repositoryIngestionWriteCondition": [
+    1,
     "a part of a query: each caller runs it in the organization's transaction",
-  "models/workspace-sources.ts:hasDailySourcesSyncRun":
+  ],
+  "models/workspace-sources.ts:hasDailySourcesSyncRun": [
+    1,
     "the daily job of all organizations: its input names none",
-  "models/workspace-write-jobs.ts:nativeWriteJobOwnerId":
+  ],
+  "models/workspace-write-jobs.ts:nativeWriteJobOwnerId": [
+    2,
     "a part of a query: each caller runs it in the organization's transaction",
-  "openworkflow/crash-loop.ts:markAttemptsFailed":
+  ],
+  "openworkflow/crash-loop.ts:markAttemptsFailed": [
+    1,
     "a workflow step asks for a run by the id that it started or runs in",
-  "openworkflow/crash-loop.ts:runningStepAttempts":
+  ],
+  "openworkflow/crash-loop.ts:runningStepAttempts": [
+    1,
     "a workflow step asks for a run by the id that it started or runs in",
-  "openworkflow/execution-lease.ts:openWorkflowExecution":
+  ],
+  "openworkflow/execution-lease.ts:openWorkflowExecution": [
+    1,
     "a workflow step asks for a run by the id that it started or runs in",
-  "openworkflow/queue-depth.ts:openWorkflowQueueDepth":
+  ],
+  "openworkflow/queue-depth.ts:openWorkflowQueueDepth": [
+    1,
     "a count of the queue, with no content",
-  "openworkflow/run-ended.ts:whileWorkflowRunActive":
+  ],
+  "openworkflow/run-ended.ts:whileWorkflowRunActive": [
+    1,
     "a workflow step asks for a run by the id that it started or runs in",
-  "openworkflow/run-ended.ts:workflowRunEnded":
+  ],
+  "openworkflow/run-ended.ts:workflowRunEnded": [
+    1,
     "only whether a run ended, by an id that the caller read in the organization's transaction or runs in",
-  "openworkflow/wake-parked-parents.ts:wakeParkedParents":
+  ],
+  "openworkflow/wake-parked-parents.ts:wakeParkedParents": [
+    3,
     "the worker's upkeep of all runs",
-  "openworkflow/workflows/knowledge-purge.ts:cancelQueuedPurges":
+  ],
+  "openworkflow/workflows/knowledge-purge.ts:cancelQueuedPurges": [
+    1,
     "a workflow step: it names the organization in the query",
-  "openworkflow/workflows/knowledge-purge.ts:orgPurgeQueued":
+  ],
+  "openworkflow/workflows/knowledge-purge.ts:orgPurgeQueued": [
+    1,
     "a workflow step: it names the organization in the query",
-  "openworkflow/workflows/knowledge-purge.ts:purgeWait":
+  ],
+  "openworkflow/workflows/knowledge-purge.ts:purgeWait": [
+    1,
     "a workflow step: it names the organization in the query",
+  ],
 }
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -78,6 +127,28 @@ function walk(dir: string, out: string[] = []): string[] {
       out.push(full)
   }
   return out
+}
+
+/** Each top-level function with job history SQL outside an organization's transaction. */
+function jobReadsWithoutOrg(source: string): [name: string, reads: number][] {
+  const table = /"?openworkflow"?\."?(?:workflow_runs|step_attempts)\b/g
+  const text = source
+    .replace(/^\s*\/\*[\s\S]*?\*\//gm, "")
+    .replace(/^\s*\/\/.*$/gm, "")
+  const starts = [
+    ...text.matchAll(
+      /^(?:export )?(?:default )?(?:async )?(?:function\*? |const |class )(\w+)/gm,
+    ),
+  ]
+  expect(text.slice(0, starts[0]?.index)).not.toMatch(table)
+  return starts.flatMap((start, i): [string, number][] => {
+    const body = text.slice(start.index, starts[i + 1]?.index)
+    const reads = body.match(table)?.length ?? 0
+    const inOrg =
+      /\b(?:getOrgDb|withOrgDbContext)\(/.test(body) &&
+      !body.includes("getSystemDb(")
+    return reads > 0 && !inOrg ? [[start[1] ?? "", reads]] : []
+  })
 }
 
 describe("getOrgDb ambient-context audit", () => {
@@ -170,31 +241,45 @@ describe("getOrgDb ambient-context audit", () => {
   })
 
   it("each query of the job history runs in the transaction of an organization, or says why not", () => {
-    const query =
-      /\b(?:from|join|update|into|using)\s+openworkflow\.(?:workflow_runs|step_attempts)\b/i
-    const inOrg =
-      /\b(?:getOrgDb|withOrgDbContext|withAmbientOrgDb|orgSql|withSandboxInstanceDb)\(/
-    const found: string[] = []
+    const found: Record<string, number> = {}
     for (const file of walk(SRC)) {
       const rel = relative(SRC, file)
       // Migrate runs as the table owner; a script and a fixture serve no request.
       if (/^(?:db|scripts|test)\//.test(rel)) continue
-      const text = readFileSync(file, "utf8")
-      if (!query.test(text)) continue
-      const starts = [
-        ...text.matchAll(
-          /^(?:export )?(?:default )?(?:async )?(?:function\*? |const |class )(\w+)/gm,
-        ),
-      ]
-      expect(text.slice(0, starts[0]?.index)).not.toMatch(query)
-      starts.forEach((start, i) => {
-        const body = text.slice(start.index, starts[i + 1]?.index)
-        if (!query.test(body)) return
-        if (inOrg.test(body) && !body.includes("getSystemDb(")) return
-        found.push(`${rel}:${start[1]}`)
-      })
+      for (const [name, reads] of jobReadsWithoutOrg(
+        readFileSync(file, "utf8"),
+      ))
+        found[`${rel}:${name}`] = reads
     }
     // Equal, not a subset: an entry with no query goes away too.
-    expect(found.sort()).toEqual(Object.keys(JOB_READS_WITHOUT_ORG).sort())
+    expect(found).toEqual(
+      Object.fromEntries(
+        Object.entries(JOB_READS_WITHOUT_ORG).map(([name, [reads]]) => [
+          name,
+          reads,
+        ]),
+      ),
+    )
   })
+
+  it.each([
+    "openworkflow.workflow_runs",
+    "openworkflow.step_attempts",
+    '"openworkflow"."workflow_runs"',
+    '"openworkflow"."step_attempts"',
+  ])(
+    "the audit finds a query of %s, and a second one in the same function",
+    (table) => {
+      const read = `await getSystemDb().execute(sql\`select 1 from other, ${table}\`)\n`
+      const inOrg = `await withOrgDbContext(orgId, (db) => db.execute(sql\`select 1 from ${table}\`))\n`
+      const one = `async function read() {\n${read}}\n`
+      expect(jobReadsWithoutOrg(one)).toEqual([["read", 1]])
+      expect(
+        jobReadsWithoutOrg(`async function read() {\n${read}${read}}\n`),
+      ).toEqual([["read", 2]])
+      expect(
+        jobReadsWithoutOrg(`async function read() {\n${inOrg}}\n`),
+      ).toEqual([])
+    },
+  )
 })

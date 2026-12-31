@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-Migrate adds row-level security for each organization to the job history: a transaction of an organization reads and changes only its own workflow runs and step attempts.
+improvement: **Security:** Postgres now applies row-level security for each organization to the job history too. The first migrate takes a short exclusive lock on the two job tables; when it cannot get the lock in 30 seconds, it stops, and you can run it again.

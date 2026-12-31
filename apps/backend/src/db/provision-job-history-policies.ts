@@ -1,9 +1,9 @@
 import type { Pool, PoolClient } from "pg"
 
-import {
-  enableRowSecurity,
-  limitConsoleRuns,
-} from "./provision-console-role.js"
+import { CONSOLE_ROLE_NAME } from "./provision-console-role.js"
+
+/** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */
+const ADMIN_RUN = `"workflow_name" LIKE 'admin.%'`
 
 const ORG = "current_setting('app.organization_id', true)"
 /** A worker or a maintenance job: `SET LOCAL` leaves '' after its transaction. */
@@ -18,7 +18,9 @@ const NO_ORG = `coalesce(${ORG}, '') = ''`
  * OpenWorkflow owns the tables, so the policies are here and not in the
  * Drizzle schema. Runs as the table owner, after the OpenWorkflow migrations.
  * A policy takes a lock that stops the worker, so each is made only when it is
- * missing, in a transaction for its table. To change one, give it a new name.
+ * missing, in a transaction for its table. To change one, make it under a new
+ * name and drop the old one in the same transaction: Postgres joins permissive
+ * policies with OR, so an old one that stays keeps its effect.
  */
 export async function provisionJobHistoryPolicies(pool: Pool): Promise<void> {
   await inTransaction(pool, async (client) => {
@@ -64,6 +66,41 @@ async function createOrgPolicy(
        AS ${kind} FOR ALL TO PUBLIC
        USING (${NO_ORG} OR ${ofOrg})`,
     )
+}
+
+/**
+ * One policy for every role, so that it names no role: a dump and restore of
+ * the database (`copy-database.ts`) needs no role. The console reads only
+ * admin runs, and inserts only a new one: no worker, no parent, no attempt
+ * yet. For every other role it keeps every row; `org_runs_only` limits a
+ * transaction of an organization.
+ */
+async function limitConsoleRuns(client: PoolClient): Promise<void> {
+  const existing = await client.query(
+    "SELECT 1 FROM pg_catalog.pg_policies WHERE schemaname = 'openworkflow' AND tablename = 'workflow_runs' AND policyname = 'console_admin_runs_only'",
+  )
+  const notConsole = `current_user <> '${CONSOLE_ROLE_NAME}'`
+  if (existing.rowCount === 0)
+    await client.query(
+      `CREATE POLICY console_admin_runs_only ON openworkflow.workflow_runs
+       AS PERMISSIVE FOR ALL TO PUBLIC
+       USING (${notConsole} OR ${ADMIN_RUN})
+       WITH CHECK (${notConsole} OR (${ADMIN_RUN} AND "status" = 'pending' AND "attempts" = 0 AND "worker_id" IS NULL AND "parent_step_attempt_id" IS NULL))`,
+    )
+  await enableRowSecurity(client, "openworkflow.workflow_runs")
+}
+
+/** ENABLE takes a lock on the table, so it runs only when it is off. */
+async function enableRowSecurity(
+  client: PoolClient,
+  table: string,
+): Promise<void> {
+  const rls = await client.query<{ on: boolean }>(
+    "SELECT relrowsecurity AS on FROM pg_catalog.pg_class WHERE oid = $1::regclass",
+    [table],
+  )
+  if (!rls.rows[0]?.on)
+    await client.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`)
 }
 
 async function inTransaction(
