@@ -3,6 +3,7 @@ import type { Context } from "hono"
 
 import type { AppEnv } from "../../app/env.js"
 import { recordApiKeyEvent } from "../../auth/api-key-events.js"
+import { recordAuditEvent } from "../../auth/audit-events.js"
 import {
   listPersonalApiKeyOrganizations,
   setPersonalApiKeyOrganizations,
@@ -139,6 +140,12 @@ export const meApiKeysRoutes = new OpenAPIHono<AppEnv>()
       organizationIds,
     })
     record(result === "ok" ? "success" : result)
+    await recordAuditEvent({
+      action: "api_key.organizations.set",
+      failed: result !== "ok",
+      actorId: userId,
+      targetId: result === "ok" ? keyId : undefined,
+    })
     if (result === "not_found")
       return c.json({ error: "API key not found" }, 404)
     if (result === "empty")
