@@ -338,6 +338,13 @@ describe("the daily limit of invitation emails (Postgres, SMTP)", () => {
     vi.stubEnv("SMTP_CONNECTION_URL", `smtp://127.0.0.1:${smtp.port}`)
     useDeployment("production")
     expect((await invite(org, "last@example.com")).status).toBe(200)
+
+    // The refused request is an event, and not in the log of the organization.
+    expect(
+      await asOwner(
+        `SELECT outcome, organization_id FROM public.audit_events WHERE actor_id = '${outsider.userId}' AND action = 'invitation.send'`,
+      ),
+    ).toEqual([{ outcome: "failure", organization_id: null }])
   })
 
   it("counts an invitation that was canceled, and its new one", async () => {

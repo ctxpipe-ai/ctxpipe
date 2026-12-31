@@ -313,7 +313,7 @@ describe("the audit log (Postgres)", () => {
     expect(JSON.stringify(events)).not.toContain(orgKey.key)
   })
 
-  it("counts a sign-in only after the second factor, and keeps a wrong code", async () => {
+  it("counts a sign-in only after the second factor, and keeps each wrong code", async () => {
     const before = (await eventsOf(guest.id, "sign_in")).length
     const enabled = (await (
       await post("/two-factor/enable", { password: PASSWORD }, guest.cookie)
@@ -360,21 +360,20 @@ describe("the audit log (Postgres)", () => {
     expect(
       (await eventsOf(guest.id, "sign_in")).slice(before).map((e) => e.outcome),
     ).toEqual(["failure", "success"])
-  })
 
-  it("keeps the refusal that ends a challenge with too many wrong codes", async () => {
-    const before = (await eventsOf(guest.id, "sign_in")).length
-    const challenge = cookieOf(
+    // The refusal that ends a challenge with too many wrong codes is an event.
+    const beforeEnd = (await eventsOf(guest.id, "sign_in")).length
+    const ending = cookieOf(
       await post("/sign-in/email", { email: guest.email, password: PASSWORD }),
     )
     const statuses: number[] = []
     while (statuses.at(-1) !== 400 && statuses.length < 10)
       statuses.push(
-        (await post("/two-factor/verify-totp", { code: "wrong!" }, challenge))
+        (await post("/two-factor/verify-totp", { code: "wrong!" }, ending))
           .status,
       )
     expect(statuses.at(-1)).toBe(400)
-    const events = (await eventsOf(guest.id, "sign_in")).slice(before)
+    const events = (await eventsOf(guest.id, "sign_in")).slice(beforeEnd)
     expect(events.map((e) => e.outcome)).toEqual(statuses.map(() => "failure"))
     // A signed-in user's own code is checked, not the one of the challenge.
     const other = cookieOf(
@@ -393,9 +392,9 @@ describe("the audit log (Postgres)", () => {
       authorization: `Bearer ${session?.token}`,
     })
     // The challenge is gone, so the user is not known any more.
-    await post("/two-factor/verify-totp", { code: "wrong!" }, challenge)
+    await post("/two-factor/verify-totp", { code: "wrong!" }, ending)
     expect(await eventsOf(guest.id, "sign_in")).toHaveLength(
-      before + events.length,
+      beforeEnd + events.length,
     )
   })
 
