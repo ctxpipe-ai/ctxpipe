@@ -384,26 +384,39 @@ describe("Notion webhook", () => {
     )
   })
 
-  it("returns 503 for signed events when no env or row webhook secret is present", async () => {
-    const body = JSON.stringify({
-      id: "event_1",
-      integration_id: "bot_1",
-      type: "page.content_updated",
-      entity: { id: "page_1", type: "page" },
-    })
+  it.each([
+    [
+      "of a connection with no secret",
+      { integration_id: "bot_1" },
+      [candidate()],
+    ],
+    ["of an unknown workspace", { workspace_id: "workspace_x" }, []],
+    ["that names no workspace or integration", {}, []],
+  ])(
+    "answers an event %s as a wrong signature when no webhook secret is present",
+    async (_name, ids, found) => {
+      connectionsMock.mockResolvedValue(found)
+      const body = JSON.stringify({
+        id: "event_1",
+        ...ids,
+        type: "page.content_updated",
+        entity: { id: "page_1", type: "page" },
+      })
 
-    const response = await testApp({ webhookSecret: undefined }).request(
-      "/api/v1/webhook/notion",
-      {
-        method: "POST",
-        headers: { "x-notion-signature": sign(body, "any-secret") },
-        body,
-      },
-    )
+      const response = await testApp({ webhookSecret: undefined }).request(
+        "/api/v1/webhook/notion",
+        {
+          method: "POST",
+          headers: { "x-notion-signature": sign(body, "any-secret") },
+          body,
+        },
+      )
 
-    expect(response.status).toBe(503)
-    expect(runWorkflowMock).not.toHaveBeenCalled()
-  })
+      expect(response.status).toBe(401)
+      expect(await response.json()).toEqual({ error: "Unauthorized" })
+      expect(runWorkflowMock).not.toHaveBeenCalled()
+    },
+  )
 
   it("rejects events with an invalid signature", async () => {
     const body = JSON.stringify({
