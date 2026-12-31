@@ -255,23 +255,13 @@ dialog shows **Needs the format upgrade first.** next to the Workspace.
 <details>
 <summary>
 
-### Webhook endpoint returns 503
-
-</summary>
-
-No webhook signing secret is present on the matching Linear connection or in
-`LINEAR_WEBHOOK_SECRET`.
-
-</details>
-
-<details>
-<summary>
-
 ### Webhook endpoint returns 401
 
 </summary>
 
-The signing secret does not match the Linear application that sent the event, a
+No webhook signing secret is present on the matching Linear connection or in
+`LINEAR_WEBHOOK_SECRET`: the backend then logs `linear_webhook_secret_missing`.
+Or the signing secret does not match the Linear application that sent the event, a
 proxy changed the raw body, or the event timestamp is stale. Do not parse and
 re-serialize the body in a gateway before forwarding it. A secret saved on one
 connection does not authorize events for another.

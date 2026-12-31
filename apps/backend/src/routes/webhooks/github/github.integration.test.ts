@@ -362,7 +362,7 @@ describe("GitHub webhooks reach only the connections they belong to (Postgres)",
         { action, installation: { id: ownAppInstallationId } },
       )
 
-      expect(res.status).toBe(503)
+      expect(res.status).toBe(401)
       const rows = await listGithubConnectionsForOrg(seed.orgId)
       expect(rows.map((row) => row.installationId)).toEqual([null])
     },

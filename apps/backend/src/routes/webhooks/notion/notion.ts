@@ -151,6 +151,16 @@ async function handleProvisioning(
   return c.json({ verified: true }, 200)
 }
 
+/**
+ * The caller chooses the workspace and the integration in the body. Thus an
+ * event with no secret to check it gets the same answer as a wrong signature,
+ * and the log keeps the reason.
+ */
+function refuseWithoutSecret(c: Context<AppEnv>, connectionIds: string[]) {
+  getLogger().warn("notion_webhook_secret_missing", { connectionIds })
+  return c.json({ error: "Unauthorized" }, 401)
+}
+
 async function handleNotionWebhook(c: Context<AppEnv>) {
   const rawBody = await c.req.raw.text()
   let payload: unknown
@@ -171,9 +181,7 @@ async function handleNotionWebhook(c: Context<AppEnv>) {
   const signature = c.req.header("x-notion-signature")
 
   if (!parsed.data.workspace_id && !parsed.data.integration_id) {
-    if (!envSecret) {
-      return c.json({ error: "Notion webhook secret not configured" }, 503)
-    }
+    if (!envSecret) return refuseWithoutSecret(c, [])
     if (!hasValidNotionSignature(rawBody, signature, envSecret)) {
       return c.json({ error: "Unauthorized" }, 401)
     }
@@ -199,7 +207,10 @@ async function handleNotionWebhook(c: Context<AppEnv>) {
       Boolean(envSecret) ||
       candidates.some((candidate) => candidate.stored.webhookSecretEnc)
     if (!anySecret) {
-      return c.json({ error: "Notion webhook secret not configured" }, 503)
+      return refuseWithoutSecret(
+        c,
+        candidates.map((candidate) => candidate.connection.id),
+      )
     }
     return c.json({ error: "Unauthorized" }, 401)
   }
