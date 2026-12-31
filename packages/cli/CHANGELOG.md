@@ -1,5 +1,11 @@
 # ctxpipe
 
+## 1.1.0
+
+### Features
+
+- 26a343b: **CLI:** Search Workspace knowledge and code from the terminal. Open sources, follow links and use JSON results in scripts.
+
 ## 1.0.0
 
 **ctxpipe CLI 1.0.0.** The `ctxpipe` CLI connects your coding agents to ctxpipe, and it keeps the rules of your team in your repository. `ctxpipe init` sets up the MCP server of ctxpipe in the agent hosts that you use. The memory kit finds the rules and corrections that you give your agents and keeps them as candidates. When you or a review agent accept a candidate, it goes into `.ai/memory` as a normal change that people review. Before a task, the agents in the repository read the rules that fit it. With 1.0, the CLI can also set up, deploy and verify a self-hosted ctxpipe on AWS.
