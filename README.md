@@ -110,6 +110,19 @@ also showed no clear difference. All eight questions used GitHub alone.
   [hosted security](https://docs.ctxpipe.ai/docs/resources/security) and
   [data and privacy](https://docs.ctxpipe.ai/docs/resources/data-processing).
 
+### Search from a terminal
+
+After you create a Workspace, authorize the [CLI](https://docs.ctxpipe.ai/docs/mcp/cli) and search for a decision.
+
+```sh
+npm install --global --ignore-scripts ctxpipe
+ctxpipe auth login --mcp
+ctxpipe workspaces
+ctxpipe search "Why did we change the retry policy?"
+```
+
+Use `ctxpipe read -- "$ref"` with a ref from the results. Keep the ref in a quoted variable. Put `--json` before `--` for scripts.
+
 ### Connect your coding agent
 
 Create a Workspace and link a code repository. For

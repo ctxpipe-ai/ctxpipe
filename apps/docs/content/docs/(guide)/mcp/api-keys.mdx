@@ -47,7 +47,8 @@ The CLI writes that reference for you:
 npx ctxpipe mcp add --client cursor --scope both --auth api-key --non-interactive
 ```
 
-The CLI never creates a key and never reads `CTXPIPE_API_KEY`.
+The setup commands write the reference only. [CLI reads](/docs/mcp/cli) and
+`doctor mcp` use the value of `CTXPIPE_API_KEY` when you set it.
 
 Start from the client configuration in
 [Configure a client by hand](/docs/mcp/mcp-docs#configure-a-client-by-hand),

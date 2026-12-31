@@ -75,18 +75,14 @@ scope. Without that rule, it leaves each candidate open.
 
 ### Create the task
 
-Use the agent and the login that you work with. An agent can check only its
-own sessions.
+In Claude Code, create a local task in
+[Desktop scheduled tasks](https://code.claude.com/docs/en/desktop-scheduled-tasks).
+Use the login that you work with, because an agent can check only its own
+sessions. The task runs only while the app is open and the computer is awake.
 
-| Agent | Where to create it |
-| --- | --- |
-| Claude Code | A local task in [Desktop scheduled tasks](https://code.claude.com/docs/en/desktop-scheduled-tasks) |
-| Codex | A [scheduled task](https://learn.chatgpt.com/docs/automations?surface=app) that runs in your local project |
-
-Both need the desktop app open and the computer awake. Select a checkout that
-stays on the default branch, so that the task runs no code from an unmerged
-branch. You can use a separate worktree, because all worktrees of a clone share
-the candidates. Use this prompt:
+Select a checkout that stays on the default branch, so that the task runs no
+code from an unmerged branch. You can use a separate worktree, because all
+worktrees of a clone share the candidates. Use this prompt:
 
 ```text
 Review the memory candidates of this repository.
@@ -101,11 +97,12 @@ Review the memory candidates of this repository.
    own branch. Do not change the tracked files of this checkout.
 4. If you accepted a rule, open one pull request with all accepted rules. Do
    not merge it.
-5. After the pull request is open, run
+5. When the pull request is open, or immediately if you accepted no rule, run
    `npx -y ctxpipe memory capture promote <id>` for each accepted line.
    Run `npx -y ctxpipe memory capture dismiss <id>` for each rejected line.
 6. Remove the worktree that you created. Report each line that you promoted,
-   dismissed or left open, with its ID, its quote and the reason.
+   dismissed or left open, with its ID, its quote and the reason. This report
+   replaces the short reply that the memory instructions ask for.
 ```
 
 </Step>
@@ -113,13 +110,20 @@ Review the memory candidates of this repository.
 
 ### Run it once while you watch
 
-Approve the commands that the task needs. Then check the pull request and run
-`npx ctxpipe memory capture digest`. It must show only the candidates that the
-agent left open. If the result is different, see
+Select **Run now** and approve the commands that the task needs. A later run
+stops at each command that you did not always allow. Then check the pull
+request and run `npx ctxpipe memory capture digest`. It must show only the
+candidates that the agent left open. If the result is different, see
 [diagnostics](/docs/local-memory/maintenance).
 
 </Step>
 </Steps>
+
+**In Codex, ask for the review in a normal session.** You can use the same
+prompt. A Codex [scheduled task](https://learn.chatgpt.com/docs/automations?surface=app)
+does not ask for approval. By default, its
+[sandbox](https://learn.chatgpt.com/docs/agent-approvals-security) has no network
+access and cannot write to `.git`, so this prompt fails there.
 
 The scheduled agent cannot check a rule that you typed in a different agent. It
 dismisses that rule unless a decision record supports it. If you use more than
@@ -131,7 +135,8 @@ lesson when you state it. The task report has the quote of each dismissed rule.
 ## Personal preferences
 
 An issue or a pull request can contain text that looks like a personal rule.
-A hook cannot prove who typed it. The digest gives only a count and the path to your private file for personal candidates.
+A hook cannot prove who typed it. For personal candidates, the digest gives
+only a count and the path to your private file.
 
 Open the file yourself. Add a preference to your personal instructions only
 if you want it. No agent closes a personal candidate. Close it with `npx ctxpipe memory capture promote <id>`
@@ -187,8 +192,8 @@ later in the same session can still become a candidate. Run
 
 ## After review
 
-Commit the accepted rule with the work. Explain the change and its reason
-in the pull request. After a merge, another agent can read the file in Git.
+Commit the accepted rule with the work that it came from. A scheduled review
+opens its own pull request. Explain the change and its reason in the pull request. After a merge, another agent can read the file in Git.
 If you link the repository to a Workspace, ctxpipe can also index the lesson
 and decision records. With pull request mirroring, agents can find the
 review history too.
