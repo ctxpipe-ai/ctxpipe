@@ -11,7 +11,7 @@ import {
   deleteForgeConnectionById,
   deleteForgeInstallationByOrgId,
   type ForgeInstallation,
-  getAtlassianUserAccessToken,
+  hasLinkedAtlassianAccount,
   getPendingForgeInstallationForUserInOtherOrg,
   listConfluenceSpacesByConnectionId,
   patchForgeConnectionTypedConfig,
@@ -650,8 +650,8 @@ export const atlassianConnectorRoutes = new OpenAPIHono<AppEnv>()
       return c.json({ error: "Unknown Confluence connection" }, 404)
     }
 
-    const [accessToken, isGithubLinked, syncTarget] = await Promise.all([
-      getAtlassianUserAccessToken(user.id),
+    const [isLinked, isGithubLinked, syncTarget] = await Promise.all([
+      hasLinkedAtlassianAccount(user.id),
       orgHasAnyGithubConnection(orgId),
       installation
         ? getConfluenceSyncTargetWithRepoByConnectionId(orgId, installation.id)
@@ -666,7 +666,7 @@ export const atlassianConnectorRoutes = new OpenAPIHono<AppEnv>()
 
     return c.json(
       {
-        isLinked: Boolean(accessToken),
+        isLinked,
         isInstalled: installation
           ? forgeConnectionIsInstalled(installation)
           : false,

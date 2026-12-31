@@ -1,8 +1,10 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
+import { setTokenUtil } from "better-auth/oauth2"
 import { and, eq } from "drizzle-orm"
 import { jwtVerify } from "jose"
 
 import type { AppEnv } from "../../app/env.js"
+import { getAuth } from "../../auth/config.js"
 import { parseEnv } from "../../config/env.js"
 import { getSystemDb } from "../../db/client.js"
 import { accounts, members, organizations } from "../../db/schema/auth.js"
@@ -184,6 +186,14 @@ export const atlassianOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
       ? new Date(Date.now() + tok.expires_in * 1000)
       : null
 
+    const authContext = await getAuth().$context
+    const accessToken = await setTokenUtil(
+      tok.access_token,
+      authContext as never,
+    )
+    const refreshToken =
+      (await setTokenUtil(tok.refresh_token, authContext as never)) ?? null
+
     const [existing] = await db
       .select()
       .from(accounts)
@@ -196,8 +206,8 @@ export const atlassianOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
       await db
         .update(accounts)
         .set({
-          accessToken: tok.access_token,
-          refreshToken: tok.refresh_token ?? null,
+          accessToken,
+          refreshToken,
           accessTokenExpiresAt: accessExp,
           scope: tok.scope ?? null,
           accountId: me.account_id,
@@ -210,8 +220,8 @@ export const atlassianOauthCallbackRoutes = new OpenAPIHono<AppEnv>().openapi(
         userId: user.id,
         accountId: me.account_id,
         providerId: "atlassian",
-        accessToken: tok.access_token,
-        refreshToken: tok.refresh_token ?? null,
+        accessToken,
+        refreshToken,
         accessTokenExpiresAt: accessExp,
         scope: tok.scope ?? null,
         idToken: null,

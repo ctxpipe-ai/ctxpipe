@@ -387,6 +387,10 @@ export function createBetterAuth() {
       },
     },
     account: {
+      // The access and refresh tokens of the providers, with AUTH_SECRET. ID
+      // tokens stay plain text. Code that writes `accounts` directly must use
+      // `setTokenUtil`.
+      encryptOAuthTokens: true,
       accountLinking: {
         // No `trustedProviders`: a social sign-in links to the user with the same
         // email only when the provider says that the email is verified.

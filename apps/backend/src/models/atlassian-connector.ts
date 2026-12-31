@@ -55,10 +55,10 @@ function normalizeForgeInstallationIdForLookup(
   return t.replace(FORGE_ECOSYSTEM_INSTALLATION_ARI_PREFIX, "")
 }
 
-/** Must run inside {@link withOrgDbContext} (e.g. org-scoped API routes). */
-export async function getAtlassianUserAccessToken(
+/** Whether the user has an Atlassian account with a stored access token. */
+export async function hasLinkedAtlassianAccount(
   userId: string,
-): Promise<string | undefined> {
+): Promise<boolean> {
   const db = getSystemDb()
   const [row] = await db
     .select({ accessToken: accounts.accessToken })
@@ -67,7 +67,7 @@ export async function getAtlassianUserAccessToken(
       and(eq(accounts.userId, userId), eq(accounts.providerId, "atlassian")),
     )
     .limit(1)
-  return row?.accessToken ?? undefined
+  return Boolean(row?.accessToken)
 }
 
 /** Resolve by Forge ecosystem installation id (bare UUID or full ARI). */

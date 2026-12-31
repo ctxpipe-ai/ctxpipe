@@ -181,6 +181,8 @@ describe("Atlassian link callback (Postgres)", () => {
       accountId: atlassianAccountId,
       providerId: "atlassian",
       conflictingAccountId: `acc_atlassian_${suffix}`,
+      accessToken: expect.stringMatching(/^[0-9a-f]+$/),
+      refreshToken: expect.stringMatching(/^[0-9a-f]+$/),
     })
   })
 })

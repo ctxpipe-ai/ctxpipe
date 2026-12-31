@@ -23,7 +23,9 @@ same public backend origin.
 
 `AUTH_SECRET` protects sessions and encrypted auth material. Do not generate a
 new value on every deploy. A rotation can invalidate sessions. It can also
-prevent ctxpipe from reading the encrypted signing keys that you have. Plan each rotation
+prevent ctxpipe from reading the encrypted signing keys that you have. It also
+makes the stored tokens of sign-in providers unreadable: a user then authorizes
+GitHub again when ctxpipe needs their GitHub access. Plan each rotation
 as an operational change.
 
 <Callout type="warn" title="One public origin">

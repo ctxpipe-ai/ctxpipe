@@ -2,6 +2,7 @@ import "./observability/register.js"
 import type { Serve } from "bun"
 
 import { createApp } from "./app/app.js"
+import { encryptStoredProviderTokens } from "./auth/encrypt-stored-tokens.js"
 import { parseEnv } from "./config/env.js"
 import { closeDb } from "./db/client.js"
 import { writeModelCosts } from "./domain/model-cost-writer.js"
@@ -34,6 +35,8 @@ const app = createApp()
 // Before the server serves a request: `createApp` opened the database. The
 // top-level await holds the export, so Bun does not listen on a refusal.
 await refuseVercelSandboxRows()
+// Better Auth reads both forms, so the server does not wait for this.
+void encryptStoredProviderTokens()
 // Nitro: the pool of agent tasks and its sweep (ADR-082). A failed start
 // logs an error and tries again each minute.
 void startNitroBroker()
