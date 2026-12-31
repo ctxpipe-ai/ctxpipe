@@ -19,6 +19,8 @@ import {
 import { orgApiKeyCreators } from "../db/schema/org_api_key_creators.js"
 import { userTokenCutoffs } from "../db/schema/user_token_cutoffs.js"
 import { recordRefusedSignIn } from "./audit-events.js"
+import { isConnectionInPlace } from "./oauth-grants.js"
+import { readOAuthReferenceClaim } from "./oauth-organization.js"
 
 /*
  * A ban stops every way a user acts. ctxpipe does not load Better Auth's admin
@@ -380,13 +382,34 @@ function userInfoToken(ctx: {
   return typeof body === "string" ? body : undefined
 }
 
-/** The user of an access token that the token endpoint gave. */
-async function accessTokenUser(token: unknown): Promise<string | undefined> {
+/** The token of an introspection request, as Better Auth reads it. */
+function introspectedToken(ctx: { body?: unknown }): string | undefined {
+  const token = (ctx.body as Record<string, unknown> | undefined)?.token
+  return typeof token === "string" ? token.replace(/^Bearer /, "") : undefined
+}
+
+/**
+ * The connection of an access token: the claims of a JWT, or the stored row.
+ * Undefined for another token, for example a refresh token. A JWT comes from
+ * Better Auth, or Better Auth checked it.
+ */
+async function accessTokenConnection(token: unknown) {
   const claims = jwtClaims(token)
-  if (claims) return claims.sub
+  if (claims) {
+    const clientId = claims.client_id ?? claims.azp
+    return {
+      userId: claims.sub,
+      clientId: typeof clientId === "string" && clientId ? clientId : null,
+      referenceId: readOAuthReferenceClaim(claims),
+    }
+  }
   if (typeof token !== "string") return undefined
   const [row] = await getSystemDb()
-    .select({ userId: oauthAccessTokens.userId })
+    .select({
+      userId: oauthAccessTokens.userId,
+      clientId: oauthAccessTokens.clientId,
+      referenceId: oauthAccessTokens.referenceId,
+    })
     .from(oauthAccessTokens)
     .where(
       eq(
@@ -395,7 +418,21 @@ async function accessTokenUser(token: unknown): Promise<string | undefined> {
       ),
     )
     .limit(1)
-  return row?.userId ?? undefined
+  return row ? { ...row, userId: row.userId ?? undefined } : undefined
+}
+
+/** True when the user revoked the connection of this access token. */
+async function isConnectionRevoked(
+  userId: string,
+  token: string | undefined,
+): Promise<boolean> {
+  const connection = await accessTokenConnection(token)
+  if (!connection) return false
+  const { clientId, referenceId } = connection
+  return (
+    referenceId === false ||
+    !(await isConnectionInPlace({ userId, clientId, referenceId }))
+  )
 }
 
 /** Revoke each OAuth access and refresh token of the user. */
@@ -429,6 +466,8 @@ async function revokeOAuthTokens(db: Db, userId: string, now: Date) {
  * - the user info is refused and the introspection says `active: false`,
  *   also for a JWT from before a ban, and for a JWT of a user that an
  *   operator deleted (Better Auth checks such a JWT with no read of the user).
+ * The user info and the introspection also refuse a token whose connection
+ * the user revoked.
  */
 export function refuseBannedOAuthSubjects(): BetterAuthPlugin {
   return {
@@ -446,7 +485,8 @@ export function refuseBannedOAuthSubjects(): BetterAuthPlugin {
             if (returned instanceof Error) return
             const result = returned as Record<string, unknown>
             if (ctx.path === "/oauth2/token") {
-              const userId = await accessTokenUser(result.access_token)
+              const userId = (await accessTokenConnection(result.access_token))
+                ?.userId
               if (!userId) return
               const user = await banState(getSystemDb(), userId)
               if (!user || !isBanned(user)) return
@@ -470,7 +510,12 @@ export function refuseBannedOAuthSubjects(): BetterAuthPlugin {
             const refused =
               !user ||
               isBanned(user) ||
-              (issuedAt !== undefined && (await isTokenRevoked(sub, issuedAt)))
+              (issuedAt !== undefined &&
+                (await isTokenRevoked(sub, issuedAt))) ||
+              (await isConnectionRevoked(
+                sub,
+                introspect ? introspectedToken(ctx) : userInfoToken(ctx),
+              ))
             if (!refused) return
             if (introspect) return ctx.json({ active: false })
             throw new APIError("UNAUTHORIZED", {

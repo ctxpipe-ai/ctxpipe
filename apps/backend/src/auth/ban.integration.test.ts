@@ -18,6 +18,7 @@ import {
   members,
   oauthAccessTokens,
   oauthClients,
+  oauthConsents,
   oauthRefreshTokens,
   sessions,
   users,
@@ -31,6 +32,7 @@ import {
 } from "../openworkflow/workflows/admin.js"
 import { registerAuthRoutes } from "../routes/auth.js"
 import { withTestRequestLogger } from "../test/hono-test-logger.js"
+import { addOAuthConsent } from "../test/oauth-consent.js"
 import { endSessionOfBannedUser } from "./ban.js"
 import { DEVICE_LOGIN_CLIENT_ID, getAuth } from "./config.js"
 import {
@@ -281,6 +283,11 @@ describe("a ban (Postgres)", () => {
 
     // An opaque access token, as an OAuth client without a JWT gets it.
     const opaque = `opaque_${randomUUID()}`
+    await addOAuthConsent({
+      userId: seed.userId,
+      clientId: oauthClientId,
+      referenceId: seed.orgId,
+    })
     await db.insert(oauthAccessTokens).values({
       id: generateObjectId("oat"),
       token: createHash("sha256").update(opaque).digest("base64url"),
@@ -577,6 +584,16 @@ describe("a ban (Postgres)", () => {
           }).toString(),
         })
       ).json()) as { active: boolean }
+    expect(await introspect()).toMatchObject({ active: true })
+
+    // A revoked connection: its consent is gone.
+    const connection = eq(oauthConsents.clientId, client.clientId)
+    const consents = await getSystemDb()
+      .delete(oauthConsents)
+      .where(connection)
+      .returning()
+    expect(await introspect()).toEqual({ active: false })
+    await getSystemDb().insert(oauthConsents).values(consents)
     expect(await introspect()).toMatchObject({ active: true })
 
     // The organization keeps no member, so the job deletes no organization.

@@ -28,6 +28,21 @@ export function oauthAccessTokenClaims(
     : { [OAUTH_ORGANIZATION_CLAIM]: referenceId }
 }
 
+/**
+ * The grant reference of a JWT access token: the grant id claim, else the
+ * legacy org id claim, else null. `false` when a claim is present but invalid.
+ */
+export function readOAuthReferenceClaim(
+  payload: Record<string, unknown>,
+): string | null | false {
+  for (const claim of [OAUTH_GRANT_CLAIM, OAUTH_ORGANIZATION_CLAIM]) {
+    const value = payload[claim]
+    if (value === undefined) continue
+    return typeof value === "string" && value.length > 0 ? value : false
+  }
+  return null
+}
+
 type OAuthOrganizationBinding = {
   requiresSelection: boolean
   referenceId: string | null

@@ -40,9 +40,10 @@ export async function setOrganizations(
 
 /**
  * Revoke one user's grant: its org set, and that user's consent and tokens.
- * A JWT access token that is still valid then resolves to an empty set, so
- * each call is denied. Only a grant id is accepted: a legacy org-id reference
- * is shared by many users and must not be deleted this way.
+ * A JWT access token that is still valid is then refused
+ * ({@link isConnectionInPlace}), and its org set is empty. Only a grant id is
+ * accepted: a legacy org-id reference is shared by many users and must not be
+ * deleted this way.
  */
 export async function revokeOAuthGrant(input: {
   grantId: string
@@ -218,45 +219,53 @@ export async function listConnectedApps(
   })
 }
 
-/** The consents of one user and client with one reference, which can be null. */
-function consentKey(input: {
-  userId: string
-  clientId: string
-  referenceId: string | null
-}) {
+/** The rows of one user and client with one reference, which can be null. */
+function connectionRows(
+  table:
+    | typeof oauthConsents
+    | typeof oauthAccessTokens
+    | typeof oauthRefreshTokens,
+  key: { userId: string; clientId: string; referenceId: string | null },
+) {
   return and(
-    eq(oauthConsents.userId, input.userId),
-    eq(oauthConsents.clientId, input.clientId),
-    input.referenceId === null
-      ? isNull(oauthConsents.referenceId)
-      : eq(oauthConsents.referenceId, input.referenceId),
+    eq(table.userId, key.userId),
+    eq(table.clientId, key.clientId),
+    key.referenceId === null
+      ? isNull(table.referenceId)
+      : eq(table.referenceId, key.referenceId),
   )
 }
 
 /**
- * Whether a connection with no grant id is still in place: the user's consent
- * is there. A client that skips the consent page has no consent to revoke. A
- * connection with a grant id needs no such read: each call checks its org set.
+ * Whether the connection of an access token is still in place: the consent of
+ * this user, client and reference is there. A client that skips the consent
+ * page has no consent to revoke. A token with no client and no reference is
+ * from no connection.
  */
-export async function isLegacyConnectionLive(input: {
+export async function isConnectionInPlace(connection: {
   userId: string
-  clientId: string
+  clientId: string | null
   referenceId: string | null
 }): Promise<boolean> {
+  const { userId, clientId, referenceId } = connection
+  if (!clientId) return referenceId === null
   const db = getSystemDb()
   const [client] = await db
     .select({ id: oauthClients.id })
     .from(oauthClients)
     .where(
       and(
-        eq(oauthClients.clientId, input.clientId),
+        eq(oauthClients.clientId, clientId),
         or(
           eq(oauthClients.skipConsent, true),
           exists(
-            db
-              .select({ id: oauthConsents.id })
-              .from(oauthConsents)
-              .where(consentKey(input)),
+            db.select({ id: oauthConsents.id }).from(oauthConsents).where(
+              connectionRows(oauthConsents, {
+                userId,
+                clientId,
+                referenceId,
+              }),
+            ),
           ),
         ),
       ),
@@ -312,8 +321,7 @@ export async function setConnectedAppOrganizations(input: {
 /**
  * Revoke one of the user's consents. A grant goes through `revokeOAuthGrant`.
  * A legacy consent (an org-id reference that many users share) deletes only
- * this user's consent and the tokens of that user and client. A JWT access
- * token of it is then refused ({@link isLegacyConnectionLive}).
+ * this user's consent and the tokens of that user and client.
  */
 export async function revokeConnectedApp(input: {
   userId: string
@@ -326,33 +334,14 @@ export async function revokeConnectedApp(input: {
     await revokeOAuthGrant({ grantId: consent.referenceId, userId })
     return true
   }
-  const { clientId, referenceId } = consent
+  const key = {
+    userId,
+    clientId: consent.clientId,
+    referenceId: consent.referenceId,
+  }
   await getSystemDb().transaction(async (tx) => {
-    await tx
-      .delete(oauthAccessTokens)
-      .where(
-        and(
-          referenceId === null
-            ? isNull(oauthAccessTokens.referenceId)
-            : eq(oauthAccessTokens.referenceId, referenceId),
-          eq(oauthAccessTokens.userId, userId),
-          eq(oauthAccessTokens.clientId, clientId),
-        ),
-      )
-    await tx
-      .delete(oauthRefreshTokens)
-      .where(
-        and(
-          referenceId === null
-            ? isNull(oauthRefreshTokens.referenceId)
-            : eq(oauthRefreshTokens.referenceId, referenceId),
-          eq(oauthRefreshTokens.userId, userId),
-          eq(oauthRefreshTokens.clientId, clientId),
-        ),
-      )
-    await tx
-      .delete(oauthConsents)
-      .where(consentKey({ userId, clientId, referenceId }))
+    for (const table of [oauthAccessTokens, oauthRefreshTokens, oauthConsents])
+      await tx.delete(table).where(connectionRows(table, key))
   })
   return true
 }

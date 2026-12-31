@@ -34,12 +34,8 @@ import {
   MCP_READ_SCOPE,
   quoteHeaderValue,
 } from "./mcp-scopes.js"
-import { isLegacyConnectionLive } from "./oauth-grants.js"
-import {
-  isOAuthGrantId,
-  OAUTH_GRANT_CLAIM,
-  OAUTH_ORGANIZATION_CLAIM,
-} from "./oauth-organization.js"
+import { isConnectionInPlace } from "./oauth-grants.js"
+import { readOAuthReferenceClaim } from "./oauth-organization.js"
 
 /** Seconds — small skew between issuers, clients, and this server (Better Auth / jose guidance). */
 const JWT_CLOCK_TOLERANCE_SECONDS = 60
@@ -640,36 +636,6 @@ export const withOrgApiKeyAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   return next()
 }
 
-/**
- * The grant reference of a JWT access token: the grant id claim, else the
- * legacy org id claim, else null. `false` when a claim is present but invalid.
- */
-function readOAuthReferenceClaim(
-  payload: Record<string, unknown>,
-): string | null | false {
-  for (const claim of [OAUTH_GRANT_CLAIM, OAUTH_ORGANIZATION_CLAIM]) {
-    const value = payload[claim]
-    if (value === undefined) continue
-    return typeof value === "string" && value.length > 0 ? value : false
-  }
-  return null
-}
-
-/**
- * False for a JWT access token of a connection that the user revoked. The org
- * set of a grant id does this for each call. A JWT with no client and no
- * reference is from no connection.
- */
-async function isConnectionInPlace(
-  userId: string,
-  clientId: string | null,
-  referenceId: string | null,
-): Promise<boolean> {
-  if (referenceId && isOAuthGrantId(referenceId)) return true
-  if (!clientId) return referenceId === null
-  return isLegacyConnectionLive({ userId, clientId, referenceId })
-}
-
 async function authenticateBearer(
   c: Context<AppEnv>,
   next: Next,
@@ -691,6 +657,14 @@ async function authenticateBearer(
     if (opaque) {
       const banned = refuseBannedUser(c, opaque.user)
       if (banned) return banned
+      if (
+        !(await isConnectionInPlace({
+          userId: opaque.user.id,
+          clientId: opaque.oauthClientId,
+          referenceId: opaque.oauthReferenceId,
+        }))
+      )
+        return unauthorized(c, "token_revoked", "The access token was revoked")
       c.set("personalApiKeyId", null)
       c.set("session", opaque.session)
       c.set("user", opaque.user)
@@ -886,7 +860,7 @@ async function authenticateBearer(
   if (tokenSessionContext) {
     const banned = refuseBannedUser(c, tokenSessionContext.user)
     if (banned) return banned
-    // No row can revoke a JWT: a ban sets a time before which none counts.
+    // A ban writes a time, and a JWT from before it does not count.
     if (await isTokenRevoked(tokenSessionContext.user.id, payload.iat))
       return unauthorized(c, "token_revoked", "The access token was revoked")
     const clientIdClaim = payload.client_id ?? payload.azp
@@ -895,11 +869,11 @@ async function authenticateBearer(
         ? clientIdClaim
         : null
     if (
-      !(await isConnectionInPlace(
-        tokenSessionContext.user.id,
+      !(await isConnectionInPlace({
+        userId: tokenSessionContext.user.id,
         clientId,
-        oauthReferenceClaim,
-      ))
+        referenceId: oauthReferenceClaim,
+      }))
     )
       return unauthorized(c, "token_revoked", "The access token was revoked")
     c.set("personalApiKeyId", null)
