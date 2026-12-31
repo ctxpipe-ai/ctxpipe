@@ -27,12 +27,14 @@ export function DocsFooter() {
       if (!reopened.current) setConsent(next)
     }
     void sync()
-    // The choice can change on the website while this page is in the background.
+    // The choice can change on the website while this page is open, also in a second window.
     document.addEventListener("visibilitychange", sync)
     window.addEventListener("pageshow", sync)
+    window.addEventListener("focus", sync)
     return () => {
       document.removeEventListener("visibilitychange", sync)
       window.removeEventListener("pageshow", sync)
+      window.removeEventListener("focus", sync)
     }
   }, [])
 

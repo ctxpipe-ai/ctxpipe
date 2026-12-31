@@ -179,6 +179,17 @@ test("a page that was open gets the choice that the visitor made on the website"
   }
 })
 
+test("the banner asks again when the choice is gone from an open page", async () => {
+  jar.set("ctxpipe_consent", "granted")
+  open(from("DE"))
+  assert.equal(await syncConsent(), "closed")
+  jar.delete("ctxpipe_consent")
+  jar.set("_ga", "1")
+  assert.equal(await syncConsent(), "open")
+  assert.deepEqual(commands().at(-1), denied)
+  assert.equal(jar.has("_ga"), false)
+})
+
 test("a different host sends nothing, has no banner, and keeps its cookies", async () => {
   jar.set("_ga", "1")
   for (const host of ["http://localhost:3003", "https://notctxpipe.ai"]) {

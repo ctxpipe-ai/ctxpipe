@@ -5,7 +5,7 @@
  * or without a country, the banner asks. The storage for ads stays off for all visitors.
  *
  * The choice is in the cookie `ctxpipe_consent`. https://www.ctxpipe.ai reads and writes the same cookie, so one choice
- * holds on both sites. Make each change to the cookie, the regions or the words of the banner on both sites.
+ * holds on both sites. The cookie, the regions and the words of the banner must be the same on both sites.
  */
 
 /** The tag of https://www.ctxpipe.ai, so that one property counts a visit to the site and the docs. */
@@ -96,14 +96,15 @@ export type ConsentState = "none" | "closed" | "open"
 export async function syncConsent(): Promise<ConsentState> {
   const { gtag, analyticsAsk } = window as TagWindow
   if (!gtag) return "none"
-  const ask = await analyticsAsk
+  // A page that started with a choice did not read the country. If that choice is gone, the banner asks.
+  const ask = (await analyticsAsk) ?? true
   const choice = storedChoice.exec(document.cookie)?.[1] as Choice | undefined
   if (choice) {
     applyChoice(choice)
     return "closed"
   }
   if (!ask) return "none"
-  removeAnalyticsCookies() // From a visit before the banner.
+  applyChoice("denied") // Without a choice, no earlier permission or cookie stays.
   return "open"
 }
 
