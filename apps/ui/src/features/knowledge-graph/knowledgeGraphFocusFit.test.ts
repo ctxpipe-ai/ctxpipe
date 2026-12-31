@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import {
-  buildFocusFitTarget,
   chooseRobustFocusFitIndices,
+  focusFitCoordinates,
 } from "./knowledgeGraphFocusFit"
 
 describe("chooseRobustFocusFitIndices", () => {
@@ -41,32 +41,24 @@ describe("chooseRobustFocusFitIndices", () => {
     expect(result).toEqual(Array.from({ length: 12 }, (_, index) => index))
   })
 
-  it("builds coordinates for the selected fit indices", () => {
-    const result = buildFocusFitTarget([2, 4], (index) => [index, index * 10])
-
-    expect(result.indices).toEqual([2, 4])
-    expect(result.coordinates).toEqual([2, 20, 4, 40])
+  it("gives the position of each point, and skips a point with none", () => {
+    expect(
+      focusFitCoordinates([2, 3, 4], (index) =>
+        index === 3 ? undefined : [index, index * 10],
+      ),
+    ).toEqual([2, 20, 4, 40])
   })
 
-  it("keeps the index fallback available when coordinates are missing", () => {
-    const result = buildFocusFitTarget([2, 4], () => undefined)
-
-    expect(result.indices).toEqual([2, 4])
-    expect(result.coordinates).toEqual([])
-  })
-
-  it("uses the robust strategy before producing fit coordinates", () => {
+  it("leaves out the distant points with the robust strategy", () => {
     const indices = Array.from({ length: 24 }, (_, index) => index)
-    const result = buildFocusFitTarget(
+    const coordinates = focusFitCoordinates(
       indices,
       (index) =>
         index >= 20 ? [1000 + index, 1000 + index] : [index, index % 3],
       { strategy: "robust" },
     )
 
-    expect(result.indices).toHaveLength(18)
-    expect(result.indices).not.toContain(20)
-    expect(result.indices).not.toContain(21)
-    expect(result.coordinates).toHaveLength(36)
+    expect(coordinates).toHaveLength(36)
+    expect(Math.max(...coordinates)).toBeLessThan(20)
   })
 })

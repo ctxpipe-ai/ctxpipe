@@ -1,4 +1,11 @@
-import { expect, fn, userEvent, waitFor, within } from "storybook/test"
+import {
+  expect,
+  fireEvent,
+  fn,
+  userEvent,
+  waitFor,
+  within,
+} from "storybook/test"
 
 import preview from "../../../.storybook/preview"
 import { waitForGraphReady } from "./graphReadyStory"
@@ -6,6 +13,26 @@ import {
   KnowledgeGraphCosmographCanvas,
   type KnowledgeGraphSelectionEvent,
 } from "./KnowledgeGraphCosmographCanvas"
+
+/** The place of a node on the screen. Its label is 5 px above its circle. */
+function nodePlace(root: HTMLElement, label: string) {
+  const box = within(root)
+    .getByText(label, { selector: ".css-label--label" })
+    .getBoundingClientRect()
+  return { clientX: box.left + box.width / 2, clientY: box.bottom + 10 }
+}
+
+/** Drags the primary pointer over `target`, from the first place to the last. */
+function drag(
+  target: Element,
+  [first, ...others]: { clientX: number; clientY: number }[],
+) {
+  fireEvent.pointerDown(target, { ...first, button: 0, isPrimary: true })
+  for (const place of others) {
+    fireEvent.pointerMove(target, { ...place, isPrimary: true })
+  }
+  fireEvent.pointerUp(target, { ...others.at(-1), isPrimary: true })
+}
 
 const meta = preview.meta({
   title: "Components/Knowledge Graph/Cosmograph Canvas",
@@ -125,8 +152,8 @@ const meta = preview.meta({
  * legends and the timeline show.
  */
 export const NativeLegends = meta.story({
-  // The WebGL canvas draws a new frame at each shot, and the cluster labels
-  // of Cosmograph move with it. The capture hides both.
+  // The layout still moves when the play ends, and the labels move with it.
+  // The capture hides both.
   parameters: {
     visual: { masks: ["canvas", ".css-label--labels-container"] },
   },
@@ -142,11 +169,17 @@ export const NativeLegends = meta.story({
 export const PaneNarrow = meta.story({
   decorators: [
     (Story) => (
-      <div className="relative h-[32rem] w-96 overflow-hidden bg-zinc-950">
+      <div className="@container relative h-[32rem] w-96 overflow-hidden bg-zinc-950">
         <Story />
       </div>
     ),
   ],
+  // With reduced motion the graph shows when its layout has stopped, so the
+  // screenshot holds the nodes and their labels.
+  tags: ["reduced-motion"],
+  play: async ({ canvasElement }) => {
+    await waitForGraphReady(canvasElement)
+  },
 })
 
 /**
@@ -161,6 +194,12 @@ export const PaneWide = meta.story({
       </div>
     ),
   ],
+  // With reduced motion the graph shows when its layout has stopped, so the
+  // screenshot holds the nodes and their labels.
+  tags: ["reduced-motion"],
+  play: async ({ canvasElement }) => {
+    await waitForGraphReady(canvasElement)
+  },
 })
 
 /**
@@ -170,8 +209,8 @@ export const PaneWide = meta.story({
  */
 export const DrawerOpenDimsOverlays = meta.story({
   args: { drawerOpen: true },
-  // The WebGL canvas draws a new frame at each shot, and the cluster labels
-  // of Cosmograph move with it. The capture hides both.
+  // The layout still moves when the play ends, and the labels move with it.
+  // The capture hides both.
   parameters: {
     visual: { masks: ["canvas", ".css-label--labels-container"] },
   },
@@ -193,8 +232,8 @@ export const DrawerOpenDimsOverlays = meta.story({
  * button and that its label starts at the same x as the node names below it.
  */
 export const SearchFocusesMatches = meta.story({
-  // The WebGL canvas draws a new frame at each shot, and the cluster labels
-  // of Cosmograph move with it. The capture hides both.
+  // The layout still moves when the play ends, and the labels move with it.
+  // The capture hides both.
   parameters: {
     visual: { masks: ["canvas", ".css-label--labels-container"] },
   },
@@ -203,7 +242,8 @@ export const SearchFocusesMatches = meta.story({
     await waitForGraphReady(canvasElement)
     await userEvent.type(canvas.getByLabelText("Search nodes"), "service")
     const focus = await canvas.findByRole("button", { name: "Focus 2 results" })
-    const match = canvas.getByText("Public API")
+    // The node has a label with the same text on the canvas.
+    const match = canvas.getByText("Public API", { selector: "button span" })
     await document.fonts.ready
     // A house button sizes itself from its text: 36px at text-sm.
     expect(focus.getBoundingClientRect().height).toBe(36)
@@ -227,15 +267,16 @@ const timelineSelections =
  */
 export const TimelinePlaysWithoutRange = meta.story({
   args: { onSelectionChange: timelineSelections },
-  // The WebGL canvas draws a new frame at each shot, so the capture hides it.
+  // The layout still moves when the play ends, and the labels move with it.
+  // The capture hides both.
   parameters: {
-    visual: { masks: ["canvas"] },
+    visual: { masks: ["canvas", ".css-label--labels-container"] },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await waitForGraphReady(canvasElement)
     const playButton = canvas.getByRole("button", { name: "Play history" })
-    // The timeline moves the window one step on each tick of a 50 ms
+    // The playback moves the range one step on each tick of a 50 ms
     // interval. A pause after a wait can come one or two steps late, and then
     // the screenshot changes. Thus the play pauses in the third selection
     // callback, which is in the tick: the next tick does not occur.
@@ -259,6 +300,223 @@ export const TimelinePlaysWithoutRange = meta.story({
     for (const [i, start] of starts.slice(1).entries()) {
       await expect(start).toBeGreaterThan(starts[i] ?? start)
     }
+  },
+})
+
+/**
+ * Graph canvas of the knowledge graph, where a user explores how the files of a
+ * Workspace link: the user clicked the node Public API. The node has a ring, its
+ * neighbors stay bright with their labels, and all other nodes are dim.
+ */
+export const NodeSelected = meta.story({
+  tags: ["reduced-motion"],
+  play: async ({ canvasElement, args }) => {
+    await waitForGraphReady(canvasElement)
+    await document.fonts.ready
+    const graph = canvasElement.querySelector("canvas")
+    if (!graph) throw new Error("The engine made no canvas")
+    const place = nodePlace(canvasElement, "Public API")
+    fireEvent.pointerMove(graph, { ...place, isPrimary: true })
+    fireEvent.pointerDown(graph, { ...place, isPrimary: true })
+    fireEvent.click(graph, place)
+    await expect(args.onPointClick).toHaveBeenCalledTimes(1)
+    await expect(args.onPointClick).toHaveBeenCalledWith("api")
+    await expect(args.onBackgroundClick).not.toHaveBeenCalled()
+    // Only the node and its neighbors keep a label.
+    const labels = [...canvasElement.querySelectorAll(".css-label--label")]
+    await expect(labels.map((label) => label.textContent).sort()).toEqual([
+      "Authentication",
+      "PostgreSQL",
+      "Public API",
+    ])
+  },
+})
+
+/**
+ * Graph canvas of the knowledge graph, where a user explores how the files of a
+ * Workspace link: the user drew a lasso around the node Ingestion worker. That
+ * node stays bright, all others are dim, and the lasso tool is off again.
+ */
+export const LassoSelected = meta.story({
+  tags: ["reduced-motion"],
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    await waitForGraphReady(canvasElement)
+    await document.fonts.ready
+    const { clientX: x, clientY: y } = nodePlace(
+      canvasElement,
+      "Ingestion worker",
+    )
+    await userEvent.click(canvas.getByRole("button", { name: "Lasso select" }))
+    const lasso = canvasElement.querySelector("[data-lasso]")
+    if (!lasso) throw new Error("The lasso tool is not on")
+    drag(lasso, [
+      { clientX: x - 20, clientY: y - 20 },
+      { clientX: x + 20, clientY: y - 20 },
+      { clientX: x + 20, clientY: y + 20 },
+      { clientX: x - 20, clientY: y + 20 },
+    ])
+    await canvas.findByRole("button", { name: "Lasso select" })
+    await expect(args.onSelectionChange).toHaveBeenCalledTimes(1)
+    await expect(args.onSelectionChange).toHaveBeenCalledWith({
+      source: "lasso",
+      nodeIds: ["worker"],
+    })
+  },
+})
+
+/**
+ * Graph canvas of the knowledge graph, where a user explores how the files of a
+ * Workspace link: the user dragged over the first half of the timeline. The
+ * nodes and edges that were last observed in that range stay bright.
+ */
+export const TimeRangeSelected = meta.story({
+  tags: ["reduced-motion"],
+  play: async ({ canvasElement, args }) => {
+    await waitForGraphReady(canvasElement)
+    await document.fonts.ready
+    const brush = canvasElement.querySelector("[data-timeline-brush]")
+    if (!brush) throw new Error("The timeline has no brush")
+    const box = brush.getBoundingClientRect()
+    const clientY = box.top + box.height / 2
+    // The bars start 5 px from each side of the timeline.
+    const at = (share: number) => ({
+      clientX: box.left + 5 + (box.width - 10) * share,
+      clientY,
+    })
+    drag(brush, [at(0.1), at(0.3), at(0.5)])
+    await expect(args.onSelectionChange).toHaveBeenCalledTimes(1)
+    const day = 24 * 60 * 60 * 1000
+    const start = Date.parse("2026-07-18T00:00:00.000Z")
+    await expect(args.onSelectionChange).toHaveBeenCalledWith({
+      source: "timeline",
+      range: {
+        from: expect.closeTo(start + 0.9 * day, -3),
+        to: expect.closeTo(start + 4.5 * day, -3),
+      },
+    })
+    await expect(
+      canvasElement.querySelector("[data-timeline-range]"),
+    ).toBeInTheDocument()
+  },
+})
+
+/**
+ * Graph canvas of the knowledge graph, where a user explores how the files of a
+ * Workspace link: the user drew a lasso while the history played, and then moved
+ * the end of the time range with the keyboard. The lasso stops the playback, and
+ * the time range takes the place of the lasso.
+ */
+export const LassoThenTimelineEdge = meta.story({
+  tags: ["reduced-motion"],
+  parameters: {
+    visual: {
+      skip: "Behavior test: LassoSelected and TimeRangeSelected show the states.",
+    },
+  },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    await waitForGraphReady(canvasElement)
+    await document.fonts.ready
+    const { clientX: x, clientY: y } = nodePlace(
+      canvasElement,
+      "Ingestion worker",
+    )
+    await userEvent.click(canvas.getByRole("button", { name: "Play history" }))
+    await userEvent.click(canvas.getByRole("button", { name: "Lasso select" }))
+    const lasso = canvasElement.querySelector("[data-lasso]")
+    if (!lasso) throw new Error("The lasso tool is not on")
+    drag(lasso, [
+      { clientX: x - 20, clientY: y - 20 },
+      { clientX: x + 20, clientY: y - 20 },
+      { clientX: x + 20, clientY: y + 20 },
+      { clientX: x - 20, clientY: y + 20 },
+    ])
+    await canvas.findByRole("button", { name: "Play history" })
+    await expect(
+      canvasElement.querySelector("[data-timeline-range]"),
+    ).not.toBeInTheDocument()
+    await expect(args.onSelectionChange).toHaveBeenLastCalledWith({
+      source: "lasso",
+      nodeIds: ["worker"],
+    })
+
+    // A key press on the edge of the range gives this change.
+    const rangeEnd = canvas.getByRole("slider", { name: "Range end" })
+    fireEvent.change(rangeEnd, { target: { value: "179" } })
+    const start = Date.parse("2026-07-18T00:00:00.000Z")
+    const end = Date.parse("2026-07-27T00:00:00.000Z")
+    await expect(args.onSelectionChange).toHaveBeenLastCalledWith({
+      source: "timeline",
+      range: {
+        from: start,
+        to: expect.closeTo(end - (end - start) / 180, -3),
+      },
+    })
+    // The graph has more than the lasso again: the labels of the range show.
+    await waitFor(() =>
+      expect(
+        canvasElement.querySelectorAll(".css-label--label").length,
+      ).toBeGreaterThan(1),
+    )
+    fireEvent.change(rangeEnd, { target: { value: "180" } })
+    await expect(args.onSelectionChange).toHaveBeenLastCalledWith(null)
+  },
+})
+
+/**
+ * Graph canvas of the knowledge graph, where a user explores how the files of a
+ * Workspace link: the user pressed Capture screenshot. The play reads the PNG
+ * that the browser downloads and finds the color of a node in it.
+ */
+export const ScreenshotHoldsGraph = meta.story({
+  tags: ["reduced-motion"],
+  parameters: {
+    visual: {
+      skip: "Behavior test: it ends in the same state as PaneWide.",
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await waitForGraphReady(canvasElement)
+    const downloads: HTMLAnchorElement[] = []
+    const images: Blob[] = []
+    const click = HTMLAnchorElement.prototype.click
+    const createObjectURL = URL.createObjectURL
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      downloads.push(this)
+    }
+    URL.createObjectURL = (image: Blob) => {
+      images.push(image)
+      return createObjectURL(image)
+    }
+    try {
+      await userEvent.click(
+        within(canvasElement).getByRole("button", {
+          name: "Capture screenshot",
+        }),
+      )
+      await waitFor(() => expect(downloads).toHaveLength(1))
+    } finally {
+      HTMLAnchorElement.prototype.click = click
+      URL.createObjectURL = createObjectURL
+    }
+    await expect(downloads[0]?.download).toBe("ctxpipe-knowledge-graph.png")
+    const [image] = images
+    if (!image) throw new Error("No image")
+    const bitmap = await createImageBitmap(image)
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext(
+      "2d",
+    )
+    if (!context) throw new Error("No 2D context")
+    context.drawImage(bitmap, 0, 0)
+    const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height)
+    // The color of the most frequent kind, Service: #0f5fa8.
+    let nodePixels = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] === 0x0f && data[i + 1] === 0x5f && data[i + 2] === 0xa8)
+        nodePixels++
+    }
+    await expect(nodePixels).toBeGreaterThan(20)
   },
 })
 

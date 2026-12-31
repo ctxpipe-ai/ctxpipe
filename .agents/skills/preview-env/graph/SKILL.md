@@ -1,6 +1,6 @@
 ---
 name: preview-env-graph
-description: Workspace Graph pane (Cosmograph): canvas, node detail, and direct-URL reload (preview-env).
+description: Workspace Graph pane: canvas, node detail, and direct-URL reload (preview-env).
 disable-model-invocation: true
 ---
 

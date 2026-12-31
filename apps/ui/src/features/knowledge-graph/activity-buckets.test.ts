@@ -34,6 +34,16 @@ describe("activityBuckets", () => {
     expect(buckets?.rangeEnd).toBe(jul21 + 70 * DAY)
   })
 
+  it("covers only the time of the stamps when the limit allows it", () => {
+    const buckets = activityBuckets([jul21, jul21 + DAY], {
+      minBuckets: 4,
+      maxBuckets: 4,
+      minSpan: 1,
+    })
+    expect(buckets?.counts).toEqual([1, 0, 0, 1])
+    expect(buckets?.rangeEnd).toBe(jul21 + DAY)
+  })
+
   it("has no buckets for no stamps", () => {
     expect(activityBuckets([], { minBuckets: 4, maxBuckets: 16 })).toBeNull()
   })

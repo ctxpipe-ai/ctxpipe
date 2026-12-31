@@ -21,7 +21,6 @@ trustPolicyExclude:
   - '@vercel/detect-agent@1.2.5'
   - 'chokidar@4.0.3'
   - 'semver@6.3.1'
-  - 'undici-types@6.21.0'
 
 # pnpm runs no dependency build script. Each package with a build script is
 # listed as false, so that an install stops at a new one (strictDepBuilds).
@@ -49,14 +48,14 @@ verifyDepsBeforeRun: false
 
 overrides:
   '@daveyplate/better-auth-ui>better-call': 1.4.6
-  '@luma.gl/core': 9.2.6
-  '@luma.gl/engine': 9.2.6
-  '@luma.gl/webgl': 9.2.6
-  '@luma.gl/shadertools': 9.2.6
-  '@luma.gl/constants': 9.2.6
+  # One luma.gl for the graph engine: this is the range that the exact version of @cosmos.gl/graph in apps/ui names in
+  # its peerDependencies. Change the two together (scripts/ci/pins.json). Remove these when the engine is removed.
+  '@luma.gl/core': ~9.3.0
+  '@luma.gl/engine': ~9.3.0
+  '@luma.gl/webgl': ~9.3.0
+  '@luma.gl/shadertools': ~9.3.0
 
 patchedDependencies:
-  '@cosmograph/cosmograph@2.2.1': patches/@cosmograph__cosmograph@2.2.1.patch
   # CTX-2014. AuthView gets an optional `defaultEmail` prop, which it gives to SignUpForm as the first value of its
   # email field. The invite page fills the invited address from the link, and the person can change it. Upstream 3.4.0
   # has no way to set it. Apply it again on each version bump: the play of the story Pages/Invite > Prefilled Email

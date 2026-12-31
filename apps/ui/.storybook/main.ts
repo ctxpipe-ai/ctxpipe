@@ -1,4 +1,4 @@
-import { dirname, resolve } from "node:path"
+import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { defineMain } from "@storybook/react-vite/node"
@@ -19,13 +19,6 @@ import { tanstackStartPlugin } from "storybook-addon-tanstack-start/plugin"
 import type { Plugin, PluginOption } from "vite"
 import { mergeConfig } from "vite"
 import tsconfigPaths from "vite-tsconfig-paths"
-
-const __dirname = dirname(fileURLToPath(import.meta.url))
-
-const cosmographStyleAlias = resolve(
-  __dirname,
-  "../src/cosmograph/style.module.css",
-)
 
 function getAbsolutePath(value: string) {
   return dirname(fileURLToPath(import.meta.resolve(`${value}/package.json`)))
@@ -99,7 +92,6 @@ export default defineMain({
           "@tanstack/react-router",
         ],
         alias: {
-          "@/cosmograph/style.module.css": cosmographStyleAlias,
           "@tanstack/react-router": tanstackReactRouterEsm,
           "use-sync-external-store/shim/with-selector":
             useSyncExternalStoreWithSelectorShim,
@@ -112,7 +104,6 @@ export default defineMain({
         rolldownOptions: {
           resolve: {
             alias: {
-              "@/cosmograph/style.module.css": cosmographStyleAlias,
               "@tanstack/react-router": tanstackReactRouterEsm,
               "use-sync-external-store/shim/with-selector":
                 useSyncExternalStoreWithSelectorShim,

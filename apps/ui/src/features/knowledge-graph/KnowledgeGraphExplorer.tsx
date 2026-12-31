@@ -208,8 +208,8 @@ export function KnowledgeGraphExplorer({
     return facts
   }, [data, nodeById])
 
-  /* Pass rich semantic columns through to Cosmograph so its stock search,
-   * legends, bars, timeline, and histogram can use native accessors. */
+  /* The rows that the canvas needs for its search, labels, legends and
+   * timeline. */
   const graphPoints = useMemo(() => {
     const degrees: number[] = []
     for (const n of sanitizedNodes) {
@@ -281,8 +281,8 @@ export function KnowledgeGraphExplorer({
   }, [sanitizedNodes, nodeFacts])
 
   /* Product-specific selection bridge: drawer and deep-link focus can still
-   * steer the canvas, while stock Cosmograph controls own search/filter
-   * selection. */
+   * steer the canvas, while the controls of the canvas own the search and
+   * filter selection. */
   useEffect(() => {
     if (!data) return
 
@@ -300,10 +300,8 @@ export function KnowledgeGraphExplorer({
   }, [data, selectedId, nodeById])
 
   const onPointClick = useCallback((id: string | null) => {
-    if (id) {
-      setGraphSelection(null)
-      cgRef.current?.clearSelectionFilters()
-    }
+    // The canvas has selected the node and cleared its other filters.
+    if (id) setGraphSelection(null)
     setSelectedId(id)
   }, [])
 
@@ -320,8 +318,8 @@ export function KnowledgeGraphExplorer({
   )
 
   const onBackgroundClick = useCallback(() => {
-    // Cosmograph already handles its own "empty click" reset flow; only clear
-    // product chrome here to avoid re-entering graph state updates mid-event.
+    // The canvas clears its own selection on a click on the background, so
+    // clear only the product chrome here.
     clearGraphSelection({ resetCanvas: false })
   }, [clearGraphSelection])
 
@@ -490,7 +488,8 @@ export function KnowledgeGraphExplorer({
       source: "timeline",
       title: `${edgeCount.toLocaleString()} edges in range`,
       description:
-        "Time filter from the historigram. The graph itself is filtered through Cosmograph crossfilter; this panel summarizes the affected objects.",
+        "Time filter from the timeline. The graph dims the nodes and edges outside the range; this panel summarizes those inside it.",
+
       nodeIds,
       nodes,
       edgeCount,

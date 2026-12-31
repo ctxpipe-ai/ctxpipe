@@ -1034,7 +1034,7 @@ export const GraphPhasePending = meta.story({
  * state. The graph opens when a later read has it.
  */
 export const GraphRouteBuilding = meta.story({
-  tags: ["required"],
+  tags: ["required", "reduced-motion"],
   args: {
     pane: { kind: "graph" },
     workspace: {
@@ -1063,6 +1063,7 @@ export const GraphRouteBuilding = meta.story({
     intent:
       "Catches a graph route that answers building after a ready phase, and the pane then shows an error. The pane shows the building state and opens the graph when a later read has it. Not for a pending phase.",
     storyRoute: graphPaneRoute,
+    visual: { skip: "Behavior test: it ends in the same state as Graph." },
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
@@ -1086,6 +1087,7 @@ export const GraphRouteBuilding = meta.story({
     )
     expect(graphGets.count).toBeGreaterThan(1)
     expect(canvas.queryByText("Could not load graph")).toBeNull()
+    await waitForGraphReady(canvasElement)
   },
 })
 

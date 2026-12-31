@@ -1,18 +1,6 @@
-import {
-  Cosmograph,
-  type CosmographConfig,
-  type CosmographDataPrepConfig,
-  CosmographProvider,
-  type CosmographRef,
-  CosmographSizeLegend,
-  CosmographTimeline,
-  type CosmographTimelineRef,
-  CosmographTypeColorLegend,
-  prepareCosmographData,
-} from "@cosmograph/react"
+import { Graph, type GraphConfig } from "@cosmos.gl/graph"
 import { IconHelp } from "@tabler/icons-react"
 import {
-  type CSSProperties,
   forwardRef,
   type ReactNode,
   useCallback,
@@ -27,16 +15,18 @@ import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { cn } from "@/lib/utils"
 
+import { activityBuckets } from "./activity-buckets"
 import { FloatingPanel } from "./FloatingPanel"
+import { buildGraphData, type GraphKind, startPositions } from "./graph-data"
+import { graphHighlight, type TimeRange } from "./graph-highlight"
+import { createGraphLabelLayer } from "./graph-label-layer"
+import { GraphLegends } from "./GraphLegends"
 import { GraphWaitState } from "./GraphWaitState"
-import { buildFocusFitTarget } from "./knowledgeGraphFocusFit"
-import {
-  KIND_FALLBACK_COLOR,
-  KIND_PALETTE,
-  LINK_BASE,
-  PAGE_BG,
-  UNKNOWN_COLOR,
-} from "./theme"
+import { focusFitCoordinates } from "./knowledgeGraphFocusFit"
+import { LassoOverlay } from "./LassoOverlay"
+import { ObservationTimeline } from "./ObservationTimeline"
+import { LINK_BASE, PAGE_BG } from "./theme"
+import { firstPlaybackRange, nextPlaybackRange } from "./timeline-range"
 
 export type KnowledgeGraphCosmographCanvasHandle = {
   fitView: () => void
@@ -105,15 +95,21 @@ type KnowledgeGraphCosmographCanvasProps = {
   onSelectionChange: (selection: KnowledgeGraphSelectionEvent | null) => void
 }
 
-type TimelineSelection =
-  | [Date, Date]
-  | [number, number]
-  | Array<Date | number>
-  | undefined
+/** The points that the user or the page selected. */
+type PointSelection = {
+  indices: number[]
+  /** Select the neighbors of the points too. */
+  withNeighbors: boolean
+  /** The point with the focus ring. */
+  focus?: number
+  /** From the lasso: the page then lists these points. */
+  isLasso?: boolean
+}
 
 const REVEAL_AFTER_FIT_MS = 80
 const REVEAL_AFTER_REBUILD_MS = 250
 const FOCUS_FIT_PADDING = 0.12
+const VIEW_FIT_PADDING = 0.15
 /**
  * Camera moves help the user follow a node, so they animate, but for 250 ms
  * at most (DESIGN.md "Motion").
@@ -122,6 +118,7 @@ const CAMERA_MOVE_MS = 250
 const INITIAL_EXTENTS_FIT_PADDING = 0.1
 const GRAPH_SIMULATION_RESTART_ALPHA = 0.35
 const INITIAL_SIMULATION_AUTO_SETTLE_MS = 7000
+const TIMELINE_BAR_COUNT = 180
 const GRAPH_SIMULATION_PRESET = {
   simulationDecay: 1800,
   simulationGravity: 0.46,
@@ -130,10 +127,14 @@ const GRAPH_SIMULATION_PRESET = {
   simulationLinkDistance: 2,
   simulationFriction: 0.77,
   simulationCluster: 0.1,
-} satisfies Partial<CosmographConfig>
+} satisfies GraphConfig
 
-/** Hide only the very first layout scramble, then reveal while Cosmograph's
- * simulation is still alive so the graph visibly relaxes like the stock demos. */
+/**
+ * The canvas of the knowledge graph, with its tools, search, legends and
+ * timeline. The engine (cosmos.gl) does the layout and draws the graph. The
+ * first moments of the layout are hidden. The graph shows while it still moves,
+ * so the user sees how it settles.
+ */
 export const KnowledgeGraphCosmographCanvas = forwardRef<
   KnowledgeGraphCosmographCanvasHandle,
   KnowledgeGraphCosmographCanvasProps
@@ -153,34 +154,33 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
   },
   ref,
 ) {
-  const cosmographRef = useRef<CosmographRef>(undefined)
-  const hostRef = useRef<HTMLDivElement>(null)
-  const timelineRef = useRef<CosmographTimelineRef>(undefined)
-  const [config, setConfig] = useState<CosmographConfig | null>(null)
-  const [isSettled, setIsSettled] = useState(false)
+  const graphHostRef = useRef<HTMLDivElement>(null)
+  const graphRef = useRef<Graph | null>(null)
+  const labelsRef = useRef<ReturnType<typeof createGraphLabelLayer> | null>(
+    null,
+  )
+  const [stage, setStage] = useState<
+    "preparing" | "layout" | "revealed" | "error"
+  >("preparing")
+  const [prepError, setPrepError] = useState<string | null>(null)
+  const isSettled = stage === "revealed"
   const [isSimulationRunning, setIsSimulationRunning] = useState(false)
   const [isLassoActive, setIsLassoActive] = useState(false)
-  const [isTimelineReady, setIsTimelineReady] = useState(false)
+  const [timeRange, setTimeRange] = useState<TimeRange | null>(null)
   const [isTimelinePlaying, setIsTimelinePlaying] = useState(false)
-  const [prepStage, setPrepStage] = useState<"idle" | "preparing" | "error">(
-    "idle",
-  )
-  const [prepError, setPrepError] = useState<string | null>(null)
-  // Cosmograph draws with WebGL 2. Check on the client only, so that the
+  // The engine draws with WebGL 2. Check on the client only, so that the
   // server render and the first client render agree.
-  const [webglMissing, setWebglMissing] = useState(false)
+  const [hasWebgl, setHasWebgl] = useState<boolean | null>(null)
   useEffect(() => {
     const probe = document.createElement("canvas").getContext("webgl2")
-    setWebglMissing(!probe)
+    setHasWebgl(probe !== null)
     // Give the probe context back; browsers allow only a few at a time.
     probe?.getExtension("WEBGL_lose_context")?.loseContext()
   }, [])
-  const hasInitialFitRef = useRef(false)
   const manualSimulationControlRef = useRef(false)
-  const initialAutoSettleArmedRef = useRef(false)
-  const pointIdsRef = useRef<string[]>([])
-  const pointIndexByIdRef = useRef<Map<string, number>>(new Map())
-  const isLassoActiveRef = useRef(false)
+  const selectionRef = useRef<PointSelection | null>(null)
+  const timeRangeRef = useRef<TimeRange | null>(null)
+  const lastPositionsRef = useRef(new Map<string, [number, number]>())
   const onPointClickRef = useRef(onPointClick)
   const onBackgroundClickRef = useRef(onBackgroundClick)
   const onSelectionChangeRef = useRef(onSelectionChange)
@@ -188,536 +188,419 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
   onBackgroundClickRef.current = onBackgroundClick
   onSelectionChangeRef.current = onSelectionChange
 
-  const handleCanvasPointIndex = useCallback((index: number) => {
-    onPointClickRef.current(pointIdsRef.current[index] ?? null)
+  const data = useMemo(() => buildGraphData(points, links), [points, links])
+
+  const history = useMemo(
+    () =>
+      activityBuckets(
+        data.linkTimes.filter((time) => time !== null),
+        {
+          minBuckets: TIMELINE_BAR_COUNT,
+          maxBuckets: TIMELINE_BAR_COUNT,
+          minSpan: 1,
+        },
+      ),
+    [data],
+  )
+  const historyRange = useMemo(
+    () => history && { from: history.rangeStart, to: history.rangeEnd },
+    [history],
+  )
+
+  const selectedIndices = useCallback((): number[] | null => {
+    const selection = selectionRef.current
+    if (!selection) return null
+    const neighbors = selection.withNeighbors
+      ? (graphRef.current?.getNeighboringPointIndices(selection.indices) ?? [])
+      : []
+    return [...new Set([...selection.indices, ...neighbors])]
   }, [])
 
-  const getPointIndicesForIds = useCallback((ids: string[]) => {
-    const indexById = pointIndexByIdRef.current
-    const seen = new Set<number>()
-    const indices: number[] = []
-    for (const id of ids) {
-      const index = indexById.get(id)
-      if (index === undefined || seen.has(index)) continue
-      seen.add(index)
-      indices.push(index)
-    }
-    return indices
-  }, [])
+  /** Shows the selection and the time range on the canvas and in the labels. */
+  const applyHighlight = useCallback(() => {
+    const graph = graphRef.current
+    if (!graph) return
+    const selected = selectedIndices()
+    const range = timeRangeRef.current
+    const highlight = range
+      ? graphHighlight(data, selected, range)
+      : selected && {
+          points: selected,
+          links: graph.getConnectedLinkIndices(selected),
+        }
+    const focus = selectionRef.current?.focus
+    graph.setConfigPartial({
+      highlightedPointIndices: highlight?.points,
+      highlightedLinkIndices: highlight?.links,
+      focusedPointIndex: focus,
+    })
+    labelsRef.current?.setHighlight(highlight?.points ?? null, focus)
+    labelsRef.current?.draw()
+  }, [data, selectedIndices])
+
+  const show = useCallback(
+    (selection: PointSelection | null, range: TimeRange | null) => {
+      selectionRef.current = selection?.indices.length ? selection : null
+      timeRangeRef.current = range
+      setTimeRange(range)
+      applyHighlight()
+    },
+    [applyHighlight],
+  )
+
+  /** Selects points and keeps the time range. */
+  const select = useCallback(
+    (selection: PointSelection | null) => show(selection, timeRangeRef.current),
+    [show],
+  )
+
+  /** Selects points in place of all that was selected, the time range too. */
+  const selectOnly = useCallback(
+    (selection: PointSelection | null) => {
+      setIsTimelinePlaying(false)
+      show(selection, null)
+    },
+    [show],
+  )
+
+  const changeTimeRange = useCallback(
+    (range: TimeRange | null) => {
+      const selection = selectionRef.current
+      // The page lists the points of the lasso or the edges of the range, not
+      // both, so a range ends the lasso selection.
+      show(selection?.isLasso ? null : selection, range)
+      onSelectionChangeRef.current(range && { source: "timeline", range })
+    },
+    [show],
+  )
+
+  const getPointIndicesForIds = useCallback(
+    (ids: string[]) => {
+      const indices = ids.map((id) => data.indexById.get(id))
+      return [...new Set(indices.filter((index) => index !== undefined))]
+    },
+    [data],
+  )
 
   const focusSearchIds = useCallback(
     (ids: string[]) => {
       const indices = getPointIndicesForIds(ids)
       if (indices.length === 0) return
-      cosmographRef.current?.selectPoints?.(indices)
-      cosmographRef.current?.fitViewByIndices?.(
+      select({ indices, withNeighbors: false })
+      graphRef.current?.fitViewByPointIndices(
         indices,
         CAMERA_MOVE_MS,
         FOCUS_FIT_PADDING,
       )
     },
-    [getPointIndicesForIds],
+    [getPointIndicesForIds, select],
   )
 
-  const toggleSimulation = useCallback(() => {
+  const toggleSimulation = () => {
     manualSimulationControlRef.current = true
-    if (isSimulationRunning) {
-      cosmographRef.current?.pause?.()
-      setIsSimulationRunning(false)
-      return
-    }
-    cosmographRef.current?.start?.(GRAPH_SIMULATION_RESTART_ALPHA)
-    setIsSimulationRunning(true)
-  }, [isSimulationRunning])
+    if (isSimulationRunning) graphRef.current?.pause()
+    else graphRef.current?.start(GRAPH_SIMULATION_RESTART_ALPHA)
+  }
 
-  const toggleLasso = useCallback(() => {
-    if (isLassoActive) {
-      cosmographRef.current?.deactivatePolygonalSelection?.()
-      isLassoActiveRef.current = false
-      setIsLassoActive(false)
-      return
-    }
-    cosmographRef.current?.activatePolygonalSelection?.()
-    isLassoActiveRef.current = true
-    setIsLassoActive(true)
-  }, [isLassoActive])
+  const clearSelection = useCallback(() => {
+    selectOnly(null)
+    onSelectionChangeRef.current(null)
+  }, [selectOnly])
+
+  const selectKind = useCallback(
+    (kind: GraphKind) => {
+      selectOnly({ indices: kind.points, withNeighbors: false })
+      onSelectionChangeRef.current(null)
+    },
+    [selectOnly],
+  )
 
   const clearSelectionFilters = useCallback(() => {
-    cosmographRef.current?.deactivatePolygonalSelection?.()
-    isLassoActiveRef.current = false
     setIsLassoActive(false)
-    cosmographRef.current?.unselectAllPoints?.()
-    timelineRef.current?.pauseAnimation?.()
-    timelineRef.current?.setSelection?.()
-    if (!manualSimulationControlRef.current) {
-      cosmographRef.current?.pause?.()
-      setIsSimulationRunning(false)
-    }
-    onSelectionChangeRef.current(null)
-  }, [])
+    if (!manualSimulationControlRef.current) graphRef.current?.pause()
+    clearSelection()
+  }, [clearSelection])
 
-  const handleTimelineSelection = useCallback(
-    (selection: TimelineSelection) => {
-      if (!selection || selection.length < 2) {
-        onSelectionChangeRef.current(null)
-        return
-      }
-      const start = selection[0]
-      const end = selection[1]
-      if (start == null || end == null) {
-        onSelectionChangeRef.current(null)
-        return
-      }
-      const from = start instanceof Date ? start.getTime() : start
-      const to = end instanceof Date ? end.getTime() : end
-      if (!Number.isFinite(from) || !Number.isFinite(to)) {
-        onSelectionChangeRef.current(null)
-        return
-      }
-      onSelectionChangeRef.current({
-        source: "timeline",
-        range: {
-          from: Math.min(from, to),
-          to: Math.max(from, to),
-        },
-      })
-    },
-    [],
-  )
-
-  const handleTimelineAnimationPause = useCallback(
-    (_isAnimationRunning: boolean, selection: TimelineSelection) => {
-      // The timeline also pauses when its data loads. Before that, a new
-      // selection is lost when the data arrives, so play waits for it.
-      setIsTimelineReady(true)
-      setIsTimelinePlaying(false)
-      if (!selection) {
-        onSelectionChangeRef.current(null)
-      }
-    },
-    [],
-  )
-
-  const observedRange = useMemo(() => {
-    let from = Number.POSITIVE_INFINITY
-    let to = Number.NEGATIVE_INFINITY
-    for (const link of links) {
-      const at = link.lastObservedAtMs
-      if (at == null || !Number.isFinite(at)) continue
-      from = Math.min(from, at)
-      to = Math.max(to, at)
-    }
-    return from < to ? { from, to } : null
-  }, [links])
-
-  // Cosmograph's own play control does nothing until the user brushes a
-  // range. With no range, start from the first tenth of the history, then
-  // let the timeline move that window to the end.
-  const toggleTimelinePlayback = useCallback(() => {
-    const timeline = timelineRef.current
-    if (!timeline || !observedRange) return
-    if (timeline.getIsAnimationRunning()) {
-      timeline.pauseAnimation()
-      return
-    }
-    if (!timeline.getCurrentSelection()) {
-      const { from, to } = observedRange
-      timeline.setSelection([from, from + (to - from) / 10])
-    }
-    timeline.playAnimation()
-  }, [observedRange])
-
-  const emitLassoSelection = useCallback((selectedIndices: number[]) => {
-    if (!isLassoActiveRef.current) return
-
-    const nodeIds = selectedIndices
-      .map((index) => pointIdsRef.current[index])
-      .filter((id): id is string => typeof id === "string")
-
-    cosmographRef.current?.deactivatePolygonalSelection?.()
-    isLassoActiveRef.current = false
+  const handleLassoPath = (path: [number, number][]) => {
+    const indices = graphRef.current?.findPointsInPolygon(path) ?? []
     setIsLassoActive(false)
+    selectOnly({ indices, withNeighbors: false, isLasso: true })
+    const nodeIds = indices.flatMap((index) => data.pointIds[index] ?? [])
     onSelectionChangeRef.current(
       nodeIds.length > 0 ? { source: "lasso", nodeIds } : null,
     )
-  }, [])
+  }
 
-  const readLassoSelection = useCallback(
-    (attemptsRemaining: number) => {
-      if (!isLassoActiveRef.current) return
+  const toggleTimelinePlayback = () => {
+    if (!historyRange) return
+    if (!isTimelinePlaying && !timeRangeRef.current) {
+      changeTimeRange(firstPlaybackRange(historyRange))
+    }
+    setIsTimelinePlaying(!isTimelinePlaying)
+  }
 
-      const selectedIndices =
-        cosmographRef.current?.getSelectedPointIndices?.() ?? []
-      if (selectedIndices.length > 0 || attemptsRemaining <= 0) {
-        emitLassoSelection(selectedIndices)
-        return
-      }
+  // The playback moves the range one bar later on each tick, and clears it at
+  // the end of the history.
+  useEffect(() => {
+    if (!isTimelinePlaying || !historyRange) return
+    const timer = setInterval(() => {
+      const range = timeRangeRef.current
+      const next =
+        range && nextPlaybackRange(range, historyRange, TIMELINE_BAR_COUNT)
+      changeTimeRange(next)
+      if (!next) setIsTimelinePlaying(false)
+    }, 50)
+    return () => clearInterval(timer)
+  }, [isTimelinePlaying, historyRange, changeTimeRange])
 
-      window.requestAnimationFrame(() =>
-        readLassoSelection(attemptsRemaining - 1),
-      )
-    },
-    [emitLassoSelection],
-  )
+  const captureScreenshot = () => {
+    const source = graphHostRef.current?.querySelector("canvas")
+    if (!graphRef.current || !source) return
+    // The browser clears a WebGL canvas after it shows a frame. So draw the
+    // frame again and copy it in the same task, or the image is blank.
+    graphRef.current.renderOneFrame()
+    const copy = document.createElement("canvas")
+    copy.width = source.width
+    copy.height = source.height
+    copy.getContext("2d")?.drawImage(source, 0, 0)
+    copy.toBlob((image) => {
+      if (!image) return
+      const link = document.createElement("a")
+      link.href = URL.createObjectURL(image)
+      link.download = "ctxpipe-knowledge-graph.png"
+      link.click()
+      URL.revokeObjectURL(link.href)
+    })
+  }
 
-  const handlePolygonSelected = useCallback(
-    (_polygonPoints: [number, number][]) => {
-      // Cosmograph applies polygon selection before notifying us, but unlike
-      // rect selection it does not pass indices in the callback. Read back the
-      // committed selection over a few frames; crossfilter can report before
-      // Cosmos exposes selected indices.
-      readLassoSelection(6)
-    },
-    [readLassoSelection],
-  )
+  const zoomBy = (factor: number) => {
+    const graph = graphRef.current
+    graph?.setZoomLevel(graph.getZoomLevel() * factor, 180)
+  }
 
   useImperativeHandle(
     ref,
     () => ({
       fitView: () => {
-        cosmographRef.current?.fitView?.(CAMERA_MOVE_MS)
+        graphRef.current?.fitView(CAMERA_MOVE_MS, VIEW_FIT_PADDING)
       },
       fitToIds: (ids: string[], options?: FitToIdsOptions) => {
+        const graph = graphRef.current
         const indices = getPointIndicesForIds(ids)
-        if (indices.length) {
-          const getPosition = (index: number) =>
-            cosmographRef.current?.getPointPositionByIndex?.(index)
-          const { coordinates, indices: fitIndices } = buildFocusFitTarget(
-            indices,
-            getPosition,
-            options,
-          )
-          if (coordinates.length >= 4) {
-            cosmographRef.current?.fitViewByCoordinates?.(
-              coordinates,
-              CAMERA_MOVE_MS,
-              options?.padding ?? FOCUS_FIT_PADDING,
-            )
-            return
-          }
-          cosmographRef.current?.fitViewByIndices?.(
-            fitIndices,
-            CAMERA_MOVE_MS,
-            options?.padding ?? FOCUS_FIT_PADDING,
-          )
-        }
+        if (!graph || indices.length === 0) return
+        const positions = graph.getPointPositionsArray()
+        const coordinates = focusFitCoordinates(
+          indices,
+          (index) => {
+            const x = positions[index * 2]
+            const y = positions[index * 2 + 1]
+            return x === undefined || y === undefined ? undefined : [x, y]
+          },
+          options,
+        )
+        graph.fitViewByPointPositions(
+          coordinates,
+          CAMERA_MOVE_MS,
+          options?.padding ?? FOCUS_FIT_PADDING,
+        )
       },
       focusNode: (id: string) => {
-        const index = pointIndexByIdRef.current.get(id)
-        if (index !== undefined) {
-          cosmographRef.current?.fitViewByIndices?.([index], CAMERA_MOVE_MS)
-        }
+        graphRef.current?.fitViewByPointIndices(
+          getPointIndicesForIds([id]),
+          CAMERA_MOVE_MS,
+        )
       },
       focusNeighborhood: (id: string) => {
-        const index = pointIndexByIdRef.current.get(id)
-        if (index === undefined) return
-        const adj =
-          cosmographRef.current?.getConnectedPointIndices?.(index) ?? []
-        cosmographRef.current?.fitViewByIndices?.(
-          [index, ...adj],
+        const indices = getPointIndicesForIds([id])
+        const neighbors =
+          graphRef.current?.getNeighboringPointIndices(indices) ?? []
+        graphRef.current?.fitViewByPointIndices(
+          [...indices, ...neighbors],
           CAMERA_MOVE_MS,
         )
       },
       selectPoints: (ids: string[]) => {
-        const indices = getPointIndicesForIds(ids)
-        cosmographRef.current?.selectPoints?.(indices.length ? indices : [])
+        select({ indices: getPointIndicesForIds(ids), withNeighbors: false })
       },
       selectPointsWithAdjacentEdges: (ids: string[]) => {
-        const indices = new Set<number>()
-        for (const index of getPointIndicesForIds(ids)) {
-          indices.add(index)
-          const adjacent =
-            cosmographRef.current?.getConnectedPointIndices?.(index) ?? []
-          for (const adjacentIndex of adjacent) indices.add(adjacentIndex)
-        }
-        cosmographRef.current?.selectPoints?.(
-          indices.size ? Array.from(indices) : [],
-        )
+        select({ indices: getPointIndicesForIds(ids), withNeighbors: true })
       },
       selectNeighborhood: (id: string) => {
-        const index = pointIndexByIdRef.current.get(id)
-        if (index === undefined) return
-        const adj =
-          cosmographRef.current?.getConnectedPointIndices?.(index) ?? []
-        cosmographRef.current?.selectPoints?.([index, ...adj])
+        const indices = getPointIndicesForIds([id])
+        const [focus] = indices
+        // After a click on a point, the page selects the same point again.
+        if (focus === undefined || focus === selectionRef.current?.focus) return
+        select({ indices, withNeighbors: true, focus })
       },
-      unselectAll: () => {
-        cosmographRef.current?.unselectAllPoints?.()
-      },
+      unselectAll: () => select(null),
       clearSelectionFilters,
     }),
-    [clearSelectionFilters, getPointIndicesForIds],
+    [clearSelectionFilters, getPointIndicesForIds, select],
   )
 
   useEffect(() => {
-    const host = hostRef.current
-    if (!host || !isSettled) return
-    let width = host.clientWidth
-    let height = host.clientHeight
-    let timer = 0
-    const observer = new ResizeObserver((entries) => {
-      const next = entries[0]?.contentRect
-      if (!next) return
-      if (next.width === width && next.height === height) return
-      width = next.width
-      height = next.height
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        const zoom = cosmographRef.current?.getZoomLevel?.()
-        if (typeof zoom === "number") {
-          cosmographRef.current?.setZoomLevel?.(zoom, 0)
-        }
-      }, 150)
-    })
-    observer.observe(host)
-    return () => {
-      window.clearTimeout(timer)
-      observer.disconnect()
-    }
-  }, [isSettled])
+    const host = graphHostRef.current
+    if (!host || !hasWebgl || data.pointIds.length === 0) return
 
-  useEffect(() => {
-    if (points.length === 0) {
-      setConfig(null)
-      setPrepStage("idle")
-      setPrepError(null)
-      pointIdsRef.current = []
-      pointIndexByIdRef.current = new Map()
-      return
-    }
-
-    hasInitialFitRef.current = false
-    manualSimulationControlRef.current = false
-    initialAutoSettleArmedRef.current = true
-    setIsSimulationRunning(false)
-    isLassoActiveRef.current = false
-    setIsLassoActive(false)
-    setIsSettled(false)
-    setIsTimelineReady(false)
-    setPrepStage("preparing")
-    setPrepError(null)
-    pointIdsRef.current = points.map((p) => p.id)
-    pointIndexByIdRef.current = new Map(
-      pointIdsRef.current.map((id, index) => [id, index]),
-    )
     let cancelled = false
-    let fitFallbackTimer: ReturnType<typeof setTimeout> | null = null
-    let revealTimer: ReturnType<typeof setTimeout> | null = null
-    let autoSettleTimer: ReturnType<typeof setTimeout> | null = null
+    let hasInitialFit = false
+    let fitTimer: ReturnType<typeof setTimeout> | undefined
+    let revealTimer: ReturnType<typeof setTimeout> | undefined
+    let autoSettleTimer: ReturnType<typeof setTimeout> | undefined
+    manualSimulationControlRef.current = false
+    setIsLassoActive(false)
+    setStage("preparing")
 
-    async function load() {
-      const hasEdges = links.length > 0
-
-      const prepConfig = {
-        points: {
-          pointIdBy: "id",
-          pointLabelBy: "label",
-          pointColorBy: "kind",
-          pointColorPalette: [...KIND_PALETTE],
-          pointSizeBy: "degree",
-          pointClusterBy: "kind",
-          pointIncludeColumns: ["id", "label", "kind", "summary", "degree"],
-        },
-        ...(hasEdges
-          ? {
-              links: {
-                linkSourceBy: "source",
-                linkTargetsBy: ["target" as const],
-                // One neutral tone for each edge (DESIGN.md: one accent).
-                // The width shows the confidence; the inspector names the
-                // predicate.
-                linkWidthBy: "confidence",
-                linkIncludeColumns: [
-                  "predicate",
-                  "confidence",
-                  "lastObservedAt",
-                  "lastObservedAtMs",
-                ],
-              },
-            }
-          : {}),
-      } as CosmographDataPrepConfig
-
-      let result: Awaited<ReturnType<typeof prepareCosmographData>>
-      try {
-        result = await prepareCosmographData(
-          prepConfig,
-          points,
-          hasEdges ? links : undefined,
-        )
-      } catch (err) {
-        if (!cancelled) {
-          setPrepStage("error")
-          setPrepError(err instanceof Error ? err.message : String(err))
-        }
-        return
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches
+    const drawLabels = () => {
+      if (hasInitialFit) labelsRef.current?.draw()
+    }
+    const fitAndRevealOnce = () => {
+      if (hasInitialFit) return
+      hasInitialFit = true
+      // A link to a node selects it before the graph shows: show that part.
+      const landing = selectedIndices()
+      if (landing) {
+        graph.fitViewByPointIndices(landing, 0, FOCUS_FIT_PADDING)
+      } else {
+        graph.fitView(0, INITIAL_EXTENTS_FIT_PADDING)
       }
-
-      if (cancelled) return
-      if (!result) {
-        setPrepStage("error")
-        setPrepError("Cosmograph returned no data to render.")
-        return
-      }
-
-      const { points: prepPoints, links: prepLinks, cosmographConfig } = result
-
-      const fitGraphExtents = (duration = 0) => {
-        cosmographRef.current?.fitView?.(duration, INITIAL_EXTENTS_FIT_PADDING)
-      }
-      const fitAndRevealOnce = () => {
-        if (hasInitialFitRef.current) return
-        hasInitialFitRef.current = true
-        fitGraphExtents()
-        if (revealTimer) clearTimeout(revealTimer)
-        revealTimer = setTimeout(() => setIsSettled(true), REVEAL_AFTER_FIT_MS)
-      }
-      const clearAutoSettleTimer = () => {
-        if (autoSettleTimer) clearTimeout(autoSettleTimer)
-        autoSettleTimer = null
-      }
-      const autoSettleInitialSimulation = () => {
-        if (
-          manualSimulationControlRef.current ||
-          !initialAutoSettleArmedRef.current
-        ) {
-          return
-        }
-        initialAutoSettleArmedRef.current = false
-        clearAutoSettleTimer()
-        autoSettleTimer = setTimeout(() => {
-          if (cancelled || manualSimulationControlRef.current) return
-          cosmographRef.current?.pause?.()
-          setIsSimulationRunning(false)
-        }, INITIAL_SIMULATION_AUTO_SETTLE_MS)
-      }
-
-      const n = points.length
-      const isLargeGraph = n > 20_000
-      const reduceMotion = window.matchMedia(
-        "(prefers-reduced-motion: reduce)",
-      ).matches
-      setConfig({
-        points: prepPoints,
-        links: prepLinks,
-        ...cosmographConfig,
-        ...GRAPH_SIMULATION_PRESET,
-        // With reduced motion the layout runs in fewer steps, out of view,
-        // and the graph shows only when the layout has stopped. The count of
-        // steps does not depend on time, so the layout is the same on each
-        // device.
-        ...(reduceMotion && { simulationDecay: 300 }),
-        pointDefaultColor: KIND_FALLBACK_COLOR,
-        pointDefaultSize: 7,
-        pointSizeRange: isLargeGraph ? [1, 22] : [4, 12],
-        linkDefaultColor: LINK_BASE,
-        linkColorStrategy: "single",
-        linkDefaultWidth: isLargeGraph ? 0.5 : 0.8,
-        linkWidthRange: isLargeGraph ? [0.25, 2.8] : [0.5, 3.2],
-        linkWidthStrategy: "average",
-        hoveredLinkColor: "#fafafa",
-        hoveredLinkWidthIncrease: isLargeGraph ? 1.8 : 2.4,
-        backgroundColor: PAGE_BG,
-        fitViewOnInit: false,
-        preservePointPositionsOnDataUpdate: true,
-        pixelRatio: isLargeGraph
-          ? 1
-          : Math.min(
-              typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
-              2,
-            ),
-        focusPointOnClick: true,
-        selectPointOnClick: true,
-        selectPointOnLabelClick: true,
-        selectClusterOnLabelClick: true,
-        showLabels: true,
-        showClusterLabels: true,
-        pointLabelWeightBy: "degree",
-        showTopLabelsLimit: isLargeGraph ? 24 : 40,
-        showDynamicLabelsLimit: isLargeGraph ? 20 : 40,
-        showUnselectedPointLabels: false,
-        // Labels in one neutral text tone, so that each passes the text
-        // contrast floor on the dark canvas; the points keep the kind colors.
-        usePointColorStrategyForClusterLabels: false,
-        pointLabelColor: "rgb(212, 212, 216)",
-        // One size for each cluster label: scaled by its point count, a
-        // small cluster's label fell below the 12 px minimum (DESIGN.md).
-        scaleClusterLabels: false,
-        clusterLabelFontSize: 12,
-        clusterLabelClassName:
-          "background: none; color: rgb(212, 212, 216); font-family: var(--font-geist-sans); font-weight: 500; letter-spacing: -0.02em; opacity: 0.9;",
-        pointGreyoutOpacity: 0.15,
-        disableLogging: import.meta.env.PROD,
-        unknownColor: UNKNOWN_COLOR,
-        fitViewPadding: 0.15,
-        onSimulationStart: () => {
-          setIsSimulationRunning(true)
-          if (!reduceMotion) autoSettleInitialSimulation()
-        },
-        onSimulationRestart: () => {
-          setIsSimulationRunning(true)
-          if (!reduceMotion) autoSettleInitialSimulation()
-        },
-        onSimulationEnd: () => {
-          clearAutoSettleTimer()
-          setIsSimulationRunning(false)
-          fitAndRevealOnce()
-        },
-        // With reduced motion, the graph shows when the layout stops: at its
-        // end, or when a pause stops it first.
-        onSimulationPause: () => {
-          if (reduceMotion) fitAndRevealOnce()
-        },
-        onGraphRebuilt: () => {
-          if (reduceMotion) return
-          if (fitFallbackTimer) clearTimeout(fitFallbackTimer)
-          fitFallbackTimer = setTimeout(
-            fitAndRevealOnce,
-            REVEAL_AFTER_REBUILD_MS,
-          )
-        },
-        onClick: (index: number | undefined) => {
-          if (index !== undefined) {
-            handleCanvasPointIndex(index)
-            return
-          }
-          onBackgroundClickRef.current()
-        },
-        onLabelClick: (_index: number, id: string) => {
-          onPointClickRef.current(id)
-        },
-        onPointsFiltered: (_filteredPoints, selectedPointIndices) => {
-          if (
-            isLassoActiveRef.current &&
-            selectedPointIndices &&
-            selectedPointIndices.length > 0
-          ) {
-            emitLassoSelection(selectedPointIndices)
-          }
-        },
-        onPolygonSelected: (polygonPoints: [number, number][]) => {
-          handlePolygonSelected(polygonPoints)
-        },
-      })
+      revealTimer = setTimeout(() => {
+        setStage("revealed")
+        drawLabels()
+      }, REVEAL_AFTER_FIT_MS)
+    }
+    const handleClick = (index: number) => {
+      if (!manualSimulationControlRef.current) graph.pause()
+      selectOnly({ indices: [index], withNeighbors: true, focus: index })
+      onPointClickRef.current(data.pointIds[index] ?? null)
+    }
+    const handleBackgroundClick = () => {
+      clearSelection()
+      onBackgroundClickRef.current()
     }
 
-    void load()
+    const { isLarge } = data
+    const graph = new Graph(host, {
+      ...GRAPH_SIMULATION_PRESET,
+      // With reduced motion the layout runs in fewer steps, out of view, and
+      // the graph shows only when the layout has stopped. The count of steps
+      // does not depend on time, so the layout is the same on each device.
+      ...(reduceMotion && { simulationDecay: 300 }),
+      // The same rows give the same layout.
+      randomSeed: "ctxpipe",
+      pointGreyoutOpacity: 0.15,
+      pointSamplingDistance: 170,
+      // The lasso takes a point when its center is in the shape.
+      pointSelectionMode: "center",
+      hoveredPointCursor: "pointer",
+      linkDefaultColor: LINK_BASE,
+      linkDefaultWidth: isLarge ? 0.5 : 0.8,
+      hoveredLinkColor: "#fafafa",
+      hoveredLinkWidthIncrease: isLarge ? 1.8 : 2.4,
+      backgroundColor: PAGE_BG,
+      fitViewOnInit: false,
+      pixelRatio: isLarge ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+      onPointClick: handleClick,
+      onLinkClick: handleBackgroundClick,
+      onBackgroundClick: handleBackgroundClick,
+      onZoom: drawLabels,
+      onSimulationTick: drawLabels,
+      onSimulationStart: () => setIsSimulationRunning(true),
+      onSimulationPause: () => {
+        setIsSimulationRunning(false)
+        if (reduceMotion) fitAndRevealOnce()
+        drawLabels()
+      },
+      onSimulationEnd: () => {
+        setIsSimulationRunning(false)
+        fitAndRevealOnce()
+        drawLabels()
+      },
+    })
+    graphRef.current = graph
+
+    graph.ready
+      .then(() => {
+        if (cancelled) return
+        graph.setPointPositions(
+          startPositions(
+            data.pointIds,
+            graph.config.spaceSize / 2,
+            lastPositionsRef.current,
+          ),
+        )
+        graph.setPointColors(data.pointColors)
+        graph.setPointSizes(data.pointSizes)
+        graph.setPointClusters(data.pointClusters)
+        graph.setLinks(data.links)
+        graph.setLinkWidths(data.linkWidths)
+        graph.render()
+        graph.start()
+        setIsSimulationRunning(true)
+        labelsRef.current = createGraphLabelLayer({
+          host,
+          graph,
+          data,
+          onPointClick: handleClick,
+          onKindClick: selectKind,
+        })
+        applyHighlight()
+        setStage("layout")
+        if (reduceMotion) return
+        fitTimer = setTimeout(fitAndRevealOnce, REVEAL_AFTER_REBUILD_MS)
+        autoSettleTimer = setTimeout(() => {
+          if (!manualSimulationControlRef.current) graph.pause()
+        }, INITIAL_SIMULATION_AUTO_SETTLE_MS)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        // The engine can still run: its end must not show the graph.
+        hasInitialFit = true
+        setPrepError(error instanceof Error ? error.message : String(error))
+        setStage("error")
+      })
 
     return () => {
       cancelled = true
-      if (fitFallbackTimer) clearTimeout(fitFallbackTimer)
-      if (revealTimer) clearTimeout(revealTimer)
-      if (autoSettleTimer) clearTimeout(autoSettleTimer)
+      clearTimeout(fitTimer)
+      clearTimeout(revealTimer)
+      clearTimeout(autoSettleTimer)
+      const positions = graph.getPointPositionsArray()
+      if (positions.length > 0) {
+        lastPositionsRef.current = new Map(
+          data.pointIds.map((id, index) => [
+            id,
+            [positions[index * 2] ?? 0, positions[index * 2 + 1] ?? 0],
+          ]),
+        )
+      }
+      // The indices of a selection belong to these rows.
+      selectionRef.current = null
+      labelsRef.current?.destroy()
+      labelsRef.current = null
+      graphRef.current = null
+      graph.destroy()
     }
   }, [
-    points,
-    links,
-    handleCanvasPointIndex,
-    emitLassoSelection,
-    handlePolygonSelected,
+    data,
+    hasWebgl,
+    applyHighlight,
+    clearSelection,
+    selectKind,
+    selectOnly,
+    selectedIndices,
   ])
 
-  if (webglMissing) {
+  if (points.length === 0) {
+    return (
+      <div className="absolute inset-0" style={{ backgroundColor: PAGE_BG }} />
+    )
+  }
+
+  if (hasWebgl === false) {
     return (
       <div
         className="absolute inset-0 flex items-center justify-center px-6"
@@ -731,203 +614,178 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
     )
   }
 
-  if (!config) {
-    /* Visible state so the user isn't staring at a black screen if
-     * `prepareCosmographData` throws or silently returns nothing. */
-    return (
-      <div
-        className="absolute inset-0 flex items-center justify-center px-6"
-        style={{ backgroundColor: PAGE_BG }}
-      >
-        {prepStage === "preparing" ? (
-          <GraphWaitState
-            title="Preparing graph"
-            counts={`${points.length.toLocaleString()} nodes · ${links.length.toLocaleString()} edges`}
-          />
-        ) : null}
-        {prepStage === "error" ? <GraphPrepFailed message={prepError} /> : null}
-      </div>
-    )
-  }
-
   return (
-    <CosmographProvider>
-      <div ref={hostRef} className="relative h-full min-h-0 w-full min-w-0">
-        <div
-          className="absolute inset-0 h-full min-h-0 w-full min-w-0 outline-none [&_canvas]:outline-none [&_canvas]:focus:outline-none [&_canvas]:focus-visible:outline-none"
-          style={{
-            backgroundColor: PAGE_BG,
-            opacity: isSettled ? 1 : 0,
-          }}
-        >
-          <Cosmograph
-            ref={cosmographRef}
-            className="absolute inset-0 h-full min-h-0 w-full min-w-0 outline-none"
-            style={{
-              backgroundColor: PAGE_BG,
-              outline: "none",
-              touchAction: "none",
-            }}
-            {...config}
-          />
-        </div>
-        {isSettled ? (
-          <>
-            <div className="pointer-events-auto absolute left-2 top-2 z-20 flex flex-col gap-2">
-              <ToolRail>
-                <GraphControlButton
-                  active={isLassoActive}
-                  label={isLassoActive ? "Return to cursor" : "Lasso select"}
-                  onClick={toggleLasso}
-                >
-                  <LassoIcon />
-                </GraphControlButton>
-                <GraphControlButton
-                  label={isSimulationRunning ? "Pause layout" : "Play layout"}
-                  onClick={toggleSimulation}
-                >
-                  {isSimulationRunning ? <PauseIcon /> : <PlayIcon />}
-                </GraphControlButton>
-                <GraphControlButton
-                  label="Reset selections"
-                  onClick={() => {
-                    clearSelectionFilters()
-                    onBackgroundClickRef.current()
-                  }}
-                >
-                  <ClearIcon />
-                </GraphControlButton>
-                <GraphControlButton
-                  label="Capture screenshot"
-                  onClick={() =>
-                    cosmographRef.current?.captureScreenshot(
-                      "ctxpipe-knowledge-graph.png",
-                    )
-                  }
-                >
-                  <CameraIcon />
-                </GraphControlButton>
-              </ToolRail>
-              <ToolRail>
-                <GraphControlButton
-                  label="Zoom in"
-                  onClick={() => {
-                    const zoom = cosmographRef.current?.getZoomLevel?.() ?? 1
-                    cosmographRef.current?.setZoomLevel?.(zoom * 1.25, 180)
-                  }}
-                >
-                  <ZoomInIcon />
-                </GraphControlButton>
-                <GraphControlButton
-                  label="Zoom out"
-                  onClick={() => {
-                    const zoom = cosmographRef.current?.getZoomLevel?.() ?? 1
-                    cosmographRef.current?.setZoomLevel?.(zoom / 1.25, 180)
-                  }}
-                >
-                  <ZoomOutIcon />
-                </GraphControlButton>
-                <GraphControlButton
-                  label="Reset view"
-                  onClick={() =>
-                    cosmographRef.current?.fitView?.(CAMERA_MOVE_MS, 0.15)
-                  }
-                >
-                  <ResetViewIcon />
-                </GraphControlButton>
-              </ToolRail>
-              {onTips ? (
-                <div className="relative">
-                  <ToolRail>
-                    <GraphControlButton
-                      active={tipsActive}
-                      label={tipsActive ? "Hide tips" : "Show tips"}
-                      onClick={onTips}
-                    >
-                      <IconHelp aria-hidden />
-                    </GraphControlButton>
-                  </ToolRail>
-                  {tipsActive && tipsPanel ? (
-                    <div className="pointer-events-auto absolute left-full top-0 z-30 ml-2 w-80 max-w-[min(20rem,calc(100cqw-4.5rem))]">
-                      {tipsPanel}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-
-            <div
-              className={cn(
-                "pointer-events-auto absolute left-16 right-2 top-2 z-10 flex h-10 justify-center transition-opacity",
-                drawerOpen && "opacity-40",
-              )}
-              inert={drawerOpen}
-            >
-              <div className="flex h-10 w-full max-w-xl items-stretch gap-3">
-                <FloatingPanel className="min-w-0 flex-1 px-3 py-1.5">
-                  <FallbackGraphSearch
-                    points={points}
-                    onFocusIds={focusSearchIds}
-                  />
-                </FloatingPanel>
-                {centerControls ? (
-                  <div className="flex items-center" aria-hidden>
-                    <div className="h-5 w-px bg-zinc-800/95" />
+    <div className="relative h-full min-h-0 w-full min-w-0">
+      <div
+        ref={graphHostRef}
+        className="absolute inset-0 h-full min-h-0 w-full min-w-0 outline-none [&_canvas]:outline-none"
+        style={{
+          backgroundColor: PAGE_BG,
+          opacity: isSettled ? 1 : 0,
+        }}
+      />
+      {isSettled ? (
+        <>
+          {isLassoActive ? <LassoOverlay onDraw={handleLassoPath} /> : null}
+          <div className="pointer-events-auto absolute left-2 top-2 z-20 flex flex-col gap-2">
+            <ToolRail>
+              <GraphControlButton
+                active={isLassoActive}
+                label={isLassoActive ? "Return to cursor" : "Lasso select"}
+                onClick={() => setIsLassoActive(!isLassoActive)}
+              >
+                <LassoIcon />
+              </GraphControlButton>
+              <GraphControlButton
+                label={isSimulationRunning ? "Pause layout" : "Play layout"}
+                onClick={toggleSimulation}
+              >
+                {isSimulationRunning ? <PauseIcon /> : <PlayIcon />}
+              </GraphControlButton>
+              <GraphControlButton
+                label="Reset selections"
+                onClick={() => {
+                  clearSelectionFilters()
+                  onBackgroundClickRef.current()
+                }}
+              >
+                <ClearIcon />
+              </GraphControlButton>
+              <GraphControlButton
+                label="Capture screenshot"
+                onClick={captureScreenshot}
+              >
+                <CameraIcon />
+              </GraphControlButton>
+            </ToolRail>
+            <ToolRail>
+              <GraphControlButton label="Zoom in" onClick={() => zoomBy(1.25)}>
+                <ZoomInIcon />
+              </GraphControlButton>
+              <GraphControlButton
+                label="Zoom out"
+                onClick={() => zoomBy(1 / 1.25)}
+              >
+                <ZoomOutIcon />
+              </GraphControlButton>
+              <GraphControlButton
+                label="Reset view"
+                onClick={() =>
+                  graphRef.current?.fitView(CAMERA_MOVE_MS, VIEW_FIT_PADDING)
+                }
+              >
+                <ResetViewIcon />
+              </GraphControlButton>
+            </ToolRail>
+            {onTips ? (
+              <div className="relative">
+                <ToolRail>
+                  <GraphControlButton
+                    active={tipsActive}
+                    label={tipsActive ? "Hide tips" : "Show tips"}
+                    onClick={onTips}
+                  >
+                    <IconHelp aria-hidden />
+                  </GraphControlButton>
+                </ToolRail>
+                {tipsActive && tipsPanel ? (
+                  <div className="pointer-events-auto absolute left-full top-0 z-30 ml-2 w-80 max-w-[min(20rem,calc(100cqw-4.5rem))]">
+                    {tipsPanel}
                   </div>
                 ) : null}
-                {centerControls}
               </div>
-            </div>
+            ) : null}
+          </div>
 
-            <div
-              className={cn(
-                "pointer-events-none absolute inset-x-2 bottom-2 z-10 flex flex-col gap-2 transition-opacity",
-                drawerOpen && "opacity-40",
-              )}
-              inert={drawerOpen}
-            >
-              <LegendDock />
-              <div className="pointer-events-auto">
-                <FloatingPanel className="px-2 py-1 text-foreground">
-                  <div className="flex items-center gap-1">
-                    {observedRange ? (
-                      <GraphControlButton
-                        isDisabled={!isTimelineReady}
-                        label={
-                          isTimelinePlaying ? "Pause history" : "Play history"
-                        }
-                        onClick={toggleTimelinePlayback}
-                      >
-                        {isTimelinePlaying ? <PauseIcon /> : <PlayIcon />}
-                      </GraphControlButton>
-                    ) : null}
-                    <div className="min-w-0 flex-1">
-                      <NativeObservationTimeline
-                        ref={timelineRef}
-                        onAnimationPlay={() => setIsTimelinePlaying(true)}
-                        onAnimationPause={handleTimelineAnimationPause}
-                        onSelectionChange={handleTimelineSelection}
-                      />
-                    </div>
-                  </div>
-                  {footerMetadata ? (
-                    <div className="mt-1 border-t border-border pt-1 text-xs text-muted-foreground">
-                      {footerMetadata}
-                    </div>
-                  ) : null}
-                </FloatingPanel>
-              </div>
+          <div
+            className={cn(
+              "pointer-events-auto absolute left-16 right-2 top-2 z-10 flex h-10 justify-center transition-opacity",
+              drawerOpen && "opacity-40",
+            )}
+            inert={drawerOpen}
+          >
+            <div className="flex h-10 w-full max-w-xl items-stretch gap-3">
+              <FloatingPanel className="min-w-0 flex-1 px-3 py-1.5">
+                <FallbackGraphSearch
+                  points={points}
+                  onFocusIds={focusSearchIds}
+                />
+              </FloatingPanel>
+              {centerControls ? (
+                <div className="flex items-center" aria-hidden>
+                  <div className="h-5 w-px bg-zinc-800/95" />
+                </div>
+              ) : null}
+              {centerControls}
             </div>
-          </>
-        ) : null}
+          </div>
+
+          <div
+            className={cn(
+              "pointer-events-none absolute inset-x-2 bottom-2 z-10 flex flex-col gap-2 transition-opacity",
+              drawerOpen && "opacity-40",
+            )}
+            inert={drawerOpen}
+          >
+            <GraphLegends data={data} onKindPress={selectKind} />
+            <div className="pointer-events-auto">
+              <FloatingPanel className="px-2 py-1 text-foreground">
+                <div className="flex items-center gap-1">
+                  {history && history.lastStamp > history.rangeStart ? (
+                    <GraphControlButton
+                      label={
+                        isTimelinePlaying ? "Pause history" : "Play history"
+                      }
+                      onClick={toggleTimelinePlayback}
+                    >
+                      {isTimelinePlaying ? <PauseIcon /> : <PlayIcon />}
+                    </GraphControlButton>
+                  ) : null}
+                  <div className="min-w-0 flex-1">
+                    <ObservationTimeline
+                      buckets={history}
+                      history={historyRange}
+                      range={timeRange}
+                      onBrush={(range) => {
+                        setIsTimelinePlaying(false)
+                        changeTimeRange(range)
+                      }}
+                    />
+                  </div>
+                </div>
+                {footerMetadata ? (
+                  <div className="mt-1 border-t border-border pt-1 text-xs text-muted-foreground">
+                    {footerMetadata}
+                  </div>
+                ) : null}
+              </FloatingPanel>
+            </div>
+          </div>
+        </>
+      ) : null}
+      {stage === "layout" ? (
         <LayoutProgressOverlay
-          hidden={isSettled}
           nodeCount={points.length}
           edgeCount={links.length}
           estimatedMs={REVEAL_AFTER_REBUILD_MS + REVEAL_AFTER_FIT_MS}
         />
-      </div>
-    </CosmographProvider>
+      ) : null}
+      {stage === "preparing" || stage === "error" ? (
+        <div
+          className="absolute inset-0 flex items-center justify-center px-6"
+          style={{ backgroundColor: PAGE_BG }}
+        >
+          {stage === "preparing" ? (
+            <GraphWaitState
+              title="Preparing graph"
+              counts={`${points.length.toLocaleString()} nodes · ${links.length.toLocaleString()} edges`}
+            />
+          ) : (
+            <GraphPrepFailed message={prepError} />
+          )}
+        </div>
+      ) : null}
+    </div>
   )
 })
 
@@ -1021,133 +879,14 @@ function FallbackGraphSearch({
   )
 }
 
-function LegendDock() {
-  return (
-    <div
-      className="pointer-events-none flex items-end justify-between gap-6 font-sans text-xs font-normal text-muted-foreground [&_*]:font-normal [&_.name]:!text-xs [&_.name]:tracking-normal [&_.name]:text-muted-foreground [&_.label]:tracking-normal [&_.sublabel]:!text-zinc-400 [&_.sublabel]:!opacity-100"
-      style={
-        {
-          "--cosmograph-ui-background": "transparent",
-          "--cosmograph-ui-text": "rgb(161, 161, 170)",
-          "--cosmograph-ui-font-family": "var(--font-sans)",
-          "--cosmograph-ui-font-size": "12px",
-          "--cosmograph-ui-tick-font-size": "12px",
-          "--cosmograph-ui-highlighted-element-color": "rgb(212, 212, 216)",
-          "--cosmograph-color-legend-type-font-size": "12px",
-          "--cosmograph-color-legend-type-font-family": "var(--font-sans)",
-          "--cosmograph-size-legend-font-family": "var(--font-sans)",
-          "--cosmograph-size-legend-font-size": "12px",
-          "--cosmograph-size-legend-sublabel-font-size": "12px",
-          "--cosmograph-color-legend-range-font-family": "var(--font-sans)",
-          "--cosmograph-color-legend-range-font-size": "12px",
-          "--cosmograph-color-legend-range-sublabel-font-size": "12px",
-        } as CSSProperties
-      }
-    >
-      {/* Secondary chrome: muted until the pointer is on it. */}
-      <div className="pointer-events-auto max-h-36 w-48 max-w-[calc(50%-0.75rem)] overflow-hidden opacity-80 transition-opacity hover:opacity-100">
-        <CosmographTypeColorLegend
-          showLabel
-          labelResolver="node colors"
-          maxDisplayedItems={5}
-        />
-      </div>
-      <div className="pointer-events-auto flex max-w-[calc(50%-0.75rem)] items-end gap-6 opacity-80 transition-opacity hover:opacity-100 @max-[32rem]:hidden">
-        <CosmographSizeLegend
-          useLinksData
-          selectOnClick={false}
-          showSublabels
-          minSubLabel="low"
-          maxSubLabel="high"
-          labelResolver={() => "edge width"}
-        />
-        <CosmographSizeLegend
-          selectOnClick={false}
-          showSublabels
-          minSubLabel="and less"
-          maxSubLabel="and more"
-          labelResolver={() => "connections count"}
-        />
-      </div>
-    </div>
-  )
-}
-
-const NativeObservationTimeline = forwardRef<
-  CosmographTimelineRef,
-  {
-    onAnimationPlay: () => void
-    onAnimationPause: (
-      isAnimationRunning: boolean,
-      selection: TimelineSelection,
-    ) => void
-    onSelectionChange: (selection: TimelineSelection) => void
-  }
->(function NativeObservationTimeline(
-  { onAnimationPlay, onAnimationPause, onSelectionChange },
-  ref,
-) {
-  const timelineStyle = {
-    height: "48px",
-    "--cosmograph-timeline-background": "transparent",
-    "--cosmograph-timeline-bar-color": "rgba(113, 113, 122, 0.58)",
-    "--cosmograph-timeline-highlighted-bar-color": "rgba(212, 212, 216, 0.5)",
-    "--cosmograph-timeline-text-color": "rgb(161, 161, 170)",
-    "--cosmograph-timeline-axis-color": "rgb(161, 161, 170)",
-    "--cosmograph-timeline-selection-color": "rgba(45, 212, 191, 0.55)",
-    "--cosmograph-timeline-selection-opacity": "0.28",
-    "--cosmograph-ui-tick-font-size": "12px",
-    "--cosmograph-ui-font-family": "var(--font-sans)",
-  } as CSSProperties
-
-  return (
-    <div className="h-12 overflow-hidden px-1 font-sans text-xs font-normal [&_*]:font-normal">
-      <CosmographTimeline
-        ref={ref}
-        className="h-full min-h-0 w-full overflow-hidden [&_svg]:h-full [&_svg]:w-full"
-        style={timelineStyle}
-        accessor="lastObservedAtMs"
-        useLinksData
-        id="knowledge-graph-observed-at"
-        preserveSelectionOnUnmount
-        allowSelection
-        barCount={180}
-        barPadding={0.08}
-        barRadius={0}
-        barTopMargin={14}
-        minBarHeight={1}
-        axisTickHeight={12}
-        padding={{ top: 1, right: 5, bottom: 1, left: 5 }}
-        selectionPadding={2}
-        selectionRadius={0}
-        highlightSelectedData={false}
-        // The canvas renders its own play button. Each animation tick already
-        // calls `onSelection`, so `onAnimationTick` is not used.
-        showAnimationControls={false}
-        onSelection={onSelectionChange}
-        onAnimationPlay={onAnimationPlay}
-        onAnimationPause={onAnimationPause}
-        formatter={(value) =>
-          new Date(value).toLocaleDateString(undefined, {
-            day: "numeric",
-            month: "short",
-          })
-        }
-      />
-    </div>
-  )
-})
-
 function GraphControlButton({
   active = false,
   children,
-  isDisabled,
   label,
   onClick,
 }: {
   active?: boolean
   children: ReactNode
-  isDisabled?: boolean
   label: string
   onClick: () => void
 }) {
@@ -1157,7 +896,6 @@ function GraphControlButton({
       size="sm"
       aria-label={label}
       aria-pressed={active}
-      isDisabled={isDisabled}
       onPress={onClick}
       className={active ? "bg-teal-400/10 text-teal-200" : undefined}
     >
@@ -1323,16 +1061,13 @@ function GraphUnavailable({
   )
 }
 
-/** Thin wrapper around `GraphWaitState` that manages the elapsed timer for
- * the brief first-fit window. We hide only the initial
- * random scramble, then reveal while Cosmograph continues simulating. */
+/** `GraphWaitState` with the time since the start of the layout, for the short
+ * time before the first fit. */
 function LayoutProgressOverlay({
-  hidden,
   nodeCount,
   edgeCount,
   estimatedMs,
 }: {
-  hidden: boolean
   nodeCount: number
   edgeCount: number
   estimatedMs: number
@@ -1340,39 +1075,26 @@ function LayoutProgressOverlay({
   const [elapsed, setElapsed] = useState(0)
 
   useEffect(() => {
-    if (hidden) {
-      setElapsed(0)
-      return
-    }
     const start = Date.now()
     const id = window.setInterval(() => {
       setElapsed(Date.now() - start)
     }, 120)
     return () => window.clearInterval(id)
-  }, [hidden])
+  }, [])
 
   // Clamp at 99% so the bar never reads as "done" before the reveal fires.
   const progress = Math.min(99, (elapsed / estimatedMs) * 100)
-  const counts =
-    nodeCount > 0
-      ? `${nodeCount.toLocaleString()} nodes · ${edgeCount.toLocaleString()} edges · ${(elapsed / 1000).toFixed(1)} s`
-      : undefined
 
   return (
-    <div
+    <output
       className="pointer-events-none absolute inset-0 flex items-center justify-center px-6"
-      style={{
-        backgroundColor: PAGE_BG,
-        opacity: hidden ? 0 : 1,
-      }}
-      role={hidden ? undefined : "status"}
-      aria-hidden={hidden}
+      style={{ backgroundColor: PAGE_BG }}
     >
       <GraphWaitState
         title="Laying out graph"
-        counts={counts}
+        counts={`${nodeCount.toLocaleString()} nodes · ${edgeCount.toLocaleString()} edges · ${(elapsed / 1000).toFixed(1)} s`}
         progress={progress}
       />
-    </div>
+    </output>
   )
 }

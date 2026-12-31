@@ -1,11 +1,11 @@
 const WEEK = 7 * 24 * 60 * 60 * 1000
 
-/** A weekly histogram of observation stamps, for the activity sparklines. */
+/** A histogram of observation stamps, for the activity sparklines and the timeline. */
 export type ActivityBuckets = {
   counts: number[]
   /** The first stamp: the start of the first bucket. */
   rangeStart: number
-  /** The end of the last bucket: at least one week after `rangeStart`. */
+  /** The end of the last bucket: at least `minSpan` after `rangeStart`. */
   rangeEnd: number
   /** The newest stamp. It can be before `rangeEnd`. */
   lastStamp: number
@@ -14,11 +14,12 @@ export type ActivityBuckets = {
 
 /**
  * Buckets the stamps by week, with `minBuckets` to `maxBuckets` buckets. The
- * buckets cover at least one week, also when all the stamps are on one day.
+ * buckets cover at least `minSpan` (one week by default), also when all the
+ * stamps are on one day.
  */
 export function activityBuckets(
   stamps: readonly number[],
-  limits: { minBuckets: number; maxBuckets: number },
+  limits: { minBuckets: number; maxBuckets: number; minSpan?: number },
 ): ActivityBuckets | null {
   if (stamps.length === 0) return null
   let min = Number.POSITIVE_INFINITY
@@ -27,7 +28,7 @@ export function activityBuckets(
     if (stamp < min) min = stamp
     if (stamp > max) max = stamp
   }
-  const span = Math.max(max - min, WEEK)
+  const span = Math.max(max - min, limits.minSpan ?? WEEK)
   const bucketCount = Math.min(
     limits.maxBuckets,
     Math.max(limits.minBuckets, Math.ceil(span / WEEK)),
