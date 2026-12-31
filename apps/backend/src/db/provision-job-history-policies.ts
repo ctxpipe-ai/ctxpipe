@@ -44,30 +44,32 @@ const NO_ORG = `coalesce(${ORG}, '') = ''`
  */
 export async function provisionJobHistoryPolicies(pool: Pool): Promise<void> {
   await inTransaction(pool, async (client) => {
-    if (!(await hasOrgPolicy(client, "workflow_runs")))
+    if (!(await hasPolicy(client, "workflow_runs", "org_runs_only"))) {
       await refuseOpenRunWithoutOrg(client)
-    // Restrictive: it limits what the permissive console policy lets through.
-    await createOrgPolicy(
-      client,
-      "workflow_runs",
-      "RESTRICTIVE",
-      `"input"->>'orgId' = ${ORG}`,
-    )
+      // Restrictive: it limits what the permissive console policy lets through.
+      await createOrgPolicy(
+        client,
+        "workflow_runs",
+        "RESTRICTIVE",
+        `"input"->>'orgId' = ${ORG}`,
+      )
+    }
     // With row-level security on, a table needs a permissive policy too. This
     // one names no role, so a database without the console role has it as well.
     await limitConsoleRuns(client)
   })
   await inTransaction(pool, async (client) => {
-    await createOrgPolicy(
-      client,
-      "step_attempts",
-      "PERMISSIVE",
-      // The policy of the runs applies to this read.
-      `EXISTS (
+    if (!(await hasPolicy(client, "step_attempts", "org_runs_only")))
+      await createOrgPolicy(
+        client,
+        "step_attempts",
+        "PERMISSIVE",
+        // The policy of the runs applies to this read.
+        `EXISTS (
          SELECT 1 FROM openworkflow.workflow_runs run
          WHERE run."namespace_id" = step_attempts."namespace_id"
            AND run."id" = step_attempts."workflow_run_id")`,
-    )
+      )
     await enableRowSecurity(client, "openworkflow.step_attempts")
   })
 }
@@ -91,17 +93,18 @@ async function refuseOpenRunWithoutOrg(client: PoolClient): Promise<void> {
   const run = found.rows[0]
   if (run)
     throw new Error(
-      `[migrate] The open workflow run ${run.id} (${run.workflow_name}) names no organization. Let it end or cancel it, then run migrate again. The running version continues to work until then. See "The job history" in apps/backend/docs/database.md.`,
+      `[migrate] The open workflow run ${run.id} (${run.workflow_name}) names no organization. Let it end or cancel it, then run migrate again. The running version continues to work until then. See https://docs.ctxpipe.ai/docs/self-hosting/operations.`,
     )
 }
 
-async function hasOrgPolicy(
+async function hasPolicy(
   client: PoolClient,
   table: "workflow_runs" | "step_attempts",
+  policy: string,
 ): Promise<boolean> {
   const existing = await client.query(
-    "SELECT 1 FROM pg_catalog.pg_policies WHERE schemaname = 'openworkflow' AND tablename = $1 AND policyname = 'org_runs_only'",
-    [table],
+    "SELECT 1 FROM pg_catalog.pg_policies WHERE schemaname = 'openworkflow' AND tablename = $1 AND policyname = $2",
+    [table, policy],
   )
   return existing.rowCount !== 0
 }
@@ -112,12 +115,11 @@ async function createOrgPolicy(
   kind: "PERMISSIVE" | "RESTRICTIVE",
   ofOrg: string,
 ): Promise<void> {
-  if (!(await hasOrgPolicy(client, table)))
-    await client.query(
-      `CREATE POLICY org_runs_only ON openworkflow.${table}
-       AS ${kind} FOR ALL TO PUBLIC
-       USING (${NO_ORG} OR ${ofOrg})`,
-    )
+  await client.query(
+    `CREATE POLICY org_runs_only ON openworkflow.${table}
+     AS ${kind} FOR ALL TO PUBLIC
+     USING (${NO_ORG} OR ${ofOrg})`,
+  )
 }
 
 /**
@@ -128,11 +130,8 @@ async function createOrgPolicy(
  * transaction of an organization.
  */
 async function limitConsoleRuns(client: PoolClient): Promise<void> {
-  const existing = await client.query(
-    "SELECT 1 FROM pg_catalog.pg_policies WHERE schemaname = 'openworkflow' AND tablename = 'workflow_runs' AND policyname = 'console_admin_runs_only'",
-  )
   const notConsole = `current_user <> '${CONSOLE_ROLE_NAME}'`
-  if (existing.rowCount === 0)
+  if (!(await hasPolicy(client, "workflow_runs", "console_admin_runs_only")))
     await client.query(
       `CREATE POLICY console_admin_runs_only ON openworkflow.workflow_runs
        AS PERMISSIVE FOR ALL TO PUBLIC

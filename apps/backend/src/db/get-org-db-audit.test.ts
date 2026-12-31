@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import ts from "typescript"
 import { describe, expect, it } from "vitest"
 
 const SRC = fileURLToPath(new URL("..", import.meta.url))
@@ -10,9 +11,9 @@ const SRC = fileURLToPath(new URL("..", import.meta.url))
 const ALLOWLIST = new Set(["db/client.ts", "db/org-sql.ts"])
 
 /**
- * The functions that name the job history (`workflow_runs`, `step_attempts`)
- * and open no transaction of an organization themselves: how many times each
- * names it, and the reason. So a new query in one of them fails the test too. A
+ * The functions with a query of the job history that does not show the
+ * transaction of an organization: how many times each names a table, and the
+ * reason. So a new query in one of them fails the test too. A
  * request or a tool never needs one: read in `withOrgDbContext`, where the
  * policy `org_runs_only` applies.
  */
@@ -129,27 +130,99 @@ function walk(dir: string, out: string[] = []): string[] {
   return out
 }
 
-/** Each top-level function with job history SQL outside an organization's transaction. */
+/** These name the job history as the table owner, or serve no request. */
+const JOB_HISTORY_OWNERS = new Set([
+  "db/backfill-connector-content-admissions.ts",
+  "db/backfill-repository-ingestion-requests.ts",
+  "db/clear-retired-write-step-outputs.ts",
+  "db/copy-database.ts",
+  "db/provision-console-role.ts",
+  "db/provision-job-history-policies.ts",
+  "db/upgrade-from-release.upgrade.ts",
+])
+
+const JOB_TABLE =
+  /"?openworkflow"?\."?(?:workflow_runs|step_attempts|workflow_signals|workflow_schedules)\b/g
+
+/**
+ * Whether the SQL text runs in the transaction of an organization: the nearest
+ * call around it is a method of `getOrgDb()` (also through a local constant), or
+ * of the parameter that `withOrgDbContext` gives to its handler.
+ */
+function runsInOrg(sqlText: ts.Node): boolean {
+  for (let node = sqlText; node.parent; node = node.parent) {
+    const call = node.parent
+    if (
+      !ts.isCallExpression(call) ||
+      !ts.isPropertyAccessExpression(call.expression)
+    )
+      continue
+    let client: ts.Expression = call.expression
+    while (
+      ts.isPropertyAccessExpression(client) ||
+      (ts.isCallExpression(client) &&
+        ts.isPropertyAccessExpression(client.expression))
+    )
+      client = client.expression
+    // A helper of the SQL itself, for example `sql.join(...)`.
+    if (ts.isIdentifier(client) && client.text === "sql") continue
+    if (ts.isCallExpression(client))
+      return client.expression.getText() === "getOrgDb"
+    const name = client.getText()
+    for (let at: ts.Node = call; at.parent; at = at.parent) {
+      const local =
+        ts.isBlock(at) &&
+        at.statements
+          .filter(ts.isVariableStatement)
+          .flatMap((statement) => [...statement.declarationList.declarations])
+          .find((declaration) => declaration.name.getText() === name)
+      if (local) return local.initializer?.getText() === "getOrgDb()"
+      if (
+        (ts.isArrowFunction(at) || ts.isFunctionExpression(at)) &&
+        at.parameters.some((parameter) => parameter.name.getText() === name)
+      )
+        return (
+          ts.isCallExpression(at.parent) &&
+          at.parent.expression.getText() === "withOrgDbContext"
+        )
+    }
+    return false
+  }
+  return false
+}
+
+/** Each top-level declaration with job history SQL outside an organization's transaction. */
 function jobReadsWithoutOrg(source: string): [name: string, reads: number][] {
-  const table =
-    /"?openworkflow"?\."?(?:workflow_runs|step_attempts|workflow_signals|workflow_schedules)\b/g
-  const text = source
-    .replace(/^\s*\/\*[\s\S]*?\*\//gm, "")
-    .replace(/^\s*\/\/.*$/gm, "")
-  const starts = [
-    ...text.matchAll(
-      /^(?:export )?(?:default )?(?:async )?(?:function\*? |const |class )(\w+)/gm,
-    ),
-  ]
-  expect(text.slice(0, starts[0]?.index)).not.toMatch(table)
-  return starts.flatMap((start, i): [string, number][] => {
-    const body = text.slice(start.index, starts[i + 1]?.index)
-    const reads = body.match(table)?.length ?? 0
-    const inOrg =
-      /\b(?:getOrgDb|withOrgDbContext)\(/.test(body) &&
-      !body.includes("getSystemDb(")
-    return reads > 0 && !inOrg ? [[start[1] ?? "", reads]] : []
-  })
+  const file = ts.createSourceFile(
+    "source.ts",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+  )
+  const found = new Map<string, number>()
+  for (const statement of file.statements) {
+    const declared = ts.isVariableStatement(statement)
+      ? statement.declarationList.declarations[0]?.name
+      : (statement as { name?: ts.Node }).name
+    const name = declared?.getText() ?? "?"
+    const visit = (node: ts.Node) => {
+      // The whole literal, with the SQL between its values.
+      if (ts.isTemplateLiteral(node) || ts.isStringLiteral(node)) {
+        const texts = ts.isTemplateExpression(node)
+          ? [
+              node.head.text,
+              ...node.templateSpans.map((span) => span.literal.text),
+            ]
+          : [node.text]
+        const reads = texts.join(" ").match(JOB_TABLE)?.length ?? 0
+        if (reads > 0 && !runsInOrg(node))
+          found.set(name, (found.get(name) ?? 0) + reads)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(statement)
+  }
+  return [...found]
 }
 
 describe("getOrgDb ambient-context audit", () => {
@@ -245,11 +318,11 @@ describe("getOrgDb ambient-context audit", () => {
     const found: Record<string, number> = {}
     for (const file of walk(SRC)) {
       const rel = relative(SRC, file)
-      // Migrate runs as the table owner; a script and a fixture serve no request.
-      if (/^(?:db|scripts|test)\//.test(rel)) continue
-      for (const [name, reads] of jobReadsWithoutOrg(
-        readFileSync(file, "utf8"),
-      ))
+      if (/^(?:scripts|test)\//.test(rel) || JOB_HISTORY_OWNERS.has(rel))
+        continue
+      const text = readFileSync(file, "utf8")
+      if (!text.includes("openworkflow")) continue
+      for (const [name, reads] of jobReadsWithoutOrg(text))
         found[`${rel}:${name}`] = reads
     }
     // Equal, not a subset: an entry with no query goes away too.
@@ -285,4 +358,45 @@ describe("getOrgDb ambient-context audit", () => {
       ).toEqual([])
     },
   )
+
+  it.each([
+    [
+      "a client that it gets",
+      "await withOrgDbContext(orgId, async () => 1)\n await client.execute(QUERY)",
+      1,
+    ],
+    [
+      "a client that it gets, in the handler",
+      "await withOrgDbContext(orgId, (db) => client.execute(QUERY))",
+      1,
+    ],
+    [
+      "the system connection, in the handler",
+      "await withOrgDbContext(orgId, (db) => getSystemDb().execute(QUERY))",
+      1,
+    ],
+    [
+      "a constant of getOrgDb",
+      "const db = getOrgDb()\n await db.execute(QUERY)",
+      0,
+    ],
+    [
+      "a constant of the system connection",
+      "const db = getSystemDb()\n await db.execute(QUERY)",
+      1,
+    ],
+    ["getOrgDb", "await getOrgDb().update(jobs).where(QUERY)", 0],
+    [
+      "the client of the handler",
+      "await withOrgDbContext(orgId, (db) => db.select().from(jobs).where(and(QUERY)))",
+      0,
+    ],
+  ])("the audit reads the connection of each query: %s", (_, body, reads) => {
+    const query = "sql`select 1 from openworkflow.workflow_runs`"
+    expect(
+      jobReadsWithoutOrg(
+        `async function read(client: Db) {\n${body.replace("QUERY", query)}\n}\n`,
+      ),
+    ).toEqual(reads ? [["read", reads]] : [])
+  })
 })
