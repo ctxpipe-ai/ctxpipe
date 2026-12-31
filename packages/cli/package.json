@@ -1,6 +1,6 @@
 {
   "name": "ctxpipe",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Search Workspace knowledge and code, read sources and connect agents to ctxpipe.",
   "homepage": "https://ctxpipe.ai",
   "bugs": {
