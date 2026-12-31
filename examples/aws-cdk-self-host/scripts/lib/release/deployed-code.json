@@ -4,6 +4,7 @@
     "packages/checkout-sandbox/",
     "apps/",
     "shared/",
+    "licenses/",
     "scripts/chat-sandbox/",
     "patches/",
     "pnpm-lock.yaml",
