@@ -259,12 +259,15 @@ dialog shows **Needs the format upgrade first.** next to the Workspace.
 
 </summary>
 
-No webhook signing secret is present on the matching Linear connection or in
-`LINEAR_WEBHOOK_SECRET`: the backend then logs `linear_webhook_secret_missing`.
-Or the signing secret does not match the Linear application that sent the event, a
-proxy changed the raw body, or the event timestamp is stale. Do not parse and
-re-serialize the body in a gateway before forwarding it. A secret saved on one
-connection does not authorize events for another.
+One of these is the cause:
+
+- The matching Linear connection and `LINEAR_WEBHOOK_SECRET` hold no signing
+  secret. The backend then logs `linear_webhook_secret_missing`.
+- The signing secret is not the one of the Linear application that sent the
+  event. A secret saved on one connection does not authorize events for another.
+- A proxy changed the raw body. Do not parse and re-serialize the body in a
+  gateway before you forward it.
+- The event timestamp is stale.
 
 </details>
 

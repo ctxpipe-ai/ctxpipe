@@ -385,13 +385,17 @@ describe("Notion webhook", () => {
   })
 
   it.each([
-    ["of a connection with no secret", { integration_id: "bot_1" }, 1],
-    ["of an unknown workspace", { workspace_id: "workspace_x" }, 0],
-    ["that names no workspace or integration", {}, 0],
+    [
+      "of a connection with no secret",
+      { integration_id: "bot_1" },
+      [candidate()],
+    ],
+    ["of an unknown workspace", { workspace_id: "workspace_x" }, []],
+    ["that names no workspace or integration", {}, []],
   ])(
     "answers an event %s as a wrong signature when no webhook secret is present",
-    async (_name, ids, known) => {
-      connectionsMock.mockResolvedValue(known ? [candidate()] : [])
+    async (_name, ids, found) => {
+      connectionsMock.mockResolvedValue(found)
       const body = JSON.stringify({
         id: "event_1",
         ...ids,

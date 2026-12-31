@@ -156,8 +156,8 @@ async function handleProvisioning(
  * event with no secret to check it gets the same answer as a wrong signature,
  * and the log keeps the reason.
  */
-function refuseWithoutSecret(c: Context<AppEnv>, connectionIds: string[]) {
-  getLogger().warn("notion_webhook_secret_missing", { connectionIds })
+function refuseWithoutSecret(c: Context<AppEnv>, connectionCount: number) {
+  getLogger().warn("notion_webhook_secret_missing", { connectionCount })
   return c.json({ error: "Unauthorized" }, 401)
 }
 
@@ -181,7 +181,7 @@ async function handleNotionWebhook(c: Context<AppEnv>) {
   const signature = c.req.header("x-notion-signature")
 
   if (!parsed.data.workspace_id && !parsed.data.integration_id) {
-    if (!envSecret) return refuseWithoutSecret(c, [])
+    if (!envSecret) return refuseWithoutSecret(c, 0)
     if (!hasValidNotionSignature(rawBody, signature, envSecret)) {
       return c.json({ error: "Unauthorized" }, 401)
     }
@@ -207,10 +207,7 @@ async function handleNotionWebhook(c: Context<AppEnv>) {
       Boolean(envSecret) ||
       candidates.some((candidate) => candidate.stored.webhookSecretEnc)
     if (!anySecret) {
-      return refuseWithoutSecret(
-        c,
-        candidates.map((candidate) => candidate.connection.id),
-      )
+      return refuseWithoutSecret(c, candidates.length)
     }
     return c.json({ error: "Unauthorized" }, 401)
   }

@@ -353,7 +353,7 @@ export function registerLinearWebhookRoute(app: OpenAPIHono<AppEnv>) {
       // secret to check it gets the same answer as a wrong signature, and the
       // log keeps the reason.
       getLogger().warn("linear_webhook_secret_missing", {
-        connectionIds: connections.map((connection) => connection.id),
+        connectionCount: connections.length,
       })
       return c.json({ error: "Invalid Linear webhook" }, 401)
     }
