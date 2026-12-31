@@ -37,14 +37,17 @@ lesson. Check the actual Markdown diff in Git.
 ### What the agent accepts
 
 A captured quote can come from an issue, a pull request or another agent.
-The review rule accepts a repository candidate only if one of these supports it:
+The review rule accepts a repository candidate only if one of these supports
+each claim in the quote:
 
 - a decision record on the default branch
 - an answer that you give in the review session
 - a message that a person typed in the session where the quote comes from
 
 For the last one, the agent opens the transcript of that session on your
-computer. If it cannot tell who wrote the message, it dismisses the candidate.
+computer. A scheduled prompt, a brief from another agent and pasted text do not
+count. If the agent cannot tell who wrote the message, it dismisses the candidate.
+
 If a candidate would loosen a limit on what an agent can do without a person,
 the agent leaves it open and names it in the report.
 
@@ -64,7 +67,8 @@ short.
 ### Merge the setup
 
 Merge the files from `memory init` into the default branch. The agent reads
-the review rule there. Without that rule, it leaves each candidate open.
+the review rule there, or in your home directory if you installed at user
+scope. Without that rule, it leaves each candidate open.
 
 </Step>
 <Step>
@@ -85,13 +89,14 @@ where you ran `memory init`, and use this prompt:
 ```text
 Review the memory candidates of this repository.
 
-1. Run `npx -y ctxpipe memory capture digest`. If there are no open
-   candidates, stop.
-2. Decide each line with the review rule in .agents/rules/ai-memory.md.
-   Dismiss a rule that the repository already has.
-3. If you accept a rule, fetch the remote and create a Git worktree with a
-   new branch from the default branch. Write the rules there. Do not change
-   the tracked files of this checkout.
+1. Fetch the remote. Run `npx -y ctxpipe memory capture digest`. If there are
+   no open candidates, stop.
+2. Decide each line with the review rule that the digest names. Read the copy
+   that the digest names, not the copy in this checkout. Dismiss a rule that
+   the repository already has.
+3. If you accept a rule, create a Git worktree with a new branch from the
+   default branch of the remote. This review is its own work, so it gets its
+   own branch. Do not change the tracked files of this checkout.
 4. Open one pull request with the accepted rules. Do not merge it.
 5. After the pull request is open, promote each accepted line and dismiss
    each rejected line with `npx -y ctxpipe memory capture`. If you accepted
@@ -107,14 +112,16 @@ Review the memory candidates of this repository.
 
 Approve the commands that the task needs. Then check the pull request and run
 `npx ctxpipe memory capture digest`. It must show only the candidates that the
-agent left open.
+agent left open. If the result is different, see
+[diagnostics](/docs/local-memory/maintenance).
 
 </Step>
 </Steps>
 
-If you use more than one agent, the scheduled agent dismisses a rule that you
-typed in a different one, unless a decision record supports it. For those
-candidates, start the review yourself and tell the agent which rules are correct.
+The scheduled agent cannot check a rule that you typed in a different agent. It
+dismisses that rule unless a decision record supports it. To keep such a rule,
+tell the agent to save it as a project lesson when you state it. The task report
+lists each dismissed rule, so you can also add one later.
 
 ## Personal preferences
 

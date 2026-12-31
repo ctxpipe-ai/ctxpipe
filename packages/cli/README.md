@@ -94,7 +94,7 @@ const results = await runTargetChecks({
 const failed = results.filter((result) => result.status === "fail")
 ```
 
-### Local memory
+### Local memory (Markdown-only)
 
 Local memory keeps the rules of a repository as Markdown in `.ai/memory/`, so that each coding agent can read them. It needs no ctxpipe account or server.
 

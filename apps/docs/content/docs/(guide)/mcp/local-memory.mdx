@@ -18,7 +18,8 @@ Follow one correction from your message to the next agent:
 <Steps>
 <Step>
 
-**You correct your agent.** “No, use pnpm here. CI installs from pnpm-lock.yaml.”
+**You correct your agent.** “No, always use pnpm here. CI
+installs from pnpm-lock.yaml.”
 
 </Step>
 <Step>
@@ -49,7 +50,7 @@ the rule fits its task.
 
 A **candidate** is only a possible rule. It changes nothing until a review
 accepts it. You can also skip the queue: tell the agent to save a rule, and it
-writes the file in the same turn. Or edit the file yourself.
+writes the file in the same turn. You can also edit the file yourself.
 
 [Capture and review](/docs/local-memory/capture) explains what the hooks save,
 when a model sees a prompt and how to [schedule the review](/docs/local-memory/capture#schedule-a-review).
@@ -141,8 +142,6 @@ The installed instructions tell each agent how to add a rule:
 - **Keep the limits.** A new rule must not loosen what an agent can do without
   a person, such as a merge or the use of credentials. The agent reports the
   conflict and writes nothing.
-- **Put the rule near its subject.** A rule for one component goes in the guide
-  of that component. The people who change the component can see it there.
 
 An agent can make a mistake, so review each diff. **Rules do not expire**, and
 the CLI does not compare them with your code. When you change a convention,
