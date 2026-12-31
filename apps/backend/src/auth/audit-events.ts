@@ -68,7 +68,6 @@ export async function recordAuditEvent(event: AuditEvent): Promise<void> {
       step: "audit.record",
       message: "Audit log: recording an event failed",
       action: event.action,
-      userId: event.actorId,
       sqlState: sqlState(error),
     })
   }
