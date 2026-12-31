@@ -10,6 +10,7 @@ import { isSelfHostingPath } from "@/lib/docs-mode"
 
 import { DocsCustomNav, ProductLinks } from "./docs-custom-nav"
 import { DocsFolder } from "./docs-folder"
+import { DocsFooter } from "./docs-footer"
 import { DocsNavigationEffects } from "./docs-navigation"
 import { DocsSidebarModeLinks } from "./docs-sidebar-mode-links"
 
@@ -80,6 +81,7 @@ export function DocsModeLayout({
     >
       <DocsNavigationEffects />
       {children}
+      <DocsFooter />
     </DocsLayout>
   )
 }
