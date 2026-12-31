@@ -885,7 +885,7 @@ describe("auth middleware composition", () => {
     expect(verifyApiKeyMock).not.toHaveBeenCalled()
   })
 
-  it("does not let a call through when the read of its connection fails", async () => {
+  it("does not let a signed token through when the read of its connection fails", async () => {
     getSessionMock.mockResolvedValueOnce(null)
     jwtVerifyMock.mockResolvedValueOnce({
       payload: {
@@ -913,6 +913,42 @@ describe("auth middleware composition", () => {
     const response = await createComposedTestApp().request("/mcp", {
       method: "POST",
       headers: { authorization: "Bearer header.payload.signature" },
+    })
+
+    expect(connectionRead).toHaveBeenCalledOnce()
+    expect(response.status).toBe(500)
+  })
+
+  it("does not let an opaque token through when the read of its connection fails", async () => {
+    getSessionMock.mockResolvedValueOnce(null)
+    const connectionRead = vi.fn(async () => {
+      throw new Error("the database is not there")
+    })
+    testState.db = createMockDb({
+      opaqueTokenRows: [
+        {
+          token: "hashed-token",
+          userId: "user_opaque",
+          sessionId: "sess_opaque",
+          clientId: "client_oauth",
+          referenceId: "org_bound",
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      ],
+      tokenSessionRows: [
+        {
+          session: { id: "sess_opaque", userId: "user_opaque" },
+          user: { id: "user_opaque", email: "opaque@example.com" },
+        },
+      ],
+      orgRows: [{ id: "org_bound", slug: "bound" }],
+      membershipRows: [{ id: "org_bound", slug: "bound" }],
+      connectionRead,
+    })
+
+    const response = await createComposedTestApp().request("/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer opaque-random-32-chars" },
     })
 
     expect(connectionRead).toHaveBeenCalledOnce()
