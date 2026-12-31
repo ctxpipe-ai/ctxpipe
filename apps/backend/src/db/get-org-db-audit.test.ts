@@ -131,7 +131,8 @@ function walk(dir: string, out: string[] = []): string[] {
 
 /** Each top-level function with job history SQL outside an organization's transaction. */
 function jobReadsWithoutOrg(source: string): [name: string, reads: number][] {
-  const table = /"?openworkflow"?\."?(?:workflow_runs|step_attempts)\b/g
+  const table =
+    /"?openworkflow"?\."?(?:workflow_runs|step_attempts|workflow_signals|workflow_schedules)\b/g
   const text = source
     .replace(/^\s*\/\*[\s\S]*?\*\//gm, "")
     .replace(/^\s*\/\/.*$/gm, "")
@@ -267,6 +268,8 @@ describe("getOrgDb ambient-context audit", () => {
     "openworkflow.step_attempts",
     '"openworkflow"."workflow_runs"',
     '"openworkflow"."step_attempts"',
+    "openworkflow.workflow_signals",
+    "openworkflow.workflow_schedules",
   ])(
     "the audit finds a query of %s, and a second one in the same function",
     (table) => {

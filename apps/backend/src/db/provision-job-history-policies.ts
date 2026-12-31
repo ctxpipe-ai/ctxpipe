@@ -5,6 +5,23 @@ import { CONSOLE_ROLE_NAME } from "./provision-console-role.js"
 /** Only these jobs, which the worker runs (openworkflow/workflows/admin.ts). */
 const ADMIN_RUN = `"workflow_name" LIKE 'admin.%'`
 
+/**
+ * The jobs of the whole installation: their input names no organization, and
+ * no transaction of an organization reads them. Each other workflow requires
+ * `orgId` (`workflow-org-input.test.ts`). The jobs `admin.*` belong here too.
+ */
+export const SYSTEM_WORKFLOWS: readonly string[] = [
+  "codesearch-checkout-gc",
+  "docker-sandbox-host-prune",
+  "workspace-sources-daily-sync",
+  "workspace-tip-check-schedule",
+  // Retired: a stub ends a run that an earlier release queued.
+  "github-ensure-pr-mirror",
+  "github-sync-content",
+  "sync-github-repositories",
+  "workspace-write-migration-export",
+]
+
 const ORG = "current_setting('app.organization_id', true)"
 /** A worker or a maintenance job: `SET LOCAL` leaves '' after its transaction. */
 const NO_ORG = `coalesce(${ORG}, '') = ''`
@@ -21,9 +38,14 @@ const NO_ORG = `coalesce(${ORG}, '') = ''`
  * missing, in a transaction for its table. To change one, make it under a new
  * name and drop the old one in the same transaction: Postgres joins permissive
  * policies with OR, so an old one that stays keeps its effect.
+ *
+ * Before the first policy, it stops when an open run names no organization
+ * ({@link refuseOpenRunWithoutOrg}).
  */
 export async function provisionJobHistoryPolicies(pool: Pool): Promise<void> {
   await inTransaction(pool, async (client) => {
+    if (!(await hasOrgPolicy(client, "workflow_runs")))
+      await refuseOpenRunWithoutOrg(client)
     // Restrictive: it limits what the permissive console policy lets through.
     await createOrgPolicy(
       client,
@@ -50,17 +72,47 @@ export async function provisionJobHistoryPolicies(pool: Pool): Promise<void> {
   })
 }
 
+/**
+ * The merge lease and the clean-up of code checkouts look up open runs in the
+ * transaction of an organization. The policy hides a run that names none, so
+ * such a run would not count there. Each version of these workflows requires
+ * `orgId`, so none is expected. The message names the run and its workflow,
+ * and nothing of its input.
+ */
+async function refuseOpenRunWithoutOrg(client: PoolClient): Promise<void> {
+  const found = await client.query<{ id: string; workflow_name: string }>(
+    `SELECT "id", "workflow_name" FROM openworkflow.workflow_runs
+     WHERE "status" IN ('pending', 'running', 'sleeping')
+       AND coalesce("input"->>'orgId', '') = ''
+       AND NOT (${ADMIN_RUN}) AND "workflow_name" <> ALL ($1)
+     LIMIT 1`,
+    [SYSTEM_WORKFLOWS],
+  )
+  const run = found.rows[0]
+  if (run)
+    throw new Error(
+      `[migrate] The open workflow run ${run.id} (${run.workflow_name}) names no organization. Let it end or cancel it, then run migrate again. The running version continues to work until then. See "The job history" in apps/backend/docs/database.md.`,
+    )
+}
+
+async function hasOrgPolicy(
+  client: PoolClient,
+  table: "workflow_runs" | "step_attempts",
+): Promise<boolean> {
+  const existing = await client.query(
+    "SELECT 1 FROM pg_catalog.pg_policies WHERE schemaname = 'openworkflow' AND tablename = $1 AND policyname = 'org_runs_only'",
+    [table],
+  )
+  return existing.rowCount !== 0
+}
+
 async function createOrgPolicy(
   client: PoolClient,
   table: "workflow_runs" | "step_attempts",
   kind: "PERMISSIVE" | "RESTRICTIVE",
   ofOrg: string,
 ): Promise<void> {
-  const existing = await client.query(
-    "SELECT 1 FROM pg_catalog.pg_policies WHERE schemaname = 'openworkflow' AND tablename = $1 AND policyname = 'org_runs_only'",
-    [table],
-  )
-  if (existing.rowCount === 0)
+  if (!(await hasOrgPolicy(client, table)))
     await client.query(
       `CREATE POLICY org_runs_only ON openworkflow.${table}
        AS ${kind} FOR ALL TO PUBLIC
