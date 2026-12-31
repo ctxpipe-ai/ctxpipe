@@ -5,7 +5,7 @@
  * or without a country, the banner asks. The storage for ads stays off for all visitors.
  *
  * The choice is in the cookie `ctxpipe_consent`. https://www.ctxpipe.ai reads and writes the same cookie, so one choice
- * holds on both sites. Change its name, values or attributes only together with that site.
+ * holds on both sites. Make each change to the cookie, the regions or the words of the banner on both sites.
  */
 
 /** The tag of https://www.ctxpipe.ai, so that one property counts a visit to the site and the docs. */
@@ -22,7 +22,7 @@ export const consentRegions = [
   "CH",
 ]
 
-type Choice = "granted" | "denied"
+export type Choice = "granted" | "denied"
 
 const storedChoice = /(?:^|; )ctxpipe_consent=(granted|denied)(?=;|$)/
 
@@ -37,7 +37,9 @@ export const tagScript = (
   window.dataLayer = window.dataLayer || [];
   window.gtag = function () { dataLayer.push(arguments); };
   gtag("consent", "default", { ad_storage: "denied", analytics_storage: "denied" });
-  const start = () => {
+  const stored = () => ${storedChoice}.exec(document.cookie)?.[1];
+  const start = (choice) => {
+    if (choice) gtag("consent", "update", { analytics_storage: choice });
     gtag("js", new Date());
     gtag("config", "${analyticsId}");
     const tag = document.createElement("script");
@@ -45,11 +47,8 @@ export const tagScript = (
     tag.src = "https://www.googletagmanager.com/gtag/js?id=${analyticsId}";
     document.head.append(tag);
   };
-  const choice = ${storedChoice}.exec(document.cookie)?.[1];
-  if (choice) {
-    gtag("consent", "update", { analytics_storage: choice });
-    start();
-  } else {
+  if (stored()) start(stored());
+  else {
     window.analyticsAsk = (async () => {
       let ask = true;
       try {
@@ -58,56 +57,58 @@ export const tagScript = (
         const country = trace.ok && /^loc=(?!XX)([A-Z]{2})$/m.exec(await trace.text())?.[1];
         ask = !country || ${JSON.stringify(consentRegions)}.includes(country);
       } catch {}
-      if (!ask) gtag("consent", "update", { analytics_storage: "granted" });
-      start();
+      // The visitor can choose on the website during the request.
+      start(stored() ?? (ask ? undefined : "granted"));
       return ask;
     })();
   }
 }`
 
 type TagWindow = Window & {
-  gtag?: (...command: unknown[]) => void
+  gtag?: (
+    command: "consent",
+    action: "update",
+    state: { analytics_storage: Choice },
+  ) => void
   analyticsAsk?: Promise<boolean>
 }
 
-/** Tells the tag. On "denied" the tag keeps the cookies that it set before, so this function removes them. */
+/** The tag sets its cookies on ctxpipe.ai, and keeps them when the storage goes off. */
+function removeAnalyticsCookies() {
+  for (const cookie of document.cookie.split("; ")) {
+    const name = cookie.split("=")[0]
+    if (/^_ga(_|$)/.test(name))
+      document.cookie = `${name}=; max-age=0; path=/; domain=ctxpipe.ai`
+  }
+}
+
 function applyChoice(choice: Choice) {
   ;(window as TagWindow).gtag?.("consent", "update", {
     analytics_storage: choice,
   })
-  if (choice === "granted") return
-  const host = location.hostname.split(".")
-  for (const cookie of document.cookie.split("; ")) {
-    const name = cookie.split("=")[0]
-    if (!/^_ga(_|$)/.test(name)) continue
-    // The tag sets them on the widest domain that the browser permits.
-    const domains = [
-      "",
-      ...host.map((_, i) => `; domain=${host.slice(i).join(".")}`),
-    ]
-    for (const domain of domains)
-      document.cookie = `${name}=; max-age=0; path=/${domain}`
-  }
+  if (choice === "denied") removeAnalyticsCookies()
 }
 
 /** "none": this visitor gets no banner and no link. "closed": only the link. "open": the banner and the link. */
 export type ConsentState = "none" | "closed" | "open"
 
-/** The state of the banner on page load. */
-export async function startConsent(): Promise<ConsentState> {
+/** Gives a stored choice to the tag, because the visitor can change it on the website. Returns the state of the banner. */
+export async function syncConsent(): Promise<ConsentState> {
   const { gtag, analyticsAsk } = window as TagWindow
   if (!gtag) return "none"
-  if (storedChoice.test(document.cookie)) return "closed"
-  if (!(await analyticsAsk)) return "none"
-  applyChoice("denied") // Removes the cookies of a visit from before the banner.
+  const ask = await analyticsAsk
+  const choice = storedChoice.exec(document.cookie)?.[1] as Choice | undefined
+  if (choice) {
+    applyChoice(choice)
+    return "closed"
+  }
+  if (!ask) return "none"
+  removeAnalyticsCookies() // From a visit before the banner.
   return "open"
 }
 
-/** Keeps the choice for 12 months, on all of ctxpipe.ai. On another host, it is for that host only. */
+/** Keeps the choice for 12 months, on all of ctxpipe.ai. Only the public docs have the banner, so no other host does this. */
 export function chooseConsent(choice: Choice) {
-  const domain = location.hostname.endsWith(".ctxpipe.ai")
-    ? "; domain=.ctxpipe.ai"
-    : ""
-  document.cookie = `ctxpipe_consent=${choice}; path=/; max-age=31536000; samesite=lax; secure${domain}`
+  document.cookie = `ctxpipe_consent=${choice}; path=/; max-age=31536000; samesite=lax; secure; domain=.ctxpipe.ai`
   applyChoice(choice)
 }

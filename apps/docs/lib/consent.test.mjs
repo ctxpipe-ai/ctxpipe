@@ -5,14 +5,13 @@ import vm from "node:vm"
 import {
   chooseConsent,
   consentRegions,
-  startConsent,
+  syncConsent,
   tagScript,
 } from "./consent.ts"
 
 // These tests cover the commands that the tag gets. Google's own tag then sets the cookies.
 
 const origin = "https://docs.ctxpipe.ai"
-const saved = "; path=/; max-age=31536000; samesite=lax; secure"
 const denied = ["consent", "update", { analytics_storage: "denied" }]
 const granted = ["consent", "update", { analytics_storage: "granted" }]
 const off = [
@@ -69,7 +68,7 @@ const assertCommands = (...consent) => {
   const all = commands()
   assert.deepEqual(all.slice(0, consent.length), consent)
   assert.deepEqual(
-    all.slice(consent.length).map(([name]) => name),
+    all.slice(consent.length, consent.length + 2).map(([name]) => name),
     ["js", "config"],
   )
 }
@@ -95,7 +94,7 @@ test("a stored choice comes before the start of the tag, and asks for no country
     jar.set("ctxpipe_consent", choice)
     open(from("DE"))
     assertCommands(off, update)
-    assert.equal(await startConsent(), "closed")
+    assert.equal(await syncConsent(), "closed")
     assert.ok(!requests.includes("/cdn-cgi/trace"))
   }
 })
@@ -106,7 +105,7 @@ test("a visitor from the regions gets the banner, and nothing is stored", async 
   assert.deepEqual(commands(), [off])
   assert.equal(await page.analyticsAsk, true)
   assertCommands(off)
-  assert.equal(await startConsent(), "open")
+  assert.equal(await syncConsent(), "open")
   assert.deepEqual([...jar.keys()], ["theme"])
   assert.ok(written.includes("_ga=; max-age=0; path=/; domain=ctxpipe.ai"))
 })
@@ -119,7 +118,7 @@ test("a visitor without a known country gets the banner", async () => {
     new Error("offline"),
   ]) {
     open(trace)
-    assert.equal(await startConsent(), "open")
+    assert.equal(await syncConsent(), "open")
     assert.deepEqual(commands()[0], off)
     assert.ok(!JSON.stringify(commands()).includes("granted"))
     assert.equal(jar.has("ctxpipe_consent"), false)
@@ -128,19 +127,19 @@ test("a visitor without a known country gets the banner", async () => {
 
 test("a visitor from elsewhere gets only the analytics storage, and no banner", async () => {
   open(from("AU"))
-  assert.equal(await startConsent(), "none")
+  assert.equal(await syncConsent(), "none")
   assertCommands(off, granted)
   assert.deepEqual(written, [])
 })
 
 test("the choice goes to the tag, and into one cookie for all of ctxpipe.ai", async () => {
   open(from("DE"))
-  await startConsent()
+  await syncConsent()
   chooseConsent("granted")
   assert.deepEqual(commands().at(-1), granted)
   assert.equal(
     written.at(-1),
-    `ctxpipe_consent=granted${saved}; domain=.ctxpipe.ai`,
+    "ctxpipe_consent=granted; path=/; max-age=31536000; samesite=lax; secure; domain=.ctxpipe.ai",
   )
   jar.set("_ga", "1")
   chooseConsent("denied")
@@ -151,13 +150,42 @@ test("the choice goes to the tag, and into one cookie for all of ctxpipe.ai", as
   })
 })
 
-test("a different host sends nothing and has no banner, and its cookie is for that host only", async () => {
+test("a choice on the website during the request for the country wins", async () => {
+  for (const country of ["AU", "DE"])
+    for (const [choice, update] of [
+      ["granted", granted],
+      ["denied", denied],
+    ]) {
+      jar.delete("ctxpipe_consent")
+      open(from(country))
+      jar.set("ctxpipe_consent", choice)
+      assert.equal(await syncConsent(), "closed")
+      assertCommands(off, update)
+    }
+})
+
+test("a page that was open gets the choice that the visitor made on the website", async () => {
+  for (const country of ["AU", "DE"]) {
+    jar.delete("ctxpipe_consent")
+    open(from(country))
+    await syncConsent()
+    jar.set("ctxpipe_consent", "granted")
+    assert.equal(await syncConsent(), "closed")
+    assert.deepEqual(commands().at(-1), granted)
+    jar.set("_ga", "1").set("ctxpipe_consent", "denied")
+    assert.equal(await syncConsent(), "closed")
+    assert.deepEqual(commands().at(-1), denied)
+    assert.equal(jar.has("_ga"), false)
+  }
+})
+
+test("a different host sends nothing, has no banner, and keeps its cookies", async () => {
+  jar.set("_ga", "1")
   for (const host of ["http://localhost:3003", "https://notctxpipe.ai"]) {
     open(from("DE"), host)
+    assert.equal(await syncConsent(), "none")
     assert.deepEqual(requests, [])
     assert.equal(page.dataLayer, undefined)
-    assert.equal(await startConsent(), "none")
-    chooseConsent("granted")
-    assert.equal(written.at(-1), `ctxpipe_consent=granted${saved}`)
+    assert.deepEqual(written, [])
   }
 })

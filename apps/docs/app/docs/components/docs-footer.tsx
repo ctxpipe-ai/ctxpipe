@@ -3,7 +3,12 @@
 import Link from "fumadocs-core/link"
 import { useEffect, useRef, useState } from "react"
 
-import { chooseConsent, startConsent, type ConsentState } from "@/lib/consent"
+import {
+  chooseConsent,
+  syncConsent,
+  type Choice,
+  type ConsentState,
+} from "@/lib/consent"
 
 const privacyPolicy = "https://www.ctxpipe.ai/legal/privacy"
 
@@ -15,7 +20,20 @@ export function DocsFooter() {
   const reopen = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
-    void startConsent().then(setConsent)
+    const sync = async () => {
+      if (document.visibilityState === "hidden") return
+      const next = await syncConsent()
+      // A banner that the link opened stays open, for example after a look at the privacy policy.
+      if (!reopened.current) setConsent(next)
+    }
+    void sync()
+    // The choice can change on the website while this page is in the background.
+    document.addEventListener("visibilitychange", sync)
+    window.addEventListener("pageshow", sync)
+    return () => {
+      document.removeEventListener("visibilitychange", sync)
+      window.removeEventListener("pageshow", sync)
+    }
   }, [])
 
   // The keyboard goes to the banner that the link opened, and comes back when the banner closes.
@@ -28,7 +46,7 @@ export function DocsFooter() {
     }
   }, [consent])
 
-  const choose = (choice: "granted" | "denied") => {
+  const choose = (choice: Choice) => {
     chooseConsent(choice)
     setConsent("closed")
   }
@@ -51,7 +69,6 @@ export function DocsFooter() {
       {consent === "open" && (
         <section
           ref={banner}
-          id="analytics-cookies"
           tabIndex={-1}
           aria-labelledby="analytics-cookies-title"
           className="docs-consent"
