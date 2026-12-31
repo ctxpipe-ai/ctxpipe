@@ -28,6 +28,10 @@ ENV NODE_ENV=production
 COPY --from=builder /app/apps/docs/.next/standalone ./
 COPY --from=builder /app/apps/docs/.next/static ./apps/docs/.next/static
 COPY --from=builder /app/apps/docs/public ./apps/docs/public
+COPY licenses /licenses
+# The standalone output leaves out the README.md, which names the license of
+# each library in the package.
+COPY --from=deps /app/node_modules/.pnpm/@img+sharp-libvips-*/node_modules/@img/sharp-libvips-*/README.md /licenses/libvips/
 EXPOSE 3003
 ENV PORT=3003
 CMD ["bun", "run", "apps/docs/server.js"]
