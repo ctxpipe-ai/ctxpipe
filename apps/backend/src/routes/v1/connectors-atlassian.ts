@@ -1,7 +1,9 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 
 import type { AppEnv } from "../../app/env.js"
+import { parseEnv } from "../../config/env.js"
 import { resolveAtlassianConfluenceApiBaseUrl } from "../../lib/atlassian-api-base-url.js"
+import { decryptForgeSecret } from "../../lib/connection-config.js"
 import {
   type ForgeProvisionErrorCode,
   userMessageForProvisionError,
@@ -407,7 +409,10 @@ async function getInstalledForgeContext(
       id: installation.id,
       cloudId: installation.cloudId,
       atlassianApiBaseUrl: installation.atlassianApiBaseUrl,
-      appSystemToken: installation.appSystemToken,
+      appSystemToken: decryptForgeSecret(
+        installation.appSystemToken,
+        parseEnv(process.env),
+      ),
     },
   }
 }

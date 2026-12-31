@@ -4,6 +4,7 @@ import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { legacyBindingHandedOver } from "../../domain/workspace-sources/legacy-handover.js"
 import { captureConnectorMirrorTarget } from "../../domain/workspaces/capture-connector-mirror.js"
+import { decryptForgeSecret } from "../../lib/connection-config.js"
 import {
   getForgeInstallationByConnectionId,
   updateConfluenceSpaceSyncState,
@@ -113,7 +114,10 @@ export const confluenceSyncSpace = defineWorkflow(
           forgeInstallation: {
             id: installation.id,
             cloudId: context.cloudId,
-            appSystemToken: installation.appSystemToken,
+            appSystemToken: decryptForgeSecret(
+              installation.appSystemToken,
+              env,
+            ),
             atlassianApiBaseUrl: context.atlassianApiBaseUrl,
           },
           config: context.config,

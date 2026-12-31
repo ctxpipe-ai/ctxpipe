@@ -10,7 +10,7 @@ Self-hosted and single-tenant deployments need **end-to-end** Confluence + Forge
 
 ## Decision
 
-1. **Forge and provision state (per connection):** All Forge CLI / app lifecycle and operator secrets (scoped Forge API token, `appId`, Confluence site, provision status/error codes) live in **`connections.config`**, validated and extended by **`forgeConnectionConfigSchema`**. **No** new columns on `connections`.
+1. **Forge and provision state (per connection):** All Forge CLI / app lifecycle and operator secrets (scoped Forge API token, `appId`, Confluence site, provision status/error codes) live in **`connections.config`**, validated and extended by **`forgeConnectionConfigSchema`**. The Forge API token, the app-system token and the 3LO `clientSecret` are encrypted there as in [ADR-018](ADR-018-unified-connections-table.md), item 5, under the same key names ([CTX-2518](https://linear.app/ctxpipe/issue/CTX-2518)). A workflow step result holds none of them. **No** new columns on `connections`.
 
 2. **Per Forge connection Atlassian 3LO (Link Atlassian):** Store `clientId` and `clientSecret` in **`connections.config`** (typed fields on **`forgeConnectionConfigSchema`**: `atlassianOAuthClientId`, `atlassianOAuthClientSecret`) for the **Forge** row used by that Confluence flow—**not** a separate table. **Any** read path must **not** return `atlassianOAuthClientSecret`. **Org admin or owner** may **PUT** `/:orgSlug/api/v1/org/atlassian-oauth?connectionId=…` to upsert. **No** cross-org reads.
 

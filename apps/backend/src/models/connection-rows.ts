@@ -47,6 +47,7 @@ export type ForgeInstallationShape = {
   installationContext: string | null
   installationId: string | null
   appId: string | null
+  /** As stored: read it with `decryptForgeSecret`. */
   appSystemToken: string | null
   atlassianApiBaseUrl: string | null
   installedByUserId: string | null
@@ -55,6 +56,7 @@ export type ForgeInstallationShape = {
   confluenceSiteHost: string | null
   /** Marketplace / install link for the Forge app (non-secret). */
   confluenceForgeInstallUrl: string | null
+  /** As stored: read it with `decryptForgeSecret`. */
   forgeScopedApiToken: string | null
   forgeOperatorEmail: string | null
   provisionStatus: "idle" | "running" | "succeeded" | "failed"
@@ -293,7 +295,7 @@ export function forgeShapeToConfig(
     preserveOauthClientSecretFromConfig?: Record<string, unknown> | null
   },
 ): Record<string, unknown> {
-  const out = serialiseForgeConnectionConfigForDb({
+  return serialiseForgeConnectionConfigForDb({
     cloudId: input.cloudId,
     installationContext: input.installationContext,
     installationId: input.installationId,
@@ -319,18 +321,7 @@ export function forgeShapeToConfig(
         ?.atlassianOAuthClientSecret === "string"
         ? options.preserveOauthClientSecretFromConfig.atlassianOAuthClientSecret
         : null,
-  }) as Record<string, unknown>
-  const prior = options?.preserveOauthClientSecretFromConfig
-  if (
-    prior &&
-    typeof prior.atlassianOAuthClientSecret === "string" &&
-    prior.atlassianOAuthClientSecret.length > 0 &&
-    (out.atlassianOAuthClientSecret == null ||
-      out.atlassianOAuthClientSecret === "")
-  ) {
-    out.atlassianOAuthClientSecret = prior.atlassianOAuthClientSecret
-  }
-  return out
+  })
 }
 
 export function githubShapeToConfig(

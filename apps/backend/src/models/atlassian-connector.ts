@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm"
 
+import { parseEnv } from "../config/env.js"
 import {
   type Db,
   getOrgDb,
@@ -11,6 +12,7 @@ import { accounts, members } from "../db/schema/auth.js"
 import { confluenceSpaces } from "../db/schema/confluenceSpaces.js"
 import { CONNECTION_TYPE_FORGE, connections } from "../db/schema/connections.js"
 import {
+  encryptForgeSecrets,
   type ForgeConnectionConfig,
   parseForgeConnectionConfig,
   serialiseForgeConnectionConfigForDb,
@@ -158,7 +160,10 @@ export async function getForgeInstallationByConnectionId(
   return withOrgDbContext(orgId, load)
 }
 
-/** Merge a partial typed `connections.config` slice for a forge row (e.g. provision progress). */
+/**
+ * Merge a partial typed `connections.config` slice for a forge row (e.g.
+ * provision progress). A secret in `patch` is plain text: this encrypts it.
+ */
 export async function patchForgeConnectionTypedConfig(
   orgId: string,
   connectionId: string,
@@ -180,7 +185,11 @@ export async function patchForgeConnectionTypedConfig(
     const cur = parseForgeConnectionConfig(
       row.config as Record<string, unknown>,
     )
-    const merged = { ...cur, ...patch }
+    const env = parseEnv(process.env)
+    const merged = {
+      ...encryptForgeSecrets(cur, env, "stored"),
+      ...encryptForgeSecrets(patch, env, "input"),
+    }
     const next = serialiseForgeConnectionConfigForDb({
       ...merged,
       atlassianOAuthClientId: merged.atlassianOAuthClientId,
@@ -481,6 +490,7 @@ export async function upsertForgeInstallationFromEvent(input: {
   installationContext?: string | null
   installationId?: string | null
   appId?: string | null
+  /** Plain text: this function encrypts it. */
   appSystemToken?: string | null
   atlassianApiBaseUrl?: string
   installedByUserId?: string | null
@@ -532,14 +542,20 @@ export async function upsertForgeInstallationFromEvent(input: {
         ? input.installedByUserId
         : (prior?.installedByUserId ?? null)
 
-    const mergedConfig = forgeShapeToConfig(
+    const env = parseEnv(process.env)
+    const { appSystemToken } = encryptForgeSecrets(
+      { appSystemToken: input.appSystemToken },
+      env,
+      "input",
+    )
+    const shapeConfig = forgeShapeToConfig(
       {
         cloudId: input.cloudId,
         installationContext:
           input.installationContext ?? prior?.installationContext ?? null,
         installationId: input.installationId ?? prior?.installationId ?? null,
         appId: input.appId ?? prior?.appId ?? null,
-        appSystemToken: input.appSystemToken ?? prior?.appSystemToken ?? null,
+        appSystemToken: appSystemToken ?? prior?.appSystemToken ?? null,
         atlassianApiBaseUrl:
           input.atlassianApiBaseUrl ?? prior?.atlassianApiBaseUrl ?? null,
         installedByUserId,
@@ -567,6 +583,7 @@ export async function upsertForgeInstallationFromEvent(input: {
           }
         : undefined,
     )
+    const mergedConfig = encryptForgeSecrets(shapeConfig, env, "stored")
 
     if (existing) {
       const [row] = await db

@@ -1,8 +1,12 @@
 import { z } from "zod"
 
+import { parseEnv } from "../../config/env.js"
 import type { SourceAdapter } from "../../domain/workspace-sources/adapter.js"
 import type { ConfluenceSourceScope } from "../../domain/workspace-sources/providers/confluence.js"
-import type { ForgeSourceSync } from "../../lib/connection-config.js"
+import {
+  decryptForgeSecret,
+  type ForgeSourceSync,
+} from "../../lib/connection-config.js"
 import { getForgeInstallationByConnectionId } from "../../models/atlassian-connector.js"
 import { saveConnectionSourceSync } from "../../models/connection-source-sync.js"
 import { getLogger } from "../../observability/logger.js"
@@ -38,7 +42,10 @@ async function readyClient(orgId: string, connectionId: string) {
     client: {
       id: installation.id,
       cloudId: installation.cloudId,
-      appSystemToken: installation.appSystemToken,
+      appSystemToken: decryptForgeSecret(
+        installation.appSystemToken,
+        parseEnv(process.env),
+      ),
       atlassianApiBaseUrl: installation.atlassianApiBaseUrl,
     },
     sourceSync: installation.sourceSync ?? { spaces: {}, failures: {} },
