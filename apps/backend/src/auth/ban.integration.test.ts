@@ -5,14 +5,12 @@ import { evlog } from "evlog/hono"
 import { Hono } from "hono"
 import { contextStorage } from "hono/context-storage"
 import type { Workflow } from "openworkflow"
-import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import type { AppEnv } from "../app/env.js"
 import { parseEnv } from "../config/env.js"
 import { getSystemDb } from "../db/client.js"
-import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
 import {
   accounts,
   apikeys,
@@ -33,6 +31,7 @@ import {
   adminDeleteUser,
 } from "../openworkflow/workflows/admin.js"
 import { registerAuthRoutes } from "../routes/auth.js"
+import { asOwner } from "../test/as-owner.js"
 import { withTestRequestLogger } from "../test/hono-test-logger.js"
 import { addOAuthConsent } from "../test/oauth-consent.js"
 import { endSessionOfBannedUser } from "./ban.js"
@@ -264,19 +263,11 @@ describe("a ban (Postgres)", () => {
    * The test files run one after the other, so no other test reads it then.
    */
   async function withFailedConsentReads(run: () => Promise<void>) {
-    const owner = new pg.Client({
-      connectionString: ownerUrlForMigrate(process.env.DATABASE_URL ?? ""),
-    })
-    await owner.connect()
+    await asOwner("ALTER TABLE oauth_consents RENAME TO consents_away")
     try {
-      await owner.query("ALTER TABLE oauth_consents RENAME TO consents_away")
-      try {
-        await run()
-      } finally {
-        await owner.query("ALTER TABLE consents_away RENAME TO oauth_consents")
-      }
+      await run()
     } finally {
-      await owner.end()
+      await asOwner("ALTER TABLE consents_away RENAME TO oauth_consents")
     }
   }
 

@@ -28,6 +28,14 @@ export function oauthAccessTokenClaims(
     : { [OAUTH_ORGANIZATION_CLAIM]: referenceId }
 }
 
+/** The client of an access token, from its claims, else null. */
+export function readOAuthClientClaim(
+  payload: Record<string, unknown>,
+): string | null {
+  const clientId = payload.client_id ?? payload.azp
+  return typeof clientId === "string" && clientId ? clientId : null
+}
+
 /**
  * The grant reference of a JWT access token: the grant id claim, else the
  * legacy org id claim, else null. `false` when a claim is present but invalid.

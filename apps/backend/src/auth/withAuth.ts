@@ -35,7 +35,10 @@ import {
   quoteHeaderValue,
 } from "./mcp-scopes.js"
 import { isConnectionInPlace } from "./oauth-grants.js"
-import { readOAuthReferenceClaim } from "./oauth-organization.js"
+import {
+  readOAuthClientClaim,
+  readOAuthReferenceClaim,
+} from "./oauth-organization.js"
 
 /** Seconds — small skew between issuers, clients, and this server (Better Auth / jose guidance). */
 const JWT_CLOCK_TOLERANCE_SECONDS = 60
@@ -863,11 +866,7 @@ async function authenticateBearer(
     // A ban writes a time, and a JWT from before it does not count.
     if (await isTokenRevoked(tokenSessionContext.user.id, payload.iat))
       return unauthorized(c, "token_revoked", "The access token was revoked")
-    const clientIdClaim = payload.client_id ?? payload.azp
-    const clientId =
-      typeof clientIdClaim === "string" && clientIdClaim.length > 0
-        ? clientIdClaim
-        : null
+    const clientId = readOAuthClientClaim(payload)
     if (
       !(await isConnectionInPlace({
         userId: tokenSessionContext.user.id,

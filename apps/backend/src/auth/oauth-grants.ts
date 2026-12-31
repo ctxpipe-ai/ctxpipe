@@ -334,11 +334,7 @@ export async function revokeConnectedApp(input: {
     await revokeOAuthGrant({ grantId: consent.referenceId, userId })
     return true
   }
-  const key = {
-    userId,
-    clientId: consent.clientId,
-    referenceId: consent.referenceId,
-  }
+  const key = { userId, ...consent }
   await getSystemDb().transaction(async (tx) => {
     for (const table of [oauthAccessTokens, oauthRefreshTokens, oauthConsents])
       await tx.delete(table).where(connectionRows(table, key))
