@@ -83,8 +83,10 @@ own sessions.
 | Claude Code | A local task in [Desktop scheduled tasks](https://code.claude.com/docs/en/desktop-scheduled-tasks) |
 | Codex | A [scheduled task](https://learn.chatgpt.com/docs/automations?surface=app) that runs in your local project |
 
-Both need the desktop app open and the computer awake. Select the checkout
-where you ran `memory init`, and use this prompt:
+Both need the desktop app open and the computer awake. Select a checkout that
+stays on the default branch, so that the task runs no code from an unmerged
+branch. You can use a separate worktree, because all worktrees of a clone share
+the candidates. Use this prompt:
 
 ```text
 Review the memory candidates of this repository.
@@ -101,8 +103,8 @@ Review the memory candidates of this repository.
 5. After the pull request is open, promote each accepted line and dismiss
    each rejected line with `npx -y ctxpipe memory capture`. If you accepted
    no rule, only dismiss the rejected lines.
-6. Remove the worktree. Report what you promoted, dismissed and left open,
-   with the reasons.
+6. Remove the worktree that you created. Report each line that you promoted,
+   dismissed or left open, with its ID, its quote and the reason.
 ```
 
 </Step>
@@ -121,7 +123,7 @@ agent left open. If the result is different, see
 The scheduled agent cannot check a rule that you typed in a different agent. It
 dismisses that rule unless a decision record supports it. To keep such a rule,
 tell the agent to save it as a project lesson when you state it. The task report
-lists each dismissed rule, so you can also add one later.
+has the quote of each dismissed rule, so you can also add the rule later.
 
 ## Personal preferences
 
