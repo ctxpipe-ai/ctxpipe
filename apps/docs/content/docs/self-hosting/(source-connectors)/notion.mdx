@@ -168,7 +168,7 @@ The wizard skips registration when both `NOTION_CLIENT_ID` and
 <details>
 <summary>
 
-### Signed events return `401` or `503`
+### Signed events return `401`
 
 </summary>
 
@@ -176,7 +176,8 @@ If you used the UI webhook URL, confirm Notion's verification completed on that
 connection (the webhook URL includes `connectionId`). If you used the
 environment variable shortcut, set `NOTION_WEBHOOK_SECRET` to the verification token shown after
 Notion's first delivery, then restart the backend. The provisioning token in
-the webhook URL does not replace the signing secret.
+the webhook URL does not replace the signing secret. When no signing secret is
+set, the backend logs `notion_webhook_secret_missing`.
 
 </details>
 
