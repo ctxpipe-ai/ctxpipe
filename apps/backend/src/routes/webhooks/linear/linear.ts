@@ -349,8 +349,13 @@ export function registerLinearWebhookRoute(app: OpenAPIHono<AppEnv>) {
       Boolean(connection.webhookSecret),
     )
     if (!env.LINEAR_WEBHOOK_SECRET && !hasRowSecret) {
-      getLogger().error(new Error("LINEAR_WEBHOOK_SECRET is not configured"))
-      return c.json({ error: "Linear webhook is not configured" }, 503)
+      // The caller chooses the workspace in the body. Thus an event with no
+      // secret to check it gets the same answer as a wrong signature, and the
+      // log keeps the reason.
+      getLogger().warn("linear_webhook_secret_missing", {
+        connectionCount: connections.length,
+      })
+      return c.json({ error: "Invalid Linear webhook" }, 401)
     }
 
     const bound = bindLinearWebhookConnections({
