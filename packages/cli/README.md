@@ -11,11 +11,12 @@ Use Node.js 22.12 or later. Open the URL from the first command on this computer
 ```sh
 npx ctxpipe auth login --mcp
 npx ctxpipe workspaces
-npx ctxpipe search "Why do we retry failed payments?" --json
-npx ctxpipe read -- knowledge/decisions/retries.md
+npx ctxpipe search "Why do we retry failed payments?"
+ref=$(npx ctxpipe search "Why do we retry failed payments?" --json | jq -r '.hits[0].ref')
+npx ctxpipe read -- "$ref"
 ```
 
-Replace the example path with a ref from the search. Use `--org` and `--workspace` when more than one is available. For a self-hosted deployment, add `--base-url https://app.example.com` to each command.
+Pass a ref from a result as a quoted variable, because your shell can run a command in a file name. Use `--org` and `--workspace` when more than one is available. For a self-hosted deployment, add `--base-url https://app.example.com` to each command.
 
 The CLI keeps this grant in the OS keychain. On Linux, it requires Secret Service. Use `auth logout --mcp` to remove the local grant. A read uses `CTXPIPE_API_KEY` first when you set it, and then needs `--base-url`. Setup and agent clients have separate credentials.
 

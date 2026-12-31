@@ -42,14 +42,18 @@ npx ctxpipe search "Why do we retry payments only twice?" --limit 3
 ```
 
 A hit gives the passages that match. `[…]` marks text that is left out.
-Replace the sample ref below with the path from the hit, without the line
-numbers. Open the full decision and follow its links to the incident or pull
-request.
+Open the full decision and follow its links to the incident or pull request.
+This example uses `jq` to take the ref of the first hit.
 
 ```sh
-npx ctxpipe read -- knowledge/decisions/retries.md
-npx ctxpipe follow --intent why -- knowledge/decisions/retries.md
+ref=$(npx ctxpipe search "Why do we retry payments only twice?" --limit 1 --json |
+  jq -r '.hits[0].ref')
+npx ctxpipe read -- "$ref"
+npx ctxpipe follow --intent why -- "$ref"
 ```
+
+A contributor can choose a file name that your shell runs as a command. Pass a
+ref from a result as a quoted variable. Do not paste it into a command.
 
 Use `read` with up to eight refs to compare the sources. In scripts, put all
 options before `--` and quote each ref separately, as in
