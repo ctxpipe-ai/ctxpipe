@@ -12,6 +12,7 @@ import {
   warnIfUnsandboxed,
 } from "./domain/workspaces/sandbox-provider.js"
 import { checkModelSettings } from "./knowledge-plane/model-settings.js"
+import { encryptStoredConnectionSecrets } from "./models/encrypt-stored-connection-secrets.js"
 import { flushEvlog, log } from "./observability/logger.js"
 import { shutdownOtel } from "./observability/otel.js"
 import { scrubForModel } from "./retrieval/services/scrubForModel.js"
@@ -55,10 +56,16 @@ scrubForModel("").catch((error: unknown) => {
 // The model cost of each organization, once a minute. The timer does not keep
 // the process alive.
 setInterval(() => void writeModelCosts(), 60_000).unref()
-// Not at the start: a task of the release before CTX-2476 stores plain text
-// until it stops, and it cannot read an encrypted token. If one still runs at
-// the first run, a user who connects GitHub there authorizes the App again.
-setInterval(() => void encryptStoredProviderTokens(), 15 * 60_000).unref()
+// Not at the start: a task of the release before CTX-2476 or CTX-2518 stores
+// plain text until it stops, and it cannot read an encrypted value. If one
+// still runs at the first run, a user who connects GitHub there authorizes the
+// App again, and a Confluence sync there fails until a new task runs it. After
+// a rollback, Confluence works again when Forge sends its next token, and the
+// OAuth client secret must be saved again.
+setInterval(() => {
+  void encryptStoredProviderTokens()
+  void encryptStoredConnectionSecrets()
+}, 15 * 60_000).unref()
 let shuttingDown = false
 
 async function shutdownResources() {

@@ -1,13 +1,11 @@
 import { eq } from "drizzle-orm"
 import { HttpResponse, http } from "msw"
-import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { type SeededOrg, seedOrg } from "../../test/db.js"
+import { createIsolatedDatabase } from "../../test/isolated-database.js"
 import { useMswServer } from "../../test/msw.js"
 import { closeDb, getSystemDb, withOrgDbContext } from "../db/client.js"
-import { ownerUrlForMigrate } from "../db/owner-migrate-url.js"
-import { runMigrations } from "../db/run-migrations.js"
 import { accounts } from "../db/schema/auth.js"
 import { connections } from "../db/schema/connections.js"
 import { pendingAccounts } from "../db/schema/pending_accounts.js"
@@ -17,10 +15,6 @@ import { getAuth, resetBetterAuthForTests } from "./config.js"
 import { encryptStoredProviderTokens } from "./encrypt-stored-tokens.js"
 
 const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-// The backfill changes each row of its tables, so it gets a database of its own.
-const database = `ctxpipe_test_tokens_${suffix}`
-// A role of this run only, so that the shared ctxpipe_app is not changed.
-const roleName = `ctxpipe_app_tokens_${suffix}`
 const authSecret = "stored-tokens-test-secret-of-32-chars-min"
 const base = "http://localhost:3000"
 /** The encrypted form that Better Auth stores. */
@@ -42,22 +36,12 @@ useMswServer(
 )
 
 describe("stored tokens of sign-in providers (Postgres)", () => {
-  let admin: pg.Client
+  let database: Awaited<ReturnType<typeof createIsolatedDatabase>>
   let seed: SeededOrg
 
   beforeAll(async () => {
-    if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
-    const ownerUrl = new URL(ownerUrlForMigrate(process.env.DATABASE_URL))
-    admin = new pg.Client({ connectionString: ownerUrl.toString() })
-    await admin.connect()
-    await admin.query(`create database "${database}"`)
-    ownerUrl.pathname = `/${database}`
-    await runMigrations({
-      connectionString: ownerUrl.toString(),
-      appRolePassword: "role-password-1",
-      roleName,
-    })
-    vi.stubEnv("DATABASE_URL", ownerUrl.toString())
+    database = await createIsolatedDatabase("tokens")
+    vi.stubEnv("DATABASE_URL", database.url)
     vi.stubEnv("AUTH_SECRET", authSecret)
     vi.stubEnv("AUTH_BASE_URL", base)
     vi.stubEnv("GITHUB_CLIENT_ID", "github-client-id")
@@ -70,9 +54,7 @@ describe("stored tokens of sign-in providers (Postgres)", () => {
     vi.unstubAllEnvs()
     resetBetterAuthForTests()
     await closeDb()
-    await admin?.query(`drop database if exists "${database}" with (force)`)
-    await admin?.query(`drop role if exists "${roleName}"`)
-    await admin?.end()
+    await database?.drop()
   })
 
   const githubRowId = `acc_github_${suffix}`

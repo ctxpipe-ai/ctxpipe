@@ -2,7 +2,7 @@ import { HttpResponse, http } from "msw"
 import { setupServer } from "msw/node"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
-import { parseEnv } from "../../config/env.js"
+import { type Env, parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { confluenceSpaces } from "../../db/schema/confluenceSpaces.js"
 import { confluenceSyncTargets } from "../../db/schema/confluenceSyncTargets.js"
@@ -12,6 +12,7 @@ import {
   type WorkspaceSliceWrite,
 } from "../../domain/workspace-sources/sync.js"
 import { hydrateKnowledgeTree } from "../../domain/workspaces/hydrate.js"
+import { encryptForgeSecrets } from "../../lib/connection-config.js"
 import { getForgeInstallationByConnectionId } from "../../models/atlassian-connector.js"
 import { replaceWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { seedSourcesOrg } from "../../test/workspace-sources-fixture.js"
@@ -25,15 +26,17 @@ import { confluenceSourceMigrationHook } from "./workspace-source-migration.js"
 
 const api = "https://api.atlassian.com/ex/confluence/cloud-acme/wiki"
 const pageReads: string[] = []
+const authorizations = new Set<string | null>()
 /** The site's spaces; a test removes one to delete the space. */
 const site = {
   spaces: [{ id: "100", key: "ENG", name: "Engineering", homepageId: "1" }],
   failingPages: new Set<string>(),
 }
 const server = setupServer(
-  http.get(`${api}/api/v2/spaces`, () =>
-    HttpResponse.json({ results: site.spaces }),
-  ),
+  http.get(`${api}/api/v2/spaces`, ({ request }) => {
+    authorizations.add(request.headers.get("authorization"))
+    return HttpResponse.json({ results: site.spaces })
+  }),
   http.get(`${api}/api/v2/pages`, () =>
     HttpResponse.json({
       results: [
@@ -94,6 +97,7 @@ describe("Confluence source adapter (Postgres + msw)", () => {
   afterEach(() => {
     server.resetHandlers()
     pageReads.length = 0
+    authorizations.clear()
     site.spaces = [
       { id: "100", key: "ENG", name: "Engineering", homepageId: "1" },
     ]
@@ -156,6 +160,60 @@ describe("Confluence source adapter (Postgres + msw)", () => {
     expect(connection?.sourceSync?.spaces.ENG?.lastSyncedAt).toEqual(
       expect.any(String),
     )
+  })
+
+  it.each([
+    [
+      "an encrypted token",
+      "conf-encrypted",
+      (env: Env) => encryptForgeSecrets(installed, env, "input"),
+    ],
+    ["the plain-text token of an older release", "conf-plain", () => installed],
+  ])("reads Confluence with %s", async (_name, slug, config) => {
+    const env = parseEnv(process.env)
+    const forge = await seed.addConnection("forge", config(env))
+    const workspaceId = await seed.addWorkspace(slug)
+    await replaceWorkspaceSourceRows({
+      orgId: seed.orgId,
+      workspaceId,
+      revision: "a".repeat(40),
+      rows: [confluenceRow("eng", forge, "all")],
+    })
+    const writes: WorkspaceSliceWrite[] = []
+    await syncConnectionSources({
+      orgId: seed.orgId,
+      connectionId: forge,
+      env,
+      adapter: confluenceSourceAdapter,
+      write: async (write) => {
+        writes.push(write)
+      },
+    })
+    expect(writes.flatMap((write) => write.files)).toHaveLength(3)
+    expect([...authorizations]).toEqual(["Bearer fixture-token"])
+  })
+
+  it("does not show a stored secret that is not a valid token", async () => {
+    const env = parseEnv(process.env)
+    const forge = await seed.addConnection(
+      "forge",
+      encryptForgeSecrets(
+        { ...installed, appSystemToken: "-----BEGIN KEY-----\nsecret" },
+        env,
+        "input",
+      ),
+    )
+    await expect(
+      confluenceSourceAdapter.checkAccess?.({
+        orgId: seed.orgId,
+        connectionId: forge,
+        scope: { spaces: [{ key: "ENG", pages: "all" }] },
+        env,
+      }),
+    ).rejects.toThrow(
+      /^The stored Forge app-system token is not a valid token$/,
+    )
+    expect(authorizations.size).toBe(0)
   })
 
   it("keeps a hostile page id and title from the provider under the space folder", async () => {

@@ -7,7 +7,11 @@ import { getForgeInstallationByConnectionId } from "../../models/atlassian-conne
 import { saveConnectionSourceSync } from "../../models/connection-source-sync.js"
 import { getLogger } from "../../observability/logger.js"
 import type { GitFileChange } from "../git/file-change.js"
-import { listConfluenceSpaces } from "./client.js"
+import {
+  canReadConfluence,
+  confluenceClientFor,
+  listConfluenceSpaces,
+} from "./client.js"
 import {
   CONFLUENCE_DELETED_PAGE_EVENT,
   type ConfluenceReadApi,
@@ -23,27 +27,7 @@ const confluenceSourceEventSchema = z.object({
 })
 export type ConfluenceSourceEvent = z.infer<typeof confluenceSourceEventSchema>
 
-async function readyClient(orgId: string, connectionId: string) {
-  const installation = await getForgeInstallationByConnectionId(
-    orgId,
-    connectionId,
-  )
-  if (
-    !installation?.cloudId ||
-    !installation.appSystemToken ||
-    ["revoked", "uninstalled"].includes(installation.status)
-  )
-    return null
-  return {
-    client: {
-      id: installation.id,
-      cloudId: installation.cloudId,
-      appSystemToken: installation.appSystemToken,
-      atlassianApiBaseUrl: installation.atlassianApiBaseUrl,
-    },
-    sourceSync: installation.sourceSync ?? { spaces: {}, failures: {} },
-  }
-}
+const noSourceSync: ForgeSourceSync = { spaces: {}, failures: {} }
 
 /**
  * A page or space that fails in this many sync cycles is skipped: the slice
@@ -135,11 +119,15 @@ export const confluenceSourceAdapter: SourceAdapter<ConfluenceSourceScope> = {
   provider: "confluence",
   managedPaths: (scope) =>
     scope.spaces.map((space) => `confluence/${space.key}/`),
-  async fetch({ orgId, connectionId, scopes, countFailures }) {
-    const ready = await readyClient(orgId, connectionId)
-    if (!ready)
+  async fetch({ orgId, connectionId, scopes, countFailures, env }) {
+    const installation = await getForgeInstallationByConnectionId(
+      orgId,
+      connectionId,
+    )
+    const client = confluenceClientFor(installation, env)
+    if (!client)
       throw new Error("Forge installation is not ready for Confluence sync")
-    const { client, sourceSync } = ready
+    const sourceSync = installation?.sourceSync ?? noSourceSync
     const startedAt = new Date().toISOString()
     const api =
       scopes.length > 1 ? memoizedReads(confluenceReadApi()) : undefined
@@ -224,22 +212,32 @@ export const confluenceSourceAdapter: SourceAdapter<ConfluenceSourceScope> = {
     return { filesByScope: each }
   },
   async syncStatus({ orgId, connectionId, scope }) {
-    const ready = await readyClient(orgId, connectionId)
-    const details = ready ? blockingFailures(ready.sourceSync, scope) : []
+    // The list of the sources reads this, so it does not decrypt the token.
+    const installation = await getForgeInstallationByConnectionId(
+      orgId,
+      connectionId,
+    )
+    const details = canReadConfluence(installation)
+      ? blockingFailures(installation.sourceSync ?? noSourceSync, scope)
+      : []
     return details.length
       ? { status: "out_of_access" as const, detail: details.join("; ") }
       : null
   },
-  async checkAccess({ orgId, connectionId, scope }) {
-    const ready = await readyClient(orgId, connectionId)
-    if (!ready) return "The Confluence connection is not ready"
-    const keys = await listConfluenceSpaces(ready.client).then(
+  async checkAccess({ orgId, connectionId, scope, env }) {
+    const installation = await getForgeInstallationByConnectionId(
+      orgId,
+      connectionId,
+    )
+    const client = confluenceClientFor(installation, env)
+    if (!client) return "The Confluence connection is not ready"
+    const sourceSync = installation?.sourceSync ?? noSourceSync
+    const keys = await listConfluenceSpaces(client).then(
       (spaces) => new Set(spaces.map((space) => space.key)),
       () => null,
     )
     // During an outage, a failure that the sync recorded still shows.
-    if (!keys)
-      return blockingFailures(ready.sourceSync, scope).join("; ") || null
+    if (!keys) return blockingFailures(sourceSync, scope).join("; ") || null
     const missing = scope.spaces.filter((space) => !keys.has(space.key))
     return missing.length
       ? `This Confluence site has no space ${missing.map((space) => space.key).join(", ")}, or ctxpipe cannot read it`

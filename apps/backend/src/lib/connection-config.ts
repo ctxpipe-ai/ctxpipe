@@ -4,6 +4,7 @@ import type { Env } from "../config/env.js"
 import {
   decryptConnectionSecret,
   encryptConnectionSecret,
+  isConnectionSecretCiphertext,
 } from "./connection-secrets.js"
 
 /**
@@ -345,6 +346,7 @@ export const forgeConnectionConfigSchema = z
     installationContext: z.string().nullable().optional(),
     installationId: z.string().nullable().optional(),
     appId: z.string().nullable().optional(),
+    /** AES-GCM ciphertext (see `encryptForgeSecrets`). */
     appSystemToken: z.string().nullable().optional(),
     atlassianApiBaseUrl: z.string().nullable().optional(),
     installedByUserId: z.string().nullable().optional(),
@@ -354,7 +356,7 @@ export const forgeConnectionConfigSchema = z
     confluenceSiteHost: z.string().nullable().optional(),
     /** Atlassian Marketplace / hosted link to install the Forge app for this connection (non-secret). */
     confluenceForgeInstallUrl: z.string().url().nullable().optional(),
-    /** Scoped Atlassian / Forge API token (operator) — same sensitivity as other secrets. */
+    /** AES-GCM ciphertext of the scoped Atlassian / Forge API token (operator). */
     forgeScopedApiToken: z.string().nullable().optional(),
     /** Atlassian account email matching `forgeScopedApiToken` (Forge CLI FORGE_EMAIL). */
     forgeOperatorEmail: z.string().nullable().optional(),
@@ -363,7 +365,7 @@ export const forgeConnectionConfigSchema = z
     provisionStderr: z.string().nullable().optional(),
     provisionWorkflowRunId: z.string().nullable().optional(),
     lastProvisionAt: z.string().nullable().optional(),
-    /** Atlassian 3LO OAuth app (per Forge connection) — `clientId` is non-secret; `clientSecret` is sensitive. */
+    /** Atlassian 3LO OAuth app (per Forge connection) — `clientId` is non-secret; `clientSecret` is AES-GCM ciphertext. */
     atlassianOAuthClientId: z.preprocess(
       trimNullableConnectionString,
       z.string().nullable().optional(),
@@ -383,6 +385,47 @@ export const forgeConnectionConfigSchema = z
   }))
 
 export type ForgeConnectionConfig = z.infer<typeof forgeConnectionConfigSchema>
+
+/**
+ * Encrypts the secrets of a Forge config. The keys keep their names: a task of
+ * an older release then keeps the ciphertext when it writes the config back,
+ * and the scripts that find a secret by its ciphertext prefix find these too.
+ *
+ * `from: "input"` encrypts each value, also one that looks encrypted: a person
+ * must not get a copied ciphertext decrypted. `from: "stored"` encrypts only
+ * the plain text that an older release stored (CTX-2518).
+ */
+export function encryptForgeSecrets<
+  T extends {
+    appSystemToken?: unknown
+    forgeScopedApiToken?: unknown
+    atlassianOAuthClientSecret?: unknown
+  },
+>(config: T, env: Env, from: "input" | "stored"): T {
+  // Not parsed with the schema: the backfill must also encrypt a secret in a
+  // row that has another field which does not parse.
+  const encrypted: Partial<T> = {}
+  for (const key of [
+    "appSystemToken",
+    "forgeScopedApiToken",
+    "atlassianOAuthClientSecret",
+  ] as const) {
+    const value = trimNullableConnectionString(config[key])
+    if (typeof value !== "string") continue
+    if (from === "stored" && isConnectionSecretCiphertext(value)) continue
+    encrypted[key] = encryptConnectionSecret(value, env) as T[typeof key]
+  }
+  return Object.keys(encrypted).length > 0
+    ? { ...config, ...encrypted }
+    : config
+}
+
+/** Reads a stored Forge secret: ciphertext, or plain text of an older release. */
+export function decryptForgeSecret(stored: string, env: Env): string {
+  return isConnectionSecretCiphertext(stored)
+    ? decryptConnectionSecret(stored, env)
+    : stored
+}
 
 /** Runtime setup phases for Notion sync binding stored on `connections.config`. */
 const NOTION_SETUP_PHASES = [
@@ -477,46 +520,21 @@ export function encodeNotionTokensForDb(
 }
 
 /**
- * Replace legacy plaintext Notion tokens with ciphertext while preserving the
- * rest of the stored config. Returns `undefined` when no plaintext remains.
+ * Replace legacy plaintext Notion tokens with ciphertext and keep each other
+ * field of the stored config as it is, also one that the schema does not know
+ * or refuses. Returns `undefined` when no plaintext remains.
  */
 export function migrateLegacyNotionTokensForDb(
-  stored: NotionConnectionConfig,
+  stored: Record<string, unknown>,
   env: Env,
 ): Record<string, unknown> | undefined {
-  if (!stored.accessToken && !stored.refreshToken) return undefined
-  const {
-    accessToken: legacyAccessToken,
-    refreshToken: legacyRefreshToken,
-    ...rest
-  } = stored
-  const encodedAccessToken = stored.accessTokenEnc
-    ? {}
-    : legacyAccessToken
-      ? encodeNotionTokensForDb(
-          {
-            accessToken: legacyAccessToken,
-            refreshToken: legacyRefreshToken ?? null,
-          },
-          env,
-        )
-      : {}
-  const encodedRefreshToken =
-    stored.refreshTokenEnc ||
-    !legacyRefreshToken ||
-    encodedAccessToken.refreshTokenEnc
-      ? {}
-      : {
-          refreshTokenEnc: encryptConnectionSecret(
-            legacyRefreshToken.trim(),
-            env,
-          ),
-        }
-  return serialiseNotionConnectionConfigForDb({
-    ...rest,
-    ...encodedAccessToken,
-    ...encodedRefreshToken,
-  })
+  const { accessToken, refreshToken, ...migrated } = stored
+  if (!accessToken && !refreshToken) return undefined
+  if (typeof accessToken === "string" && !migrated.accessTokenEnc)
+    migrated.accessTokenEnc = encryptConnectionSecret(accessToken.trim(), env)
+  if (typeof refreshToken === "string" && !migrated.refreshTokenEnc)
+    migrated.refreshTokenEnc = encryptConnectionSecret(refreshToken.trim(), env)
+  return migrated
 }
 
 export function decodeNotionTokens(
