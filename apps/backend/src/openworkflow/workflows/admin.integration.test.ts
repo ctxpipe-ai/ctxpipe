@@ -249,6 +249,16 @@ describe("the console role on workflow_runs", () => {
       (byView[table_name] ??= []).push(column_name)
     expect(byView).toEqual({
       account_links: ["primary_user_id", "user_id", "linked_at"],
+      audit_events: [
+        "id",
+        "occurred_at",
+        "action",
+        "outcome",
+        "actor_id",
+        "organization_id",
+        "target_id",
+        "role",
+      ],
       invitations: [
         "id",
         "organization_id",

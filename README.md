@@ -106,8 +106,9 @@ also showed no clear difference. All eight questions used GitHub alone.
   Check [production readiness](https://docs.ctxpipe.ai/docs/self-hosting/production-readiness)
   before you use it in production.
 - **Use hosted ctxpipe.** [Request hosted access](https://www.ctxpipe.ai/request-hosted-access)
-  or [book a demo](https://cal.com/ctxpipe/30min). See
-  [what we read, store, and send to model providers](https://docs.ctxpipe.ai/docs/resources/data-processing).
+  or [book a demo](https://cal.com/ctxpipe/30min). Review
+  [hosted security](https://docs.ctxpipe.ai/docs/resources/security) and
+  [data and privacy](https://docs.ctxpipe.ai/docs/resources/data-processing).
 
 ### Connect your coding agent
 

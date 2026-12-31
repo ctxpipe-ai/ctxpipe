@@ -73,7 +73,8 @@
     },
     "apps/docs": {
       "entry": ["app/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}", "build.test.mjs"],
-      "project": ["**/*.{ts,tsx,mdx}"]
+      "project": ["**/*.{ts,tsx,mdx}"],
+      "ignoreDependencies": ["geist"]
     },
     "packages/cli": {
       "entry": ["src/cli.ts", "src/memory/observe-hook.ts", "test/**/*.ts"],

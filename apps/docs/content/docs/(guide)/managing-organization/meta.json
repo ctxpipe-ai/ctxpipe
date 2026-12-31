@@ -1,4 +1,4 @@
 {
   "title": "Manage access",
-  "pages": ["index", "../resources/data-processing"]
+  "pages": ["index", "../resources/security", "../resources/data-processing"]
 }

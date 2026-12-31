@@ -31,6 +31,7 @@ import {
   conversationBranchShortName,
   conversationGithubTreeHref,
 } from "./conversationPublish"
+import { ConversationPublishBar } from "./ConversationPublishBar"
 import { ConversationSyncEntry } from "./ConversationSyncEntry"
 import { ConversationTitleButton } from "./ConversationTitleButton"
 import { ConversationTurnChangesCard } from "./ConversationTurnChangesCard"
@@ -338,6 +339,7 @@ export function WorkspaceChatSession(props: {
   const handleSendMessage = async (params: { text: string }) => {
     setSandboxPhase("starting")
     setSendError(null)
+    props.publish?.clearError()
     HyperDX.addAction("chat_question_sent")
     try {
       await sendMessage(params.text)
@@ -395,6 +397,13 @@ export function WorkspaceChatSession(props: {
     [queryClient, orgSlug, conversationId],
   )
 
+  const cta = conversationAllowsEdits(
+    workspace.writeStatus,
+    workspace.conversationWritable,
+  )
+    ? (props.publish?.chrome ?? null)
+    : null
+
   return (
     <WorkspaceChatChrome
       workspace={workspace}
@@ -427,14 +436,7 @@ export function WorkspaceChatSession(props: {
             }
           : null
       }
-      cta={
-        conversationAllowsEdits(
-          workspace.writeStatus,
-          workspace.conversationWritable,
-        )
-          ? (props.publish?.chrome ?? null)
-          : null
-      }
+      cta={cta}
     >
       {prepareQuery.isError ? (
         <div className="px-6 pt-3">
@@ -486,6 +488,11 @@ export function WorkspaceChatSession(props: {
         }}
         fileLinks={fileLinks}
       />
+      {/* A turn can still change files, so its publish step comes at its end.
+          The notice of new commits gives the next step while it shows. */}
+      {cta && !isLoading && !workspaceMovedUnderChanges ? (
+        <ConversationPublishBar cta={cta} />
+      ) : null}
       <MessageInputBox
         layout="thread"
         sendMessage={handleSendMessage}

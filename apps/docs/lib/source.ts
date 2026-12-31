@@ -66,7 +66,11 @@ function asMarkdown(markdown: string, pageUrl: string) {
       if (name === "Callout")
         output.push(`**${attr("title") || attr("type")}**`, "")
       if (name === "Tab") output.push(`**${attr("value")}**`, "")
-      if (/^\/?(Cards|Steps?|Callout|Tabs?|details|summary)$/.test(name)) {
+      if (
+        /^\/?(HostedDiagram|Cards|Steps?|Callout|Tabs?|details|summary)$/.test(
+          name,
+        )
+      ) {
         indent = Math.max(0, indent + (name.startsWith("/") ? -2 : 2))
         continue
       }

@@ -46,6 +46,8 @@ export type WorkspaceSliceWrite = {
    * the owned paths get exactly `files`.
    */
   deletePaths?: string[]
+  /** The managed paths at the Workspace head before the provider read. */
+  pathsBefore?: readonly string[]
   /**
    * The Workspace revision of the source rows that planned this write. The
    * writer drops the write when the sources file changed after it.
@@ -350,6 +352,7 @@ export async function syncConnectionSources(input: {
       ownedPrefixes,
       keepPrefixes,
       ...(deletePaths ? { deletePaths } : {}),
+      pathsBefore: existing?.paths.get(workspaceId),
       sourcesRevision: entry.revision,
     })
     written.push(workspaceId)
@@ -390,8 +393,8 @@ async function heldPrefixes(
 
 /**
  * The managed files of the Workspaces. A path has its sha only when each
- * Workspace that owns the path has the same blob there. Also the files of
- * each Workspace that need a new `sources` stamp.
+ * Workspace that owns the path has the same blob there. Also the paths of
+ * each Workspace, and its files that need a new `sources` stamp.
  */
 async function readExistingManaged(
   byWorkspace: ReadonlyMap<
@@ -404,8 +407,10 @@ async function readExistingManaged(
   ) => Promise<ReadonlyArray<ExistingBlob>>,
 ): Promise<{
   files: Array<{ path: string; sha: string | null }>
+  paths: Map<string, string[]>
   restamps: Map<string, GitFileChange[]>
 }> {
+  const paths = new Map<string, string[]>()
   const restamps = new Map<string, GitFileChange[]>()
   const shas = new Map<string, string | null>()
   const seen = new Map<string, number>()
@@ -413,9 +418,11 @@ async function readExistingManaged(
   for (const [workspaceId, entry] of byWorkspace) {
     const prefixes = [...entry.prefixes]
     trees.push(prefixes)
+    const owned: string[] = []
     const restamped: GitFileChange[] = []
     for (const blob of await read(workspaceId, entry.owners)) {
       if (!underAny(blob.path, prefixes)) continue
+      owned.push(blob.path)
       seen.set(blob.path, (seen.get(blob.path) ?? 0) + 1)
       const before = shas.get(blob.path)
       shas.set(
@@ -425,6 +432,7 @@ async function readExistingManaged(
       if (blob.restamped !== undefined)
         restamped.push({ path: blob.path, content: blob.restamped })
     }
+    paths.set(workspaceId, owned)
     restamps.set(workspaceId, restamped)
   }
   const files = [...shas].map(([path, sha]) => ({
@@ -435,7 +443,7 @@ async function readExistingManaged(
         ? sha
         : null,
   }))
-  return { files, restamps }
+  return { files, paths, restamps }
 }
 
 /**

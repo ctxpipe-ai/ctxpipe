@@ -1,0 +1,26 @@
+---
+title: "Workspaces show what needs you, and linked items say why they are linked"
+date: "2026-12-31"
+summary: "Workspace settings list what needs you, a chat says what to do next, and the MCP tools say why items are linked."
+draft: false
+---
+
+5 improvements, 1 feature, 3 fixes.
+
+## Improvements
+
+- Workspace settings: the page starts with one list of what needs you. Each item gives its cause and one button.
+- Workspace chat: Sync, Create PR and Show PR are above the message box, with a line that says where your changes are and what to do next.
+- Linked items: `search_knowledge`, `read_file` and `file_history` give the sentence that makes each link, and say if a linked pull request merged.
+- Lost write access: when ctxpipe loses write access to a Workspace repository, the Workspace names the cause and shows the button that fixes it. It updates by itself after the fix.
+- Issue links: a GitHub issue or pull request also links to an issue whose number is in the label of a link. The first sync after the update builds the knowledge index again.
+
+## Features
+
+- Discord link: the side navigation has a "Join Discord" link above "Star on GitHub".
+
+## Fixes
+
+- Overlapping syncs: when two syncs of a connector item overlap, ctxpipe keeps the newer copy whole and adds no merge markers. It also repairs a GitHub pull request or issue file that has old merge markers.
+- Merge markers: you can publish a chat that removes merge markers from the front matter of a file.
+- Security: the backend no longer sends a request to another host when the request path starts with `//`.

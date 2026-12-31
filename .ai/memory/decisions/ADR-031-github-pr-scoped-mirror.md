@@ -1,6 +1,62 @@
 # ADR-031: GitHub pull-request scoped mirror
 
-**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29, 2026-12-13, 2026-12-22) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29, 2026-12-13, 2026-12-22, 2026-12-29) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+
+## Revision (2026-12-29): the same rule for each connector, and a repair
+
+The revision of 2026-12-22 covers the GitHub pull request and issue mirrors
+only. The writes of the other connectors still went to the merge model, so
+they could get conflict markers. A file that got markers before 2026-12-22
+stayed damaged until its item changed on GitHub, and a merged pull request
+seldom changes. A person had to repair the file
+([CTX-1104](https://linear.app/ctxpipe/issue/CTX-1104)).
+
+- **Scope:** each write with a `mirror`: GitHub, Linear, Notion, Slack,
+  Confluence, PagerDuty, Buildkite and Plain, and the cleanup of removed
+  sources. No mirror write goes to the merge model. User writes, ingestion and
+  host jobs keep their path.
+- **Rule** (`domain/workspaces/mirror-order.ts`): rules 1, 3 and 6 of the
+  revision of 2026-12-22 apply to each connector. The time of a file is its
+  `documentTimes` update time (CTX-1710), and for a Slack thread its full
+  `latest` ts. A source sync first reads the paths of the Workspace, then the
+  provider. A file that another writer removes between the two stays removed.
+- **No known order:** a GitHub pull request or issue write stops, as before.
+  A write of another connector does not stop: the incoming file replaces a
+  damaged file and a file with no time, a render with no time replaces the
+  file, and a delete deletes. Assets and the `table.csv` of a Notion database
+  have no time, and many writes change them, so a stop would lose the other
+  items of the write. The daily sync of a source writes each file that differs
+  from its source.
+- **A burst:** the merge child keeps its lease and its backoff (ADR-047), so
+  each write of a burst lands. A replay with no wait lost writes in the first
+  attempt (#567, reverted by #568).
+- **Damage** (`hasMergeDamage`): a file is damaged when its front matter has a
+  conflict with the two labels of ctxpipe (`<<<<<<< default branch` and
+  `>>>>>>> ctxpipe write (the merge model gave no answer; …)`). This replaces
+  the label test of the revision of 2026-12-22, for the order rule and for the
+  repair. Two versions of an item differ in their update time, so the first
+  conflict is in the front matter. Text of a provider cannot make a file look
+  damaged, because the front matter quotes or indents each value.
+- **Repair** (workflow `github-mirror-repair`): after a hydrate reads a new
+  commit, it starts one run for each repository that has damaged pull request
+  or issue files. The run reads each item from GitHub again, and rule 4 then
+  replaces the file. An item that GitHub does not have does not stop the
+  other items. The other connectors need no repair: their daily sync writes
+  the damaged file again.
+- **Limits of a repair:** a path in the Workspace repository is text that a
+  person can choose. Thus the file name must be exact, and only the
+  repository of an `ok` GitHub source starts a run. A run has at most 20
+  items, and the idempotency key names the repository, so one push cannot
+  fill the queue that all organizations share. The other files wait for a
+  hydrate after 24 hours. Each read uses the connection of the source, and
+  each attempt of a read checks the source again.
+- **A workflow of its own:** a flag on the two sync workflows is not safe
+  during a release, because a worker of the earlier release ignores the flag
+  and reads GitHub without the check. That worker does not know the new name,
+  so it gives the run back.
+- **Known limits:** a repair needs a new commit in the Workspace repository.
+  A Slack thread and a connector with its earlier binding have no daily sync,
+  so a damaged file of theirs stays until the next capture or event.
 
 ## Revision (2026-12-22): a mirror file keeps the newest provider render
 
@@ -21,7 +77,7 @@ CTO (2026-12-22): fix this for the pull request and issue mirrors only.
   render or delete, byte for byte. No model and no Git text merge change a
   mirror file. The merge child keeps its lease and its backoff (ADR-047), so
   a burst of writes still merges one at a time.
-- **Rule** (`domain/workspaces/github-mirror-order.ts`). B is the file at the
+- **Rule** (`domain/workspaces/mirror-order.ts`). B is the file at the
   revision that the run read before it asked GitHub; in the merge child it is
   the parent's revision. T is the file on the tip. The time of a file is its
   front matter `updatedAt`. T has no time when its front matter does not
@@ -47,7 +103,7 @@ CTO (2026-12-22): fix this for the pull request and issue mirrors only.
   merge lease is free at once, and the run fails. The next sync of the item
   writes it again.
 - **Where:** the `prepare-commit` step of the mirror (also the write on a
-  moved tip after a no-op check; its acquire step is `acquire-revision-v3`,
+  moved tip after a no-op check; its acquire step is `acquire-revision-v4`,
   because it also reads B) and the `prepare-merge-commit` step of the merge
   child.
 - **Known limits:** one stopped path stops the whole write,

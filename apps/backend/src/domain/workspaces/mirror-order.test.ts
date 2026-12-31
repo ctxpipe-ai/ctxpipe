@@ -5,8 +5,12 @@ import { dirname, join } from "node:path"
 
 import { afterEach, expect, it } from "vitest"
 
-import { orderGithubMirrorChange } from "./github-mirror-order.js"
+import { orderMirrorChange } from "./mirror-order.js"
 
+const GITHUB = {
+  provider: "github" as const,
+  gitUrl: "https://github.com/fixture/source-app",
+}
 const PULL = "github/pulls/fixture/source-app/7--70.md"
 const ISSUE = "github/issues/fixture/source-app/8.md"
 
@@ -15,10 +19,16 @@ const render = (updatedAt: string, text: string, stamp = "sources/a.md") =>
   `---\nsource: github\ntype: pull_request\nsources: [${stamp}]\nupdatedAt: ${updatedAt}\n---\n\n# Title\n\n${text}\n`
 const OLD = render("2026-03-02T00:00:00.000Z", "Old.")
 const NEW = render("2026-03-04T00:00:00.000Z", "New.")
-const MARKERS = `${render("2026-03-02T00:00:00.000Z", "Old.")}<<<<<<< default branch\nA\n=======\nB\n>>>>>>> ctxpipe write\n`
+/** A merge with no model answer left the two update times in conflict. */
+const CONFLICT = (inside: string) =>
+  `<<<<<<< default branch\n${inside}\n=======\n${inside}\n>>>>>>> ctxpipe write (the merge model gave no answer; keep the correct lines and remove these markers)`
+const MARKERS = OLD.replace(
+  "updatedAt: 2026-03-02T00:00:00.000Z",
+  CONFLICT("updatedAt: 2026-03-02T00:00:00.000Z"),
+)
 const NO_TIME = "# Title\n\nA person removed the front matter.\n"
-/** A Git conflict that a person pasted into a pull request on GitHub. */
-const AUTHORED_BLOCK = "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> feature"
+/** A conflict that a person pasted into a pull request, with our labels. */
+const AUTHORED_BLOCK = CONFLICT("text")
 
 const directories: string[] = []
 afterEach(() => {
@@ -35,7 +45,7 @@ function repository(
   tip: Record<string, string | null>,
   root = "",
 ) {
-  const directory = mkdtempSync(join(tmpdir(), "github-mirror-order-"))
+  const directory = mkdtempSync(join(tmpdir(), "mirror-order-"))
   directories.push(directory)
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim()
@@ -155,8 +165,9 @@ it.each([
 ] as const)("%s", async (_case, base, tip, incoming, outcome) => {
   for (const root of ["", "workspace"]) {
     const git = repository({ [PULL]: base }, { [PULL]: tip }, root)
-    const result = await orderGithubMirrorChange({
+    const result = await orderMirrorChange({
       ...git,
+      mirror: GITHUB,
       files: [{ path: PULL, content: incoming }],
       deletePaths: [],
     })
@@ -184,8 +195,9 @@ it.each([
   ["changes nothing when the file is already gone", NEW, null, "none"],
 ] as const)("%s", async (_case, base, tip, outcome) => {
   const git = repository({ [ISSUE]: base }, { [ISSUE]: tip })
-  const result = await orderGithubMirrorChange({
+  const result = await orderMirrorChange({
     ...git,
+    mirror: GITHUB,
     files: [],
     deletePaths: [ISSUE],
   })
@@ -204,8 +216,9 @@ it("stops the whole write when one path has no known order", async () => {
     { [PULL]: OLD, [ISSUE]: MARKERS },
   )
   await expect(
-    orderGithubMirrorChange({
+    orderMirrorChange({
       ...git,
+      mirror: GITHUB,
       files: [
         { path: PULL, content: NEW },
         { path: ISSUE, content: NEW },
@@ -213,4 +226,99 @@ it("stops the whole write when one path has no known order", async () => {
       deletePaths: [],
     }),
   ).resolves.toEqual({ stopped: expect.stringContaining(ISSUE) })
+})
+
+const LINEAR = {
+  provider: "linear" as const,
+  connectionId: "con_fixture",
+  sourcesBlobSha: null,
+}
+const LINEAR_ISSUE = "linear/teams/ENG/issues/fix-the-job--1.md"
+
+// A write of another connector with no known order lands in place of a stop.
+it.each([
+  ["a newer render replaces an older file", OLD, OLD, NEW, "write"],
+  ["an older render keeps the newer file", OLD, NEW, OLD, "keep"],
+  [
+    "a render of the same version keeps a file that another writer changed",
+    OLD,
+    NEW,
+    render("2026-03-04T00:00:00.000Z", "Other render of the same version."),
+    "keep",
+  ],
+  [
+    "an older render replaces a damaged file that another writer left",
+    OLD,
+    MARKERS,
+    OLD,
+    "write",
+  ],
+  [
+    "a file with no time replaces the file of another writer",
+    NO_TIME,
+    `${NO_TIME}Between.\n`,
+    `${NO_TIME}Last.\n`,
+    "write",
+  ],
+  [
+    "a render with no time replaces a file with a time",
+    OLD,
+    NEW,
+    NO_TIME,
+    "write",
+  ],
+  ["a file that another writer removed stays removed", OLD, null, NEW, "keep"],
+] as const)(
+  "another connector: %s",
+  async (_case, base, tip, incoming, outcome) => {
+    const git = repository({ [LINEAR_ISSUE]: base }, { [LINEAR_ISSUE]: tip })
+    await expect(
+      orderMirrorChange({
+        ...git,
+        mirror: LINEAR,
+        files: [{ path: LINEAR_ISSUE, content: incoming }],
+        deletePaths: [],
+      }),
+    ).resolves.toEqual({
+      files:
+        outcome === "write" ? [{ path: LINEAR_ISSUE, content: incoming }] : [],
+      deletePaths: [],
+    })
+  },
+)
+
+it("another connector: a delete removes a file that another writer changed", async () => {
+  const git = repository({ [LINEAR_ISSUE]: OLD }, { [LINEAR_ISSUE]: NEW })
+  await expect(
+    orderMirrorChange({
+      ...git,
+      mirror: LINEAR,
+      files: [],
+      deletePaths: [LINEAR_ISSUE, "linear/teams/ENG/issues/gone--2.md"],
+    }),
+  ).resolves.toEqual({ files: [], deletePaths: [LINEAR_ISSUE] })
+})
+
+it("keeps the later of two Slack captures that end in one millisecond", async () => {
+  const path = "slack/channels/C1/threads/2026/03/1.md"
+  const thread = (latest: string) =>
+    `---\nsource: slack\nlatest: "${latest}"\n---\n\n# Thread\n`
+  const [first, second, third] = [
+    thread("1772600000.000100"),
+    thread("1772600000.000200"),
+    thread("1772600000.000300"),
+  ] as const
+  const git = repository({ [path]: first }, { [path]: second })
+  const order = (content: string) =>
+    orderMirrorChange({
+      ...git,
+      mirror: { ...LINEAR, provider: "slack" },
+      files: [{ path, content }],
+      deletePaths: [],
+    })
+  await expect(order(first)).resolves.toEqual({ files: [], deletePaths: [] })
+  await expect(order(third)).resolves.toEqual({
+    files: [{ path, content: third }],
+    deletePaths: [],
+  })
 })
