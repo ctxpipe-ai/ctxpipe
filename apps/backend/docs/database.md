@@ -12,7 +12,7 @@ Rules for Postgres: transactions, row-level security, query plans, migrations an
 
 ## The job history: read it in the transaction of an organization
 - **Rule:** Read `openworkflow.workflow_runs` and `openworkflow.step_attempts` in `withOrgDbContext`. The policy `org_runs_only` then shows only the runs whose input has the `orgId` of the organization, and their step attempts ([ADR-042](../../../.ai/memory/decisions/ADR-042-postgres-rls-app-role.md), revision 2026-12-31). A worker or a maintenance job that needs the runs of all organizations uses `getSystemDb()` and gets an entry with its reason in `src/db/get-org-db-audit.test.ts`. Give each workflow a required `orgId` at the top level of its input. A job of the whole installation has none: add its name to `SYSTEM_WORKFLOWS` in `src/db/provision-job-history-policies.ts`. Signals carry only a name and no data.
-- **Migrate stops at an open run that names no organization:** the first migrate with this policy checks for one. Let the run end, or cancel it as the table owner, then run migrate again: `UPDATE openworkflow.workflow_runs SET status = 'canceled', worker_id = NULL, available_at = NULL, finished_at = now(), updated_at = now() WHERE id = '<run id>' AND status IN ('pending', 'running', 'sleeping')`.
+- **Migrate stops at an open run that names no organization:** the first migrate with this policy checks for one. The operator decides to wait for the end of the run or to cancel it; the page [Operations](../../docs/content/docs/self-hosting/(operations)/operations.mdx) says how.
 - **Date:** 2026-12-31
 - **Source:** CTX-2557
 

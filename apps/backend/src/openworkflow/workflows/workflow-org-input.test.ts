@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises"
 
+import { isWorkflow } from "openworkflow/internal"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
@@ -38,29 +39,25 @@ function requiresOrg(schema: z.ZodType): boolean {
   )
 }
 
-const workflowExport = z.object({
-  spec: z.object({ name: z.string(), schema: z.instanceof(z.ZodType) }),
-  fn: z.function(),
-})
-
 // The policy `org_runs_only` hides a run with no `orgId` from its organization.
 describe("the organization in the input of a workflow", () => {
   it("is required by each workflow that is no job of the whole installation", async () => {
     const directory = new URL(".", import.meta.url)
     const names = new Set<string>()
     const withoutOrg = new Set<string>()
-    // The worker loads each file of this directory in the same way.
-    for (const file of await readdir(directory)) {
-      if (!file.endsWith(".ts") || file.includes(".test.")) continue
+    // The files that the worker loads (`openworkflow.config.ts`).
+    for (const file of await readdir(directory, { recursive: true })) {
+      if (!file.endsWith(".ts") || /\.(?:test|spec)\./.test(file)) continue
       const module: Record<string, unknown> = await import(
         new URL(file, directory).href
       )
       for (const value of Object.values(module)) {
-        const workflow = workflowExport.safeParse(value)
-        if (!workflow.success) continue
-        const { name, schema } = workflow.data.spec
+        if (!isWorkflow(value)) continue
+        const { name, schema } = value.spec
         names.add(name)
-        if (!requiresOrg(schema)) withoutOrg.add(name)
+        // With no schema, or one that is not from Zod, nothing requires it.
+        if (!(schema instanceof z.ZodType) || !requiresOrg(schema))
+          withoutOrg.add(name)
       }
     }
     expect(names).toContain("workspace-write-semantic-merge")

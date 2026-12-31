@@ -46,11 +46,10 @@ export async function provisionJobHistoryPolicies(pool: Pool): Promise<void> {
   await inTransaction(pool, async (client) => {
     if (!(await hasPolicy(client, "workflow_runs", "org_runs_only"))) {
       // Restrictive: it limits what the permissive console policy lets through.
-      await createOrgPolicy(
-        client,
-        "workflow_runs",
-        "RESTRICTIVE",
-        `"input"->>'orgId' = ${ORG}`,
+      await client.query(
+        `CREATE POLICY org_runs_only ON openworkflow.workflow_runs
+         AS RESTRICTIVE FOR ALL TO PUBLIC
+         USING (${NO_ORG} OR "input"->>'orgId' = ${ORG})`,
       )
       // The new policy holds the lock of the table, so no run comes in after
       // this check. An error rolls the policy back.
@@ -62,15 +61,14 @@ export async function provisionJobHistoryPolicies(pool: Pool): Promise<void> {
   })
   await inTransaction(pool, async (client) => {
     if (!(await hasPolicy(client, "step_attempts", "org_runs_only")))
-      await createOrgPolicy(
-        client,
-        "step_attempts",
-        "PERMISSIVE",
-        // The policy of the runs applies to this read.
-        `EXISTS (
-         SELECT 1 FROM openworkflow.workflow_runs run
-         WHERE run."namespace_id" = step_attempts."namespace_id"
-           AND run."id" = step_attempts."workflow_run_id")`,
+      // The policy of the runs applies to the read of the run.
+      await client.query(
+        `CREATE POLICY org_runs_only ON openworkflow.step_attempts
+         AS PERMISSIVE FOR ALL TO PUBLIC
+         USING (${NO_ORG} OR EXISTS (
+           SELECT 1 FROM openworkflow.workflow_runs run
+           WHERE run."namespace_id" = step_attempts."namespace_id"
+             AND run."id" = step_attempts."workflow_run_id"))`,
       )
     await enableRowSecurity(client, "openworkflow.step_attempts")
   })
@@ -109,19 +107,6 @@ async function hasPolicy(
     [table, policy],
   )
   return existing.rowCount !== 0
-}
-
-async function createOrgPolicy(
-  client: PoolClient,
-  table: "workflow_runs" | "step_attempts",
-  kind: "PERMISSIVE" | "RESTRICTIVE",
-  ofOrg: string,
-): Promise<void> {
-  await client.query(
-    `CREATE POLICY org_runs_only ON openworkflow.${table}
-     AS ${kind} FOR ALL TO PUBLIC
-     USING (${NO_ORG} OR ${ofOrg})`,
-  )
 }
 
 /**

@@ -12,12 +12,16 @@ const ALLOWLIST = new Set(["db/client.ts", "db/org-sql.ts"])
 
 /**
  * The functions with a query of the job history that does not show the
- * transaction of an organization: how many times each names a table, and the
- * reason. So a new query in one of them fails the test too. A
+ * transaction of an organization: how many times each names a table or
+ * calls a piece of its SQL, and the reason. So a new query in one of them fails the test too. A
  * request or a tool never needs one: read in `withOrgDbContext`, where the
  * policy `org_runs_only` applies.
  */
 const JOB_READS_WITHOUT_ORG: Record<string, [number, string]> = {
+  "domain/codesearchCheckoutGc.ts:listLiveShas": [
+    1,
+    "the hourly clean-up of the checkouts of all organizations",
+  ],
   "domain/codesearchCheckoutGc.ts:liveShasQuery": [
     2,
     "a part of a query: the hourly clean-up of all checkouts lists with it, and each delete runs in the organization's transaction",
@@ -27,7 +31,7 @@ const JOB_READS_WITHOUT_ORG: Record<string, [number, string]> = {
     "a workflow step: it names the organization in the query",
   ],
   "domain/ingestion/ingest-spend.ts:ingestionRunSpend": [
-    1,
+    2,
     "a workflow step asks for a run by the id that it started or runs in",
   ],
   "domain/ingestion/ingest-spend.ts:ingestionRunTree": [
@@ -50,12 +54,20 @@ const JOB_READS_WITHOUT_ORG: Record<string, [number, string]> = {
     3,
     "the worker's upkeep of all runs",
   ],
+  "domain/workspaces/merge-lease.ts:firstWaiter": [
+    1,
+    "the caller gives the organization's transaction",
+  ],
   "domain/workspaces/merge-lease.ts:openRun": [
     1,
     "a part of a query: each caller runs it in the organization's transaction",
   ],
   "models/encrypt-stored-connection-secrets.ts:encryptStoredConnectionSecrets":
     [2, "at startup, for all rows"],
+  "models/repositories.ts:setRepositoryIndexingStep": [
+    1,
+    "it builds the condition first, and `getOrgDb()` runs it",
+  ],
   "models/repository-ingestion-owners.ts:projectRepositoryIngestionOwners": [
     2,
     "the caller gives the organization's transaction",
@@ -130,6 +142,15 @@ function walk(dir: string, out: string[] = []): string[] {
   return out
 }
 
+/** The functions that give a piece of job history SQL: each call of one is a read. */
+const JOB_SQL_PIECES = new Set([
+  "liveShasQuery",
+  "ingestionRunTree",
+  "openRun",
+  "nativeWriteJobOwnerId",
+  "repositoryIngestionWriteCondition",
+])
+
 /** These name the job history as the table owner, or serve no request. */
 const JOB_HISTORY_OWNERS = new Set([
   "db/backfill-connector-content-admissions.ts",
@@ -191,7 +212,7 @@ function runsInOrg(sqlText: ts.Node): boolean {
   return false
 }
 
-/** Each top-level declaration with job history SQL outside an organization's transaction. */
+/** Each top-level declaration that reads the job history outside an organization's transaction. */
 function jobReadsWithoutOrg(source: string): [name: string, reads: number][] {
   const file = ts.createSourceFile(
     "source.ts",
@@ -218,6 +239,13 @@ function jobReadsWithoutOrg(source: string): [name: string, reads: number][] {
         if (reads > 0 && !runsInOrg(node))
           found.set(name, (found.get(name) ?? 0) + reads)
       }
+      if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        JOB_SQL_PIECES.has(node.expression.text) &&
+        !runsInOrg(node)
+      )
+        found.set(name, (found.get(name) ?? 0) + 1)
       ts.forEachChild(node, visit)
     }
     visit(statement)
@@ -358,6 +386,23 @@ describe("getOrgDb ambient-context audit", () => {
       ).toEqual([])
     },
   )
+
+  it("the audit counts each call of a piece of job history SQL", () => {
+    const call = "await getSystemDb().execute(liveShasQuery())\n"
+    expect(
+      jobReadsWithoutOrg(`async function read() {\n${call}${call}}\n`),
+    ).toEqual([["read", 2]])
+    expect(
+      jobReadsWithoutOrg(
+        `async function read() {\n await getOrgDb().execute(sql\`\${ingestionRunTree(id)} select 1\`)\n}\n`,
+      ),
+    ).toEqual([])
+  })
+
+  it("each file of the table owner still names the job history", () => {
+    for (const file of JOB_HISTORY_OWNERS)
+      expect(readFileSync(join(SRC, file), "utf8")).toMatch(JOB_TABLE)
+  })
 
   it.each([
     [
