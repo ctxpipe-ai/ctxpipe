@@ -7,7 +7,11 @@ import { getForgeInstallationByConnectionId } from "../../models/atlassian-conne
 import { saveConnectionSourceSync } from "../../models/connection-source-sync.js"
 import { getLogger } from "../../observability/logger.js"
 import type { GitFileChange } from "../git/file-change.js"
-import { confluenceClientFor, listConfluenceSpaces } from "./client.js"
+import {
+  canReadConfluence,
+  confluenceClientFor,
+  listConfluenceSpaces,
+} from "./client.js"
 import {
   CONFLUENCE_DELETED_PAGE_EVENT,
   type ConfluenceReadApi,
@@ -213,11 +217,7 @@ export const confluenceSourceAdapter: SourceAdapter<ConfluenceSourceScope> = {
       orgId,
       connectionId,
     )
-    const ready =
-      installation?.cloudId &&
-      installation.appSystemToken &&
-      !["revoked", "uninstalled"].includes(installation.status)
-    const details = ready
+    const details = canReadConfluence(installation)
       ? blockingFailures(installation.sourceSync ?? noSourceSync, scope)
       : []
     return details.length

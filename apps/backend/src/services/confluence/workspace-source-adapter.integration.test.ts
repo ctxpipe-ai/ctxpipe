@@ -193,6 +193,29 @@ describe("Confluence source adapter (Postgres + msw)", () => {
     expect([...authorizations]).toEqual(["Bearer fixture-token"])
   })
 
+  it("does not show a stored secret that is not a valid token", async () => {
+    const env = parseEnv(process.env)
+    const forge = await seed.addConnection(
+      "forge",
+      encryptForgeSecrets(
+        { ...installed, appSystemToken: "-----BEGIN KEY-----\nsecret" },
+        env,
+        "input",
+      ),
+    )
+    await expect(
+      confluenceSourceAdapter.checkAccess?.({
+        orgId: seed.orgId,
+        connectionId: forge,
+        scope: { spaces: [{ key: "ENG", pages: "all" }] },
+        env,
+      }),
+    ).rejects.toThrow(
+      /^The stored Forge app-system token is not a valid token$/,
+    )
+    expect(authorizations.size).toBe(0)
+  })
+
   it("keeps a hostile page id and title from the provider under the space folder", async () => {
     const forge = await seed.addConnection("forge", installed)
     const workspaceId = await seed.addWorkspace("conf-hostile")

@@ -15,31 +15,41 @@ export type ConfluenceClientInput = {
   appSystemToken: string
 }
 
+type ConfluenceInstallation = Pick<
+  ForgeInstallation,
+  "id" | "status" | "cloudId" | "atlassianApiBaseUrl" | "appSystemToken"
+>
+
+/** Whether the installation has what a Confluence request needs. */
+export function canReadConfluence<T extends ConfluenceInstallation>(
+  installation: T | undefined,
+): installation is T & { cloudId: string; appSystemToken: string } {
+  return Boolean(
+    installation?.cloudId &&
+    installation.appSystemToken &&
+    !["revoked", "uninstalled"].includes(installation.status),
+  )
+}
+
 /**
  * The client input of an installation, with its token decrypted. Null when the
  * installation cannot read Confluence. Call it only before a Confluence
  * request: without CONNECTION_SECRETS_ENCRYPTION_KEY, a decrypt derives a key.
  */
 export function confluenceClientFor(
-  installation:
-    | Pick<
-        ForgeInstallation,
-        "id" | "status" | "cloudId" | "atlassianApiBaseUrl" | "appSystemToken"
-      >
-    | undefined,
+  installation: ConfluenceInstallation | undefined,
   env: Env,
 ): (ConfluenceClientInput & { id: string }) | null {
-  if (
-    !installation?.cloudId ||
-    !installation.appSystemToken ||
-    ["revoked", "uninstalled"].includes(installation.status)
-  )
-    return null
+  if (!canReadConfluence(installation)) return null
+  const appSystemToken = decryptForgeSecret(installation.appSystemToken, env)
+  // The error of `fetch` for a header that is not valid holds its value.
+  if (!/^[\x21-\x7e]+$/.test(appSystemToken))
+    throw new Error("The stored Forge app-system token is not a valid token")
   return {
     id: installation.id,
     cloudId: installation.cloudId,
     atlassianApiBaseUrl: installation.atlassianApiBaseUrl,
-    appSystemToken: decryptForgeSecret(installation.appSystemToken, env),
+    appSystemToken,
   }
 }
 
